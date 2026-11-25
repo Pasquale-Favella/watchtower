@@ -14,6 +14,7 @@ import { ApplicationRpcGroup } from '../src/shared/rpc/application.js'
 import { ShellRpcGroup } from '../src/shared/rpc/shell.js'
 import {
   unexpectedCheckoutInspectionHandlers,
+  unexpectedHarnessHandlers,
   unexpectedSourceControlHandlers,
   unexpectedTerminalHandlers,
   unexpectedShellRpcs,
@@ -64,6 +65,7 @@ export function makeSettingsRpcTestClient(
     unexpectedCheckoutInspectionHandlers,
     unexpectedSourceControlHandlers,
     unexpectedTerminalHandlers,
+    unexpectedHarnessHandlers,
     ShellRpcGroup.toLayer({ ...unexpectedShellRpcs, 'shell:open-settings': shellOverrides.openSettings ?? unexpected }),
     analyticsHandlers({ request }),
     configHandlers(

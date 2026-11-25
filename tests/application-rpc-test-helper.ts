@@ -13,6 +13,7 @@ import type { OverviewScope } from '../src/shared/schemas/overview.js'
 import type { SkillsThresholds } from '../src/shared/schemas/skills.js'
 import {
   unexpectedCheckoutInspectionHandlers,
+  unexpectedHarnessHandlers,
   unexpectedSourceControlHandlers,
   unexpectedShellHandlers,
   unexpectedTerminalHandlers,
@@ -77,6 +78,7 @@ export function makeApplicationRpcTestClient(
     unexpectedCheckoutInspectionHandlers,
     unexpectedSourceControlHandlers,
     unexpectedTerminalHandlers,
+    unexpectedHarnessHandlers,
     analyticsHandlers({ request: workerRequest }),
     configHandlers({ request: workerRequest }, Effect.succeed(0)),
     nativeHandlers(nativeCapabilities),

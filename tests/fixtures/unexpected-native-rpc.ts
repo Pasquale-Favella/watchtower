@@ -6,6 +6,8 @@ import { nativeHandlers } from '../../src/platform/electron/main/rpc/native-hand
 import { CheckoutActionsRpcGroup } from '../../src/shared/rpc/checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from '../../src/shared/rpc/checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from '../../src/shared/rpc/checkout-navigation.js'
+import { HarnessMaintenanceRpcGroup } from '../../src/shared/rpc/harness-maintenance.js'
+import { HarnessSettingsRpcGroup } from '../../src/shared/rpc/harness-settings.js'
 import { ShellRpcGroup } from '../../src/shared/rpc/shell.js'
 import { SourceControlRpcGroup } from '../../src/shared/rpc/source-control.js'
 import { TerminalRpcGroup } from '../../src/shared/rpc/terminal.js'
@@ -39,6 +41,19 @@ export const unexpectedCheckoutInspectionHandlers = CheckoutInspectionRpcGroup.t
 export const unexpectedSourceControlHandlers = SourceControlRpcGroup.toLayer({
   'sourceControl:discover': unexpected,
 })
+
+export const unexpectedHarnessHandlers = Layer.mergeAll(
+  HarnessSettingsRpcGroup.toLayer({
+    'harnessSettings:get': unexpected,
+    'harnessSettings:update': unexpected,
+    'harnessSettings:refresh': unexpected,
+  }),
+  HarnessMaintenanceRpcGroup.toLayer({
+    'harnessMaintenance:list': unexpected,
+    'harnessMaintenance:check': unexpected,
+    'harnessMaintenance:update': unexpected,
+  }),
+)
 
 export const unexpectedTerminalHandlers = TerminalRpcGroup.toLayer({
   'terminal:open': unexpected,
@@ -204,4 +219,5 @@ export const unexpectedNativeHandlers = Layer.mergeAll(
   unexpectedSourceControlHandlers,
   unexpectedTerminalHandlers,
   unexpectedWorkspacePanelHandlers,
+  unexpectedHarnessHandlers,
 )

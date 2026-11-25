@@ -33,6 +33,10 @@ const idleUpdate = {
   installSupported: true,
   progress: null,
   message: null,
+  releaseName: null,
+  releaseNotes: null,
+  releaseDate: null,
+  checkedAt: null,
 }
 
 function endpoint(token: string): LedgerMcpEndpoint {

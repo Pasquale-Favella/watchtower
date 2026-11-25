@@ -122,6 +122,20 @@ may expose multiple models and interaction modes; its integration protocol is
 distinct from a telemetry Provider.
 _Avoid_: provider (a provider is a telemetry source in the pipeline)
 
+**Harness Settings**:
+The user's main-owned configuration of one Harness kind: enabled, display name, accent colour, binary path,
+launch arguments, environment variables (sensitive ones encrypted and never shown back), custom models and
+model preferences (ADR 0048). The Settings pane that edits them is labelled "Providers"; that is a UI label
+only, not a telemetry Provider.
+_Avoid_: provider settings, harness config
+
+**Harness Maintenance**:
+Keeping an installed Harness CLI current: the **version advisory** (current, behind latest or unknown, from
+the user's own package manager or self-updater), the **installation ownership** (npm, pnpm, bun, yarn, brew,
+native, bundled, manual, unknown) and the explicit **harness update** Watchtower runs for installations it
+can attribute (ADR 0048).
+_Avoid_: provider update, auto-update
+
 **Harness Connection**:
 A named installation and authentication context for a Harness. It contains no
 plaintext credential.
@@ -211,3 +225,6 @@ _Avoid_: realized savings, guaranteed savings
 - The README's platform claim (Windows | macOS | Linux) is the product
   promise; packaging config must never regress below it (ADR 0015).
 - Providers auto-detect from local files and never require API keys (ADR 0012).
+- A Harness never requires an API key. A user can supply one as a sensitive Harness Settings variable.
+  It reaches main through the private local write request, is encrypted at rest, and is redacted on reads and
+  events (ADR 0048).

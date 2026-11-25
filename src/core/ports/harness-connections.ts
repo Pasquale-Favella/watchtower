@@ -23,6 +23,10 @@ export class HarnessConnectionResolutionError extends Schema.TaggedError<Harness
 export interface HarnessConnectionResolverOptions {
   /** Only this executable may receive Electron's Node runtime flag. */
   readonly runtimeExecutable?: string
+  readonly launchSettings?: ReadonlyMap<
+    string,
+    Effect.Effect<NonNullable<AgentDriverConnectOptions['runtime']>, HarnessConnectionResolutionError>
+  >
 }
 
 export type HarnessConnectionResolverService = {
@@ -123,7 +127,10 @@ function makeResolver(
           message: 'Harness connection does not match the requested driver.',
         })
       }
-      return immutableOptions(connection)
+      const launch = options.launchSettings?.get(connectionId)
+      const resolved = immutableOptions(connection)
+      if (!launch) return resolved
+      return Object.freeze({ ...resolved, runtime: yield* launch })
     }),
   }
 }

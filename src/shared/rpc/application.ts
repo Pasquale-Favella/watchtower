@@ -5,6 +5,8 @@ import { CheckoutActionsRpcGroup } from '@/shared/rpc/checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from '@/shared/rpc/checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from '@/shared/rpc/checkout-navigation.js'
 import { ConfigRpcGroup } from '@/shared/rpc/config.js'
+import { HarnessMaintenanceRpcGroup } from '@/shared/rpc/harness-maintenance.js'
+import { HarnessSettingsRpcGroup } from '@/shared/rpc/harness-settings.js'
 import { LifecycleRpcGroup } from '@/shared/rpc/lifecycle.js'
 import { NativeRpcGroup, StartScan } from '@/shared/rpc/native.js'
 import { OrbShellRpcGroup, ShellRpcGroup } from '@/shared/rpc/shell.js'
@@ -31,6 +33,8 @@ export const ApplicationRpcGroup = AnalyticsRpcGroup.merge(ConfigRpcGroup)
   .merge(TerminalRpcGroup)
   .merge(ShellRpcGroup)
   .merge(NativeRpcGroup)
+  .merge(HarnessSettingsRpcGroup)
+  .merge(HarnessMaintenanceRpcGroup)
   .merge(LifecycleRpcGroup.omit('panel:events', 'beacon:events'))
 export const PanelRpcGroup = RpcGroup.make(GetOverview, StartScan)
   .merge(LifecycleRpcGroup.omit('app:events', 'beacon:events'))

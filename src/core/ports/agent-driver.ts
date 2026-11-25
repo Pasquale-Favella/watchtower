@@ -200,6 +200,14 @@ export interface AgentDriverConnection {
 }
 
 export interface AgentDriverConnectOptions {
+  /** Main-only launch inputs, never persisted or sent over RPC. */
+  readonly runtime?: {
+    readonly executable?: string
+    readonly args: readonly string[]
+    readonly scrubEnv: readonly string[]
+    readonly environment: Readonly<Record<string, string>>
+    readonly customModelIds?: readonly string[]
+  }
   readonly connectionId: string
   /** Non-secret settings only. Secrets are resolved by infrastructure from references. */
   readonly configuration?: Readonly<Record<string, string>> | undefined

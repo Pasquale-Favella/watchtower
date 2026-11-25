@@ -2,6 +2,9 @@
 
 Status: accepted
 
+> **Amended by [ADR 0048](0048-harness-settings-and-maintenance.md):** live discovery stays authoritative, but users
+> may add custom model slugs and hide, favourite and order models per Harness.
+
 > **Superseded in part (ADR 0045):** the `coach:run` wire with `modelId`/`modeId`, the `runtime.ts` seam and its
 > typed provider boundary, and the coach-only renderer components are removed. Model and mode selection now follows the
 > Workspace agent picker and Harness Connections.

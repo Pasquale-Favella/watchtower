@@ -40,6 +40,8 @@ const argumentsSchema = Schema.Array(argumentSchema)
       return bytes <= MAX_ARGUMENT_BYTES || `Encoded argument list exceeds ${MAX_ARGUMENT_BYTES} bytes.`
     }),
   )
+/** Launch-argument list rules (NUL and credential-looking arguments rejected), shared with Harness Settings. */
+export const harnessArgumentsSchema = argumentsSchema
 const secretReferencesSchema = Schema.Array(boundedText(256)).check(Schema.isMaxLength(MAX_SECRET_REFERENCES))
 
 export const acpHarnessConnectionSchema = Schema.Struct({

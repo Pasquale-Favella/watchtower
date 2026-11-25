@@ -29,6 +29,10 @@ const status: UpdateStatus = {
   installSupported: true,
   progress: null,
   message: null,
+  releaseName: null,
+  releaseNotes: null,
+  releaseDate: null,
+  checkedAt: null,
 }
 const harnesses: CoachHarnessRow[] = [
   {
@@ -727,5 +731,45 @@ describe('main lifecycle RPC hub', () => {
     if (interrupted.exit._tag !== 'Failure') throw new Error('Expected interrupted snapshot')
     expect(Cause.hasInterruptsOnly(interrupted.exit.cause)).toBe(true)
     expect(interrupted.subscribers).toBe(0)
+  })
+
+  it('delivers Harness Settings and Maintenance changes to app harness subscribers only', async () => {
+    const settings = {
+      automaticUpdateChecks: false,
+      encryptionAvailable: true,
+      harnesses: { codex: { enabled: false } },
+    }
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const hub = yield* LifecycleHub
+        const seen = yield* Effect.all([Deferred.make<undefined>(), Deferred.make<undefined>()])
+        const collect = (role: 'app' | 'panel', signal: Deferred.Deferred<undefined>, take: number) =>
+          Effect.forkChild(
+            Stream.runCollect(
+              hub.events(role, role === 'app' ? ['harnesses'] : undefined).pipe(
+                Stream.tap(frame => (frame._tag === 'Snapshot' ? Deferred.succeed(signal, undefined) : Effect.void)),
+                Stream.take(take),
+              ),
+            ),
+            { startImmediately: true },
+          )
+        const app = yield* collect('app', required(seen[0]), 3)
+        const panel = yield* collect('panel', required(seen[1]), 2)
+        yield* Effect.all(seen.map(signal => Deferred.await(signal)))
+        yield* hub.publish({ _tag: 'HarnessSettingsChanged', settings })
+        yield* hub.publish({ _tag: 'HarnessMaintenanceChanged', rows: [] })
+        yield* hub.publish(progressEvent('claude'))
+        return { app: yield* Fiber.join(app), panel: yield* Fiber.join(panel) }
+      }).pipe(Effect.provide(lifecycleLayer({ epoch: 'epoch-harness-settings', readSnapshot: reader() }))),
+    )
+    expect(result.app[1]).toMatchObject({
+      _tag: 'Event',
+      envelope: { event: { _tag: 'HarnessSettingsChanged', settings } },
+    })
+    expect(result.app[2]).toMatchObject({
+      _tag: 'Event',
+      envelope: { event: { _tag: 'HarnessMaintenanceChanged', rows: [] } },
+    })
+    expect(result.panel[1]).toMatchObject({ _tag: 'Event', envelope: { sequence: 3, event: { _tag: 'ScanProgress' } } })
   })
 })

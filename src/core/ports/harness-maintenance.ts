@@ -1,0 +1,54 @@
+import * as Context from 'effect/Context'
+import type * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+
+import type { HarnessMaintenanceRow, HarnessMaintenanceRows } from '@/shared/schemas/harness-maintenance.js'
+import type { HarnessKind } from '@/shared/schemas/harness-settings.js'
+
+/** Typed Harness Maintenance failures (ADR 0048). The RPC layer maps each code to a fixed message. */
+export class HarnessMaintenanceError extends Schema.TaggedError<HarnessMaintenanceError>()('HarnessMaintenanceError', {
+  code: Schema.Literals(['not-detected', 'not-updatable', 'busy', 'check-failed', 'update-failed']),
+}) {}
+
+/** Version advisories, installation ownership and the explicit Harness update (ADR 0048 §4, §6). */
+export interface HarnessMaintenanceService {
+  /** Cached rows; never runs a package manager. */
+  readonly list: Effect.Effect<HarnessMaintenanceRows>
+  /** Explicit check of one kind (or every enabled, detected kind); bypasses the latest-version cache. */
+  readonly check: (kind?: HarnessKind) => Effect.Effect<HarnessMaintenanceRows, HarnessMaintenanceError>
+  /** Clears cached checks and drops idle rows for one kind, or for all kinds. */
+  readonly invalidate: (kind?: HarnessKind) => Effect.Effect<void>
+  /** Queues the update of one kind and returns its row at once; progress is published as row changes.
+   *  The update fiber belongs to the service, so it outlives the caller. */
+  readonly update: (kind: HarnessKind) => Effect.Effect<HarnessMaintenanceRow, HarnessMaintenanceError>
+}
+
+export class HarnessMaintenance extends Context.Service<HarnessMaintenance, HarnessMaintenanceService>()(
+  'watchtower/core/HarnessMaintenance',
+) {}
+
+/** In-process identity issued by the gate for one active session. */
+export type HarnessSessionAdmission = symbol
+
+/**
+ * Keeps a Harness update and the Agent Sessions of the same kind apart (ADR 0048 §6).
+ * Sessions share the installation; an update waits for in-flight sessions to drain and holds new ones
+ * until it finishes.
+ */
+export interface HarnessInstallationGateService {
+  /**
+   * Runs session work with its own permit. An active same-kind parent admission lets it enter during a drain.
+   * An invalid admission takes the normal path through the gate.
+   */
+  readonly withSession: <A, E, R>(
+    kind: HarnessKind,
+    session: Effect.Effect<A, E, R> | ((admission: HarnessSessionAdmission) => Effect.Effect<A, E, R>),
+    parentAdmission?: HarnessSessionAdmission,
+  ) => Effect.Effect<A, E, R>
+  /** Runs an update after the kind's in-flight sessions finish; new sessions queue behind it. */
+  readonly exclusive: <A, E, R>(kind: HarnessKind, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+}
+
+export class HarnessInstallationGate extends Context.Service<HarnessInstallationGate, HarnessInstallationGateService>()(
+  'watchtower/core/HarnessInstallationGate',
+) {}
