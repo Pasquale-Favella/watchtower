@@ -1,11 +1,22 @@
 import { RotateCcw } from 'lucide-react'
-import { type ReactNode, useRef } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/renderer/components/ui/alert-dialog'
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon'
 import { cn } from '@/renderer/shared/lib/utils'
+import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 
 import { useDraft } from './harness-pane-hooks'
 import type { HarnessTone } from './harness-state'
@@ -30,14 +41,93 @@ export function ToneDot({ tone, className }: { readonly tone: HarnessTone; reado
   )
 }
 
-export function KindIcon({ kind, accentColor }: { readonly kind: string; readonly accentColor: string | null }) {
+/** The driver glyph with a small badge in the instance's accent colour (when it has one). */
+export function InstanceIcon({
+  driver,
+  accentColor,
+  iconUrl,
+  className,
+}: {
+  readonly driver: HarnessDriver
+  readonly accentColor: string | null
+  readonly iconUrl?: string | null
+  readonly className?: string
+}) {
   return (
-    <span
-      className="text-muted-foreground flex size-5 shrink-0 items-center justify-center"
-      style={accentColor ? { color: accentColor } : undefined}
-    >
-      <HarnessIcon kind={kind} className="size-4" />
+    <span className={cn('relative flex size-5 shrink-0 items-center justify-center', className)}>
+      <HarnessIcon kind={driver} iconUrl={iconUrl} className="text-foreground/80 size-4" />
+      {accentColor && (
+        <span
+          aria-hidden="true"
+          data-accent-badge
+          className="ring-background absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2"
+          style={{ background: accentColor }}
+        />
+      )}
     </span>
+  )
+}
+
+/** An icon button that asks in a dialog before it runs a destructive or hard-to-undo action. */
+export function ConfirmIconButton({
+  icon,
+  label,
+  title,
+  description,
+  confirmLabel,
+  tone = 'destructive',
+  disabled,
+  onConfirm,
+}: {
+  readonly icon: ReactNode
+  /** Accessible name and tooltip of the button. */
+  readonly label: string
+  readonly title: string
+  readonly description: string
+  readonly confirmLabel: string
+  readonly tone?: 'destructive' | 'default'
+  readonly disabled?: boolean
+  readonly onConfirm: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <TextTooltip
+        label={label}
+        trigger={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={label}
+            disabled={disabled}
+            onClick={() => setOpen(true)}
+          >
+            {icon}
+          </Button>
+        }
+      />
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{title}</AlertDialogTitle>
+            <AlertDialogDescription>{description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant={tone === 'destructive' ? 'destructive' : 'default'}
+              onClick={() => {
+                setOpen(false)
+                onConfirm()
+              }}
+            >
+              {confirmLabel}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
 
@@ -58,6 +148,16 @@ export function Section({
       </div>
       <div className="border-border divide-border flex flex-col divide-y rounded-lg border">{children}</div>
     </section>
+  )
+}
+
+/** A read-only label and value row of a settings card. */
+export function InfoRow({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4 px-3 py-2">
+      <span className="text-foreground text-[12.5px] font-medium">{label}</span>
+      <span className="text-muted-foreground min-w-0 text-right text-[11.5px] break-words">{children}</span>
+    </div>
   )
 }
 

@@ -309,7 +309,8 @@ export function useAcpRegistryStore(request: AcpRegistrySearchInput | null) {
   }
 }
 
-/** The Managed Runtime install of one driver (Antigravity today) and its commands. */
+/** The Managed Runtime install of one driver (Antigravity today) and its commands. `refresh` re-runs the state
+ *  query, so a failed load can be retried. */
 export function useHarnessInstallStore(driver: HarnessDriver | null) {
   const registry = useContext(RegistryContext)
   const request = useMemo(() => (driver === null ? null : { driver }), [driver])
@@ -322,7 +323,9 @@ export function useHarnessInstallStore(driver: HarnessDriver | null) {
     (input: { readonly driver: HarnessDriver }) => removeHarnessInstall(registry, input),
     [registry],
   )
-  return { state: useRemoteQuery(harnessInstallStateQuery, request, harnessInstallKey), start, cancel, remove }
+  const reload = useAtomSet(harnessInstallStateQuery.refreshAtom)
+  const refresh = useCallback(() => reload(), [reload])
+  return { state: useRemoteQuery(harnessInstallStateQuery, request, harnessInstallKey), refresh, start, cancel, remove }
 }
 
 /** Sign-in of one Harness Instance and its commands. The renderer never receives a secret back. */
@@ -340,8 +343,12 @@ export function useHarnessAuthStore(instanceId: HarnessInstanceId | null) {
     (input: { readonly instanceId: HarnessInstanceId }) => logoutHarnessAuth(registry, input),
     [registry],
   )
+  const reload = useAtomSet(harnessAuthStateQuery.refreshAtom)
+  const refresh = useCallback(() => reload(), [reload])
   return {
     state: useRemoteQuery(harnessAuthStateQuery, request, harnessAuthKey),
+    /** Re-runs the state query, so a failed load can be retried. */
+    refresh,
     start,
     respond,
     complete,

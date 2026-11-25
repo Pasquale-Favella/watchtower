@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import type { HarnessSettingsMutation, HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
+
 export interface ActionOutcome {
   readonly ok: boolean
   readonly message?: string
@@ -69,4 +71,70 @@ export function useDraft(value: string): readonly [string, (draft: string) => vo
     setDraft(value)
   }
   return [draft, setDraft]
+}
+
+export type SettingsWriteResult =
+  { readonly ok: true; readonly settings: HarnessSettingsView } | { readonly ok: false; readonly message: string }
+
+/** A mutation, or a function that builds one from the freshest saved settings (null skips the write). */
+export type SettingsWriteRequest =
+  HarnessSettingsMutation | ((settings: HarnessSettingsView | null) => HarnessSettingsMutation | null)
+
+export interface SerialSettingsWriter {
+  readonly write: (request: SettingsWriteRequest) => Promise<SettingsWriteResult>
+  /** Hands the saved view over; it only takes effect while no write is pending. */
+  readonly sync: (saved: HarnessSettingsView | null) => void
+}
+
+/**
+ * Runs settings writes one after another. An instance edit can replace the whole instance (a generated form
+ * field), so it must start from what the previous write left, not from the view that still lags behind it;
+ * otherwise a name saved a moment earlier would be written back as it was. Each write resolves with its own result,
+ * and a builder receives the settings the previous write returned (the saved view while nothing is pending).
+ */
+export function createSerialSettingsWriter(
+  update: (mutation: HarnessSettingsMutation) => Promise<SettingsWriteResult>,
+  initial: HarnessSettingsView | null,
+): SerialSettingsWriter {
+  let latest = initial
+  let pending = 0
+  let tail: Promise<unknown> = Promise.resolve()
+  const write = (request: SettingsWriteRequest): Promise<SettingsWriteResult> => {
+    pending += 1
+    const run = tail.then(async (): Promise<SettingsWriteResult> => {
+      const mutation = typeof request === 'function' ? request(latest) : request
+      if (mutation === null) {
+        return latest === null ? { ok: false, message: 'Settings are not loaded yet.' } : { ok: true, settings: latest }
+      }
+      const result = await update(mutation)
+      if (result.ok) latest = result.settings
+      return result
+    })
+    const settled = run.finally(() => {
+      pending -= 1
+    })
+    tail = settled.catch(() => undefined)
+    return settled
+  }
+  return {
+    write,
+    sync: saved => {
+      if (pending === 0) latest = saved
+    },
+  }
+}
+
+/**
+ * The page's serial settings writer (see `createSerialSettingsWriter`), following the saved view. `update` must be
+ * stable for the life of the component: the store's command is.
+ */
+export function useSerialSettingsWrites(
+  saved: HarnessSettingsView | null,
+  update: (mutation: HarnessSettingsMutation) => Promise<SettingsWriteResult>,
+): (request: SettingsWriteRequest) => Promise<SettingsWriteResult> {
+  const [writer] = useState(() => createSerialSettingsWriter(update, saved))
+  useEffect(() => {
+    writer.sync(saved)
+  }, [writer, saved])
+  return writer.write
 }

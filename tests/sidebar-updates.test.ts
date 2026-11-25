@@ -1,3 +1,4 @@
+import * as Schema from 'effect/Schema'
 import { describe, expect, it } from 'vitest'
 
 import { mergeHarnessEntries } from '@/renderer/features/settings/harness-state.js'
@@ -18,7 +19,11 @@ import {
   type UpdateEverythingPlan,
 } from '@/renderer/features/updates/update-everything.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
-import type { HarnessMaintenanceRow, HarnessVersionAdvisory } from '@/shared/schemas/harness-maintenance.js'
+import {
+  type HarnessMaintenanceRow,
+  harnessMaintenanceRowSchema,
+  type HarnessVersionAdvisory,
+} from '@/shared/schemas/harness-maintenance.js'
 import type { HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
 import type { UpdateStatus } from '@/shared/schemas/updates.js'
 
@@ -331,6 +336,18 @@ describe('resolveHarnessPill', () => {
       dismissAfterMs: 6000,
       dismissible: false,
     })
+  })
+
+  it('names a row after its instance when the row carries a display name', () => {
+    const row = { ...maintenance('claude', {}, state('running')), displayName: 'Claude Work' }
+    expect(resolveHarnessPill([row], { claude: 'Claude Code' }, options)?.title).toBe('Updating Claude Work')
+  })
+
+  it('decodes maintenance rows with and without a display name', () => {
+    const row = maintenance('claude', {}, state('running'))
+    const decode = Schema.decodeUnknownSync(harnessMaintenanceRowSchema)
+    expect(decode(JSON.parse(JSON.stringify({ ...row, displayName: 'Claude Work' }))).displayName).toBe('Claude Work')
+    expect(decode(JSON.parse(JSON.stringify(row))).displayName).toBeUndefined()
   })
 
   it('keeps failures until dismissed and opens that harness', () => {

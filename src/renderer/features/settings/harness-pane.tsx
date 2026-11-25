@@ -1,244 +1,352 @@
-import { ChevronRight, RefreshCw } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { LoaderCircle, Plus, RefreshCw, ServerCrash } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/renderer/components/ui/empty'
+import { ScrollArea } from '@/renderer/components/ui/scroll-area'
+import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { summarizeHarnessUpdates } from '@/renderer/features/updates/update-everything'
 import { useProvidersFocus } from '@/renderer/features/updates/use-providers-navigation'
 import { useTick } from '@/renderer/shared/hooks/use-tick'
 import { cn } from '@/renderer/shared/lib/utils'
-import type { HarnessKind, HarnessSettingsMutation } from '@/shared/schemas/harness-settings.js'
+import { type HarnessInstanceId, isHarnessKind } from '@/shared/schemas/harness-drivers.js'
 
+import { AddHarnessDialog } from './harness-add-dialog'
+import { VersionAdvisoryButton } from './harness-advisory'
 import { HarnessDetail } from './harness-detail'
-import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InlineError, KindIcon, ToneDot } from './harness-pane-parts'
+import { type ActionOutcome, type SettingsWriteRequest, useAction, useSerialSettingsWrites } from './harness-pane-hooks'
+import { InlineError, InstanceIcon } from './harness-pane-parts'
 import {
+  describeUpdateState,
   formatLastChecked,
-  groupHarnessEntries,
-  type HarnessEntry,
+  formatVersionLabel,
+  type HarnessInstanceItem,
+  instanceIconUrl,
+  isUpdateInFlight,
   latestCheckedAt,
-  mergeHarnessEntries,
-  resolveSelectedKind,
+  mergeHarnessInstances,
+  resolveSelectedInstanceId,
+  sortHarnessInstances,
   updateAllTooltip,
   updateCandidates,
 } from './harness-state'
-import { ConfirmRemove, PaneHeader } from './pane-parts'
-import { useHarnessMaintenanceStore, useHarnessRowsStore, useHarnessSettingsStore } from './use-settings-store'
+import { ConfirmRemove } from './pane-parts'
+import {
+  useHarnessInstancesStore,
+  useHarnessMaintenanceStore,
+  useHarnessRowsStore,
+  useHarnessSettingsStore,
+} from './use-settings-store'
 
-function ListRow({
-  entry,
+function ProviderListRow({
+  item,
   selected,
+  write,
   onSelect,
+  onUpdate,
 }: {
-  readonly entry: HarnessEntry
+  readonly item: HarnessInstanceItem
   readonly selected: boolean
+  readonly write: (request: SettingsWriteRequest) => Promise<ActionOutcome>
   readonly onSelect: () => void
+  readonly onUpdate: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
 }) {
+  const enableAction = useAction()
+  const attention = item.tone === 'warning' || item.tone === 'error'
+  const version = formatVersionLabel(item.version)
+  const progress = isUpdateInFlight(item.updateState) ? describeUpdateState(item.updateState, item.displayName) : null
   return (
     <li>
-      <button
-        type="button"
-        aria-current={selected ? 'true' : undefined}
-        onClick={onSelect}
+      <div
         className={cn(
-          'focus-visible:ring-ring/50 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-3',
-          selected ? 'bg-muted' : 'hover:bg-muted/50',
-          entry.tone === 'not-installed' && 'opacity-70',
+          'group relative flex min-h-16 items-center gap-3 px-3 py-2.5 transition-colors',
+          selected ? 'bg-foreground/[0.06]' : 'hover:bg-muted/25',
         )}
       >
-        <KindIcon kind={entry.kind} accentColor={entry.accentColor} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[12.5px] font-medium">{entry.displayName}</span>
-          {entry.version && (
-            <span className="text-muted-foreground flex items-center gap-1 truncate text-[10.5px]">
-              {entry.version}
-              {entry.updateAvailable && (
-                <Badge variant="secondary" className="h-4 px-1.5 text-[9.5px]">
-                  Update
-                </Badge>
+        <button
+          type="button"
+          aria-label={`Select ${item.displayName}`}
+          aria-pressed={selected}
+          className="focus-visible:ring-ring absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset"
+          onClick={onSelect}
+        />
+        <div
+          className={cn(
+            'pointer-events-none flex min-w-0 flex-1 items-start gap-3 transition-opacity',
+            !item.enabled && !selected && 'opacity-60 group-hover:opacity-100',
+          )}
+        >
+          <InstanceIcon
+            driver={item.driver}
+            accentColor={item.accentColor}
+            iconUrl={instanceIconUrl(item)}
+            className="mt-0.5"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="text-foreground truncate text-[12.5px] font-medium">{item.displayName}</span>
+              {version && (
+                <code className="text-muted-foreground max-w-24 shrink-0 truncate text-[11px]">{version}</code>
               )}
+              <VersionAdvisoryButton item={item} size="list" onUpdate={onUpdate} />
             </span>
-          )}
-          {!entry.version && entry.updateAvailable && (
-            <Badge variant="secondary" className="h-4 w-fit px-1.5 text-[9.5px]">
-              Update
-            </Badge>
-          )}
+            <span className="text-muted-foreground/80 mt-0.5 flex items-start gap-1.5 text-[11px] leading-normal">
+              {attention && !progress && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'mt-[0.4em] size-1.5 shrink-0 rounded-full',
+                    item.tone === 'error' ? 'bg-destructive' : 'bg-amber-500',
+                  )}
+                />
+              )}
+              <span aria-live="polite" className="line-clamp-2 [overflow-wrap:anywhere]">
+                {progress ?? (attention && item.detail ? `${item.headline} · ${item.detail}` : item.headline)}
+              </span>
+            </span>
+          </span>
+        </div>
+        <span className="relative flex shrink-0 items-center">
+          <Switch
+            checked={item.enabled}
+            disabled={enableAction.pending}
+            aria-label={`Enable ${item.displayName}`}
+            onCheckedChange={enabled =>
+              void enableAction.run(() => write({ _tag: 'set-enabled', instanceId: item.instanceId, enabled }))
+            }
+          />
         </span>
-        <ToneDot tone={entry.tone} />
-      </button>
+      </div>
+      <InlineError message={enableAction.error} />
     </li>
   )
 }
 
-/** Settings › Workspace › Providers: per-Harness configuration, status and updates. */
+/** Settings > Workspace > Providers: every Harness Instance, with its configuration, status and updates. */
 export function HarnessesPane(): React.JSX.Element {
   const harnessSettings = useHarnessSettingsStore()
+  const instances = useHarnessInstancesStore()
   const maintenance = useHarnessMaintenanceStore()
   const rows = useHarnessRowsStore()
-  const [selected, setSelected] = useState<HarnessKind | null>(null)
-  const [moreOpen, setMoreOpen] = useState(false)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [addOpen, setAddOpen] = useState(false)
+  const detailRef = useRef<HTMLDivElement>(null)
   const refreshAction = useAction()
   const checkAction = useAction()
   const updateAllAction = useAction()
   const now = useTick(30_000)
   useProvidersFocus(setSelected)
 
-  const view = harnessSettings.settings.data
+  const view = instances.settings.data
+  const settingsError = instances.settings.error
+  const write = useSerialSettingsWrites(view, harnessSettings.update)
   const maintenanceRows = maintenance.rows.data
-  const entries = useMemo(
-    () => mergeHarnessEntries({ settings: view, rows, maintenance: maintenanceRows }),
+  const items = useMemo(
+    () => sortHarnessInstances(mergeHarnessInstances({ settings: view, rows, maintenance: maintenanceRows })),
     [view, rows, maintenanceRows],
   )
-  const { detected, notInstalled } = groupHarnessEntries(entries)
-  const selectedKind = resolveSelectedKind(selected, entries)
-  const selectedEntry = entries.find(entry => entry.kind === selectedKind) ?? null
-  const candidates = updateCandidates(entries)
+  const selectedId = resolveSelectedInstanceId(selected, items)
+  const selectedItem = items.find(item => item.instanceId === selectedId) ?? null
+  const candidates = updateCandidates(items)
   const checkedAt = latestCheckedAt(maintenanceRows)
 
-  const patch = (change: HarnessSettingsMutation): Promise<ActionOutcome> => harnessSettings.update(change)
-  const check = (kind: HarnessKind): Promise<ActionOutcome> => maintenance.check({ instanceId: kind })
-  const update = (kind: HarnessKind): Promise<ActionOutcome> => maintenance.update({ instanceId: kind })
+  const check = (instanceId: HarnessInstanceId): Promise<ActionOutcome> => maintenance.check({ instanceId })
+  const update = (instanceId: HarnessInstanceId): Promise<ActionOutcome> => maintenance.update({ instanceId })
   // The same updates and the same outcome rules as "Update everything" in the sidebar.
   const updateAll = async (): Promise<ActionOutcome> => {
+    // Only default instances of command-line drivers have version rows today, so every candidate is a kind.
+    const kinds = candidates.map(item => item.instanceId).filter(isHarnessKind)
     const outcomes = await Promise.all(
-      candidates.map(async entry => ({
-        kind: entry.kind,
-        result: await maintenance.update({ instanceId: entry.kind }),
-      })),
+      kinds.map(async kind => ({ kind, result: await maintenance.update({ instanceId: kind }) })),
     )
-    const names = Object.fromEntries(entries.map(entry => [entry.kind, entry.displayName]))
+    const names = Object.fromEntries(items.map(item => [item.instanceId, item.displayName]))
     const { failures } = summarizeHarnessUpdates(outcomes, names)
     return failures.length === 0 ? { ok: true } : { ok: false, message: failures.join(' ') }
   }
+  const select = (instanceId: HarnessInstanceId) => {
+    setSelected(instanceId)
+    // Stacked layout: bring the detail into view; side by side it is already there.
+    requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'nearest' }))
+  }
 
-  const selectedInMore = selectedEntry !== null && selectedEntry.tone === 'not-installed'
+  const addButton = (
+    <TextTooltip
+      label="Add provider"
+      trigger={
+        <Button type="button" variant="ghost" size="icon-xs" aria-label="Add provider" onClick={() => setAddOpen(true)}>
+          <Plus />
+        </Button>
+      }
+    />
+  )
 
   return (
-    <div className="flex flex-col gap-4">
-      <PaneHeader
-        title="Providers"
-        subtitle="Configure the coding agents Watchtower can drive: where they run, their environment and models, and updates."
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <TextTooltip
-          label="Re-detect every Harness and re-check its status"
-          trigger={
+    <div className="@container/providers flex flex-col gap-4">
+      <section aria-label="Providers" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <h2 className="text-[13px] font-semibold tracking-tight">Providers</h2>
+              {addButton}
+            </div>
+            <p className="text-muted-foreground mt-0.5 text-[11px]">
+              Configure the coding agents Watchtower can drive: where they run, their environment and models, and
+              updates.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="outline"
               size="xs"
-              disabled={refreshAction.pending}
-              onClick={() => void refreshAction.run(() => harnessSettings.refresh(undefined))}
+              disabled={checkAction.pending}
+              onClick={() => void checkAction.run(() => maintenance.check({}))}
             >
-              <RefreshCw className={cn(refreshAction.pending && 'animate-spin')} />
-              Refresh
+              {checkAction.pending ? 'Checking…' : 'Check for updates'}
             </Button>
-          }
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          disabled={checkAction.pending}
-          onClick={() => void checkAction.run(() => maintenance.check({}))}
-        >
-          {checkAction.pending ? 'Checking…' : 'Check for updates'}
-        </Button>
-        {candidates.length === 0 ? (
-          <TextTooltip
-            label={updateAllTooltip(candidates)}
-            trigger={
-              <span>
-                <Button type="button" variant="outline" size="xs" disabled>
-                  Update all
+            <TextTooltip
+              label={updateAllTooltip(candidates)}
+              trigger={
+                <span>
+                  {candidates.length === 0 ? (
+                    <Button type="button" variant="outline" size="xs" disabled>
+                      Update all
+                    </Button>
+                  ) : (
+                    <ConfirmRemove
+                      label="Update all"
+                      tone="default"
+                      prompt={`Update ${candidates.length} ${candidates.length === 1 ? 'provider' : 'providers'}?`}
+                      onConfirm={() => void updateAllAction.run(updateAll)}
+                    />
+                  )}
+                </span>
+              }
+            />
+            <TextTooltip
+              label="Re-detect every provider and re-check its status"
+              trigger={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Refresh"
+                  disabled={refreshAction.pending}
+                  onClick={() => void refreshAction.run(() => harnessSettings.refresh(undefined))}
+                >
+                  <RefreshCw className={cn(refreshAction.pending && 'animate-spin')} />
+                  <span className="text-muted-foreground text-[11px]" aria-live="polite">
+                    {formatLastChecked(checkedAt, now)}
+                  </span>
                 </Button>
-              </span>
-            }
-          />
-        ) : (
-          <TextTooltip
-            label={updateAllTooltip(candidates)}
-            trigger={
-              <span>
-                <ConfirmRemove
-                  label="Update all"
-                  tone="default"
-                  prompt={`Update ${candidates.length} ${candidates.length === 1 ? 'Harness' : 'Harnesses'}?`}
-                  onConfirm={() => void updateAllAction.run(updateAll)}
-                />
-              </span>
-            }
-          />
+              }
+            />
+          </div>
+        </div>
+        <InlineError message={refreshAction.error ?? checkAction.error ?? updateAllAction.error} />
+        <QueryErrorNotice error={settingsError} hasData={view !== null} />
+        {maintenance.rows.error && (
+          <p role="status" className="text-muted-foreground text-[11px]">
+            Version checks are unavailable right now.
+          </p>
         )}
-        <span className="text-muted-foreground text-[11px]" aria-live="polite">
-          {formatLastChecked(checkedAt, now)}
-        </span>
-      </div>
-      <InlineError message={refreshAction.error ?? checkAction.error ?? updateAllAction.error} />
-      <QueryErrorNotice error={harnessSettings.settings.error} hasData={view !== null} />
-      {maintenance.rows.error && (
-        <p role="status" className="text-muted-foreground text-[11px]">
-          Version checks are unavailable right now.
-        </p>
-      )}
 
-      {view === null && !harnessSettings.settings.error && (
-        <p className="text-muted-foreground text-[11.5px]" role="status">
-          Loading providers…
-        </p>
-      )}
-      {view !== null && (
-        <div className="grid grid-cols-[10.5rem_minmax(0,1fr)] gap-4">
-          <nav aria-label="Providers" className="flex flex-col gap-2 self-start">
-            <ul className="flex flex-col gap-0.5">
-              {detected.map(entry => (
-                <ListRow
-                  key={entry.kind}
-                  entry={entry}
-                  selected={entry.kind === selectedKind}
-                  onSelect={() => setSelected(entry.kind)}
-                />
-              ))}
-            </ul>
-            {notInstalled.length > 0 && (
-              <Collapsible open={moreOpen || selectedInMore} onOpenChange={setMoreOpen}>
-                <CollapsibleTrigger className="text-muted-foreground hover:text-foreground flex w-full items-center gap-1 px-2 py-1 text-[11px] font-medium">
-                  <ChevronRight
-                    className={cn('size-3 transition-transform', (moreOpen || selectedInMore) && 'rotate-90')}
-                  />
-                  More ({notInstalled.length})
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <ul className="flex flex-col gap-0.5">
-                    {notInstalled.map(entry => (
-                      <ListRow
-                        key={entry.kind}
-                        entry={entry}
-                        selected={entry.kind === selectedKind}
-                        onSelect={() => setSelected(entry.kind)}
+        {view === null ? (
+          <div className="border-border flex min-h-64 rounded-lg border">
+            {settingsError ? (
+              <Empty role="alert">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <ServerCrash />
+                  </EmptyMedia>
+                  <EmptyTitle>Providers could not be loaded</EmptyTitle>
+                  <EmptyDescription>{settingsError}</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <Empty role="status" aria-live="polite">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <LoaderCircle className="animate-spin" />
+                  </EmptyMedia>
+                  <EmptyTitle>Loading providers…</EmptyTitle>
+                </EmptyHeader>
+              </Empty>
+            )}
+          </div>
+        ) : (
+          <div
+            // From a 48rem container the group is a fixed-height master/detail; below it the list stacks above the detail.
+            className="border-border overflow-hidden rounded-lg border @min-[48rem]/providers:grid @min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem] @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]"
+          >
+            <div className="border-border/60 bg-muted/10 border-b @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
+              <ScrollArea className="max-h-72 @min-[48rem]/providers:max-h-none @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1">
+                <nav aria-label="Providers">
+                  <ul className="divide-border/50 divide-y">
+                    {items.map(item => (
+                      <ProviderListRow
+                        key={item.instanceId}
+                        item={item}
+                        selected={item.instanceId === selectedId}
+                        write={write}
+                        onSelect={() => select(item.instanceId)}
+                        onUpdate={update}
                       />
                     ))}
                   </ul>
-                </CollapsibleContent>
-              </Collapsible>
-            )}
-          </nav>
-          {selectedEntry && (
-            <HarnessDetail
-              key={selectedEntry.kind}
-              entry={selectedEntry}
-              encryptionAvailable={view.encryptionAvailable}
-              onPatch={patch}
-              onCheck={check}
-              onUpdate={update}
-            />
-          )}
-        </div>
-      )}
+                </nav>
+                <button
+                  type="button"
+                  className="text-muted-foreground hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground border-border/50 flex w-full cursor-pointer items-center gap-3 border-t px-3 py-3 text-left text-[12.5px] transition-colors outline-none"
+                  onClick={() => setAddOpen(true)}
+                >
+                  <Plus className="size-4 shrink-0" />
+                  Add provider
+                </button>
+              </ScrollArea>
+            </div>
+            <div ref={detailRef} data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
+              {selectedItem ? (
+                <ScrollArea className="@min-[48rem]/providers:h-full">
+                  <div className="p-4">
+                    <HarnessDetail
+                      key={selectedItem.instanceId}
+                      item={selectedItem}
+                      encryptionAvailable={view.encryptionAvailable}
+                      write={write}
+                      onCheck={check}
+                      onUpdate={update}
+                    />
+                  </div>
+                </ScrollArea>
+              ) : (
+                <Empty className="min-h-64">
+                  <EmptyHeader>
+                    <EmptyTitle>No providers configured</EmptyTitle>
+                    <EmptyDescription>Add a provider to choose its settings here.</EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button type="button" size="xs" onClick={() => setAddOpen(true)}>
+                      <Plus /> Add provider
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <AddHarnessDialog open={addOpen} onOpenChange={setAddOpen} onCreated={id => select(id)} />
     </div>
   )
 }

@@ -16,15 +16,20 @@ async function openProviders(window: Page): Promise<Locator> {
   return dialog
 }
 
-/** Selects Codex in the Providers list (expanding "More" when it is not detected) and returns its settings region. */
+/** Selects Codex in the Providers list and returns its settings region. */
 async function selectCodex(dialog: Locator): Promise<Locator> {
   const list = dialog.getByRole('navigation', { name: 'Providers', exact: true })
-  const more = list.getByRole('button', { name: /^More \(\d+\)$/ })
-  if ((await more.count()) > 0 && (await more.getAttribute('aria-expanded')) !== 'true') await more.click()
-  await list.getByRole('button', { name: /^Codex\b/ }).click()
+  await list.getByRole('button', { name: 'Select Codex', exact: true }).click()
   const region = dialog.getByRole('region', { name: 'Codex settings', exact: true })
   await expect(region).toBeVisible()
   return region
+}
+
+/** Resets Codex through the header icon and its confirmation; the icon is gone once nothing differs from the default. */
+async function resetCodex(dialog: Locator, codex: Locator) {
+  await codex.getByRole('button', { name: 'Reset Codex to defaults', exact: true }).click()
+  await dialog.page().getByRole('alertdialog').getByRole('button', { name: 'Reset to defaults', exact: true }).click()
+  await expect(codex.getByRole('button', { name: 'Reset Codex to defaults', exact: true })).toHaveCount(0)
 }
 
 test('Providers pane persists a Harness enablement and binary path across a reopen', async () => {
@@ -33,7 +38,8 @@ test('Providers pane persists a Harness enablement and binary path across a reop
     const dialog = await openProviders(window)
     const codex = await selectCodex(dialog)
 
-    const enabled = codex.getByRole('switch', { name: 'Enabled', exact: true })
+    // The enable switch sits on the Codex row of the list, beside the detail.
+    const enabled = dialog.getByRole('switch', { name: 'Enable Codex', exact: true })
     await expect(enabled).toBeChecked()
     const binary = codex.getByRole('textbox', { name: 'Binary path', exact: true })
     await binary.fill(BINARY_PATH)
@@ -49,7 +55,7 @@ test('Providers pane persists a Harness enablement and binary path across a reop
 
     const reopened = await openProviders(window)
     const codexAgain = await selectCodex(reopened)
-    await expect(codexAgain.getByRole('switch', { name: 'Enabled', exact: true })).not.toBeChecked()
+    await expect(reopened.getByRole('switch', { name: 'Enable Codex', exact: true })).not.toBeChecked()
     await expect(codexAgain.getByRole('textbox', { name: 'Binary path', exact: true })).toHaveValue(BINARY_PATH)
     await reopened.getByRole('button', { name: 'Done', exact: true }).click()
   })
@@ -86,9 +92,7 @@ test('Providers pane saves environment variables, survives Refresh, and resets t
     await expect(variable).toBeVisible()
     await expect(value).toHaveValue('on')
 
-    await codex.getByRole('button', { name: 'Reset to defaults', exact: true }).click()
-    await codex.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(codex.getByRole('button', { name: 'Reset to defaults', exact: true })).toBeDisabled()
+    await resetCodex(dialog, codex)
     await expect(binary).toHaveValue('')
 
     // Reset is saved in main: the variable and the binary path are gone after a reopen.
@@ -116,8 +120,7 @@ test('Reset removes the variable row from the open Environment section', async (
     const codex = await selectCodex(dialog)
     const { variable } = await addVariable(codex)
 
-    await codex.getByRole('button', { name: 'Reset to defaults', exact: true }).click()
-    await codex.getByRole('button', { name: 'Confirm', exact: true }).click()
+    await resetCodex(dialog, codex)
     await expect(variable).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()
   })

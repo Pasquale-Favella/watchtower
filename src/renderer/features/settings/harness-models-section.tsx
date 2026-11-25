@@ -28,11 +28,18 @@ import {
 } from './harness-state'
 import type { HarnessDiscoveredModels } from './use-settings-store'
 
-const STATE_MESSAGES: Record<HarnessDiscoveredModels['state'], string | null> = {
-  loading: 'Loading models…',
-  listed: null,
-  session: 'This Harness only lists models while a session is open. Custom models are always available.',
-  unavailable: 'Models are not available right now. Custom models still work.',
+/** What the section says for each discovery state; `custom` is the sentence about custom models, if they apply. */
+function stateMessage(state: HarnessDiscoveredModels['state'], custom: string): string | null {
+  switch (state) {
+    case 'loading':
+      return 'Loading models…'
+    case 'listed':
+      return null
+    case 'session':
+      return `This Harness only lists models while a session is open.${custom}`
+    case 'unavailable':
+      return `Models are not available right now.${custom}`
+  }
 }
 
 /** Whether the Harness can list models at all: a disabled or missing one has no connection, which is not an error. */
@@ -50,6 +57,8 @@ interface Props {
     readonly order: readonly string[]
   }) => Promise<ActionOutcome>
   readonly onSaveCustomModels: (next: readonly HarnessCustomModel[]) => Promise<ActionOutcome>
+  /** False for a driver that takes no custom model slugs (Antigravity): the Add model control and its note go away. */
+  readonly allowCustomModels?: boolean
 }
 
 /** Models the picker offers for this Harness: live discovery plus the user's favourites, order, hidden and custom ones. */
@@ -61,6 +70,7 @@ export function HarnessModelsSection({
   preferences,
   onSavePreferences,
   onSaveCustomModels,
+  allowCustomModels = true,
 }: Props) {
   const action = useAction()
   const [filter, setFilter] = useState('')
@@ -92,12 +102,13 @@ export function HarnessModelsSection({
   const allHidden =
     builtInCount > 0 && list.rows.filter(row => !row.isCustom && !row.unreported).every(row => row.hidden)
   const takenSlugs = new Set(list.rows.map(row => row.slug))
-  const stateMessage =
+  const customNote = allowCustomModels ? ' Custom models still work.' : ''
+  const message =
     availability === 'disabled'
-      ? `${harnessName} is disabled, so its models are not listed. Custom models still work.`
+      ? `${harnessName} is disabled, so its models are not listed.${customNote}`
       : availability === 'not-installed'
-        ? `${harnessName} is not installed, so its models are not listed. Custom models still work.`
-        : (STATE_MESSAGES[discovered.state] ?? `Models ${harnessName} offers in the model picker.`)
+        ? `${harnessName} is not installed, so its models are not listed.${customNote}`
+        : (stateMessage(discovered.state, customNote) ?? `Models ${harnessName} offers in the model picker.`)
 
   return (
     <Section
@@ -122,15 +133,23 @@ export function HarnessModelsSection({
           >
             Disable all
           </Button>
-          <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => setEditor({ editing: null })}>
-            <Plus /> Add model
-          </Button>
+          {allowCustomModels && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={busy}
+              onClick={() => setEditor({ editing: null })}
+            >
+              <Plus /> Add model
+            </Button>
+          )}
         </div>
       }
     >
       <div className="text-muted-foreground flex items-center justify-between gap-2 px-3 py-2 text-[11px]">
         <span>
-          {stateMessage}
+          {message}
           {availability === 'available' && discovered.state === 'unavailable' && (
             <>
               {' '}
@@ -153,7 +172,7 @@ export function HarnessModelsSection({
           />
         </div>
       )}
-      {editor && (
+      {editor && allowCustomModels && (
         <CustomModelForm
           key={editor.editing ?? 'new'}
           kind={kind}

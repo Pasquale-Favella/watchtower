@@ -7,6 +7,7 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createHarnessMaintenanceAtoms } from '@/renderer/features/settings/harness-maintenance-atoms.js'
+import { createSerialSettingsWriter } from '@/renderer/features/settings/harness-pane-hooks.js'
 import {
   editEnvironmentDraftValue,
   environmentDraftsToInput,
@@ -14,7 +15,7 @@ import {
   isEnvironmentUnchanged,
   mergeHarnessEntries,
   reconcileEnvironmentDrafts,
-  resolveSelectedKind,
+  resolveSelectedInstanceId,
   setDraftSensitive,
 } from '@/renderer/features/settings/harness-state.js'
 import { consumeProvidersFocus, providersFocusAtom } from '@/renderer/features/updates/harness-pill-atoms.js'
@@ -128,6 +129,70 @@ describe('concurrent Harness commands', () => {
   })
 })
 
+describe('serial settings writes', () => {
+  const view = (displayName?: string): HarnessSettingsView => ({
+    automaticUpdateChecks: true,
+    encryptionAvailable: true,
+    instances: { claude: displayName === undefined ? { driver: 'claude' } : { driver: 'claude', displayName } },
+  })
+
+  it('runs writes one at a time and starts each from what the previous one left', async () => {
+    const seen: Array<string | undefined> = []
+    const releases: Array<() => void> = []
+    const writer = createSerialSettingsWriter(
+      mutation =>
+        new Promise(resolve => {
+          const name = mutation._tag === 'set-identity' ? (mutation.displayName ?? undefined) : undefined
+          releases.push(() => resolve({ ok: true, settings: view(name) }))
+        }),
+      view(),
+    )
+    const first = writer.write({ _tag: 'set-identity', instanceId: 'claude', displayName: 'Work', accentColor: null })
+    const second = writer.write(settings => {
+      seen.push(settings?.instances['claude']?.displayName)
+      return { _tag: 'set-enabled', instanceId: 'claude', enabled: false }
+    })
+    await Promise.resolve()
+    // The second write has not started: the first is still in flight.
+    expect(releases).toHaveLength(1)
+    expect(seen).toEqual([])
+    releases[0]?.()
+    await first
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
+    expect(seen).toEqual(['Work'])
+    releases[1]?.()
+    expect((await second).ok).toBe(true)
+  })
+
+  it('follows the saved view only while nothing is pending and skips a write the builder declines', async () => {
+    const update = vi.fn(async () => ({ ok: true as const, settings: view('Sent') }))
+    const writer = createSerialSettingsWriter(update, null)
+    expect(await writer.write(() => null)).toEqual({ ok: false, message: 'Settings are not loaded yet.' })
+    writer.sync(view('Saved'))
+    const seen: Array<string | undefined> = []
+    await writer.write(settings => {
+      seen.push(settings?.instances['claude']?.displayName)
+      return null
+    })
+    expect(seen).toEqual(['Saved'])
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('keeps going after a failed write and resolves it with its own failure', async () => {
+    const update = vi
+      .fn<
+        (mutation: unknown) => Promise<{ ok: false; message: string } | { ok: true; settings: HarnessSettingsView }>
+      >()
+      .mockResolvedValueOnce({ ok: false, message: 'Busy.' })
+      .mockResolvedValueOnce({ ok: true, settings: view('After') })
+    const writer = createSerialSettingsWriter(update, view())
+    const failed = writer.write({ _tag: 'set-enabled', instanceId: 'claude', enabled: false })
+    const next = writer.write({ _tag: 'set-enabled', instanceId: 'claude', enabled: true })
+    expect(await failed).toEqual({ ok: false, message: 'Busy.' })
+    expect((await next).ok).toBe(true)
+  })
+})
+
 describe('stored secrets in the environment editor', () => {
   const saved = [{ name: 'SECRET', sensitive: true as const, value: { redacted: true as const } }]
   const secret = () => {
@@ -231,7 +296,7 @@ describe('Providers focus', () => {
     expect(registry.get(providersFocusAtom)).toBeNull()
     expect(consumeProvidersFocus(registry, select)).toBe(false)
     const entries = mergeHarnessEntries({ settings, rows, maintenance: null })
-    expect(resolveSelectedKind(selected, entries)).toBe('codex')
+    expect(resolveSelectedInstanceId(selected, entries)).toBe('codex')
     registry.dispose()
   })
 })

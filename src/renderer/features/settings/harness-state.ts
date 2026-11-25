@@ -1,6 +1,21 @@
 import * as Schema from 'effect/Schema'
 
+import { acpRegistryIconUrlForAgent } from '@/renderer/features/coach-skills/acp-registry-icon-url'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
+import {
+  type HarnessConfigFormField,
+  type HarnessConfigKey,
+  type HarnessInstanceConfigInput,
+  harnessInstanceConfigInputSchema,
+  type HarnessInstanceConfigView,
+  harnessSecretConfigKeys,
+} from '@/shared/schemas/harness-driver-config.js'
+import {
+  type HarnessDriver,
+  harnessDriverInfo,
+  type HarnessInstanceId,
+  isHarnessKind,
+} from '@/shared/schemas/harness-drivers.js'
 import type {
   HarnessMaintenanceRow,
   HarnessUpdateState,
@@ -15,29 +30,18 @@ import {
   harnessEnvironmentNameSchema,
   type HarnessEnvironmentVariableInput,
   type HarnessEnvironmentVariableView,
+  type HarnessInstanceConfig,
   type HarnessInstanceView,
   type HarnessKind,
   harnessLaunchArgsSchema,
   type HarnessSettingsView,
+  listHarnessInstances,
 } from '@/shared/schemas/harness-settings.js'
 
-/** Display name of each Harness kind before the user renames it (mirrors the harness specs). */
-export const HARNESS_DEFAULT_NAMES: Record<HarnessKind, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  opencode: 'OpenCode',
-  grok: 'Grok Build',
-  gemini: 'Gemini CLI',
-  goose: 'Goose',
-  qwen: 'Qwen Code',
-  kimi: 'Kimi CLI',
-  copilot: 'GitHub Copilot CLI',
-  cline: 'Cline',
-  'kilo-code': 'Kilo Code',
-  cursor: 'Cursor Agent',
-  droid: 'Droid',
-  pi: 'Pi',
-}
+/** Display name of each Harness kind before the user renames it (the driver catalog label). */
+export const HARNESS_DEFAULT_NAMES: Record<HarnessKind, string> = Object.fromEntries(
+  HARNESS_KINDS.map(kind => [kind, harnessDriverInfo(kind).label]),
+) as Record<HarnessKind, string>
 
 export const HARNESS_ACCENT_PRESETS = [
   '#ef4444',
@@ -69,11 +73,17 @@ export interface HarnessAuthSummary {
   readonly loginCommand: string | null
 }
 
-export interface HarnessEntry {
-  readonly kind: HarnessKind
+/** One Harness Instance as the Providers page shows it: settings, lifecycle row and maintenance row merged. */
+export interface HarnessInstanceItem {
+  readonly instanceId: HarnessInstanceId
+  readonly driver: HarnessDriver
+  /** The driver's default instance (its id equals the driver kind). Reset applies to it, delete to the others. */
+  readonly isDefault: boolean
+  /** The driver's name before the user renames the instance. */
   readonly defaultName: string
   readonly displayName: string
   readonly accentColor: string | null
+  readonly badgeLabel: string | null
   readonly enabled: boolean
   readonly tone: HarnessTone
   readonly headline: string
@@ -88,8 +98,12 @@ export interface HarnessEntry {
   readonly canUpdate: boolean
   readonly updateState: HarnessUpdateState | null
   readonly checkedAt: string | null
+  /** The stored instance; undefined for a default instance nobody has edited. */
   readonly settings: HarnessInstanceView | undefined
 }
+
+/** A default instance of a spec-backed Harness kind: what the sidebar update flow and "Update all" address. */
+export type HarnessEntry = HarnessInstanceItem & { readonly driver: HarnessKind; readonly kind: HarnessKind }
 
 export interface HarnessEntryInputs {
   readonly settings: HarnessSettingsView | null
@@ -126,61 +140,136 @@ function headlineFor(tone: HarnessTone, row: CoachHarnessRow | undefined): { hea
   }
 }
 
-/** Merges settings, lifecycle rows and maintenance rows into one entry per Harness kind (settings order). */
-export function mergeHarnessEntries(inputs: HarnessEntryInputs): HarnessEntry[] {
+/**
+ * Merges settings, lifecycle rows and maintenance rows into one item per Harness Instance: every driver's default
+ * instance first (driver order), then the instances the user added (stored order).
+ */
+export function mergeHarnessInstances(inputs: HarnessEntryInputs): HarnessInstanceItem[] {
   const rowsLoaded = inputs.rows !== null
-  return HARNESS_KINDS.map(kind => {
-    const settings = inputs.settings?.instances[kind]
-    const row = inputs.rows?.find(candidate => candidate.kind === kind)
-    const maintenance = inputs.maintenance?.find(candidate => candidate.instanceId === kind) ?? null
-    const advisory = maintenance?.advisory ?? null
-    const enabled = settings?.enabled !== false
-    const tone = toneFor(enabled, row, rowsLoaded)
-    const { headline, detail } = headlineFor(tone, row)
-    const updateAvailable = advisory?.status === 'behind_latest'
-    const installed = tone !== 'not-installed' && tone !== 'pending'
-    return {
-      kind,
-      defaultName: HARNESS_DEFAULT_NAMES[kind],
-      displayName: settings?.displayName ?? HARNESS_DEFAULT_NAMES[kind],
-      accentColor: settings?.accentColor ?? null,
-      enabled,
-      tone,
-      headline,
-      detail,
-      auth: tone === 'disabled' || tone === 'not-installed' ? null : authSummary(row),
-      version: row?.version ?? advisory?.currentVersion ?? null,
-      binaryPath: row?.binaryPath ?? null,
-      advisory,
-      updateAvailable,
-      canUpdate: updateAvailable && advisory?.canUpdate === true && enabled && installed,
-      updateState: maintenance?.updateState ?? null,
-      checkedAt: maintenance?.checkedAt ?? null,
-      settings,
-    }
-  })
+  return listHarnessInstances(inputs.settings?.instances ?? {}).map(
+    ({ instanceId, driver, isDefault, stored, enabled, instance }) => {
+      const info = harnessDriverInfo(driver)
+      const settings = stored ? instance : undefined
+      const row = inputs.rows?.find(candidate => candidate.instanceId === instanceId)
+      const maintenance = inputs.maintenance?.find(candidate => candidate.instanceId === instanceId) ?? null
+      const advisory = maintenance?.advisory ?? null
+      const tone = toneFor(enabled, row, rowsLoaded)
+      const { headline, detail } = headlineFor(tone, row)
+      const updateAvailable = advisory?.status === 'behind_latest'
+      const installed = tone !== 'not-installed' && tone !== 'pending'
+      return {
+        instanceId,
+        driver,
+        isDefault,
+        defaultName: info.label,
+        displayName: settings?.displayName ?? info.label,
+        accentColor: settings?.accentColor ?? null,
+        badgeLabel: info.badgeLabel ?? null,
+        enabled,
+        tone,
+        headline,
+        detail,
+        auth: tone === 'disabled' || tone === 'not-installed' ? null : authSummary(row),
+        version: row?.version ?? advisory?.currentVersion ?? null,
+        binaryPath: row?.binaryPath ?? null,
+        advisory,
+        updateAvailable,
+        canUpdate: updateAvailable && advisory?.canUpdate === true && enabled && installed,
+        updateState: maintenance?.updateState ?? null,
+        checkedAt: maintenance?.checkedAt ?? null,
+        settings,
+      }
+    },
+  )
 }
 
-export interface GroupedHarnessEntries {
-  readonly detected: readonly HarnessEntry[]
-  readonly notInstalled: readonly HarnessEntry[]
+/** The default instance of each spec-backed Harness kind, which the sidebar and "Update all" address by kind. */
+export function mergeHarnessEntries(inputs: HarnessEntryInputs): HarnessEntry[] {
+  return mergeHarnessInstances(inputs).flatMap(item =>
+    item.isDefault && isHarnessKind(item.driver) ? [{ ...item, driver: item.driver, kind: item.driver }] : [],
+  )
 }
 
-/** Detected Harnesses first; the ones that were not found collapse under "More". */
-export function groupHarnessEntries(entries: readonly HarnessEntry[]): GroupedHarnessEntries {
+/** Detected instances keep their order and the ones that were not found sink to the end of the list. */
+export function sortHarnessInstances<T extends Pick<HarnessInstanceItem, 'tone'>>(items: readonly T[]): T[] {
+  return [
+    ...items.filter(item => item.tone !== 'not-installed'),
+    ...items.filter(item => item.tone === 'not-installed'),
+  ]
+}
+
+/** Keeps the selection while it exists; otherwise the first detected instance, then the first one. */
+export function resolveSelectedInstanceId(
+  selected: string | null,
+  items: readonly Pick<HarnessInstanceItem, 'instanceId' | 'tone'>[],
+): HarnessInstanceId | null {
+  if (selected !== null && items.some(item => item.instanceId === selected)) return selected
+  return (items.find(item => item.tone !== 'not-installed') ?? items[0])?.instanceId ?? null
+}
+
+/** Only default instances of command-line drivers have version rows today (other ids answer "not detected"). */
+export function supportsMaintenance(item: Pick<HarnessInstanceItem, 'isDefault' | 'driver'>): boolean {
+  return item.isDefault && isHarnessKind(item.driver)
+}
+
+export interface AdvisoryPresentation {
+  readonly title: string
+  readonly detail: string
+  readonly updateCommand: string | null
+  readonly canUpdate: boolean
+}
+
+/** What the update-available popover says, or null when the instance is not behind its latest version. */
+export function advisoryPresentation(
+  item: Pick<HarnessInstanceItem, 'advisory' | 'updateAvailable' | 'enabled' | 'displayName'>,
+): AdvisoryPresentation | null {
+  const advisory = item.advisory
+  if (!item.updateAvailable || advisory === null) return null
+  const versions =
+    advisory.currentVersion && advisory.latestVersion
+      ? `${item.displayName} ${advisory.currentVersion} can be updated to ${advisory.latestVersion}.`
+      : advisory.latestVersion
+        ? `${item.displayName} ${advisory.latestVersion} is available.`
+        : `A newer version of ${item.displayName} is available.`
   return {
-    detected: entries.filter(entry => entry.tone !== 'not-installed'),
-    notInstalled: entries.filter(entry => entry.tone === 'not-installed'),
+    title: 'Update available',
+    detail: advisory.canUpdate
+      ? versions
+      : `${versions} ${advisory.manualReason ?? 'This installation has to be updated manually.'}`,
+    updateCommand: advisory.updateCommand,
+    canUpdate: advisory.canUpdate && item.enabled,
   }
 }
 
-/** Keeps the selection while it exists; otherwise the first detected Harness, then the first one. */
-export function resolveSelectedKind(
-  selected: HarnessKind | null,
-  entries: readonly HarnessEntry[],
-): HarnessKind | null {
-  if (selected !== null && entries.some(entry => entry.kind === selected)) return selected
-  return (entries.find(entry => entry.tone !== 'not-installed') ?? entries[0])?.kind ?? null
+/** A version as it reads beside a name: `1.2.3` becomes `v1.2.3`; other strings are shown as they are. */
+export function formatVersionLabel(version: string | null | undefined): string | null {
+  if (!version) return null
+  return /^\d/.test(version) ? `v${version}` : version
+}
+
+const EMAIL_PATTERN = /[^\s@]+@[^\s@]+\.[^\s@]+/
+
+/** The registry agent's own icon for an `acp-registry` instance that runs a registry agent; null otherwise. */
+export function instanceIconUrl(item: Pick<HarnessInstanceItem, 'driver' | 'settings'>): string | null {
+  const config = item.settings?.config
+  if (item.driver !== 'acp-registry' || config?.source === 'local') return null
+  return acpRegistryIconUrlForAgent(config?.agentId)
+}
+
+/** Hides most of an email address: `jane@example.com` becomes `j•••@e•••.com`. */
+export function maskEmail(email: string): string {
+  const at = email.indexOf('@')
+  const local = email.slice(0, at)
+  const domain = email.slice(at + 1)
+  const dot = domain.lastIndexOf('.')
+  return `${local.slice(0, 1)}•••@${domain.slice(0, 1)}•••${dot >= 0 ? domain.slice(dot) : ''}`
+}
+
+/** Splits an authentication label around the email address it names, when it names one. */
+export function splitAuthEmail(label: string): { prefix: string; email: string; suffix: string } | null {
+  const match = EMAIL_PATTERN.exec(label)
+  if (!match) return null
+  return { prefix: label.slice(0, match.index), email: match[0], suffix: label.slice(match.index + match[0].length) }
 }
 
 export function isUpdateInFlight(state: HarnessUpdateState | null): boolean {
@@ -188,11 +277,13 @@ export function isUpdateInFlight(state: HarnessUpdateState | null): boolean {
 }
 
 /** Harnesses "Update all" would update: one-click candidates that are not already updating. */
-export function updateCandidates(entries: readonly HarnessEntry[]): HarnessEntry[] {
+export function updateCandidates<T extends Pick<HarnessInstanceItem, 'canUpdate' | 'updateState'>>(
+  entries: readonly T[],
+): T[] {
   return entries.filter(entry => entry.canUpdate && !isUpdateInFlight(entry.updateState))
 }
 
-export function updateAllTooltip(candidates: readonly HarnessEntry[]): string {
+export function updateAllTooltip(candidates: readonly Pick<HarnessInstanceItem, 'displayName' | 'advisory'>[]): string {
   if (candidates.length === 0) return 'Every Harness Watchtower can update is already up to date.'
   const lines = candidates.map(entry => {
     const advisory = entry.advisory
@@ -281,6 +372,103 @@ export function launchArgsIssue(args: readonly string[]): string | null {
 
 export function isAccentColor(value: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(value)
+}
+
+// ── Generated runtime form ───────────────────────────────────────────────────
+
+/** The text a form field shows for `config`: a list becomes one entry per line, a secret never shows. */
+export function configFieldText(
+  config: HarnessInstanceConfigView | undefined,
+  field: Pick<HarnessConfigFormField, 'key' | 'secret'>,
+): string {
+  if (field.secret) return ''
+  const value: unknown = config?.[field.key]
+  if (Array.isArray(value)) return value.join('\n')
+  return typeof value === 'string' ? value : ''
+}
+
+export function configFieldSwitch(
+  config: HarnessInstanceConfigView | undefined,
+  field: Pick<HarnessConfigFormField, 'key'>,
+): boolean {
+  const value: unknown = config?.[field.key]
+  return value === true
+}
+
+/** True when a secret field has a value held (encrypted) in main. */
+export function configSecretStored(
+  config: HarnessInstanceConfigView | undefined,
+  field: Pick<HarnessConfigFormField, 'key'>,
+): boolean {
+  const value: unknown = config?.[field.key]
+  return typeof value === 'object' && value !== null && 'redacted' in value
+}
+
+export type ConfigCommit =
+  { readonly ok: true; readonly config: HarnessInstanceConfigInput } | { readonly ok: false; readonly message: string }
+
+const isConfigInput = Schema.is(harnessInstanceConfigInputSchema)
+
+function fieldIssue(field: HarnessConfigFormField): string {
+  if (field.control === 'args')
+    return `${field.label} cannot contain NUL characters, credential options or credential values.`
+  return `${field.label} is not valid. Check its length and remove NUL characters.`
+}
+
+/**
+ * The config after editing one generated form field, or the message to show. Text is trimmed; an emptied field is
+ * removed unless the annotation says `persist`; a secret is sent as typed (main encrypts it) and an emptied one is
+ * cleared. The whole config is checked against the same input schema main applies, so nothing invalid is sent.
+ */
+export function commitConfigField(
+  config: HarnessInstanceConfigView | undefined,
+  field: HarnessConfigFormField,
+  input: string | boolean,
+): ConfigCommit {
+  const { key } = field
+  const without: Record<string, unknown> = Object.fromEntries(
+    Object.entries(config ?? {}).filter(([name]) => name !== key),
+  )
+  const issue = (message: string): ConfigCommit => ({ ok: false, message })
+  let value: unknown
+  if (field.control === 'switch') {
+    value = input === true || field.clearWhenEmpty === 'persist' ? input === true : undefined
+  } else if (field.control === 'args') {
+    const args = normalizeLaunchArgs(String(input).split('\n'))
+    value = args.length > 0 || field.clearWhenEmpty === 'persist' ? args : undefined
+  } else {
+    const text = field.secret ? String(input) : String(input).trim()
+    if (text === '' && field.clearWhenEmpty === 'persist') return issue(`${field.label} cannot be empty.`)
+    value = text === '' ? undefined : text
+  }
+  const next = value === undefined ? without : { ...without, [key]: value }
+  return isConfigInput(next) ? { ok: true, config: next } : issue(fieldIssue(field))
+}
+
+/** The instance with `config` as its whole configuration (an empty one is left out), ready to write back. */
+export function withInstanceConfig(
+  instance: HarnessInstanceView,
+  config: HarnessInstanceConfigInput,
+): HarnessInstanceConfig {
+  const rest = Object.fromEntries(Object.entries(instance).filter(([name]) => name !== 'config'))
+  const base = { ...rest, driver: instance.driver }
+  return Object.keys(config).length > 0 ? { ...base, config } : base
+}
+
+/**
+ * The config as the page keeps it after a save was sent: every secret just typed is shown as stored. The plaintext
+ * lives only in the request, never in page state.
+ */
+export function redactSentSecrets(
+  driver: HarnessDriver,
+  config: HarnessInstanceConfigInput,
+): HarnessInstanceConfigView {
+  const secrets = new Set<HarnessConfigKey>(harnessSecretConfigKeys(driver))
+  return Object.fromEntries(
+    Object.entries(config).map(([key, value]) =>
+      secrets.has(key as HarnessConfigKey) && typeof value === 'string' ? [key, HARNESS_REDACTED_VALUE] : [key, value],
+    ),
+  ) as HarnessInstanceConfigView
 }
 
 // ── Environment variables ────────────────────────────────────────────────────

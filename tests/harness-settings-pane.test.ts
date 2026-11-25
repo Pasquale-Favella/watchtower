@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest'
 
+import {
+  acpRegistryIconUrlForAgent,
+  resolveAcpRegistryIconUrl,
+} from '@/renderer/features/coach-skills/acp-registry-icon-url.js'
 import { SETTINGS_PANES } from '@/renderer/features/settings/dialog-navigation.js'
 import {
+  advisoryPresentation,
   applyModelOrder,
   binaryPathIssue,
   buildModelList,
   checkCustomModel,
+  commitConfigField,
+  configFieldSwitch,
+  configFieldText,
+  configSecretStored,
   describeUpdateState,
   editEnvironmentDraftValue,
   emptyEnvironmentDraft,
@@ -13,24 +22,34 @@ import {
   environmentToDrafts,
   filterModelRows,
   formatLastChecked,
-  groupHarnessEntries,
+  formatVersionLabel,
+  instanceIconUrl,
   isEnvironmentUnchanged,
   latestCheckedAt,
   launchArgsIssue,
+  maskEmail,
   mergeHarnessEntries,
+  mergeHarnessInstances,
   modelCounts,
   modelCountsLabel,
   moveModel,
   nextHiddenForBulk,
   reconcileEnvironmentDrafts,
+  redactSentSecrets,
   renameEnvironmentDraft,
-  resolveSelectedKind,
+  resolveSelectedInstanceId,
   setDraftSensitive,
+  sortHarnessInstances,
+  splitAuthEmail,
+  supportsMaintenance,
   toggleSlug,
   updateAllTooltip,
   updateCandidates,
+  withInstanceConfig,
 } from '@/renderer/features/settings/harness-state.js'
+import { hexToHsv, hsvToHex, isHexColor } from '@/renderer/shared/lib/color.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
+import { harnessConfigFormFields } from '@/shared/schemas/harness-driver-config.js'
 import type { HarnessMaintenanceRow, HarnessVersionAdvisory } from '@/shared/schemas/harness-maintenance.js'
 import { HARNESS_KINDS, type HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
 
@@ -169,19 +188,233 @@ describe('mergeHarnessEntries', () => {
   })
 })
 
-describe('grouping and selection', () => {
-  const entries = mergeHarnessEntries({ settings: settings(), rows: [row('codex'), row('claude')], maintenance: null })
-
-  it('puts detected Harnesses first and the rest under More', () => {
-    const { detected, notInstalled } = groupHarnessEntries(entries)
-    expect(detected.map(entry => entry.kind)).toEqual(['claude', 'codex'])
-    expect(notInstalled).toHaveLength(HARNESS_KINDS.length - 2)
+describe('instances', () => {
+  const customInstance = (patch: Partial<HarnessSettingsView['instances'][string]> = {}) => ({
+    driver: 'claude' as const,
+    displayName: 'Work Claude',
+    ...patch,
   })
 
-  it('keeps a valid selection and otherwise falls back to the first detected Harness', () => {
-    expect(resolveSelectedKind('codex', entries)).toBe('codex')
-    expect(resolveSelectedKind(null, entries)).toBe('claude')
-    expect(resolveSelectedKind('claude', [])).toBeNull()
+  it('lists every default instance, then the ones the user added, with their own settings', () => {
+    const items = mergeHarnessInstances({
+      settings: settings({ claude_work: customInstance({ accentColor: '#3b82f6' }) }),
+      rows: [row('claude'), row('claude_work')],
+      maintenance: null,
+    })
+    expect(items.map(item => item.instanceId)).toEqual([...HARNESS_KINDS, 'antigravity', 'claude_work'])
+    const work = items.find(item => item.instanceId === 'claude_work')
+    expect(work).toMatchObject({
+      driver: 'claude',
+      isDefault: false,
+      displayName: 'Work Claude',
+      defaultName: 'Claude Code',
+      accentColor: '#3b82f6',
+      tone: 'ready',
+    })
+    expect(items.find(item => item.instanceId === 'claude')?.isDefault).toBe(true)
+  })
+
+  it('keeps Antigravity disabled until it is enabled and never lists a default for ACP agents', () => {
+    const items = mergeHarnessInstances({ settings: settings(), rows: [], maintenance: null })
+    expect(items.find(item => item.instanceId === 'antigravity')).toMatchObject({ enabled: false, tone: 'disabled' })
+    expect(items.some(item => item.driver === 'acp-registry')).toBe(false)
+    const enabled = mergeHarnessInstances({
+      settings: settings({ antigravity: { driver: 'antigravity', enabled: true } }),
+      rows: [],
+      maintenance: null,
+    })
+    expect(enabled.find(item => item.instanceId === 'antigravity')?.enabled).toBe(true)
+  })
+
+  it('only addresses command-line default instances by kind for the sidebar update flow', () => {
+    const entries = mergeHarnessEntries({
+      settings: settings({ claude_work: customInstance(), antigravity: { driver: 'antigravity', enabled: true } }),
+      rows: null,
+      maintenance: null,
+    })
+    expect(entries.map(entry => entry.kind)).toEqual([...HARNESS_KINDS])
+  })
+
+  it('matches lifecycle rows and maintenance rows by instance id', () => {
+    const items = mergeHarnessInstances({
+      settings: settings({ claude_work: customInstance() }),
+      rows: [row('claude', { version: '2.0.0' }), row('claude_work', { version: '1.0.0', message: 'Signed out' })],
+      maintenance: [maintenance('claude')],
+    })
+    expect(items.find(item => item.instanceId === 'claude_work')).toMatchObject({ version: '1.0.0', advisory: null })
+    expect(items.find(item => item.instanceId === 'claude')).toMatchObject({ version: '2.0.0', updateAvailable: true })
+    expect(items.filter(supportsMaintenance).map(item => item.instanceId)).toEqual(expect.arrayContaining(['claude']))
+    expect(items.find(item => item.instanceId === 'claude_work')).toMatchObject({ isDefault: false })
+    expect(items.filter(item => !supportsMaintenance(item)).map(item => item.instanceId)).toEqual([
+      'antigravity',
+      'claude_work',
+    ])
+  })
+
+  it('sorts detected instances first and keeps the rest in order', () => {
+    const items = mergeHarnessInstances({
+      settings: settings({ claude_work: customInstance() }),
+      rows: [row('codex'), row('claude_work')],
+      maintenance: null,
+    })
+    const sorted = sortHarnessInstances(items)
+    // Disabled Antigravity is not "not installed", so it keeps its place between the detected ones.
+    expect(sorted.slice(0, 3).map(item => item.instanceId)).toEqual(['codex', 'antigravity', 'claude_work'])
+    expect(sorted.at(-1)?.tone).toBe('not-installed')
+    expect(sorted).toHaveLength(items.length)
+  })
+
+  it('keeps a valid selection and otherwise falls back to the first detected instance', () => {
+    const items = sortHarnessInstances(
+      mergeHarnessInstances({ settings: settings(), rows: [row('codex'), row('claude')], maintenance: null }),
+    )
+    expect(resolveSelectedInstanceId('codex', items)).toBe('codex')
+    expect(resolveSelectedInstanceId('claude_work', items)).toBe('claude')
+    expect(resolveSelectedInstanceId(null, items)).toBe('claude')
+    expect(resolveSelectedInstanceId('claude', [])).toBeNull()
+  })
+
+  it('shows a registry agent icon only for registry agents with a valid id', () => {
+    const base = { driver: 'acp-registry' as const }
+    expect(instanceIconUrl({ ...base, settings: { driver: 'acp-registry', config: { agentId: 'kilo' } } })).toBe(
+      'https://cdn.agentclientprotocol.com/registry/v1/latest/kilo.svg',
+    )
+    expect(
+      instanceIconUrl({ ...base, settings: { driver: 'acp-registry', config: { source: 'local', agentId: 'kilo' } } }),
+    ).toBeNull()
+    expect(
+      instanceIconUrl({ ...base, settings: { driver: 'acp-registry', config: { agentId: '../kilo' } } }),
+    ).toBeNull()
+    expect(instanceIconUrl({ driver: 'claude', settings: undefined })).toBeNull()
+  })
+})
+
+describe('advisory and status copy', () => {
+  const item = (patch: Partial<Parameters<typeof advisoryPresentation>[0]> = {}) => ({
+    displayName: 'Codex',
+    enabled: true,
+    updateAvailable: true,
+    advisory: advisory(),
+    ...patch,
+  })
+
+  it('describes an available update, with the manual reason when Watchtower cannot run it', () => {
+    expect(advisoryPresentation(item())).toEqual({
+      title: 'Update available',
+      detail: 'Codex 1.0.0 can be updated to 1.1.0.',
+      updateCommand: 'npm install -g thing@latest',
+      canUpdate: true,
+    })
+    const manual = advisoryPresentation(
+      item({ advisory: advisory({ canUpdate: false, manualReason: 'Installed by WinGet.' }) }),
+    )
+    expect(manual).toMatchObject({ canUpdate: false })
+    expect(manual?.detail).toContain('Installed by WinGet.')
+  })
+
+  it('offers nothing while current and no one-click update for a disabled instance', () => {
+    expect(advisoryPresentation(item({ updateAvailable: false }))).toBeNull()
+    expect(advisoryPresentation(item({ advisory: null }))).toBeNull()
+    expect(advisoryPresentation(item({ enabled: false }))?.canUpdate).toBe(false)
+  })
+
+  it('masks an email address inside an authentication label', () => {
+    expect(maskEmail('jane@example.com')).toBe('j•••@e•••.com')
+    expect(splitAuthEmail('Signed in as jane@example.com (Pro)')).toEqual({
+      prefix: 'Signed in as ',
+      email: 'jane@example.com',
+      suffix: ' (Pro)',
+    })
+    expect(splitAuthEmail('ChatGPT Plus')).toBeNull()
+  })
+
+  it('writes versions the way they read beside a name', () => {
+    expect(formatVersionLabel('1.2.3')).toBe('v1.2.3')
+    expect(formatVersionLabel('agy_acp_server_20260101')).toBe('agy_acp_server_20260101')
+    expect(formatVersionLabel(null)).toBeNull()
+  })
+})
+
+describe('generated runtime form', () => {
+  const field = (driver: Parameters<typeof harnessConfigFormFields>[0], key: string) => {
+    const found = harnessConfigFormFields(driver).find(candidate => candidate.key === key)
+    if (!found) throw new Error(`no ${key} field`)
+    return found
+  }
+
+  it('renders the visible fields of a driver in order and keeps model preferences out of the form', () => {
+    expect(
+      harnessConfigFormFields('claude')
+        .filter(candidate => !candidate.hidden)
+        .map(candidate => candidate.key),
+    ).toEqual(['binaryPath', 'homePath', 'launchArgs'])
+    expect(
+      harnessConfigFormFields('antigravity')
+        .filter(candidate => !candidate.hidden)
+        .map(candidate => candidate.key),
+    ).toEqual(['authMethod', 'apiKey', 'gcpProject', 'gcpLocation', 'binaryPath'])
+  })
+
+  it('trims text and removes an emptied field', () => {
+    const binary = field('codex', 'binaryPath')
+    const set = commitConfigField({ launchArgs: ['--x'] }, binary, '  /bin/codex  ')
+    expect(set).toEqual({ ok: true, config: { launchArgs: ['--x'], binaryPath: '/bin/codex' } })
+    expect(commitConfigField({ binaryPath: '/bin/codex' }, binary, '   ')).toEqual({ ok: true, config: {} })
+  })
+
+  it('rejects a value the schema rejects instead of sending it', () => {
+    const result = commitConfigField({}, field('codex', 'binaryPath'), 'a\0b')
+    expect(result.ok).toBe(false)
+    const args = commitConfigField({}, field('codex', 'launchArgs'), '--api-key=secret')
+    expect(args).toMatchObject({ ok: false })
+    expect(args.ok === false && args.message).toContain('credential')
+  })
+
+  it('stores arguments one per line and drops blank lines', () => {
+    const launch = field('claude', 'launchArgs')
+    expect(commitConfigField({}, launch, '--a\n\n--b')).toEqual({ ok: true, config: { launchArgs: ['--a', '--b'] } })
+    expect(commitConfigField({ launchArgs: ['--a'] }, launch, '')).toEqual({ ok: true, config: {} })
+  })
+
+  it('keeps an explicit empty choice only when the field persists it', () => {
+    const agent = field('acp-registry', 'agentId')
+    expect(agent.clearWhenEmpty).toBe('persist')
+    expect(commitConfigField({ agentId: 'kilo' }, agent, '')).toMatchObject({ ok: false })
+    expect(commitConfigField({ agentId: 'kilo' }, agent, 'gemini')).toEqual({ ok: true, config: { agentId: 'gemini' } })
+  })
+
+  it('sends a typed secret as plaintext, keeps a stored one, clears an emptied one and never keeps plaintext', () => {
+    const apiKey = field('antigravity', 'apiKey')
+    expect(apiKey.secret).toBe(true)
+    const typed = commitConfigField({ gcpProject: 'p' }, apiKey, 'k-123')
+    expect(typed).toEqual({ ok: true, config: { gcpProject: 'p', apiKey: 'k-123' } })
+    if (!typed.ok) throw new Error('unexpected')
+    expect(redactSentSecrets('antigravity', typed.config)).toEqual({ gcpProject: 'p', apiKey: { redacted: true } })
+    // Another field's edit sends the stored marker back, which keeps the stored value in main.
+    const other = commitConfigField({ apiKey: { redacted: true } }, field('antigravity', 'gcpProject'), 'p2')
+    expect(other).toEqual({ ok: true, config: { apiKey: { redacted: true }, gcpProject: 'p2' } })
+    expect(commitConfigField({ apiKey: { redacted: true } }, apiKey, '')).toEqual({ ok: true, config: {} })
+    expect(commitConfigField({}, apiKey, 'a\0b')).toMatchObject({ ok: false })
+  })
+
+  it('reads field values from the saved config', () => {
+    const config = { launchArgs: ['--a', '--b'], apiKey: { redacted: true as const }, binaryPath: '/bin/x' }
+    expect(configFieldText(config, field('claude', 'launchArgs'))).toBe('--a\n--b')
+    expect(configFieldText(config, field('claude', 'binaryPath'))).toBe('/bin/x')
+    expect(configFieldText(config, field('antigravity', 'apiKey'))).toBe('')
+    expect(configSecretStored(config, field('antigravity', 'apiKey'))).toBe(true)
+    expect(configSecretStored({}, field('antigravity', 'apiKey'))).toBe(false)
+    expect(configFieldSwitch({}, field('claude', 'binaryPath'))).toBe(false)
+  })
+
+  it('writes a config back as the whole instance and leaves an empty one out', () => {
+    const instance = { driver: 'claude' as const, displayName: 'Work', config: { binaryPath: '/old' } }
+    expect(withInstanceConfig(instance, { binaryPath: '/new' })).toEqual({
+      driver: 'claude',
+      displayName: 'Work',
+      config: { binaryPath: '/new' },
+    })
+    expect(withInstanceConfig(instance, {})).toEqual({ driver: 'claude', displayName: 'Work' })
   })
 })
 
@@ -379,3 +612,48 @@ describe('models', () => {
     expect(checkCustomModel({ slug: 'a\0b', name: '' }, taken, null)).toMatchObject({ ok: false })
   })
 })
+
+describe('ACP Registry icon URLs', () => {
+  it('accepts only credential-free https URLs on the registry CDN', () => {
+    const ok = 'https://cdn.agentclientprotocol.com/registry/v1/latest/kilo.svg'
+    expect(resolveAcpRegistryIconUrl(ok)).toBe(ok)
+    for (const bad of [
+      'http://cdn.agentclientprotocol.com/icon.svg',
+      'https://cdn.agentclientprotocol.com.evil.example/icon.svg',
+      'https://user@cdn.agentclientprotocol.com/icon.svg',
+      'https://cdn.agentclientprotocol.com:8443/icon.svg',
+      'https://example.com/icon.svg',
+      'javascript:alert(1)',
+      'not a url',
+      '',
+      null,
+      undefined,
+    ])
+      expect(resolveAcpRegistryIconUrl(bad)).toBeNull()
+  })
+
+  it('derives the icon of an agent id and rejects ids that could escape the path', () => {
+    expect(acpRegistryIconUrlForAgent('gemini')).toBe(
+      'https://cdn.agentclientprotocol.com/registry/v1/latest/gemini.svg',
+    )
+    expect(acpRegistryIconUrlForAgent('../gemini')).toBeNull()
+    expect(acpRegistryIconUrlForAgent('Gemini')).toBeNull()
+    expect(acpRegistryIconUrlForAgent(null)).toBeNull()
+  })
+})
+
+describe('colour conversion', () => {
+  it('round-trips hex through hue, saturation and value', () => {
+    for (const hex of ['#ef4444', '#3b82f6', '#22c55e', '#000000', '#ffffff', '#808080'])
+      expect(hsvToHex(...hsvTuple(hex))).toBe(hex)
+    expect(hexToHsv('#ff0000')).toEqual({ h: 0, s: 1, v: 1 })
+    expect(hexToHsv('nope')).toEqual({ h: 0, s: 0, v: 0 })
+    expect(isHexColor('#a1B2c3')).toBe(true)
+    expect(isHexColor('#abc')).toBe(false)
+  })
+})
+
+function hsvTuple(hex: string): [number, number, number] {
+  const { h, s, v } = hexToHsv(hex)
+  return [h, s, v]
+}

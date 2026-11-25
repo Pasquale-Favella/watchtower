@@ -67,7 +67,7 @@ export function SettingsDialog(): React.JSX.Element {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="flex h-[min(640px,calc(100dvh-2rem))] max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[820px]">
+      <DialogContent className="flex h-[min(720px,calc(100dvh-2rem))] max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(1120px,calc(100vw-4rem))]">
         <div className="border-border flex shrink-0 items-center gap-2 border-b px-4 py-3 pr-12">
           <Settings className="text-muted-foreground size-4" />
           <DialogTitle className="text-sm font-semibold">Settings</DialogTitle>
