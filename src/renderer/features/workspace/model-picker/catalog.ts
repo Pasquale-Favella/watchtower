@@ -14,6 +14,12 @@ export interface ModelChoice {
   readonly description?: string | undefined
   /** Effort choices this model offers. Absent when the agent declares none for it. */
   readonly modes?: readonly EffortChoice[] | undefined
+  /** Added by the user in Settings > Providers. Carries no capabilities of its own. */
+  readonly isCustom?: boolean | undefined
+  /** Starred in Settings > Providers or in the picker. */
+  readonly isFavorite?: boolean | undefined
+  /** Hidden in Settings > Providers but still shown because it is the current selection. */
+  readonly isHidden?: boolean | undefined
 }
 
 export function modelDisplayName(modelId: string | null, models: readonly ModelChoice[]): string {

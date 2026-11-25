@@ -9,7 +9,9 @@ import { cn } from '@/renderer/shared/lib/utils'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
 import { useWorkspaceConnectionCatalog, type WorkspaceConnectionCatalog } from '../connection-hooks.js'
+import { useHarnessSettingsView } from '../harness-preferences-hooks.js'
 import { connectionDetail, connectionStatus } from './catalog.js'
+import { connectionIdentity } from './connection-identity.js'
 
 const LOCKED_CONNECTION_MESSAGE = 'Start a new chat to use another agent'
 
@@ -93,12 +95,13 @@ function RailItem({
   readonly onPreview: () => void
 }) {
   const own = useWorkspaceConnectionCatalog(connection.connectionId)
+  const { label, accentColor } = connectionIdentity(useHarnessSettingsView(), connection)
   const reading = override ?? own
   const status = locked ? 'disabled' : connectionStatus(reading)
   const detail = locked ? null : connectionDetail(reading)
   const tooltip = locked
     ? LOCKED_CONNECTION_MESSAGE
-    : `${connection.label} — ${detail && status !== 'pending' ? detail : statusLabel(status)}`
+    : `${label} — ${detail && status !== 'pending' ? detail : statusLabel(status)}`
   return (
     <div className="h-9 w-full shrink-0">
       <Tooltip>
@@ -109,7 +112,7 @@ function RailItem({
               variant="ghost"
               size="icon-lg"
               data-rail-item
-              aria-label={connection.label}
+              aria-label={label}
               aria-description={locked ? undefined : (detail ?? statusLabel(status))}
               aria-pressed={selected}
               aria-disabled={locked ? true : undefined}
@@ -124,7 +127,9 @@ function RailItem({
             />
           }
         >
-          <HarnessIcon kind={connection.harnessKind} className="size-5" />
+          <span className="inline-flex" {...(accentColor ? { style: { color: accentColor } } : {})}>
+            <HarnessIcon kind={connection.harnessKind} className="size-5" />
+          </span>
           <HarnessStatusDot status={status} className="absolute top-0.5 right-0.5" />
         </TooltipTrigger>
         <TooltipContent side="right" sideOffset={8} className="max-w-64">

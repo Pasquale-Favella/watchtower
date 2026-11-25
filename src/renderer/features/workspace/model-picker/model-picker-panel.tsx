@@ -4,6 +4,12 @@ import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections
 
 import type { AgentChoice } from '../agent-preferences.js'
 import { useWorkspaceConnectionCatalog, type WorkspaceConnectionCatalog } from '../connection-hooks.js'
+import {
+  useHarnessModelPreferences,
+  useHarnessSettingsView,
+  useToggleFavoriteModel,
+} from '../harness-preferences-hooks.js'
+import { agentSetupState } from './agent-setup-state.js'
 import { AgentSetupWelcome } from './agent-setup-welcome.js'
 import {
   catalogView,
@@ -15,6 +21,7 @@ import {
 } from './catalog.js'
 import { ConnectionRail } from './connection-rail.js'
 import { ModelList } from './model-list.js'
+import { withCustomModels, withModelPreferences } from './model-preferences.js'
 import { PreviewOptionsColumn } from './preview-options-column.js'
 import { AGENT_DEFAULT, modeForModelCommit, resolveAgentChoice } from './selection.js'
 
@@ -66,11 +73,16 @@ export function ModelPickerPanel({
   // Only a previewed connection is inspected here, and only while this popover is open.
   const previewed = useWorkspaceConnectionCatalog(previewId)
   const catalog = previewIsActive ? activeCatalog : previewed
-  const view = catalogView({
+  const preferences = useHarnessModelPreferences(previewConnectionInfo?.harnessKind)
+  const favorites = useToggleFavoriteModel(previewConnectionInfo?.harnessKind)
+  const settings = useHarnessSettingsView()
+  const liveView = catalogView({
     inspection: catalog.inspection,
     failed: catalog.failed,
     sessionModels: previewIsActive ? sessionModels : undefined,
   })
+  // Selections validate against live plus custom models. Hidden models stay valid, so a hidden choice is kept.
+  const view = withCustomModels(liveView, preferences.customModels)
   const previewChoice = previewIsActive
     ? activeChoice
     : resolveAgentChoice({
@@ -80,6 +92,15 @@ export function ModelPickerPanel({
         connectionEffort: connectionEffort(catalog.inspection),
       }).choice
   const checkedId = previewChoice.modelId
+  // The list drops hidden models unless one is the current selection, orders them and marks favourites.
+  const listView = withModelPreferences(liveView, preferences, checkedId)
+  const setupState = agentSetupState({
+    connectionCount: connections.length,
+    settings,
+    selectionUnavailable:
+      activeConnectionId !== '' && !connections.some(item => item.connectionId === activeConnectionId),
+    locked: lockedConnectionId !== undefined,
+  })
   const previewConfigValues = previewIsActive ? configValues : (rememberedFor(previewId)?.configValues ?? {})
 
   function previewConnection(connectionId: string) {
@@ -122,7 +143,7 @@ export function ModelPickerPanel({
         {previewConnectionInfo ? (
           <ModelList
             inputRef={inputRef}
-            view={view}
+            view={listView}
             query={query}
             onQueryChange={value => {
               setQuery(value)
@@ -133,6 +154,8 @@ export function ModelPickerPanel({
             onHighlight={setHighlightedId}
             onPick={commitModel}
             onRetry={catalog.retry}
+            onToggleFavorite={favorites.toggle}
+            favoritePending={favorites.pending}
             notice={
               connectionStatus(catalog) === 'pending'
                 ? null
@@ -145,7 +168,7 @@ export function ModelPickerPanel({
             onLeaveSearch={() => railRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()}
           />
         ) : (
-          <AgentSetupWelcome hasConnections={connections.length > 0} />
+          <AgentSetupWelcome state={setupState} onClose={onClose} />
         )}
         {previewConnectionInfo && (
           <PreviewOptionsColumn

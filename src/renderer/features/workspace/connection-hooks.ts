@@ -3,18 +3,17 @@ import type * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import { useContext, useEffect, useRef, useState } from 'react'
 
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc.js'
 import { pinWindowAtom, querySnapshot } from '@/renderer/stores/hooks/use-remote-query.js'
 import type { WorkspaceConnection, WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
-import { connectionInspectionAtom, idleConnectionInspectionAtom } from './connection-atoms.js'
+import {
+  connectionInspectionAtom,
+  idleConnectionInspectionAtom,
+  workspaceConnectionsQueryAtom,
+} from './connection-atoms.js'
 import { readInspection } from './model-picker/inspection-family.js'
 
-const connectionListRequest = {}
-const workspaceConnections = ApplicationClient.query('workspace:listConnections', connectionListRequest, {
-  serializationKey: 'workspace-connections',
-})
-const workspaceConnectionsResult = Atom.keepAlive(Atom.readable(get => get(workspaceConnections)))
+const workspaceConnectionsResult = Atom.keepAlive(Atom.readable(get => get(workspaceConnectionsQueryAtom)))
 
 type InspectionAtom = Atom.Atom<AsyncResult.AsyncResult<WorkspaceConnectionInspection, unknown>>
 

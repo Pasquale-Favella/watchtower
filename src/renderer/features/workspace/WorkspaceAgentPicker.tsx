@@ -16,7 +16,9 @@ import {
   isModelSpecificConfigOption,
 } from './config-values.js'
 import { useWorkspaceConnectionCatalog } from './connection-hooks.js'
+import { useHarnessModelPreferences, useHarnessSettingsView } from './harness-preferences-hooks.js'
 import type { AccessModeOption } from './model-picker/access-mode.js'
+import { agentSetupState, agentTriggerFallbackLabel } from './model-picker/agent-setup-state.js'
 import {
   catalogView,
   connectionEffort,
@@ -27,7 +29,9 @@ import {
   modelDisplayName,
 } from './model-picker/catalog.js'
 import { composerControlClass } from './model-picker/composer-control.js'
+import { connectionIdentity } from './model-picker/connection-identity.js'
 import { ModelPickerPanel } from './model-picker/model-picker-panel.js'
+import { withCustomModels } from './model-picker/model-preferences.js'
 import { PermissionsFooter } from './model-picker/permissions.js'
 import { normalizationFor, resolveAgentChoice } from './model-picker/selection.js'
 
@@ -120,7 +124,13 @@ export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
     pending: own.pending || (props.pending === true && inspection === null),
   }
 
-  const view = catalogView({ inspection, failed: own.failed, sessionModels: props.sessionModels })
+  const harnessSettings = useHarnessSettingsView()
+  const preferences = useHarnessModelPreferences(selectedConnection?.harnessKind)
+  // Selections validate against live plus custom models. Hidden models stay valid, so a hidden choice is kept.
+  const view = withCustomModels(
+    catalogView({ inspection, failed: own.failed, sessionModels: props.sessionModels }),
+    preferences.customModels,
+  )
   const models = knownModels(view)
   const resolved = resolveAgentChoice({
     conversation: { modelId: props.modelId, modeId: props.modeId },
@@ -211,10 +221,18 @@ export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
   if (effortConfig) {
     triggerEffort = effortConfig.options.find(option => option.id === effortValue)?.label ?? effortValue
   }
-  let triggerLabel = modelName
-  if (props.connections.length === 0) triggerLabel = 'No agent detected'
-  else if (!selectedConnection) triggerLabel = 'Choose an agent'
-  const triggerTitle = selectedConnection ? [modelName, triggerEffort].filter(Boolean).join(' · ') : triggerLabel
+  const setupState = agentSetupState({
+    connectionCount: props.connections.length,
+    settings: harnessSettings,
+    selectionUnavailable: connectionId !== '' && !selectedConnection,
+    locked: props.lockedConnectionId !== undefined,
+  })
+  // A locked connection that disappeared (disabled in Settings, uninstalled) reads as unavailable, not as a blank pick.
+  const triggerLabel = selectedConnection ? modelName : agentTriggerFallbackLabel(setupState)
+  const identity = selectedConnection ? connectionIdentity(harnessSettings, selectedConnection) : null
+  const triggerTitle = selectedConnection
+    ? [identity?.label, modelName, triggerEffort].filter(Boolean).join(' · ')
+    : triggerLabel
 
   return (
     <Popover
@@ -236,7 +254,14 @@ export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
             disabled={props.disabled}
             className={composerControlClass('max-w-64 min-w-0 shrink justify-start')}
           >
-            {selectedConnection && <HarnessIcon kind={selectedConnection.harnessKind} className="size-4 shrink-0" />}
+            {selectedConnection && (
+              <span
+                className="inline-flex shrink-0"
+                {...(identity?.accentColor ? { style: { color: identity.accentColor } } : {})}
+              >
+                <HarnessIcon kind={selectedConnection.harnessKind} className="size-4 shrink-0" />
+              </span>
+            )}
             <span className="min-w-0 truncate">{triggerLabel}</span>
             {selectedConnection && triggerEffort && (
               <span className="text-muted-foreground max-w-24 shrink-0 truncate font-normal">{triggerEffort}</span>
