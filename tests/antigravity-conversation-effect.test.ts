@@ -171,8 +171,8 @@ vi.mock('https', async importOriginal => {
   return { ...actual, request, Agent, default: { ...actual, request, Agent } } as unknown as typeof actual
 })
 
-import type { SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import type { SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 
 let root = ''
 let provider: typeof import('../src/infrastructure/provider-adapters/antigravity.js')
