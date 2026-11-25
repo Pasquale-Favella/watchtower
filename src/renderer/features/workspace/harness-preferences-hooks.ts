@@ -11,9 +11,9 @@ import { useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
 import {
   HARNESS_KINDS,
   type HarnessCustomModel,
+  harnessInstanceModelPreferences,
   type HarnessKind,
-  type HarnessKindSettingsView,
-  type HarnessSettingsPatch,
+  type HarnessSettingsMutation,
   type HarnessSettingsView,
 } from '@/shared/schemas/harness-settings.js'
 
@@ -48,16 +48,11 @@ export function selectHarnessModelPreferences(
   kind: string | null | undefined,
 ): HarnessModelPreferences {
   if (!settings || !kind) return EMPTY_HARNESS_MODEL_PREFERENCES
-  const entry: HarnessKindSettingsView | undefined = (
-    settings.harnesses as Partial<Record<string, HarnessKindSettingsView>>
-  )[kind]
-  if (!entry) return EMPTY_HARNESS_MODEL_PREFERENCES
-  return {
-    hidden: entry.hiddenModels ?? EMPTY,
-    favorites: entry.favoriteModels ?? EMPTY,
-    order: entry.modelOrder ?? EMPTY,
-    customModels: entry.customModels ?? EMPTY,
-  }
+  // The kind's default instance (ADR 0049: its id equals the kind).
+  const entry = Object.hasOwn(settings.instances, kind) ? settings.instances[kind] : undefined
+  if (!entry?.config) return EMPTY_HARNESS_MODEL_PREFERENCES
+  const { hidden, favorites, order, customModels } = harnessInstanceModelPreferences(entry)
+  return { hidden, favorites, order, customModels }
 }
 
 /** Model hide/favourite/order/custom preferences of one Harness kind, for the model picker (S5). */
@@ -70,7 +65,7 @@ function isHarnessKind(kind: string | null | undefined): kind is HarnessKind {
   return kind != null && (HARNESS_KINDS as readonly string[]).includes(kind)
 }
 
-type WriteSettings = (patch: HarnessSettingsPatch) => Promise<HarnessSettingsCommandResult>
+type WriteSettings = (patch: HarnessSettingsMutation) => Promise<HarnessSettingsCommandResult>
 
 /**
  * Stars or un-stars models one at a time. A star writes the whole favourites list, so two writes in flight would each
@@ -91,7 +86,7 @@ export function createFavoriteToggler(input: {
       const preferences = selectHarnessModelPreferences(base, kind)
       const result = await input.write({
         _tag: 'set-model-preferences',
-        kind,
+        instanceId: kind,
         ...toggleFavoriteModel(preferences, slug),
       })
       if (result.ok) last = { settings: result.settings, viewAtWrite: input.readView() }

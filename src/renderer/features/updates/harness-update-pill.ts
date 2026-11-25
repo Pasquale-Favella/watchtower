@@ -37,7 +37,7 @@ const finishedMs = (row: HarnessMaintenanceRow): number => {
 
 export function pillDismissKey(row: HarnessMaintenanceRow): string {
   const state = row.updateState
-  return `${state?.status}:${row.kind}:${state?.finishedAt ?? 'pending'}`
+  return `${state?.status}:${row.driver}:${state?.finishedAt ?? 'pending'}`
 }
 
 function plural(count: number, one: string, other: string): string {
@@ -68,11 +68,11 @@ export function resolveHarnessPill(
   const active = rows.filter(row => isUpdateInFlight(row.updateState))
   const first = active[0]
   if (first) {
-    const activeNames = active.map(row => nameOf(row.kind, names))
+    const activeNames = active.map(row => nameOf(row.driver, names))
     const running = active.some(row => row.updateState?.status === 'running')
     return {
       key: `loading:${active
-        .map(row => `${row.kind}:${row.updateState?.status}`)
+        .map(row => `${row.driver}:${row.updateState?.status}`)
         .toSorted()
         .join('|')}`,
       tone: 'loading',
@@ -82,9 +82,9 @@ export function resolveHarnessPill(
           : `Updating ${plural(active.length, 'harness', 'harnesses')}`,
       description:
         active.length === 1
-          ? (describeUpdateState(first.updateState, activeNames[0] ?? first.kind) ?? '')
+          ? (describeUpdateState(first.updateState, activeNames[0] ?? first.driver) ?? '')
           : `${nameList(activeNames)} are updating.`,
-      kind: first.kind,
+      kind: first.driver,
       dismissible: false,
       dismissKeys: [],
       dismissAfterMs: null,
@@ -109,7 +109,7 @@ export function resolveHarnessPill(
   const candidates: { view: HarnessPillView; newest: number }[] = []
   const failedFirst = failed[0]
   if (failedFirst) {
-    const failedNames = failed.map(row => nameOf(row.kind, names))
+    const failedNames = failed.map(row => nameOf(row.driver, names))
     candidates.push({
       newest: finishedMs(failedFirst),
       view: {
@@ -123,7 +123,7 @@ export function resolveHarnessPill(
           failed.length === 1
             ? (failedFirst.updateState?.message ?? `${failedNames[0]} could not be updated.`)
             : `${nameList(failedNames)} failed to update. Open Providers for details.`,
-        kind: failedFirst.kind,
+        kind: failedFirst.driver,
         dismissible: true,
         dismissKeys: failed.map(pillDismissKey),
         dismissAfterMs: null,
@@ -133,7 +133,7 @@ export function resolveHarnessPill(
 
   const staleFirst = stale[0]
   if (staleFirst) {
-    const staleNames = stale.map(row => nameOf(row.kind, names))
+    const staleNames = stale.map(row => nameOf(row.driver, names))
     candidates.push({
       newest: finishedMs(staleFirst),
       view: {
@@ -144,7 +144,7 @@ export function resolveHarnessPill(
             ? `${staleNames[0]} still needs an update`
             : `${plural(stale.length, 'harness', 'harnesses')} still need updates`,
         description: `${nameList(staleNames)} still appears outdated. Open Providers for details.`,
-        kind: staleFirst.kind,
+        kind: staleFirst.driver,
         dismissible: true,
         dismissKeys: stale.map(pillDismissKey),
         dismissAfterMs: null,
@@ -154,7 +154,7 @@ export function resolveHarnessPill(
 
   const succeededFirst = succeeded[0]
   if (succeededFirst) {
-    const doneNames = succeeded.map(row => nameOf(row.kind, names))
+    const doneNames = succeeded.map(row => nameOf(row.driver, names))
     const version = succeededFirst.advisory.currentVersion ?? succeededFirst.advisory.latestVersion
     candidates.push({
       newest: finishedMs(succeededFirst),
@@ -169,7 +169,7 @@ export function resolveHarnessPill(
           succeeded.length === 1
             ? (succeededFirst.updateState?.message ?? 'Update finished.')
             : `${nameList(doneNames)} are up to date.`,
-        kind: succeededFirst.kind,
+        kind: succeededFirst.driver,
         dismissible: false,
         dismissKeys: succeeded.map(pillDismissKey),
         dismissAfterMs: PILL_SUCCESS_VISIBLE_MS,

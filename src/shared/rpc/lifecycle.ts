@@ -3,6 +3,8 @@ import * as Schema from 'effect/Schema'
 
 import { coachHarnessesResultSchema } from '@/shared/schemas/agents.js'
 import { activeCurrencySchema } from '@/shared/schemas/fx.js'
+import { harnessAuthStateSchema } from '@/shared/schemas/harness-auth.js'
+import { harnessInstallStateSchema } from '@/shared/schemas/harness-install.js'
 import { harnessMaintenanceRowsSchema } from '@/shared/schemas/harness-maintenance.js'
 import { harnessSettingsViewSchema } from '@/shared/schemas/harness-settings.js'
 import { scanStatusSchema, storeChangedMessageSchema } from '@/shared/schemas/ipc.js'
@@ -72,6 +74,16 @@ export const lifecycleEventSchema = Schema.Union([
   Schema.Struct({
     _tag: writable(Schema.Literal('HarnessMaintenanceChanged')),
     rows: writable(harnessMaintenanceRowsSchema),
+  }),
+  /** App-only, category `harnesses`: a Managed Runtime install state changed (ADR 0049). Not part of the snapshot. */
+  Schema.Struct({
+    _tag: writable(Schema.Literal('HarnessInstallChanged')),
+    state: writable(harnessInstallStateSchema),
+  }),
+  /** App-only, category `harnesses`: a Harness Instance sign-in state changed (ADR 0049). Not part of the snapshot. */
+  Schema.Struct({
+    _tag: writable(Schema.Literal('HarnessAuthChanged')),
+    state: writable(harnessAuthStateSchema),
   }),
   Schema.Struct({ _tag: writable(Schema.Literal('LedgerReset')), ledgerGeneration: writable(revision) }),
 ])

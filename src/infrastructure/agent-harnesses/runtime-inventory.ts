@@ -10,6 +10,7 @@ import { discoverNativeHarnessExecutables } from './native-executables.js'
 import {
   claudeExtraArgs,
   harnessKindRuntimeKey,
+  harnessKindSettings,
   IGNORED_LAUNCH_ARGS,
   INVALID_BINARY_PATH,
   shimLaunchArgs,
@@ -22,20 +23,20 @@ const isHarnessKind = Schema.is(harnessKindSchema)
 export const prepareHarnessInventory = Effect.fn('prepareHarnessInventory')(function* (
   inventory: readonly HarnessInfo[],
   store: HarnessSettingsStoreService,
-  detectedSettings: StoredHarnessSettings['harnesses'],
+  detectedSettings: StoredHarnessSettings['instances'],
   pathEnv: string,
 ) {
   return yield* Effect.forEach(inventory, info =>
     Effect.gen(function* () {
       const kind = info.kind
       if (info.unavailable || !isHarnessKind(kind)) return info
-      const detectedKey = harnessKindRuntimeKey(detectedSettings[kind])
+      const detectedKey = harnessKindRuntimeKey(harnessKindSettings(detectedSettings, kind))
       const isRuntimeCurrent = store.get.pipe(
-        Effect.map(settings => harnessKindRuntimeKey(settings.harnesses[kind]) === detectedKey),
+        Effect.map(settings => harnessKindRuntimeKey(harnessKindSettings(settings.instances, kind)) === detectedKey),
       )
       const resolveEnvironment = store.resolvedEnvironment(kind)
       const customModelIds = store.get.pipe(
-        Effect.map(settings => settings.harnesses[kind]?.customModels?.map(model => model.slug) ?? []),
+        Effect.map(settings => settings.instances[kind]?.config?.customModels?.map(model => model.slug) ?? []),
       )
       const environment = yield* Effect.result(resolveEnvironment)
       if (!(yield* isRuntimeCurrent)) {

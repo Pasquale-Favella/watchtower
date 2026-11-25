@@ -24,7 +24,7 @@ export function agentSetupState(input: {
 }): AgentSetupState {
   if (input.selectionUnavailable) return { kind: 'agent-unavailable', locked: input.locked === true }
   if (input.connectionCount > 0) return { kind: 'choose' }
-  const disabled = HARNESS_KINDS.filter(kind => input.settings?.harnesses[kind]?.enabled === false)
+  const disabled = HARNESS_KINDS.filter(kind => input.settings?.instances[kind]?.enabled === false)
   return disabled.length > 0 ? { kind: 'all-disabled', disabled } : { kind: 'none-detected' }
 }
 

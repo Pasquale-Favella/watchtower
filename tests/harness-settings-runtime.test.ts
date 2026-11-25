@@ -67,7 +67,7 @@ describe('main-owned Harness Settings at runtime', () => {
             const client = yield* RpcTest.makeClient(HarnessSettingsRpcGroup)
             const written = yield* client['harnessSettings:update']({
               _tag: 'set-environment',
-              kind: 'gemini',
+              instanceId: 'gemini',
               environment: [
                 { name: 'PRIVATE_VAR', sensitive: true, value: secret },
                 { name: 'PLAIN_VAR', sensitive: false, value: 'visible' },
@@ -80,7 +80,7 @@ describe('main-owned Harness Settings at runtime', () => {
       expect(encrypt).toHaveBeenCalledExactlyOnceWith(secret)
       expect(persistence.contents()).toContain('Y2lwaGVydGV4dA==')
       expect(persistence.contents()).not.toContain(secret)
-      expect(written.harnesses.gemini?.environment).toEqual([
+      expect(written.instances['gemini']?.environment).toEqual([
         { name: 'PRIVATE_VAR', sensitive: true, value: { redacted: true } },
         { name: 'PLAIN_VAR', sensitive: false, value: 'visible' },
       ])
@@ -146,13 +146,13 @@ describe('main-owned Harness Settings at runtime', () => {
             const snapshot = yield* HarnessSnapshot
             yield* settings.apply({
               _tag: 'set-runtime',
-              kind: 'gemini',
+              instanceId: 'gemini',
               binaryPath: process.execPath,
               launchArgs: ['--test-setting'],
             })
             yield* settings.apply({
               _tag: 'set-environment',
-              kind: 'gemini',
+              instanceId: 'gemini',
               environment: [{ name: 'GEMINI_API_KEY', sensitive: false, value: 'test-override' }],
             })
             const instance = yield* snapshot.get('gemini')
@@ -169,7 +169,7 @@ describe('main-owned Harness Settings at runtime', () => {
             const resolver = Context.get(context, HarnessConnectionResolver)
             yield* settings.apply({
               _tag: 'set-custom-models',
-              kind: 'gemini',
+              instanceId: 'gemini',
               customModels: [{ slug: 'custom/model' }],
             })
             const resolved = yield* resolver.resolve(id, 'acp')
@@ -190,7 +190,7 @@ describe('main-owned Harness Settings at runtime', () => {
             expect(descriptor.env.GEMINI_API_KEY).toBe('test-override')
             expect(catalog.rows).toMatchObject([{ capabilities: 'unknown' }])
             expect(JSON.stringify(catalog.rows)).not.toContain('test-override')
-            yield* settings.apply({ _tag: 'set-enabled', kind: 'gemini', enabled: false })
+            yield* settings.apply({ _tag: 'set-enabled', instanceId: 'gemini', enabled: false })
             const stale = yield* resolver.resolve(id, 'acp').pipe(Effect.flip)
             expect(stale).toMatchObject({
               code: 'not-found',
@@ -218,7 +218,7 @@ describe('main-owned Harness Settings at runtime', () => {
             const snapshot = yield* HarnessSnapshot
             yield* settings.apply({
               _tag: 'set-runtime',
-              kind: 'gemini',
+              instanceId: 'gemini',
               binaryPath: process.execPath,
               launchArgs: [],
             })
@@ -236,11 +236,11 @@ describe('main-owned Harness Settings at runtime', () => {
             expect(inspected).toHaveBeenCalledOnce()
             yield* settings.apply({
               _tag: 'set-identity',
-              kind: 'gemini',
+              instanceId: 'gemini',
               displayName: 'Custom name',
               accentColor: null,
             })
-            yield* settings.apply({ _tag: 'set-enabled', kind: 'gemini', enabled: false })
+            yield* settings.apply({ _tag: 'set-enabled', instanceId: 'gemini', enabled: false })
             yield* Effect.promise(() =>
               vi.waitFor(() => expect(published.at(-1)).toMatchObject([{ kind: 'gemini', status: 'disabled' }])),
             )

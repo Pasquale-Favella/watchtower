@@ -2,9 +2,12 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 
+import { type HarnessKind, resolveInstanceEnabled } from '@/shared/schemas/harness-drivers.js'
 import {
   HARNESS_KINDS,
-  type StoredHarnessKindSettings,
+  type HarnessCustomModel,
+  type HarnessInstanceView,
+  type StoredHarnessInstance,
   type StoredHarnessSettings,
 } from '@/shared/schemas/harness-settings.js'
 
@@ -14,12 +17,38 @@ export const IGNORED_LAUNCH_ARGS =
   'The configured launch arguments are unsupported by this executable and were ignored.'
 export const STALE_HARNESS_RUNTIME = 'Harness settings changed. Refresh and try again.'
 
-/** Compare stored values so replacing a redacted secret counts as a runtime change. */
-export function harnessRuntimeKey(settings: StoredHarnessSettings): string {
-  return JSON.stringify(HARNESS_KINDS.map(kind => harnessKindRuntimeKey(settings.harnesses[kind])))
+/** The runtime-relevant settings of a spec-backed kind's default instance (ADR 0049: default id = kind). */
+export interface HarnessKindSettings {
+  readonly enabled: boolean
+  readonly binaryPath?: string
+  readonly launchArgs?: readonly string[]
+  readonly environment?: StoredHarnessInstance['environment'] | HarnessInstanceView['environment']
+  readonly customModels?: readonly HarnessCustomModel[]
 }
 
-export function harnessKindRuntimeKey(entry: StoredHarnessKindSettings | undefined): string {
+/** Undefined when the default instance of `kind` was never edited (the Harness defaults apply). */
+export function harnessKindSettings(
+  instances: Readonly<Record<string, StoredHarnessInstance | HarnessInstanceView>>,
+  kind: HarnessKind,
+): HarnessKindSettings | undefined {
+  const instance = Object.hasOwn(instances, kind) ? instances[kind] : undefined
+  if (!instance) return undefined
+  const config = instance.config
+  return {
+    enabled: resolveInstanceEnabled(instance),
+    ...(config?.binaryPath !== undefined ? { binaryPath: config.binaryPath } : {}),
+    ...(config?.launchArgs !== undefined ? { launchArgs: config.launchArgs } : {}),
+    ...(instance.environment !== undefined ? { environment: instance.environment } : {}),
+    ...(config?.customModels !== undefined ? { customModels: config.customModels } : {}),
+  }
+}
+
+/** Compare stored values so replacing a redacted secret counts as a runtime change. */
+export function harnessRuntimeKey(settings: StoredHarnessSettings): string {
+  return JSON.stringify(HARNESS_KINDS.map(kind => harnessKindRuntimeKey(harnessKindSettings(settings.instances, kind))))
+}
+
+export function harnessKindRuntimeKey(entry: HarnessKindSettings | undefined): string {
   return JSON.stringify([entry?.enabled ?? true, entry?.binaryPath, entry?.launchArgs ?? [], entry?.environment ?? []])
 }
 

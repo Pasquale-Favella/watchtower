@@ -18,6 +18,8 @@ const rpcCode: Record<HarnessSettingsError['code'], RpcCode> = {
   'missing-secret': 'missing-secret',
   'invalid-settings': 'invalid-request',
   'persist-failed': 'persist-failed',
+  'duplicate-instance': 'duplicate-instance',
+  'unknown-instance': 'unknown-instance',
 }
 
 const rpcError = (code: RpcCode) => new HarnessSettingsRpcError({ code, message: harnessSettingsRpcMessages[code] })
@@ -31,8 +33,8 @@ export function harnessSettingsHandlers(options: { readonly refresh?: Effect.Eff
       const refresh = options.refresh ?? snapshot.refresh().pipe(Effect.asVoid)
       return HarnessSettingsRpcGroup.toLayer({
         'harnessSettings:get': () => store.view,
-        'harnessSettings:update': patch =>
-          store.apply(patch).pipe(Effect.mapError(error => rpcError(rpcCode[error.code]))),
+        'harnessSettings:update': mutation =>
+          store.apply(mutation).pipe(Effect.mapError(error => rpcError(rpcCode[error.code]))),
         'harnessSettings:refresh': () => refresh.pipe(Effect.mapError(() => rpcError('unavailable'))),
       })
     }),

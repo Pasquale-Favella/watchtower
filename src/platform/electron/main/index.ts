@@ -76,11 +76,14 @@ import {
   workspacePreviewWindow,
 } from '@/platform/electron/main/preview/electron-preview.js'
 import { closeMainResources, createQuitCoordinator, settleWithin } from '@/platform/electron/main/quit-coordinator.js'
+import { acpRegistryHandlers } from '@/platform/electron/main/rpc/acp-registry-handlers.js'
 import { checkoutActionsHandlers } from '@/platform/electron/main/rpc/checkout-actions-handlers.js'
 import { checkoutInspectionHandlers } from '@/platform/electron/main/rpc/checkout-inspection-handlers.js'
 import { checkoutNavigationHandlers } from '@/platform/electron/main/rpc/checkout-navigation-handlers.js'
 import { registerElectronRpc, type RpcWindowRole } from '@/platform/electron/main/rpc/electron.js'
 import { analyticsHandlers, configHandlers } from '@/platform/electron/main/rpc/handlers.js'
+import { harnessAuthHandlers } from '@/platform/electron/main/rpc/harness-auth-handlers.js'
+import { harnessInstallHandlers } from '@/platform/electron/main/rpc/harness-install-handlers.js'
 import { harnessMaintenanceHandlers } from '@/platform/electron/main/rpc/harness-maintenance-handlers.js'
 import { harnessSettingsHandlers } from '@/platform/electron/main/rpc/harness-settings-handlers.js'
 import {
@@ -497,6 +500,8 @@ const mainRuntime = makeMainRuntime(
       onChange: settings => publishLifecycle({ _tag: 'HarnessSettingsChanged', settings }),
     }).pipe(Layer.provide(electronSecretCipherLayer())),
     onHarnessMaintenanceChange: rows => publishLifecycle({ _tag: 'HarnessMaintenanceChanged', rows }),
+    onHarnessInstallChange: state => publishLifecycle({ _tag: 'HarnessInstallChanged', state }),
+    onHarnessAuthChange: state => publishLifecycle({ _tag: 'HarnessAuthChanged', state }),
     onHarnessUpdated: (): Effect.Effect<void, unknown> =>
       Effect.tryPromise({
         try: signal =>
@@ -812,6 +817,9 @@ app.whenReady().then(async () => {
                   ),
                 ),
                 harnessMaintenanceHandlers(),
+                acpRegistryHandlers(),
+                harnessInstallHandlers(),
+                harnessAuthHandlers(),
               ),
             ),
             provideHandlers,

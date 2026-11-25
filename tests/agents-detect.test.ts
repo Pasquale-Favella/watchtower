@@ -14,7 +14,10 @@ describe('detectHarnesses — registry detection (seam: pure logic)', () => {
     const lookedUp: string[] = []
     const harnesses = await detectHarnesses({
       specs: harnessSpecs.filter(spec => spec.kind === 'claude' || spec.kind === 'codex'),
-      settings: { claude: { enabled: false }, codex: { binaryPath: '~/missing-codex' } },
+      settings: {
+        claude: { driver: 'claude', enabled: false },
+        codex: { driver: 'codex', config: { binaryPath: '~/missing-codex' } },
+      },
       resolveOverride: () => undefined,
       commandExists: name => {
         lookedUp.push(name)

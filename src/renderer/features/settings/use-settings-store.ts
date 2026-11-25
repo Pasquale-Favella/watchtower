@@ -1,7 +1,13 @@
 import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import * as Atom from 'effect/reactivity/Atom'
-import { useCallback, useContext, useEffect } from 'react'
+import { useCallback, useContext, useEffect, useMemo } from 'react'
 
+import {
+  acpRegistrySearchKey,
+  acpRegistrySearchQuery,
+  prepareAcpAgent,
+  uninstallAcpAgent,
+} from '@/renderer/features/settings/acp-registry-atoms'
 import {
   activeCurrencyAtom,
   cadenceAtom,
@@ -30,6 +36,29 @@ import {
   selectExporting,
   selectExportMessage,
 } from '@/renderer/features/settings/export-atoms'
+import {
+  cancelHarnessAuth,
+  completeHarnessAuth,
+  harnessAuthKey,
+  harnessAuthStateQuery,
+  logoutHarnessAuth,
+  respondHarnessAuth,
+  startHarnessAuth,
+} from '@/renderer/features/settings/harness-auth-atoms'
+import {
+  cancelHarnessInstall,
+  harnessInstallKey,
+  harnessInstallStateQuery,
+  removeHarnessInstall,
+  startHarnessInstall,
+} from '@/renderer/features/settings/harness-install-atoms'
+import {
+  createHarnessInstance,
+  harnessInstanceIdsInUse,
+  removeHarnessInstance,
+  selectHarnessInstances,
+  upsertHarnessInstance,
+} from '@/renderer/features/settings/harness-instances-atoms'
 import {
   checkHarnessVersions,
   HARNESS_MAINTENANCE_REQUEST,
@@ -60,7 +89,19 @@ import {
 import { useWorkspaceConnectionCatalog, useWorkspaceConnections } from '@/renderer/features/workspace/connection-hooks'
 import { scanStateAtom } from '@/renderer/stores/atoms/scan'
 import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
-import type { HarnessKind, HarnessSettingsPatch } from '@/shared/schemas/harness-settings.js'
+import type {
+  AcpRegistryPrepareInput,
+  AcpRegistrySearchInput,
+  AcpRegistryUninstallInput,
+} from '@/shared/schemas/acp-registry.js'
+import type {
+  HarnessAuthCompleteInput,
+  HarnessAuthRespondInput,
+  HarnessAuthStartInput,
+} from '@/shared/schemas/harness-auth.js'
+import type { HarnessDriver, HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
+import type { HarnessInstallCancelInput } from '@/shared/schemas/harness-install.js'
+import type { HarnessInstanceConfig, HarnessSettingsMutation } from '@/shared/schemas/harness-settings.js'
 
 const fdaNeededAtom = Atom.make(get => get(scanStateAtom).fdaNeeded)
 
@@ -164,7 +205,7 @@ export function useHarnessSettingsStore() {
   useEffect(() => {
     pinWindowAtom(registry, refreshHarnessesAtom)
   }, [registry])
-  const update = useCallback((patch: HarnessSettingsPatch) => updateHarnessSettings(registry, patch), [registry])
+  const update = useCallback((patch: HarnessSettingsMutation) => updateHarnessSettings(registry, patch), [registry])
   return {
     settings: useRemoteQuery(harnessSettingsQuery, HARNESS_SETTINGS_REQUEST, () => 'harness-settings'),
     /** Resolves `{ ok, settings }` or `{ ok: false, message }`; never rejects on RPC failure. Writes may overlap. */
@@ -181,10 +222,13 @@ export function useHarnessMaintenanceStore() {
     (request: HarnessMaintenanceCheckRequest) => checkHarnessVersions(registry, request),
     [registry],
   )
-  const update = useCallback((request: { readonly kind: HarnessKind }) => updateHarness(registry, request), [registry])
+  const update = useCallback(
+    (request: { readonly instanceId: HarnessInstanceId }) => updateHarness(registry, request),
+    [registry],
+  )
   return {
     rows: useRemoteQuery(harnessMaintenanceQuery, HARNESS_MAINTENANCE_REQUEST, () => 'harness-maintenance'),
-    /** `check({})` checks every detected Harness; `check({ kind })` one. Each call resolves with its own result. */
+    /** `check({})` checks every detected Harness; `check({ instanceId })` one. Each call resolves with its own result. */
     check,
     /** Each call resolves with its own result, so several Harnesses can update at once. */
     update,
@@ -223,4 +267,85 @@ export function useAutomaticUpdateChecksStore() {
     [update],
   )
   return { enabled: settings.data?.automaticUpdateChecks ?? null, loadError: settings.error, setEnabled }
+}
+
+/** Settings > Providers: every Harness Instance (stored plus synthesized defaults) and the instance commands
+ *  (ADR 0049). Commands resolve `{ ok, settings }` or `{ ok: false, message }`; writes may overlap. */
+export function useHarnessInstancesStore() {
+  const registry = useContext(RegistryContext)
+  const settings = useRemoteQuery(harnessSettingsQuery, HARNESS_SETTINGS_REQUEST, () => 'harness-settings')
+  const create = useCallback(
+    (instanceId: HarnessInstanceId, instance: HarnessInstanceConfig) =>
+      createHarnessInstance(registry, instanceId, instance),
+    [registry],
+  )
+  const upsert = useCallback(
+    (instanceId: HarnessInstanceId, instance: HarnessInstanceConfig) =>
+      upsertHarnessInstance(registry, instanceId, instance),
+    [registry],
+  )
+  const remove = useCallback((instanceId: HarnessInstanceId) => removeHarnessInstance(registry, instanceId), [registry])
+  return {
+    settings,
+    /** Null while loading. */
+    instances: selectHarnessInstances(settings.data),
+    /** Ids a new instance must not take (for `deriveAvailableInstanceId`). */
+    idsInUse: harnessInstanceIdsInUse(settings.data),
+    create,
+    upsert,
+    remove,
+  }
+}
+
+/** Add provider's ACP Registry search for `request` (null selects nothing), plus prepare and uninstall. */
+export function useAcpRegistryStore(request: AcpRegistrySearchInput | null) {
+  const registry = useContext(RegistryContext)
+  const prepare = useCallback((input: AcpRegistryPrepareInput) => prepareAcpAgent(registry, input), [registry])
+  const uninstall = useCallback((input: AcpRegistryUninstallInput) => uninstallAcpAgent(registry, input), [registry])
+  return {
+    search: useRemoteQuery(acpRegistrySearchQuery, request, acpRegistrySearchKey),
+    prepare,
+    uninstall,
+  }
+}
+
+/** The Managed Runtime install of one driver (Antigravity today) and its commands. */
+export function useHarnessInstallStore(driver: HarnessDriver | null) {
+  const registry = useContext(RegistryContext)
+  const request = useMemo(() => (driver === null ? null : { driver }), [driver])
+  const start = useCallback(
+    (input: { readonly driver: HarnessDriver }) => startHarnessInstall(registry, input),
+    [registry],
+  )
+  const cancel = useCallback((input: HarnessInstallCancelInput) => cancelHarnessInstall(registry, input), [registry])
+  const remove = useCallback(
+    (input: { readonly driver: HarnessDriver }) => removeHarnessInstall(registry, input),
+    [registry],
+  )
+  return { state: useRemoteQuery(harnessInstallStateQuery, request, harnessInstallKey), start, cancel, remove }
+}
+
+/** Sign-in of one Harness Instance and its commands. The renderer never receives a secret back. */
+export function useHarnessAuthStore(instanceId: HarnessInstanceId | null) {
+  const registry = useContext(RegistryContext)
+  const request = useMemo(() => (instanceId === null ? null : { instanceId }), [instanceId])
+  const start = useCallback((input: HarnessAuthStartInput) => startHarnessAuth(registry, input), [registry])
+  const respond = useCallback((input: HarnessAuthRespondInput) => respondHarnessAuth(registry, input), [registry])
+  const complete = useCallback((input: HarnessAuthCompleteInput) => completeHarnessAuth(registry, input), [registry])
+  const cancel = useCallback(
+    (input: { readonly instanceId: HarnessInstanceId; readonly flowId: string }) => cancelHarnessAuth(registry, input),
+    [registry],
+  )
+  const logout = useCallback(
+    (input: { readonly instanceId: HarnessInstanceId }) => logoutHarnessAuth(registry, input),
+    [registry],
+  )
+  return {
+    state: useRemoteQuery(harnessAuthStateQuery, request, harnessAuthKey),
+    start,
+    respond,
+    complete,
+    cancel,
+    logout,
+  }
 }

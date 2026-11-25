@@ -3,9 +3,12 @@ import * as Layer from 'effect/Layer'
 import * as Stream from 'effect/Stream'
 
 import { nativeHandlers } from '../../src/platform/electron/main/rpc/native-handlers.js'
+import { AcpRegistryRpcGroup } from '../../src/shared/rpc/acp-registry.js'
 import { CheckoutActionsRpcGroup } from '../../src/shared/rpc/checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from '../../src/shared/rpc/checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from '../../src/shared/rpc/checkout-navigation.js'
+import { HarnessAuthRpcGroup } from '../../src/shared/rpc/harness-auth.js'
+import { HarnessInstallRpcGroup } from '../../src/shared/rpc/harness-install.js'
 import { HarnessMaintenanceRpcGroup } from '../../src/shared/rpc/harness-maintenance.js'
 import { HarnessSettingsRpcGroup } from '../../src/shared/rpc/harness-settings.js'
 import { ShellRpcGroup } from '../../src/shared/rpc/shell.js'
@@ -52,6 +55,25 @@ export const unexpectedHarnessHandlers = Layer.mergeAll(
     'harnessMaintenance:list': unexpected,
     'harnessMaintenance:check': unexpected,
     'harnessMaintenance:update': unexpected,
+  }),
+  AcpRegistryRpcGroup.toLayer({
+    'acpRegistry:search': unexpected,
+    'acpRegistry:prepare': unexpected,
+    'acpRegistry:uninstall': unexpected,
+  }),
+  HarnessInstallRpcGroup.toLayer({
+    'harnessInstall:state': unexpected,
+    'harnessInstall:start': unexpected,
+    'harnessInstall:cancel': unexpected,
+    'harnessInstall:remove': unexpected,
+  }),
+  HarnessAuthRpcGroup.toLayer({
+    'harnessAuth:state': unexpected,
+    'harnessAuth:start': unexpected,
+    'harnessAuth:respond': unexpected,
+    'harnessAuth:complete': unexpected,
+    'harnessAuth:cancel': unexpected,
+    'harnessAuth:logout': unexpected,
   }),
 )
 

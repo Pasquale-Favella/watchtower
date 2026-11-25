@@ -159,7 +159,7 @@ const TERMINAL = new Set(['succeeded', 'failed', 'unchanged'])
 const rowOf = (kind: HarnessKind) =>
   Effect.gen(function* () {
     const rows = yield* (yield* HarnessMaintenance).list
-    return rows.find(row => row.kind === kind)
+    return rows.find(row => row.driver === kind)
   })
 
 /** Real-clock poll until the kind's update state matches. */
@@ -190,7 +190,7 @@ describe('harness maintenance service', () => {
     )
     expect(result.callsAfterList).toBe(0)
     expect(result.listed).toEqual(result.checked)
-    expect(result.checked.map(row => row.kind)).toEqual(['codex', 'gemini'])
+    expect(result.checked.map(row => row.driver)).toEqual(['codex', 'gemini'])
     expect(result.checked[0]?.advisory).toEqual({
       status: 'behind_latest',
       ownership: 'npm',
@@ -211,15 +211,15 @@ describe('harness maintenance service', () => {
       w,
       Effect.gen(function* () {
         const store = yield* HarnessSettingsStore
-        yield* store.apply({ _tag: 'set-enabled', kind: 'gemini', enabled: false })
-        yield* store.apply({ _tag: 'set-runtime', kind: 'codex', binaryPath: '/custom/codex', launchArgs: null })
+        yield* store.apply({ _tag: 'set-enabled', instanceId: 'gemini', enabled: false })
+        yield* store.apply({ _tag: 'set-runtime', instanceId: 'codex', binaryPath: '/custom/codex', launchArgs: null })
         const service = yield* HarnessMaintenance
         const notDetected = yield* Effect.flip(service.check('gemini'))
         return { rows: yield* service.check(), notDetected }
       }),
     )
     expect(rows.notDetected).toEqual(new HarnessMaintenanceError({ code: 'not-detected' }))
-    expect(rows.rows.map(row => row.kind)).toEqual(['codex'])
+    expect(rows.rows.map(row => row.driver)).toEqual(['codex'])
     expect(rows.rows[0]?.advisory).toMatchObject({ ownership: 'unknown', currentVersion: '1.1.0', canUpdate: false })
     expect(w.runner.calls.some(call => call.command === '/custom/codex')).toBe(true)
   })
@@ -251,7 +251,7 @@ describe('harness maintenance service', () => {
     ])
     expect(w.runner.starts[0]?.options.pipeStderr).toBe(true)
     expect(w.state.updated).toEqual(['codex'])
-    const statuses = w.state.published.map(rows => rows.find(row => row.kind === 'codex')?.updateState?.status)
+    const statuses = w.state.published.map(rows => rows.find(row => row.driver === 'codex')?.updateState?.status)
     expect(statuses).toEqual(expect.arrayContaining(['queued', 'running', 'succeeded']))
   })
 
@@ -548,7 +548,7 @@ describe('harness maintenance service', () => {
         yield* service.check('codex')
         yield* Deferred.succeed(failPublish, undefined)
         expect((yield* Fiber.join(caller))._tag).toBe('Failure')
-        expect(yield* rowOf('codex')).toMatchObject({ kind: 'codex', updateState: null })
+        expect(yield* rowOf('codex')).toMatchObject({ instanceId: 'codex', updateState: null })
         yield* service.update('codex')
         return yield* settledRow('codex')
       }),
@@ -576,12 +576,17 @@ describe('harness maintenance service', () => {
             : undefined
         const check = yield* Effect.forkChild(Effect.flip(service.check('codex')))
         yield* Deferred.await(probing)
-        yield* settings.apply({ _tag: 'set-runtime', kind: 'codex', binaryPath: '/custom/codex', launchArgs: null })
+        yield* settings.apply({
+          _tag: 'set-runtime',
+          instanceId: 'codex',
+          binaryPath: '/custom/codex',
+          launchArgs: null,
+        })
         for (let attempt = 0; attempt < 20 && (yield* rowOf('codex')); attempt++) yield* Effect.yieldNow
-        expect((yield* service.list).map(row => row.kind)).toEqual(['gemini'])
+        expect((yield* service.list).map(row => row.driver)).toEqual(['gemini'])
         yield* Deferred.succeed(finishProbe, undefined)
         expect((yield* Fiber.join(check)).code).toBe('not-detected')
-        expect((yield* service.list).map(row => row.kind)).toEqual(['gemini'])
+        expect((yield* service.list).map(row => row.driver)).toEqual(['gemini'])
         yield* service.invalidate('gemini')
         expect(yield* service.list).toEqual([])
       }),
@@ -654,7 +659,7 @@ describe('harness maintenance service', () => {
         yield* waitFor('codex', row => row.updateState?.message?.startsWith('Running') === true)
       }),
     )
-    const last = w.state.published.at(-1)?.find(row => row.kind === 'codex')
+    const last = w.state.published.at(-1)?.find(row => row.driver === 'codex')
     expect(last?.updateState).toMatchObject({ status: 'failed', message: 'Update stopped before it finished.' })
   })
 
@@ -905,8 +910,8 @@ describe('harness maintenance handlers', () => {
           const client = yield* RpcTest.makeClient(HarnessMaintenanceRpcGroup)
           return {
             list: yield* client['harnessMaintenance:list'](),
-            check: yield* Effect.flip(client['harnessMaintenance:check']({ kind: 'codex' })),
-            update: yield* Effect.flip(client['harnessMaintenance:update']({ kind: 'codex' })),
+            check: yield* Effect.flip(client['harnessMaintenance:check']({ instanceId: 'codex' })),
+            update: yield* Effect.flip(client['harnessMaintenance:update']({ instanceId: 'codex' })),
           }
         }),
       ).pipe(Effect.provide(harnessMaintenanceHandlers().pipe(Layer.provide(fake)))),

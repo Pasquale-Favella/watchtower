@@ -141,6 +141,8 @@ function categoryFor(event: LifecycleEvent): LifecycleAppEventCategory {
     case 'HarnessesChanged':
     case 'HarnessSettingsChanged':
     case 'HarnessMaintenanceChanged':
+    case 'HarnessInstallChanged':
+    case 'HarnessAuthChanged':
       return 'harnesses'
   }
 }
@@ -165,6 +167,8 @@ function accepts(
     case 'HarnessesChanged':
     case 'HarnessSettingsChanged':
     case 'HarnessMaintenanceChanged':
+    case 'HarnessInstallChanged':
+    case 'HarnessAuthChanged':
       return false
   }
 }
@@ -276,6 +280,8 @@ function applyEvent(state: HubState, input: LifecyclePublishEvent): LifecycleEve
       break
     case 'HarnessSettingsChanged':
     case 'HarnessMaintenanceChanged':
+    case 'HarnessInstallChanged':
+    case 'HarnessAuthChanged':
       // Pushed for invalidation only; the windows read the current value over RPC.
       event = input
       break
@@ -339,6 +345,8 @@ function panelEventFor(envelope: LifecycleEnvelope): PanelLifecycleEvent {
     case 'HarnessesChanged':
     case 'HarnessSettingsChanged':
     case 'HarnessMaintenanceChanged':
+    case 'HarnessInstallChanged':
+    case 'HarnessAuthChanged':
       throw new Error('Unexpected app-only event in panel subscription')
   }
 }
@@ -358,6 +366,8 @@ function beaconEventFor(envelope: LifecycleEnvelope): BeaconLifecycleEvent {
     case 'HarnessesChanged':
     case 'HarnessSettingsChanged':
     case 'HarnessMaintenanceChanged':
+    case 'HarnessInstallChanged':
+    case 'HarnessAuthChanged':
       throw new Error('Unexpected non-activity event in beacon subscription')
   }
 }

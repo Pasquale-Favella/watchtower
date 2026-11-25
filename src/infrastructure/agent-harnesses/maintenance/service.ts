@@ -20,13 +20,17 @@ import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { type CommandError, CommandRunner } from '@/core/ports/process.js'
 import { harnessSpecs } from '@/infrastructure/agent-harnesses/harnesses/index.js'
 import type { HarnessSpec } from '@/infrastructure/agent-harnesses/harnesses/types.js'
-import { resolveHarnessBinaryPath } from '@/infrastructure/agent-harnesses/runtime-settings.js'
+import {
+  type HarnessKindSettings,
+  harnessKindSettings,
+  resolveHarnessBinaryPath,
+} from '@/infrastructure/agent-harnesses/runtime-settings.js'
 import type {
   HarnessMaintenanceRow,
   HarnessUpdateState,
   HarnessVersionAdvisory,
 } from '@/shared/schemas/harness-maintenance.js'
-import { HARNESS_KINDS, type HarnessKind, type StoredHarnessKindSettings } from '@/shared/schemas/harness-settings.js'
+import { HARNESS_KINDS, type HarnessKind } from '@/shared/schemas/harness-settings.js'
 
 import { liveMaintenanceHost, type MaintenanceHost, resolveShimTarget } from './host.js'
 import { latestCacheKey, lookupLatestVersion, makeLatestVersionCache } from './latest.js'
@@ -92,7 +96,7 @@ interface CommandOutcome {
 
 const isoNow = Effect.map(DateTime.now, DateTime.formatIso)
 
-type RuntimeSettings = Pick<StoredHarnessKindSettings, 'enabled' | 'binaryPath'> | undefined
+type RuntimeSettings = Pick<HarnessKindSettings, 'enabled' | 'binaryPath'> | undefined
 
 function sameRuntime(a: RuntimeSettings, b: RuntimeSettings): boolean {
   return (a?.enabled ?? true) === (b?.enabled ?? true) && a?.binaryPath === b?.binaryPath
@@ -271,10 +275,10 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
     fresh: boolean,
   ) {
     const revision = revisionsFor(spec.kind).checks
-    const settings = (yield* settingsStore.get).harnesses[spec.kind]
+    const settings = harnessKindSettings((yield* settingsStore.get).instances, spec.kind)
     const inspected = yield* inspect(spec, fresh, revision, settings)
     const checkedAt = yield* isoNow
-    const actual = (yield* settingsStore.get).harnesses[spec.kind]
+    const actual = harnessKindSettings((yield* settingsStore.get).instances, spec.kind)
     return yield* Ref.modify(rows, current => {
       if (revision !== revisionsFor(spec.kind).checks || !sameRuntime(settings, actual)) return [false, current]
       if (!inspected) {
@@ -287,7 +291,8 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
       return [
         true,
         new Map(current).set(spec.kind, {
-          kind: spec.kind,
+          instanceId: spec.kind,
+          driver: spec.kind,
           advisory: inspected.advisory,
           updateState: current.get(spec.kind)?.updateState ?? null,
           checkedAt,
@@ -361,7 +366,7 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
   const update = Effect.fn('HarnessMaintenance.update')(function* (kind: HarnessKind) {
     const spec = specs.find(candidate => candidate.kind === kind)
     const { checks, runtime } = revisionsFor(kind)
-    const settings = (yield* settingsStore.get).harnesses[kind]
+    const settings = harnessKindSettings((yield* settingsStore.get).instances, kind)
     const requested = spec ? yield* inspect(spec, false, checks, settings) : null
     if (!spec || !requested) return yield* new HarnessMaintenanceError({ code: 'not-detected' })
     const command = requested.installation.update
@@ -369,7 +374,8 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
 
     const isCurrent = Effect.map(
       settingsStore.get,
-      actual => revisionsFor(kind).runtime === runtime && sameRuntime(settings, actual.harnesses[kind]),
+      actual =>
+        revisionsFor(kind).runtime === runtime && sameRuntime(settings, harnessKindSettings(actual.instances, kind)),
     )
     const patchRow = (patch: Partial<HarnessMaintenanceRow>) =>
       Ref.update(rows, current => {
@@ -478,7 +484,8 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
 
       const previous = (yield* Ref.get(rows)).get(kind)
       const queued: HarnessMaintenanceRow = {
-        kind,
+        instanceId: kind,
+        driver: kind,
         advisory: requested.advisory,
         checkedAt: previous?.checkedAt ?? null,
         updateState: kindState('queued', null, null, UPDATE_MESSAGES.queued),
@@ -529,7 +536,10 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
   yield* settingsStore.changes.pipe(
     Stream.runForEach(view =>
       Effect.gen(function* () {
-        const changed = HARNESS_KINDS.filter(kind => !sameRuntime(observed.harnesses[kind], view.harnesses[kind]))
+        const changed = HARNESS_KINDS.filter(
+          kind =>
+            !sameRuntime(harnessKindSettings(observed.instances, kind), harnessKindSettings(view.instances, kind)),
+        )
         observed = view
         if (changed.length > 0) yield* invalidateKinds(changed, true)
         yield* applyToggle(view.automaticUpdateChecks)

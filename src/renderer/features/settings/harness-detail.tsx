@@ -5,7 +5,7 @@ import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
 import { Switch } from '@/renderer/components/ui/switch'
 import { cn } from '@/renderer/shared/lib/utils'
-import type { HarnessKindSettingsView, HarnessSettingsPatch } from '@/shared/schemas/harness-settings.js'
+import type { HarnessInstanceView, HarnessSettingsMutation } from '@/shared/schemas/harness-settings.js'
 
 import { HarnessEnvironmentSection } from './harness-environment-section'
 import { HarnessModelsSection, type ModelsAvailability } from './harness-models-section'
@@ -32,7 +32,7 @@ const CLAUDE_SDK_HINT =
 export interface HarnessDetailProps {
   readonly entry: HarnessEntry
   readonly encryptionAvailable: boolean
-  readonly onPatch: (patch: HarnessSettingsPatch) => Promise<ActionOutcome>
+  readonly onPatch: (patch: HarnessSettingsMutation) => Promise<ActionOutcome>
   readonly onCheck: (kind: HarnessEntry['kind']) => Promise<ActionOutcome>
   readonly onUpdate: (kind: HarnessEntry['kind']) => Promise<ActionOutcome>
 }
@@ -49,7 +49,7 @@ function InfoRow({ label, children }: { readonly label: string; readonly childre
 /** The settings card of one Harness: status, enablement, identity, runtime, environment, models and updates. */
 export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, onUpdate }: HarnessDetailProps) {
   const { kind } = entry
-  const settings: HarnessKindSettingsView | undefined = entry.settings
+  const settings: HarnessInstanceView | undefined = entry.settings
   const idPrefix = `harness-${kind}`
   const enabledAction = useAction()
   const identityAction = useAction()
@@ -59,8 +59,8 @@ export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, on
   const [runtimeIssue, setRuntimeIssue] = useState<string | null>(null)
   const [accentIssue, setAccentIssue] = useState<string | null>(null)
 
-  const savedBinary = settings?.binaryPath ?? ''
-  const savedArgsText = (settings?.launchArgs ?? []).join('\n')
+  const savedBinary = settings?.config?.binaryPath ?? ''
+  const savedArgsText = (settings?.config?.launchArgs ?? []).join('\n')
   const savedName = settings?.displayName ?? ''
   const savedAccent = settings?.accentColor ?? null
   const preferences = useMemo(() => preferencesFromSettings(settings), [settings])
@@ -88,7 +88,7 @@ export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, on
     void runtimeAction.run(() =>
       onPatch({
         _tag: 'set-runtime',
-        kind,
+        instanceId: kind,
         binaryPath: next.binaryPath.trim() === '' ? null : next.binaryPath.trim(),
         launchArgs: args.length === 0 ? null : args,
       }),
@@ -101,7 +101,7 @@ export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, on
     void identityAction.run(() =>
       onPatch({
         _tag: 'set-identity',
-        kind,
+        instanceId: kind,
         displayName: name === '' || name === entry.defaultName ? null : name,
         accentColor: next.accentColor,
       }),
@@ -164,7 +164,9 @@ export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, on
               aria-label="Enabled"
               checked={entry.enabled}
               disabled={enabledAction.pending}
-              onCheckedChange={enabled => void enabledAction.run(() => onPatch({ _tag: 'set-enabled', kind, enabled }))}
+              onCheckedChange={enabled =>
+                void enabledAction.run(() => onPatch({ _tag: 'set-enabled', instanceId: kind, enabled }))
+              }
             />
           }
         />
@@ -244,7 +246,7 @@ export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, on
           label="Binary path"
           description="Leave empty to look the command up on PATH. A leading ~ is expanded."
           stacked
-          onReset={settings?.binaryPath === undefined ? undefined : () => saveRuntime({ binaryPath: '' })}
+          onReset={settings?.config?.binaryPath === undefined ? undefined : () => saveRuntime({ binaryPath: '' })}
           control={
             <DraftInput
               id={`${idPrefix}-binary-path`}
@@ -261,7 +263,7 @@ export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, on
           label="Launch arguments"
           description="Extra arguments, one per line. Credentials belong in environment variables, not here."
           stacked
-          onReset={settings?.launchArgs === undefined ? undefined : () => saveRuntime({ launchArgs: '' })}
+          onReset={settings?.config?.launchArgs === undefined ? undefined : () => saveRuntime({ launchArgs: '' })}
           control={
             <DraftTextarea
               id={`${idPrefix}-launch-args`}
@@ -279,7 +281,7 @@ export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, on
         harnessName={entry.displayName}
         saved={settings?.environment}
         encryptionAvailable={encryptionAvailable}
-        onSave={environment => onPatch({ _tag: 'set-environment', kind, environment })}
+        onSave={environment => onPatch({ _tag: 'set-environment', instanceId: kind, environment })}
       />
 
       <HarnessModelsSection
@@ -288,8 +290,8 @@ export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, on
         discovered={discovered}
         availability={modelsAvailability}
         preferences={preferences}
-        onSavePreferences={next => onPatch({ _tag: 'set-model-preferences', kind, ...next })}
-        onSaveCustomModels={customModels => onPatch({ _tag: 'set-custom-models', kind, customModels })}
+        onSavePreferences={next => onPatch({ _tag: 'set-model-preferences', instanceId: kind, ...next })}
+        onSaveCustomModels={customModels => onPatch({ _tag: 'set-custom-models', instanceId: kind, customModels })}
       />
 
       <HarnessUpdatesSection entry={entry} onCheck={onCheck} onUpdate={onUpdate} />
@@ -303,7 +305,7 @@ export function HarnessDetail({ entry, encryptionAvailable, onPatch, onCheck, on
             <ConfirmRemove
               label="Reset to defaults"
               prompt={`Reset ${entry.displayName}?`}
-              onConfirm={() => void resetAction.run(() => onPatch({ _tag: 'reset', kind }))}
+              onConfirm={() => void resetAction.run(() => onPatch({ _tag: 'remove', instanceId: kind }))}
             />
           ) : (
             <Button type="button" variant="outline" size="xs" disabled>

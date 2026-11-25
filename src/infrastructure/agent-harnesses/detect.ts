@@ -5,7 +5,7 @@ import type { HarnessSettingsError } from '@/core/ports/harness-settings.js'
 import { which } from '@/infrastructure/process/executable.js'
 import { harnessKindSchema, type StoredHarnessSettings } from '@/shared/schemas/harness-settings.js'
 
-import { INVALID_BINARY_PATH, resolveHarnessBinaryPath } from './runtime-settings.js'
+import { harnessKindSettings, INVALID_BINARY_PATH, resolveHarnessBinaryPath } from './runtime-settings.js'
 
 export { executablePathEnv, which } from '@/infrastructure/process/executable.js'
 
@@ -69,7 +69,8 @@ export interface DetectOptions {
   resolveBundled?: (spec: HarnessSpec) => string | null
   /** Override spec list for tests (defaults to harnessSpecs). */
   specs?: readonly HarnessSpec[]
-  settings?: StoredHarnessSettings['harnesses']
+  /** Stored Harness Instances; each spec reads its default instance (id = kind). */
+  settings?: StoredHarnessSettings['instances']
   resolveOverride?: (path: string) => string | undefined
   resolveNativeCodex?: () => string | null
 }
@@ -83,7 +84,7 @@ export async function detectHarnesses(options: DetectOptions = {}): Promise<Harn
   const specs = options.specs ?? harnessSpecs
   const found: HarnessInfo[] = []
   for (const spec of specs) {
-    const settings = isHarnessKind(spec.kind) ? options.settings?.[spec.kind] : undefined
+    const settings = isHarnessKind(spec.kind) ? harnessKindSettings(options.settings ?? {}, spec.kind) : undefined
     const info = {
       instanceId: spec.kind,
       name: spec.kind,

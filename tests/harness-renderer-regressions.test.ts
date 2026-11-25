@@ -27,7 +27,8 @@ import type { HarnessMaintenanceRow } from '@/shared/schemas/harness-maintenance
 import type { HarnessKind, HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
 
 const maintenanceRow = (kind: HarnessKind, message: string): HarnessMaintenanceRow => ({
-  kind,
+  instanceId: kind,
+  driver: kind,
   advisory: {
     status: 'current',
     ownership: 'npm',
@@ -48,8 +49,9 @@ describe('concurrent Harness commands', () => {
       HarnessMaintenanceRpcGroup.of({
         'harnessMaintenance:list': () => Effect.succeed([]),
         'harnessMaintenance:check': () => Effect.succeed([]),
-        'harnessMaintenance:update': ({ kind }) =>
+        'harnessMaintenance:update': ({ instanceId }) =>
           Effect.callback<HarnessMaintenanceRow>(resume => {
+            const kind = instanceId as HarnessKind
             finish.set(kind, () => resume(Effect.succeed(maintenanceRow(kind, `updated ${kind}`))))
           }),
       }),
@@ -72,19 +74,19 @@ describe('concurrent Harness commands', () => {
   it('resolves each kind updating at the same time with its own result', async () => {
     const registry = AtomRegistry.make()
     const { atoms, finish } = fixture()
-    const claude = atoms.updateHarness(registry, { kind: 'claude' })
-    const codex = atoms.updateHarness(registry, { kind: 'codex' })
+    const claude = atoms.updateHarness(registry, { instanceId: 'claude' })
+    const codex = atoms.updateHarness(registry, { instanceId: 'codex' })
     await settle(() => finish.has('claude') && finish.has('codex'))
     // Finish out of order: the later request returns first.
     finish.get('codex')?.()
     finish.get('claude')?.()
     const [claudeResult, codexResult] = await Promise.all([claude, codex])
     expect(claudeResult.ok && claudeResult.row).toMatchObject({
-      kind: 'claude',
+      instanceId: 'claude',
       updateState: { message: 'updated claude' },
     })
     expect(codexResult.ok && codexResult.row).toMatchObject({
-      kind: 'codex',
+      instanceId: 'codex',
       updateState: { message: 'updated codex' },
     })
     registry.dispose()
@@ -205,7 +207,7 @@ describe('environment drafts across a refetch', () => {
 })
 
 describe('Providers focus', () => {
-  const settings: HarnessSettingsView = { automaticUpdateChecks: true, encryptionAvailable: true, harnesses: {} }
+  const settings: HarnessSettingsView = { automaticUpdateChecks: true, encryptionAvailable: true, instances: {} }
   const rows = ['claude', 'codex'].map(kind => ({
     instanceId: kind,
     kind,
@@ -268,7 +270,7 @@ describe('favourite stars from the picker', () => {
   const view = (favorites: readonly string[]): HarnessSettingsView => ({
     automaticUpdateChecks: true,
     encryptionAvailable: true,
-    harnesses: { claude: { favoriteModels: [...favorites] } },
+    instances: { claude: { driver: 'claude', config: { favoriteModels: [...favorites] } } },
   })
 
   it('writes one toggle after the other, each starting from the previous result', async () => {

@@ -86,12 +86,18 @@ const advisory = (patch: Partial<HarnessVersionAdvisory> = {}): HarnessVersionAd
 })
 
 const maintenance = (
-  kind: HarnessMaintenanceRow['kind'],
+  kind: HarnessMaintenanceRow['driver'],
   patch: Partial<HarnessVersionAdvisory> = {},
   updateState: HarnessMaintenanceRow['updateState'] = null,
-): HarnessMaintenanceRow => ({ kind, advisory: advisory(patch), updateState, checkedAt: '2026-11-24T10:00:00.000Z' })
+): HarnessMaintenanceRow => ({
+  instanceId: kind,
+  driver: kind,
+  advisory: advisory(patch),
+  updateState,
+  checkedAt: '2026-11-24T10:00:00.000Z',
+})
 
-const settings: HarnessSettingsView = { automaticUpdateChecks: true, encryptionAvailable: true, harnesses: {} }
+const settings: HarnessSettingsView = { automaticUpdateChecks: true, encryptionAvailable: true, instances: {} }
 
 describe('resolveUpdateButton', () => {
   it('runs a manual check from idle and current', () => {

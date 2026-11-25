@@ -2,6 +2,10 @@
 
 Status: accepted
 
+> **Amended by [ADR 0049](0049-harness-instances-registry-and-managed-runtimes.md):** settings are kept per
+> Harness Instance (several per driver, a synthesized default instance per kind), with external ACP agents,
+> Antigravity and Managed Runtime installs.
+
 Amends [ADR 0012](0012-local-first-privacy-manual-updates.md) (automatic update checks; user-set environment
 variables) and [ADR 0018](0018-acp-real-harness-spec-and-progressive-selection.md) (custom models).
 

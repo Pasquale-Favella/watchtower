@@ -8,6 +8,7 @@ import { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner'
 import { HarnessInstallationGate, HarnessMaintenance } from '@/core/ports/harness-maintenance.js'
 import { HarnessMaintenanceEvents } from '@/core/ports/harness-maintenance-events.js'
 import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
+import { HarnessSetupEvents } from '@/core/ports/harness-setup-events.js'
 import { CommandRunner } from '@/core/ports/process.js'
 import { detectHarnesses, executablePathEnv, type HarnessInfo, which } from '@/infrastructure/agent-harnesses/detect.js'
 import { resolveBundledEntry } from '@/infrastructure/agent-harnesses/harnesses/bundled.js'
@@ -32,6 +33,8 @@ import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
 import { harnessSettingsMemoryLayer } from '@/platform/electron/main/harness-settings-store.js'
 import { LocalLedgerMcp, localLedgerMcpLayer } from '@/platform/mcp/local-ledger-mcp.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
+import type { HarnessAuthState } from '@/shared/schemas/harness-auth.js'
+import type { HarnessInstallState } from '@/shared/schemas/harness-install.js'
 import type { HarnessMaintenanceRows } from '@/shared/schemas/harness-maintenance.js'
 
 /** Stable services available through the Electron main isolate's one runtime. */
@@ -48,6 +51,7 @@ export type MainServices =
   | HarnessMaintenanceEvents
   | HarnessMaintenance
   | HarnessInstallationGate
+  | HarnessSetupEvents
 export type MainRuntime<Additional = never> = ManagedRuntime.ManagedRuntime<MainServices | Additional, never>
 
 export interface MainRuntimeOptions {
@@ -60,6 +64,10 @@ export interface MainRuntimeOptions {
   /** Lifecycle push for Harness Maintenance rows (`HarnessMaintenanceChanged`). */
   readonly onHarnessMaintenanceChange?: (rows: HarnessMaintenanceRows) => void
   readonly onHarnessUpdated?: NonNullable<HarnessMaintenanceOptions['onUpdated']>
+  /** Lifecycle push for Managed Runtime install states (`HarnessInstallChanged`, ADR 0049). */
+  readonly onHarnessInstallChange?: (state: HarnessInstallState) => void
+  /** Lifecycle push for Harness Instance sign-in states (`HarnessAuthChanged`, ADR 0049). */
+  readonly onHarnessAuthChange?: (state: HarnessAuthState) => void
 }
 
 /** Focused overrides for composition tests. Production uses the live detector and probe. */
@@ -123,17 +131,17 @@ export function makeMainLive(
           overrides.detect ??
           (pathEnv =>
             Effect.gen(function* () {
-              const { harnesses } = yield* settings.get
+              const { instances } = yield* settings.get
               const path = pathEnv ?? ''
               const inventory = yield* Effect.tryPromise(() =>
                 detectHarnesses({
-                  settings: harnesses,
+                  settings: instances,
                   commandExists: command => which(command, path),
                   resolveBundled: spec => resolveBundledEntry(spec, options.appPath),
                   resolveNativeCodex: () => which('codex', path),
                 }),
               )
-              return yield* prepareHarnessInventory(inventory, settings, harnesses, path)
+              return yield* prepareHarnessInventory(inventory, settings, instances, path)
             }).pipe(Effect.provideService(ChildProcessSpawner, spawner))),
         onChange: options.onHarnessChange,
         ...(overrides.readPath || !overrides.configProvider
@@ -162,7 +170,12 @@ export function makeMainLive(
     ),
   ).pipe(Layer.provideMerge(harnessInstallationGateLayer), Layer.provide(Layer.merge(snapshot, maintenanceEvents)))
 
-  return Layer.mergeAll(snapshot, localLedgerMcp, maintenanceEvents, maintenance)
+  const setupEvents = HarnessSetupEvents.fromCallbacks({
+    onInstallChange: options.onHarnessInstallChange ?? (() => undefined),
+    onAuthChange: options.onHarnessAuthChange ?? (() => undefined),
+  })
+
+  return Layer.mergeAll(snapshot, localLedgerMcp, maintenanceEvents, maintenance, setupEvents)
 }
 
 /** The only runtime constructor for this isolate. The root may add scoped

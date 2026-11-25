@@ -15,7 +15,7 @@ import {
   withCustomModels,
   withModelPreferences,
 } from '@/renderer/features/workspace/model-picker/model-preferences.js'
-import type { HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
+import type { HarnessKind, HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
 
 const live: readonly ModelChoice[] = [
   { id: 'a', label: 'Alpha', modes: [{ id: 'low', label: 'Low' }] },
@@ -146,7 +146,9 @@ describe('agent setup state', () => {
   const settings = (enabled: Record<string, boolean>): HarnessSettingsView => ({
     automaticUpdateChecks: true,
     encryptionAvailable: true,
-    harnesses: Object.fromEntries(Object.entries(enabled).map(([kind, value]) => [kind, { enabled: value }])),
+    instances: Object.fromEntries(
+      Object.entries(enabled).map(([kind, value]) => [kind, { driver: kind as HarnessKind, enabled: value }]),
+    ),
   })
 
   it('asks to choose when agents exist', () => {
@@ -203,7 +205,7 @@ describe('connectionIdentity', () => {
     const settings: HarnessSettingsView = {
       automaticUpdateChecks: true,
       encryptionAvailable: true,
-      harnesses: { claude: { displayName: 'Work Claude', accentColor: '#112233' } },
+      instances: { claude: { driver: 'claude', displayName: 'Work Claude', accentColor: '#112233' } },
     }
     expect(connectionIdentity(settings, connection)).toEqual({ label: 'Work Claude', accentColor: '#112233' })
     expect(connectionIdentity(settings, { label: 'Codex', harnessKind: 'codex' })).toEqual({

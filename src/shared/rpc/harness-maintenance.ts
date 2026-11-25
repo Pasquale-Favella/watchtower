@@ -1,8 +1,8 @@
 import { Rpc, RpcGroup } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
+import { harnessInstanceIdSchema } from '@/shared/schemas/harness-drivers.js'
 import { harnessMaintenanceRowSchema, harnessMaintenanceRowsSchema } from '@/shared/schemas/harness-maintenance.js'
-import { harnessKindSchema } from '@/shared/schemas/harness-settings.js'
 
 export const harnessMaintenanceRpcMessages = {
   unavailable: 'Harness maintenance is unavailable.',
@@ -27,15 +27,15 @@ export const HarnessMaintenanceRpcGroup = RpcGroup.make(
     success: harnessMaintenanceRowsSchema,
     error: HarnessMaintenanceRpcError,
   }),
-  /** Runs version checks (one kind, or every detected kind) and returns all rows. */
+  /** Runs version checks (one Harness Instance, or every detected one) and returns all rows. */
   Rpc.make('harnessMaintenance:check', {
-    payload: Schema.Struct({ kind: Schema.optionalKey(harnessKindSchema) }),
+    payload: Schema.Struct({ instanceId: Schema.optionalKey(harnessInstanceIdSchema) }),
     success: harnessMaintenanceRowsSchema,
     error: HarnessMaintenanceRpcError,
   }),
-  /** Queues the explicit update of one kind; progress arrives as HarnessMaintenanceChanged. */
+  /** Queues the explicit update of one Harness Instance's CLI; progress arrives as HarnessMaintenanceChanged. */
   Rpc.make('harnessMaintenance:update', {
-    payload: Schema.Struct({ kind: harnessKindSchema }),
+    payload: Schema.Struct({ instanceId: harnessInstanceIdSchema }),
     success: harnessMaintenanceRowSchema,
     error: HarnessMaintenanceRpcError,
   }),

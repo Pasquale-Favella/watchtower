@@ -1,4 +1,4 @@
-import type { HarnessKindSettingsView, HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
+import type { HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
 export interface ConnectionIdentity {
@@ -12,7 +12,8 @@ export function connectionIdentity(
   settings: HarnessSettingsView | null,
   connection: Pick<WorkspaceConnection, 'label' | 'harnessKind'>,
 ): ConnectionIdentity {
-  const entries: Partial<Record<string, HarnessKindSettingsView>> = settings?.harnesses ?? {}
-  const entry = entries[connection.harnessKind]
+  // The kind's default instance (ADR 0049: its id equals the kind).
+  const instances = settings?.instances ?? {}
+  const entry = Object.hasOwn(instances, connection.harnessKind) ? instances[connection.harnessKind] : undefined
   return { label: entry?.displayName ?? connection.label, accentColor: entry?.accentColor ?? null }
 }

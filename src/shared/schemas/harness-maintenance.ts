@@ -1,6 +1,6 @@
 import * as Schema from 'effect/Schema'
 
-import { harnessKindSchema } from '@/shared/schemas/harness-settings.js'
+import { harnessInstanceIdSchema, harnessKindSchema } from '@/shared/schemas/harness-drivers.js'
 
 /**
  * Harness Maintenance (ADR 0048): version advisory, installation ownership and the explicit Harness update.
@@ -57,8 +57,11 @@ export const harnessUpdateStateSchema = Schema.Struct({
 })
 export type HarnessUpdateState = typeof harnessUpdateStateSchema.Type
 
+/** One row per Harness Instance whose CLI Watchtower can inspect (ADR 0049). Today only the default instance of
+ *  each spec-backed kind has a row, so `instanceId` equals `driver`. */
 export const harnessMaintenanceRowSchema = Schema.Struct({
-  kind: harnessKindSchema,
+  instanceId: harnessInstanceIdSchema,
+  driver: harnessKindSchema,
   advisory: harnessVersionAdvisorySchema,
   /** Null until an update has been requested in this app session. */
   updateState: Schema.NullOr(harnessUpdateStateSchema),

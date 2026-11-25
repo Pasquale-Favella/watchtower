@@ -12,13 +12,24 @@ import * as Stream from 'effect/Stream'
 import { HarnessSettingsError, HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { SecretCipher } from '@/core/ports/secret-cipher.js'
 import {
+  type HarnessConfigKey,
+  type HarnessInstanceConfigInput,
+  harnessSecretConfigKeys,
+  pickHarnessDriverConfig,
+  type StoredHarnessInstanceConfig,
+} from '@/shared/schemas/harness-driver-config.js'
+import { harnessDriverInfo, type HarnessInstanceId, isDefaultInstanceId } from '@/shared/schemas/harness-drivers.js'
+import {
   decodeHarnessSettingsFile,
+  findHarnessInstance,
   HARNESS_SETTINGS_FILE_VERSION,
-  type HarnessKind,
-  type HarnessSettingsPatch,
+  type HarnessEnvironmentVariableInput,
+  type HarnessInstanceConfig,
+  type HarnessSettingsMutation,
   type HarnessSettingsView,
+  listHarnessInstances,
   type StoredHarnessEnvironmentVariable,
-  type StoredHarnessKindSettings,
+  type StoredHarnessInstance,
   type StoredHarnessSettings,
   storedHarnessSettingsSchema,
   toHarnessSettingsView,
@@ -84,14 +95,21 @@ export interface HarnessSettingsStoreOptions {
   readonly onChange?: (view: HarnessSettingsView) => void
 }
 
-function withFields(
-  entry: StoredHarnessKindSettings,
-  fields: Partial<{ [K in keyof StoredHarnessKindSettings]: StoredHarnessKindSettings[K] | null }>,
-): StoredHarnessKindSettings {
-  const cleared = (value: unknown) =>
-    value === null || value === undefined || (Array.isArray(value) && value.length === 0)
+const cleared = (value: unknown) =>
+  value === null || value === undefined || (Array.isArray(value) && value.length === 0)
+
+/** Merges `fields` into `entry`; `null`, `undefined` and empty lists remove a key. */
+function withFields<T extends object>(entry: T, fields: Partial<{ [K in keyof T]: T[K] | null }>): T {
   const merged: Record<string, unknown> = { ...entry, ...fields }
-  return Object.fromEntries(Object.entries(merged).filter(([, value]) => !cleared(value))) as StoredHarnessKindSettings
+  return Object.fromEntries(Object.entries(merged).filter(([, value]) => !cleared(value))) as T
+}
+
+function withConfig(
+  entry: StoredHarnessInstance,
+  fields: Partial<{ [K in keyof StoredHarnessInstanceConfig]: StoredHarnessInstanceConfig[K] | null }>,
+): StoredHarnessInstance {
+  const config = withFields(entry.config ?? {}, fields)
+  return withFields(entry, { config: Object.keys(config).length > 0 ? config : null })
 }
 
 const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSettingsStoreOptions) {
@@ -120,9 +138,22 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
     return toHarnessSettingsView(yield* Ref.get(state), yield* cipher.isAvailable)
   })
 
+  const encryptSecret = Effect.fnUntraced(function* (value: string) {
+    if (!(yield* cipher.isAvailable)) return yield* new HarnessSettingsError({ code: 'encryption-unavailable' })
+    const encrypted = yield* cipher.encrypt(value).pipe(
+      Effect.mapError(
+        error =>
+          new HarnessSettingsError({
+            code: error.code === 'unavailable' ? 'encryption-unavailable' : 'encryption-failed',
+          }),
+      ),
+    )
+    return { encrypted }
+  })
+
   const encryptEnvironment = Effect.fnUntraced(function* (
     previous: ReadonlyArray<StoredHarnessEnvironmentVariable> | undefined,
-    input: Extract<HarnessSettingsPatch, { _tag: 'set-environment' }>['environment'],
+    input: ReadonlyArray<HarnessEnvironmentVariableInput>,
   ) {
     const stored: StoredHarnessEnvironmentVariable[] = []
     for (const variable of input) {
@@ -136,70 +167,122 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
         stored.push(kept)
         continue
       }
-      if (!(yield* cipher.isAvailable)) return yield* new HarnessSettingsError({ code: 'encryption-unavailable' })
-      const encrypted = yield* cipher.encrypt(variable.value).pipe(
-        Effect.mapError(
-          error =>
-            new HarnessSettingsError({
-              code: error.code === 'unavailable' ? 'encryption-unavailable' : 'encryption-failed',
-            }),
-        ),
-      )
-      stored.push({ name: variable.name, sensitive: true, value: { encrypted } })
+      stored.push({ name: variable.name, sensitive: true, value: yield* encryptSecret(variable.value) })
     }
     return stored
   })
 
-  const nextSettings = Effect.fnUntraced(function* (current: StoredHarnessSettings, patch: HarnessSettingsPatch) {
-    if (patch._tag === 'set-automatic-update-checks') return { ...current, automaticUpdateChecks: patch.enabled }
-    const entry = current.harnesses[patch.kind] ?? {}
-    let next: StoredHarnessKindSettings | undefined
-    switch (patch._tag) {
-      case 'set-enabled':
-        // Enabled is the default, so only a disabled Harness is stored.
-        next = withFields(entry, { enabled: patch.enabled ? null : false })
-        break
-      case 'set-runtime':
-        next = withFields(entry, { binaryPath: patch.binaryPath, launchArgs: patch.launchArgs })
-        break
-      case 'set-identity':
-        next = withFields(entry, { displayName: patch.displayName, accentColor: patch.accentColor })
-        break
-      case 'set-environment':
-        next = withFields(entry, { environment: yield* encryptEnvironment(entry.environment, patch.environment) })
-        break
-      case 'set-custom-models':
-        next = withFields(entry, { customModels: patch.customModels })
-        break
-      case 'set-model-preferences':
-        next = withFields(entry, {
-          hiddenModels: patch.hidden,
-          favoriteModels: patch.favorites,
-          modelOrder: patch.order,
-        })
-        break
-      case 'reset':
-        next = undefined
-        break
+  /** Keeps the driver's keys, encrypts new secrets and resolves redaction markers against `previous`. */
+  const encryptConfig = Effect.fnUntraced(function* (
+    driver: StoredHarnessInstance['driver'],
+    previous: StoredHarnessInstanceConfig | undefined,
+    input: HarnessInstanceConfigInput,
+  ) {
+    const secrets = new Set<HarnessConfigKey>(harnessSecretConfigKeys(driver))
+    const stored: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(pickHarnessDriverConfig(driver, input))) {
+      if (cleared(value)) continue
+      if (!secrets.has(key as HarnessConfigKey)) {
+        stored[key] = value
+        continue
+      }
+      if (typeof value === 'string') {
+        stored[key] = yield* encryptSecret(value)
+        continue
+      }
+      const kept = previous?.[key as HarnessConfigKey]
+      if (kept === undefined) return yield* new HarnessSettingsError({ code: 'missing-secret' })
+      stored[key] = kept
     }
-    const others = Object.fromEntries(
-      Object.entries(current.harnesses).filter(([kind]) => kind !== patch.kind),
-    ) as StoredHarnessSettings['harnesses']
-    const harnesses = next === undefined || Object.keys(next).length === 0 ? others : { ...others, [patch.kind]: next }
-    return { ...current, harnesses }
+    // Validated against the stored schema before anything is written.
+    return stored as StoredHarnessInstanceConfig
   })
 
-  const apply = Effect.fn('HarnessSettingsStore.apply')(function* (patch: HarnessSettingsPatch) {
+  const storeInstance = Effect.fnUntraced(function* (
+    instanceId: HarnessInstanceId,
+    previous: StoredHarnessInstance | undefined,
+    input: HarnessInstanceConfig,
+  ) {
+    // A default instance always runs its own driver.
+    if (isDefaultInstanceId(instanceId) && input.driver !== instanceId)
+      return yield* new HarnessSettingsError({ code: 'invalid-settings' })
+    // Secrets of another driver are never carried over.
+    const kept = previous?.driver === input.driver ? previous : undefined
+    const { environment, config, ...rest } = input
+    let next: StoredHarnessInstance = rest
+    if (environment) next = withFields(next, { environment: yield* encryptEnvironment(kept?.environment, environment) })
+    if (config) {
+      const stored = yield* encryptConfig(input.driver, kept?.config, config)
+      if (Object.keys(stored).length > 0) next = { ...next, config: stored }
+    }
+    return next
+  })
+
+  const nextSettings = Effect.fnUntraced(function* (current: StoredHarnessSettings, mutation: HarnessSettingsMutation) {
+    if (mutation._tag === 'set-automatic-update-checks') return { ...current, automaticUpdateChecks: mutation.enabled }
+    const { instanceId } = mutation
+    const stored = Object.hasOwn(current.instances, instanceId) ? current.instances[instanceId] : undefined
+    const others = Object.fromEntries(Object.entries(current.instances).filter(([id]) => id !== instanceId))
+    if (mutation._tag === 'remove') {
+      if (!stored && !isDefaultInstanceId(instanceId))
+        return yield* new HarnessSettingsError({ code: 'unknown-instance' })
+      return { ...current, instances: others }
+    }
+    let next: StoredHarnessInstance
+    if (mutation._tag === 'create' || mutation._tag === 'upsert') {
+      if (
+        mutation._tag === 'create' &&
+        (stored || isDefaultInstanceId(instanceId) || Object.hasOwn(decoded.unknownInstances, instanceId))
+      )
+        return yield* new HarnessSettingsError({ code: 'duplicate-instance' })
+      next = yield* storeInstance(instanceId, stored, mutation.instance)
+    } else {
+      const entry = findHarnessInstance(current.instances, instanceId)
+      if (!entry) return yield* new HarnessSettingsError({ code: 'unknown-instance' })
+      switch (mutation._tag) {
+        case 'set-enabled':
+          // Only a state that differs from the driver default is stored.
+          next = withFields(entry, {
+            enabled: mutation.enabled === harnessDriverInfo(entry.driver).defaultEnabled ? null : mutation.enabled,
+          })
+          break
+        case 'set-runtime':
+          next = withConfig(entry, { binaryPath: mutation.binaryPath, launchArgs: mutation.launchArgs })
+          break
+        case 'set-identity':
+          next = withFields(entry, { displayName: mutation.displayName, accentColor: mutation.accentColor })
+          break
+        case 'set-environment':
+          next = withFields(entry, { environment: yield* encryptEnvironment(entry.environment, mutation.environment) })
+          break
+        case 'set-custom-models':
+          next = withConfig(entry, { customModels: mutation.customModels })
+          break
+        case 'set-model-preferences':
+          next = withConfig(entry, {
+            hiddenModels: mutation.hidden,
+            favoriteModels: mutation.favorites,
+            modelOrder: mutation.order,
+          })
+          break
+      }
+    }
+    // An untouched default instance is synthesized, so it is not stored.
+    const empty = isDefaultInstanceId(instanceId) && Object.keys(next).every(key => key === 'driver')
+    return { ...current, instances: empty ? others : { ...others, [instanceId]: next } }
+  })
+
+  const apply = Effect.fn('HarnessSettingsStore.apply')(function* (mutation: HarnessSettingsMutation) {
     const view = yield* gate.withPermit(
       Effect.gen(function* () {
-        const candidate = yield* nextSettings(yield* Ref.get(state), patch)
+        const candidate = yield* nextSettings(yield* Ref.get(state), mutation)
         const validated = yield* Schema.decodeUnknownEffect(storedHarnessSettingsSchema)(candidate).pipe(
           Effect.mapError(() => new HarnessSettingsError({ code: 'invalid-settings' })),
         )
         const document = {
           version: HARNESS_SETTINGS_FILE_VERSION,
           automaticUpdateChecks: validated.automaticUpdateChecks,
-          harnesses: { ...decoded.unknownHarnesses, ...validated.harnesses },
+          instances: { ...decoded.unknownInstances, ...validated.instances },
         }
         yield* options.persistence.write(`${JSON.stringify(document, null, 2)}\n`)
         yield* Ref.set(state, validated)
@@ -214,25 +297,45 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
     return view
   })
 
-  const resolvedEnvironment = Effect.fn('HarnessSettingsStore.resolvedEnvironment')(function* (kind: HarnessKind) {
-    const environment = (yield* Ref.get(state)).harnesses[kind]?.environment ?? []
+  const decrypt = (encrypted: string) =>
+    cipher.decrypt(encrypted).pipe(Effect.mapError(() => new HarnessSettingsError({ code: 'decryption-failed' })))
+
+  const storedInstance = (instanceId: HarnessInstanceId) =>
+    Effect.map(Ref.get(state), settings =>
+      Object.hasOwn(settings.instances, instanceId) ? settings.instances[instanceId] : undefined,
+    )
+
+  const resolvedEnvironment = Effect.fn('HarnessSettingsStore.resolvedEnvironment')(function* (
+    instanceId: HarnessInstanceId,
+  ) {
+    const environment = (yield* storedInstance(instanceId))?.environment ?? []
     const resolved: Record<string, string> = {}
-    for (const variable of environment) {
-      resolved[variable.name] = variable.sensitive
-        ? yield* cipher
-            .decrypt(variable.value.encrypted)
-            .pipe(Effect.mapError(() => new HarnessSettingsError({ code: 'decryption-failed' })))
-        : variable.value
+    for (const variable of environment)
+      resolved[variable.name] = variable.sensitive ? yield* decrypt(variable.value.encrypted) : variable.value
+    return resolved
+  })
+
+  const resolvedSecretConfig = Effect.fn('HarnessSettingsStore.resolvedSecretConfig')(function* (
+    instanceId: HarnessInstanceId,
+  ) {
+    const instance = yield* storedInstance(instanceId)
+    const resolved: Record<string, string> = {}
+    if (!instance?.config) return resolved
+    for (const key of harnessSecretConfigKeys(instance.driver)) {
+      const value = instance.config[key]
+      if (value && typeof value === 'object' && 'encrypted' in value) resolved[key] = yield* decrypt(value.encrypted)
     }
     return resolved
   })
 
   return HarnessSettingsStore.of({
     get: Ref.get(state),
+    instances: Effect.map(Ref.get(state), settings => listHarnessInstances(settings.instances)),
     view: currentView,
     apply,
     changes: Stream.fromPubSub(pubsub),
     resolvedEnvironment,
+    resolvedSecretConfig,
   })
 })
 

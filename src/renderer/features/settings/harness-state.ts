@@ -15,8 +15,8 @@ import {
   harnessEnvironmentNameSchema,
   type HarnessEnvironmentVariableInput,
   type HarnessEnvironmentVariableView,
+  type HarnessInstanceView,
   type HarnessKind,
-  type HarnessKindSettingsView,
   harnessLaunchArgsSchema,
   type HarnessSettingsView,
 } from '@/shared/schemas/harness-settings.js'
@@ -88,7 +88,7 @@ export interface HarnessEntry {
   readonly canUpdate: boolean
   readonly updateState: HarnessUpdateState | null
   readonly checkedAt: string | null
-  readonly settings: HarnessKindSettingsView | undefined
+  readonly settings: HarnessInstanceView | undefined
 }
 
 export interface HarnessEntryInputs {
@@ -130,9 +130,9 @@ function headlineFor(tone: HarnessTone, row: CoachHarnessRow | undefined): { hea
 export function mergeHarnessEntries(inputs: HarnessEntryInputs): HarnessEntry[] {
   const rowsLoaded = inputs.rows !== null
   return HARNESS_KINDS.map(kind => {
-    const settings = inputs.settings?.harnesses[kind]
+    const settings = inputs.settings?.instances[kind]
     const row = inputs.rows?.find(candidate => candidate.kind === kind)
-    const maintenance = inputs.maintenance?.find(candidate => candidate.kind === kind) ?? null
+    const maintenance = inputs.maintenance?.find(candidate => candidate.instanceId === kind) ?? null
     const advisory = maintenance?.advisory ?? null
     const enabled = settings?.enabled !== false
     const tone = toneFor(enabled, row, rowsLoaded)
@@ -246,9 +246,12 @@ export function formatLastChecked(checkedAt: string | null, now: number): string
 }
 
 /** True when the Harness has any non-default setting, so "Reset to defaults" has something to do. */
-export function hasCustomSettings(settings: HarnessKindSettingsView | undefined): boolean {
+export function hasCustomSettings(settings: HarnessInstanceView | undefined): boolean {
   if (!settings) return false
-  return Object.values(settings).some(value => value !== undefined && !(Array.isArray(value) && value.length === 0))
+  const { config, ...rest } = settings
+  return [...Object.entries(rest), ...Object.entries(config ?? {})].some(
+    ([key, value]) => key !== 'driver' && value !== undefined && !(Array.isArray(value) && value.length === 0),
+  )
 }
 
 // ── Runtime ──────────────────────────────────────────────────────────────────
@@ -519,12 +522,12 @@ export interface HarnessModelList {
   readonly baseOrder: readonly string[]
 }
 
-export function preferencesFromSettings(settings: HarnessKindSettingsView | undefined): HarnessModelPreferences {
+export function preferencesFromSettings(settings: HarnessInstanceView | undefined): HarnessModelPreferences {
   return {
-    hidden: settings?.hiddenModels ?? [],
-    favorites: settings?.favoriteModels ?? [],
-    order: settings?.modelOrder ?? [],
-    customModels: settings?.customModels ?? [],
+    hidden: settings?.config?.hiddenModels ?? [],
+    favorites: settings?.config?.favoriteModels ?? [],
+    order: settings?.config?.modelOrder ?? [],
+    customModels: settings?.config?.customModels ?? [],
   }
 }
 

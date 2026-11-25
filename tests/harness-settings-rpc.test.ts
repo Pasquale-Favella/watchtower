@@ -74,7 +74,7 @@ describe('harness settings RPC', () => {
             const initial = yield* client['harnessSettings:get']()
             const updated = yield* client['harnessSettings:update']({
               _tag: 'set-environment',
-              kind: 'codex',
+              instanceId: 'codex',
               environment: [{ name: 'OPENAI_API_KEY', sensitive: true, value: 'sk-rpc-secret' }],
             })
             yield* client['harnessSettings:refresh']()
@@ -82,8 +82,8 @@ describe('harness settings RPC', () => {
           }),
         ),
       )
-      expect(result.initial.harnesses).toEqual({})
-      expect(result.updated.harnesses.codex?.environment).toEqual([
+      expect(result.initial.instances).toEqual({})
+      expect(result.updated.instances['codex']?.environment).toEqual([
         { name: 'OPENAI_API_KEY', sensitive: true, value: { redacted: true } },
       ])
       expect(result.read).toEqual(result.updated)
@@ -105,7 +105,7 @@ describe('harness settings RPC', () => {
             return yield* Effect.flip(
               client['harnessSettings:update']({
                 _tag: 'set-environment',
-                kind: 'codex',
+                instanceId: 'codex',
                 environment: [{ name: 'MISSING', sensitive: true, value: { redacted: true } }],
               }),
             )

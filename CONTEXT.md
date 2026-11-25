@@ -123,11 +123,33 @@ distinct from a telemetry Provider.
 _Avoid_: provider (a provider is a telemetry source in the pipeline)
 
 **Harness Settings**:
-The user's main-owned configuration of one Harness kind: enabled, display name, accent colour, binary path,
+The user's main-owned configuration of each Harness Instance: enabled, display name, accent colour, binary path,
 launch arguments, environment variables (sensitive ones encrypted and never shown back), custom models and
 model preferences (ADR 0048). The Settings pane that edits them is labelled "Providers"; that is a UI label
 only, not a telemetry Provider.
 _Avoid_: provider settings, harness config
+
+**Harness Driver**:
+An integration Watchtower knows how to run: one of the spec-backed Harness kinds, Antigravity, or external ACP
+agents (`acp-registry`). A driver describes what an instance of it can configure (ADR 0049).
+_Avoid_: provider type, harness kind (a kind is a spec-backed driver)
+
+**Harness Instance**:
+One configured use of a Harness Driver, keyed by an instance id: identity, enablement, environment variables and the
+driver's own config. Each driver except `acp-registry` has a default instance whose id is the driver kind; it is
+synthesized until edited. Users add more through "Add provider" (ADR 0049).
+_Avoid_: provider, account, profile
+
+**ACP Registry Agent**:
+An agent listed in the public Agent Client Protocol registry that an `acp-registry` Harness Instance can run after
+the user prepares it (download or npx/uvx install into Watchtower's managed prefix). A local ACP agent is a command
+the user types instead (ADR 0049).
+_Avoid_: plugin, extension
+
+**Managed Runtime**:
+A Harness runtime Watchtower downloads, verifies and keeps under its own profile for a driver with no user-installed
+CLI (Antigravity). Installing, updating and removing it are explicit user actions (ADR 0049).
+_Avoid_: bundled harness, managed install
 
 **Harness Maintenance**:
 Keeping an installed Harness CLI current: the **version advisory** (current, behind latest or unknown, from
@@ -227,4 +249,4 @@ _Avoid_: realized savings, guaranteed savings
 - Providers auto-detect from local files and never require API keys (ADR 0012).
 - A Harness never requires an API key. A user can supply one as a sensitive Harness Settings variable.
   It reaches main through the private local write request, is encrypted at rest, and is redacted on reads and
-  events (ADR 0048).
+  events (ADR 0048). The Antigravity API key follows the same rules when the user picks that sign-in (ADR 0049).

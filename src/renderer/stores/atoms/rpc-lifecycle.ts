@@ -10,6 +10,8 @@ import * as Stream from 'effect/Stream'
 import { runtime as sharedRuntime } from '@/renderer/app/renderer-runtime.js'
 import { resetLedgerQueries } from '@/renderer/app/reset-ledger.js'
 import { activeCurrencyAtom, currencyChangedAtom } from '@/renderer/features/settings/atoms'
+import { harnessAuthChangedAtom } from '@/renderer/features/settings/harness-auth-atoms'
+import { harnessInstallChangedAtom } from '@/renderer/features/settings/harness-install-atoms'
 import { harnessMaintenanceChangedAtom } from '@/renderer/features/settings/harness-maintenance-atoms'
 import { harnessRowsAtom } from '@/renderer/features/settings/harness-rows-atoms'
 import { harnessSettingsChangedAtom } from '@/renderer/features/settings/harness-settings-atoms'
@@ -95,6 +97,12 @@ export function dispatchAppLifecycleEvent<R = never>(
       return Effect.void
     case 'HarnessMaintenanceChanged':
       registry.set(harnessMaintenanceChangedAtom, event.rows)
+      return Effect.void
+    case 'HarnessInstallChanged':
+      registry.set(harnessInstallChangedAtom, event.state)
+      return Effect.void
+    case 'HarnessAuthChanged':
+      registry.set(harnessAuthChangedAtom, event.state)
       return Effect.void
     case 'LedgerReset':
       registry.set(rehydrateScanAtom, undefined)

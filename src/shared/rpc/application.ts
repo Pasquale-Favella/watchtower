@@ -1,10 +1,13 @@
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
+import { AcpRegistryRpcGroup } from '@/shared/rpc/acp-registry.js'
 import { AnalyticsRpcGroup, GetOverview } from '@/shared/rpc/analytics.js'
 import { CheckoutActionsRpcGroup } from '@/shared/rpc/checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from '@/shared/rpc/checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from '@/shared/rpc/checkout-navigation.js'
 import { ConfigRpcGroup } from '@/shared/rpc/config.js'
+import { HarnessAuthRpcGroup } from '@/shared/rpc/harness-auth.js'
+import { HarnessInstallRpcGroup } from '@/shared/rpc/harness-install.js'
 import { HarnessMaintenanceRpcGroup } from '@/shared/rpc/harness-maintenance.js'
 import { HarnessSettingsRpcGroup } from '@/shared/rpc/harness-settings.js'
 import { LifecycleRpcGroup } from '@/shared/rpc/lifecycle.js'
@@ -35,6 +38,9 @@ export const ApplicationRpcGroup = AnalyticsRpcGroup.merge(ConfigRpcGroup)
   .merge(NativeRpcGroup)
   .merge(HarnessSettingsRpcGroup)
   .merge(HarnessMaintenanceRpcGroup)
+  .merge(AcpRegistryRpcGroup)
+  .merge(HarnessInstallRpcGroup)
+  .merge(HarnessAuthRpcGroup)
   .merge(LifecycleRpcGroup.omit('panel:events', 'beacon:events'))
 export const PanelRpcGroup = RpcGroup.make(GetOverview, StartScan)
   .merge(LifecycleRpcGroup.omit('app:events', 'beacon:events'))

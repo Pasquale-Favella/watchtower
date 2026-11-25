@@ -7,7 +7,7 @@ import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
 import { runIsolatedCommand } from '@/renderer/stores/atoms/rpc-command'
 import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
 import type { HarnessSettingsRpcError } from '@/shared/rpc/harness-settings.js'
-import type { HarnessSettingsPatch, HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
+import type { HarnessSettingsMutation, HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
 
 export const HARNESS_SETTINGS_REQUEST = {}
 
@@ -28,11 +28,11 @@ export function createHarnessSettingsAtoms(client: typeof ApplicationClient = Ap
   // Each write calls the RPC client on a private atom (`runIsolatedCommand`): a shared `client.mutation` atom would
   // interrupt a concurrent write, and a shared function atom would hand every concurrent write the same result.
   /** Writes one patch and refreshes the settings view. Concurrent writes each resolve with their own result. */
-  const updateHarnessSettings = (registry: AtomRegistry.AtomRegistry, patch: HarnessSettingsPatch) =>
+  const updateHarnessSettings = (registry: AtomRegistry.AtomRegistry, patch: HarnessSettingsMutation) =>
     runIsolatedCommand(
       registry,
       () =>
-        client.runtime.fn<HarnessSettingsPatch>()((request, get) =>
+        client.runtime.fn<HarnessSettingsMutation>()((request, get) =>
           Effect.gen(function* () {
             const result = yield* Effect.result(Effect.flatMap(client, rpc => rpc('harnessSettings:update', request)))
             if (result._tag === 'Failure')

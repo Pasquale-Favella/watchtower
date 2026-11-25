@@ -56,19 +56,20 @@ const advisory = (patch: Partial<HarnessVersionAdvisory> = {}): HarnessVersionAd
 })
 
 const maintenance = (
-  kind: HarnessMaintenanceRow['kind'],
+  kind: HarnessMaintenanceRow['driver'],
   patch: Partial<HarnessVersionAdvisory> = {},
 ): HarnessMaintenanceRow => ({
-  kind,
+  instanceId: kind,
+  driver: kind,
   advisory: advisory(patch),
   updateState: null,
   checkedAt: '2026-11-24T10:00:00.000Z',
 })
 
-const settings = (harnesses: HarnessSettingsView['harnesses'] = {}): HarnessSettingsView => ({
+const settings = (instances: HarnessSettingsView['instances'] = {}): HarnessSettingsView => ({
   automaticUpdateChecks: true,
   encryptionAvailable: true,
-  harnesses,
+  instances,
 })
 
 describe('settings navigation', () => {
@@ -95,7 +96,9 @@ describe('mergeHarnessEntries', () => {
 
   it('applies identity settings and disables a Harness', () => {
     const entries = mergeHarnessEntries({
-      settings: settings({ claude: { displayName: 'Work Claude', accentColor: '#3b82f6', enabled: false } }),
+      settings: settings({
+        claude: { driver: 'claude', displayName: 'Work Claude', accentColor: '#3b82f6', enabled: false },
+      }),
       rows: [row('claude')],
       maintenance: null,
     })
@@ -128,7 +131,7 @@ describe('mergeHarnessEntries', () => {
 
   it('flags updates only for detected, enabled Harnesses Watchtower can update', () => {
     const entries = mergeHarnessEntries({
-      settings: settings({ gemini: { enabled: false } }),
+      settings: settings({ gemini: { driver: 'gemini', enabled: false } }),
       rows: [row('claude'), row('codex'), row('gemini')],
       maintenance: [
         maintenance('claude'),

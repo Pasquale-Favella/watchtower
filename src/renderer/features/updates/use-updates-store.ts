@@ -168,7 +168,7 @@ export function useHarnessUpdatePillStore() {
   const settingsView = harnessSettings.settings.data
   const names = useMemo(() => {
     const entries: [HarnessKind, string][] = []
-    for (const [kind, settings] of Object.entries(settingsView?.harnesses ?? {})) {
+    for (const [kind, settings] of Object.entries(settingsView?.instances ?? {})) {
       if (settings?.displayName) entries.push([kind as HarnessKind, settings.displayName])
     }
     return Object.fromEntries(entries) as Partial<Record<HarnessKind, string>>

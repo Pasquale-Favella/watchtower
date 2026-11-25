@@ -10,7 +10,7 @@ import { summarizeHarnessUpdates } from '@/renderer/features/updates/update-ever
 import { useProvidersFocus } from '@/renderer/features/updates/use-providers-navigation'
 import { useTick } from '@/renderer/shared/hooks/use-tick'
 import { cn } from '@/renderer/shared/lib/utils'
-import type { HarnessKind, HarnessSettingsPatch } from '@/shared/schemas/harness-settings.js'
+import type { HarnessKind, HarnessSettingsMutation } from '@/shared/schemas/harness-settings.js'
 
 import { HarnessDetail } from './harness-detail'
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
@@ -99,13 +99,16 @@ export function HarnessesPane(): React.JSX.Element {
   const candidates = updateCandidates(entries)
   const checkedAt = latestCheckedAt(maintenanceRows)
 
-  const patch = (change: HarnessSettingsPatch): Promise<ActionOutcome> => harnessSettings.update(change)
-  const check = (kind: HarnessKind): Promise<ActionOutcome> => maintenance.check({ kind })
-  const update = (kind: HarnessKind): Promise<ActionOutcome> => maintenance.update({ kind })
+  const patch = (change: HarnessSettingsMutation): Promise<ActionOutcome> => harnessSettings.update(change)
+  const check = (kind: HarnessKind): Promise<ActionOutcome> => maintenance.check({ instanceId: kind })
+  const update = (kind: HarnessKind): Promise<ActionOutcome> => maintenance.update({ instanceId: kind })
   // The same updates and the same outcome rules as "Update everything" in the sidebar.
   const updateAll = async (): Promise<ActionOutcome> => {
     const outcomes = await Promise.all(
-      candidates.map(async entry => ({ kind: entry.kind, result: await maintenance.update({ kind: entry.kind }) })),
+      candidates.map(async entry => ({
+        kind: entry.kind,
+        result: await maintenance.update({ instanceId: entry.kind }),
+      })),
     )
     const names = Object.fromEntries(entries.map(entry => [entry.kind, entry.displayName]))
     const { failures } = summarizeHarnessUpdates(outcomes, names)

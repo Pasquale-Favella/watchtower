@@ -737,7 +737,7 @@ describe('main lifecycle RPC hub', () => {
     const settings = {
       automaticUpdateChecks: false,
       encryptionAvailable: true,
-      harnesses: { codex: { enabled: false } },
+      instances: { codex: { driver: 'codex' as const, enabled: false } },
     }
     const result = await Effect.runPromise(
       Effect.gen(function* () {

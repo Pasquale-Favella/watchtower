@@ -140,7 +140,7 @@ const readNative = async (tag, request, generation) => {
       value = updateStatus
       break
     case 'harnessSettings:get':
-      value = { automaticUpdateChecks: true, encryptionAvailable: true, harnesses: {} }
+      value = { automaticUpdateChecks: true, encryptionAvailable: true, instances: {} }
       break
     default:
       counts.unexpectedRequests.push(tag)
