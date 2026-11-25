@@ -16,13 +16,13 @@ import type { HarnessInfo } from '../src/infrastructure/agent-harnesses/detect.j
 import { type ProbeChild, probeHarness } from '../src/infrastructure/agent-harnesses/probe.js'
 import { HarnessSnapshot } from '../src/infrastructure/agent-harnesses/snapshot.js'
 import { Env } from '../src/infrastructure/config/environment.js'
-import { type MainRuntime, makeMainRuntime } from '../src/platform/electron/main/main-runtime.js'
 import {
   closeOperationalLog,
   initOperationalLog,
   OPERATIONAL_LOG_FILE,
   PROBE_OUTCOME_COUNTER,
 } from '../src/infrastructure/logging/operational-log.js'
+import { type MainRuntime, makeMainRuntime } from '../src/platform/electron/main/main-runtime.js'
 import type { CoachHarnessRow } from '../src/shared/schemas/agents.js'
 
 const info: HarnessInfo = {
@@ -196,6 +196,7 @@ describe('main-owned harness snapshot', () => {
       {
         instanceId: 'codex',
         kind: 'codex',
+        driver: 'codex',
         displayName: 'Codex',
         status: 'ready',
         auth: { status: 'unknown', loginCommand: 'codex login' },

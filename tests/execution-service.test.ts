@@ -3408,6 +3408,46 @@ describe('ExecutionService', () => {
     }
   })
 
+  it('registers the live connection for its session, hands out a stop that closes it, and releases it afterwards', async () => {
+    const order: string[] = []
+    let tracked: { connectionId: string; driverId: string; stop: Effect.Effect<void, unknown> } | undefined
+    const session = makeSession({
+      events: () => Stream.fromIterable([{ kind: 'turnCompleted', nativeTurnId: 'native-turn' } as const]),
+    })
+    const connection = makeConnection(session, {
+      openSession: () => Effect.sync(() => (order.push('open'), session)),
+      close: () => Effect.sync(() => void order.push('connection-close')),
+    })
+    const runtime = makeRuntime(() => Effect.succeed(connection), {
+      trackConnection: (connectionId, driverId, stop) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            order.push('track')
+            tracked = { connectionId, driverId, stop }
+          }),
+          () => Effect.sync(() => void order.push('untrack')),
+        ),
+    })
+
+    try {
+      const store = await runtime.runPromise(WorkspaceStore)
+      const run: RunEffect = effect => runtime.runPromise(effect)
+      await setup(store, run)
+      const service = await runtime.runPromise(ExecutionService)
+      await run(service.start({ ...command, commandId: 'tracked-connection-command' }))
+      await run(service.stopAll())
+
+      expect(tracked).toMatchObject({ connectionId: command.connectionId, driverId: command.driverId })
+      expect(order.slice(0, 2)).toEqual(['track', 'open'])
+      expect(order.at(-1)).toBe('untrack')
+      order.length = 0
+      await run(tracked?.stop ?? Effect.void)
+      expect(order).toEqual(['connection-close'])
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
   it('loads the exact native session on resume and never falls back to opening a fresh one', async () => {
     const submitStarted = await Effect.runPromise(Deferred.make<undefined>())
     let openCalls = 0

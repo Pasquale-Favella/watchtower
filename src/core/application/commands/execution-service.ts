@@ -107,6 +107,15 @@ export interface ExecutionServiceOptions {
     claim: DispatchClaim,
     store: WorkspaceStore['Service'],
   ) => Effect.Effect<string, AgentDriverError | ExecutionServiceError>
+  /**
+   * Registers a live driver connection for the length of its session, so sign-in, sign-out and runtime removal can stop
+   * it (`stop` closes the connection and resolves once it is closed). A failure refuses the session.
+   */
+  readonly trackConnection?: (
+    connectionId: string,
+    driverId: string,
+    stop: Effect.Effect<void, unknown>,
+  ) => Effect.Effect<void, AgentDriverError, Scope.Scope>
   /** Acquires ephemeral task-scoped session capabilities in the driver's connection scope. */
   readonly prepareSession?: (
     context: AgentSessionContext,
@@ -598,6 +607,10 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
             state.shuttingDown = true
             return
           }
+          if (input.trackConnection)
+            yield* input
+              .trackConnection(state.claim.connectionId, state.claim.driverId, connection.close(closeDeadlineMs))
+              .pipe(Effect.provideService(Scope.Scope, connectionScope))
           const baseContext = contextFor(state.claim)
           const context = input.prepareSession
             ? yield* input.prepareSession(baseContext).pipe(Effect.provideService(Scope.Scope, connectionScope))

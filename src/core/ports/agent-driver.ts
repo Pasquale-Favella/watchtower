@@ -203,6 +203,7 @@ export interface AgentDriverConnectOptions {
   /** Main-only launch inputs, never persisted or sent over RPC. */
   readonly runtime?: {
     readonly executable?: string
+    readonly cwd?: string
     readonly args: readonly string[]
     readonly scrubEnv: readonly string[]
     readonly environment: Readonly<Record<string, string>>

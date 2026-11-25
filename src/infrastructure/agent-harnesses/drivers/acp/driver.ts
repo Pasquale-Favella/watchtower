@@ -77,7 +77,7 @@ import type {
 import { DEFAULT_AGENT_ACCESS_MODE, MAX_AGENT_CATALOG_CHOICES } from '@/shared/schemas/execution.js'
 import type { AgentRunId } from '@/shared/schemas/workspace.js'
 
-import { harnessSpawnEnvironment, shimLaunchArgs } from '../../runtime-settings.js'
+import { ACP_SCRUBBED_ENVIRONMENT, harnessSpawnEnvironment, shimLaunchArgs } from '../../runtime-settings.js'
 
 const MAX_FRAME_BYTES = 1024 * 1024
 const MAX_CATALOG_CHOICES = MAX_AGENT_CATALOG_CHOICES
@@ -142,21 +142,6 @@ function orchestratorCapability(
     )
   return capability('unsupported', 'driver', 'The orchestrator endpoint could not be attached to this ACP session.')
 }
-
-const defaultScrubbedEnvironment = Object.freeze([
-  'ANTHROPIC_API_KEY',
-  'OPENAI_API_KEY',
-  'GEMINI_API_KEY',
-  'GOOGLE_API_KEY',
-  'GITHUB_TOKEN',
-  'GH_TOKEN',
-  'XAI_API_KEY',
-  'MOONSHOT_API_KEY',
-  'DASHSCOPE_API_KEY',
-  'QWEN_API_KEY',
-  'PI_API_KEY',
-  'ELECTRON_RUN_AS_NODE',
-])
 
 const nonBlank = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1))
 const parsedJson = Schema.String.pipe(
@@ -2478,7 +2463,7 @@ function defaultTransportFactory(
         })
       : acpSpawnEnvironment(scrubEnvironment, nodeRuntime)
     const args = [...argsJson, ...shimLaunchArgs(command, runtime?.args ?? [])]
-    return spawnJsonRpcStdio(command, args, { env, extendEnv: runtime === undefined }).pipe(
+    return spawnJsonRpcStdio(command, args, { cwd: runtime?.cwd, env, extendEnv: runtime === undefined }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.mapError(
         () =>
@@ -2493,7 +2478,7 @@ function defaultTransportFactory(
 
 /** Apply the fixed inherited-environment policy and the one supported bundled-runtime setting. */
 export function acpSpawnEnvironment(
-  scrubEnvironment: ReadonlyArray<string> = defaultScrubbedEnvironment,
+  scrubEnvironment: ReadonlyArray<string> = ACP_SCRUBBED_ENVIRONMENT,
   nodeRuntime?: 'electron',
 ): Record<string, string> {
   const env = Object.fromEntries(Array.from(scrubEnvironment, name => [name, undefined])) as unknown as Record<
@@ -2510,7 +2495,7 @@ export const layerAcpAgentDriver = (factoryOptions: AcpDriverFactoryOptions = {}
     AgentDriver,
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-      const scrub = new Set(factoryOptions.scrubEnvironment ?? defaultScrubbedEnvironment)
+      const scrub = new Set(factoryOptions.scrubEnvironment ?? ACP_SCRUBBED_ENVIRONMENT)
       for (const name of factoryOptions.preserveEnvironment ?? []) scrub.delete(name)
       return makeAcpDriver({
         transportFactory: defaultTransportFactory(spawner, [...scrub], factoryOptions.runtimeExecutable),

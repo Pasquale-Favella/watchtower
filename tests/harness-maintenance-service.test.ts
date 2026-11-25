@@ -78,7 +78,7 @@ function world(host: NonNullable<Parameters<typeof harnessMaintenanceLayer>[0]>[
     onPublish: (() => Effect.void) as (rows: HarnessMaintenanceRows) => Effect.Effect<void>,
     onRefresh: Effect.void,
     published: [] as HarnessMaintenanceRows[],
-    updated: [] as HarnessKind[],
+    updated: [] as string[],
   }
   const runner = makeRecordingCommandRunner(
     (command, args) => {
@@ -139,9 +139,9 @@ function world(host: NonNullable<Parameters<typeof harnessMaintenanceLayer>[0]>[
       resolveBinaryOverride: path => path,
       ...host,
     },
-    onUpdated: kind =>
+    onUpdated: instanceId =>
       Effect.sync(() => {
-        state.updated.push(kind)
+        state.updated.push(instanceId)
       }).pipe(Effect.andThen(Effect.suspend(() => state.onRefresh))),
   }).pipe(Layer.provideMerge(deps))
   return { state, runner, layer }
@@ -222,6 +222,43 @@ describe('harness maintenance service', () => {
     expect(rows.rows.map(row => row.driver)).toEqual(['codex'])
     expect(rows.rows[0]?.advisory).toMatchObject({ ownership: 'unknown', currentVersion: '1.1.0', canUpdate: false })
     expect(w.runner.calls.some(call => call.command === '/custom/codex')).toBe(true)
+  })
+
+  it('checks extra instances by id and drops the advisory when an instance is removed', async () => {
+    const w = world()
+    w.state.versions['/custom/work-codex'] = 'codex-cli 1.2.0'
+    await run(
+      w,
+      Effect.gen(function* () {
+        const store = yield* HarnessSettingsStore
+        const service = yield* HarnessMaintenance
+        yield* store.apply({
+          _tag: 'create',
+          instanceId: 'workCodex',
+          instance: { driver: 'codex', displayName: 'Work Codex', config: { binaryPath: '/custom/work-codex' } },
+        })
+        yield* store.apply({
+          _tag: 'create',
+          instanceId: 'externalAgent',
+          instance: { driver: 'acp-registry' },
+        })
+        const checked = yield* service.check()
+        expect(checked).toMatchObject([
+          { instanceId: 'codex', driver: 'codex', advisory: { currentVersion: '1.0.0' } },
+          { instanceId: 'gemini', driver: 'gemini' },
+          {
+            instanceId: 'workCodex',
+            driver: 'codex',
+            displayName: 'Work Codex',
+            advisory: { currentVersion: '1.2.0' },
+          },
+        ])
+        const unavailable = yield* service.check('externalAgent').pipe(Effect.flip)
+        expect(unavailable.code).toBe('not-detected')
+        yield* store.apply({ _tag: 'remove', instanceId: 'workCodex' })
+        expect((yield* service.list).map(row => row.instanceId)).toEqual(['codex', 'gemini'])
+      }),
+    )
   })
 
   it('updates, verifies the new version, and asks the orchestrator to refresh', async () => {

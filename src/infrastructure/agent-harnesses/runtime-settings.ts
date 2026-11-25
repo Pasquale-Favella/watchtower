@@ -2,14 +2,8 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 
-import { type HarnessKind, resolveInstanceEnabled } from '@/shared/schemas/harness-drivers.js'
-import {
-  HARNESS_KINDS,
-  type HarnessCustomModel,
-  type HarnessInstanceView,
-  type StoredHarnessInstance,
-  type StoredHarnessSettings,
-} from '@/shared/schemas/harness-settings.js'
+import { isHarnessKind, resolveInstanceEnabled } from '@/shared/schemas/harness-drivers.js'
+import type { StoredHarnessInstance, StoredHarnessSettings } from '@/shared/schemas/harness-settings.js'
 
 export const INVALID_BINARY_PATH = 'The configured binary path is not executable.'
 export const UNAVAILABLE_ENVIRONMENT = 'The configured Harness environment could not be decrypted.'
@@ -17,39 +11,62 @@ export const IGNORED_LAUNCH_ARGS =
   'The configured launch arguments are unsupported by this executable and were ignored.'
 export const STALE_HARNESS_RUNTIME = 'Harness settings changed. Refresh and try again.'
 
-/** The runtime-relevant settings of a spec-backed kind's default instance (ADR 0049: default id = kind). */
-export interface HarnessKindSettings {
-  readonly enabled: boolean
-  readonly binaryPath?: string
-  readonly launchArgs?: readonly string[]
-  readonly environment?: StoredHarnessInstance['environment'] | HarnessInstanceView['environment']
-  readonly customModels?: readonly HarnessCustomModel[]
-}
+export const ACP_SCRUBBED_ENVIRONMENT = Object.freeze([
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GITHUB_TOKEN',
+  'GH_TOKEN',
+  'XAI_API_KEY',
+  'MOONSHOT_API_KEY',
+  'DASHSCOPE_API_KEY',
+  'QWEN_API_KEY',
+  'PI_API_KEY',
+  'ELECTRON_RUN_AS_NODE',
+])
 
-/** Undefined when the default instance of `kind` was never edited (the Harness defaults apply). */
-export function harnessKindSettings(
-  instances: Readonly<Record<string, StoredHarnessInstance | HarnessInstanceView>>,
-  kind: HarnessKind,
-): HarnessKindSettings | undefined {
-  const instance = Object.hasOwn(instances, kind) ? instances[kind] : undefined
-  if (!instance) return undefined
-  const config = instance.config
-  return {
-    enabled: resolveInstanceEnabled(instance),
-    ...(config?.binaryPath !== undefined ? { binaryPath: config.binaryPath } : {}),
-    ...(config?.launchArgs !== undefined ? { launchArgs: config.launchArgs } : {}),
-    ...(instance.environment !== undefined ? { environment: instance.environment } : {}),
-    ...(config?.customModels !== undefined ? { customModels: config.customModels } : {}),
-  }
-}
+export const DISABLED_HARNESS = 'This Harness is disabled.'
 
 /** Compare stored values so replacing a redacted secret counts as a runtime change. */
 export function harnessRuntimeKey(settings: StoredHarnessSettings): string {
-  return JSON.stringify(HARNESS_KINDS.map(kind => harnessKindRuntimeKey(harnessKindSettings(settings.instances, kind))))
+  return JSON.stringify(
+    Object.entries(settings.instances)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .flatMap(([id, instance]) => {
+        const key = harnessInstanceRuntimeKey(instance)
+        if (
+          id === instance.driver &&
+          isHarnessKind(id) &&
+          instance.displayName === undefined &&
+          key === harnessInstanceRuntimeKey({ driver: instance.driver })
+        )
+          return []
+        return [[id, instance.displayName, key]]
+      }),
+  )
 }
 
-export function harnessKindRuntimeKey(entry: HarnessKindSettings | undefined): string {
-  return JSON.stringify([entry?.enabled ?? true, entry?.binaryPath, entry?.launchArgs ?? [], entry?.environment ?? []])
+export function harnessInstanceRuntimeKey(instance: StoredHarnessInstance | undefined): string {
+  if (!instance) return ''
+  const runtime = { ...instance.config }
+  delete runtime.customModels
+  delete runtime.hiddenModels
+  delete runtime.favoriteModels
+  delete runtime.modelOrder
+  return JSON.stringify([instance.driver, resolveInstanceEnabled(instance), instance.environment, runtime])
+}
+
+export function harnessInstanceEnvironment(
+  instance: StoredHarnessInstance | undefined,
+  environment: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  const homePath = instance?.config?.homePath
+  if (!homePath) return environment
+  const home = /^~[\\/]/.test(homePath) ? resolve(homedir(), homePath.slice(2)) : homePath
+  if (instance.driver === 'claude') return harnessSpawnEnvironment([], { CLAUDE_CONFIG_DIR: home }, environment)
+  if (instance.driver === 'codex') return harnessSpawnEnvironment([], { CODEX_HOME: home }, environment)
+  return environment
 }
 
 export function resolveHarnessBinaryPath(path: string): string | undefined {

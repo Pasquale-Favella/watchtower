@@ -97,6 +97,7 @@ function toRow(instance: HarnessInstance): CoachHarnessRow {
   return {
     instanceId: instance.instanceId,
     kind: instance.info.kind,
+    driver: instance.info.kind,
     displayName: instance.info.displayName,
     status: instance.status,
     auth: {
@@ -162,7 +163,7 @@ function makeHarnessSnapshot(options: HarnessSnapshotOptions) {
           ...current,
           status: result.status === 'ready' && current.message ? 'warning' : result.status,
           auth: result.auth,
-          version: result.version,
+          version: result.version ?? info.resolvedLaunch?.version,
           message: [result.message, current.message].filter(Boolean).join(' ') || undefined,
         })
         yield* publish()
@@ -186,6 +187,7 @@ function makeHarnessSnapshot(options: HarnessSnapshotOptions) {
             status: info.unavailable?.status ?? 'pending',
             message: info.unavailable?.message ?? info.launchWarning,
             auth: { status: 'unknown' },
+            version: info.resolvedLaunch?.version,
           })
         }
         yield* publish()

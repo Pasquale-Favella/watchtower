@@ -106,6 +106,9 @@ describe('detected Harness connection catalog', () => {
       {
         connectionId: result.connections[0]?.id,
         label: 'Fixture Agent',
+        displayName: 'Fixture Agent',
+        instanceId: 'fixture:one',
+        driver: 'fixture',
         harnessKind: 'fixture',
         driverId: 'acp',
         provenance: 'path',
@@ -252,7 +255,13 @@ describe('detected Harness connection catalog', () => {
   it('offers Codex and Claude Code once, natively, and keeps their ACP adapters only as a fallback', async () => {
     const instances = [
       instance(
-        { kind: 'codex', name: 'codex-acp', bin: '/app/codex-acp.js', bundledEntry: '/app/codex-acp.js' },
+        {
+          kind: 'codex',
+          name: 'codex-acp',
+          displayName: 'Codex',
+          bin: '/app/codex-acp.js',
+          bundledEntry: '/app/codex-acp.js',
+        },
         'codex',
       ),
       instance(
@@ -338,7 +347,7 @@ describe('detected Harness connection catalog', () => {
     expect(one.connections[0]?.id).not.toBe(two.connections[0]?.id)
     expect(one.connections[0]?.id).toBe(catalog([], { nativeExecutables: first }).connections[0]?.id)
     expect(
-      catalog([instance({ kind: 'codex', unavailable: { status: 'disabled', message: 'Disabled' } })], {
+      catalog([instance({ kind: 'codex', unavailable: { status: 'disabled', message: 'Disabled' } }, 'codex')], {
         nativeExecutables: first,
       }).connections,
     ).toEqual([])
@@ -357,10 +366,11 @@ describe('detected Harness connection catalog', () => {
       }).pipe(Effect.provide(nativeProbeLayer())),
     )
     const before = catalog([], { nativeExecutables: await validatedExecutables(path) })
-    const after = catalog([instance({ kind: 'codex', binaryOverride })], { nativeExecutables })
+    const after = catalog([instance({ kind: 'codex', binaryOverride }, 'codex')], { nativeExecutables })
     expect(after.connections).toMatchObject([{ id: before.connections[0]?.id, command: binaryOverride }])
     expect(
-      catalog([instance({ kind: 'codex', binaryOverride: 'C:\\other\\codex.exe' })], { nativeExecutables }).connections,
+      catalog([instance({ kind: 'codex', binaryOverride: 'C:\\other\\codex.exe' }, 'codex')], { nativeExecutables })
+        .connections,
     ).toEqual([])
   })
 

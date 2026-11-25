@@ -10,7 +10,7 @@ import * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 
 import { killProcessTree, terminateProcessGroup } from '@/infrastructure/agent-harnesses/process-tree.js'
-import { platformSpawnCommand, which } from '@/infrastructure/process/executable.js'
+import { executablePathEnv, platformSpawnCommand, which } from '@/infrastructure/process/executable.js'
 
 const MAX_LINE_BYTES = 1024 * 1024
 const MAX_PENDING_REQUESTS = 128
@@ -99,8 +99,9 @@ export const spawnJsonRpcStdio = Effect.fn('spawnJsonRpcStdio')(function* (
   options: { readonly cwd?: string; readonly env?: Record<string, string>; readonly extendEnv?: boolean } = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const searchPath = options.extendEnv === false ? executablePathEnv(options.env ?? {}) : undefined
   const spawn = platformSpawnCommand(
-    isAbsolute(command) ? command : (which(command) ?? command),
+    isAbsolute(command) ? command : (which(command, searchPath) ?? command),
     args,
     process.platform,
   )

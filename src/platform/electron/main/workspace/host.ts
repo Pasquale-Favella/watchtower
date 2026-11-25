@@ -46,6 +46,7 @@ import {
 } from '@/platform/electron/main/workspace/supervisor.js'
 import { type AgentPromptCatalog, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import type { HarnessConnection } from '@/shared/schemas/harness-connections.js'
+import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 import { harnessKindSchema } from '@/shared/schemas/harness-settings.js'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
@@ -62,6 +63,13 @@ export class WorkspaceHostError extends Schema.TaggedError<WorkspaceHostError>()
 export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
   readonly enrichPrompt?: import('@/core/application/commands/execution-service.js').ExecutionServiceOptions['enrichPrompt']
   readonly prepareSession?: import('@/core/application/commands/execution-service.js').ExecutionServiceOptions['prepareSession']
+  /** Registers the live connection of a Harness Instance with setup activity (sign-in, sign-out, runtime removal).
+   *  Called for Antigravity and ACP registry instances only. */
+  readonly trackInstanceSession?: (
+    instanceId: string,
+    driver: HarnessDriver,
+    stop: Effect.Effect<void, unknown>,
+  ) => Effect.Effect<void, AgentDriverError, Scope.Scope>
   readonly resolveAttachments?: import('@/core/application/commands/execution-service.js').ExecutionServiceOptions['resolveAttachments']
   readonly loadConnections?: () => Effect.Effect<ReadonlyArray<HarnessConnection>, unknown>
   /** Loads the immutable execution definitions and their renderer-safe catalog rows together. */
@@ -598,6 +606,24 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                 )?.harnessKind
                 return isHarnessKind(kind) ? kind : undefined
               }),
+            ...(options.trackInstanceSession
+              ? {
+                  trackConnection: (connectionId, driverId, stop) =>
+                    Effect.gen(function* () {
+                      const catalog = yield* getLaunchCatalog.pipe(
+                        Effect.mapError(
+                          () =>
+                            new AgentDriverError({ code: 'invalid-state', message: 'The provider is unavailable.' }),
+                        ),
+                      )
+                      const row = catalog.rows.find(
+                        candidate => candidate.connectionId === connectionId && candidate.driverId === driverId,
+                      )
+                      if (row?.instanceId && (row.driver === 'antigravity' || row.driver === 'acp-registry'))
+                        yield* options.trackInstanceSession?.(row.instanceId, row.driver, stop) ?? Effect.void
+                    }),
+                }
+              : {}),
             enrichPrompt: options.enrichPrompt,
             prepareSession: composeSession,
             resolveAttachments: options.resolveAttachments,

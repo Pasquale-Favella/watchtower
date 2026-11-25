@@ -221,6 +221,51 @@ const fakeRegistry = (
   ])
 
 describe('lazy application WorkspaceHost', () => {
+  it('settles a follow-up for an existing Conversation when its connection is removed', async () => {
+    const suffix = 'missing-connection'
+    const input = workspace(suffix)
+    const submissions: string[] = []
+    const registry = fakeRegistry(submissions, [], Effect.void, {
+      events: () => Stream.succeed({ kind: 'turnCompleted', nativeTurnId: 'native-turn' }),
+    })
+    let removed = false
+    const { runtime } = fixture(suffix, undefined, registry, undefined, {
+      loadConnections: () =>
+        Effect.sync(() =>
+          removed ? [] : [{ id: 'test-connection', driverId: 'acp', command: 'fake-agent', args: [] }],
+        ),
+    })
+    try {
+      const host = await runtime.runPromise(WorkspaceHost)
+      await runtime.runPromise(host.store.registerProject({ project: input.project, mainCheckout: input.checkout }))
+      await runtime.runPromise(host.store.createTask({ task: input.task, conversation: input.conversation }))
+      const command = beginCommand(suffix)
+      await runtime.runPromise(host.withExecution(service => service.start(command)))
+      const readRuns = async () => (await runtime.runPromise(host.store.readTaskSnapshot(input.task.id, 10))).runs
+      await expect.poll(async () => (await readRuns()).find(run => run.id === command.runId)?.status).toBe('completed')
+
+      removed = true
+      await runtime.runPromise(host.invalidateConnections ?? Effect.die('The workspace host must expose invalidation.'))
+      const followUp = {
+        ...command,
+        commandId: 'follow-up',
+        runId: 'run-follow-up' as typeof command.runId,
+        provisionalAgentSessionId: 'session-follow-up',
+        issuedAt: '2026-10-29T10:00:02Z',
+      }
+      await runtime.runPromise(host.withExecution(service => service.start(followUp)))
+      await expect
+        .poll(async () => (await readRuns()).find(run => run.id === followUp.runId))
+        .toMatchObject({
+          status: 'failed',
+          failure: 'launch-failed',
+        })
+      expect(submissions).toEqual([command.runId])
+    } finally {
+      await runtime.dispose()
+    }
+  }, 15_000)
+
   it('resumes an eligible durable queue during workspace opening without a mounted composer', async () => {
     const suffix = 'durable-queue-recovery'
     const input = workspace(suffix)

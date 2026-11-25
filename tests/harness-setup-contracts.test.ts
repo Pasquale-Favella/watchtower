@@ -4,12 +4,9 @@ import { RpcTest } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 import { describe, expect, it } from 'vitest'
 
+import { AcpRegistry, AcpRegistryError } from '../src/infrastructure/agent-harnesses/acp-registry/index.js'
 import { acpRegistryHandlers } from '../src/platform/electron/main/rpc/acp-registry-handlers.js'
-import { harnessAuthHandlers } from '../src/platform/electron/main/rpc/harness-auth-handlers.js'
-import { harnessInstallHandlers } from '../src/platform/electron/main/rpc/harness-install-handlers.js'
-import { AcpRegistryRpcGroup } from '../src/shared/rpc/acp-registry.js'
-import { HarnessAuthRpcGroup } from '../src/shared/rpc/harness-auth.js'
-import { HarnessInstallRpcGroup } from '../src/shared/rpc/harness-install.js'
+import { AcpRegistryRpcGroup, acpRegistryRpcMessages } from '../src/shared/rpc/acp-registry.js'
 import { acpRegistryAgentSchema, acpRegistrySearchInputSchema } from '../src/shared/schemas/acp-registry.js'
 import {
   harnessAuthInteractionSchema,
@@ -17,6 +14,7 @@ import {
   idleHarnessAuthState,
 } from '../src/shared/schemas/harness-auth.js'
 import { harnessInstallStateSchema, idleHarnessInstallState } from '../src/shared/schemas/harness-install.js'
+import { makeWorld } from './acp-registry-fixtures.js'
 
 describe('harness setup contracts', () => {
   it('accepts a registry agent with https links only', () => {
@@ -55,26 +53,42 @@ describe('harness setup contracts', () => {
     expect(Schema.decodeUnknownSync(harnessInstallStateSchema)(idleHarnessInstallState('antigravity'))).toBeTruthy()
   })
 
-  it('answers every placeholder call with a fixed unavailable error', async () => {
-    const outcome = await Effect.runPromise(
+  it('answers registry failures with fixed messages, never raw transport detail', async () => {
+    const world = makeWorld({ route: () => 'network-error' })
+    const error = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const registry = yield* RpcTest.makeClient(AcpRegistryRpcGroup)
-          const install = yield* RpcTest.makeClient(HarnessInstallRpcGroup)
-          const auth = yield* RpcTest.makeClient(HarnessAuthRpcGroup)
-          return yield* Effect.all([
-            Effect.flip(registry['acpRegistry:search']({ query: '' })),
-            Effect.flip(install['harnessInstall:start']({ driver: 'antigravity' })),
-            Effect.flip(auth['harnessAuth:state']({ instanceId: 'antigravity' })),
-          ])
+          return yield* Effect.flip(registry['acpRegistry:search']({ query: '' }))
         }),
-      ).pipe(Effect.provide(Layer.mergeAll(acpRegistryHandlers(), harnessInstallHandlers(), harnessAuthHandlers()))),
+      ).pipe(Effect.provide(acpRegistryHandlers().pipe(Layer.provide(world.layer)))),
     )
-    expect(outcome.map(error => error.code)).toEqual(['unavailable', 'unavailable', 'unavailable'])
-    expect(outcome.map(error => error.message)).toEqual([
-      'The ACP Registry is unavailable.',
-      'Managed installs are unavailable.',
-      'Sign-in is unavailable.',
-    ])
+    expect(error.code).toBe('fetch-failed')
+    expect(error.message).toBe(acpRegistryRpcMessages['fetch-failed'])
+    expect(error.message).not.toContain('offline')
+  })
+
+  it('refuses to remove an agent a provider still uses, with its own code and message', async () => {
+    const unexpected = () => Effect.die('unexpected call')
+    const registry = Layer.succeed(
+      AcpRegistry,
+      AcpRegistry.of({
+        search: unexpected,
+        prepare: unexpected,
+        launch: unexpected,
+        uninstall: () => Effect.fail(new AcpRegistryError({ reason: 'in-use', detail: 'acp-work uses alpha' })),
+      }),
+    )
+    const error = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* RpcTest.makeClient(AcpRegistryRpcGroup)
+          return yield* Effect.flip(client['acpRegistry:uninstall']({ agentId: 'alpha' }))
+        }),
+      ).pipe(Effect.provide(acpRegistryHandlers().pipe(Layer.provide(registry)))),
+    )
+    expect(error.code).toBe('in-use')
+    expect(error.message).toBe(acpRegistryRpcMessages['in-use'])
+    expect(error.message).not.toContain('acp-work')
   })
 })

@@ -51,6 +51,16 @@ export function createHarnessSpawn(
   platform: NodeJS.Platform = process.platform,
   environment: Readonly<Record<string, string>> = {},
 ): HarnessSpawn {
+  if (harness.resolvedLaunch) {
+    const launch = harness.resolvedLaunch
+    const spawn = platformSpawnCommand(launch.command, launch.args, platform)
+    return {
+      ...spawn,
+      env: harnessSpawnEnvironment([...harness.scrubEnv, ...(launch.scrubEnv ?? [])], launch.env),
+      cwd: launch.cwd ?? process.cwd(),
+      windowsHide: true,
+    }
+  }
   const spec = harnessSpecs.find(candidate => candidate.kind === harness.kind)
   if (!spec || spec.adapter.kind !== 'acp') throw new Error(`harness ${harness.kind} has no ACP adapter`)
   const acp = spec.adapter.acpConfig
@@ -320,7 +330,9 @@ function initializeProbe<R = never>(
             ),
             Effect.flatMap(response =>
               authenticate(info, deps).pipe(
-                Effect.map(auth => handshakeResult(info, auth, response.agentInfo?.version ?? undefined)),
+                Effect.map(auth =>
+                  handshakeResult(info, auth, info.resolvedLaunch?.version ?? response.agentInfo?.version ?? undefined),
+                ),
               ),
             ),
             Effect.timeoutOption(Duration.millis(timeoutMs)),

@@ -1,11 +1,12 @@
 import type * as Effect from 'effect/Effect'
-import * as Schema from 'effect/Schema'
 
+import type { HarnessLaunch } from '@/core/ports/harness-launchers.js'
 import type { HarnessSettingsError } from '@/core/ports/harness-settings.js'
 import { which } from '@/infrastructure/process/executable.js'
-import { harnessKindSchema, type StoredHarnessSettings } from '@/shared/schemas/harness-settings.js'
+import { resolveInstanceEnabled } from '@/shared/schemas/harness-drivers.js'
+import { type StoredHarnessInstance, type StoredHarnessSettings } from '@/shared/schemas/harness-settings.js'
 
-import { harnessKindSettings, INVALID_BINARY_PATH, resolveHarnessBinaryPath } from './runtime-settings.js'
+import { DISABLED_HARNESS, INVALID_BINARY_PATH, resolveHarnessBinaryPath } from './runtime-settings.js'
 
 export { executablePathEnv, which } from '@/infrastructure/process/executable.js'
 
@@ -53,6 +54,7 @@ export interface HarnessInfo {
   nativeOnly?: boolean
   launchArgs?: readonly string[]
   launchWarning?: string
+  resolvedLaunch?: HarnessLaunch
   resolveEnvironment?: Effect.Effect<Readonly<Record<string, string>>, HarnessSettingsError>
   isRuntimeCurrent?: Effect.Effect<boolean>
   customModelIds?: Effect.Effect<readonly string[]>
@@ -69,87 +71,112 @@ export interface DetectOptions {
   resolveBundled?: (spec: HarnessSpec) => string | null
   /** Override spec list for tests (defaults to harnessSpecs). */
   specs?: readonly HarnessSpec[]
-  /** Stored Harness Instances; each spec reads its default instance (id = kind). */
+  /** Stored Harness Instances; each spec detects its default and any configured extra instances. */
   settings?: StoredHarnessSettings['instances']
   resolveOverride?: (path: string) => string | undefined
   resolveNativeCodex?: () => string | null
 }
 
-const isHarnessKind = Schema.is(harnessKindSchema)
-
 export async function detectHarnesses(options: DetectOptions = {}): Promise<HarnessInfo[]> {
-  const commandExists = options.commandExists ?? which
-  const authProbe = options.authProbe
-  const resolveBundled = options.resolveBundled ?? (() => null)
   const specs = options.specs ?? harnessSpecs
+  const instances = options.settings ?? {}
   const found: HarnessInfo[] = []
   for (const spec of specs) {
-    const settings = isHarnessKind(spec.kind) ? harnessKindSettings(options.settings ?? {}, spec.kind) : undefined
-    const info = {
-      instanceId: spec.kind,
-      name: spec.kind,
-      kind: spec.kind,
-      displayName: spec.displayName,
-      scrubEnv: spec.scrubEnv,
-    }
-    if (settings?.enabled === false) {
-      found.push({ ...info, bin: '', unavailable: { status: 'disabled', message: 'This Harness is disabled.' } })
-      continue
-    }
-    if (settings?.binaryPath !== undefined) {
-      const binaryOverride = (options.resolveOverride ?? resolveHarnessBinaryPath)(settings.binaryPath)
-      if (!binaryOverride) {
-        found.push({ ...info, bin: '', unavailable: { status: 'error', message: INVALID_BINARY_PATH } })
-      } else if (spec.requires?.some(cmd => !commandExists(cmd))) {
-        found.push({
-          ...info,
-          bin: binaryOverride,
-          unavailable: { status: 'error', message: 'The Harness requires a companion executable on PATH.' },
-        })
-      } else {
-        found.push({ ...info, bin: binaryOverride, binaryOverride, launchArgs: settings.launchArgs ?? [] })
-      }
-      continue
-    }
-    let bin: string | null = null
-    let bundledEntry: string | undefined
-    for (const cmd of spec.commands) {
-      const foundBin = commandExists(cmd)
-      if (foundBin) {
-        bin = foundBin
-        break
-      }
-    }
-    // PATH wins; the spec's bundled package is the fallback so a harness
-    // whose ACP server ships inside the app is drivable without a global
-    // install (codex: @agentclientprotocol/codex-acp; claude: the Claude
-    // Agent SDK; pi: the pi-acp adapter).
-    if (!bin) {
-      const entry = resolveBundled(spec)
-      if (entry) {
-        bin = entry
-        bundledEntry = entry
-      }
-    }
-    const nativeOnly = !bin && spec.kind === 'codex'
-    if (nativeOnly) bin = options.resolveNativeCodex?.() ?? null
-    // Companion gate: an ACP server that shells out to another CLI (pi-acp
-    // spawns the base `pi` binary) is only drivable when that companion is
-    // ALSO on PATH — otherwise the first run would fail at spawn. Applies to
-    // both the PATH probe and the bundled fallback.
-    if (bin && spec.requires?.some(cmd => !commandExists(cmd))) continue
-    if (bin) {
-      found.push({
-        ...info,
-        bin,
-        ...(bundledEntry ? { bundledEntry } : {}),
-        ...(nativeOnly ? { nativeOnly: true } : {}),
-        ...(settings?.launchArgs ? { launchArgs: settings.launchArgs } : {}),
-        ...(authProbe ? { authStatus: await authProbe(spec.kind) } : {}),
-      })
-    }
+    const detected = await detectInstance(
+      spec,
+      spec.kind,
+      Object.hasOwn(instances, spec.kind) ? instances[spec.kind] : undefined,
+      options,
+    )
+    if (detected) found.push(detected)
+  }
+  for (const [id, instance] of Object.entries(instances)) {
+    if (id === instance.driver) continue
+    const spec = specs.find(candidate => candidate.kind === instance.driver)
+    if (!spec) continue
+    const detected = await detectInstance(spec, id, instance, options)
+    found.push(
+      detected ?? {
+        instanceId: id,
+        name: spec.kind,
+        kind: spec.kind,
+        displayName: instance.displayName ?? spec.displayName,
+        bin: '',
+        scrubEnv: spec.scrubEnv,
+        unavailable: { status: 'error', message: 'The Harness executable could not be found.' },
+      },
+    )
   }
   return found
+}
+
+async function detectInstance(
+  spec: HarnessSpec,
+  instanceId: string,
+  instance: StoredHarnessInstance | undefined,
+  options: DetectOptions,
+): Promise<HarnessInfo | undefined> {
+  const commandExists = options.commandExists ?? which
+  const settings = instance?.config
+  const info = {
+    instanceId,
+    name: spec.kind,
+    kind: spec.kind,
+    displayName: instance?.displayName ?? spec.displayName,
+    scrubEnv: spec.scrubEnv,
+  }
+  if (instance && !resolveInstanceEnabled(instance)) {
+    return { ...info, bin: '', unavailable: { status: 'disabled', message: DISABLED_HARNESS } }
+  }
+  if (settings?.binaryPath !== undefined) {
+    const binaryOverride = (options.resolveOverride ?? resolveHarnessBinaryPath)(settings.binaryPath)
+    if (!binaryOverride) {
+      return { ...info, bin: '', unavailable: { status: 'error', message: INVALID_BINARY_PATH } }
+    }
+    if (spec.requires?.some(cmd => !commandExists(cmd))) {
+      return {
+        ...info,
+        bin: binaryOverride,
+        unavailable: { status: 'error', message: 'The Harness requires a companion executable on PATH.' },
+      }
+    }
+    return { ...info, bin: binaryOverride, binaryOverride, launchArgs: settings.launchArgs ?? [] }
+  }
+  let bin: string | null = null
+  let bundledEntry: string | undefined
+  for (const cmd of spec.commands) {
+    const foundBin = commandExists(cmd)
+    if (foundBin) {
+      bin = foundBin
+      break
+    }
+  }
+  // PATH wins; the spec's bundled package is the fallback so a harness
+  // whose ACP server ships inside the app is drivable without a global
+  // install (codex: @agentclientprotocol/codex-acp; claude: the Claude
+  // Agent SDK; pi: the pi-acp adapter).
+  if (!bin) {
+    const entry = options.resolveBundled?.(spec)
+    if (entry) {
+      bin = entry
+      bundledEntry = entry
+    }
+  }
+  const nativeOnly = !bin && spec.kind === 'codex'
+  if (nativeOnly) bin = options.resolveNativeCodex?.() ?? null
+  // Companion gate: an ACP server that shells out to another CLI (pi-acp
+  // spawns the base `pi` binary) is only drivable when that companion is
+  // ALSO on PATH — otherwise the first run would fail at spawn. Applies to
+  // both the PATH probe and the bundled fallback.
+  if (!bin || spec.requires?.some(cmd => !commandExists(cmd))) return undefined
+  return {
+    ...info,
+    bin,
+    ...(bundledEntry ? { bundledEntry } : {}),
+    ...(nativeOnly ? { nativeOnly: true } : {}),
+    ...(settings?.launchArgs ? { launchArgs: settings.launchArgs } : {}),
+    ...(options.authProbe ? { authStatus: await options.authProbe(spec.kind) } : {}),
+  }
 }
 
 export { harnessSpecs } from '@/infrastructure/agent-harnesses/harnesses/index.js'
