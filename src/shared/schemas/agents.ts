@@ -7,6 +7,7 @@ const optionalText = Schema.optional(Schema.String)
 export const coachHarnessRowSchema = Schema.Struct({
   instanceId: writable(Schema.String),
   kind: writable(Schema.String),
+  driver: writable(optionalText),
   displayName: writable(Schema.String),
   status: writable(Schema.Literals(['pending', 'ready', 'warning', 'error', 'disabled'])),
   auth: writable(

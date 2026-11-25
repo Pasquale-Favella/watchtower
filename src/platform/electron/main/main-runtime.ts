@@ -1,16 +1,36 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
+import type * as HttpClient from 'effect/http/HttpClient'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner'
 
+import { HarnessLaunchers } from '@/core/ports/harness-launchers.js'
 import { HarnessInstallationGate, HarnessMaintenance } from '@/core/ports/harness-maintenance.js'
 import { HarnessMaintenanceEvents } from '@/core/ports/harness-maintenance-events.js'
 import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { HarnessSetupEvents } from '@/core/ports/harness-setup-events.js'
 import { CommandRunner } from '@/core/ports/process.js'
+import {
+  AcpRegistry,
+  type AcpRegistryLauncher,
+  acpRegistryLauncherLayer,
+  acpRegistryLayer,
+} from '@/infrastructure/agent-harnesses/acp-registry/index.js'
+import {
+  HarnessInstallService,
+  harnessInstallServiceLayer,
+} from '@/infrastructure/agent-harnesses/antigravity/install-service.js'
 import { detectHarnesses, executablePathEnv, type HarnessInfo, which } from '@/infrastructure/agent-harnesses/detect.js'
+import {
+  HarnessSetupActivity,
+  harnessSetupActivityLayer,
+} from '@/infrastructure/agent-harnesses/harness-auth/activity.js'
+import { HarnessAuthService, harnessAuthServiceLayer } from '@/infrastructure/agent-harnesses/harness-auth/service.js'
 import { resolveBundledEntry } from '@/infrastructure/agent-harnesses/harnesses/bundled.js'
 import { harnessInstallationGateLayer } from '@/infrastructure/agent-harnesses/maintenance/installation-gate.js'
 import {
@@ -30,6 +50,7 @@ import {
 } from '@/infrastructure/logging/operational-log.js'
 import { NodePlatformLive, type NodePlatformServices } from '@/infrastructure/platform/platform-live.js'
 import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
+import { harnessLaunchersLayer } from '@/platform/electron/main/harness-launchers.js'
 import { harnessSettingsMemoryLayer } from '@/platform/electron/main/harness-settings-store.js'
 import { LocalLedgerMcp, localLedgerMcpLayer } from '@/platform/mcp/local-ledger-mcp.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
@@ -47,6 +68,11 @@ export type MainServices =
   | HarnessProbe
   | HarnessSnapshot
   | LocalLedgerMcp
+  | HarnessLaunchers
+  | AcpRegistry
+  | HarnessInstallService
+  | HarnessAuthService
+  | HarnessSetupActivity
   | HarnessSettingsStore
   | HarnessMaintenanceEvents
   | HarnessMaintenance
@@ -61,6 +87,15 @@ export interface MainRuntimeOptions {
   /** Main-owned Harness Settings (ADR 0048). Production passes the userData file store with safeStorage;
    *  the default is an in-memory store without encryption. */
   readonly harnessSettings?: Layer.Layer<HarnessSettingsStore>
+  /** Launch resolvers for `acp-registry` and `antigravity` instances. Defaults to the ACP Registry launcher with
+   *  Antigravity unavailable; it may use the `AcpRegistryLauncher` composed below. */
+  readonly harnessLaunchers?: Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher>
+  /** Where the ACP Registry keeps its index cache and prepared agents (Electron userData). Production passes it;
+   *  composition tests fall back to a folder under the OS temp directory. */
+  readonly acpRegistryUserDataDir?: string
+  /** Where the managed Antigravity runtime and sign-in state live (Electron userData). Production passes it;
+   *  composition tests fall back to a folder under the OS temp directory. */
+  readonly harnessUserDataDir?: string
   /** Lifecycle push for Harness Maintenance rows (`HarnessMaintenanceChanged`). */
   readonly onHarnessMaintenanceChange?: (rows: HarnessMaintenanceRows) => void
   readonly onHarnessUpdated?: NonNullable<HarnessMaintenanceOptions['onUpdated']>
@@ -77,6 +112,8 @@ export interface MainRuntimeOverrides {
   readonly readPath?: () => string | undefined
   readonly configProvider?: ConfigProvider.ConfigProvider
   readonly platform?: Layer.Layer<NodePlatformServices>
+  /** HTTP client of the ACP Registry (index and agent downloads). Defaults to fetch. */
+  readonly httpClient?: Layer.Layer<HttpClient.HttpClient>
 }
 
 /** Shared main-process dependencies with no Electron or harness state. */
@@ -122,9 +159,20 @@ export function makeMainLive(
     : HarnessProbe.layerWithClientVersion(options.clientVersion)
   const probeAndRunner = probe.pipe(Layer.provideMerge(commandRunner))
   const harnessSettings = options.harnessSettings ?? harnessSettingsMemoryLayer()
+  const acpRegistry = acpRegistryLayer({
+    userDataDir: options.acpRegistryUserDataDir ?? join(tmpdir(), 'watchtower-acp-registry'),
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(mainServices, probeAndRunner, harnessSettings, overrides.httpClient ?? FetchHttpClient.layer),
+    ),
+  )
+  const harnessLaunchers = (options.harnessLaunchers ?? harnessLaunchersLayer()).pipe(
+    Layer.provide(acpRegistryLauncherLayer.pipe(Layer.provide(acpRegistry))),
+  )
   const snapshot = Layer.unwrap(
     Effect.gen(function* () {
       const settings = yield* HarnessSettingsStore
+      const launchers = yield* HarnessLaunchers
       const spawner = yield* ChildProcessSpawner
       return harnessSnapshotLayer({
         detect:
@@ -141,7 +189,7 @@ export function makeMainLive(
                   resolveNativeCodex: () => which('codex', path),
                 }),
               )
-              return yield* prepareHarnessInventory(inventory, settings, instances, path)
+              return yield* prepareHarnessInventory(inventory, settings, instances, path, launchers)
             }).pipe(Effect.provideService(ChildProcessSpawner, spawner))),
         onChange: options.onHarnessChange,
         ...(overrides.readPath || !overrides.configProvider
@@ -149,7 +197,7 @@ export function makeMainLive(
           : {}),
       })
     }),
-  ).pipe(Layer.provideMerge(Layer.mergeAll(mainServices, probeAndRunner, harnessSettings)))
+  ).pipe(Layer.provideMerge(Layer.mergeAll(mainServices, probeAndRunner, harnessSettings, harnessLaunchers)))
 
   const localLedgerMcp = Layer.unwrap(
     Effect.context<never>().pipe(Effect.map(context => localLedgerMcpLayer(Effect.runPromiseWith(context)))),
@@ -175,7 +223,27 @@ export function makeMainLive(
     onAuthChange: options.onHarnessAuthChange ?? (() => undefined),
   })
 
-  return Layer.mergeAll(snapshot, localLedgerMcp, maintenanceEvents, maintenance, setupEvents)
+  // Managed Runtime install and sign-in (ADR 0049). Both refresh the snapshot once their state changes the inventory.
+  const harnessUserData = options.harnessUserDataDir ?? join(tmpdir(), 'watchtower-harnesses')
+  const harnessSetup = Layer.unwrap(
+    Effect.map(HarnessSnapshot, harnessSnapshot => {
+      const refresh = harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid, Effect.ignore)
+      return Layer.mergeAll(
+        harnessInstallServiceLayer({ userData: harnessUserData, onChanged: refresh }),
+        harnessAuthServiceLayer({ userData: harnessUserData, onChanged: () => refresh }),
+      )
+    }),
+  ).pipe(Layer.provideMerge(harnessSetupActivityLayer), Layer.provide(Layer.mergeAll(snapshot, setupEvents)))
+
+  return Layer.mergeAll(
+    snapshot,
+    localLedgerMcp,
+    maintenanceEvents,
+    maintenance,
+    setupEvents,
+    acpRegistry,
+    harnessSetup,
+  )
 }
 
 /** The only runtime constructor for this isolate. The root may add scoped

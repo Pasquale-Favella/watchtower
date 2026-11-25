@@ -62,6 +62,8 @@ export type HarnessUpdateState = typeof harnessUpdateStateSchema.Type
 export const harnessMaintenanceRowSchema = Schema.Struct({
   instanceId: harnessInstanceIdSchema,
   driver: harnessKindSchema,
+  /** The instance's display name, so a row can be labelled without the settings. Older rows omit it. */
+  displayName: Schema.optionalKey(shortText),
   advisory: harnessVersionAdvisorySchema,
   /** Null until an update has been requested in this app session. */
   updateState: Schema.NullOr(harnessUpdateStateSchema),

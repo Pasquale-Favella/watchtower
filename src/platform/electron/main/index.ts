@@ -36,7 +36,9 @@ import type { TerminalHost } from '@/core/ports/terminal-host.js'
 import type { WorkspaceDevices } from '@/core/ports/workspace-devices.js'
 import type { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
-import { createDetectedHarnessConnectionCatalog } from '@/infrastructure/agent-harnesses/connection-catalog.js'
+import { makeAntigravityLauncher } from '@/infrastructure/agent-harnesses/antigravity/launcher.js'
+import { loadHarnessConnectionCatalog } from '@/infrastructure/agent-harnesses/connection-catalog.js'
+import { HarnessSetupActivity } from '@/infrastructure/agent-harnesses/harness-auth/activity.js'
 import { refreshHarnessPath } from '@/infrastructure/agent-harnesses/refresh-path.js'
 import { HarnessSnapshot } from '@/infrastructure/agent-harnesses/snapshot.js'
 import { initAppPaths, readAppPathsEffect } from '@/infrastructure/config/environment.js'
@@ -65,6 +67,7 @@ import {
 } from '@/platform/electron/main/background-shell.js'
 import { electronSecretCipherLayer } from '@/platform/electron/main/electron-secret-cipher.js'
 import { acquireElectronUpdates } from '@/platform/electron/main/electron-updates.js'
+import { harnessLaunchersLayer } from '@/platform/electron/main/harness-launchers.js'
 import {
   harnessSettingsFilePersistence,
   harnessSettingsStoreLayer,
@@ -291,6 +294,7 @@ const workspaceHostLayer = Layer.effect(
     const snapshot = yield* HarnessSnapshot
     const sideChatStorage = yield* SideChatPersistence
     const installationGate = yield* HarnessInstallationGate
+    const setupActivity = yield* HarnessSetupActivity
     const scope = yield* Effect.acquireRelease(Scope.make(), scope =>
       Scope.close(scope, Exit.void).pipe(
         Effect.onExit(exit =>
@@ -406,19 +410,12 @@ const workspaceHostLayer = Layer.effect(
         // Leave headroom inside the 15-second quit ceiling for the worker and ledger drain.
         closeDeadlineMs: 3_000,
         closeTimeoutMs: 2_000,
-        loadConnectionCatalog: () =>
-          Effect.gen(function* () {
-            const rows = yield* snapshot.list()
-            const instances = yield* Effect.forEach(rows, row => snapshot.get(row.instanceId))
-            return yield* Effect.try({
-              try: () =>
-                createDetectedHarnessConnectionCatalog({
-                  instances: instances.filter(instance => instance !== undefined),
-                  runtimeExecutable: process.execPath,
-                }),
-              catch: error => error,
-            })
-          }),
+        loadConnectionCatalog: () => loadHarnessConnectionCatalog(snapshot, process.execPath),
+        // Sign-in, sign-out and runtime removal stop and wait for these sessions; a provider being set up refuses new ones.
+        trackInstanceSession: (instanceId, driver, stop) =>
+          setupActivity
+            .trackSession(instanceId, driver, stop)
+            .pipe(Effect.mapError(error => new AgentDriverError({ code: 'invalid-state', message: error.message }))),
       }),
       scope,
     ).pipe(Effect.provideService(HarnessInstallationGate, installationGate))
@@ -499,6 +496,11 @@ const mainRuntime = makeMainRuntime(
       persistence: harnessSettingsFilePersistence(join(app.getPath('userData'), 'harness-settings.json')),
       onChange: settings => publishLifecycle({ _tag: 'HarnessSettingsChanged', settings }),
     }).pipe(Layer.provide(electronSecretCipherLayer())),
+    acpRegistryUserDataDir: app.getPath('userData'),
+    harnessUserDataDir: app.getPath('userData'),
+    harnessLaunchers: harnessLaunchersLayer({
+      antigravity: makeAntigravityLauncher({ userData: app.getPath('userData') }),
+    }),
     onHarnessMaintenanceChange: rows => publishLifecycle({ _tag: 'HarnessMaintenanceChanged', rows }),
     onHarnessInstallChange: state => publishLifecycle({ _tag: 'HarnessInstallChanged', state }),
     onHarnessAuthChange: state => publishLifecycle({ _tag: 'HarnessAuthChanged', state }),

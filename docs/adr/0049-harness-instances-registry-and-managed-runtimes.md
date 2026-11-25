@@ -58,6 +58,11 @@ Each happens only on an explicit click, except the Antigravity manifest check:
   against the manifest's SHA-512, and the extracted runtime must complete an ACP handshake before it is used. The
   manifest check runs at launch and every 4 hours when the automatic update check toggle (ADR 0048) is on; the
   download and install are explicit.
+- **ACP Registry agent icons**, on display: the main window's renderer loads each registry agent's icon from
+  `https://cdn.agentclientprotocol.com`, the registry's own host, which is the only origin added to the renderer
+  `img-src`. Nothing is requested until registry search results or registry instances are shown, so it follows a
+  user's click on Add provider or the Providers page. Icons are never fetched by main, and the other windows' policies
+  do not change. The renderer only accepts credential-free https URLs on that origin; any other icon URL is dropped and an icon that fails to load falls back to a default glyph.
 
 ### 4. Antigravity sign-in and its API key
 
