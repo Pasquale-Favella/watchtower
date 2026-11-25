@@ -18,6 +18,7 @@ import { AnalyticsPane } from './analytics-pane'
 import { SETTINGS_GROUP_LABELS, SETTINGS_GROUPS, SETTINGS_PANES, type SettingsPane } from './dialog-navigation'
 import { ExportPane } from './export-pane'
 import { GeneralPane } from './general-pane'
+import { HarnessesPane } from './harness-pane'
 import { McpPane } from './mcp-pane'
 import { PricingPane } from './pricing-pane'
 import { PrivacyPane } from './privacy-pane'
@@ -51,6 +52,8 @@ function SettingsPaneContent({ pane }: { readonly pane: SettingsPane }): React.J
       return <McpPane />
     case 'workspace':
       return <WorkspacePane />
+    case 'harnesses':
+      return <HarnessesPane />
     case 'source-control':
       return <SourceControlPane />
   }

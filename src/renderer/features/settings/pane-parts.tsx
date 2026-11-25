@@ -12,9 +12,19 @@ export function PaneHeader({ title, subtitle }: { title: string; subtitle: strin
   )
 }
 
-/** Inline destructive confirm: the button swaps to a prompt + Confirm/Cancel
- * in place (no OS dialog). Auto-cancels on Escape or when focus leaves. */
-export function ConfirmRemove({ label, prompt, onConfirm }: { label: string; prompt: string; onConfirm: () => void }) {
+/** Inline confirm: the button swaps to a prompt + Confirm/Cancel in place (no OS dialog). Auto-cancels on Escape or
+ * when focus leaves. The confirm button is red (`destructive`, the default) unless the action is not destructive. */
+export function ConfirmRemove({
+  label,
+  prompt,
+  onConfirm,
+  tone = 'destructive',
+}: {
+  label: string
+  prompt: string
+  onConfirm: () => void
+  tone?: 'destructive' | 'default'
+}) {
   const [confirming, setConfirming] = useState(false)
   if (!confirming) {
     return (
@@ -36,7 +46,7 @@ export function ConfirmRemove({ label, prompt, onConfirm }: { label: string; pro
       <span className="text-muted-foreground text-[11px]">{prompt}</span>
       <Button
         type="button"
-        variant="destructive"
+        variant={tone === 'destructive' ? 'destructive' : 'default'}
         size="xs"
         autoFocus
         onClick={() => {

@@ -1,0 +1,682 @@
+import * as Schema from 'effect/Schema'
+
+import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
+import type {
+  HarnessMaintenanceRow,
+  HarnessUpdateState,
+  HarnessVersionAdvisory,
+} from '@/shared/schemas/harness-maintenance.js'
+import {
+  HARNESS_KINDS,
+  HARNESS_REDACTED_VALUE,
+  HARNESS_SETTINGS_LIMITS,
+  harnessBinaryPathSchema,
+  type HarnessCustomModel,
+  harnessEnvironmentNameSchema,
+  type HarnessEnvironmentVariableInput,
+  type HarnessEnvironmentVariableView,
+  type HarnessKind,
+  type HarnessKindSettingsView,
+  harnessLaunchArgsSchema,
+  type HarnessSettingsView,
+} from '@/shared/schemas/harness-settings.js'
+
+/** Display name of each Harness kind before the user renames it (mirrors the harness specs). */
+export const HARNESS_DEFAULT_NAMES: Record<HarnessKind, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  grok: 'Grok Build',
+  gemini: 'Gemini CLI',
+  goose: 'Goose',
+  qwen: 'Qwen Code',
+  kimi: 'Kimi CLI',
+  copilot: 'GitHub Copilot CLI',
+  cline: 'Cline',
+  'kilo-code': 'Kilo Code',
+  cursor: 'Cursor Agent',
+  droid: 'Droid',
+  pi: 'Pi',
+}
+
+export const HARNESS_ACCENT_PRESETS = [
+  '#ef4444',
+  '#f97316',
+  '#eab308',
+  '#22c55e',
+  '#14b8a6',
+  '#3b82f6',
+  '#8b5cf6',
+  '#ec4899',
+] as const
+
+// ── Status ───────────────────────────────────────────────────────────────────
+
+export type HarnessTone = 'ready' | 'warning' | 'error' | 'disabled' | 'pending' | 'not-installed'
+
+export const HARNESS_TONE_LABELS: Record<HarnessTone, string> = {
+  ready: 'Ready',
+  warning: 'Needs attention',
+  error: 'Unavailable',
+  disabled: 'Disabled',
+  pending: 'Checking…',
+  'not-installed': 'Not installed',
+}
+
+export interface HarnessAuthSummary {
+  readonly label: string
+  readonly signedIn: boolean | null
+  readonly loginCommand: string | null
+}
+
+export interface HarnessEntry {
+  readonly kind: HarnessKind
+  readonly defaultName: string
+  readonly displayName: string
+  readonly accentColor: string | null
+  readonly enabled: boolean
+  readonly tone: HarnessTone
+  readonly headline: string
+  readonly detail: string | null
+  readonly auth: HarnessAuthSummary | null
+  readonly version: string | null
+  /** Binary the lifecycle probe is using right now. */
+  readonly binaryPath: string | null
+  readonly advisory: HarnessVersionAdvisory | null
+  readonly updateAvailable: boolean
+  /** A one-click update is possible and sensible (detected, enabled, behind, Watchtower can run it). */
+  readonly canUpdate: boolean
+  readonly updateState: HarnessUpdateState | null
+  readonly checkedAt: string | null
+  readonly settings: HarnessKindSettingsView | undefined
+}
+
+export interface HarnessEntryInputs {
+  readonly settings: HarnessSettingsView | null
+  /** Lifecycle rows; null until the first snapshot. */
+  readonly rows: readonly CoachHarnessRow[] | null
+  readonly maintenance: readonly HarnessMaintenanceRow[] | null
+}
+
+function toneFor(enabled: boolean, row: CoachHarnessRow | undefined, rowsLoaded: boolean): HarnessTone {
+  if (!enabled || row?.status === 'disabled') return 'disabled'
+  if (row === undefined) return rowsLoaded ? 'not-installed' : 'pending'
+  return row.status
+}
+
+function authSummary(row: CoachHarnessRow | undefined): HarnessAuthSummary | null {
+  if (!row) return null
+  const { status, label, loginCommand } = row.auth
+  const command = loginCommand ?? null
+  if (status === 'configured') return { label: label ?? 'Signed in', signedIn: true, loginCommand: command }
+  if (status === 'unauthenticated') return { label: 'Not signed in', signedIn: false, loginCommand: command }
+  return { label: 'Sign-in not reported', signedIn: null, loginCommand: command }
+}
+
+function headlineFor(tone: HarnessTone, row: CoachHarnessRow | undefined): { headline: string; detail: string | null } {
+  const message = row?.message?.trim() || null
+  switch (tone) {
+    case 'ready':
+      return { headline: HARNESS_TONE_LABELS.ready, detail: message }
+    case 'warning':
+    case 'error':
+      return { headline: message ?? HARNESS_TONE_LABELS[tone], detail: message ? HARNESS_TONE_LABELS[tone] : null }
+    default:
+      return { headline: HARNESS_TONE_LABELS[tone], detail: null }
+  }
+}
+
+/** Merges settings, lifecycle rows and maintenance rows into one entry per Harness kind (settings order). */
+export function mergeHarnessEntries(inputs: HarnessEntryInputs): HarnessEntry[] {
+  const rowsLoaded = inputs.rows !== null
+  return HARNESS_KINDS.map(kind => {
+    const settings = inputs.settings?.harnesses[kind]
+    const row = inputs.rows?.find(candidate => candidate.kind === kind)
+    const maintenance = inputs.maintenance?.find(candidate => candidate.kind === kind) ?? null
+    const advisory = maintenance?.advisory ?? null
+    const enabled = settings?.enabled !== false
+    const tone = toneFor(enabled, row, rowsLoaded)
+    const { headline, detail } = headlineFor(tone, row)
+    const updateAvailable = advisory?.status === 'behind_latest'
+    const installed = tone !== 'not-installed' && tone !== 'pending'
+    return {
+      kind,
+      defaultName: HARNESS_DEFAULT_NAMES[kind],
+      displayName: settings?.displayName ?? HARNESS_DEFAULT_NAMES[kind],
+      accentColor: settings?.accentColor ?? null,
+      enabled,
+      tone,
+      headline,
+      detail,
+      auth: tone === 'disabled' || tone === 'not-installed' ? null : authSummary(row),
+      version: row?.version ?? advisory?.currentVersion ?? null,
+      binaryPath: row?.binaryPath ?? null,
+      advisory,
+      updateAvailable,
+      canUpdate: updateAvailable && advisory?.canUpdate === true && enabled && installed,
+      updateState: maintenance?.updateState ?? null,
+      checkedAt: maintenance?.checkedAt ?? null,
+      settings,
+    }
+  })
+}
+
+export interface GroupedHarnessEntries {
+  readonly detected: readonly HarnessEntry[]
+  readonly notInstalled: readonly HarnessEntry[]
+}
+
+/** Detected Harnesses first; the ones that were not found collapse under "More". */
+export function groupHarnessEntries(entries: readonly HarnessEntry[]): GroupedHarnessEntries {
+  return {
+    detected: entries.filter(entry => entry.tone !== 'not-installed'),
+    notInstalled: entries.filter(entry => entry.tone === 'not-installed'),
+  }
+}
+
+/** Keeps the selection while it exists; otherwise the first detected Harness, then the first one. */
+export function resolveSelectedKind(
+  selected: HarnessKind | null,
+  entries: readonly HarnessEntry[],
+): HarnessKind | null {
+  if (selected !== null && entries.some(entry => entry.kind === selected)) return selected
+  return (entries.find(entry => entry.tone !== 'not-installed') ?? entries[0])?.kind ?? null
+}
+
+export function isUpdateInFlight(state: HarnessUpdateState | null): boolean {
+  return state?.status === 'queued' || state?.status === 'running'
+}
+
+/** Harnesses "Update all" would update: one-click candidates that are not already updating. */
+export function updateCandidates(entries: readonly HarnessEntry[]): HarnessEntry[] {
+  return entries.filter(entry => entry.canUpdate && !isUpdateInFlight(entry.updateState))
+}
+
+export function updateAllTooltip(candidates: readonly HarnessEntry[]): string {
+  if (candidates.length === 0) return 'Every Harness Watchtower can update is already up to date.'
+  const lines = candidates.map(entry => {
+    const advisory = entry.advisory
+    const versions =
+      advisory?.currentVersion && advisory.latestVersion
+        ? ` (${advisory.currentVersion} to ${advisory.latestVersion})`
+        : ''
+    return `${entry.displayName}${versions}`
+  })
+  return `Updates ${candidates.length === 1 ? '1 Harness' : `${candidates.length} Harnesses`}:\n${lines.join('\n')}`
+}
+
+export function describeUpdateState(state: HarnessUpdateState | null, name: string): string | null {
+  if (!state) return null
+  switch (state.status) {
+    case 'queued':
+      return `Waiting to update ${name}…`
+    case 'running':
+      return `Updating ${name}…`
+    case 'succeeded':
+      return state.message ?? `${name} was updated.`
+    case 'unchanged':
+      return state.message ?? `${name} is already up to date.`
+    case 'failed':
+      return state.message ?? `${name} could not be updated.`
+  }
+}
+
+/** The newest version-check time across the rows, or null when nothing was checked yet. */
+export function latestCheckedAt(rows: readonly HarnessMaintenanceRow[] | null): string | null {
+  let newest: string | null = null
+  for (const row of rows ?? []) {
+    if (row.checkedAt !== null && (newest === null || Date.parse(row.checkedAt) > Date.parse(newest))) {
+      newest = row.checkedAt
+    }
+  }
+  return newest
+}
+
+export function formatLastChecked(checkedAt: string | null, now: number): string {
+  if (checkedAt === null) return 'Never checked'
+  const time = Date.parse(checkedAt)
+  if (Number.isNaN(time)) return 'Never checked'
+  const minutes = Math.floor(Math.max(0, now - time) / 60_000)
+  if (minutes < 1) return 'Checked just now'
+  if (minutes < 60) return `Checked ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `Checked ${hours} ${hours === 1 ? 'hour' : 'hours'} ago`
+  const days = Math.floor(hours / 24)
+  return `Checked ${days} ${days === 1 ? 'day' : 'days'} ago`
+}
+
+/** True when the Harness has any non-default setting, so "Reset to defaults" has something to do. */
+export function hasCustomSettings(settings: HarnessKindSettingsView | undefined): boolean {
+  if (!settings) return false
+  return Object.values(settings).some(value => value !== undefined && !(Array.isArray(value) && value.length === 0))
+}
+
+// ── Runtime ──────────────────────────────────────────────────────────────────
+
+const isBinaryPath = Schema.is(harnessBinaryPathSchema)
+const isLaunchArgs = Schema.is(harnessLaunchArgsSchema)
+
+/** Null when valid. An empty path means "look it up on PATH" and is valid. */
+export function binaryPathIssue(value: string): string | null {
+  const trimmed = value.trim()
+  if (trimmed === '') return null
+  return isBinaryPath(trimmed)
+    ? null
+    : `Path must be at most ${HARNESS_SETTINGS_LIMITS.binaryPath} characters with no NUL.`
+}
+
+/** Launch arguments, one per list entry; blank entries are dropped. */
+export function normalizeLaunchArgs(args: readonly string[]): string[] {
+  return args.filter(arg => arg.trim() !== '')
+}
+
+export function launchArgsIssue(args: readonly string[]): string | null {
+  return isLaunchArgs(normalizeLaunchArgs(args))
+    ? null
+    : 'Launch arguments cannot contain NUL characters, credential options or credential values.'
+}
+
+export function isAccentColor(value: string): boolean {
+  return /^#[0-9a-fA-F]{6}$/.test(value)
+}
+
+// ── Environment variables ────────────────────────────────────────────────────
+
+export interface EnvironmentDraft {
+  readonly id: string
+  readonly name: string
+  readonly sensitive: boolean
+  /** Plaintext being edited. Empty for a stored sensitive value that was not touched. */
+  readonly value: string
+  /** The value is held encrypted in main and shown redacted until replaced. */
+  readonly stored: boolean
+  /** Name under which the stored value exists; a rename needs the value re-entered. */
+  readonly savedName: string | null
+}
+
+export const isEnvironmentName = Schema.is(harnessEnvironmentNameSchema)
+
+export function environmentToDrafts(
+  environment: readonly HarnessEnvironmentVariableView[] | undefined,
+): EnvironmentDraft[] {
+  return (environment ?? []).map(variable =>
+    variable.sensitive
+      ? {
+          id: `env:${variable.name}`,
+          name: variable.name,
+          sensitive: true,
+          value: '',
+          stored: true,
+          savedName: variable.name,
+        }
+      : {
+          id: `env:${variable.name}`,
+          name: variable.name,
+          sensitive: false,
+          value: variable.value,
+          stored: false,
+          savedName: null,
+        },
+  )
+}
+
+export function emptyEnvironmentDraft(id: string): EnvironmentDraft {
+  return { id, name: '', sensitive: false, value: '', stored: false, savedName: null }
+}
+
+export function renameEnvironmentDraft(draft: EnvironmentDraft, name: string): EnvironmentDraft {
+  const renamedStored = draft.stored && name !== draft.savedName
+  return renamedStored ? { ...draft, name, stored: false, value: '' } : { ...draft, name }
+}
+
+export function editEnvironmentDraftValue(draft: EnvironmentDraft, value: string): EnvironmentDraft {
+  return { ...draft, value, stored: false }
+}
+
+/**
+ * A stored value cannot be revealed, so turning "sensitive" off asks for the value again (the row is incomplete until
+ * it is typed, see `environmentDraftsToInput`). Turning it back on before anything was typed keeps the stored secret.
+ */
+export function setDraftSensitive(draft: EnvironmentDraft, sensitive: boolean): EnvironmentDraft {
+  if (draft.sensitive === sensitive) return draft
+  if (draft.stored) return { ...draft, sensitive, stored: false, value: '' }
+  if (sensitive && draft.savedName !== null && draft.name === draft.savedName && draft.value === '') {
+    return { ...draft, sensitive, stored: true }
+  }
+  return { ...draft, sensitive }
+}
+
+/** An untouched empty row (no name, no value) is not an error, just not saved. */
+function isBlankDraft(draft: EnvironmentDraft): boolean {
+  return draft.name.trim() === '' && draft.value === '' && !draft.stored
+}
+
+export type EnvironmentCommit =
+  | { readonly ok: true; readonly environment: HarnessEnvironmentVariableInput[] }
+  | { readonly ok: false; readonly message: string }
+
+export function environmentDraftsToInput(drafts: readonly EnvironmentDraft[]): EnvironmentCommit {
+  const environment: HarnessEnvironmentVariableInput[] = []
+  const seen = new Set<string>()
+  for (const draft of drafts) {
+    if (isBlankDraft(draft)) continue
+    const name = draft.name.trim()
+    if (name === '') return { ok: false, message: 'Every variable needs a name.' }
+    if (!isEnvironmentName(name))
+      return {
+        ok: false,
+        message: `"${name}" is not a valid name. Use letters, digits and underscores, not starting with a digit.`,
+      }
+    if (seen.has(name)) return { ok: false, message: `"${name}" is listed more than once.` }
+    seen.add(name)
+    if (draft.value.length > HARNESS_SETTINGS_LIMITS.environmentValue)
+      return { ok: false, message: `The value of ${name} is too long.` }
+    if (draft.value.includes('\0')) return { ok: false, message: `The value of ${name} contains a NUL character.` }
+    if (draft.sensitive) {
+      if (draft.stored && draft.savedName === name) {
+        environment.push({ name, sensitive: true, value: HARNESS_REDACTED_VALUE })
+        continue
+      }
+      if (draft.value === '') return { ok: false, message: `Enter a value for ${name}.` }
+      environment.push({ name, sensitive: true, value: draft.value })
+    } else {
+      // A secret that was un-marked keeps `savedName` but has no value to send. An empty plain variable would
+      // overwrite the stored secret, so the value has to be entered first.
+      if (draft.savedName !== null && draft.value === '') return { ok: false, message: `Enter a value for ${name}.` }
+      environment.push({ name, sensitive: false, value: draft.value })
+    }
+  }
+  if (environment.length > HARNESS_SETTINGS_LIMITS.environmentVariables)
+    return { ok: false, message: `At most ${HARNESS_SETTINGS_LIMITS.environmentVariables} variables are allowed.` }
+  return { ok: true, environment }
+}
+
+/** True when sending `environment` would change nothing (sensitive values compared by their redaction marker only). */
+export function isEnvironmentUnchanged(
+  environment: readonly HarnessEnvironmentVariableInput[],
+  saved: readonly HarnessEnvironmentVariableView[] | undefined,
+): boolean {
+  const current = saved ?? []
+  if (environment.length !== current.length) return false
+  return environment.every((variable, index) => {
+    const other = current[index]
+    if (!other || other.name !== variable.name || other.sensitive !== variable.sensitive) return false
+    if (variable.sensitive) return typeof variable.value === 'object'
+    return other.sensitive === false && other.value === variable.value
+  })
+}
+
+function isUnchangedSince(draft: EnvironmentDraft, sent: readonly EnvironmentDraft[]): boolean {
+  const earlier = sent.find(candidate => candidate.id === draft.id)
+  return earlier !== undefined && isCleanDraft(draft, { ...earlier, name: earlier.name.trim() })
+}
+
+function isRemovedUntouched(
+  draft: EnvironmentDraft,
+  previous: EnvironmentDraft | undefined,
+  sent: readonly EnvironmentDraft[],
+): boolean {
+  return (previous !== undefined && isCleanDraft(draft, previous)) || isUnchangedSince(draft, sent)
+}
+
+function isUnchangedFromPrevious(draft: EnvironmentDraft, previous: EnvironmentDraft | undefined): boolean {
+  return previous !== undefined && isCleanDraft(draft, previous)
+}
+
+function isCleanDraft(draft: EnvironmentDraft, saved: EnvironmentDraft): boolean {
+  return (
+    draft.name.trim() === saved.name &&
+    draft.sensitive === saved.sensitive &&
+    draft.value === saved.value &&
+    draft.stored === saved.stored
+  )
+}
+
+/**
+ * Follows the stored view when it changes (another window, a refetch, the result of a save) without losing edits:
+ * rows that match the stored variable are refreshed from it and keep their ids; a row with unsaved changes (a typed
+ * value, a renamed or un-marked variable, a new row) stays as the user left it, in the place of the variable it edits.
+ * Stored secrets that no longer exist are dropped. Variables that appeared elsewhere are listed.
+ *
+ * `sent` is what the last save carried. A row still identical to it has no edits since, even though it cannot equal
+ * the stored view (a typed secret is stored redacted), so it follows the stored view too.
+ */
+export function reconcileEnvironmentDrafts(
+  current: readonly EnvironmentDraft[],
+  saved: readonly HarnessEnvironmentVariableView[] | undefined,
+  sent: readonly EnvironmentDraft[] = [],
+  previous: readonly HarnessEnvironmentVariableView[] | undefined = undefined,
+): EnvironmentDraft[] {
+  const savedDrafts = environmentToDrafts(saved)
+  const previousByName = new Map(environmentToDrafts(previous).map(draft => [draft.name, draft]))
+  const savedByName = new Map(savedDrafts.map(draft => [draft.name, draft]))
+  /** The current row that stands for each stored variable. */
+  const standingFor = new Map<string, EnvironmentDraft>()
+  const unsaved: EnvironmentDraft[] = []
+  for (const draft of current) {
+    const name = draft.name.trim()
+    const match = savedByName.get(name)
+    if (match !== undefined && !standingFor.has(name)) {
+      const clean = isCleanDraft(draft, match) || isUnchangedSince(draft, sent)
+      standingFor.set(name, clean ? { ...match, id: draft.id } : draft)
+      continue
+    }
+    // A renamed row that has not been saved yet still edits the variable it started from.
+    const origin = draft.savedName ?? (draft.id.startsWith('env:') ? draft.id.slice(4) : null)
+    if (origin !== null && savedByName.has(origin) && !standingFor.has(origin)) {
+      standingFor.set(origin, draft)
+    } else if (
+      origin !== null &&
+      !savedByName.has(origin) &&
+      isRemovedUntouched(draft, previousByName.get(origin), sent)
+    ) {
+      // The stored variable went away (Reset, another window) and this row still shows it unedited: drop it.
+      continue
+    } else if (origin === null && isUnchangedFromPrevious(draft, previousByName.get(name))) {
+      // A row typed in this session (its id is not derived from a stored name) that was saved and not edited since.
+      continue
+    } else if (!draft.stored) {
+      unsaved.push(draft)
+    }
+  }
+  return [...savedDrafts.map(draft => standingFor.get(draft.name) ?? draft), ...unsaved]
+}
+
+// ── Models ───────────────────────────────────────────────────────────────────
+
+export interface DiscoveredModel {
+  readonly id: string
+  readonly label: string
+  readonly description?: string | undefined
+}
+
+export interface HarnessModelPreferences {
+  readonly hidden: readonly string[]
+  readonly favorites: readonly string[]
+  readonly order: readonly string[]
+  readonly customModels: readonly HarnessCustomModel[]
+}
+
+export type HarnessModelGroup = 'favorite' | 'visible' | 'hidden'
+
+export interface HarnessModelRow {
+  readonly slug: string
+  readonly name: string
+  readonly description: string | null
+  readonly isCustom: boolean
+  /** A favourite the Harness no longer reports; listed so its star can be cleared. */
+  readonly unreported: boolean
+  readonly hidden: boolean
+  readonly favorite: boolean
+  readonly group: HarnessModelGroup
+  readonly canMoveUp: boolean
+  readonly canMoveDown: boolean
+}
+
+export interface HarnessModelList {
+  readonly rows: readonly HarnessModelRow[]
+  /** Every slug in preferred order before grouping; the base for move up/down. */
+  readonly baseOrder: readonly string[]
+}
+
+export function preferencesFromSettings(settings: HarnessKindSettingsView | undefined): HarnessModelPreferences {
+  return {
+    hidden: settings?.hiddenModels ?? [],
+    favorites: settings?.favoriteModels ?? [],
+    order: settings?.modelOrder ?? [],
+    customModels: settings?.customModels ?? [],
+  }
+}
+
+/** Slugs listed in `order` come first in that order; the rest follow in their original order. */
+export function applyModelOrder<T extends { readonly slug: string }>(
+  items: readonly T[],
+  order: readonly string[],
+): T[] {
+  const rank = new Map(order.map((slug, index) => [slug, index]))
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const left = rank.get(a.item.slug)
+      const right = rank.get(b.item.slug)
+      if (left !== undefined && right !== undefined) return left - right
+      if (left !== undefined) return -1
+      if (right !== undefined) return 1
+      return a.index - b.index
+    })
+    .map(entry => entry.item)
+}
+
+/** Discovered models plus custom ones, ordered, then grouped favourites, shown, hidden. Custom models are never hidden. */
+export function buildModelList(input: {
+  readonly discovered: readonly DiscoveredModel[]
+  readonly preferences: HarnessModelPreferences
+}): HarnessModelList {
+  const { discovered, preferences } = input
+  const hidden = new Set(preferences.hidden)
+  const favorites = new Set(preferences.favorites)
+  const known = new Set<string>()
+  const base: Array<Omit<HarnessModelRow, 'group' | 'canMoveUp' | 'canMoveDown' | 'hidden' | 'favorite'>> = []
+  const push = (slug: string, name: string, description: string | null, isCustom: boolean, unreported: boolean) => {
+    if (known.has(slug)) return
+    known.add(slug)
+    base.push({ slug, name, description, isCustom, unreported })
+  }
+  for (const model of discovered) push(model.id, model.label || model.id, model.description ?? null, false, false)
+  for (const model of preferences.customModels) push(model.slug, model.name ?? model.slug, null, true, false)
+  for (const slug of preferences.favorites) push(slug, slug, null, false, true)
+  const ordered = applyModelOrder(base, preferences.order)
+  const withState = ordered.map(model => {
+    const isHidden = !model.isCustom && hidden.has(model.slug)
+    const favorite = favorites.has(model.slug)
+    const group: HarnessModelGroup = favorite ? 'favorite' : isHidden ? 'hidden' : 'visible'
+    return { ...model, hidden: isHidden, favorite, group }
+  })
+  const groups: HarnessModelGroup[] = ['favorite', 'visible', 'hidden']
+  const rows = groups.flatMap(group => {
+    const members = withState.filter(model => model.group === group)
+    return members.map((model, index) => ({
+      ...model,
+      canMoveUp: group !== 'hidden' && index > 0,
+      canMoveDown: group !== 'hidden' && index < members.length - 1,
+    }))
+  })
+  return { rows, baseOrder: ordered.map(model => model.slug) }
+}
+
+export function filterModelRows(rows: readonly HarnessModelRow[], query: string): readonly HarnessModelRow[] {
+  const needle = query.trim().toLowerCase()
+  if (needle === '') return rows
+  return rows.filter(row => row.name.toLowerCase().includes(needle) || row.slug.toLowerCase().includes(needle))
+}
+
+export const MODEL_FILTER_THRESHOLD = 8
+
+/** Swaps `slug` with its neighbour inside its own group and returns the new full order. */
+export function moveModel(list: HarnessModelList, slug: string, direction: -1 | 1): readonly string[] {
+  const row = list.rows.find(candidate => candidate.slug === slug)
+  if (!row) return list.baseOrder
+  const group = list.rows.filter(candidate => candidate.group === row.group).map(candidate => candidate.slug)
+  const neighbour = group[group.indexOf(slug) + direction]
+  if (neighbour === undefined) return list.baseOrder
+  const order = [...list.baseOrder]
+  const from = order.indexOf(slug)
+  const to = order.indexOf(neighbour)
+  order[from] = neighbour
+  order[to] = slug
+  return order
+}
+
+export function toggleSlug(slugs: readonly string[], slug: string, present: boolean): string[] {
+  const without = slugs.filter(candidate => candidate !== slug)
+  return present ? [...without, slug] : without
+}
+
+/** Hides every discovered model, or shows them all when they are already all hidden. */
+export function nextHiddenForBulk(list: HarnessModelList, hidden: readonly string[], hideAll: boolean): string[] {
+  const builtIn = new Set(list.rows.filter(row => !row.isCustom && !row.unreported).map(row => row.slug))
+  const kept = hidden.filter(slug => !builtIn.has(slug))
+  return hideAll ? [...kept, ...builtIn] : kept
+}
+
+export interface ModelCounts {
+  readonly total: number
+  readonly shown: number
+  readonly hidden: number
+  readonly favorites: number
+  readonly custom: number
+}
+
+export function modelCounts(list: HarnessModelList): ModelCounts {
+  const rows = list.rows.filter(row => !row.unreported)
+  const hidden = rows.filter(row => row.hidden).length
+  return {
+    total: rows.length,
+    shown: rows.length - hidden,
+    hidden,
+    favorites: list.rows.filter(row => row.favorite).length,
+    custom: rows.filter(row => row.isCustom).length,
+  }
+}
+
+export function modelCountsLabel(counts: ModelCounts): string {
+  const parts = [`${counts.shown} of ${counts.total} shown`]
+  if (counts.favorites > 0) parts.push(`${counts.favorites} favorite${counts.favorites === 1 ? '' : 's'}`)
+  if (counts.custom > 0) parts.push(`${counts.custom} custom`)
+  return parts.join(', ')
+}
+
+export type CustomModelCheck =
+  { readonly ok: true; readonly model: HarnessCustomModel } | { readonly ok: false; readonly message: string }
+
+/** Validates a custom model. `taken` holds every slug already listed (discovered and custom); `editing` is exempt. */
+export function checkCustomModel(
+  input: { readonly slug: string; readonly name: string },
+  taken: ReadonlySet<string>,
+  editing: string | null,
+): CustomModelCheck {
+  const slug = input.slug.trim()
+  const name = input.name.trim()
+  if (slug === '') return { ok: false, message: 'Enter a model slug.' }
+  if (slug.length > HARNESS_SETTINGS_LIMITS.modelSlug)
+    return { ok: false, message: `Model slugs are limited to ${HARNESS_SETTINGS_LIMITS.modelSlug} characters.` }
+  if (slug.includes('\0')) return { ok: false, message: 'Model slugs cannot contain NUL characters.' }
+  if (name.length > HARNESS_SETTINGS_LIMITS.modelName)
+    return { ok: false, message: `Names are limited to ${HARNESS_SETTINGS_LIMITS.modelName} characters.` }
+  if (slug !== editing && taken.has(slug)) return { ok: false, message: `"${slug}" is already in the list.` }
+  return { ok: true, model: name === '' || name === slug ? { slug } : { slug, name } }
+}
+
+/** Adds a custom model, or replaces the one named `editing`. */
+export function upsertCustomModel(
+  models: readonly HarnessCustomModel[],
+  model: HarnessCustomModel,
+  editing: string | null,
+): HarnessCustomModel[] {
+  if (editing === null) return [...models, model]
+  return models.map(candidate => (candidate.slug === editing ? model : candidate))
+}
+
+export function removeCustomModel(models: readonly HarnessCustomModel[], slug: string): HarnessCustomModel[] {
+  return models.filter(candidate => candidate.slug !== slug)
+}

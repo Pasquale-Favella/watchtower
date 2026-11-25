@@ -18,7 +18,7 @@ export function ProvidersPane() {
   return (
     <div className="flex max-w-md flex-col gap-3">
       <PaneHeader
-        title="Providers"
+        title="Sources"
         subtitle="The app auto-detects coding tools from local session files. No setup needed — this list is read-only."
       />
       {providers === null && error && <QueryErrorNotice error={error} hasData={false} />}

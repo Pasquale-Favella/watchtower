@@ -9,7 +9,7 @@ export const SETTINGS_PANES = {
   ],
   analytics: [
     { id: 'analytics', label: 'Display & scanning' },
-    { id: 'providers', label: 'Providers' },
+    { id: 'providers', label: 'Sources' },
     { id: 'pricing', label: 'Pricing' },
     { id: 'aliases', label: 'Model aliases' },
     { id: 'export', label: 'Export' },
@@ -17,6 +17,7 @@ export const SETTINGS_PANES = {
   ],
   workspace: [
     { id: 'workspace', label: 'Agent defaults' },
+    { id: 'harnesses', label: 'Providers' },
     { id: 'source-control', label: 'Source control' },
   ],
 } as const

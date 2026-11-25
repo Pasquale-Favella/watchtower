@@ -38,6 +38,10 @@ const updater = {
   installSupported: false,
   progress: null,
   message: null,
+  releaseName: null,
+  releaseNotes: null,
+  releaseDate: null,
+  checkedAt: null,
 }
 
 const snapshot = (
