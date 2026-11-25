@@ -17,6 +17,7 @@ export function which(
   pathEnv: string = executablePathEnv(),
   platform: NodeJS.Platform = process.platform,
 ): string | null {
+  if (/[/\\]/.test(cmd)) return null
   const dirs = pathEnv.split(pathDelimiter).filter(Boolean)
   // npm's extensionless shims are POSIX shell scripts; prefer Windows launchers.
   const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']

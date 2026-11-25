@@ -221,6 +221,41 @@ describe('native Harness executable discovery', () => {
     }
   })
 
+  it('retains the PATH identity when the override resolves to the selected executable', async () => {
+    const test = fixture()
+    const alias = 'C:\\alias\\codex.exe'
+    const result = await test.discover({
+      binaryOverride: alias,
+      realpath: () => executable,
+    })
+    expect(result).toMatchObject([{ instanceId: 'codex:path', validatedExecutable: alias, binaryOverride: alias }])
+  })
+
+  it('retains a distinct override identity when an earlier installed Codex wins PATH discovery', async () => {
+    const directory = mkdtempSync(join(process.cwd(), '.native-harness-test-'))
+    try {
+      const first = join(directory, 'first')
+      const second = join(directory, 'second')
+      mkdirSync(first)
+      mkdirSync(second)
+      const name = process.platform === 'win32' ? 'codex.exe' : 'codex'
+      const override = join(second, name)
+      for (const bin of [join(first, name), override]) writeFileSync(bin, Buffer.from([0x4d, 0x5a, 0x00, 0x00]))
+      const test = fixture()
+      const result = await test.discover({
+        platform: process.platform,
+        pathEnv: [first, second].join(delimiter),
+        binaryOverride: override,
+        commandExists: undefined,
+        resolveNativeExecutable: undefined,
+      })
+      expect(result).toMatchObject([{ instanceId: `codex:override:${override}`, validatedExecutable: override }])
+      expect(test.commands).toMatchObject([{ command: override }, { command: join(first, name) }])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it('excludes missing, unresolvable and unspawnable binaries', async () => {
     expect(await fixture().discover({ commandExists: () => null })).toEqual([])
     expect(

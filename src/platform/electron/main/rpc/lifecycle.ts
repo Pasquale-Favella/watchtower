@@ -107,6 +107,10 @@ const defaultUpdater: UpdateStatus = {
   installSupported: false,
   progress: null,
   message: null,
+  releaseName: null,
+  releaseNotes: null,
+  releaseDate: null,
+  checkedAt: null,
 }
 const ALL_CATEGORIES: ReadonlySet<LifecycleAppEventCategory> = new Set([
   'scan',
@@ -135,6 +139,8 @@ function categoryFor(event: LifecycleEvent): LifecycleAppEventCategory {
     case 'UpdateChanged':
       return 'updates'
     case 'HarnessesChanged':
+    case 'HarnessSettingsChanged':
+    case 'HarnessMaintenanceChanged':
       return 'harnesses'
   }
 }
@@ -157,6 +163,8 @@ function accepts(
       return role === 'panel'
     case 'UpdateChanged':
     case 'HarnessesChanged':
+    case 'HarnessSettingsChanged':
+    case 'HarnessMaintenanceChanged':
       return false
   }
 }
@@ -266,6 +274,11 @@ function applyEvent(state: HubState, input: LifecyclePublishEvent): LifecycleEve
       state.harnesses = [...event.rows]
       state.revisions.harnesses++
       break
+    case 'HarnessSettingsChanged':
+    case 'HarnessMaintenanceChanged':
+      // Pushed for invalidation only; the windows read the current value over RPC.
+      event = input
+      break
     case 'LedgerReset':
       state.ledgerGeneration++
       state.scanStatus = emptyScanStatus()
@@ -324,6 +337,8 @@ function panelEventFor(envelope: LifecycleEnvelope): PanelLifecycleEvent {
       return { _tag: 'LedgerReset', ledgerGeneration: envelope.ledgerGeneration }
     case 'UpdateChanged':
     case 'HarnessesChanged':
+    case 'HarnessSettingsChanged':
+    case 'HarnessMaintenanceChanged':
       throw new Error('Unexpected app-only event in panel subscription')
   }
 }
@@ -341,6 +356,8 @@ function beaconEventFor(envelope: LifecycleEnvelope): BeaconLifecycleEvent {
     case 'CurrencyChanged':
     case 'UpdateChanged':
     case 'HarnessesChanged':
+    case 'HarnessSettingsChanged':
+    case 'HarnessMaintenanceChanged':
       throw new Error('Unexpected non-activity event in beacon subscription')
   }
 }

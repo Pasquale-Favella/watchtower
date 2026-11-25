@@ -37,7 +37,8 @@ import type {
 import { agentDriverAccessModes, AgentDriverError as PromptContentError } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
-import { HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
+import { type HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
+import { HarnessInstallationGate, type HarnessSessionAdmission } from '@/core/ports/harness-maintenance.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { promptWithAnnotationContext } from '@/shared/prompt-annotations.js'
 import type { AgentAccessMode, AgentDriverEvent } from '@/shared/schemas/execution.js'
@@ -47,6 +48,7 @@ import {
   agentSessionIdentitySchema,
   DEFAULT_AGENT_ACCESS_MODE,
 } from '@/shared/schemas/execution.js'
+import type { HarnessKind } from '@/shared/schemas/harness-settings.js'
 import type { PromptAttachment, ResolvedPromptAttachment } from '@/shared/schemas/prompt-context.js'
 import type { AgentRunId } from '@/shared/schemas/workspace.js'
 import {
@@ -96,6 +98,11 @@ export class ExecutionServiceError extends Schema.TaggedError<ExecutionServiceEr
 }) {}
 
 export interface ExecutionServiceOptions {
+  /** Reads the kind of the catalog connection before resolving its launch options under the permit. */
+  readonly harnessKindForConnection?: (
+    connectionId: string,
+    driverId: string,
+  ) => Effect.Effect<HarnessKind | undefined, HarnessConnectionResolutionError>
   readonly enrichPrompt?: (
     claim: DispatchClaim,
     store: WorkspaceStore['Service'],
@@ -121,6 +128,8 @@ export interface ExecutionServiceOptions {
 
 interface ManagedRun {
   readonly claim: DispatchClaim
+  readonly parentAdmission: HarnessSessionAdmission | undefined
+  sessionAdmission?: HarnessSessionAdmission | undefined
   readonly ready: Deferred.Deferred<undefined>
   readonly submissionAccepted: Deferred.Deferred<undefined>
   readonly controlOrder: Semaphore.Semaphore
@@ -171,6 +180,8 @@ export class ExecutionService extends Context.Service<
   {
     readonly start: (
       command: BeginRunCommand,
+      /** Live delegation metadata stays outside the persisted command. */
+      delegation?: { readonly parentRunId: AgentRunId },
     ) => Effect.Effect<CommandReceipt, WorkspaceStoreError | ExecutionServiceError>
     readonly interrupt: (
       runId: AgentRunId,
@@ -218,6 +229,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
     const store = yield* WorkspaceStore
     const drivers = yield* AgentDriverRegistry
     const connections = yield* HarnessConnectionResolver
+    const installationGate = yield* Effect.serviceOption(HarnessInstallationGate)
     const checkouts = yield* CheckoutResolver
     const filesystem = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -405,17 +417,64 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       })
 
     const dispatch = (state: ManagedRun) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          if (stopping) {
-            state.shuttingDown = true
-            return
-          }
-          // A failed verification settles this Run as a launch failure in supervise; it is not a shutdown failure.
-          yield* revalidateCheckout(state.claim)
-          const resolvedAttachments = yield* resolveAttachments(state.claim.attachments)
-          let prompt = input.enrichPrompt ? yield* input.enrichPrompt(state.claim, store) : state.claim.prompt
-          const snapshot = yield* store.readTaskSnapshot(state.claim.taskId, 500).pipe(
+      Effect.gen(function* () {
+        if (stopping) {
+          state.shuttingDown = true
+          return
+        }
+        // A failed verification settles this Run as a launch failure in supervise; it is not a shutdown failure.
+        yield* revalidateCheckout(state.claim)
+        const resolvedAttachments = yield* resolveAttachments(state.claim.attachments)
+        let prompt = input.enrichPrompt ? yield* input.enrichPrompt(state.claim, store) : state.claim.prompt
+        const snapshot = yield* store.readTaskSnapshot(state.claim.taskId, 500).pipe(
+          Effect.mapError(
+            error =>
+              new ExecutionServiceError({
+                reason: 'background-failure',
+                message: 'Conversation context handoff could not be prepared.',
+                cause: error,
+              }),
+          ),
+        )
+        const contexts = new Map((snapshot.runContexts ?? []).map(context => [context.runId, context]))
+        const sourceRun = snapshot.runs
+          .filter(run => run.id !== state.claim.runId)
+          .filter(run => run.sessionId != null)
+          .filter(run => contexts.get(run.id)?.conversationId === state.claim.conversationId)
+          .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))[0]
+        const sourceContext = sourceRun ? contexts.get(sourceRun.id) : undefined
+        const transition = classifyConversationTransition({
+          source: sourceContext
+            ? {
+                connectionId: sourceContext.connectionId,
+                modelId: sourceContext.modelId,
+                accessMode: sourceContext.accessMode,
+              }
+            : null,
+          target: {
+            connectionId: state.claim.connectionId,
+            modelId: state.claim.modelId,
+            accessMode: state.claim.accessMode ?? DEFAULT_AGENT_ACCESS_MODE,
+          },
+          resumesNativeSession: !!state.claim.nativeSessionId,
+        })
+        const nativeAccessChanged =
+          transition.kind === 'native-session' && sourceContext !== undefined && transition.accessChanged
+        if (sourceRun && sourceContext && transition.kind === 'handoff') {
+          const sourceAvailable = yield* connections.resolve(sourceContext.connectionId, sourceContext.driverId).pipe(
+            Effect.as(true),
+            Effect.catch(() => Effect.succeed(false)),
+          )
+          const contextWindowTokens = state.claim.modelId
+            ? input.modelContextWindowTokens?.(state.claim.connectionId, state.claim.modelId)
+            : undefined
+          const budget = handoffBudget(contextWindowTokens)
+          const handoff = yield* captureConversationContext(
+            store,
+            state.claim.conversationId,
+            state.claim.runId,
+            budget.chars,
+          ).pipe(
             Effect.mapError(
               error =>
                 new ExecutionServiceError({
@@ -425,116 +484,73 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
                 }),
             ),
           )
-          const contexts = new Map((snapshot.runContexts ?? []).map(context => [context.runId, context]))
-          const sourceRun = snapshot.runs
-            .filter(run => run.id !== state.claim.runId)
-            .filter(run => run.sessionId != null)
-            .filter(run => contexts.get(run.id)?.conversationId === state.claim.conversationId)
-            .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))[0]
-          const sourceContext = sourceRun ? contexts.get(sourceRun.id) : undefined
-          const transition = classifyConversationTransition({
-            source: sourceContext
-              ? {
-                  connectionId: sourceContext.connectionId,
-                  modelId: sourceContext.modelId,
-                  accessMode: sourceContext.accessMode,
-                }
-              : null,
-            target: {
-              connectionId: state.claim.connectionId,
-              modelId: state.claim.modelId,
-              accessMode: state.claim.accessMode ?? DEFAULT_AGENT_ACCESS_MODE,
-            },
-            resumesNativeSession: !!state.claim.nativeSessionId,
-          })
-          const nativeAccessChanged =
-            transition.kind === 'native-session' && sourceContext !== undefined && transition.accessChanged
-          if (sourceRun && sourceContext && transition.kind === 'handoff') {
-            const sourceAvailable = yield* connections.resolve(sourceContext.connectionId, sourceContext.driverId).pipe(
-              Effect.as(true),
-              Effect.catch(() => Effect.succeed(false)),
-            )
-            const contextWindowTokens = state.claim.modelId
-              ? input.modelContextWindowTokens?.(state.claim.connectionId, state.claim.modelId)
-              : undefined
-            const budget = handoffBudget(contextWindowTokens)
-            const handoff = yield* captureConversationContext(
-              store,
-              state.claim.conversationId,
-              state.claim.runId,
-              budget.chars,
-            ).pipe(
-              Effect.mapError(
-                error =>
-                  new ExecutionServiceError({
-                    reason: 'background-failure',
-                    message: 'Conversation context handoff could not be prepared.',
-                    cause: error,
-                  }),
-              ),
-            )
-            if (handoff.context.trim()) {
-              yield* store
-                .recordConversationHandoff(state.claim.runId, {
-                  ownerEpoch: state.claim.ownerEpoch,
-                  occurredAt: yield* timestamp,
-                  handoff: {
-                    sourceRunId: sourceRun.id,
-                    sourceConnectionId: sourceContext.connectionId,
-                    sourceConnectionStatus: sourceAvailable ? 'available' : 'unavailable',
-                    ...(sourceContext.modelId !== undefined ? { sourceModelId: sourceContext.modelId } : {}),
-                    targetConnectionId: state.claim.connectionId,
-                    ...(state.claim.modelId !== undefined ? { targetModelId: state.claim.modelId } : {}),
-                    highWatermark: handoff.highWatermark,
-                    truncated: handoff.truncated,
-                    budgetChars: budget.chars,
-                    budgetSource: budget.source,
-                  },
-                })
-                .pipe(
-                  Effect.mapError(
-                    error =>
-                      new ExecutionServiceError({
-                        reason: 'background-failure',
-                        message: 'Conversation context handoff could not be recorded.',
-                        cause: error,
-                      }),
-                  ),
-                )
-              prompt = [
-                'Conversation context handoff from earlier messages. Continue the discussion using this snapshot as context.',
-                handoff.context,
-                handoff.truncated ? '[Earlier conversation context was truncated.]' : '',
-                '---',
-                `Current request: ${prompt}`,
-              ]
-                .filter(Boolean)
-                .join('\n\n')
-            }
+          if (handoff.context.trim()) {
+            yield* store
+              .recordConversationHandoff(state.claim.runId, {
+                ownerEpoch: state.claim.ownerEpoch,
+                occurredAt: yield* timestamp,
+                handoff: {
+                  sourceRunId: sourceRun.id,
+                  sourceConnectionId: sourceContext.connectionId,
+                  sourceConnectionStatus: sourceAvailable ? 'available' : 'unavailable',
+                  ...(sourceContext.modelId !== undefined ? { sourceModelId: sourceContext.modelId } : {}),
+                  targetConnectionId: state.claim.connectionId,
+                  ...(state.claim.modelId !== undefined ? { targetModelId: state.claim.modelId } : {}),
+                  highWatermark: handoff.highWatermark,
+                  truncated: handoff.truncated,
+                  budgetChars: budget.chars,
+                  budgetSource: budget.source,
+                },
+              })
+              .pipe(
+                Effect.mapError(
+                  error =>
+                    new ExecutionServiceError({
+                      reason: 'background-failure',
+                      message: 'Conversation context handoff could not be recorded.',
+                      cause: error,
+                    }),
+                ),
+              )
+            prompt = [
+              'Conversation context handoff from earlier messages. Continue the discussion using this snapshot as context.',
+              handoff.context,
+              handoff.truncated ? '[Earlier conversation context was truncated.]' : '',
+              '---',
+              `Current request: ${prompt}`,
+            ]
+              .filter(Boolean)
+              .join('\n\n')
           }
-          // Side chat bring-back: consumed once by this Run; a retry of the same dispatch returns the same record.
-          const bringBack = yield* store
-            .consumeSideChatBringBack(state.claim.runId, {
-              ownerEpoch: state.claim.ownerEpoch,
-              occurredAt: yield* timestamp,
-            })
-            .pipe(
-              Effect.mapError(
-                error =>
-                  new ExecutionServiceError({
-                    reason: 'background-failure',
-                    message: 'Side chat bring-back could not be applied.',
-                    cause: error,
-                  }),
-              ),
-            )
-          if (bringBack !== null) prompt = sideChatBringBackPrompt(bringBack, prompt)
-          const driver = yield* drivers.resolve(state.claim.driverId)
-          if (driver.driverId !== state.claim.driverId) {
-            return yield* new ExecutionServiceError({
-              reason: 'background-failure',
-              message: 'Dispatch claim driver did not match the resolved agent driver',
-            })
+        }
+        // Side chat bring-back: consumed once by this Run; a retry of the same dispatch returns the same record.
+        const bringBack = yield* store
+          .consumeSideChatBringBack(state.claim.runId, {
+            ownerEpoch: state.claim.ownerEpoch,
+            occurredAt: yield* timestamp,
+          })
+          .pipe(
+            Effect.mapError(
+              error =>
+                new ExecutionServiceError({
+                  reason: 'background-failure',
+                  message: 'Side chat bring-back could not be applied.',
+                  cause: error,
+                }),
+            ),
+          )
+        if (bringBack !== null) prompt = sideChatBringBackPrompt(bringBack, prompt)
+        const driver = yield* drivers.resolve(state.claim.driverId)
+        if (driver.driverId !== state.claim.driverId) {
+          return yield* new ExecutionServiceError({
+            reason: 'background-failure',
+            message: 'Dispatch claim driver did not match the resolved agent driver',
+          })
+        }
+        const runSession = Effect.gen(function* () {
+          if (stopping) {
+            state.shuttingDown = true
+            return
           }
           const connectionOptions = yield* connections.resolve(state.claim.connectionId, state.claim.driverId)
           const scope = yield* Scope.Scope
@@ -687,8 +703,30 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           )
           state.settled = false
           yield* Fiber.join(eventFiber)
-        }),
-      )
+        }).pipe(Effect.scoped)
+        if (installationGate._tag === 'Some' && input.harnessKindForConnection) {
+          const kind = yield* input.harnessKindForConnection(state.claim.connectionId, state.claim.driverId)
+          // Resolve launch options and close the connection inside the installation permit.
+          if (kind !== undefined) {
+            return yield* installationGate.value.withSession(
+              kind,
+              sessionAdmission =>
+                Effect.sync(() => {
+                  state.sessionAdmission = sessionAdmission
+                }).pipe(
+                  Effect.andThen(runSession),
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      state.sessionAdmission = undefined
+                    }),
+                  ),
+                ),
+              state.parentAdmission,
+            )
+          }
+        }
+        yield* runSession
+      })
 
     const supervise = (state: ManagedRun) =>
       Effect.uninterruptibleMask(restore =>
@@ -746,10 +784,11 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         }
       }).pipe(Effect.ensuring(Effect.sync(() => workers.delete(state.claim.runId))))
 
-    const launchClaim = (claim: DispatchClaim) =>
+    const launchClaim = (claim: DispatchClaim, parentAdmission?: HarnessSessionAdmission) =>
       Effect.gen(function* () {
         const state: ManagedRun = {
           claim,
+          parentAdmission,
           ready: yield* Deferred.make<undefined>(),
           submissionAccepted: yield* Deferred.make<undefined>(),
           controlOrder: yield* Semaphore.make(1),
@@ -869,6 +908,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
 
     const start = Effect.fn('ExecutionService.start')(function* (
       command: BeginRunCommand,
+      delegation?: { readonly parentRunId: AgentRunId },
     ): Effect.fn.Return<CommandReceipt, WorkspaceStoreError | ExecutionServiceError> {
       return yield* Effect.uninterruptibleMask(() =>
         Effect.gen(function* () {
@@ -902,7 +942,8 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
                 return yield* Effect.failCause(claimResult.cause)
               }
               const claim = claimResult.value
-              yield* launchClaim(claim)
+              const parentAdmission = delegation && workers.get(delegation.parentRunId)?.sessionAdmission
+              yield* launchClaim(claim, parentAdmission)
               return receipt
             }),
           )

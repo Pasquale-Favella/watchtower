@@ -23,6 +23,7 @@ const pi: HarnessSpec = {
   requires: ['pi'],
   scrubEnv: ['PI_API_KEY'],
   preference: 14,
+  maintenance: { binary: 'pi', npmPackage: '@earendil-works/pi-coding-agent' },
   adapter: {
     kind: 'acp',
     acpConfig: {

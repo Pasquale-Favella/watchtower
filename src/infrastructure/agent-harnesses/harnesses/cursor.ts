@@ -14,6 +14,7 @@ const cursor: HarnessSpec = {
   scrubEnv: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'],
   auth: { loginCommand: ['cursor-agent', 'login'] },
   preference: 12,
+  maintenance: { nativeUpdate: ['update'], nativePathMarkers: ['/.local/share/cursor-agent/'] },
   adapter: {
     kind: 'acp',
     acpConfig: {

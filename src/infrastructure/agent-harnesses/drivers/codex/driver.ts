@@ -14,6 +14,7 @@ import {
   type AgentAccessReport,
   AgentDriver,
   type AgentDriverConnection,
+  type AgentDriverConnectOptions,
   AgentDriverError,
   type AgentDriverSession,
   type AgentMcpEndpoint,
@@ -51,6 +52,8 @@ import type {
 import { DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import type { ResolvedPromptAttachment } from '@/shared/schemas/prompt-context.js'
 import type { AgentRunId } from '@/shared/schemas/workspace.js'
+
+import { harnessSpawnEnvironment, shimLaunchArgs } from '../../runtime-settings.js'
 
 const Initialized = Schema.Struct({
   codexHome: Schema.String,
@@ -574,15 +577,16 @@ function normalizeNativeGoal(value: unknown): AgentGoalState | null | undefined 
 }
 
 /** Native Codex App Server JSONL driver. The process and dispatcher belong to the caller's Scope. */
-export function codexAgentDriverConnect(options: {
-  readonly connectionId: string
-  readonly configuration?: Readonly<Record<string, string>> | undefined
-}) {
+export function codexAgentDriverConnect(options: AgentDriverConnectOptions) {
   return Effect.gen(function* () {
     const command = options.configuration?.command ?? 'codex'
-    const server = yield* spawnJsonRpcStdio(command, ['app-server', '--stdio']).pipe(
-      Effect.mapError(() => failure('driver-unavailable', 'Codex App Server could not be started.')),
-    )
+    const runtime = options.runtime
+    const env = runtime ? harnessSpawnEnvironment(runtime.scrubEnv, runtime.environment) : undefined
+    const server = yield* spawnJsonRpcStdio(
+      command,
+      ['app-server', '--stdio', ...shimLaunchArgs(command, runtime?.args ?? [])],
+      env ? { env, extendEnv: false } : {},
+    ).pipe(Effect.mapError(() => failure('driver-unavailable', 'Codex App Server could not be started.')))
     return yield* codexAgentDriverFromTransport(options, server)
   })
 }

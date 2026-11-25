@@ -10,6 +10,9 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
 import { executablePathEnv, which } from '@/infrastructure/agent-harnesses/detect.js'
+import { platformSpawnCommand } from '@/infrastructure/process/executable.js'
+
+import { harnessSpawnEnvironment, sameHarnessExecutable } from './runtime-settings.js'
 
 const validated = Symbol('validated-native-harness-executable')
 const MAX_OUTPUT_BYTES = 4_096
@@ -35,6 +38,7 @@ export interface ValidatedNativeHarnessExecutable {
   readonly driverId: 'codex-app-server'
   readonly displayName: string
   readonly validatedExecutable: string
+  readonly binaryOverride?: string
   readonly version: string
   /** CLI identity evidence only: authentication and runtime capabilities remain unknown. */
   readonly validation: {
@@ -61,7 +65,10 @@ export interface NativeExecutableDiscoveryOptions {
   /** Filesystem/PATH boundary overrides for deterministic tests, never a launch command. */
   readonly commandExists?: (command: string) => string | null
   readonly resolveNativeExecutable?: (path: string) => string | undefined
+  readonly realpath?: (path: string) => string
   readonly timeoutMs?: number
+  readonly binaryOverride?: string
+  readonly environment?: Readonly<Record<string, string>>
 }
 
 function absolutePath(path: string, platform: NodeJS.Platform): boolean {
@@ -92,13 +99,17 @@ export function isValidatedNativeHarnessExecutable(value: ValidatedNativeHarness
 const probeExecutable = Effect.fnUntraced(function* (
   executable: string,
   timeoutMs: number,
+  options: NativeExecutableDiscoveryOptions,
 ): Effect.fn.Return<ValidatedNativeHarnessExecutable | undefined, never, ChildProcessSpawner.ChildProcessSpawner> {
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const spawn = platformSpawnCommand(executable, ['--version'], options.platform ?? process.platform)
       const child = yield* spawner.spawn(
-        ChildProcess.make(executable, ['--version'], {
+        ChildProcess.make(spawn.command, spawn.args, {
           shell: false,
+          extendEnv: false,
+          env: harnessSpawnEnvironment(['OPENAI_API_KEY'], options.environment ?? {}),
           windowsHide: true,
           stdin: 'ignore',
           stdout: 'pipe',
@@ -145,10 +156,7 @@ const probeExecutable = Effect.fnUntraced(function* (
   )
 })
 
-/** Discover the first validated native PATH slot. No prompt, auth probe or SDK loading occurs. */
-export const discoverNativeHarnessExecutables = Effect.fn('discoverNativeHarnessExecutables')(function* (
-  options: NativeExecutableDiscoveryOptions = {},
-): Effect.fn.Return<ReadonlyArray<ValidatedNativeHarnessExecutable>, never, ChildProcessSpawner.ChildProcessSpawner> {
+const nativePathCandidates = Effect.fnUntraced(function* (options: NativeExecutableDiscoveryOptions) {
   const platform = options.platform ?? process.platform
   const command = 'codex'
   const candidates = yield* Effect.try(() => {
@@ -173,7 +181,39 @@ export const discoverNativeHarnessExecutables = Effect.fn('discoverNativeHarness
     )
       continue
     seen.add(executable)
-    const result = yield* probeExecutable(executable, options.timeoutMs ?? 3_000)
+  }
+  return [...seen]
+})
+
+/** Discover the first validated native PATH slot, or validate an explicit override. */
+export const discoverNativeHarnessExecutables = Effect.fn('discoverNativeHarnessExecutables')(function* (
+  options: NativeExecutableDiscoveryOptions = {},
+): Effect.fn.Return<ReadonlyArray<ValidatedNativeHarnessExecutable>, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const timeoutMs = options.timeoutMs ?? 3_000
+  const platform = options.platform ?? process.platform
+  const override = options.binaryOverride
+  if (override !== undefined) {
+    if (!absolutePath(override, platform)) return []
+    const result = yield* probeExecutable(override, timeoutMs, options)
+    if (!result) return []
+    const candidates = yield* nativePathCandidates(options)
+    const equivalent = candidates.findIndex(candidate =>
+      sameHarnessExecutable(candidate, override, platform, options.realpath),
+    )
+    let instanceId = `codex:override:${override}`
+    if (equivalent >= 0) {
+      // Only a validated PATH executable can claim the existing slot.
+      for (const candidate of candidates.slice(0, equivalent + 1)) {
+        const detected = candidate === override ? result : yield* probeExecutable(candidate, timeoutMs, options)
+        if (!detected) continue
+        if (candidate === candidates[equivalent]) instanceId = detected.instanceId
+        break
+      }
+    }
+    return [Object.freeze({ ...result, instanceId, binaryOverride: override })]
+  }
+  for (const executable of yield* nativePathCandidates(options)) {
+    const result = yield* probeExecutable(executable, timeoutMs, options)
     if (result) return [result]
   }
   return []

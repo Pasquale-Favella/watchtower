@@ -335,7 +335,7 @@ export class DelegationCoordinator extends Context.Service<
             const current = yield* store.getDelegation(delegationId)
             if (!current) return yield* Effect.fail(notFound())
             if (current.settledAt !== null || current.cancelRequestedAt !== null) return false
-            yield* execution.start(command)
+            yield* execution.start(command, { parentRunId: current.parentRunId })
             return true
           }),
         )
@@ -354,7 +354,7 @@ export class DelegationCoordinator extends Context.Service<
             if (current.childRunId === reopen.childRunId) return current
             if (current.settledAt === null) return null
             const reopened = yield* store.reopenDelegation(reopen)
-            const started = yield* Effect.exit(execution.start(command))
+            const started = yield* Effect.exit(execution.start(command, { parentRunId: reopened.parentRunId }))
             if (started._tag === 'Success') return reopened
             return yield* finish(delegationId, launchFailure)
           }),

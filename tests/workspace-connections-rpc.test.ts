@@ -252,6 +252,58 @@ describe('workspace connection catalog RPC', () => {
     }
   })
 
+  it('reloads the catalog and clears inspections when runtime settings invalidate connections', async () => {
+    const fixture = makeInspectionRegistry(() => Effect.void)
+    let enabled = true
+    let loads = 0
+    const runtime = ManagedRuntime.make(
+      Layer.mergeAll(
+        workspaceHost({
+          filename: 'unused-workspace.db',
+          workerPath: 'unused-workspace-worker.js',
+          workerFactory: () => {
+            throw new Error('Connection refresh must not open workspace storage')
+          },
+          loadConnectionCatalog: () =>
+            Effect.sync(() => {
+              loads += 1
+              return enabled ? { connections: [harnessConnection], rows } : { connections: [], rows: [] }
+            }),
+          loadDrivers: () => Effect.succeed(fixture.registry),
+        }),
+        NodeServices.layer,
+      ),
+    )
+    try {
+      await runtime.runPromise(
+        Effect.gen(function* () {
+          const host = yield* WorkspaceHost
+          if (
+            !host.listConnections ||
+            !host.reInspectConnections ||
+            !host.invalidateConnections ||
+            !host.observedConnectionInspections
+          ) {
+            return yield* Effect.die(new Error('The host must support catalog invalidation'))
+          }
+          yield* host.reInspectConnections
+          expect(yield* host.listConnections).toEqual(rows)
+          expect(yield* host.observedConnectionInspections).toHaveLength(1)
+          expect(loads).toBe(1)
+          enabled = false
+          yield* host.invalidateConnections
+          yield* host.reInspectConnections
+          expect(yield* host.listConnections).toEqual([])
+          expect(yield* host.observedConnectionInspections).toEqual([])
+          expect(loads).toBe(2)
+          expect(fixture.counts().connects).toBe(1)
+        }),
+      )
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
   it('inspects only the selected connection, without opening the worker or a native session', async () => {
     let workerStarts = 0
     let closes = 0

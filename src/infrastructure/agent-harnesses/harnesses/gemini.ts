@@ -13,6 +13,7 @@ const gemini: HarnessSpec = {
   scrubEnv: ['GOOGLE_API_KEY', 'GEMINI_API_KEY'],
   auth: { loginCommand: ['gemini'] },
   preference: 5,
+  maintenance: { npmPackage: '@google/gemini-cli' },
   adapter: {
     kind: 'acp',
     acpConfig: {

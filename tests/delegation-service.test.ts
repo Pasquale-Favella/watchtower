@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   type DelegationCallerScope,
@@ -414,6 +414,7 @@ describe('DelegationService', () => {
     const built = buildHarness({ settleChildOnLaunch: true })
     try {
       const { store, service } = await openParent(built)
+      const start = vi.spyOn(await built.runtime.runPromise(ExecutionService), 'start')
       const settled = await built.runtime.runPromise(
         service.start(parentCaller, request({ wait: true, waitTimeoutMs: 5_000 })),
       )
@@ -432,6 +433,7 @@ describe('DelegationService', () => {
         delegationId: settled.delegationId,
       })
       expect(second?.runId).not.toBe(first.runId)
+      expect(start).toHaveBeenNthCalledWith(2, second, { parentRunId: parentCaller.runId })
       expect(resumed.delegationId).toBe(settled.delegationId)
       const record = await built.runtime.runPromise(store.getDelegation(settled.delegationId))
       expect(record).toMatchObject({ childRunId: second?.runId, parentRunId: parentCommand.runId, wake: 'always' })

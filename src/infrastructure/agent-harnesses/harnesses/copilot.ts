@@ -17,6 +17,7 @@ const copilot: HarnessSpec = {
   preference: 9,
   // Cold `copilot --acp` start routinely exceeds the default probe deadline.
   probeTimeoutMs: 30_000,
+  maintenance: { npmPackage: '@github/copilot' },
   adapter: {
     kind: 'acp',
     acpConfig: {

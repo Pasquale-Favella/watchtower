@@ -1887,6 +1887,27 @@ describe('generic ACP driver', () => {
     expect(fake.closeCalls).toHaveLength(1)
   })
 
+  it('forwards a configured custom model to the native model option without listing it', async () => {
+    const fake = makeFakeAcp()
+    fake.openCodeOptions = true
+    const custom = 'custom/local-model'
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const connection = yield* fake.driver.connect({
+            connectionId: 'acp-custom-model',
+            runtime: { args: [], scrubEnv: [], environment: {}, customModelIds: [custom] },
+          })
+          if (!connection.probeCatalog) throw new Error('ACP must offer a catalog probe')
+          const catalog = yield* connection.probeCatalog()
+          expect(catalog.models.map(model => model.id)).not.toContain(custom)
+          yield* connection.openSession({ ...context, modelId: custom })
+        }),
+      ),
+    )
+    expect(fake.configCalls).toContainEqual({ configId: 'model', value: custom })
+  })
+
   it('declares every access mode, applied through the permission callback', () => {
     expect(makeFakeAcp().driver.accessModes).toEqual(['approval-required', 'auto-accept-edits', 'auto', 'full-access'])
   })

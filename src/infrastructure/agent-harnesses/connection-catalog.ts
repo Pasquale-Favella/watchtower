@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto'
 import * as Effect from 'effect/Effect'
 import type * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner'
 
-import { HarnessConnectionResolutionError } from '@/core/ports/harness-connections.js'
+import type { AgentDriverConnectOptions } from '@/core/ports/agent-driver.js'
+import {
+  HarnessConnectionResolutionError,
+  type HarnessConnectionResolverOptions,
+} from '@/core/ports/harness-connections.js'
+import { which } from '@/infrastructure/agent-harnesses/detect.js'
+import { resolveInstalledClaudeExecutable } from '@/infrastructure/agent-harnesses/drivers/claude/executable.js'
 import { harnessSpecs } from '@/infrastructure/agent-harnesses/harnesses/index.js'
 import type { HarnessSpec } from '@/infrastructure/agent-harnesses/harnesses/types.js'
 import {
@@ -15,6 +21,8 @@ import {
 import type { HarnessInstance, HarnessSnapshotService } from '@/infrastructure/agent-harnesses/snapshot.js'
 import type { HarnessConnection, HarnessDriverId } from '@/shared/schemas/harness-connections.js'
 
+import { sameHarnessExecutable, STALE_HARNESS_RUNTIME, UNAVAILABLE_ENVIRONMENT } from './runtime-settings.js'
+
 export type { ValidatedNativeHarnessExecutable } from '@/infrastructure/agent-harnesses/native-executables.js'
 
 export interface HarnessConnectionCatalogOptions {
@@ -23,6 +31,7 @@ export interface HarnessConnectionCatalogOptions {
   readonly runtimeExecutable: string
   readonly specs?: ReadonlyArray<HarnessSpec>
   readonly nativeExecutables?: ReadonlyArray<ValidatedNativeHarnessExecutable>
+  readonly commandExists?: (command: string) => string | null
 }
 
 export interface HarnessConnectionCatalogRow {
@@ -39,6 +48,7 @@ export interface HarnessConnectionCatalogRow {
 export interface HarnessConnectionCatalog {
   readonly connections: ReadonlyArray<HarnessConnection>
   readonly rows: ReadonlyArray<HarnessConnectionCatalogRow>
+  readonly launchSettings?: HarnessConnectionResolverOptions['launchSettings']
 }
 
 function connectionId(parts: ReadonlyArray<string>): string {
@@ -58,6 +68,7 @@ function detectedAcpConnection(
   instance: HarnessInstance,
   spec: HarnessSpec,
   runtimeExecutable: string,
+  commandExists: (command: string) => string | null,
 ): { readonly connection: HarnessConnection; readonly row: HarnessConnectionCatalogRow } | undefined {
   if (spec.adapter.kind !== 'acp') return undefined
 
@@ -70,7 +81,18 @@ function detectedAcpConnection(
     : [...(spec.adapter.acpConfig.args ?? [])]
   // Bundled install paths change on app updates; persisted sessions retain this managed identity.
   const identity = ['acp', instance.instanceId, info.kind, provenance]
-  if (provenance === 'path') identity.push(info.bin)
+  if (provenance === 'path') {
+    let identityPath = info.bin
+    if (info.binaryOverride) {
+      for (const name of spec.commands) {
+        const detected = commandExists(name)
+        if (!detected) continue
+        if (sameHarnessExecutable(detected, info.binaryOverride)) identityPath = detected
+        break
+      }
+    }
+    identity.push(identityPath)
+  }
   const id = connectionId(identity)
   const connection: HarnessConnection = Object.freeze({
     id,
@@ -118,11 +140,23 @@ function nativeConnection(executable: ValidatedNativeHarnessExecutable): {
 /** Instance slot of the Claude Agent SDK connection. Persisted sessions stay bound to it across app updates. */
 const CLAUDE_SDK_INSTANCE = 'claude:sdk'
 
-function claudeSdkConnection(displayName: string): {
+function claudeSdkConnection(
+  displayName: string,
+  commandExists: (command: string) => string | null,
+  binaryOverride?: string,
+): {
   readonly connection: HarnessConnection
   readonly row: HarnessConnectionCatalogRow
 } {
-  const id = nativeConnectionId('claude-agent-sdk', CLAUDE_SDK_INSTANCE)
+  const detected = binaryOverride ? resolveInstalledClaudeExecutable(process.platform, commandExists) : undefined
+  const overridden = binaryOverride
+    ? resolveInstalledClaudeExecutable(process.platform, commandExists, undefined, undefined, binaryOverride)
+    : undefined
+  const distinctOverride = binaryOverride && !sameHarnessExecutable(detected, overridden)
+  const id = nativeConnectionId(
+    'claude-agent-sdk',
+    distinctOverride ? `${CLAUDE_SDK_INSTANCE}:${binaryOverride}` : CLAUDE_SDK_INSTANCE,
+  )
   return {
     connection: Object.freeze({ id, driverId: 'claude-agent-sdk' }),
     row: Object.freeze({
@@ -131,7 +165,7 @@ function claudeSdkConnection(displayName: string): {
       harnessKind: 'claude',
       driverId: 'claude-agent-sdk',
       // The SDK runs its own bundled CLI, signed in with the user's Claude Code login.
-      provenance: 'bundled',
+      provenance: binaryOverride === undefined ? 'bundled' : 'native-discovery',
       availability: 'available',
       capabilities: 'unknown',
     }),
@@ -147,23 +181,44 @@ export function createDetectedHarnessConnectionCatalog(
   options: HarnessConnectionCatalogOptions,
 ): HarnessConnectionCatalog {
   const specs = options.specs ?? harnessSpecs
+  const commandExists = options.commandExists ?? which
   const specsByKind = new Map(specs.map(spec => [spec.kind, spec]))
-  const native = (options.nativeExecutables ?? [])
-    .filter(executable => isValidatedNativeHarnessExecutable(executable))
+  const inventory = new Map(options.instances.map(instance => [instance.info.kind, instance]))
+  const available = options.instances.filter(instance => !instance.info.unavailable && instance.status !== 'disabled')
+  const native = (options.nativeExecutables ?? available.flatMap(({ info }) => info.nativeExecutable ?? []))
+    .filter(executable => {
+      const instance = inventory.get(executable.harnessKind)
+      return (
+        !instance?.info.unavailable &&
+        instance?.status !== 'disabled' &&
+        (instance?.info.binaryOverride === undefined || executable.binaryOverride === instance.info.binaryOverride) &&
+        isValidatedNativeHarnessExecutable(executable)
+      )
+    })
     .map(nativeConnection)
-  const claude = options.instances.find(instance => instance.info.kind === 'claude' && specsByKind.has('claude'))
-  if (claude) native.push(claudeSdkConnection(claude.info.displayName))
+  const claude = available.find(instance => instance.info.kind === 'claude' && specsByKind.has('claude'))
+  if (claude) native.push(claudeSdkConnection(claude.info.displayName, commandExists, claude.info.binaryOverride))
   const nativeKinds = new Set(native.map(entry => entry.row.harnessKind))
-  const entries = options.instances.flatMap(instance => {
+  const entries = available.flatMap(instance => {
     const spec = specsByKind.get(instance.info.kind)
-    if (!spec || nativeKinds.has(instance.info.kind)) return []
-    const entry = detectedAcpConnection(instance, spec, options.runtimeExecutable)
+    if (
+      !spec ||
+      instance.info.nativeOnly ||
+      (instance.info.kind === 'codex' && instance.info.binaryOverride) ||
+      nativeKinds.has(instance.info.kind)
+    )
+      return []
+    const entry = detectedAcpConnection(instance, spec, options.runtimeExecutable, commandExists)
     return entry ? [entry] : []
   })
   entries.push(...native)
 
   const ids = new Set<string>()
-  for (const { connection } of entries) {
+  const launchSettings = new Map<
+    string,
+    Effect.Effect<NonNullable<AgentDriverConnectOptions['runtime']>, HarnessConnectionResolutionError>
+  >()
+  for (const { connection, row } of entries) {
     if (ids.has(connection.id)) {
       throw new HarnessConnectionResolutionError({
         code: 'duplicate-id',
@@ -171,11 +226,43 @@ export function createDetectedHarnessConnectionCatalog(
       })
     }
     ids.add(connection.id)
+    const info = inventory.get(row.harnessKind)?.info
+    const spec = specsByKind.get(row.harnessKind)
+    launchSettings.set(
+      connection.id,
+      Effect.gen(function* () {
+        const runtimeIsCurrent = info?.isRuntimeCurrent ?? Effect.succeed(true)
+        if (!(yield* runtimeIsCurrent)) {
+          return yield* new HarnessConnectionResolutionError({ code: 'not-found', message: STALE_HARNESS_RUNTIME })
+        }
+        const environment = info?.resolveEnvironment
+          ? yield* info.resolveEnvironment.pipe(
+              Effect.mapError(
+                () => new HarnessConnectionResolutionError({ code: 'not-found', message: UNAVAILABLE_ENVIRONMENT }),
+              ),
+            )
+          : {}
+        const customModelIds = yield* info?.customModelIds ?? Effect.succeed([])
+        if (!(yield* runtimeIsCurrent)) {
+          return yield* new HarnessConnectionResolutionError({ code: 'not-found', message: STALE_HARNESS_RUNTIME })
+        }
+        return {
+          args: info?.launchArgs ?? [],
+          scrubEnv: spec?.scrubEnv ?? [],
+          environment,
+          customModelIds,
+          ...(connection.driverId === 'claude-agent-sdk' && info?.binaryOverride
+            ? { executable: info.binaryOverride }
+            : {}),
+        }
+      }),
+    )
   }
 
   return Object.freeze({
     connections: Object.freeze(entries.map(entry => entry.connection)),
     rows: Object.freeze(entries.map(entry => entry.row)),
+    launchSettings,
   })
 }
 
@@ -185,13 +272,24 @@ export const loadDetectedHarnessConnections = Effect.fn('loadDetectedHarnessConn
   runtimeExecutable: string,
   nativeDiscovery: NativeExecutableDiscoveryOptions = {},
 ): Effect.fn.Return<ReadonlyArray<HarnessConnection>, unknown, ChildProcessSpawner.ChildProcessSpawner> {
-  const nativeExecutables = yield* discoverNativeHarnessExecutables(nativeDiscovery)
   const rows = yield* snapshot.list()
-  const instances = yield* Effect.forEach(rows, row => snapshot.get(row.instanceId))
+  const instances = (yield* Effect.forEach(rows, row => snapshot.get(row.instanceId))).filter(
+    instance => instance !== undefined,
+  )
+  const codex = instances.find(instance => instance.info.kind === 'codex')
+  const nativeExecutables =
+    codex?.info.unavailable || codex?.status === 'disabled'
+      ? []
+      : codex?.info.nativeExecutable
+        ? [codex.info.nativeExecutable]
+        : yield* discoverNativeHarnessExecutables({
+            ...nativeDiscovery,
+            ...(codex?.info.binaryOverride ? { binaryOverride: codex.info.binaryOverride } : {}),
+          })
   return yield* Effect.try({
     try: () =>
       createDetectedHarnessConnectionCatalog({
-        instances: instances.filter(instance => instance !== undefined),
+        instances,
         runtimeExecutable,
         nativeExecutables,
       }).connections,

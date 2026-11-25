@@ -77,6 +77,8 @@ import type {
 import { DEFAULT_AGENT_ACCESS_MODE, MAX_AGENT_CATALOG_CHOICES } from '@/shared/schemas/execution.js'
 import type { AgentRunId } from '@/shared/schemas/workspace.js'
 
+import { harnessSpawnEnvironment, shimLaunchArgs } from '../../runtime-settings.js'
+
 const MAX_FRAME_BYTES = 1024 * 1024
 const MAX_CATALOG_CHOICES = MAX_AGENT_CATALOG_CHOICES
 const MAX_EVENTS = 128
@@ -1261,16 +1263,20 @@ function selectSessionOptions(
     readonly modes?: AcpSessionModeState | null
     readonly models?: AcpSessionModelState | null
   },
+  customModelIds: readonly string[] = [],
 ): Effect.Effect<ReadonlyArray<SessionConfigOption>, AgentDriverError | UnsupportedAgentOperation> {
   return Effect.gen(function* () {
     let configOptions = optionsForSession(response)
     const sessionDefaults = configOptions
     // The model goes first: an agent such as OpenCode offers different effort levels per model.
     if (context.modelId) {
+      const custom = customModelIds.includes(context.modelId)
       const nativeModel = response.models?.availableModels.find(model => model.modelId === context.modelId)
-      const configModel = configOptions.find(
-        option => option.category === 'model' && optionValues(option).some(item => item.value === context.modelId),
-      )
+      const modelOptions = configOptions.filter(option => option.category === 'model')
+      const configModel =
+        configOptions.find(
+          option => option.category === 'model' && optionValues(option).some(item => item.value === context.modelId),
+        ) ?? (custom && modelOptions.length === 1 ? modelOptions[0] : undefined)
       if (configModel) {
         const updated = yield* Effect.tryPromise({
           try: () =>
@@ -1282,7 +1288,7 @@ function selectSessionOptions(
           catch: error => toDriverError(error),
         })
         configOptions = updated.configOptions?.length ? updated.configOptions : configOptions
-      } else if (nativeModel && typeof client.unstable_setSessionModel === 'function') {
+      } else if ((nativeModel || custom) && typeof client.unstable_setSessionModel === 'function') {
         yield* Effect.tryPromise({
           try: () =>
             client.unstable_setSessionModel({ sessionId: sessionId as never, modelId: context.modelId as never }),
@@ -2288,6 +2294,7 @@ function createConnection(
           response.sessionId,
           context,
           catalogResponse,
+          options.runtime?.customModelIds,
         ).pipe(
           Effect.tapError(error =>
             Effect.gen(function* () {
@@ -2463,8 +2470,15 @@ function defaultTransportFactory(
       )
     }
     const { command, argsJson = [], nodeRuntime } = configuration.success
-    const env = acpSpawnEnvironment(scrubEnvironment, nodeRuntime)
-    return spawnJsonRpcStdio(command, argsJson, { env, extendEnv: true }).pipe(
+    const runtime = options.runtime
+    const env = runtime
+      ? harnessSpawnEnvironment([...scrubEnvironment, ...runtime.scrubEnv, 'ELECTRON_RUN_AS_NODE'], {
+          ...(nodeRuntime ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+          ...runtime.environment,
+        })
+      : acpSpawnEnvironment(scrubEnvironment, nodeRuntime)
+    const args = [...argsJson, ...shimLaunchArgs(command, runtime?.args ?? [])]
+    return spawnJsonRpcStdio(command, args, { env, extendEnv: runtime === undefined }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.mapError(
         () =>

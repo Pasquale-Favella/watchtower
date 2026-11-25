@@ -13,6 +13,7 @@ const goose: HarnessSpec = {
   scrubEnv: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'],
   auth: { loginCommand: ['goose', 'configure'] },
   preference: 6,
+  maintenance: { nativeUpdate: ['update'], nativePathMarkers: ['/.local/bin/goose'] },
   adapter: {
     kind: 'acp',
     acpConfig: {

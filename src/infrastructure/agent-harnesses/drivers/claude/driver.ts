@@ -63,6 +63,7 @@ import type {
 import { DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import type { AgentRunId } from '@/shared/schemas/workspace.js'
 
+import { claudeExtraArgs, harnessSpawnEnvironment } from '../../runtime-settings.js'
 import { claudeSignIn } from './account.js'
 import { resolveInstalledClaudeExecutable } from './executable.js'
 import { type ClaudeEffortLevel, claudeModelChoices, isClaudeEffort } from './models.js'
@@ -480,6 +481,8 @@ const claudeProcessEnvironment = (apiKey: string | undefined): Record<string, st
   return env
 }
 
+type ClaudeLaunchOptions = Pick<Options, 'env' | 'extraArgs' | 'pathToClaudeCodeExecutable'>
+
 /** Defers each tool call to the held permission callback, optionally only for tools with the given name. */
 const askBeforeTool = (matcher?: string, allowReadOnlyOrchestration = false): NonNullable<Options['hooks']> => ({
   PreToolUse: [
@@ -547,8 +550,7 @@ const idlePrompt = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({
 /** Reads the models Claude Code offers, with each model's effort levels, from a query that never sends a turn. */
 const probeClaudeCatalog = (
   sdk: ClaudeAgentSdk,
-  apiKey: string | undefined,
-  executablePath: string | undefined,
+  launch: ClaudeLaunchOptions,
 ): Effect.Effect<AgentCatalogProbe, AgentDriverError> =>
   Effect.acquireUseRelease(
     Effect.try({
@@ -559,11 +561,10 @@ const probeClaudeCatalog = (
           options: {
             cwd: tmpdir(),
             abortController,
-            ...(executablePath === undefined ? {} : { pathToClaudeCodeExecutable: executablePath }),
+            ...launch,
             settingSources: [],
             permissionMode: 'default',
             canUseTool: async () => ({ behavior: 'deny', message: 'Catalog probes never run tools.' }),
-            env: claudeProcessEnvironment(apiKey),
           },
         })
         return { probe, abortController }
@@ -610,9 +611,8 @@ const probeClaudeCatalog = (
 
 const probeClaudePromptCommands = (
   sdk: ClaudeAgentSdk,
-  apiKey: string | undefined,
   workspacePath: string,
-  executablePath: string | undefined,
+  launch: ClaudeLaunchOptions,
 ): Effect.Effect<AgentPromptCatalog['commands'], AgentDriverError> =>
   Effect.acquireUseRelease(
     Effect.try({
@@ -623,14 +623,13 @@ const probeClaudePromptCommands = (
           options: {
             cwd: workspacePath,
             abortController,
-            ...(executablePath === undefined ? {} : { pathToClaudeCodeExecutable: executablePath }),
+            ...launch,
             settingSources: ['user', 'project', 'local'],
             settings: { disableAllHooks: true },
             allowedTools: [],
             mcpServers: {},
             permissionMode: 'default',
             canUseTool: async () => ({ behavior: 'deny', message: 'Prompt catalog probes never run tools.' }),
-            env: claudeProcessEnvironment(apiKey),
           },
         })
         return { probe, abortController }
@@ -674,8 +673,7 @@ const modeOptions = (
   context: AgentSessionContext,
   native: NativeSessionReference | undefined,
   nativeSessionId: string,
-  apiKey: string | undefined,
-  executablePath: string | undefined,
+  launch: ClaudeLaunchOptions,
 ): Options => {
   const instructions = endpointInstructions('claude', context.mcpEndpoints)
   const allowedTools = [
@@ -689,7 +687,7 @@ const modeOptions = (
     cwd: context.workspacePath,
     ...(context.modelId !== undefined ? { model: context.modelId } : {}),
     ...(context.modeId !== undefined && isClaudeEffort(context.modeId) ? { effort: context.modeId } : {}),
-    ...(executablePath === undefined ? {} : { pathToClaudeCodeExecutable: executablePath }),
+    ...launch,
     ...claudePermissionOptions(context.accessMode ?? DEFAULT_AGENT_ACCESS_MODE),
     // Outside approval-required the orchestration tools run without a prompt; delegation never widens a child's access.
     // The ledger tools only read, so they run without a prompt in every access mode.
@@ -711,7 +709,6 @@ const modeOptions = (
         }
       : {}),
     ...(native ? { resume: native.nativeSessionId } : { sessionId: nativeSessionId }),
-    env: claudeProcessEnvironment(apiKey),
   }
 }
 
@@ -723,12 +720,12 @@ const makeSession = (
   generation: number,
   sdk: ClaudeAgentSdk,
   id: () => string,
-  apiKey: string | undefined,
-  executablePath: string | undefined,
+  launch: ClaudeLaunchOptions,
   catalogEfforts?: ReadonlyMap<string, ReadonlySet<ClaudeEffortLevel>>,
 ): Effect.Effect<AgentDriverSession, AgentDriverError> =>
   Effect.gen(function* () {
     const nativeSessionId = native?.nativeSessionId ?? freshNativeSessionId ?? id()
+    const apiKey = launch.env?.ANTHROPIC_API_KEY || undefined
     if (context.modeId !== undefined && context.modeId !== LEGACY_DEFAULT_MODE && !isClaudeEffort(context.modeId)) {
       return yield* makeError('invalid-state', 'The requested Claude effort level is not supported by this driver.')
     }
@@ -761,7 +758,7 @@ const makeSession = (
     const closed = { value: false }
     const currentRunId = { value: undefined as AgentRunId | undefined }
     const pumpFailure = { value: undefined as AgentDriverError | undefined }
-    const queryOptions = modeOptions(context, native, nativeSessionId, apiKey, executablePath)
+    const queryOptions = modeOptions(context, native, nativeSessionId, launch)
 
     const prompt: AsyncIterable<SDKUserMessage> = {
       [Symbol.asyncIterator]() {
@@ -1587,8 +1584,21 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
       accessModes: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
       connect: (options: AgentDriverConnectOptions) =>
         Effect.gen(function* () {
-          const key = apiKey() || undefined
-          const executablePath = resolveExecutable()
+          const runtime = options.runtime
+          const override = runtime?.executable
+          const executablePath = override
+            ? resolveInstalledClaudeExecutable(process.platform, () => null, undefined, undefined, override)
+            : resolveExecutable()
+          if (override && !executablePath)
+            return yield* makeError('driver-unavailable', 'The configured binary path is not executable.')
+          const extraArgs = runtime?.args.length ? claudeExtraArgs(runtime.args) : undefined
+          const launch: ClaudeLaunchOptions = {
+            env: runtime
+              ? harnessSpawnEnvironment(runtime.scrubEnv, runtime.environment, claudeProcessEnvironment(undefined))
+              : claudeProcessEnvironment(apiKey() || undefined),
+            ...(executablePath ? { pathToClaudeCodeExecutable: executablePath } : {}),
+            ...(extraArgs ? { extraArgs } : {}),
+          }
           const childScope = yield* Scope.make()
           let connectionClosed = false
           let catalogEfforts: ReadonlyMap<string, ReadonlySet<ClaudeEffortLevel>> | undefined
@@ -1607,11 +1617,11 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
                   try: () => discoverClaudePromptCatalog(workspacePath),
                   catch: () => makeError('protocol-error', 'Claude skill catalog could not be read.'),
                 })
-                const commands = yield* probeClaudePromptCommands(sdk, key, workspacePath, executablePath)
+                const commands = yield* probeClaudePromptCommands(sdk, workspacePath, launch)
                 return normalizeAgentPromptCatalog({ ...catalog, commands: [...commands, ...catalog.commands] })
               }),
             probeCatalog: () =>
-              probeClaudeCatalog(sdk, key, executablePath).pipe(
+              probeClaudeCatalog(sdk, launch).pipe(
                 Effect.tap(catalog =>
                   Effect.sync(() => {
                     catalogEfforts = new Map(
@@ -1637,8 +1647,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
                   context.generation,
                   sdk,
                   id,
-                  key,
-                  executablePath,
+                  launch,
                   catalogEfforts,
                 )
               }),
@@ -1659,8 +1668,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
                   native.generation,
                   sdk,
                   id,
-                  key,
-                  executablePath,
+                  launch,
                   catalogEfforts,
                 )
               }),

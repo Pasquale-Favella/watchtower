@@ -47,8 +47,9 @@ export function resolveInstalledClaudeExecutable(
   commandExists: (command: string) => string | null = which,
   fileExists: (path: string) => boolean = isExistingFile,
   readCommand: (path: string) => string | undefined = readShim,
+  binaryOverride?: string,
 ): string | undefined {
-  const resolved = commandExists('claude')
+  const resolved = binaryOverride ?? commandExists('claude')
   if (!resolved) return undefined
   if (platform !== 'win32') return resolved
   if (!WINDOWS_SHIM_EXTENSIONS.has(win32.extname(resolved).toLowerCase())) return resolved

@@ -27,6 +27,12 @@ const claude: HarnessSpec = {
   scrubEnv: ['ANTHROPIC_API_KEY'],
   auth: { loginCommand: ['claude', 'auth', 'login'] },
   preference: 1,
+  maintenance: {
+    binary: 'claude',
+    npmPackage: '@anthropic-ai/claude-code',
+    nativeUpdate: ['update'],
+    nativePathMarkers: ['/.local/bin/claude.exe', '/.local/share/claude/', '/claude/versions/'],
+  },
   adapter: {
     kind: 'acp',
     acpConfig: {

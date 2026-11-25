@@ -42,7 +42,7 @@ export interface HarnessSnapshotCounters {
 export interface HarnessSnapshotService {
   readonly current: () => Effect.Effect<CoachHarnessRow[]>
   readonly list: () => Effect.Effect<CoachHarnessRow[], unknown>
-  readonly refresh: () => Effect.Effect<CoachHarnessRow[], unknown>
+  readonly refresh: (options?: { readonly afterInFlight?: boolean }) => Effect.Effect<CoachHarnessRow[], unknown>
   readonly get: (instanceId: string) => Effect.Effect<HarnessInstance | undefined, unknown>
   readonly reportAuth: (instanceId: string, status: 'configured' | 'unauthenticated') => Effect.Effect<void>
   readonly start: () => Effect.Effect<void, unknown>
@@ -50,7 +50,7 @@ export interface HarnessSnapshotService {
 }
 
 export interface HarnessSnapshotOptions {
-  readonly detect: (pathEnv: string | undefined) => Promise<HarnessInfo[]>
+  readonly detect: (pathEnv: string | undefined) => Promise<HarnessInfo[]> | Effect.Effect<HarnessInfo[], unknown>
   readonly onChange: (rows: CoachHarnessRow[]) => void
   readonly readPath?: () => string | undefined
   readonly concurrency?: number
@@ -104,7 +104,7 @@ function toRow(instance: HarnessInstance): CoachHarnessRow {
       ...(loginCommand ? { loginCommand: loginCommand.join(' ') } : {}),
     },
     ...(instance.version ? { version: instance.version } : {}),
-    binaryPath: instance.info.bin,
+    ...(instance.info.bin ? { binaryPath: instance.info.bin } : {}),
     ...(instance.message ? { message: instance.message } : {}),
   }
 }
@@ -160,10 +160,10 @@ function makeHarnessSnapshot(options: HarnessSnapshotOptions) {
         if (!current) return
         instances.set(instanceId, {
           ...current,
-          status: result.status,
+          status: result.status === 'ready' && current.message ? 'warning' : result.status,
           auth: result.auth,
           version: result.version,
-          message: result.message,
+          message: [result.message, current.message].filter(Boolean).join(' ') || undefined,
         })
         yield* publish()
       })
@@ -171,7 +171,10 @@ function makeHarnessSnapshot(options: HarnessSnapshotOptions) {
     const completeDetection = (deferred: Deferred.Deferred<CoachHarnessRow[], unknown>, pathEnv: string | undefined) =>
       Effect.gen(function* () {
         yield* FiberHandle.clear(probeHandle)
-        const infos = yield* Effect.tryPromise({ try: () => options.detect(pathEnv), catch: error => error })
+        const detection = yield* Effect.try({ try: () => options.detect(pathEnv), catch: error => error })
+        const infos = yield* Effect.isEffect(detection)
+          ? detection
+          : Effect.tryPromise({ try: () => detection, catch: error => error })
         if (stopped) return rows()
         lastPath = pathEnv
         detected = true
@@ -180,34 +183,32 @@ function makeHarnessSnapshot(options: HarnessSnapshotOptions) {
           instances.set(instanceIdFor(info), {
             instanceId: instanceIdFor(info),
             info,
-            status: 'pending',
+            status: info.unavailable?.status ?? 'pending',
+            message: info.unavailable?.message ?? info.launchWarning,
             auth: { status: 'unknown' },
           })
         }
         yield* publish()
         if (stopped) return rows()
-        const probes = infos.map(info => probe.probe(info).pipe(Effect.flatMap(result => settle(info, result))))
+        const probes = infos
+          .filter(info => !info.unavailable)
+          .map(info => probe.probe(info).pipe(Effect.flatMap(result => settle(info, result))))
         yield* FiberHandle.run(probeHandle, Effect.all(probes, { concurrency }).pipe(Effect.asVoid))
         return rows()
       }).pipe(
         Effect.exit,
-        Effect.flatMap(exit =>
-          Deferred.done(deferred, exit).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                if (flight === deferred) flight = null
-              }),
-            ),
-          ),
-        ),
+        Effect.flatMap(exit => {
+          if (flight === deferred) flight = null
+          return Deferred.done(deferred, exit)
+        }),
       )
 
     const requestDetection = (always: boolean): Effect.Effect<CoachHarnessRow[], unknown> =>
       Effect.gen(function* () {
         if (stopped) return rows()
-        if (flight) return yield* Deferred.await(flight)
         const pathEnv = yield* readPath
         if (stopped) return rows()
+        if (flight) return yield* Deferred.await(flight)
         if (!always && detected && lastPath === pathEnv) return rows()
 
         const deferred = yield* Deferred.make<CoachHarnessRow[], unknown>()
@@ -226,19 +227,36 @@ function makeHarnessSnapshot(options: HarnessSnapshotOptions) {
     return HarnessSnapshot.of({
       current: () => Effect.sync(rows),
       list: () => requestDetection(false),
-      refresh: () => requestDetection(true),
+      refresh: options =>
+        Effect.suspend(() =>
+          options?.afterInFlight && flight
+            ? Deferred.await(flight).pipe(Effect.ignore, Effect.andThen(requestDetection(true)))
+            : requestDetection(true),
+        ),
       get: instanceId =>
         requestDetection(false).pipe(Effect.flatMap(() => Effect.sync(() => instances.get(instanceId)))),
       reportAuth: (instanceId, status) =>
         Effect.gen(function* () {
           const current = instances.get(instanceId)
-          if (!current || current.status === 'error' || current.status === 'pending' || current.auth.status === status)
+          if (
+            !current ||
+            current.info.unavailable ||
+            current.status === 'error' ||
+            current.status === 'pending' ||
+            current.auth.status === status
+          )
             return
           instances.set(instanceId, {
             ...current,
-            status: status === 'configured' ? 'ready' : 'warning',
+            status: status === 'configured' && !current.info.launchWarning ? 'ready' : 'warning',
             auth: { ...current.auth, status },
-            message: status === 'unauthenticated' ? `${current.info.displayName} is not signed in` : undefined,
+            message:
+              [
+                status === 'unauthenticated' ? `${current.info.displayName} is not signed in` : undefined,
+                current.info.launchWarning,
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined,
           })
           yield* publish()
         }),

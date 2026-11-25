@@ -23,6 +23,7 @@ import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it, vi } from 'vitest'
 
+import { DelegationService } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService, type ExecutionServiceOptions } from '@/core/application/commands/execution-service.js'
 import {
   SCRATCH_PROJECT_ID,
@@ -30,6 +31,7 @@ import {
   scratchCheckoutId,
 } from '@/core/application/commands/scratch-checkouts.js'
 import { enrichSideChatPrompt, SideChatPersistence } from '@/core/application/commands/workspace-side-chats.js'
+import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
 import {
   AgentDriver,
   type AgentDriverConnection,
@@ -40,7 +42,9 @@ import {
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver, CheckoutResolverError } from '@/core/ports/checkout-resolver.js'
 import { HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
+import { HarnessInstallationGate } from '@/core/ports/harness-maintenance.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { harnessInstallationGateLayer } from '@/infrastructure/agent-harnesses/maintenance/installation-gate.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { COACH_CHECKOUT_ID, COACH_PROJECT_ID } from '@/platform/electron/main/workspace/coach-project.js'
 import type { ResolvedCheckout } from '@/shared/schemas/checkout.js'
@@ -178,7 +182,13 @@ const makeRuntime = (
             ]),
           ),
         ),
-        Layer.mergeAll(resolverLayer, checkoutLayer, NodeFileSystem.layer, NodePath.layer),
+        Layer.mergeAll(
+          resolverLayer,
+          checkoutLayer,
+          NodeFileSystem.layer,
+          NodePath.layer,
+          harnessInstallationGateLayer,
+        ),
       ),
     ),
   )
@@ -216,6 +226,209 @@ const registerScratchChat = (store: WorkspaceStore['Service'], root: string) =>
   })
 
 describe('ExecutionService', () => {
+  it('lets a parent wait for its same-kind Delegated Task while a Harness update drains both Runs', async () => {
+    const parentSubmitted = Deferred.makeUnsafe<undefined>()
+    const childSubmitted = Deferred.makeUnsafe<undefined>()
+    const finishParent = Deferred.makeUnsafe<undefined>()
+    const finishChild = Deferred.makeUnsafe<undefined>()
+    const updating = Deferred.makeUnsafe<undefined>()
+    const makeHeldSession = (
+      nativeSessionId: string,
+      submitted: Deferred.Deferred<undefined>,
+      finish: Deferred.Deferred<undefined>,
+    ) =>
+      makeSession({
+        identity: { nativeSessionId, generation: 1 },
+        submit: () =>
+          Deferred.succeed(submitted, undefined).pipe(
+            Effect.as({ nativeSessionId, nativeTurnId: 'native-turn', generation: 1 }),
+          ),
+        events: () =>
+          Stream.fromEffect(
+            Deferred.await(finish).pipe(Effect.as({ kind: 'turnCompleted' as const, nativeTurnId: 'native-turn' })),
+          ),
+      })
+    const parent = makeHeldSession('native-parent', parentSubmitted, finishParent)
+    const child = makeHeldSession('native-child', childSubmitted, finishChild)
+    let coordinator: DelegationCoordinator['Service'] | undefined
+    const runtime = makeRuntime(
+      () =>
+        Effect.succeed(
+          makeConnection(parent, {
+            openSession: context => Effect.succeed(context.runId === command.runId ? parent : child),
+          }),
+        ),
+      {
+        harnessKindForConnection: () => Effect.succeed('codex'),
+        onRunFinished: claim => coordinator?.runFinished(claim) ?? Effect.void,
+      },
+    )
+    try {
+      const run = runtime.runPromise
+      const store = await run(WorkspaceStore)
+      await setup(store, run)
+      const services = await run(
+        Effect.gen(function* () {
+          return { coordinator: yield* DelegationCoordinator, delegation: yield* DelegationService }
+        }).pipe(
+          Effect.provide(
+            DelegationService.layer({
+              loadConnections: () =>
+                Effect.succeed([{ id: command.connectionId, label: 'Codex', driverId: command.driverId }]),
+            }).pipe(Layer.provideMerge(DelegationCoordinator.layer)),
+          ),
+        ),
+      )
+      coordinator = services.coordinator
+      const execution = await run(ExecutionService)
+      const gate = await run(HarnessInstallationGate)
+      await run(execution.start(command))
+      await run(Deferred.await(parentSubmitted).pipe(Effect.timeout('1 second')))
+      const update = runtime.runFork(gate.exclusive('codex', Deferred.succeed(updating, undefined)))
+
+      // The tool call uses a fresh runtime fiber, like a live MCP request.
+      const delegated = runtime.runFork(
+        services.delegation.start(
+          {
+            projectId: project.id,
+            taskId: task.id,
+            conversationId: conversation.id,
+            runId: command.runId,
+            accessMode: 'approval-required',
+          },
+          { task: 'Run the audit', wait: true, waitTimeoutMs: 5_000 },
+        ),
+      )
+      await run(
+        Effect.raceFirst(
+          Deferred.await(childSubmitted),
+          Fiber.join(delegated).pipe(
+            Effect.flatMap(result => Effect.die(`Delegation settled before child submit: ${result.status}`)),
+          ),
+        ).pipe(Effect.timeout('1 second')),
+      )
+      expect(await run(Deferred.isDone(updating))).toBe(false)
+      await run(Deferred.succeed(finishChild, undefined))
+      const outcome = await run(Fiber.join(delegated).pipe(Effect.timeout('1 second')))
+      expect(outcome).toMatchObject({ status: 'completed', settled: true, waitTimedOut: false })
+      expect(await run(Deferred.isDone(updating))).toBe(false)
+      await run(Deferred.succeed(finishParent, undefined))
+      await run(Fiber.join(update).pipe(Effect.timeout('1 second')))
+      expect((await run(store.readTaskSnapshot(task.id, 10))).runs).toContainEqual(
+        expect.objectContaining({ id: command.runId, status: 'completed' }),
+      )
+    } finally {
+      await runtime.runPromise(Deferred.succeed(finishChild, undefined))
+      await runtime.runPromise(Deferred.succeed(finishParent, undefined))
+      await runtime.dispose()
+    }
+  })
+
+  it.each(['completed', 'errored'] as const)(
+    'lets a Harness update start after the %s session and its connection close',
+    async outcome => {
+      const submitted = Deferred.makeUnsafe<undefined>()
+      const endSession = Deferred.makeUnsafe<undefined>()
+      const closing = Deferred.makeUnsafe<undefined>()
+      const finishClose = Deferred.makeUnsafe<undefined>()
+      const updating = Deferred.makeUnsafe<undefined>()
+      const session = makeSession({
+        submit: () =>
+          Deferred.succeed(submitted, undefined).pipe(
+            Effect.as({ nativeSessionId: 'native-session', nativeTurnId: 'native-turn', generation: 1 }),
+          ),
+        events: () =>
+          Stream.fromEffect(Deferred.await(endSession)).pipe(
+            Stream.flatMap(() =>
+              outcome === 'completed'
+                ? Stream.succeed({ kind: 'turnCompleted', nativeTurnId: 'native-turn' })
+                : Stream.fail(new AgentDriverError({ code: 'invalid-state', message: 'Session failed.' })),
+            ),
+          ),
+      })
+      const runtime = makeRuntime(
+        () =>
+          Effect.succeed(
+            makeConnection(session, {
+              close: () => Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(finishClose))),
+            }),
+          ),
+        { harnessKindForConnection: () => Effect.succeed('codex') },
+      )
+      try {
+        const run = runtime.runPromise
+        await setup(await run(WorkspaceStore), run)
+        const service = await run(ExecutionService)
+        const gate = await run(HarnessInstallationGate)
+        await run(service.start(command))
+        await run(Deferred.await(submitted).pipe(Effect.timeout('3 seconds')))
+        const update = runtime.runFork(gate.exclusive('codex', Deferred.succeed(updating, undefined)))
+        await run(Deferred.succeed(endSession, undefined))
+        await run(Deferred.await(closing).pipe(Effect.timeout('3 seconds')))
+        expect(await run(Deferred.isDone(updating))).toBe(false)
+        await run(Deferred.succeed(finishClose, undefined))
+        await run(Fiber.join(update).pipe(Effect.timeout('3 seconds')))
+        expect(await run(Deferred.isDone(updating))).toBe(true)
+      } finally {
+        await runtime.runPromise(Deferred.succeed(endSession, undefined))
+        await runtime.runPromise(Deferred.succeed(finishClose, undefined))
+        await runtime.dispose()
+      }
+    },
+  )
+
+  it.each(['codex', undefined] as const)(
+    'applies an active Codex update to connections by Harness kind (%s)',
+    async harnessKind => {
+      const kindRead = Deferred.makeUnsafe<undefined>()
+      const updating = Deferred.makeUnsafe<undefined>()
+      const finishUpdate = Deferred.makeUnsafe<undefined>()
+      const connected = Deferred.makeUnsafe<undefined>()
+      const getCommand = vi.fn(() => 'agent-before-update')
+      const connect = vi.fn(() => Deferred.succeed(connected, undefined).pipe(Effect.as(makeConnection(makeSession()))))
+      const runtime = makeRuntime(
+        connect,
+        { harnessKindForConnection: () => Deferred.succeed(kindRead, undefined).pipe(Effect.as(harnessKind)) },
+        undefined,
+        [],
+        fakeResolverLayer({
+          resolve: connectionId => Effect.sync(() => ({ connectionId, configuration: { command: getCommand() } })),
+        }),
+      )
+      try {
+        const run = runtime.runPromise
+        await setup(await run(WorkspaceStore), run)
+        const service = await run(ExecutionService)
+        const gate = await run(HarnessInstallationGate)
+        const update = runtime.runFork(
+          gate.exclusive(
+            'codex',
+            Deferred.succeed(updating, undefined).pipe(Effect.andThen(Deferred.await(finishUpdate))),
+          ),
+        )
+        await run(Deferred.await(updating).pipe(Effect.timeout('3 seconds')))
+        await run(service.start(command))
+        await run(Deferred.await(kindRead).pipe(Effect.timeout('3 seconds')))
+        if (harnessKind) {
+          expect(getCommand).not.toHaveBeenCalled()
+        } else {
+          await run(Deferred.await(connected).pipe(Effect.timeout('3 seconds')))
+        }
+        getCommand.mockReturnValue('agent-after-update')
+        await run(Deferred.succeed(finishUpdate, undefined))
+        await run(Fiber.join(update).pipe(Effect.timeout('3 seconds')))
+        await run(Deferred.await(connected).pipe(Effect.timeout('3 seconds')))
+        expect(connect).toHaveBeenCalledWith({
+          connectionId: command.connectionId,
+          configuration: { command: harnessKind ? 'agent-after-update' : 'agent-before-update' },
+        })
+      } finally {
+        await runtime.runPromise(Deferred.succeed(finishUpdate, undefined))
+        await runtime.dispose()
+      }
+    },
+  )
+
   it('dispatches No project chats into their registered directory and recreates it before the next Run', async () => {
     const temporary = mkdtempSync(join(tmpdir(), 'watchtower-scratch-dispatch-'))
     const profile = realpathSync.native(temporary)

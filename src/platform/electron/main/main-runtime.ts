@@ -3,11 +3,21 @@ import * as Effect from 'effect/Effect'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
+import { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner'
 
+import { HarnessInstallationGate, HarnessMaintenance } from '@/core/ports/harness-maintenance.js'
+import { HarnessMaintenanceEvents } from '@/core/ports/harness-maintenance-events.js'
+import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { CommandRunner } from '@/core/ports/process.js'
-import { detectHarnesses, type HarnessInfo, which } from '@/infrastructure/agent-harnesses/detect.js'
+import { detectHarnesses, executablePathEnv, type HarnessInfo, which } from '@/infrastructure/agent-harnesses/detect.js'
 import { resolveBundledEntry } from '@/infrastructure/agent-harnesses/harnesses/bundled.js'
+import { harnessInstallationGateLayer } from '@/infrastructure/agent-harnesses/maintenance/installation-gate.js'
+import {
+  harnessMaintenanceLayer,
+  type HarnessMaintenanceOptions,
+} from '@/infrastructure/agent-harnesses/maintenance/service.js'
 import type { ProbeResult } from '@/infrastructure/agent-harnesses/probe.js'
+import { prepareHarnessInventory } from '@/infrastructure/agent-harnesses/runtime-inventory.js'
 import { HarnessProbe, HarnessSnapshot, harnessSnapshotLayer } from '@/infrastructure/agent-harnesses/snapshot.js'
 import { Env } from '@/infrastructure/config/environment.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
@@ -19,8 +29,10 @@ import {
 } from '@/infrastructure/logging/operational-log.js'
 import { NodePlatformLive, type NodePlatformServices } from '@/infrastructure/platform/platform-live.js'
 import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
+import { harnessSettingsMemoryLayer } from '@/platform/electron/main/harness-settings-store.js'
 import { LocalLedgerMcp, localLedgerMcpLayer } from '@/platform/mcp/local-ledger-mcp.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
+import type { HarnessMaintenanceRows } from '@/shared/schemas/harness-maintenance.js'
 
 /** Stable services available through the Electron main isolate's one runtime. */
 export type MainServices =
@@ -32,12 +44,22 @@ export type MainServices =
   | HarnessProbe
   | HarnessSnapshot
   | LocalLedgerMcp
+  | HarnessSettingsStore
+  | HarnessMaintenanceEvents
+  | HarnessMaintenance
+  | HarnessInstallationGate
 export type MainRuntime<Additional = never> = ManagedRuntime.ManagedRuntime<MainServices | Additional, never>
 
 export interface MainRuntimeOptions {
   readonly clientVersion: string
   readonly appPath: string
   readonly onHarnessChange: (rows: CoachHarnessRow[]) => void
+  /** Main-owned Harness Settings (ADR 0048). Production passes the userData file store with safeStorage;
+   *  the default is an in-memory store without encryption. */
+  readonly harnessSettings?: Layer.Layer<HarnessSettingsStore>
+  /** Lifecycle push for Harness Maintenance rows (`HarnessMaintenanceChanged`). */
+  readonly onHarnessMaintenanceChange?: (rows: HarnessMaintenanceRows) => void
+  readonly onHarnessUpdated?: NonNullable<HarnessMaintenanceOptions['onUpdated']>
 }
 
 /** Focused overrides for composition tests. Production uses the live detector and probe. */
@@ -91,23 +113,56 @@ export function makeMainLive(
     ? HarnessProbe.layerWithProbe(info => probeImpl(info, options.clientVersion))
     : HarnessProbe.layerWithClientVersion(options.clientVersion)
   const probeAndRunner = probe.pipe(Layer.provideMerge(commandRunner))
-  const snapshot = harnessSnapshotLayer({
-    detect:
-      overrides.detect ??
-      (pathEnv =>
-        detectHarnesses({
-          commandExists: command => which(command, pathEnv ?? ''),
-          resolveBundled: spec => resolveBundledEntry(spec, options.appPath),
-        })),
-    onChange: options.onHarnessChange,
-    ...(overrides.readPath ? { readPath: overrides.readPath } : {}),
-  }).pipe(Layer.provideMerge(Layer.merge(mainServices, probeAndRunner)))
+  const harnessSettings = options.harnessSettings ?? harnessSettingsMemoryLayer()
+  const snapshot = Layer.unwrap(
+    Effect.gen(function* () {
+      const settings = yield* HarnessSettingsStore
+      const spawner = yield* ChildProcessSpawner
+      return harnessSnapshotLayer({
+        detect:
+          overrides.detect ??
+          (pathEnv =>
+            Effect.gen(function* () {
+              const { harnesses } = yield* settings.get
+              const path = pathEnv ?? ''
+              const inventory = yield* Effect.tryPromise(() =>
+                detectHarnesses({
+                  settings: harnesses,
+                  commandExists: command => which(command, path),
+                  resolveBundled: spec => resolveBundledEntry(spec, options.appPath),
+                  resolveNativeCodex: () => which('codex', path),
+                }),
+              )
+              return yield* prepareHarnessInventory(inventory, settings, harnesses, path)
+            }).pipe(Effect.provideService(ChildProcessSpawner, spawner))),
+        onChange: options.onHarnessChange,
+        ...(overrides.readPath || !overrides.configProvider
+          ? { readPath: overrides.readPath ?? executablePathEnv }
+          : {}),
+      })
+    }),
+  ).pipe(Layer.provideMerge(Layer.mergeAll(mainServices, probeAndRunner, harnessSettings)))
 
   const localLedgerMcp = Layer.unwrap(
     Effect.context<never>().pipe(Effect.map(context => localLedgerMcpLayer(Effect.runPromiseWith(context)))),
   ).pipe(Layer.provide(mainServices))
 
-  return Layer.mergeAll(snapshot, localLedgerMcp)
+  const maintenanceEvents = options.onHarnessMaintenanceChange
+    ? HarnessMaintenanceEvents.fromCallback(options.onHarnessMaintenanceChange)
+    : HarnessMaintenanceEvents.noop
+
+  const maintenance = Layer.unwrap(
+    Effect.map(HarnessSnapshot, harnessSnapshot =>
+      harnessMaintenanceLayer({
+        appRoot: options.appPath,
+        resolveBundled: spec => resolveBundledEntry(spec, options.appPath),
+        onUpdated:
+          options.onHarnessUpdated ?? (() => harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid)),
+      }),
+    ),
+  ).pipe(Layer.provideMerge(harnessInstallationGateLayer), Layer.provide(Layer.merge(snapshot, maintenanceEvents)))
+
+  return Layer.mergeAll(snapshot, localLedgerMcp, maintenanceEvents, maintenance)
 }
 
 /** The only runtime constructor for this isolate. The root may add scoped

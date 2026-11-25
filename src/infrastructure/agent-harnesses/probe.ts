@@ -26,23 +26,19 @@ import {
 } from '@/infrastructure/agent-harnesses/process-tree.js'
 import { platformSpawnCommand } from '@/infrastructure/process/executable.js'
 
+import {
+  harnessSpawnEnvironment,
+  shimLaunchArgs,
+  STALE_HARNESS_RUNTIME,
+  UNAVAILABLE_ENVIRONMENT,
+} from './runtime-settings.js'
+
 export interface HarnessSpawn {
   command: string
   args: string[]
   env: Record<string, string>
   cwd: string
   windowsHide: boolean
-}
-
-/** The host env MINUS the spec's scrubEnv keys (ADR 0012): API keys are never
- *  passed, so the agent falls back to its own stored login. */
-function scrubbedEnv(scrubEnv: readonly string[]): Record<string, string> {
-  const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined || scrubEnv.includes(key)) continue
-    env[key] = value
-  }
-  return env
 }
 
 /** Builds the exact scrubbed ACP process descriptor the probe spawns.
@@ -53,16 +49,24 @@ export function createHarnessSpawn(
   harness: HarnessInfo,
   cwd: string,
   platform: NodeJS.Platform = process.platform,
+  environment: Readonly<Record<string, string>> = {},
 ): HarnessSpawn {
   const spec = harnessSpecs.find(candidate => candidate.kind === harness.kind)
   if (!spec || spec.adapter.kind !== 'acp') throw new Error(`harness ${harness.kind} has no ACP adapter`)
   const acp = spec.adapter.acpConfig
+  const command = harness.binaryOverride ?? (harness.resolveEnvironment ? harness.bin : acp.command)
+  const args = [
+    ...(acp.args ?? []),
+    ...shimLaunchArgs(harness.bundledEntry ? process.execPath : harness.bin, harness.launchArgs ?? [], platform),
+  ]
   const spawn = harness.bundledEntry
-    ? { command: process.execPath, args: [harness.bundledEntry, ...(acp.args ?? [])] }
-    : platformSpawnCommand(acp.command, acp.args ?? [], platform)
-  const env = scrubbedEnv(harness.scrubEnv)
+    ? { command: process.execPath, args: [harness.bundledEntry, ...args] }
+    : platformSpawnCommand(command, args, platform)
   // Inert under real Node, so tests are unaffected.
-  if (harness.bundledEntry) env.ELECTRON_RUN_AS_NODE = '1'
+  const env = harnessSpawnEnvironment(harness.scrubEnv, {
+    ...(harness.bundledEntry ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+    ...environment,
+  })
   return { command: spawn.command, args: spawn.args, env, cwd, windowsHide: true }
 }
 
@@ -232,6 +236,7 @@ function initializeProbe<R = never>(
     info: HarnessInfo,
     deps: ProbeDeps,
   ) => Effect.Effect<ProbeAuthStatus, ProbeOperationalFailure, R> = authFromInitialize,
+  environment?: Readonly<Record<string, string>>,
 ): Effect.Effect<ProbeResult, ProbeOperationalFailure, R> {
   const timeoutMs = deps.timeoutMs ?? probeTimeoutFor(info.kind)
   const platform = deps.platform ?? process.platform
@@ -241,7 +246,7 @@ function initializeProbe<R = never>(
       Effect.acquireRelease(
         Effect.try({
           try: () => {
-            const descriptor = createHarnessSpawn(info, tmpdir(), platform)
+            const descriptor = createHarnessSpawn(info, tmpdir(), platform, environment)
             return (deps.spawn ?? defaultSpawn)(descriptor.command, descriptor.args, {
               ...descriptor,
               stdio: ['pipe', 'pipe', 'pipe'],
@@ -355,7 +360,29 @@ export function probeHarnessWithCommandRunner(
   info: HarnessInfo,
   clientVersion: string,
 ): Effect.Effect<ProbeResult, never, CommandRunner> {
-  return initializeProbe(info, { clientVersion }, harness =>
-    harness.kind === 'claude' ? runClaudeAuthProbe('claude', ['auth', 'status', '--json']) : Effect.succeed('unknown'),
-  ).pipe(Effect.catchTag('ProbeOperationalFailure', failure => Effect.succeed(errorResult(info, failure))))
+  return Effect.gen(function* () {
+    if (info.nativeExecutable) return handshakeResult(info, 'unknown', info.nativeExecutable.version)
+    const environment = yield* info.resolveEnvironment ?? Effect.succeed({})
+    if (info.isRuntimeCurrent && !(yield* info.isRuntimeCurrent)) {
+      return { status: 'error' as const, auth: { status: 'unknown' as const }, message: STALE_HARNESS_RUNTIME }
+    }
+    const probeAuth = runClaudeAuthProbe(
+      info.binaryOverride ?? 'claude',
+      ['auth', 'status', '--json'],
+      info.resolveEnvironment ? harnessSpawnEnvironment(info.scrubEnv, environment) : undefined,
+    )
+    if (info.kind === 'claude' && info.binaryOverride) return handshakeResult(info, yield* probeAuth)
+    const acpInfo = info.kind === 'claude' && info.launchArgs ? { ...info, launchArgs: [] } : info
+    return yield* initializeProbe(
+      acpInfo,
+      { clientVersion },
+      harness => (harness.kind === 'claude' ? probeAuth : Effect.succeed('unknown')),
+      environment,
+    )
+  }).pipe(
+    Effect.catchTag('ProbeOperationalFailure', failure => Effect.succeed(errorResult(info, failure))),
+    Effect.catchTag('HarnessSettingsError', () =>
+      Effect.succeed<ProbeResult>({ status: 'error', auth: { status: 'unknown' }, message: UNAVAILABLE_ENVIRONMENT }),
+    ),
+  )
 }

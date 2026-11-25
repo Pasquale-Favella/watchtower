@@ -14,6 +14,7 @@ const qwen: HarnessSpec = {
   commands: ['qwen-code'],
   scrubEnv: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
   preference: 7,
+  maintenance: { npmPackage: '@qwen-code/qwen-code' },
   adapter: {
     kind: 'acp',
     acpConfig: {

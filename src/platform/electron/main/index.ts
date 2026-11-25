@@ -30,12 +30,14 @@ import { AgentDriverError, type AgentSessionContext } from '@/core/ports/agent-d
 import type { CheckoutActions } from '@/core/ports/checkout-actions.js'
 import { CheckoutInspection, CheckoutInspectionError } from '@/core/ports/checkout-inspection.js'
 import { type CheckoutResolver, CheckoutResolverError } from '@/core/ports/checkout-resolver.js'
+import { HarnessInstallationGate } from '@/core/ports/harness-maintenance.js'
+import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import type { TerminalHost } from '@/core/ports/terminal-host.js'
 import type { WorkspaceDevices } from '@/core/ports/workspace-devices.js'
 import type { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { createDetectedHarnessConnectionCatalog } from '@/infrastructure/agent-harnesses/connection-catalog.js'
-import { discoverNativeHarnessExecutables } from '@/infrastructure/agent-harnesses/native-executables.js'
+import { refreshHarnessPath } from '@/infrastructure/agent-harnesses/refresh-path.js'
 import { HarnessSnapshot } from '@/infrastructure/agent-harnesses/snapshot.js'
 import { initAppPaths, readAppPathsEffect } from '@/infrastructure/config/environment.js'
 import { CheckoutBranchesLive } from '@/infrastructure/filesystem/checkout-branches.js'
@@ -61,7 +63,12 @@ import {
   type BackgroundShellHandle,
   backgroundShellLayer,
 } from '@/platform/electron/main/background-shell.js'
+import { electronSecretCipherLayer } from '@/platform/electron/main/electron-secret-cipher.js'
 import { acquireElectronUpdates } from '@/platform/electron/main/electron-updates.js'
+import {
+  harnessSettingsFilePersistence,
+  harnessSettingsStoreLayer,
+} from '@/platform/electron/main/harness-settings-store.js'
 import { type MainServices, makeMainRuntime } from '@/platform/electron/main/main-runtime.js'
 import { acquireBrowserMcp } from '@/platform/electron/main/preview/browser-mcp.js'
 import {
@@ -74,6 +81,8 @@ import { checkoutInspectionHandlers } from '@/platform/electron/main/rpc/checkou
 import { checkoutNavigationHandlers } from '@/platform/electron/main/rpc/checkout-navigation-handlers.js'
 import { registerElectronRpc, type RpcWindowRole } from '@/platform/electron/main/rpc/electron.js'
 import { analyticsHandlers, configHandlers } from '@/platform/electron/main/rpc/handlers.js'
+import { harnessMaintenanceHandlers } from '@/platform/electron/main/rpc/harness-maintenance-handlers.js'
+import { harnessSettingsHandlers } from '@/platform/electron/main/rpc/harness-settings-handlers.js'
 import {
   lifecycleHandlers,
   LifecycleHub,
@@ -100,6 +109,7 @@ import {
   resolveTaskCheckoutPath,
 } from '@/platform/electron/main/workspace/checkout-paths.js'
 import { COACH_PROJECT_ID, ensureCoachProject } from '@/platform/electron/main/workspace/coach-project.js'
+import { watchHarnessSettings } from '@/platform/electron/main/workspace/harness-refresh.js'
 import { WorkspaceHost, WorkspaceHostLive } from '@/platform/electron/main/workspace/host.js'
 import { createPromptReferenceFiles } from '@/platform/electron/main/workspace/prompt-references.js'
 import { ensureScratchProject } from '@/platform/electron/main/workspace/scratch-project.js'
@@ -277,6 +287,7 @@ const workspaceHostLayer = Layer.effect(
   Effect.gen(function* () {
     const snapshot = yield* HarnessSnapshot
     const sideChatStorage = yield* SideChatPersistence
+    const installationGate = yield* HarnessInstallationGate
     const scope = yield* Effect.acquireRelease(Scope.make(), scope =>
       Scope.close(scope, Exit.void).pipe(
         Effect.onExit(exit =>
@@ -394,7 +405,6 @@ const workspaceHostLayer = Layer.effect(
         closeTimeoutMs: 2_000,
         loadConnectionCatalog: () =>
           Effect.gen(function* () {
-            const nativeExecutables = yield* discoverNativeHarnessExecutables()
             const rows = yield* snapshot.list()
             const instances = yield* Effect.forEach(rows, row => snapshot.get(row.instanceId))
             return yield* Effect.try({
@@ -402,15 +412,28 @@ const workspaceHostLayer = Layer.effect(
                 createDetectedHarnessConnectionCatalog({
                   instances: instances.filter(instance => instance !== undefined),
                   runtimeExecutable: process.execPath,
-                  nativeExecutables,
                 }),
               catch: error => error,
             })
-          }).pipe(Effect.provide(NodePlatformLive)),
+          }),
       }),
       scope,
-    )
-    return Context.get(context, WorkspaceHost)
+    ).pipe(Effect.provideService(HarnessInstallationGate, installationGate))
+    const host = Context.get(context, WorkspaceHost)
+    const settings = yield* HarnessSettingsStore
+    const refreshHarnessSettings = yield* watchHarnessSettings({
+      settings,
+      snapshot,
+      invalidateConnections: host.invalidateConnections ?? Effect.void,
+      reInspectConnections: host.reInspectConnections ?? Effect.void,
+      refreshPath: refreshHarnessPath(),
+      publish: rows => publishLifecycle({ _tag: 'HarnessesChanged', rows }),
+    })
+    const services = yield* Effect.context<MainServices>()
+    return WorkspaceHost.of({
+      ...host,
+      refreshHarnessSettings: refreshHarnessSettings.pipe(Effect.provide(services)),
+    })
   }),
 ).pipe(Layer.provide(sideChatStorageLayer))
 const workspaceStoreLayer = Layer.effect(
@@ -469,6 +492,20 @@ const mainRuntime = makeMainRuntime(
     onHarnessChange: rows => {
       publishLifecycle({ _tag: 'HarnessesChanged', rows })
     },
+    harnessSettings: harnessSettingsStoreLayer({
+      persistence: harnessSettingsFilePersistence(join(app.getPath('userData'), 'harness-settings.json')),
+      onChange: settings => publishLifecycle({ _tag: 'HarnessSettingsChanged', settings }),
+    }).pipe(Layer.provide(electronSecretCipherLayer())),
+    onHarnessMaintenanceChange: rows => publishLifecycle({ _tag: 'HarnessMaintenanceChanged', rows }),
+    onHarnessUpdated: (): Effect.Effect<void, unknown> =>
+      Effect.tryPromise({
+        try: signal =>
+          mainRuntime.runPromise(
+            Effect.flatMap(WorkspaceHost, host => host.refreshHarnessSettings ?? Effect.void),
+            { signal },
+          ),
+        catch: error => error,
+      }),
   },
   {},
   Layer.mergeAll(
@@ -767,6 +804,14 @@ app.whenReady().then(async () => {
                 }),
                 workspaceSideChatHandlers,
                 workspaceDelegationHandlers,
+                Layer.unwrap(
+                  Effect.map(WorkspaceHost, host =>
+                    harnessSettingsHandlers(
+                      host.refreshHarnessSettings ? { refresh: host.refreshHarnessSettings } : {},
+                    ),
+                  ),
+                ),
+                harnessMaintenanceHandlers(),
               ),
             ),
             provideHandlers,

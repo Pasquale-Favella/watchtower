@@ -7,13 +7,18 @@ import * as Scope from 'effect/Scope'
 
 import { agentDriverAccessModes, AgentDriverError } from '@/core/ports/agent-driver.js'
 import type { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
-import { HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
+import {
+  HarnessConnectionResolutionError,
+  HarnessConnectionResolver,
+  type HarnessConnectionResolverOptions,
+} from '@/core/ports/harness-connections.js'
 import type { AgentPromptCatalog } from '@/shared/schemas/execution.js'
 import { MAX_AGENT_CATALOG_CHOICES } from '@/shared/schemas/execution.js'
 import type { HarnessConnection } from '@/shared/schemas/harness-connections.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
 export interface ConnectionInspectionOptions {
+  readonly resolverOptions?: HarnessConnectionResolverOptions
   readonly initializeDeadlineMs?: number
   readonly cleanupDeadlineMs?: number
 }
@@ -63,12 +68,16 @@ export const inspectWorkspaceConnection = Effect.fn('inspectWorkspaceConnection'
 
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const resolverLayer = HarnessConnectionResolver.layer([selected])
+      const resolverLayer = HarnessConnectionResolver.layer([selected], options.resolverOptions)
       const resolverContext = yield* Layer.build(resolverLayer)
       const resolver = Context.get(resolverContext, HarnessConnectionResolver)
       const driver = yield* drivers.resolve(selected.driverId)
-      const options = yield* resolver.resolve(connectionId, selected.driverId)
-      const connection = yield* timed(driver.connect(options), initializeDeadlineMs, 'Connection inspection timed out.')
+      const connectOptions = yield* resolver.resolve(connectionId, selected.driverId)
+      const connection = yield* timed(
+        driver.connect(connectOptions),
+        initializeDeadlineMs,
+        'Connection inspection timed out.',
+      )
       let cleanupConfirmed = false
       const closeConnection = Effect.fnUntraced(function* () {
         const result = yield* Effect.exit(
@@ -188,7 +197,7 @@ export const discoverWorkspacePromptCatalog = Effect.fn('discoverWorkspacePrompt
 
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const resolverContext = yield* Layer.build(HarnessConnectionResolver.layer([selected]))
+      const resolverContext = yield* Layer.build(HarnessConnectionResolver.layer([selected], options.resolverOptions))
       const resolver = Context.get(resolverContext, HarnessConnectionResolver)
       const driver = yield* drivers.resolve(selected.driverId)
       const resolved = yield* resolver.resolve(connectionId, selected.driverId)

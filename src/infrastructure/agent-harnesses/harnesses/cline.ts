@@ -12,6 +12,7 @@ const cline: HarnessSpec = {
   commands: ['cline'],
   scrubEnv: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY'],
   preference: 10,
+  maintenance: { npmPackage: 'cline' },
   adapter: {
     kind: 'acp',
     acpConfig: {

@@ -24,6 +24,7 @@ import { AgentDriverError } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
 import { HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
+import { HarnessInstallationGate } from '@/core/ports/harness-maintenance.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import type { HarnessConnectionCatalog } from '@/infrastructure/agent-harnesses/connection-catalog.js'
 import { logCodeFor, safeLogOperationalEvent } from '@/infrastructure/logging/operational-log.js'
@@ -45,11 +46,13 @@ import {
 } from '@/platform/electron/main/workspace/supervisor.js'
 import { type AgentPromptCatalog, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import type { HarnessConnection } from '@/shared/schemas/harness-connections.js'
+import { harnessKindSchema } from '@/shared/schemas/harness-settings.js'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
 const UNAVAILABLE = 'Workspace execution is unavailable until owned resources are confirmed closed.'
+const isHarnessKind = Schema.is(harnessKindSchema)
 
 export class WorkspaceHostError extends Schema.TaggedError<WorkspaceHostError>()('WorkspaceHostError', {
   message: Schema.String,
@@ -119,6 +122,9 @@ export class WorkspaceHost extends Context.Service<
     readonly wakeQueuedFollowUps?: Effect.Effect<void>
     /** Lazy catalog read that does not open the workspace worker or acquire ExecutionService. */
     readonly listConnections?: Effect.Effect<ReadonlyArray<WorkspaceConnection>, WorkspaceHostError>
+    readonly invalidateConnections?: Effect.Effect<void>
+    readonly reInspectConnections?: Effect.Effect<void, WorkspaceHostError, ChildProcessSpawner.ChildProcessSpawner>
+    readonly refreshHarnessSettings?: Effect.Effect<void, unknown>
     /** Already observed facts, read without starting a native catalog probe. */
     readonly observedConnectionInspections?: Effect.Effect<ReadonlyArray<WorkspaceConnectionInspection>>
     readonly inspectConnection?: (
@@ -171,6 +177,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const appScope = yield* Scope.Scope
       const filesystem = yield* FileSystem.FileSystem
       const path = yield* Path.Path
+      const installationGate = yield* Effect.serviceOption(HarnessInstallationGate)
       const closeDeadlineMs = options.closeDeadlineMs ?? 10_000
       const gate = yield* Semaphore.make(1)
       const executionGate = yield* Semaphore.make(1)
@@ -317,28 +324,50 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         return yield* Deferred.await(pending)
       })
 
-      const catalogLoad = options.loadConnectionCatalog
-        ? options
-            .loadConnectionCatalog()
-            .pipe(
-              Effect.mapError(
-                cause => new WorkspaceHostError({ message: 'Harness connections could not be loaded.', cause }),
-              ),
-            )
-        : (options.loadConnections?.() ?? Effect.succeed([])).pipe(
+      const resolverOptions = (catalog: HarnessConnectionCatalog) => ({
+        runtimeExecutable: options.runtimeExecutable,
+        launchSettings: catalog.launchSettings,
+      })
+      const catalogLoad = Effect.suspend(
+        (): Effect.Effect<HarnessConnectionCatalog, unknown> =>
+          options.loadConnectionCatalog?.() ??
+          (options.loadConnections?.() ?? Effect.succeed([])).pipe(
             Effect.map(connections => ({ connections, rows: [] })),
-            Effect.mapError(
-              cause => new WorkspaceHostError({ message: 'Harness connections could not be loaded.', cause }),
-            ),
-          )
-      // Constructing the cache is inert; the loader runs on first list or execution request.
-      // Effect.cached also coalesces concurrent callers and retries an interrupted first load.
-      const getConnectionCatalog = yield* Effect.cached(catalogLoad)
-
+          ),
+      ).pipe(
+        Effect.mapError(
+          cause => new WorkspaceHostError({ message: 'Harness connections could not be loaded.', cause }),
+        ),
+        Effect.flatMap(catalog =>
+          Effect.cached(
+            Effect.scoped(Layer.build(HarnessConnectionResolver.layer(catalog.connections, resolverOptions(catalog)))),
+          ).pipe(Effect.map(resolveContext => ({ ...catalog, resolveContext }))),
+        ),
+      )
+      // Replacing the memo detaches an in-flight load from the new catalog.
+      const makeCatalogCache = Effect.cachedWithTTL(catalogLoad, exit => (Exit.isSuccess(exit) ? Infinity : 0))
+      let cachedCatalog = yield* makeCatalogCache
+      const getConnectionCatalog: typeof cachedCatalog = Effect.suspend(() => {
+        const cached = cachedCatalog
+        return cached.pipe(
+          Effect.exit,
+          Effect.flatMap(exit => (cached === cachedCatalog ? exit : getConnectionCatalog)),
+        )
+      })
+      const getLaunchCatalog = getConnectionCatalog.pipe(
+        Effect.mapError(
+          () =>
+            new HarnessConnectionResolutionError({
+              code: 'not-found',
+              message: 'Harness connection is not available.',
+            }),
+        ),
+      )
       const inspectOnce = (connectionId: string) =>
         Effect.flatMap(getConnectionCatalog, catalog =>
           Effect.flatMap(getDrivers(), drivers =>
             inspectWorkspaceConnection(catalog.connections, drivers, connectionId, {
+              resolverOptions: resolverOptions(catalog),
               initializeDeadlineMs: options.connectionInspectionDeadlineMs,
               cleanupDeadlineMs: options.connectionCleanupDeadlineMs,
             }),
@@ -372,13 +401,14 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             yield* cached[1]
           }
           const result = yield* cached[0]
-          observedInspections.set(connectionId, result)
+          if (inspections.get(connectionId) === cached) observedInspections.set(connectionId, result)
           return result
         })
       const discoverPromptCatalogOnce = (connectionId: string, workspacePath: string) =>
         Effect.flatMap(getConnectionCatalog, catalog =>
           Effect.flatMap(getDrivers(), drivers =>
             discoverWorkspacePromptCatalog(catalog.connections, drivers, connectionId, workspacePath, {
+              resolverOptions: resolverOptions(catalog),
               initializeDeadlineMs: options.connectionInspectionDeadlineMs,
               cleanupDeadlineMs: options.connectionCleanupDeadlineMs,
             }),
@@ -396,6 +426,18 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       type PromptCatalogRead = ReturnType<typeof discoverPromptCatalogOnce>
       type CachedPromptCatalog = readonly [get: PromptCatalogRead, invalidate: Effect.Effect<void>]
       const promptCatalogs = new Map<string, CachedPromptCatalog>()
+      const invalidateConnections = Effect.map(makeCatalogCache, replacement => {
+        cachedCatalog = replacement
+        inspections.clear()
+        observedInspections.clear()
+        promptCatalogs.clear()
+      })
+      const reInspectConnections = Effect.flatMap(getConnectionCatalog, catalog =>
+        Effect.forEach(catalog.rows, row => Effect.ignore(inspectConnection(row.connectionId)), {
+          concurrency: 2,
+          discard: true,
+        }),
+      )
       const discoverPromptCatalog = (connectionId: string, workspacePath: string) =>
         Effect.gen(function* () {
           const key = JSON.stringify([connectionId, workspacePath])
@@ -495,13 +537,24 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             checkoutResolver = Context.get(checkoutContext, CheckoutResolver)
           }
         }
-        const { connections, rows: catalogRows } = yield* getConnectionCatalog
+        const initialCatalog = yield* getConnectionCatalog
         if (!isCurrent(ownerEpoch)) return yield* closedExecution()
+        yield* initialCatalog.resolveContext
         const layers = Layer.mergeAll(
           Layer.succeed(WorkspaceStore, withEventWatermark(owner.store, advanceEventWatermark(owner.store))),
           Layer.succeed(CheckoutResolver, checkoutResolver),
           Layer.succeed(AgentDriverRegistry, driverRegistry),
-          HarnessConnectionResolver.layer(connections, { runtimeExecutable: options.runtimeExecutable }),
+          Layer.succeed(
+            HarnessConnectionResolver,
+            HarnessConnectionResolver.of({
+              resolve: (connectionId, driverId) =>
+                Effect.gen(function* () {
+                  const catalog = yield* getLaunchCatalog
+                  const context = yield* catalog.resolveContext
+                  return yield* Context.get(context, HarnessConnectionResolver).resolve(connectionId, driverId)
+                }),
+            }),
+          ),
         )
         const serviceScope = yield* Scope.make()
         // The delegation services are built after ExecutionService, so the execution hooks read them lazily.
@@ -538,6 +591,13 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           })
         const serviceContext = yield* Layer.buildWithScope(
           ExecutionService.layer({
+            harnessKindForConnection: (connectionId, driverId) =>
+              Effect.map(getLaunchCatalog, catalog => {
+                const kind = catalog.rows.find(
+                  row => row.connectionId === connectionId && row.driverId === driverId,
+                )?.harnessKind
+                return isHarnessKind(kind) ? kind : undefined
+              }),
             enrichPrompt: options.enrichPrompt,
             prepareSession: composeSession,
             resolveAttachments: options.resolveAttachments,
@@ -562,6 +622,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           serviceScope,
         ).pipe(
           Effect.provide(layers),
+          Effect.provide(Context.addOrOmit(Context.empty(), HarnessInstallationGate, installationGate)),
           Effect.provideService(FileSystem.FileSystem, filesystem),
           Effect.provideService(Path.Path, path),
           Effect.onExit(exit => (Exit.isFailure(exit) ? Scope.close(serviceScope, Exit.void) : Effect.void)),
@@ -571,13 +632,15 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           ownerEpoch,
           // Models come from the last inspection the picker already ran. Delegation never probes a connection itself.
           loadConnections: () =>
-            Effect.sync(() =>
-              catalogRows.map(row => ({
-                id: row.connectionId,
-                label: row.label,
-                driverId: row.driverId,
-                models: observedInspections.get(row.connectionId)?.capabilities.models.items,
-              })),
+            Effect.map(
+              Effect.orElseSucceed(getConnectionCatalog, () => ({ rows: [] })),
+              catalog =>
+                catalog.rows.map(row => ({
+                  id: row.connectionId,
+                  label: row.label,
+                  driverId: row.driverId,
+                  models: observedInspections.get(row.connectionId)?.capabilities.models.items,
+                })),
             ),
           ...(options.createWorktree ? { createWorktree: options.createWorktree } : {}),
         }).pipe(
@@ -752,17 +815,14 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           return execution.service.wakeQueuedFollowUps().pipe(Effect.ignore)
         }),
         listConnections: getConnectionCatalog.pipe(Effect.map(catalog => catalog.rows)),
+        invalidateConnections,
+        reInspectConnections,
         inspectConnection,
         observedConnectionInspections: Effect.sync(() => [...observedInspections.values()]),
         discoverPromptCatalog,
         ...(options.prewarmConnections
           ? {
-              prewarmConnections: Effect.flatMap(getConnectionCatalog, catalog =>
-                Effect.forEach(catalog.rows, row => Effect.ignore(inspectConnection(row.connectionId)), {
-                  concurrency: 2,
-                  discard: true,
-                }),
-              ).pipe(Effect.ignore, Effect.forkIn(appScope), Effect.asVoid),
+              prewarmConnections: reInspectConnections.pipe(Effect.ignore, Effect.forkIn(appScope), Effect.asVoid),
             }
           : {}),
         eventHighWatermark,

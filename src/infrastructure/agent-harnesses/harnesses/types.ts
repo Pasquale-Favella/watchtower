@@ -51,6 +51,23 @@ export interface DirectAdapter {
 
 export type HarnessAdapter = AcpAdapter | DirectAdapter
 
+/** Version and update facts for the CLI the user installed. Every field is optional: a kind without one
+ *  still gets a version probe, and an installation Watchtower cannot attribute stays manual. */
+export interface HarnessMaintenanceSpec {
+  /** The user-installed CLI when it differs from the ACP spawn target (`claude` behind `claude-agent-acp`).
+   *  Defaults to the spec's first command. */
+  binary?: string
+  /** Version probe arguments (default `['--version']`). */
+  versionArgs?: string[]
+  /** npm package that installs the CLI globally (npm, pnpm, bun and yarn installs). */
+  npmPackage?: string
+  /** Self-update arguments of a native installer (e.g. `['update']` for `claude update`). */
+  nativeUpdate?: string[]
+  /** Normalized path fragments (lower case, forward slashes) that prove a native install under the
+   *  user's home directory, e.g. `/.local/share/claude/`. Required for `nativeUpdate` to apply. */
+  nativePathMarkers?: string[]
+}
+
 export interface HarnessSpec {
   /** Canonical tool name — the registry key (claude, opencode, gemini, …) */
   kind: string
@@ -86,6 +103,8 @@ export interface HarnessSpec {
   probeTimeoutMs?: number
   /** Lower = higher priority in the default selection (ticket 33) */
   preference?: number
+  /** Harness Maintenance (ADR 0048): how the user's own CLI is versioned and updated. */
+  maintenance?: HarnessMaintenanceSpec
   /** How to construct the harness adapter — discriminated union */
   adapter: HarnessAdapter
 }

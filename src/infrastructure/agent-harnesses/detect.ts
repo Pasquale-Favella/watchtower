@@ -1,9 +1,18 @@
+import type * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+
+import type { HarnessSettingsError } from '@/core/ports/harness-settings.js'
 import { which } from '@/infrastructure/process/executable.js'
+import { harnessKindSchema, type StoredHarnessSettings } from '@/shared/schemas/harness-settings.js'
+
+import { INVALID_BINARY_PATH, resolveHarnessBinaryPath } from './runtime-settings.js'
 
 export { executablePathEnv, which } from '@/infrastructure/process/executable.js'
 
 import { harnessSpecs } from '@/infrastructure/agent-harnesses/harnesses/index.js'
 import type { HarnessSpec } from '@/infrastructure/agent-harnesses/harnesses/types.js'
+
+import type { ValidatedNativeHarnessExecutable } from './native-executables.js'
 
 /**
  * The Harness registry (ADR 0016 / ticket 20): auto-detects installed
@@ -38,6 +47,15 @@ export interface HarnessInfo {
   scrubEnv: readonly string[]
   /** Legacy detection-only auth result. IPC probes do not populate it. */
   authStatus?: HarnessAuthStatus
+  unavailable?: { readonly status: 'disabled' | 'error'; readonly message: string }
+  binaryOverride?: string
+  nativeExecutable?: ValidatedNativeHarnessExecutable
+  nativeOnly?: boolean
+  launchArgs?: readonly string[]
+  launchWarning?: string
+  resolveEnvironment?: Effect.Effect<Readonly<Record<string, string>>, HarnessSettingsError>
+  isRuntimeCurrent?: Effect.Effect<boolean>
+  customModelIds?: Effect.Effect<readonly string[]>
 }
 
 export interface DetectOptions {
@@ -51,7 +69,12 @@ export interface DetectOptions {
   resolveBundled?: (spec: HarnessSpec) => string | null
   /** Override spec list for tests (defaults to harnessSpecs). */
   specs?: readonly HarnessSpec[]
+  settings?: StoredHarnessSettings['harnesses']
+  resolveOverride?: (path: string) => string | undefined
+  resolveNativeCodex?: () => string | null
 }
+
+const isHarnessKind = Schema.is(harnessKindSchema)
 
 export async function detectHarnesses(options: DetectOptions = {}): Promise<HarnessInfo[]> {
   const commandExists = options.commandExists ?? which
@@ -60,6 +83,33 @@ export async function detectHarnesses(options: DetectOptions = {}): Promise<Harn
   const specs = options.specs ?? harnessSpecs
   const found: HarnessInfo[] = []
   for (const spec of specs) {
+    const settings = isHarnessKind(spec.kind) ? options.settings?.[spec.kind] : undefined
+    const info = {
+      instanceId: spec.kind,
+      name: spec.kind,
+      kind: spec.kind,
+      displayName: spec.displayName,
+      scrubEnv: spec.scrubEnv,
+    }
+    if (settings?.enabled === false) {
+      found.push({ ...info, bin: '', unavailable: { status: 'disabled', message: 'This Harness is disabled.' } })
+      continue
+    }
+    if (settings?.binaryPath !== undefined) {
+      const binaryOverride = (options.resolveOverride ?? resolveHarnessBinaryPath)(settings.binaryPath)
+      if (!binaryOverride) {
+        found.push({ ...info, bin: '', unavailable: { status: 'error', message: INVALID_BINARY_PATH } })
+      } else if (spec.requires?.some(cmd => !commandExists(cmd))) {
+        found.push({
+          ...info,
+          bin: binaryOverride,
+          unavailable: { status: 'error', message: 'The Harness requires a companion executable on PATH.' },
+        })
+      } else {
+        found.push({ ...info, bin: binaryOverride, binaryOverride, launchArgs: settings.launchArgs ?? [] })
+      }
+      continue
+    }
     let bin: string | null = null
     let bundledEntry: string | undefined
     for (const cmd of spec.commands) {
@@ -80,6 +130,8 @@ export async function detectHarnesses(options: DetectOptions = {}): Promise<Harn
         bundledEntry = entry
       }
     }
+    const nativeOnly = !bin && spec.kind === 'codex'
+    if (nativeOnly) bin = options.resolveNativeCodex?.() ?? null
     // Companion gate: an ACP server that shells out to another CLI (pi-acp
     // spawns the base `pi` binary) is only drivable when that companion is
     // ALSO on PATH — otherwise the first run would fail at spawn. Applies to
@@ -87,13 +139,11 @@ export async function detectHarnesses(options: DetectOptions = {}): Promise<Harn
     if (bin && spec.requires?.some(cmd => !commandExists(cmd))) continue
     if (bin) {
       found.push({
-        instanceId: spec.kind,
-        name: spec.kind,
-        kind: spec.kind,
-        displayName: spec.displayName,
+        ...info,
         bin,
         ...(bundledEntry ? { bundledEntry } : {}),
-        scrubEnv: spec.scrubEnv,
+        ...(nativeOnly ? { nativeOnly: true } : {}),
+        ...(settings?.launchArgs ? { launchArgs: settings.launchArgs } : {}),
         ...(authProbe ? { authStatus: await authProbe(spec.kind) } : {}),
       })
     }

@@ -10,6 +10,24 @@ function lookup(installed: string[]): (cmd: string) => string | null {
 }
 
 describe('detectHarnesses — registry detection (seam: pure logic)', () => {
+  it('reports disabled and invalid overrides without looking on PATH', async () => {
+    const lookedUp: string[] = []
+    const harnesses = await detectHarnesses({
+      specs: harnessSpecs.filter(spec => spec.kind === 'claude' || spec.kind === 'codex'),
+      settings: { claude: { enabled: false }, codex: { binaryPath: '~/missing-codex' } },
+      resolveOverride: () => undefined,
+      commandExists: name => {
+        lookedUp.push(name)
+        return null
+      },
+    })
+    expect(lookedUp).toEqual([])
+    expect(harnesses).toMatchObject([
+      { kind: 'claude', unavailable: { status: 'disabled', message: 'This Harness is disabled.' } },
+      { kind: 'codex', unavailable: { status: 'error', message: 'The configured binary path is not executable.' } },
+    ])
+  })
+
   it('returns an empty list when no coding-agent CLI is installed', async () => {
     const harnesses = await detectHarnesses({ commandExists: lookup([]) })
     expect(harnesses).toEqual([])

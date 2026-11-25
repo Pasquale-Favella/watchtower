@@ -1,3 +1,5 @@
+import { isAbsolute } from 'node:path'
+
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
@@ -97,7 +99,11 @@ export const spawnJsonRpcStdio = Effect.fn('spawnJsonRpcStdio')(function* (
   options: { readonly cwd?: string; readonly env?: Record<string, string>; readonly extendEnv?: boolean } = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const spawn = platformSpawnCommand(which(command) ?? command, [...args], process.platform)
+  const spawn = platformSpawnCommand(
+    isAbsolute(command) ? command : (which(command) ?? command),
+    args,
+    process.platform,
+  )
   const input = yield* Queue.bounded<Uint8Array>(32)
   const handle = yield* spawner
     .spawn(

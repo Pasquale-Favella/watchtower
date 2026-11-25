@@ -1,0 +1,378 @@
+import { describe, expect, it } from 'vitest'
+
+import { SETTINGS_PANES } from '@/renderer/features/settings/dialog-navigation.js'
+import {
+  applyModelOrder,
+  binaryPathIssue,
+  buildModelList,
+  checkCustomModel,
+  describeUpdateState,
+  editEnvironmentDraftValue,
+  emptyEnvironmentDraft,
+  environmentDraftsToInput,
+  environmentToDrafts,
+  filterModelRows,
+  formatLastChecked,
+  groupHarnessEntries,
+  isEnvironmentUnchanged,
+  latestCheckedAt,
+  launchArgsIssue,
+  mergeHarnessEntries,
+  modelCounts,
+  modelCountsLabel,
+  moveModel,
+  nextHiddenForBulk,
+  reconcileEnvironmentDrafts,
+  renameEnvironmentDraft,
+  resolveSelectedKind,
+  setDraftSensitive,
+  toggleSlug,
+  updateAllTooltip,
+  updateCandidates,
+} from '@/renderer/features/settings/harness-state.js'
+import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
+import type { HarnessMaintenanceRow, HarnessVersionAdvisory } from '@/shared/schemas/harness-maintenance.js'
+import { HARNESS_KINDS, type HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
+
+const row = (kind: string, patch: Partial<CoachHarnessRow> = {}): CoachHarnessRow => ({
+  instanceId: kind,
+  kind,
+  displayName: kind,
+  status: 'ready',
+  auth: { status: 'configured' },
+  version: '1.0.0',
+  binaryPath: `/bin/${kind}`,
+  ...patch,
+})
+
+const advisory = (patch: Partial<HarnessVersionAdvisory> = {}): HarnessVersionAdvisory => ({
+  status: 'behind_latest',
+  ownership: 'npm',
+  currentVersion: '1.0.0',
+  latestVersion: '1.1.0',
+  updateCommand: 'npm install -g thing@latest',
+  canUpdate: true,
+  ...patch,
+})
+
+const maintenance = (
+  kind: HarnessMaintenanceRow['kind'],
+  patch: Partial<HarnessVersionAdvisory> = {},
+): HarnessMaintenanceRow => ({
+  kind,
+  advisory: advisory(patch),
+  updateState: null,
+  checkedAt: '2026-11-24T10:00:00.000Z',
+})
+
+const settings = (harnesses: HarnessSettingsView['harnesses'] = {}): HarnessSettingsView => ({
+  automaticUpdateChecks: true,
+  encryptionAvailable: true,
+  harnesses,
+})
+
+describe('settings navigation', () => {
+  it('lists Providers in the Workspace group and calls the analytics sources pane Sources', () => {
+    expect(SETTINGS_PANES.workspace.find(pane => pane.id === 'harnesses')?.label).toBe('Providers')
+    expect(SETTINGS_PANES.analytics.find(pane => pane.id === 'providers')?.label).toBe('Sources')
+    expect(SETTINGS_PANES.workspace.map(pane => pane.label)).toEqual(['Agent defaults', 'Providers', 'Source control'])
+  })
+})
+
+describe('mergeHarnessEntries', () => {
+  it('yields one entry per Harness kind', () => {
+    expect(mergeHarnessEntries({ settings: null, rows: null, maintenance: null }).map(entry => entry.kind)).toEqual([
+      ...HARNESS_KINDS,
+    ])
+  })
+
+  it('is pending until the first lifecycle snapshot, then not installed for missing kinds', () => {
+    expect(mergeHarnessEntries({ settings: settings(), rows: null, maintenance: null })[0]?.tone).toBe('pending')
+    const loaded = mergeHarnessEntries({ settings: settings(), rows: [row('claude')], maintenance: null })
+    expect(loaded.find(entry => entry.kind === 'claude')?.tone).toBe('ready')
+    expect(loaded.find(entry => entry.kind === 'codex')?.tone).toBe('not-installed')
+  })
+
+  it('applies identity settings and disables a Harness', () => {
+    const entries = mergeHarnessEntries({
+      settings: settings({ claude: { displayName: 'Work Claude', accentColor: '#3b82f6', enabled: false } }),
+      rows: [row('claude')],
+      maintenance: null,
+    })
+    const claude = entries.find(entry => entry.kind === 'claude')
+    expect(claude).toMatchObject({
+      displayName: 'Work Claude',
+      accentColor: '#3b82f6',
+      enabled: false,
+      tone: 'disabled',
+    })
+    expect(claude?.auth).toBeNull()
+  })
+
+  it('uses the lifecycle message as the headline of a warning', () => {
+    const entries = mergeHarnessEntries({
+      settings: settings(),
+      rows: [
+        row('codex', {
+          status: 'warning',
+          message: 'Codex is not signed in',
+          auth: { status: 'unauthenticated', loginCommand: 'codex login' },
+        }),
+      ],
+      maintenance: null,
+    })
+    const codex = entries.find(entry => entry.kind === 'codex')
+    expect(codex).toMatchObject({ tone: 'warning', headline: 'Codex is not signed in', detail: 'Needs attention' })
+    expect(codex?.auth).toEqual({ label: 'Not signed in', signedIn: false, loginCommand: 'codex login' })
+  })
+
+  it('flags updates only for detected, enabled Harnesses Watchtower can update', () => {
+    const entries = mergeHarnessEntries({
+      settings: settings({ gemini: { enabled: false } }),
+      rows: [row('claude'), row('codex'), row('gemini')],
+      maintenance: [
+        maintenance('claude'),
+        maintenance('codex', { canUpdate: false, manualReason: 'Installed by WinGet.' }),
+        maintenance('gemini'),
+        maintenance('goose'),
+      ],
+    })
+    expect(entries.find(entry => entry.kind === 'claude')).toMatchObject({ updateAvailable: true, canUpdate: true })
+    expect(entries.find(entry => entry.kind === 'codex')).toMatchObject({ updateAvailable: true, canUpdate: false })
+    expect(entries.find(entry => entry.kind === 'gemini')?.canUpdate).toBe(false)
+    expect(entries.find(entry => entry.kind === 'goose')?.canUpdate).toBe(false)
+    expect(updateCandidates(entries).map(entry => entry.kind)).toEqual(['claude'])
+  })
+
+  it('does not offer an update that is already running', () => {
+    const rows: HarnessMaintenanceRow[] = [
+      {
+        ...maintenance('claude'),
+        updateState: { status: 'running', startedAt: null, finishedAt: null, message: null, outputTail: null },
+      },
+    ]
+    const entries = mergeHarnessEntries({ settings: settings(), rows: [row('claude')], maintenance: rows })
+    expect(updateCandidates(entries)).toEqual([])
+  })
+
+  it('lists the Harnesses an update-all would touch', () => {
+    const entries = mergeHarnessEntries({
+      settings: settings(),
+      rows: [row('claude')],
+      maintenance: [maintenance('claude')],
+    })
+    expect(updateAllTooltip(updateCandidates(entries))).toBe('Updates 1 Harness:\nClaude Code (1.0.0 to 1.1.0)')
+    expect(updateAllTooltip([])).toContain('up to date')
+  })
+})
+
+describe('grouping and selection', () => {
+  const entries = mergeHarnessEntries({ settings: settings(), rows: [row('codex'), row('claude')], maintenance: null })
+
+  it('puts detected Harnesses first and the rest under More', () => {
+    const { detected, notInstalled } = groupHarnessEntries(entries)
+    expect(detected.map(entry => entry.kind)).toEqual(['claude', 'codex'])
+    expect(notInstalled).toHaveLength(HARNESS_KINDS.length - 2)
+  })
+
+  it('keeps a valid selection and otherwise falls back to the first detected Harness', () => {
+    expect(resolveSelectedKind('codex', entries)).toBe('codex')
+    expect(resolveSelectedKind(null, entries)).toBe('claude')
+    expect(resolveSelectedKind('claude', [])).toBeNull()
+  })
+})
+
+describe('update copy', () => {
+  it('describes each update status with the fixed message when there is one', () => {
+    expect(describeUpdateState(null, 'Codex')).toBeNull()
+    const base = { startedAt: null, finishedAt: null, message: null, outputTail: null }
+    expect(describeUpdateState({ ...base, status: 'running' }, 'Codex')).toBe('Updating Codex…')
+    expect(describeUpdateState({ ...base, status: 'failed', message: 'Update failed.' }, 'Codex')).toBe(
+      'Update failed.',
+    )
+    expect(describeUpdateState({ ...base, status: 'unchanged' }, 'Codex')).toBe('Codex is already up to date.')
+  })
+
+  it('formats the last check time', () => {
+    const now = Date.parse('2026-11-24T12:00:00.000Z')
+    expect(formatLastChecked(null, now)).toBe('Never checked')
+    expect(formatLastChecked('2026-11-24T11:59:40.000Z', now)).toBe('Checked just now')
+    expect(formatLastChecked('2026-11-24T11:57:00.000Z', now)).toBe('Checked 3 minutes ago')
+    expect(formatLastChecked('2026-11-24T09:00:00.000Z', now)).toBe('Checked 3 hours ago')
+    expect(formatLastChecked('2026-11-22T12:00:00.000Z', now)).toBe('Checked 2 days ago')
+  })
+
+  it('takes the newest check time across rows', () => {
+    expect(latestCheckedAt(null)).toBeNull()
+    const older = { ...maintenance('claude'), checkedAt: '2026-11-23T10:00:00.000Z' }
+    expect(latestCheckedAt([older, maintenance('codex'), { ...maintenance('goose'), checkedAt: null }])).toBe(
+      '2026-11-24T10:00:00.000Z',
+    )
+  })
+})
+
+describe('runtime validation', () => {
+  it('accepts an empty or reasonable binary path and rejects NUL', () => {
+    expect(binaryPathIssue('')).toBeNull()
+    expect(binaryPathIssue('~/bin/claude')).toBeNull()
+    expect(binaryPathIssue('bad\0path')).not.toBeNull()
+  })
+
+  it('rejects credential-looking launch arguments and ignores blank lines', () => {
+    expect(launchArgsIssue(['--model', 'x', ''])).toBeNull()
+    expect(launchArgsIssue(['--api-key=abc'])).not.toBeNull()
+  })
+})
+
+describe('environment drafts', () => {
+  const saved = [
+    { name: 'PLAIN', sensitive: false as const, value: 'x' },
+    { name: 'SECRET', sensitive: true as const, value: { redacted: true as const } },
+  ]
+
+  it('sends an untouched sensitive value back as redacted', () => {
+    const result = environmentDraftsToInput(environmentToDrafts(saved))
+    expect(result).toEqual({
+      ok: true,
+      environment: [
+        { name: 'PLAIN', sensitive: false, value: 'x' },
+        { name: 'SECRET', sensitive: true, value: { redacted: true } },
+      ],
+    })
+    if (result.ok) expect(isEnvironmentUnchanged(result.environment, saved)).toBe(true)
+  })
+
+  it('sends a replaced sensitive value as plaintext', () => {
+    const drafts = environmentToDrafts(saved).map(draft =>
+      draft.name === 'SECRET' ? editEnvironmentDraftValue(draft, 'new') : draft,
+    )
+    const result = environmentDraftsToInput(drafts)
+    expect(result.ok && result.environment[1]).toEqual({ name: 'SECRET', sensitive: true, value: 'new' })
+    if (result.ok) expect(isEnvironmentUnchanged(result.environment, saved)).toBe(false)
+  })
+
+  it('requires the value again after renaming a stored secret or un-marking it', () => {
+    const secret = environmentToDrafts(saved).find(draft => draft.name === 'SECRET')
+    if (!secret) throw new Error('missing draft')
+    const renamed = renameEnvironmentDraft(secret, 'OTHER')
+    expect(environmentDraftsToInput([renamed])).toEqual({ ok: false, message: 'Enter a value for OTHER.' })
+    const plain = setDraftSensitive(secret, false)
+    expect(plain).toMatchObject({ sensitive: false, stored: false, value: '' })
+  })
+
+  it('validates names and duplicates, and skips blank rows', () => {
+    const draft = (name: string, value = ''): ReturnType<typeof emptyEnvironmentDraft> => ({
+      ...emptyEnvironmentDraft(name),
+      name,
+      value,
+    })
+    expect(environmentDraftsToInput([emptyEnvironmentDraft('a')])).toEqual({ ok: true, environment: [] })
+    expect(environmentDraftsToInput([draft('1BAD')]).ok).toBe(false)
+    expect(environmentDraftsToInput([draft('HAS-DASH')]).ok).toBe(false)
+    expect(environmentDraftsToInput([draft('A'), draft('A')])).toMatchObject({ ok: false })
+    expect(environmentDraftsToInput([{ ...emptyEnvironmentDraft('x'), value: 'v' }])).toEqual({
+      ok: false,
+      message: 'Every variable needs a name.',
+    })
+    expect(environmentDraftsToInput([draft('_OK_1', 'v')])).toMatchObject({ ok: true })
+  })
+
+  it('keeps unsaved rows when the stored view changes and the ids of saved ones', () => {
+    const current = [
+      { ...emptyEnvironmentDraft('row-a'), name: 'A', value: '1' },
+      { ...emptyEnvironmentDraft('row-new'), name: 'NEW' },
+    ]
+    const next = reconcileEnvironmentDrafts(current, [{ name: 'A', sensitive: false, value: '1' }])
+    expect(next.map(draft => [draft.id, draft.name])).toEqual([
+      ['row-a', 'A'],
+      ['row-new', 'NEW'],
+    ])
+  })
+})
+
+describe('models', () => {
+  const discovered = [
+    { id: 'a', label: 'Model A' },
+    { id: 'b', label: 'Model B' },
+    { id: 'c', label: 'Model C' },
+  ]
+  const preferences = { hidden: [], favorites: [], order: [], customModels: [] }
+
+  it('lists discovered models then custom ones in discovery order', () => {
+    const list = buildModelList({
+      discovered,
+      preferences: { ...preferences, customModels: [{ slug: 'x', name: 'Mine' }] },
+    })
+    expect(list.rows.map(entry => entry.slug)).toEqual(['a', 'b', 'c', 'x'])
+    expect(list.rows[3]).toMatchObject({ isCustom: true, name: 'Mine', hidden: false })
+  })
+
+  it('orders by the saved order and groups favourites first and hidden last', () => {
+    const list = buildModelList({
+      discovered,
+      preferences: { ...preferences, order: ['c', 'a'], favorites: ['b'], hidden: ['c'] },
+    })
+    expect(list.rows.map(entry => [entry.slug, entry.group])).toEqual([
+      ['b', 'favorite'],
+      ['a', 'visible'],
+      ['c', 'hidden'],
+    ])
+  })
+
+  it('never hides custom models and lists favourites the Harness no longer reports', () => {
+    const list = buildModelList({
+      discovered,
+      preferences: { ...preferences, hidden: ['x'], customModels: [{ slug: 'x' }], favorites: ['gone'] },
+    })
+    expect(list.rows.find(entry => entry.slug === 'x')?.hidden).toBe(false)
+    expect(list.rows.find(entry => entry.slug === 'gone')).toMatchObject({ unreported: true, favorite: true })
+  })
+
+  it('moves a model within its group and updates the full order', () => {
+    const list = buildModelList({ discovered, preferences: { ...preferences, favorites: ['c'] } })
+    expect(list.rows.map(entry => entry.slug)).toEqual(['c', 'a', 'b'])
+    expect(moveModel(list, 'b', -1)).toEqual(['b', 'a', 'c'])
+    expect(moveModel(list, 'c', 1)).toEqual(list.baseOrder)
+    expect(list.rows.find(entry => entry.slug === 'a')).toMatchObject({ canMoveUp: false, canMoveDown: true })
+  })
+
+  it('filters by name or slug and counts what is shown', () => {
+    const list = buildModelList({ discovered, preferences: { ...preferences, hidden: ['b'], favorites: ['a'] } })
+    expect(filterModelRows(list.rows, ' model b ').map(entry => entry.slug)).toEqual(['b'])
+    expect(filterModelRows(list.rows, '').length).toBe(3)
+    const counts = modelCounts(list)
+    expect(counts).toEqual({ total: 3, shown: 2, hidden: 1, favorites: 1, custom: 0 })
+    expect(modelCountsLabel(counts)).toBe('2 of 3 shown, 1 favorite')
+  })
+
+  it('hides or shows every discovered model without touching custom or other hidden slugs', () => {
+    const list = buildModelList({ discovered, preferences: { ...preferences, customModels: [{ slug: 'x' }] } })
+    expect(nextHiddenForBulk(list, ['other'], true).sort()).toEqual(['a', 'b', 'c', 'other'])
+    expect(nextHiddenForBulk(list, ['a', 'b', 'other'], false)).toEqual(['other'])
+  })
+
+  it('orders unlisted items after listed ones, stably', () => {
+    expect(applyModelOrder([{ slug: 'a' }, { slug: 'b' }, { slug: 'c' }], ['c']).map(item => item.slug)).toEqual([
+      'c',
+      'a',
+      'b',
+    ])
+    expect(toggleSlug(['a'], 'b', true)).toEqual(['a', 'b'])
+    expect(toggleSlug(['a', 'b'], 'a', false)).toEqual(['b'])
+  })
+
+  it('validates custom model slugs and rejects duplicates', () => {
+    const taken = new Set(['a', 'x'])
+    expect(checkCustomModel({ slug: ' ', name: '' }, taken, null)).toMatchObject({ ok: false })
+    expect(checkCustomModel({ slug: 'a', name: '' }, taken, null)).toEqual({
+      ok: false,
+      message: '"a" is already in the list.',
+    })
+    expect(checkCustomModel({ slug: 'x', name: 'X' }, taken, 'x')).toEqual({
+      ok: true,
+      model: { slug: 'x', name: 'X' },
+    })
+    expect(checkCustomModel({ slug: 'new', name: 'new' }, taken, null)).toEqual({ ok: true, model: { slug: 'new' } })
+    expect(checkCustomModel({ slug: 'a\0b', name: '' }, taken, null)).toMatchObject({ ok: false })
+  })
+})

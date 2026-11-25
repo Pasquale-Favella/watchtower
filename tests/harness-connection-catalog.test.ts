@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -171,6 +174,33 @@ describe('detected Harness connection catalog', () => {
     expect(catalog([instance()]).connections[0]?.id).toBe(path.connections[0]?.id)
   })
 
+  it.each(['fixture', 'claude'])('keeps the detected %s connection ID for a realpath-equivalent override', kind => {
+    const root = mkdtempSync(join(process.cwd(), '.harness-identity-'))
+    try {
+      const pathDirectory = join(root, 'path')
+      const aliasDirectory = join(root, 'alias')
+      mkdirSync(pathDirectory)
+      symlinkSync(pathDirectory, aliasDirectory, 'junction')
+      const detected = join(pathDirectory, 'agent.exe')
+      const override = join(aliasDirectory, 'agent.exe')
+      const distinct = join(root, 'other.exe')
+      writeFileSync(detected, '')
+      writeFileSync(distinct, '')
+      const build = (binaryOverride?: string) =>
+        catalog([instance({ kind, bin: binaryOverride ?? detected, binaryOverride }, kind)], {
+          specs: [spec({ kind })],
+          commandExists: () => detected,
+        })
+
+      const id = build().connections[0]?.id
+      expect(id).toEqual(expect.any(String))
+      expect(build(override).connections[0]?.id).toBe(id)
+      expect(build(distinct).connections[0]?.id).not.toBe(id)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('keeps same-kind installations with distinct identity and executable paths separate', () => {
     const result = catalog([
       instance({ bin: '/one/fixture-acp' }, 'fixture:one'),
@@ -287,6 +317,51 @@ describe('detected Harness connection catalog', () => {
     })
     expect(after.connections[0]?.id).toBe(before.connections[0]?.id)
     expect(after.connections[0]).toMatchObject({ command: 'D:\\tools\\v2\\codex.exe' })
+  })
+
+  it('uses a distinct native ID for an override and excludes disabled Codex', async () => {
+    const commandExists = () => {
+      throw new Error('PATH lookup failed')
+    }
+    const loadOverride = (binaryOverride: string) =>
+      Effect.runPromise(
+        discoverNativeHarnessExecutables({ platform: 'win32', binaryOverride, commandExists }).pipe(
+          Effect.provide(nativeProbeLayer()),
+        ),
+      )
+    const first = await loadOverride('C:\\tools\\codex.exe')
+    const second = await loadOverride('C:\\other\\codex.exe')
+    expect(first).toHaveLength(1)
+    expect(second).toHaveLength(1)
+    const one = catalog([], { nativeExecutables: first })
+    const two = catalog([], { nativeExecutables: second })
+    expect(one.connections[0]?.id).not.toBe(two.connections[0]?.id)
+    expect(one.connections[0]?.id).toBe(catalog([], { nativeExecutables: first }).connections[0]?.id)
+    expect(
+      catalog([instance({ kind: 'codex', unavailable: { status: 'disabled', message: 'Disabled' } })], {
+        nativeExecutables: first,
+      }).connections,
+    ).toEqual([])
+  })
+
+  it('accepts a validated Codex override that retains the managed PATH connection ID', async () => {
+    const path = 'C:\\tools\\codex.exe'
+    const binaryOverride = 'C:\\alias\\codex.exe'
+    const nativeExecutables = await Effect.runPromise(
+      discoverNativeHarnessExecutables({
+        platform: 'win32',
+        commandExists: () => path,
+        resolveNativeExecutable: candidate => candidate,
+        realpath: () => path,
+        binaryOverride,
+      }).pipe(Effect.provide(nativeProbeLayer())),
+    )
+    const before = catalog([], { nativeExecutables: await validatedExecutables(path) })
+    const after = catalog([instance({ kind: 'codex', binaryOverride })], { nativeExecutables })
+    expect(after.connections).toMatchObject([{ id: before.connections[0]?.id, command: binaryOverride }])
+    expect(
+      catalog([instance({ kind: 'codex', binaryOverride: 'C:\\other\\codex.exe' })], { nativeExecutables }).connections,
+    ).toEqual([])
   })
 
   it('ignores detected harnesses without a trusted ACP adapter', () => {

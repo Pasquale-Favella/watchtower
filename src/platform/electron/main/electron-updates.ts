@@ -5,6 +5,7 @@ import * as FileSystem from 'effect/FileSystem'
 import * as Schema from 'effect/Schema'
 import electronUpdater, { type AppUpdater, type ProgressInfo } from 'electron-updater'
 
+import { extractReleaseInfo } from '@/platform/electron/main/release-notes.js'
 import { UpdateError, type UpdateSource } from '@/platform/electron/main/updates.js'
 
 const metadataSchema = Schema.fromJsonString(
@@ -77,7 +78,11 @@ export const acquireElectronUpdates = Effect.fn('acquireElectronUpdates')(functi
             Effect.flatMap(result => {
               if (!result) return Effect.fail(new UpdateError({ code: 'check-failed' }))
               return Schema.decodeUnknownEffect(versionSchema)(result.updateInfo.version).pipe(
-                Effect.map(version => ({ version, available: result.isUpdateAvailable })),
+                Effect.map(version => ({
+                  version,
+                  available: result.isUpdateAvailable,
+                  ...extractReleaseInfo(result.updateInfo),
+                })),
                 Effect.mapError(() => new UpdateError({ code: 'invalid-update' })),
               )
             }),

@@ -41,7 +41,29 @@ describe('update platform policy', () => {
       )
       expect(source.driver).not.toBeNull()
       if (!source.driver) throw new Error('Installed app should have an updater')
-      expect(await Effect.runPromise(source.driver.check)).toEqual({ version: '0.3.0', available: true })
+      expect(await Effect.runPromise(source.driver.check)).toEqual({
+        version: '0.3.0',
+        available: true,
+        releaseName: null,
+        releaseNotes: null,
+        releaseDate: null,
+      })
+      checkForUpdates.mockResolvedValue({
+        isUpdateAvailable: true,
+        updateInfo: {
+          version: '0.3.0',
+          releaseName: 'Watchtower 0.3.0',
+          releaseNotes: '<h2>Changes</h2><ul><li>One</li></ul><script>alert(1)</script>',
+          releaseDate: '2026-11-20T10:00:00.000Z',
+        },
+      })
+      expect(await Effect.runPromise(source.driver.check)).toEqual({
+        version: '0.3.0',
+        available: true,
+        releaseName: 'Watchtower 0.3.0',
+        releaseNotes: '## Changes\n\n- One',
+        releaseDate: '2026-11-20T10:00:00.000Z',
+      })
       checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: '0.3.0-beta.1' } })
       expect(await Effect.runPromise(Effect.flip(source.driver.check))).toMatchObject({ code: 'invalid-update' })
       checkForUpdates.mockRejectedValue(new Error('raw transport error with private paths'))
