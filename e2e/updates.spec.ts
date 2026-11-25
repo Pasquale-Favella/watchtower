@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Locator, test } from '@playwright/test'
 
 import { dismissOnboarding, withApp } from './app'
 import { invokeRpc } from './rpc-probe'
@@ -120,4 +120,36 @@ test('real updater verifies downloads and rejects a mismatched checksum', async 
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())))
   }
+})
+
+test('About toggles automatic update checks and keeps the choice across a reload', async () => {
+  await withApp(async ({ window }) => {
+    await dismissOnboarding(window)
+    const openUpdatesPane = async () => {
+      await window.getByRole('button', { name: 'Settings', exact: true }).click()
+      const dialog = window.getByRole('dialog', { name: 'Settings', exact: true })
+      await expect(dialog).toBeVisible()
+      await dialog.getByRole('button', { name: 'General', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Appearance & updates', exact: true }).click()
+      return dialog
+    }
+    const automatic = (dialog: Locator) =>
+      dialog.getByRole('switch', { name: 'Automatically check for updates', exact: true })
+
+    let dialog = await openUpdatesPane()
+    await expect(automatic(dialog)).toBeChecked()
+    await expect(dialog.getByText(/Checks at launch and every 4 hours/)).toBeVisible()
+    await automatic(dialog).click()
+    await expect(automatic(dialog)).not.toBeChecked()
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(dialog).toBeHidden()
+
+    await window.reload()
+    await expect(window.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
+    dialog = await openUpdatesPane()
+    await expect(automatic(dialog)).not.toBeChecked()
+    await automatic(dialog).click()
+    await expect(automatic(dialog)).toBeChecked()
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click()
+  })
 })

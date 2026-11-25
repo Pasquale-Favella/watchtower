@@ -2,7 +2,7 @@
 
 This guide covers day-to-day use: keyboard shortcuts, the Workspace sidebar,
 the period and provider scope that every Analytics view shares, what each of
-the eight Analytics sections shows, and Settings.
+the eight Analytics sections shows, Settings, and updates.
 
 ## Keyboard shortcuts
 
@@ -63,6 +63,39 @@ an answer, delegating, or done. Search covers the loaded chats and Project names
 
 The [Workspace browser](workspace-browser.md) guide covers the Task browser
 and the agent's browser tools.
+
+## Updates
+
+The sidebar footer has two icon buttons. **Settings** opens Settings (`Mod+,`).
+**Updates** shows what is waiting and runs the next step when you click it.
+Hover or focus it for a short summary.
+
+- **Check for updates** looks for a newer Watchtower release and asks each
+  coding agent CLI for its latest version. Nothing is downloaded or installed.
+- **Update available** downloads the new release when you click it. When the
+  download is ready, the button offers **Restart to update**. It asks first,
+  then closes Watchtower, installs the update and opens it again.
+- **Update everything** appears when at least one coding agent can be updated
+  with one click. It lists the app update and each agent update with its own
+  checkbox. Coding agents update first, one package manager command each, then
+  Watchtower downloads its own update and asks to restart.
+- **What's new** shows the release notes of an available update in the Updates
+  popover. Settings > General > Appearance & updates shows the same notes in a
+  **What's new** dialog, with a link to the release page.
+- **Harness update pill**: while a coding agent updates, a pill above the footer
+  shows its progress. When the update finishes, the pill reports success for a
+  few seconds. A failure stays until you dismiss it. Click the pill to open
+  Settings > Workspace > Providers.
+
+**What is checked, and when.** Watchtower checks for updates at launch and every
+4 hours. The app check reads release information from GitHub Releases. The
+coding agent check asks each installed CLI for its latest version through the
+package manager or self-updater you already use (npm, pnpm, bun, yarn, Homebrew,
+or the CLI's own update command). Watchtower adds no request of its own for
+agent versions. Downloads and installs always wait for your click, and so does
+every coding agent update. To stop the automatic checks, turn off **Automatically
+check for updates** under Settings > General > Appearance & updates. The manual
+check buttons keep working.
 
 ## Scope: period and provider
 
@@ -200,9 +233,11 @@ picker and Harness Connections work as they do in Workspace.
 
 **General**
 
-- **Appearance & updates** sets the light, dark or system theme. It also holds
-  the explicit update check, download and restart-to-install controls.
-  Unsupported installations offer a release-page link. See
+- **Appearance & updates** sets the light, dark or system theme. It also shows
+  the app version and update status, the **Check for updates**, **Download update**
+  and **Restart to install** controls, and the **What's new** notes. The
+  **Automatically check for updates** switch is on by default; see
+  [Updates](#updates). Unsupported installations offer a release-page link. See
   [app updates](releases.md).
 - **Privacy & data** shows where data is stored, the database, data and pricing
   cache sizes, and offers a full data wipe (config survives).
@@ -214,8 +249,9 @@ picker and Harness Connections work as they do in Workspace.
 - **Display & scanning** sets the display currency, the default period, the
   background scan cadence (Manual, 30s, 1m, 3m, 5m, 10m) and the Claude config
   directories the scanner aggregates
-- **Providers** lists the tools detected on this machine and their data
-  locations
+- **Sources** lists the tools detected on this machine and their data
+  locations. The coding agents Watchtower runs are configured under
+  Workspace > Providers.
 - **Pricing** sets input/output rates (USD per 1M tokens) for any model; the
   ledger stores raw tokens, so display cost recomputes on read
 - **Model aliases** map an unpriced or renamed model to a priced one
@@ -232,3 +268,34 @@ picker and Harness Connections work as they do in Workspace.
 - **Source control** shows which Git and hosting integrations were found
   (rescan on demand), whether GitHub is offered, and the default pull request
   merge method (squash, merge commit or rebase)
+- **Providers** configures each coding agent Watchtower can run (a Harness).
+  Pick one from the list; agents that were not found are under **More**. Each
+  one has:
+  - **Enabled**: a disabled agent is not detected as available and is left out
+    of the model picker. Its existing chats are kept.
+  - **Display name** and **Accent colour**: how the agent is named and tinted in
+    the picker and the sidebar. Reset either one to go back to the default.
+  - **Binary path**: the executable to run instead of the one found on PATH.
+    Leave it empty to look it up on PATH; a leading `~` is expanded.
+  - **Launch arguments**: extra arguments, one per line. Credentials belong in
+    environment variables, not here.
+  - **Environment**: variables passed to the agent when it starts. Names use
+    letters, digits and underscores. Mark a variable **Sensitive** to store its
+    value encrypted on this machine, with the operating system's secure storage.
+    A stored value is never shown again; type a new one to replace it. Where
+    secure storage is unavailable, sensitive variables cannot be saved.
+  - **Models**: the models the agent lists. Show or hide each one, favourite the
+    ones to pin first, move rows up or down, and add custom model names the
+    agent does not list yet. The agent's own list stays authoritative for
+    everything else.
+  - **Status**: ready, needs attention or not installed, with the version,
+    sign-in state and when it was last checked. **Refresh** re-detects every
+    agent and re-reads its status.
+  - **Updates**: the installed version against the latest one. **Check** asks the
+    agent's own package manager or updater. **Update now** runs the update when
+    Watchtower can run it for that installation. Otherwise the manual update
+    command is shown, with a copy button. **Check for updates** and **Update all**
+    do the same for every agent at once.
+  - **Reset to defaults** clears the name, colour, binary path, arguments,
+    variables and model choices of that agent, after a confirmation. Chats are
+    never deleted.

@@ -164,6 +164,10 @@ test('development StrictMode shares bootstrap ownership and disposes the window 
       installSupported: true,
       progress: phase === 'downloading' ? 50 : phase === 'ready' ? 100 : null,
       message: null,
+      releaseName: null,
+      releaseNotes: null,
+      releaseDate: null,
+      checkedAt: null,
     })
     const updatePane = () =>
       activePage.evaluate(() => {

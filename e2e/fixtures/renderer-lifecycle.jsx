@@ -11,6 +11,7 @@ import { initializeRendererWindow, RendererRoot } from '@/renderer/app/renderer-
 import { rendererRuntimeOwner } from '@/renderer/app/renderer-runtime'
 import { navigationReadinessAtom } from '@/renderer/stores/subscribe'
 import { AboutSection } from '@/renderer/features/settings/AboutSection'
+import { SidebarUpdateButton } from '@/renderer/features/updates/SidebarUpdateButton'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
 
 const counts = {
@@ -70,6 +71,7 @@ const updateStatus = {
   message: null,
 }
 let setUpdatesVisible = () => {}
+let setSidebarUpdateVisible = () => {}
 const reply = (generation, frame) => {
   const message = JSON.stringify(frame)
   for (const listener of rpcMessages.get(generation) ?? []) listener(message)
@@ -136,6 +138,9 @@ const readNative = async (tag, request, generation) => {
       break
     case 'updates:status':
       value = updateStatus
+      break
+    case 'harnessSettings:get':
+      value = { automaticUpdateChecks: true, encryptionAvailable: true, harnesses: {} }
       break
     default:
       counts.unexpectedRequests.push(tag)
@@ -235,6 +240,8 @@ function Probe() {
   useAppBootstrap()
   const [updatesVisible, setVisible] = useState(false)
   setUpdatesVisible = setVisible
+  const [sidebarUpdateVisible, setSidebarVisible] = useState(false)
+  setSidebarUpdateVisible = setSidebarVisible
   const state = useAtomValue(scanStateAtom)
   const { formatUsd } = useCurrencyFormatter()
   useEffect(() => {
@@ -249,6 +256,7 @@ function Probe() {
     <>
       <div data-ready={state.hydrated}>{formatUsd(10)}</div>
       {updatesVisible && <AboutSection />}
+      {sidebarUpdateVisible && <SidebarUpdateButton />}
     </>
   )
 }
@@ -268,6 +276,7 @@ window.lifecycleProbe = {
   setCurrency: nextCurrency => publishLifecycle({ _tag: 'CurrencyChanged', currency: nextCurrency }),
   showUpdatesPane: () => setUpdatesVisible(true),
   hideUpdatesPane: () => setUpdatesVisible(false),
+  showSidebarUpdate: () => setSidebarUpdateVisible(true),
   publishUpdate: status => publishLifecycle({ _tag: 'UpdateChanged', status }),
   dispose: () => {
     root.unmount()

@@ -473,6 +473,20 @@ Application runtime ownership remains a repository rule. Effect-aware tests use
 `@effect/vitest`; specialized virtual-clock windows and real-time hang bounds
 remain where they test cancellation or retries.
 
+### Harness settings and maintenance
+
+Harness Settings (enablement, binary path, launch arguments, environment, model
+preferences and custom models) are owned by the main process, because detection,
+the connection catalog and spawn all run there. They persist in
+`harness-settings.json` under the user data directory. Sensitive environment
+values are encrypted with Electron `safeStorage` behind the `SecretCipher` port,
+and they come back to the renderer only redacted. The renderer reads and writes
+them through the `harnessSettings:*` RPC group. Harness maintenance (version
+advisories and the gated update runner) and app update status follow the same
+pattern through `harnessMaintenance:*` and `updates:*`, with lifecycle events
+keeping each window current. See
+[ADR 0048](./adr/0048-harness-settings-and-maintenance.md).
+
 ## Architecture decisions
 
 Key decisions are recorded as ADRs in [`docs/adr`](./adr) and referenced

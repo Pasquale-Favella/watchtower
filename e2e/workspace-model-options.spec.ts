@@ -91,7 +91,9 @@ test('scratch chat keeps native model, effort, mode, and permission choices exac
     const trigger = newChat.getByRole('button', { name: 'Agent and model', exact: true })
     await expect(trigger).toHaveText('Fixture modelHigh')
     await trigger.hover()
-    await expect(window.getByRole('tooltip', { name: 'Fixture model \u00b7 High', exact: true })).toBeVisible()
+    await expect(
+      window.getByRole('tooltip', { name: 'Gemini CLI \u00b7 Fixture model \u00b7 High', exact: true }),
+    ).toBeVisible()
 
     await prompt.fill('Check this scratch workspace')
     await prompt.press('Enter')
