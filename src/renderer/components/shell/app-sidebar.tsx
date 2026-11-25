@@ -6,6 +6,7 @@ import { type AppVertical, navigateToSection, sectionForPath } from '@/renderer/
 import { SECTION_ICONS } from '@/renderer/app/section-icons'
 import { displayShortcutForAction, NAV_SECTIONS, shortcutForAction } from '@/renderer/app/shortcuts'
 import { WatchtowerIcon } from '@/renderer/components/shell/WatchtowerIcon'
+import { Button } from '@/renderer/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,6 +15,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
+import { Kbd } from '@/renderer/components/ui/kbd'
 import {
   Sidebar,
   SidebarContent,
@@ -28,7 +30,10 @@ import {
   SidebarRail,
   useSidebar,
 } from '@/renderer/components/ui/sidebar'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { useSettingsDialogStore } from '@/renderer/features/settings/use-settings-dialog-store'
+import { HarnessUpdatePill, UpdateRestartNotice } from '@/renderer/features/updates/HarnessUpdatePill'
+import { SidebarUpdateButton } from '@/renderer/features/updates/SidebarUpdateButton'
 import { WorkspaceSidebar } from '@/renderer/features/workspace/WorkspaceSidebar'
 import { PERIOD_LABELS } from '@/renderer/shared/lib/settings-constants'
 import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
@@ -132,10 +137,44 @@ function AnalyticsScopeCaption() {
   )
 }
 
-export function AppSidebar(props: ComponentProps<typeof Sidebar>) {
-  const { vertical } = useAppVerticalStore()
+/** Footer utility row: a Settings icon button and the Update button to its right (stacked when the sidebar is collapsed). */
+function SidebarUtilityRow() {
   const { showSettings } = useSettingsDialogStore()
   const { isMobile, setOpenMobile } = useSidebar()
+  const shortcut = displayShortcutForAction('settings')
+
+  return (
+    <div className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Settings"
+              className="text-sidebar-foreground/80 hover:text-sidebar-foreground"
+              onClick={() => {
+                showSettings()
+                if (isMobile) setOpenMobile(false)
+              }}
+            />
+          }
+        >
+          <Settings />
+        </TooltipTrigger>
+        <TooltipContent side="top">
+          Settings
+          {shortcut && <Kbd>{shortcut}</Kbd>}
+        </TooltipContent>
+      </Tooltip>
+      <SidebarUpdateButton />
+    </div>
+  )
+}
+
+export function AppSidebar(props: ComponentProps<typeof Sidebar>) {
+  const { vertical } = useAppVerticalStore()
 
   return (
     <Sidebar collapsible="icon" {...props}>
@@ -145,24 +184,9 @@ export function AppSidebar(props: ComponentProps<typeof Sidebar>) {
       <SidebarContent>{vertical === 'workspace' ? <WorkspaceSidebar /> : <AnalyticsNavigation />}</SidebarContent>
       <SidebarFooter>
         {vertical === 'analytics' && <AnalyticsScopeCaption />}
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              aria-label="Settings"
-              tooltip="Settings"
-              onClick={() => {
-                showSettings()
-                if (isMobile) setOpenMobile(false)
-              }}
-            >
-              <Settings />
-              <span>Settings</span>
-              <span className="text-muted-foreground ml-auto font-mono text-[10px] font-normal tracking-normal group-data-[collapsible=icon]:hidden">
-                {displayShortcutForAction('settings')}
-              </span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
+        <UpdateRestartNotice />
+        <HarnessUpdatePill />
+        <SidebarUtilityRow />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
