@@ -21,6 +21,7 @@ export const acpRegistryRpcMessages = {
   'install-failed': 'The agent could not be installed.',
   busy: 'This agent is already being installed.',
   'uninstall-failed': 'The agent could not be removed.',
+  'in-use': 'A provider still uses this agent. Remove that provider first.',
 } as const
 
 export class AcpRegistryRpcError extends Schema.TaggedError<AcpRegistryRpcError>()('AcpRegistryRpcError', {
@@ -35,6 +36,7 @@ export class AcpRegistryRpcError extends Schema.TaggedError<AcpRegistryRpcError>
     'install-failed',
     'busy',
     'uninstall-failed',
+    'in-use',
   ]),
   message: Schema.String,
 }) {}
@@ -53,7 +55,7 @@ export const AcpRegistryRpcGroup = RpcGroup.make(
     success: acpRegistryPreparedAgentSchema,
     error: AcpRegistryRpcError,
   }),
-  /** Removes the agent's managed files. Instances that use it stay configured and show it as missing. */
+  /** Removes the agent's managed files. Refuses with `in-use` while a Harness Instance still uses the agent. */
   Rpc.make('acpRegistry:uninstall', {
     payload: acpRegistryUninstallInputSchema,
     success: acpRegistryUninstallResultSchema,
