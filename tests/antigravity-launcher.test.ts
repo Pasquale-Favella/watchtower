@@ -204,4 +204,39 @@ describe('Antigravity launch resolver', () => {
     expect(new Set(paths).size).toBe(2)
     for (const path of paths) await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
   })
+
+  it('never creates or fixes a temp directory at resolution; each session acquires and removes its own', async () => {
+    const binaryPath = await createExecutable(join(userData, name))
+    const resolve = () =>
+      Effect.runPromise(
+        makeAntigravityLauncher({ userData })({
+          instanceId: 'demo',
+          instance: { driver: 'antigravity', config: { binaryPath } },
+          environment: {},
+          secrets: {},
+        }),
+      )
+    const [first, second] = [await resolve(), await resolve()]
+    for (const launch of [first, second]) {
+      expect(Object.keys(launch.env).filter(key => /^(TEMP|TMP|TMPDIR)$/i.test(key))).toEqual([])
+      expect(launch.prepareSession).toBeDefined()
+    }
+    await expect(stat(join(userData, 'harnesses', 'antigravity-temp'))).rejects.toMatchObject({ code: 'ENOENT' })
+    const sessions = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const paths: string[] = []
+          for (const launch of [first, second]) {
+            const env = yield* launch.prepareSession!
+            const path = env.TEMP ?? env.TMPDIR
+            expect((yield* Effect.promise(() => stat(path!))).isDirectory()).toBe(true)
+            paths.push(path!)
+          }
+          return paths
+        }),
+      ),
+    )
+    expect(new Set(sessions).size).toBe(2)
+    for (const path of sessions) await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
 })

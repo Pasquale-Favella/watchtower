@@ -2,6 +2,7 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
+import type * as Scope from 'effect/Scope'
 
 import type { StoredHarnessInstance } from '@/shared/schemas/harness-settings.js'
 
@@ -17,6 +18,9 @@ export interface HarnessLaunch {
   readonly cwd?: string
   /** Version reported by the resolver (managed release record or registry version), when known. */
   readonly version?: string
+  /** Per-process resources acquired in the Scope of the process that runs this launch (created on start, released
+   *  on exit). Its variables are layered over `env`. Resolution and detection never run it. */
+  readonly prepareSession?: Effect.Effect<Readonly<Record<string, string>>, HarnessLaunchUnavailable, Scope.Scope>
 }
 
 /** Why an instance cannot launch. `message` is a fixed, user-facing sentence with no paths or secrets. */

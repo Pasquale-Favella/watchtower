@@ -313,6 +313,53 @@ describe('harness instances in the store', () => {
     expect(outcome.unknown).toMatchObject({ _tag: 'Failure', failure: { code: 'unknown-instance' } })
   })
 
+  it('removes an entry kept only because this build cannot decode it, and keeps the others', async () => {
+    const file = settingsFile()
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 2,
+        instances: {
+          future_one: { driver: 'future-driver', config: { x: 1 } },
+          future_two: { driver: 'future-driver' },
+        },
+      }),
+    )
+    const outcome = await run(
+      harnessSettingsFilePersistence(file),
+      Effect.gen(function* () {
+        const store = yield* HarnessSettingsStore
+        yield* store.apply({ _tag: 'remove', instanceId: 'future_one' })
+        const again = yield* Effect.result(store.apply({ _tag: 'remove', instanceId: 'future_one' }))
+        // The id is free again once removed.
+        yield* store.apply({ _tag: 'create', instanceId: 'future_one', instance: { driver: 'codex' } })
+        return { again }
+      }),
+    )
+    expect(outcome.again).toMatchObject({ _tag: 'Failure', failure: { code: 'unknown-instance' } })
+    const written = JSON.parse(readFileSync(file, 'utf8')) as { instances: Record<string, unknown> }
+    expect(written.instances).toEqual({ future_two: { driver: 'future-driver' }, future_one: { driver: 'codex' } })
+  })
+
+  it('reports each applied removal with the instance as it was', async () => {
+    const removals = await run(
+      harnessSettingsFilePersistence(settingsFile()),
+      Effect.gen(function* () {
+        const store = yield* HarnessSettingsStore
+        const fiber = yield* store.removals!.pipe(Stream.take(2), Stream.runCollect, Effect.forkChild)
+        yield* Effect.yieldNow
+        yield* store.apply({ _tag: 'create', instanceId: 'agy_work', instance: { driver: 'antigravity' } })
+        yield* store.apply({ _tag: 'remove', instanceId: 'agy_work' })
+        yield* store.apply({ _tag: 'remove', instanceId: 'antigravity' })
+        return yield* Fiber.join(fiber)
+      }),
+    )
+    expect([...removals]).toEqual([
+      { instanceId: 'agy_work', instance: { driver: 'antigravity' } },
+      { instanceId: 'antigravity', instance: { driver: 'antigravity' } },
+    ])
+  })
+
   it('resets a default instance on remove and synthesizes it again', async () => {
     const outcome = await run(
       harnessSettingsFilePersistence(settingsFile()),

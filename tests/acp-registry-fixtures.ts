@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto'
 import * as nodePath from 'node:path'
 
 import * as NodePath from '@effect/platform-node/NodePath'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
+import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpClientError from 'effect/http/HttpClientError'
 import * as HttpClientResponse from 'effect/http/HttpClientResponse'
@@ -28,9 +30,10 @@ export const CACHE_FILE = nodePath.join(USER_DATA, 'caches', 'acp-registry', 're
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-/** An archive the fake `tar` understands: JSON with the files it contains and an optional raw listing. */
-export function fakeArchive(entries: Record<string, string>, listing?: string): string {
-  return JSON.stringify({ entries, listing })
+/** An archive the fake `tar` understands: JSON with the files it contains, an optional raw listing and an optional
+ *  verbose listing (`tar -tv` or `unzip -Z`); without one, every entry is listed as a regular file. */
+export function fakeArchive(entries: Record<string, string>, listing?: string, verbose?: string): string {
+  return JSON.stringify({ entries, listing, verbose })
 }
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -43,6 +46,7 @@ export function makeMemoryFileSystem() {
   const modes = new Map<string, number>()
   const dirs = new Set<string>()
   const links = new Map<string, string>()
+  const mtimes = new Map<string, number>()
   let temp = 0
   const norm = (path: string) => nodePath.resolve(path)
   const within = (path: string, root: string) => path === root || path.startsWith(root + nodePath.sep)
@@ -56,6 +60,7 @@ export function makeMemoryFileSystem() {
     addDir(nodePath.dirname(norm(path)))
     files.set(norm(path), data)
     if (!modes.has(norm(path))) modes.set(norm(path), mode)
+    mtimes.delete(norm(path))
   }
   const removeTree = (root: string) => {
     for (const key of [...files.keys()]) if (within(key, root)) files.delete(key)
@@ -123,6 +128,12 @@ export function makeMemoryFileSystem() {
           : Effect.fail(notFound('realPath', path)),
       ),
     chmod: (path, mode) => Effect.sync(() => void modes.set(norm(path), mode)),
+    utimes: (path, _atime, mtime) =>
+      Effect.suspend(() => {
+        if (!files.has(norm(path))) return Effect.fail(notFound('utimes', path))
+        mtimes.set(norm(path), new Date(mtime).getTime())
+        return Effect.void
+      }),
     stat: path =>
       Effect.suspend(() => {
         const real = resolveLinks(path)
@@ -131,7 +142,7 @@ export function makeMemoryFileSystem() {
           type: files.has(real) ? 'File' : 'Directory',
           mode: modes.get(real) ?? 0o755,
           size: BigInt(files.get(real)?.byteLength ?? 0),
-          mtime: Option.some(new Date(0)),
+          mtime: Option.some(new Date(mtimes.get(real) ?? 0)),
         }
         return Effect.succeed(info as unknown as FileSystem.File.Info)
       }),
@@ -166,6 +177,7 @@ export function makeMemoryFileSystem() {
     files,
     modes,
     links,
+    mtimes,
     exists,
     read: (path: string) => decoder.decode(files.get(norm(path)) ?? new Uint8Array()),
     write: (path: string, text: string, mode?: number) => writeFile(path, encoder.encode(text), mode),
@@ -174,14 +186,17 @@ export function makeMemoryFileSystem() {
 }
 export type MemoryFileSystem = ReturnType<typeof makeMemoryFileSystem>
 
-type Route = () => { status?: number; body: string } | 'network-error'
+type Route = () => { status?: number; body: string; headers?: Record<string, string> } | 'network-error'
 
 /** Fake HttpClient answering from a route table and counting requests per URL. */
 export function makeFakeHttp(routes: Record<string, Route>) {
   const calls: string[] = []
-  const client = HttpClient.make((request, url) => {
+  /** The fetch `redirect` mode each request ran with. */
+  const redirectModes: Array<RequestRedirect | undefined> = []
+  const client = HttpClient.make((request, url, _signal, fiber) => {
     const href = url.toString()
     calls.push(href)
+    redirectModes.push(Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit)?.redirect)
     const route = routes[href]
     const answer = route ? route() : { status: 404, body: '' }
     if (answer === 'network-error')
@@ -191,10 +206,16 @@ export function makeFakeHttp(routes: Record<string, Route>) {
         }),
       )
     return Effect.succeed(
-      HttpClientResponse.fromWeb(request, new Response(answer.body, { status: answer.status ?? 200 })),
+      HttpClientResponse.fromWeb(
+        request,
+        new Response(answer.body, {
+          status: answer.status ?? 200,
+          ...(answer.headers ? { headers: answer.headers } : {}),
+        }),
+      ),
     )
   })
-  return { layer: Layer.succeed(HttpClient.HttpClient, client), calls, routes }
+  return { layer: Layer.succeed(HttpClient.HttpClient, client), calls, redirectModes, routes }
 }
 
 /** Fake package managers and archivers over the memory file system. */
@@ -204,10 +225,24 @@ export function makeFakeCommands(memory: MemoryFileSystem, overrides: { exitCode
       const exitCode = overrides.exitCode ?? 0
       const name = nodePath.basename(command).replace(/[.](?:exe|cmd)$/i, '')
       if (name === 'tar' || name === 'unzip') {
-        const listingFlag = args.find(arg => /^-t/.test(arg) || arg === '-Z1')
+        const listingFlag = args.find(arg => /^-t/.test(arg) || arg === '-Z1' || arg === '-Z')
         const archivePath = args.find(arg => nodePath.basename(arg) === 'download') ?? ''
-        const archive = JSON.parse(memory.read(archivePath)) as { entries: Record<string, string>; listing?: string }
-        if (listingFlag) return { stdout: archive.listing ?? Object.keys(archive.entries).join('\n'), exitCode }
+        const archive = JSON.parse(memory.read(archivePath)) as {
+          entries: Record<string, string>
+          listing?: string
+          verbose?: string
+        }
+        const names = archive.listing ?? Object.keys(archive.entries).join('\n')
+        if (listingFlag === '-Z' || listingFlag?.startsWith('-tv')) {
+          const regular = names
+            .split('\n')
+            .filter(name => name.trim().length > 0)
+            .map(name => '-rw-r--r--  3.0 unx       12 tx defN 24-Jan-01 00:00 ' + name)
+          const header =
+            listingFlag === '-Z' ? ['Archive:  download', 'Zip file size: 1 bytes, number of entries: 1'] : []
+          return { stdout: archive.verbose ?? [...header, ...regular].join('\n'), exitCode }
+        }
+        if (listingFlag) return { stdout: names, exitCode }
         const into = args.includes('-C') ? args[args.indexOf('-C') + 1] : args[args.indexOf('-d') + 1]
         for (const [entry, content] of Object.entries(archive.entries))
           memory.write(nodePath.join(into, entry), content)

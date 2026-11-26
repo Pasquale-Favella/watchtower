@@ -32,6 +32,7 @@ import {
 } from '@/shared/schemas/harness-auth.js'
 import type { AntigravityAuthMethod } from '@/shared/schemas/harness-driver-config.js'
 
+import { harnessInstanceRuntimeKey } from '../runtime-settings.js'
 import { HarnessSetupActivity, withRelease } from './activity.js'
 import {
   authError,
@@ -130,10 +131,12 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
         ((instanceId, effect) => activity.stopSessions(instanceId).pipe(Effect.andThen(effect)))
       const states = new Map<string, HarnessAuthState>()
       const flows = new Map<string, Flow>()
-      const discovered = new Map<
-        string,
-        { instance: HarnessLauncherInput['instance']; methods: readonly RegistryAuthMethod[] }
-      >()
+      /** Methods a registry agent advertised, keyed by the runtime key of the instance that advertised them. */
+      const discovered = new Map<string, { runtimeKey: string; methods: readonly RegistryAuthMethod[] }>()
+      const discoveredMethods = (instanceId: string, configured: HarnessLauncherInput['instance']) => {
+        const cached = discovered.get(instanceId)
+        return cached?.runtimeKey === harnessInstanceRuntimeKey(configured) ? cached.methods : undefined
+      }
 
       const snapshot = (instanceId: string) => states.get(instanceId) ?? idleHarnessAuthState(instanceId)
       const publish = Effect.fn('HarnessAuth.publish')(function* (id: string, patch: Partial<HarnessAuthState>) {
@@ -167,21 +170,6 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
       const verify = (id: string) =>
         publish(id, { phase: 'verifying', interaction: null, message: 'Checking sign-in.' })
 
-      const discover = Effect.fn('HarnessAuth.discover')(
-        function* (instanceId: string, configured: HarnessLauncherInput['instance']) {
-          const cached = discovered.get(instanceId)
-          if (cached?.instance === configured) return cached.methods
-          const launch = yield* resolve(instanceId, configured)
-          const peer = yield* connect(launch)
-          const advertised = registryAuthMethods(peer.initialized)
-          discovered.set(instanceId, { instance: configured, methods: advertised })
-          return advertised
-        },
-        Effect.scoped,
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.timeoutOrElse({ duration: '15 seconds', orElse: () => Effect.fail(authError('sign-in-failed')) }),
-      )
-
       const waitForAuthorization = (flow: Flow, kind: 'code' | 'loopback') =>
         Effect.fn('HarnessAuth.waitForAuthorization')(function* (authorization: AntigravityAuthorization) {
           if (flow.authorization) return
@@ -205,7 +193,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
         configured: HarnessLauncherInput['instance'],
       ): Effect.fn.Return<void, HarnessAuthRpcError, ProcessRequirements> {
         const resolution = yield* resolve(flow.instanceId, configured)
-        const launch = yield* prepareSetupLaunch(options.userData, resolution)
+        const launch = yield* prepareSetupLaunch(resolution)
         if (flow.methodId === 'oauth-personal') {
           yield* loginWithCode(launch, waitForAuthorization(flow, 'code'), Deferred.await(flow.code))
           if (!(yield* Deferred.isDone(flow.code))) return yield* authError('sign-in-failed')
@@ -234,7 +222,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
         const launch = yield* resolve(flow.instanceId, configured)
         const { rpc, initialized } = yield* connect(launch)
         const advertised = registryAuthMethods(initialized)
-        discovered.set(flow.instanceId, { instance: configured, methods: advertised })
+        discovered.set(flow.instanceId, { runtimeKey: harnessInstanceRuntimeKey(configured), methods: advertised })
         const method = flow.methodId ? advertised.find(item => item.id === flow.methodId) : advertised[0]
         if (!method) return yield* authError('not-supported')
         yield* publish(flow.instanceId, { methods: advertised.map(registryMethod), methodId: method.id })
@@ -274,16 +262,9 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
               signedIn: existing.methodId === method && existing.signedIn,
             }
           }
-          if (
-            configured.driver !== 'acp-registry' ||
-            (discovered.has(id) && discovered.get(id)?.instance === configured)
-          ) {
-            const cached = discovered.get(id)
-            return cached ? { ...existing, methods: cached.methods.map(registryMethod) } : existing
-          }
-          const advertised = yield* discover(id, configured).pipe(Effect.orElseSucceed(() => []))
-          if (flows.has(id)) return snapshot(id)
-          return { ...snapshot(id), methods: advertised.map(registryMethod) }
+          if (configured.driver !== 'acp-registry') return existing
+          // A state read never starts the agent: its methods are known once a sign-in has started it.
+          return { ...existing, methods: (discoveredMethods(id, configured) ?? []).map(registryMethod) }
         }),
         start: Effect.fn('HarnessAuth.start')(function* ({ instanceId, methodId }) {
           const configured = yield* instance(instanceId)
@@ -304,8 +285,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
               methodId = method
               choices = [methods[method]]
             } else {
-              const cached = discovered.get(instanceId)
-              const advertised = cached?.instance === configured ? cached.methods : []
+              const advertised = discoveredMethods(instanceId, configured) ?? []
               choices = advertised.map(registryMethod)
               methodId ??= configured.config?.authMethodId
               const selected = methodId ? advertised.find(item => item.id === methodId) : advertised[0]
@@ -436,9 +416,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
           const release = activity.acquireAuth(id, configured.driver)
           if (!release) return yield* authError('busy')
           const logout = Effect.gen(function* () {
-            const resolution = yield* resolve(id, configured)
-            const launch =
-              configured.driver === 'antigravity' ? yield* prepareSetupLaunch(options.userData, resolution) : resolution
+            const launch = yield* prepareSetupLaunch(yield* resolve(id, configured))
             const { rpc, initialized } = yield* connect(launch)
             if (!initialized.info && !initialized.agentCapabilities?.auth?.logout)
               return yield* authError('not-supported')

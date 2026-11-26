@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { access, chmod, lstat, mkdir, realpath, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -17,6 +17,7 @@ import {
 import { executablePathEnv, which } from '@/infrastructure/process/executable.js'
 import { DEFAULT_ANTIGRAVITY_AUTH_METHOD } from '@/shared/schemas/harness-driver-config.js'
 
+import { antigravityProfileDirectory } from './profiles.js'
 import { decodeActiveRecord, decodeReleaseRecord, readSmallFile, writeAtomic } from './release.js'
 
 export const antigravityScrubEnvironment = [
@@ -182,20 +183,23 @@ function tempEnvironment(path: string, platform: NodeJS.Platform): Record<string
 }
 
 /** Scope this with the native process. A catalog resolution must not create a run directory. */
-export const acquireAntigravityRunTemp = Effect.fn('acquireAntigravityRunTemp')(function* (userData: string) {
+export const acquireAntigravityRunTemp = Effect.fn('acquireAntigravityRunTemp')(function* (
+  userData: string,
+  platform: NodeJS.Platform = process.platform,
+) {
   const root = resolve(userData, 'harnesses', 'antigravity-temp')
   const path = join(root, randomUUID())
   yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
-        await privateDirectory(root, process.platform)
-        await privateDirectory(path, process.platform)
+        await privateDirectory(root, platform)
+        await privateDirectory(path, platform)
       },
       catch: () => unavailable('unavailable', 'The Antigravity run directory could not be prepared.'),
     }),
     () => Effect.promise(() => rm(path, { recursive: true, force: true }).catch(() => undefined)),
   )
-  return tempEnvironment(path, process.platform)
+  return tempEnvironment(path, platform)
 })
 
 export function makeAntigravityLauncher(options: AntigravityOptions): HarnessLaunchers['Service']['antigravity'] {
@@ -205,13 +209,7 @@ export function makeAntigravityLauncher(options: AntigravityOptions): HarnessLau
     if (issue) return yield* unavailable('invalid-config', issue)
     const auth = antigravityAuthConfig(input)
     const platform = options.platform ?? process.platform
-    const profile = resolve(
-      options.userData,
-      'harnesses',
-      'antigravity',
-      createHash('sha256').update(input.instanceId).digest('hex'),
-    )
-    const temp = resolve(options.userData, 'harnesses', 'antigravity-temp', randomUUID())
+    const profile = antigravityProfileDirectory(options.userData, input.instanceId)
     const env = Object.fromEntries(Object.entries(input.environment).filter(([key]) => !removed.has(key.toUpperCase())))
     const gcp = { project: auth.project || undefined, location: auth.location || undefined }
     yield* Effect.tryPromise({
@@ -227,12 +225,13 @@ export function makeAntigravityLauncher(options: AntigravityOptions): HarnessLau
       ...binary,
       args: ['acp', '--gemini-dir', profile, '--app-data-dir', appData],
       scrubEnv: antigravityScrubEnvironment,
+      // Each process gets its own temp directory, created when it starts and removed when it exits.
+      prepareSession: acquireAntigravityRunTemp(options.userData, platform),
       env: {
         ...env,
         GEMINI_HOME: profile,
         AGY_ACP_FORCE_FILE_STORAGE: '1',
         AGY_CLI_DISABLE_AUTO_UPDATE: '1',
-        ...tempEnvironment(temp, platform),
         ...(auth.method === 'oauth-personal' ? { SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0' } : {}),
         ...(auth.method === 'gemini-api-key' && auth.key ? { GEMINI_API_KEY: auth.key } : {}),
         ...(auth.method === 'agent-platform' && auth.key ? { GOOGLE_API_KEY: auth.key } : {}),

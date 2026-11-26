@@ -2456,14 +2456,19 @@ function defaultTransportFactory(
     }
     const { command, argsJson = [], nodeRuntime } = configuration.success
     const runtime = options.runtime
-    const env = runtime
-      ? harnessSpawnEnvironment([...scrubEnvironment, ...runtime.scrubEnv, 'ELECTRON_RUN_AS_NODE'], {
-          ...(nodeRuntime ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-          ...runtime.environment,
-        })
-      : acpSpawnEnvironment(scrubEnvironment, nodeRuntime)
     const args = [...argsJson, ...shimLaunchArgs(command, runtime?.args ?? [])]
-    return spawnJsonRpcStdio(command, args, { cwd: runtime?.cwd, env, extendEnv: runtime === undefined }).pipe(
+    // Per-process resources (a private temp directory, say) live in the connection's Scope.
+    return (runtime?.prepareEnvironment ?? Effect.succeed({})).pipe(
+      Effect.flatMap(prepared => {
+        const env = runtime
+          ? harnessSpawnEnvironment([...scrubEnvironment, ...runtime.scrubEnv, 'ELECTRON_RUN_AS_NODE'], {
+              ...(nodeRuntime ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+              ...runtime.environment,
+              ...prepared,
+            })
+          : acpSpawnEnvironment(scrubEnvironment, nodeRuntime)
+        return spawnJsonRpcStdio(command, args, { cwd: runtime?.cwd, env, extendEnv: runtime === undefined })
+      }),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.mapError(
         () =>

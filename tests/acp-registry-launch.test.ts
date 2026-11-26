@@ -62,6 +62,29 @@ const withLauncher = (layer: Layer.Layer<AcpRegistry>) => acpRegistryLauncherLay
 const executable = nodePath.join(TOOLS, 'solo', '2.0.0', 'linux-x86_64', 'solo')
 
 describe('ACP Registry launch resolution', () => {
+  it.effect('refuses a Windows wrapper recorded as a binary command before it can start', () => {
+    const { layer, memory } = world({ platform: 'win32' })
+    const wrapper = nodePath.join(TOOLS, 'solo', '2.0.0', 'windows-x86_64', 'solo.cmd')
+    memory.write(wrapper, '@echo off')
+    memory.write(
+      nodePath.join(TOOLS, 'solo', 'receipt-binary.json'),
+      JSON.stringify({
+        agentId: 'solo',
+        version: '2.0.0',
+        distribution: 'binary',
+        command: wrapper,
+        args: [],
+        agentArgs: [],
+        env: {},
+        installedPath: wrapper,
+      }),
+    )
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(launch(input({ source: 'registry', agentId: 'solo', distribution: 'binary' })))
+      expect(error).toMatchObject({ reason: 'unsupported-platform', message: ACP_LAUNCH_MESSAGES.unsupportedWrapper })
+    }).pipe(Effect.provide(withLauncher(layer)))
+  })
+
   it.effect('launches a prepared registry agent with distribution env under the instance env', () => {
     const { layer } = world()
     return Effect.gen(function* () {

@@ -443,6 +443,31 @@ describe('detected Harness connection catalog', () => {
     expect(Object.isFrozen(after)).toBe(true)
   })
 
+  it('hands a resolved launch’s session preparation to the connection without running it', async () => {
+    let prepared = 0
+    const prepareSession = Effect.sync(() => {
+      prepared += 1
+      return { TMPDIR: '/private/session-' + prepared }
+    })
+    const result = catalog(
+      [
+        instance(
+          {
+            instanceId: 'antigravity',
+            kind: 'antigravity',
+            resolvedLaunch: { command: 'C:/tools/agy.exe', args: ['acp'], env: {}, prepareSession },
+          },
+          'antigravity',
+        ),
+      ],
+      { specs: [] },
+    )
+    const [connection] = result.connections
+    const runtime = await Effect.runPromise(result.launchSettings!.get(connection!.id)!)
+    expect(prepared).toBe(0)
+    expect(runtime.prepareEnvironment).toBe(prepareSession)
+  })
+
   it('freezes catalog collections and arguments', () => {
     const result = catalog([instance()])
 

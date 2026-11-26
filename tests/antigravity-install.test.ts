@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
@@ -15,6 +16,7 @@ import {
   harnessInstallServiceLayer,
 } from '@/infrastructure/agent-harnesses/antigravity/install-service.js'
 import { managedAntigravityDirectory } from '@/infrastructure/agent-harnesses/antigravity/launcher.js'
+import { antigravityProfileDirectory } from '@/infrastructure/agent-harnesses/antigravity/profiles.js'
 import { antigravityTarget, manifestBase } from '@/infrastructure/agent-harnesses/antigravity/release.js'
 import {
   HarnessSetupActivity,
@@ -208,5 +210,115 @@ describe('managed Antigravity runtime', () => {
       }),
     )
     for (const result of results.result) expect(result).toMatchObject({ _tag: 'Failure', failure: { code: 'busy' } })
+  })
+})
+
+/** The service over a settings document, without waiting for an install; `settle` lets file IO finish. */
+function background<A, E>(
+  instances: Record<string, unknown>,
+  program: (
+    settle: Effect.Effect<void>,
+    fetch: ReturnType<typeof vi.fn<typeof globalThis.fetch>>,
+  ) => Effect.Effect<A, E, HarnessInstallService | HarnessSettingsStore | HarnessSetupActivity>,
+) {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => manifest())
+  const settle = Effect.promise(() => new Promise<void>(resolve => setTimeout(resolve, 50)))
+  const dependencies = Layer.mergeAll(
+    NodePlatformLive,
+    harnessSetupActivityLayer,
+    harnessSettingsMemoryLayer(JSON.stringify({ version: 2, automaticUpdateChecks: true, instances })),
+    HarnessSetupEvents.fromCallbacks({ onInstallChange: () => undefined, onAuthChange: () => undefined }),
+  )
+  const layer = harnessInstallServiceLayer({ userData, target, fetch, verify: () => Effect.succeed(true) }).pipe(
+    Layer.provideMerge(dependencies),
+  )
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      yield* settle
+      const result = yield* program(settle, fetch)
+      return { result, fetch }
+    }).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()), Effect.timeout('5 seconds')),
+  )
+}
+
+describe('automatic Antigravity manifest check', () => {
+  it('stays off the network when no instance is enabled and no runtime is installed', async () => {
+    const { fetch } = await background({}, settle =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust('8 hours')
+        yield* settle
+      }),
+    )
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('checks at start and then every 4 hours while an instance is enabled', async () => {
+    const { fetch } = await background({ antigravity: { driver: 'antigravity', enabled: true } }, (settle, fetch) =>
+      Effect.gen(function* () {
+        expect(fetch).toHaveBeenCalledTimes(1)
+        yield* TestClock.adjust('3 hours')
+        yield* settle
+        expect(fetch).toHaveBeenCalledTimes(1)
+        yield* TestClock.adjust('1 hour')
+        yield* settle
+        expect(fetch).toHaveBeenCalledTimes(2)
+      }),
+    )
+    expect(fetch.mock.calls[0]?.[0]).toBe(`${manifestBase}/${target.manifest}`)
+  })
+})
+
+describe('Antigravity profile removal', () => {
+  const profileFile = async (instanceId: string) => {
+    const directory = antigravityProfileDirectory(userData, instanceId)
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'token.json'), '{}')
+    return directory
+  }
+  const gone = (path: string) =>
+    stat(path).then(
+      () => false,
+      () => true,
+    )
+
+  it('stops the sessions of a removed extra instance, then deletes its profile and nothing else', async () => {
+    const [work, other] = [await profileFile('agy_work'), await profileFile('agy_other')]
+    const stopped: string[] = []
+    await background(
+      {
+        agy_work: { driver: 'antigravity', enabled: true },
+        agy_other: { driver: 'antigravity', enabled: true },
+        codex_work: { driver: 'codex' },
+      },
+      settle =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const store = yield* HarnessSettingsStore
+            const activity = yield* HarnessSetupActivity
+            yield* activity.trackSession(
+              'agy_work',
+              'antigravity',
+              Effect.promise(() => gone(work)).pipe(Effect.map(deleted => stopped.push(deleted ? 'late' : 'stopped'))),
+            )
+            yield* store.apply({ _tag: 'remove', instanceId: 'codex_work' })
+            yield* store.apply({ _tag: 'remove', instanceId: 'agy_work' })
+            yield* settle
+          }),
+        ),
+    )
+    expect(stopped).toEqual(['stopped'])
+    expect(await gone(work)).toBe(true)
+    expect(await gone(other)).toBe(false)
+  })
+
+  it('deletes the profile when the default instance is reset', async () => {
+    const profile = await profileFile('antigravity')
+    await background({ antigravity: { driver: 'antigravity', enabled: true } }, settle =>
+      Effect.gen(function* () {
+        yield* (yield* HarnessSettingsStore).apply({ _tag: 'remove', instanceId: 'antigravity' })
+        yield* settle
+      }),
+    )
+    expect(await gone(profile)).toBe(true)
   })
 })

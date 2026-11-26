@@ -287,6 +287,7 @@ export function createDetectedHarnessConnectionCatalog(
           ...(launch?.cwd === undefined ? {} : { cwd: launch.cwd }),
           environment,
           customModelIds,
+          ...(launch?.prepareSession ? { prepareEnvironment: launch.prepareSession } : {}),
           ...(connection.driverId === 'claude-agent-sdk' && info?.binaryOverride
             ? { executable: info.binaryOverride }
             : {}),

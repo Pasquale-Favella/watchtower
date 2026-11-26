@@ -9,7 +9,11 @@ import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 
-import { HarnessSettingsError, HarnessSettingsStore } from '@/core/ports/harness-settings.js'
+import {
+  type HarnessInstanceRemoval,
+  HarnessSettingsError,
+  HarnessSettingsStore,
+} from '@/core/ports/harness-settings.js'
 import { SecretCipher } from '@/core/ports/secret-cipher.js'
 import {
   type HarnessConfigKey,
@@ -133,6 +137,9 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
   const state = yield* Ref.make<StoredHarnessSettings>(decoded.settings)
   const gate = yield* Semaphore.make(1)
   const pubsub = yield* Effect.acquireRelease(PubSub.unbounded<HarnessSettingsView>(), PubSub.shutdown)
+  const removals = yield* Effect.acquireRelease(PubSub.unbounded<HarnessInstanceRemoval>(), PubSub.shutdown)
+  /** Entries of drivers this build does not know, kept verbatim on every save until removed. */
+  let unknownInstances: Readonly<Record<string, unknown>> = decoded.unknownInstances
 
   const currentView = Effect.gen(function* () {
     return toHarnessSettingsView(yield* Ref.get(state), yield* cipher.isAvailable)
@@ -224,7 +231,7 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
     const stored = Object.hasOwn(current.instances, instanceId) ? current.instances[instanceId] : undefined
     const others = Object.fromEntries(Object.entries(current.instances).filter(([id]) => id !== instanceId))
     if (mutation._tag === 'remove') {
-      if (!stored && !isDefaultInstanceId(instanceId))
+      if (!stored && !isDefaultInstanceId(instanceId) && !Object.hasOwn(unknownInstances, instanceId))
         return yield* new HarnessSettingsError({ code: 'unknown-instance' })
       return { ...current, instances: others }
     }
@@ -232,7 +239,7 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
     if (mutation._tag === 'create' || mutation._tag === 'upsert') {
       if (
         mutation._tag === 'create' &&
-        (stored || isDefaultInstanceId(instanceId) || Object.hasOwn(decoded.unknownInstances, instanceId))
+        (stored || isDefaultInstanceId(instanceId) || Object.hasOwn(unknownInstances, instanceId))
       )
         return yield* new HarnessSettingsError({ code: 'duplicate-instance' })
       next = yield* storeInstance(instanceId, stored, mutation.instance)
@@ -273,23 +280,33 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
   })
 
   const apply = Effect.fn('HarnessSettingsStore.apply')(function* (mutation: HarnessSettingsMutation) {
-    const view = yield* gate.withPermit(
+    const { view, removal } = yield* gate.withPermit(
       Effect.gen(function* () {
-        const candidate = yield* nextSettings(yield* Ref.get(state), mutation)
+        const current = yield* Ref.get(state)
+        const candidate = yield* nextSettings(current, mutation)
         const validated = yield* Schema.decodeUnknownEffect(storedHarnessSettingsSchema)(candidate).pipe(
           Effect.mapError(() => new HarnessSettingsError({ code: 'invalid-settings' })),
         )
+        const removal: HarnessInstanceRemoval | undefined =
+          mutation._tag === 'remove'
+            ? { instanceId: mutation.instanceId, instance: findHarnessInstance(current.instances, mutation.instanceId) }
+            : undefined
+        const unknown = removal
+          ? Object.fromEntries(Object.entries(unknownInstances).filter(([id]) => id !== removal.instanceId))
+          : unknownInstances
         const document = {
           version: HARNESS_SETTINGS_FILE_VERSION,
           automaticUpdateChecks: validated.automaticUpdateChecks,
-          instances: { ...decoded.unknownInstances, ...validated.instances },
+          instances: { ...unknown, ...validated.instances },
         }
         yield* options.persistence.write(`${JSON.stringify(document, null, 2)}\n`)
         yield* Ref.set(state, validated)
-        return yield* currentView
+        unknownInstances = unknown
+        return { view: yield* currentView, removal }
       }),
     )
     yield* PubSub.publish(pubsub, view)
+    if (removal) yield* PubSub.publish(removals, removal)
     if (options.onChange) {
       const onChange = options.onChange
       yield* Effect.sync(() => onChange(view)).pipe(Effect.catchDefect(() => Effect.void))
@@ -334,6 +351,7 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
     view: currentView,
     apply,
     changes: Stream.fromPubSub(pubsub),
+    removals: Stream.fromPubSub(removals),
     resolvedEnvironment,
     resolvedSecretConfig,
   })

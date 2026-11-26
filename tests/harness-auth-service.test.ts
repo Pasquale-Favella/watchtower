@@ -7,6 +7,7 @@ import * as Layer from 'effect/Layer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HarnessLaunchers } from '@/core/ports/harness-launchers.js'
+import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { HarnessSetupEvents } from '@/core/ports/harness-setup-events.js'
 import {
   HarnessSetupActivity,
@@ -53,7 +54,7 @@ const codeAuthorization = {
 function fixture<A, E>(
   run: (
     waitFor: (phase: HarnessAuthState['phase']) => Effect.Effect<HarnessAuthState>,
-  ) => Effect.Effect<A, E, HarnessAuthService | HarnessSetupActivity>,
+  ) => Effect.Effect<A, E, HarnessAuthService | HarnessSetupActivity | HarnessSettingsStore>,
   options: Partial<HarnessAuthOptions> = {},
   method: AntigravityAuthMethod = 'oauth-personal',
 ) {
@@ -289,14 +290,29 @@ describe('Harness sign-in service', () => {
     expect(result).toMatchObject({ phase: 'cancelled', interaction: null, signedIn: false })
   })
 
-  it('discovers ACP methods but only asks the agent to authenticate for an agent method', async () => {
+  it('discovers ACP methods on start, never on a state read, and keeps them across unrelated edits', async () => {
     const rpc = vi.fn(request)
+    let spawned = 0
     const { result } = await fixture(
       waitFor =>
         Effect.gen(function* () {
           const service = yield* HarnessAuthService
+          const store = yield* HarnessSettingsStore
+          expect((yield* service.state('localDemo')).methods).toEqual([])
+          expect(spawned).toBe(0)
+          yield* service.start({ instanceId: 'localDemo' })
+          expect(yield* waitFor('failed')).toMatchObject({ message: expect.stringContaining('DEMO_KEY') })
+          expect(spawned).toBe(1)
+          // A new settings object with the same runtime key keeps the cache; a state read still spawns nothing.
+          yield* store.apply({
+            _tag: 'set-identity',
+            instanceId: 'localDemo',
+            displayName: 'Renamed',
+            accentColor: null,
+          })
           const state = yield* service.state('localDemo')
           expect(state.methods.map(method => method.id)).toEqual(['environment', 'terminal', 'agent'])
+          expect(spawned).toBe(1)
           const start = (methodId: string) => service.start({ instanceId: 'localDemo', methodId })
           expect(yield* Effect.result(start('environment'))).toMatchObject({
             _tag: 'Failure',
@@ -311,17 +327,21 @@ describe('Harness sign-in service', () => {
         }),
       {
         connect: () =>
-          Effect.succeed({
-            rpc: { request: rpc },
-            initialized: {
-              protocolVersion: 1,
-              authMethods: [
-                { id: 'environment', type: 'env_var', vars: [{ name: 'DEMO_KEY' }] },
-                { id: 'terminal', type: 'terminal' },
-                { id: 'agent', type: 'agent' },
-              ],
-            },
-          }),
+          Effect.sync(() => {
+            spawned += 1
+          }).pipe(
+            Effect.as({
+              rpc: { request: rpc },
+              initialized: {
+                protocolVersion: 1,
+                authMethods: [
+                  { id: 'environment', type: 'env_var', vars: [{ name: 'DEMO_KEY' }] },
+                  { id: 'terminal', type: 'terminal' },
+                  { id: 'agent', type: 'agent' },
+                ],
+              },
+            }),
+          ),
       },
     )
     expect(rpc).toHaveBeenCalledExactlyOnceWith('authenticate', { methodId: 'agent' })

@@ -208,6 +208,8 @@ export interface AgentDriverConnectOptions {
     readonly scrubEnv: readonly string[]
     readonly environment: Readonly<Record<string, string>>
     readonly customModelIds?: readonly string[]
+    /** Runs in the connection's Scope before the process starts; its variables are layered over `environment`. */
+    readonly prepareEnvironment?: Effect.Effect<Readonly<Record<string, string>>, unknown, Scope.Scope>
   }
   readonly connectionId: string
   /** Non-secret settings only. Secrets are resolved by infrastructure from references. */

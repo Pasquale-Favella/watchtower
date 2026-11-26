@@ -37,13 +37,13 @@ import {
 } from '@/shared/schemas/harness-install.js'
 
 import {
-  acquireAntigravityRunTemp,
   makeAntigravityLauncher,
   managedAntigravityDirectory,
   readManagedAntigravity,
   resolveAntigravityOverride,
   setupProcessEnvironment,
 } from './launcher.js'
+import { removeAntigravityProfile } from './profiles.js'
 import {
   currentAntigravityTarget,
   encodeActiveRecord,
@@ -84,6 +84,9 @@ export class HarnessInstallService extends Context.Service<
   }
 >()('watchtower/infrastructure/HarnessInstallService') {}
 
+/** The automatic manifest check (ADR 0049). */
+export const MANIFEST_CHECK_INTERVAL = '4 hours'
+
 const installError = (code: HarnessInstallRpcError['code']) =>
   new HarnessInstallRpcError({ code, message: harnessInstallRpcMessages[code] })
 const manifestFailed = () => installError('manifest-failed')
@@ -118,7 +121,7 @@ const verifyRuntime = Effect.fn('AntigravityInstall.verifyRuntime')(function* (
     environment: {},
     secrets: {},
   })
-  const temp = yield* acquireAntigravityRunTemp(staging)
+  const temp = launch.prepareSession ? yield* launch.prepareSession : {}
   const transport = yield* spawnJsonRpcStdio(executable, launch.args, {
     cwd: staging,
     extendEnv: false,
@@ -536,11 +539,30 @@ export function harnessInstallServiceLayer(options: HarnessInstallOptions) {
         }, Effect.uninterruptible),
         check,
       })
+      // Only an install someone uses is worth a network request: an enabled instance or a managed runtime.
+      const checkWanted = Effect.gen(function* () {
+        if (!(yield* store.get).automaticUpdateChecks) return false
+        if ((yield* store.instances).some(entry => entry.driver === 'antigravity' && entry.enabled)) return true
+        return (yield* installed()) !== undefined
+      })
       yield* Effect.gen(function* () {
-        const settings = yield* store.get
-        if (settings.automaticUpdateChecks) yield* check().pipe(Effect.ignore)
-        yield* Effect.sleep('1 hour')
+        if (yield* checkWanted) yield* check().pipe(Effect.ignore)
+        yield* Effect.sleep(MANIFEST_CHECK_INTERVAL)
       }).pipe(Effect.forever, Effect.forkScoped)
+      // A removed or reset instance leaves no sign-in or history behind.
+      if (store.removals)
+        yield* store.removals.pipe(
+          Stream.filter(removal => removal.instance?.driver === 'antigravity'),
+          Stream.runForEach(removal =>
+            removeAntigravityProfile(options.userData, removal.instanceId).pipe(
+              Effect.provideService(HarnessSetupActivity, activity),
+              Effect.catchCause(cause =>
+                Effect.logWarning('Could not delete a removed Antigravity profile', Cause.pretty(cause)),
+              ),
+            ),
+          ),
+          Effect.forkScoped({ startImmediately: true }),
+        )
       return service
     }),
   )

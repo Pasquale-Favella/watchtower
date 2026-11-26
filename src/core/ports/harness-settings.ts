@@ -29,6 +29,13 @@ export class HarnessSettingsError extends Schema.TaggedError<HarnessSettingsErro
   ]),
 }) {}
 
+/** An instance a `remove` mutation deleted or reset to its default, as it was before the removal. `instance` is
+ *  undefined for an entry of a driver this build does not know. */
+export interface HarnessInstanceRemoval {
+  readonly instanceId: HarnessInstanceId
+  readonly instance: StoredHarnessInstance | undefined
+}
+
 /** Main-owned Harness Settings (ADR 0048, ADR 0049). Secrets never leave main in plaintext except through
  *  `resolvedEnvironment` and `resolvedSecretConfig`, which only spawn code may call. */
 export interface HarnessSettingsStoreService {
@@ -42,6 +49,9 @@ export interface HarnessSettingsStoreService {
   readonly apply: (mutation: HarnessSettingsMutation) => Effect.Effect<HarnessSettingsView, HarnessSettingsError>
   /** Each successfully applied change, as the renderer-safe view. Starts with the next change. */
   readonly changes: Stream.Stream<HarnessSettingsView>
+  /** Each applied `remove`, after it is persisted, so drivers can release what they keep per instance. Starts with
+   *  the next removal. */
+  readonly removals?: Stream.Stream<HarnessInstanceRemoval>
   /** Decrypted variables of one instance for spawn, merged by the caller after `scrubEnv`. Empty when none are
    *  set or the instance does not exist. */
   readonly resolvedEnvironment: (

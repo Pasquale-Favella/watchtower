@@ -293,6 +293,25 @@ export function isSafeArchiveListing(listing: string): boolean {
     .every(entry => entry === './' || safeRelativeSegments(entry) !== undefined)
 }
 
+const ZIPINFO_ENTRY = /^(\S+)\s+\d+\.\d+\s+\S+\s+\d+\s/
+
+/**
+ * True when a verbose archive listing (`tar -tv`, or `unzip -Z` for zipinfo) has exactly `entries` entries and
+ * every one is a regular file or a directory. Symbolic links (`l`), hard links (`h`) and special files are refused,
+ * as is a listing whose entry count differs from the plain listing.
+ */
+export function isRegularArchiveListing(verbose: string, format: 'tar' | 'zipinfo', entries: number): boolean {
+  const lines = verbose.split(/\r?\n/).filter(line => line.trim().length > 0)
+  const modes =
+    format === 'tar'
+      ? lines.map(line => line.trimStart())
+      : lines.flatMap(line => {
+          const match = ZIPINFO_ENTRY.exec(line)
+          return match?.[1] ? [match[1]] : []
+        })
+  return modes.length === entries && modes.every(mode => mode.startsWith('-') || mode.startsWith('d'))
+}
+
 export type AcpArchiveKind = 'raw' | 'tar-gz' | 'tar-bz2' | 'zip'
 
 export function acpArchiveKind(url: string): AcpArchiveKind {

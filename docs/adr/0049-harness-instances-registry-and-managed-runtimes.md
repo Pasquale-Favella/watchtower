@@ -49,15 +49,18 @@ credential-option rules as Harness Connections.
 
 Each happens only on an explicit click, except the Antigravity manifest check:
 
-- **ACP Registry index fetch**, on a search: HTTPS only, cached for 5 minutes, capped in size (4 MiB) and in agents
+- **ACP Registry index fetch**, on a search: HTTPS only (redirects are followed by Watchtower itself, at most 5, and
+  every hop must be https), cached for 5 minutes, capped in size (4 MiB) and in agents
   (512). Returned links are https or dropped.
 - **Registry agent download**, on prepare: verified against the sha256 the registry declares. Without a declared
-  digest only HTTPS protects it; the agent is labelled `https-only` and the UI shows that as weaker.
+  digest only HTTPS protects it; the agent is labelled `https-only` and the UI shows that as weaker. Redirects
+  follow the same https-only rule as the index. Archives that contain a symbolic link, a hard link or a special
+  file are refused, and on Windows a `.cmd` or `.bat` command is refused because agents start without a shell.
 - **npx and uvx installs** of registry agents into a prefix Watchtower manages under its profile, never global.
 - **Antigravity runtime**: the manifest URL and every download URL must match a fixed prefix; the archive is checked
   against the manifest's SHA-512, and the extracted runtime must complete an ACP handshake before it is used. The
-  manifest check runs at launch and every 4 hours when the automatic update check toggle (ADR 0048) is on; the
-  download and install are explicit.
+  manifest check runs at launch and every 4 hours when the automatic update check toggle (ADR 0048) is on and an
+  Antigravity instance is enabled or a managed runtime is installed; the download and install are explicit.
 - **ACP Registry agent icons**, on display: the main window's renderer loads each registry agent's icon from
   `https://cdn.agentclientprotocol.com`, the registry's own host, which is the only origin added to the renderer
   `img-src`. Nothing is requested until registry search results or registry instances are shown, so it follows a
@@ -76,7 +79,9 @@ Harness and the renderer never receives a secret back.
 
 ### 5. Per-instance isolation
 
-Each Antigravity instance gets a private profile directory under Watchtower's profile. Claude and Codex instances may
+Each Antigravity instance gets a private profile directory under Watchtower's profile, and every Antigravity process
+gets its own temporary directory, created when the process starts and removed when it exits. Removing an extra
+instance or resetting the default stops its sessions and deletes its profile directory. Claude and Codex instances may
 set `homePath`, passed as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, so two accounts do not share a login. Other
 drivers isolate through their environment variables.
 

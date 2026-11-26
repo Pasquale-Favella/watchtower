@@ -933,6 +933,47 @@ describe('generic ACP driver', () => {
     },
   )
 
+  it('prepares the session environment in the connection scope and layers it over the runtime environment', async () => {
+    const spawned: ChildProcess.Command[] = []
+    const lifecycle: string[] = []
+    const spawner = ChildProcessSpawner.make(command => {
+      spawned.push(command)
+      return Effect.die(new Error('Stop at the external process boundary'))
+    })
+    await Effect.runPromiseExit(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const driver = yield* AgentDriver
+          return yield* driver.connect({
+            connectionId: 'prepared',
+            configuration: { command: 'C:/tools/agent.exe', argsJson: '[]' },
+            runtime: {
+              args: [],
+              scrubEnv: [],
+              environment: { SESSION_DIR: 'shared', KEEP: '1' },
+              prepareEnvironment: Effect.acquireRelease(
+                Effect.sync(() => {
+                  lifecycle.push('acquire')
+                  return { SESSION_DIR: 'private' }
+                }),
+                () => Effect.sync(() => lifecycle.push('release')),
+              ),
+            },
+          })
+        }).pipe(
+          Effect.provide(layerAcpAgentDriver()),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
+      ),
+    )
+    const command = spawned[0]
+    if (command?._tag !== 'StandardCommand') throw new Error('Expected standard spawn command')
+    const key = (name: string) => (process.platform === 'win32' ? name.toUpperCase() : name)
+    expect(command.options.env?.[key('SESSION_DIR')]).toBe('private')
+    expect(command.options.env?.[key('KEEP')]).toBe('1')
+    expect(lifecycle).toEqual(['acquire', 'release'])
+  })
+
   it('spawns the trusted Electron runtime with ordered arguments and the default secret policy', async () => {
     const spawned: ChildProcess.Command[] = []
     const spawner = ChildProcessSpawner.make(command => {

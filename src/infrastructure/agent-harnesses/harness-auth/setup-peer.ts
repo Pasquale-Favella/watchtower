@@ -7,10 +7,7 @@ import type * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 
 import type { HarnessLaunch } from '@/core/ports/harness-launchers.js'
-import {
-  acquireAntigravityRunTemp,
-  setupProcessEnvironment,
-} from '@/infrastructure/agent-harnesses/antigravity/launcher.js'
+import { setupProcessEnvironment } from '@/infrastructure/agent-harnesses/antigravity/launcher.js'
 import {
   type AntigravityAuthorization,
   authorizationFromLine,
@@ -264,10 +261,9 @@ export const setupPeer = Effect.fn('HarnessAuth.setupPeer')(function* (
   return { rpc, initialized: yield* initialize(rpc) }
 }, Effect.mapError(failed))
 
-export const prepareSetupLaunch = Effect.fn('HarnessAuth.prepareSetupLaunch')(function* (
-  userData: string,
-  launch: HarnessLaunch,
-) {
-  const temp = yield* acquireAntigravityRunTemp(userData).pipe(Effect.mapError(failed))
-  return { ...launch, env: { ...launch.env, ...temp } }
+/** Acquires the launch's per-process resources in the caller's Scope, as a session connection does. */
+export const prepareSetupLaunch = Effect.fn('HarnessAuth.prepareSetupLaunch')(function* (launch: HarnessLaunch) {
+  if (!launch.prepareSession) return launch
+  const prepared = yield* launch.prepareSession.pipe(Effect.mapError(failed))
+  return { ...launch, env: { ...launch.env, ...prepared } }
 })

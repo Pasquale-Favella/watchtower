@@ -5,6 +5,7 @@ import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
+import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpClientRequest from 'effect/http/HttpClientRequest'
 import * as HttpClientResponse from 'effect/http/HttpClientResponse'
@@ -45,6 +46,7 @@ import {
   type AcpRegistryIndexAgent,
   type AcpSelectedDistribution,
   decodeAcpRegistryIndex,
+  isRegularArchiveListing,
   isSafeArchiveListing,
   parsePackageSpec,
   safeRelativeSegments,
@@ -66,9 +68,14 @@ export const ACP_REGISTRY_SERVICE_LIMITS = {
   extractTimeoutMs: 10 * 60_000,
   packageInstallTimeoutMs: 20 * 60_000,
   maxPackageManifestBytes: 1024 * 1024,
+  /** Redirects followed per request; every hop must stay on https. */
+  maxRedirects: 5,
   lockAttempts: 300,
   lockRetryMs: 100,
-  lockStaleMs: 5 * 60_000,
+  /** The holder touches its lock this often, so a live install never looks stale. */
+  lockRefreshMs: 30_000,
+  /** Above the archive download and extract timeouts together: only a lock its holder abandoned gets this old. */
+  lockStaleMs: 35 * 60_000,
   /** After a prepare, uninstall leaves the agent alone this long so the wizard can save the instance. */
   preparedReservationMs: 30_000,
 } as const
@@ -80,6 +87,8 @@ export const ACP_LAUNCH_MESSAGES = {
   notPrepared: 'This ACP agent is not installed yet. Install it from the Providers page.',
   commandMissing: 'The configured ACP command was not found.',
   runnerMissing: 'The runtime this ACP agent needs is no longer available. Install the agent again.',
+  unsupportedWrapper:
+    'This ACP agent ships a Windows .cmd or .bat wrapper, which cannot run without a shell. Choose another distribution.',
   windowsWrapper:
     'ACP agents start without a shell, so Windows .cmd and .bat wrappers cannot run. Set the command to node.exe and pass the script path as the first argument.',
 } as const
@@ -204,6 +213,26 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
       )
   }
 
+  // ── Network ──────────────────────────────────────────────────────────────
+
+  /** GET that follows redirects itself, so every hop is checked to be https (fetch would follow to http). */
+  const httpsGet = (url: string, failure: AcpRegistryError, options: { readonly acceptJson?: boolean } = {}) =>
+    Effect.gen(function* () {
+      let current = url
+      for (let hop = 0; hop <= limits.maxRedirects; hop += 1) {
+        const parsed = URL.parse(current)
+        if (parsed?.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') return yield* failure
+        const response = yield* http
+          .execute(HttpClientRequest.get(parsed.href, options.acceptJson ? { acceptJson: true } : {}))
+          .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'manual' }))
+        if (response.status < 300 || response.status >= 400) return yield* HttpClientResponse.filterStatusOk(response)
+        const location = response.headers['location']
+        if (!location) return yield* failure
+        current = URL.parse(location, parsed.href)?.href ?? ''
+      }
+      return yield* failure
+    })
+
   // ── Index ────────────────────────────────────────────────────────────────
 
   const collectCapped = <E>(stream: Stream.Stream<Uint8Array, E>, maxBytes: number) =>
@@ -229,8 +258,7 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
 
   const fetchIndex = Effect.gen(function* () {
     if (!registryUrl.startsWith('https://')) return yield* fail('fetch-failed', 'index URL is not https')
-    const body = yield* http.execute(HttpClientRequest.get(registryUrl, { acceptJson: true })).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
+    const body = yield* httpsGet(registryUrl, fail('fetch-failed', 'index request failed'), { acceptJson: true }).pipe(
       Effect.flatMap(response => collectCapped(response.stream, ACP_REGISTRY_LIMITS.maxIndexBytes)),
       orFail('fetch-failed', 'index request failed'),
       Effect.timeoutOrElse({
@@ -315,27 +343,62 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
       return realFile
     }).pipe(orFail('install-failed', 'could not inspect the installed file'))
 
-  const acquireLock = (lockFile: string) =>
-    Effect.acquireRelease(
-      Effect.gen(function* () {
-        for (let attempt = 0; attempt < limits.lockAttempts; attempt += 1) {
-          const acquired = yield* fs.writeFileString(lockFile, String(process.pid), { flag: 'wx' }).pipe(
-            Effect.as(true),
-            Effect.catchIf(isAlreadyExists, () => Effect.succeed(false)),
-          )
-          if (acquired) return
-          const now = yield* Clock.currentTimeMillis
-          const mtime = (yield* fs.stat(lockFile).pipe(Effect.option)).pipe(Option.flatMap(info => info.mtime))
-          if (Option.isSome(mtime) && now - mtime.value.getTime() > limits.lockStaleMs) {
-            yield* fs.remove(lockFile, { force: true })
-            continue
-          }
-          yield* Effect.sleep(limits.lockRetryMs)
-        }
-        return yield* fail('busy', 'install lock is held by another process')
-      }).pipe(orFail('install-failed', 'could not take the install lock')),
-      () => fs.remove(lockFile, { force: true }).pipe(Effect.ignore),
+  /** Content and modification time of a lock file, or none when it cannot be read. */
+  const lockSnapshot = (lockFile: string) =>
+    Effect.gen(function* () {
+      const owner = yield* fs.readFileString(lockFile)
+      const mtime = (yield* fs.stat(lockFile)).mtime
+      return Option.map(mtime, time => ({ owner, mtime: time.getTime() }))
+    }).pipe(Effect.orElseSucceed(() => Option.none<{ readonly owner: string; readonly mtime: number }>()))
+
+  /** True only while `lockFile` still carries `token`. */
+  const ownsLock = (lockFile: string, token: string) =>
+    fs.readFileString(lockFile).pipe(
+      Effect.map(owner => owner === token),
+      Effect.orElseSucceed(() => false),
     )
+
+  /** An install lock across processes. The holder refreshes its timestamp while it holds it; another process removes
+   *  it only when it is stale and still the same lock (owner and timestamp unchanged) on a second look. */
+  const acquireLock = (lockFile: string) =>
+    Effect.gen(function* () {
+      const token = String(process.pid) + ':' + randomUUID()
+      yield* Effect.acquireRelease(
+        Effect.gen(function* () {
+          for (let attempt = 0; attempt < limits.lockAttempts; attempt += 1) {
+            const acquired = yield* fs.writeFileString(lockFile, token, { flag: 'wx' }).pipe(
+              Effect.as(true),
+              Effect.catchIf(isAlreadyExists, () => Effect.succeed(false)),
+            )
+            if (acquired) return
+            const seen = yield* lockSnapshot(lockFile)
+            const now = yield* Clock.currentTimeMillis
+            if (Option.isSome(seen) && now - seen.value.mtime > limits.lockStaleMs) {
+              const again = yield* lockSnapshot(lockFile)
+              if (
+                Option.isSome(again) &&
+                again.value.owner === seen.value.owner &&
+                again.value.mtime === seen.value.mtime
+              )
+                yield* fs.remove(lockFile, { force: true })
+              continue
+            }
+            yield* Effect.sleep(limits.lockRetryMs)
+          }
+          return yield* fail('busy', 'install lock is held by another process')
+        }).pipe(orFail('install-failed', 'could not take the install lock')),
+        () =>
+          Effect.gen(function* () {
+            if (yield* ownsLock(lockFile, token)) yield* fs.remove(lockFile, { force: true })
+          }).pipe(Effect.ignore),
+      )
+      const refresh = Effect.gen(function* () {
+        if (!(yield* ownsLock(lockFile, token))) return
+        const now = new Date(yield* Clock.currentTimeMillis)
+        yield* fs.utimes(lockFile, now, now)
+      }).pipe(Effect.ignore)
+      yield* refresh.pipe(Effect.delay(limits.lockRefreshMs), Effect.forever, Effect.forkScoped)
+    })
 
   const runChecked = (
     command: string,
@@ -363,8 +426,7 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
     Effect.gen(function* () {
       const hash = createHash('sha256')
       let size = 0
-      yield* http.execute(HttpClientRequest.get(url)).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
+      yield* httpsGet(url, fail('download-failed', 'archive download failed')).pipe(
         Effect.flatMap(response =>
           response.stream.pipe(
             Stream.mapEffect(chunk => {
@@ -390,13 +452,25 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
   const extract = (archive: string, kind: Exclude<ReturnType<typeof acpArchiveKind>, 'raw'>, into: string) =>
     Effect.gen(function* () {
       const useUnzip = kind === 'zip' && platform !== 'win32'
-      const listArgs = kind === 'tar-gz' ? ['-tzf', archive] : kind === 'tar-bz2' ? ['-tjf', archive] : ['-tf', archive]
-      const listing = useUnzip
-        ? yield* runChecked('unzip', ['-Z1', archive], { timeoutMs: limits.extractTimeoutMs })
-        : yield* runChecked('tar', listArgs, { timeoutMs: limits.extractTimeoutMs })
+      const compression = kind === 'tar-gz' ? 'z' : kind === 'tar-bz2' ? 'j' : ''
+      const list = (verbose: boolean) =>
+        useUnzip
+          ? runChecked('unzip', [verbose ? '-Z' : '-Z1', archive], { timeoutMs: limits.extractTimeoutMs })
+          : runChecked('tar', ['-t' + (verbose ? 'v' : '') + compression + 'f', archive], {
+              timeoutMs: limits.extractTimeoutMs,
+            })
+      const listing = yield* list(false)
       if (listing.length > limits.maxArchiveListingBytes)
         return yield* fail('unsafe-archive', 'archive listing too long')
       if (!isSafeArchiveListing(listing)) return yield* fail('unsafe-archive', 'archive contains an unsafe path')
+      // Links could point the extracted command, or a later entry, outside the install directory.
+      const verbose = yield* list(true)
+      const entries = listing.split(/\r?\n/).filter(entry => entry.trim().length > 0).length
+      if (
+        verbose.length > limits.maxArchiveListingBytes ||
+        !isRegularArchiveListing(verbose, useUnzip ? 'zipinfo' : 'tar', entries)
+      )
+        return yield* fail('unsafe-archive', 'archive contains a link or a special file')
       if (useUnzip) {
         yield* runChecked('unzip', ['-q', archive, '-d', into], { timeoutMs: limits.extractTimeoutMs })
         return
@@ -411,6 +485,9 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
       if (!binary) return yield* fail('unsupported-distribution', 'no binary for this platform')
       const segments = safeRelativeSegments(binary.entry.cmd)
       if (!segments) return yield* fail('unsafe-archive', 'registry command path is unsafe')
+      // ACP agents start without a shell, so a Windows wrapper script cannot run.
+      if (platform === 'win32' && WINDOWS_WRAPPER.test(binary.entry.cmd))
+        return yield* fail('unsupported-distribution', 'registry command is a Windows wrapper script')
       const installRoot = path.join(agentDir(agent.id), agent.version, binary.target)
       const executable = path.join(installRoot, ...segments)
       if (yield* exists(executable)) return yield* containedFile(installRoot, executable, { executable: true })
@@ -692,6 +769,8 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
       return { command, args: [...agentArgs], env: { ...agentEnv, ...environment } }
     }
     if (!receipt) return yield* unavailable('not-prepared', ACP_LAUNCH_MESSAGES.notPrepared)
+    if (platform === 'win32' && receipt.distribution === 'binary' && WINDOWS_WRAPPER.test(receipt.command))
+      return yield* unavailable('unsupported-platform', ACP_LAUNCH_MESSAGES.unsupportedWrapper)
     if (!(yield* exists(receipt.command)))
       return yield* unavailable('runner-unavailable', ACP_LAUNCH_MESSAGES.runnerMissing)
     yield* release(agentId)
