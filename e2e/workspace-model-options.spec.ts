@@ -95,6 +95,40 @@ test('scratch chat keeps native model, effort, mode, and permission choices exac
       window.getByRole('tooltip', { name: 'Gemini CLI \u00b7 Fixture model \u00b7 High', exact: true }),
     ).toBeVisible()
 
+    // Favorites: starring a model adds it to the Favorites view, which then opens first.
+    await trigger.click()
+    await expect(picker).toBeVisible()
+    const favoritesRail = picker.getByRole('button', { name: 'Favorites', exact: true })
+    await expect(favoritesRail).toHaveAttribute('aria-pressed', 'false')
+    await favoritesRail.click()
+    await expect(favoritesRail).toHaveAttribute('aria-pressed', 'true')
+    await expect(picker.getByText('Star models to see them here.', { exact: true })).toBeVisible()
+    await picker
+      .getByRole('group', { name: 'Agents', exact: true })
+      .getByRole('button', { name: 'Gemini CLI', exact: true })
+      .click()
+    await expect(favoritesRail).toHaveAttribute('aria-pressed', 'false')
+    const star = picker.getByRole('button', { name: 'Favorite Fixture model', exact: true })
+    await expect(star).toHaveAttribute('aria-pressed', 'false')
+    await star.click()
+    await expect(star).toHaveAttribute('aria-pressed', 'true')
+    await favoritesRail.click()
+    const favoriteOption = picker
+      .getByRole('listbox', { name: 'Favorite models', exact: true })
+      .getByRole('option', { name: 'Fixture model', exact: true })
+    await expect(favoriteOption).toBeVisible()
+    await expect(favoriteOption).toHaveAccessibleDescription('Gemini CLI')
+    await window.keyboard.press('Escape')
+    await expect(picker).toHaveCount(0)
+
+    await trigger.click()
+    await expect(picker).toBeVisible()
+    await expect(picker.getByRole('button', { name: 'Favorites', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(favoriteOption).toHaveAttribute('aria-selected', 'true')
+    await window.screenshot({ path: test.info().outputPath('workspace-model-favorites.png'), fullPage: true })
+    await window.keyboard.press('Escape')
+    await expect(picker).toHaveCount(0)
+
     await prompt.fill('Check this scratch workspace')
     await prompt.press('Enter')
 

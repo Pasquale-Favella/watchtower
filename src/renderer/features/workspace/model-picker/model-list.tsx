@@ -1,14 +1,14 @@
-import { Check, Star, TriangleAlert } from 'lucide-react'
+import { Check, TriangleAlert } from 'lucide-react'
 import type { KeyboardEvent, Ref } from 'react'
 import { Fragment, useId } from 'react'
 
 import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
-import { Input } from '@/renderer/components/ui/input'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { cn } from '@/renderer/shared/lib/utils'
 
 import type { CatalogView } from './catalog.js'
+import { FavoriteStarButton, ModelSearchField } from './model-list-parts.js'
 import { groupFavoritesFirst } from './model-preferences.js'
 import { rankModelRows } from './search.js'
 
@@ -113,24 +113,14 @@ export function ModelList({
 
   return (
     <div className="bg-muted/40 flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="px-2 pt-2">
-        <div className="border-border/70 focus-within:border-ring border-b pb-2.5 transition-colors">
-          <Input
-            ref={inputRef}
-            role="combobox"
-            aria-label="Search models"
-            aria-expanded
-            aria-controls={listId}
-            aria-activedescendant={activeRow ? optionId(highlightIndex) : undefined}
-            placeholder="Search models…"
-            value={query}
-            onChange={event => onQueryChange(event.target.value)}
-            onKeyDown={handleKeyDown}
-            autoFocus
-            className="h-7 rounded-none border-0 bg-transparent px-0 text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent"
-          />
-        </div>
-      </div>
+      <ModelSearchField
+        inputRef={inputRef}
+        listId={listId}
+        activeOptionId={activeRow ? optionId(highlightIndex) : undefined}
+        query={query}
+        onQueryChange={onQueryChange}
+        onKeyDown={handleKeyDown}
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {notice?.text && view.kind !== 'failed' && (
@@ -225,24 +215,13 @@ export function ModelList({
                         {checked && <Check className="text-primary size-4 shrink-0" aria-hidden />}
                       </button>
                       {onToggleFavorite && row.id !== '' && (
-                        <button
-                          type="button"
-                          // Focus stays in the search box while arrows move the highlight. Tab from there reaches only
-                          // the highlighted row's star, so the list is not one tab stop per model.
-                          tabIndex={index === highlightIndex ? 0 : -1}
+                        <FavoriteStarButton
+                          label={row.label}
+                          favorite={favorite}
+                          highlighted={index === highlightIndex}
                           disabled={favoritePending}
-                          aria-label={`Favorite ${row.label}`}
-                          aria-pressed={favorite}
                           onClick={() => onToggleFavorite(row.id)}
-                          className={cn(
-                            'text-muted-foreground hover:text-foreground absolute top-1/2 right-7 grid size-6 -translate-y-1/2 cursor-pointer place-items-center rounded-md transition-opacity disabled:cursor-default disabled:opacity-50',
-                            favorite || index === highlightIndex
-                              ? 'opacity-100'
-                              : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100',
-                          )}
-                        >
-                          <Star aria-hidden className={cn('size-3.5', favorite && 'fill-amber-400 text-amber-400')} />
-                        </button>
+                        />
                       )}
                     </div>
                   </Fragment>

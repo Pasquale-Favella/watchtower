@@ -21,10 +21,13 @@ import {
 } from './catalog.js'
 import { connectionInstanceId } from './connection-identity.js'
 import { ConnectionRail } from './connection-rail.js'
+import { favoriteCommitMode, hasFavoriteModels } from './favorites.js'
+import { FavoritesList } from './favorites-list.js'
 import { ModelList } from './model-list.js'
 import { withCustomModels, withModelPreferences } from './model-preferences.js'
 import { PreviewOptionsColumn } from './preview-options-column.js'
 import { AGENT_DEFAULT, modeForModelCommit, resolveAgentChoice } from './selection.js'
+import { useFavoriteModels } from './use-favorite-models.js'
 
 /** Body of the agent picker popover. Preview, search and highlight are local to one opening. */
 export function ModelPickerPanel({
@@ -61,7 +64,12 @@ export function ModelPickerPanel({
   readonly searchRef?: RefObject<HTMLInputElement | null>
   readonly footer?: ReactNode
 }) {
+  const settings = useHarnessSettingsView()
   const [draftId, setDraftId] = useState<string | null>(null)
+  // The picker opens on Favorites when there are starred models to pick, unless it was opened to search by name.
+  const [favoritesOpen, setFavoritesOpen] = useState(
+    () => initialQuery === '' && hasFavoriteModels({ connections, settings, lockedConnectionId }),
+  )
   const [query, setQuery] = useState(initialQuery)
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
   const railRef = useRef<HTMLDivElement>(null)
@@ -76,8 +84,14 @@ export function ModelPickerPanel({
   const catalog = previewIsActive ? activeCatalog : previewed
   const previewInstanceId = previewConnectionInfo ? connectionInstanceId(previewConnectionInfo) : null
   const preferences = useHarnessModelPreferences(previewInstanceId)
-  const favorites = useToggleFavoriteModel(previewInstanceId)
-  const settings = useHarnessSettingsView()
+  const favorites = useToggleFavoriteModel()
+  const favoriteModels = useFavoriteModels({
+    connections,
+    activeConnectionId,
+    activeCatalog,
+    sessionModels,
+    lockedConnectionId,
+  })
   const liveView = catalogView({
     inspection: catalog.inspection,
     failed: catalog.failed,
@@ -103,12 +117,38 @@ export function ModelPickerPanel({
       activeConnectionId !== '' && !connections.some(item => item.connectionId === activeConnectionId),
     locked: lockedConnectionId !== undefined,
   })
+  const showingFavorites = favoritesOpen && connections.length > 0
+  // The favourite the Conversation uses now, when it is starred.
+  const checkedFavoriteKey =
+    favoriteModels.entries.find(
+      entry => entry.connection.connectionId === activeConnectionId && entry.model.id === activeChoice.modelId,
+    )?.key ?? null
   const previewConfigValues = previewIsActive ? configValues : (rememberedFor(previewId)?.configValues ?? {})
 
   function previewConnection(connectionId: string) {
     setDraftId(connectionId)
+    setFavoritesOpen(false)
     setQuery('')
     setHighlightedId(null)
+  }
+
+  function showFavorites() {
+    setFavoritesOpen(true)
+    setQuery('')
+    setHighlightedId(null)
+  }
+
+  /** Chooses the favourite's agent and model together, then shows that agent's list with its effort options. */
+  function commitFavorite(key: string): void {
+    const favorite = favoriteModels.entries.find(entry => entry.key === key)
+    if (!favorite) return
+    const { connectionId } = favorite.connection
+    const modeId = favoriteCommitMode({ favorite, activeConnectionId, remembered: rememberedFor(connectionId) })
+    setDraftId(connectionId)
+    setFavoritesOpen(false)
+    setQuery('')
+    setHighlightedId(null)
+    onCommit(connectionId, favorite.model.id, modeId)
   }
 
   function changeMode(modeId: string): void {
@@ -137,12 +177,33 @@ export function ModelPickerPanel({
           railRef={railRef}
           connections={connections}
           previewId={previewId}
+          favoritesSelected={showingFavorites}
           lockedId={lockedConnectionId}
           readingOf={connectionId => (connectionId === activeConnectionId ? activeCatalog : undefined)}
           onPreview={previewConnection}
+          onShowFavorites={showFavorites}
           onLeaveRail={() => inputRef.current?.focus()}
         />
-        {previewConnectionInfo ? (
+        {showingFavorites ? (
+          <FavoritesList
+            inputRef={inputRef}
+            entries={favoriteModels.entries}
+            pending={favoriteModels.pending}
+            query={query}
+            onQueryChange={value => {
+              setQuery(value)
+              setHighlightedId(null)
+            }}
+            checkedKey={checkedFavoriteKey}
+            highlightedKey={highlightedId}
+            onHighlight={setHighlightedId}
+            onPick={commitFavorite}
+            onToggleFavorite={favorites.toggle}
+            favoritePending={favorites.pending}
+            onClose={onClose}
+            onLeaveSearch={() => railRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()}
+          />
+        ) : previewConnectionInfo ? (
           <ModelList
             inputRef={inputRef}
             view={listView}
@@ -156,7 +217,7 @@ export function ModelPickerPanel({
             onHighlight={setHighlightedId}
             onPick={commitModel}
             onRetry={catalog.retry}
-            onToggleFavorite={favorites.toggle}
+            onToggleFavorite={slug => previewInstanceId && favorites.toggle(previewInstanceId, slug)}
             favoritePending={favorites.pending}
             notice={
               connectionStatus(catalog) === 'pending'
@@ -172,7 +233,7 @@ export function ModelPickerPanel({
         ) : (
           <AgentSetupWelcome state={setupState} onClose={onClose} />
         )}
-        {previewConnectionInfo && (
+        {!showingFavorites && previewConnectionInfo && (
           <PreviewOptionsColumn
             view={view}
             inspection={catalog.inspection}
@@ -185,7 +246,7 @@ export function ModelPickerPanel({
           />
         )}
       </div>
-      {previewConnectionInfo && footer}
+      {(showingFavorites || previewConnectionInfo) && footer}
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { Star } from 'lucide-react'
 import type { KeyboardEvent, Ref } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
@@ -25,18 +26,23 @@ export function ConnectionRail({
   railRef,
   connections,
   previewId,
+  favoritesSelected,
   lockedId,
   readingOf,
   onPreview,
+  onShowFavorites,
   onLeaveRail,
 }: {
   readonly railRef: Ref<HTMLDivElement>
   readonly connections: readonly WorkspaceConnection[]
   readonly previewId: string
+  /** The Favorites view is open, so no agent is the previewed one. */
+  readonly favoritesSelected: boolean
   readonly lockedId: string | undefined
   /** A reading that wins over the agent's own, such as the active agent's merged with session facts. */
   readonly readingOf: (connectionId: string) => ConnectionReading | undefined
   readonly onPreview: (connectionId: string) => void
+  readonly onShowFavorites: () => void
   /** ArrowRight leaves the rail for the search field. */
   readonly onLeaveRail: () => void
 }) {
@@ -66,17 +72,50 @@ export function ConnectionRail({
       }}
     >
       <div className="relative flex min-h-full flex-col gap-1">
+        {connections.length > 0 && <FavoritesRailItem selected={favoritesSelected} onShow={onShowFavorites} />}
         {connections.map(connection => (
           <RailItem
             key={connection.connectionId}
             connection={connection}
-            selected={connection.connectionId === previewId}
+            selected={!favoritesSelected && connection.connectionId === previewId}
             locked={lockedId !== undefined && connection.connectionId !== lockedId}
             override={readingOf(connection.connectionId)}
             onPreview={() => onPreview(connection.connectionId)}
           />
         ))}
       </div>
+    </div>
+  )
+}
+
+/** The Favorites entry above the agents: the starred models of every agent in one list. */
+function FavoritesRailItem({ selected, onShow }: { readonly selected: boolean; readonly onShow: () => void }) {
+  return (
+    <div className="h-9 w-full shrink-0">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-lg"
+              data-rail-item
+              aria-label="Favorites"
+              aria-pressed={selected}
+              onClick={onShow}
+              className={cn(
+                'text-muted-foreground hover:bg-primary/10 hover:text-foreground focus-visible:bg-primary/10 relative isolate w-full rounded-md',
+                selected && 'bg-primary/15 text-primary hover:bg-primary/20',
+              )}
+            />
+          }
+        >
+          <Star aria-hidden className={cn('size-4', selected && 'fill-amber-400 text-amber-400')} />
+        </TooltipTrigger>
+        <TooltipContent side="right" sideOffset={8}>
+          Favorites
+        </TooltipContent>
+      </Tooltip>
     </div>
   )
 }

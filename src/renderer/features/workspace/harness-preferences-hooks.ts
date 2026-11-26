@@ -92,12 +92,13 @@ export function createFavoriteToggler(input: {
 }
 
 /**
- * Stars or un-stars a model of one Harness Instance from the picker. Writes `set-model-preferences` through the Harness
+ * Stars or un-stars a model of a Harness Instance from the picker (one instance's list, or the Favorites view that
+ * spans every instance). Writes `set-model-preferences` through the Harness
  * Settings update command, so Settings > Providers shows the same favourites. Writes are serialized and `pending`
  * is true while one is in flight, so the picker disables its stars. Failures raise a toast.
  */
-export function useToggleFavoriteModel(instanceId: string | null | undefined): {
-  readonly toggle: (slug: string) => void
+export function useToggleFavoriteModel(): {
+  readonly toggle: (instanceId: string, slug: string) => void
   readonly pending: boolean
 } {
   const registry = useContext(RegistryContext)
@@ -110,8 +111,7 @@ export function useToggleFavoriteModel(instanceId: string | null | undefined): {
   const togglerRef = useRef<ReturnType<typeof createFavoriteToggler> | null>(null)
   const [pending, setPending] = useState(false)
   const toggle = useCallback(
-    (slug: string) => {
-      if (!instanceId) return
+    (instanceId: string, slug: string) => {
       togglerRef.current ??= createFavoriteToggler({
         write: patch => updateHarnessSettings(registry, patch),
         readView: () => viewRef.current,
@@ -124,7 +124,7 @@ export function useToggleFavoriteModel(instanceId: string | null | undefined): {
         })
         .finally(() => setPending(false))
     },
-    [instanceId, registry],
+    [registry],
   )
   return { toggle, pending }
 }
