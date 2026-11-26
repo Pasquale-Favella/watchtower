@@ -9,6 +9,7 @@ import {
   getIdentityDraft,
   instanceIdIssue,
   isConfiguredRegistryAgent,
+  isDriverDefaultInstance,
   normalizeAccentColor,
   registryAgentToRelease,
   registryProgressLabel,
@@ -22,6 +23,7 @@ import {
   WIZARD_STEPS,
   wizardFeaturedDrivers,
   wizardFlow,
+  wizardIdsInUse,
   wizardMoreDrivers,
 } from '@/renderer/features/settings/harness-add-dialog-logic.js'
 import {
@@ -185,6 +187,44 @@ describe('instance ids', () => {
     expect(instanceIdIssue('a'.repeat(65), new Set())).toContain('at most 64')
     expect(instanceIdIssue('claude_work', new Set(['claude_work']))).toBe('An instance with this id already exists.')
     expect(instanceIdIssue('claude_work', new Set(['claude']))).toBeNull()
+  })
+})
+
+describe('wizardIdsInUse', () => {
+  const entries = [
+    { instanceId: 'claude', stored: false },
+    { instanceId: 'codex', stored: true },
+    { instanceId: 'gemini', stored: false },
+    { instanceId: 'claude_work', stored: true },
+  ]
+
+  it('frees the default id of a driver whose default is not shown, so it is set up in place', () => {
+    const used = wizardIdsInUse('gemini', entries, new Set(['claude']))
+    expect(used.has('gemini')).toBe(false)
+    expect(suggestInstanceId('gemini', '', used)).toBe('gemini')
+    expect(instanceIdIssue('gemini', used)).toBeNull()
+  })
+
+  it('keeps shown and stored ids taken, so a visible default gets the next free id', () => {
+    const used = wizardIdsInUse('claude', entries, new Set(['claude']))
+    expect(used.has('claude')).toBe(true)
+    expect(used.has('codex')).toBe(true)
+    expect(used.has('claude_work')).toBe(true)
+    expect(suggestInstanceId('claude', '', used)).toBe('claude_2')
+    expect(instanceIdIssue('claude', used)).toBe('An instance with this id already exists.')
+  })
+
+  it('reserves the default ids of other drivers even when they are hidden', () => {
+    const used = wizardIdsInUse('claude', entries, new Set())
+    expect(used.has('gemini')).toBe(true)
+    expect(used.has('claude')).toBe(false)
+  })
+
+  it('knows which id is the driver default instance, which needs upsert instead of create', () => {
+    expect(isDriverDefaultInstance('gemini', 'gemini')).toBe(true)
+    expect(isDriverDefaultInstance('gemini', 'gemini_2')).toBe(false)
+    expect(isDriverDefaultInstance('claude', 'gemini')).toBe(false)
+    expect(isDriverDefaultInstance('acp-registry', 'acp-registry')).toBe(false)
   })
 })
 

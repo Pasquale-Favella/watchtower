@@ -46,31 +46,13 @@ const CodexIcon = (props: IconBaseProps) => GenIcon(codexTree)(props)
 const DroidIcon = (props: IconBaseProps) => GenIcon(droidTree)(props)
 const PiIcon = (props: IconBaseProps) => GenIcon(piTree)(props)
 
-/** Brand glyph per harness kind (Simple Icons via react-icons, the same
- *  dependency the Watchtower brand mark already uses, plus three vendored
- *  marks above). Kinds without an obtainable monochrome brand glyph — goose
- *  (only a full-color illustration exists upstream), kilo-code (PNG only) —
- *  and any future kind from a new
- *  registry spec file fall back to the neutral lucide `Bot`: the harness
- *  registry is data-driven (ADR 0016), so an unknown kind must still render
- *  instead of breaking the rail. A wrong brand mark would be worse than the
- *  fallback, so additions need a verified source (see the JSON comments). */
-/** Antigravity has no obtainable monochrome brand glyph, so Watchtower draws a neutral one: an orbit ring with an
- *  upward chevron. Same stroke style as the lucide icons beside it. */
+/** The Antigravity mark: its arch silhouette (peak with a hollow underside), redrawn as one monochrome path so it
+ *  inherits `currentColor` like the other harness glyphs. The official art is a multi-colour raster; only the
+ *  silhouette is kept here. */
 function AntigravityGlyph({ className }: { readonly className?: string }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden
-    >
-      <circle cx="12" cy="12" r="9" />
-      <path d="m8 14 4-5 4 5" />
+    <svg viewBox="0 0 128 128" fill="currentColor" className={className} aria-hidden>
+      <path d="M3 116C20 102 38 4 64 4s44 98 61 112q2 5-4 5h-11q-4 0-4-3C94 94 82 66 64 66S34 94 18 118q0 3-4 3H7q-6 0-4-5Z" />
     </svg>
   )
 }
@@ -95,6 +77,15 @@ function AcpRegistryGlyph({ className }: { readonly className?: string }) {
   )
 }
 
+/** Brand glyph per harness kind (Simple Icons via react-icons, the same
+ *  dependency the Watchtower brand mark already uses, plus three vendored
+ *  marks above). Kinds without an obtainable monochrome brand glyph — goose
+ *  (only a full-color illustration exists upstream), kilo-code (PNG only) —
+ *  and any future kind from a new
+ *  registry spec file fall back to the neutral lucide `Bot`: the harness
+ *  registry is data-driven (ADR 0016), so an unknown kind must still render
+ *  instead of breaking the rail. A wrong brand mark would be worse than the
+ *  fallback, so additions need a verified source (see the JSON comments). */
 const HARNESS_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   antigravity: AntigravityGlyph,
   'acp-registry': AcpRegistryGlyph,

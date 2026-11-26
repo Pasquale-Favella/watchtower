@@ -45,6 +45,7 @@ import {
   toggleSlug,
   updateAllTooltip,
   updateCandidates,
+  visibleHarnessInstances,
   withInstanceConfig,
 } from '@/renderer/features/settings/harness-state.js'
 import { hexToHsv, hsvToHex, isHexColor } from '@/renderer/shared/lib/color.js'
@@ -657,3 +658,66 @@ function hsvTuple(hex: string): [number, number, number] {
   const { h, s, v } = hexToHsv(hex)
   return [h, s, v]
 }
+
+describe('visibleHarnessInstances', () => {
+  const none = { focusId: null, managedRuntimeDrivers: new Set<'antigravity'>() }
+  const shown = (
+    input: Partial<Parameters<typeof mergeHarnessInstances>[0]>,
+    visibility: Parameters<typeof visibleHarnessInstances>[1] = none,
+  ) =>
+    visibleHarnessInstances(
+      mergeHarnessInstances({ settings: settings(), rows: [], maintenance: null, ...input }),
+      visibility,
+    ).map(item => item.instanceId)
+
+  it('marks an instance as detected when the lifecycle probe has a row for it', () => {
+    const items = mergeHarnessInstances({ settings: settings(), rows: [row('claude')], maintenance: null })
+    expect(items.find(item => item.instanceId === 'claude')?.detected).toBe(true)
+    expect(items.find(item => item.instanceId === 'codex')?.detected).toBe(false)
+  })
+
+  it('lists only the harnesses found on this machine when nothing is configured', () => {
+    expect(shown({ rows: [row('claude'), row('codex')] })).toEqual(['claude', 'codex'])
+    expect(shown({ rows: [] })).toEqual([])
+  })
+
+  it('never lists an undetected, unconfigured default', () => {
+    const ids = shown({ rows: [row('claude')] })
+    for (const kind of ['gemini', 'goose', 'grok', 'antigravity']) expect(ids).not.toContain(kind)
+  })
+
+  it('lists stored instances, extra ones included, whether or not they are detected', () => {
+    const ids = shown({
+      settings: settings({
+        claude_work: { driver: 'claude', displayName: 'Work Claude' },
+        goose: { driver: 'goose', enabled: false },
+      }),
+      rows: [],
+    })
+    expect(ids).toEqual(['goose', 'claude_work'])
+  })
+
+  it('lists a detected default that the user disabled, because it is stored', () => {
+    const ids = shown({ settings: settings({ claude: { driver: 'claude', enabled: false } }), rows: [row('claude')] })
+    expect(ids).toEqual(['claude'])
+  })
+
+  it('lists Antigravity once it is configured, enabled or has its managed runtime installed', () => {
+    expect(shown({ rows: [row('antigravity')] })).not.toContain('antigravity')
+    expect(
+      shown({ settings: settings({ antigravity: { driver: 'antigravity', enabled: true } }), rows: [] }),
+    ).toContain('antigravity')
+    expect(
+      shown({ rows: [] }, { focusId: null, managedRuntimeDrivers: new Set<'antigravity'>(['antigravity']) }),
+    ).toEqual(['antigravity'])
+  })
+
+  it('lists the deep-link target even when it is not set up', () => {
+    expect(shown({ rows: [] }, { ...none, focusId: 'gemini' })).toEqual(['gemini'])
+    expect(shown({ rows: [row('claude')] }, { ...none, focusId: 'gemini' })).toEqual(['claude', 'gemini'])
+  })
+
+  it('keeps the given order', () => {
+    expect(shown({ rows: [row('codex'), row('claude')] })).toEqual(['claude', 'codex'])
+  })
+})

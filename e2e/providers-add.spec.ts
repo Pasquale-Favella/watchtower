@@ -77,6 +77,39 @@ test('Add provider creates a second Claude through Identity and Config, selects 
   })
 })
 
+test('Providers lists only what is installed or configured, and Add provider sets up an unlisted default in place', async () => {
+  await withApp(async ({ window }) => {
+    await dismissOnboarding(window)
+    const settings = await openProviders(window)
+    const list = settings.getByRole('navigation', { name: 'Providers', exact: true })
+
+    // The test profile detects the bundled agents; Gemini CLI, Goose and Grok Build are not on this machine.
+    await expect(list.getByRole('button', { name: 'Select Claude Code', exact: true })).toBeVisible()
+    for (const name of ['Gemini CLI', 'Goose', 'Grok Build', 'Antigravity'])
+      await expect(list.getByRole('button', { name: `Select ${name}`, exact: true })).toHaveCount(0)
+
+    // Add provider still offers every driver, and picking an unlisted one creates its default instance (id `gemini`).
+    const wizard = await openAddProvider(window, settings)
+    await wizard.getByRole('button', { name: 'Show more', exact: true }).click()
+    await wizard
+      .getByRole('radiogroup', { name: 'More providers', exact: true })
+      .getByRole('radio', { name: 'Gemini CLI', exact: true })
+      .click()
+    await wizard.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(wizard.getByRole('textbox', { name: 'Instance ID', exact: true })).toHaveValue('gemini')
+    await wizard.getByRole('button', { name: 'Next', exact: true }).click()
+    await wizard.getByRole('button', { name: 'Add instance', exact: true }).click()
+    await expect(wizard).toBeHidden()
+
+    const row = list.getByRole('button', { name: 'Select Gemini CLI', exact: true })
+    await expect(row).toBeVisible()
+    await expect(row).toHaveAttribute('aria-pressed', 'true')
+    await expect(settings.getByRole('switch', { name: 'Enable Gemini CLI', exact: true })).toBeChecked()
+    await expect(settings.getByRole('region', { name: 'Gemini CLI settings', exact: true })).toBeVisible()
+    await settings.getByRole('button', { name: 'Done', exact: true }).click()
+  })
+})
+
 test('Configure manually creates a local ACP agent with a missing executable and shows its status error', async () => {
   await withApp(async ({ window }) => {
     await dismissOnboarding(window)

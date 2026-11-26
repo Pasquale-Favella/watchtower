@@ -14,6 +14,7 @@ import {
   type HarnessDriverInfo,
   harnessDriverInfo,
   type HarnessInstanceId,
+  isDefaultInstanceId,
   MORE_HARNESS_DRIVERS,
   validateInstanceId,
 } from '@/shared/schemas/harness-drivers.js'
@@ -157,6 +158,34 @@ export function suggestInstanceId(
   if (name === '' || name.toLowerCase() === harnessDriverInfo(driver).label.toLowerCase())
     return fallbackInstanceId(driver, existing)
   return deriveAvailableInstanceId(driver, name, existing) || fallbackInstanceId(driver, existing)
+}
+
+/**
+ * The ids a new `driver` instance must not take: every stored instance, every default instance the Providers list
+ * shows, and the default ids of other drivers. The driver's own default id stays free while that default is hidden
+ * (not stored, not detected), so choosing the driver sets up that default instead of an extra `<kind>_2`.
+ */
+export function wizardIdsInUse(
+  driver: HarnessDriver,
+  entries: ReadonlyArray<Pick<HarnessInstanceEntry<HarnessInstanceView>, 'instanceId' | 'stored'>>,
+  shownIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  return new Set(
+    entries
+      .filter(
+        entry =>
+          entry.stored ||
+          shownIds.has(entry.instanceId) ||
+          (isDefaultInstanceId(entry.instanceId) && entry.instanceId !== driver),
+      )
+      .map(entry => entry.instanceId),
+  )
+}
+
+/** True when `instanceId` is the default instance of `driver`, which `create` refuses (it is synthesized) and
+ *  `upsert` materializes. */
+export function isDriverDefaultInstance(driver: HarnessDriver, instanceId: string): boolean {
+  return isDefaultInstanceId(instanceId) && instanceId === driver
 }
 
 /** Null when `instanceId` is valid and free, otherwise a fixed reason. */

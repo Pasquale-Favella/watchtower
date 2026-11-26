@@ -1,5 +1,5 @@
 import { LoaderCircle, Plus, RefreshCw, ServerCrash } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { Button } from '@/renderer/components/ui/button'
@@ -18,8 +18,13 @@ import { summarizeHarnessUpdates } from '@/renderer/features/updates/update-ever
 import { useProvidersFocus } from '@/renderer/features/updates/use-providers-navigation'
 import { useTick } from '@/renderer/shared/hooks/use-tick'
 import { cn } from '@/renderer/shared/lib/utils'
-import { type HarnessInstanceId, isHarnessKind } from '@/shared/schemas/harness-drivers.js'
-import { listHarnessInstances } from '@/shared/schemas/harness-settings.js'
+import {
+  type HarnessDriver,
+  type HarnessInstanceId,
+  isDefaultInstanceId,
+  isHarnessKind,
+} from '@/shared/schemas/harness-drivers.js'
+import { type HarnessKind, listHarnessInstances } from '@/shared/schemas/harness-settings.js'
 
 import { AddHarnessDialog } from './harness-add-dialog'
 import { registryAgentToRelease } from './harness-add-dialog-logic'
@@ -40,15 +45,20 @@ import {
   sortHarnessInstances,
   updateAllTooltip,
   updateCandidates,
+  visibleHarnessInstances,
 } from './harness-state'
 import { ConfirmRemove } from './pane-parts'
 import {
   useAcpRegistryUninstallStore,
+  useHarnessInstallStore,
   useHarnessInstancesStore,
   useHarnessMaintenanceStore,
   useHarnessRowsStore,
   useHarnessSettingsStore,
 } from './use-settings-store'
+
+const NO_DRIVERS: ReadonlySet<HarnessDriver> = new Set()
+const MANAGED_RUNTIME_DRIVERS: ReadonlySet<HarnessDriver> = new Set<HarnessDriver>(['antigravity'])
 
 function ProviderListRow({
   item,
@@ -142,13 +152,19 @@ function ProviderListRow({
   )
 }
 
-/** Settings > Workspace > Providers: every Harness Instance, with its configuration, status and updates. */
+/**
+ * Settings > Workspace > Providers: the Harness Instances worth listing (configured, detected on this machine or
+ * asked for), with their configuration, status and updates. Every other driver is offered by Add provider.
+ */
 export function HarnessesPane(): React.JSX.Element {
   const harnessSettings = useHarnessSettingsStore()
   const instances = useHarnessInstancesStore()
   const maintenance = useHarnessMaintenanceStore()
   const rows = useHarnessRowsStore()
+  const antigravityRuntime = useHarnessInstallStore('antigravity')
   const [selected, setSelected] = useState<string | null>(null)
+  // The instance a deep link asked for stays listed while it is the one in play, even when it is not set up.
+  const [focusId, setFocusId] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const detailRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLElement>(null)
@@ -160,16 +176,30 @@ export function HarnessesPane(): React.JSX.Element {
   const checkAction = useAction()
   const updateAllAction = useAction()
   const now = useTick(30_000)
-  useProvidersFocus(setSelected)
+  const focus = useCallback((kind: HarnessKind) => {
+    setSelected(kind)
+    setFocusId(kind)
+  }, [])
+  useProvidersFocus(focus)
 
   const view = instances.settings.data
   const settingsError = instances.settings.error
   const write = useSerialSettingsWrites(view, harnessSettings.update)
   const maintenanceRows = maintenance.rows.data
+  const runtimeInstalled = antigravityRuntime.state.data?.installedVersion != null
   const items = useMemo(
-    () => sortHarnessInstances(mergeHarnessInstances({ settings: view, rows, maintenance: maintenanceRows })),
-    [view, rows, maintenanceRows],
+    () =>
+      sortHarnessInstances(
+        visibleHarnessInstances(mergeHarnessInstances({ settings: view, rows, maintenance: maintenanceRows }), {
+          focusId,
+          managedRuntimeDrivers: runtimeInstalled ? MANAGED_RUNTIME_DRIVERS : NO_DRIVERS,
+        }),
+      ),
+    [view, rows, maintenanceRows, focusId, runtimeInstalled],
   )
+  const shownIds = useMemo(() => new Set<string>(items.map(item => item.instanceId)), [items])
+  // Detection arrives after the settings: until it does, only configured instances can be listed.
+  const loading = view === null || (rows === null && items.length === 0)
   const selectedId = resolveSelectedInstanceId(selected, items)
   const selectedItem = items.find(item => item.instanceId === selectedId) ?? null
   const candidates = updateCandidates(items)
@@ -193,6 +223,7 @@ export function HarnessesPane(): React.JSX.Element {
   const select = (instanceId: HarnessInstanceId) => {
     revealId.current = instanceId
     setSelected(instanceId)
+    setFocusId(current => (current === instanceId ? current : null))
   }
   useEffect(() => {
     if (revealId.current === null || revealId.current !== selectedId) return
@@ -213,12 +244,16 @@ export function HarnessesPane(): React.JSX.Element {
   // files too; main refuses while the agent is in use, which is not worth telling the user about.
   const remove = async (instanceId: HarnessInstanceId): Promise<ActionOutcome> => {
     const release: { agentId: string | null } = { agentId: null }
+    // Resetting a default instance leaves it listed while it is the one in play, so its detail does not vanish under
+    // the user; deleting an extra instance removes it for good. The pin goes up first so no render drops the row.
+    if (items.some(item => item.instanceId === instanceId && item.isDefault)) setFocusId(instanceId)
     const result = await write(saved => {
       release.agentId = saved ? registryAgentToRelease(listHarnessInstances(saved.instances), instanceId) : null
       return { _tag: 'remove', instanceId }
     })
     if (!result.ok) return result
     removedId.current = instanceId
+    setFocusId(current => (current === instanceId && !isDefaultInstanceId(instanceId) ? null : current))
     if (release.agentId !== null) void uninstallAgent({ agentId: release.agentId })
     return { ok: true }
   }
@@ -235,9 +270,9 @@ export function HarnessesPane(): React.JSX.Element {
   )
 
   return (
-    <div className="@container/providers flex flex-col gap-4">
-      <section aria-label="Providers" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+    <div className="@container/providers flex min-h-0 flex-1 flex-col gap-4">
+      <section aria-label="Providers" className="flex flex-1 flex-col gap-3 @min-[48rem]/providers:min-h-[26rem]">
+        <div className="flex shrink-0 flex-wrap items-start justify-between gap-x-3 gap-y-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1">
               <h2 className="text-[13px] font-semibold tracking-tight">Providers</h2>
@@ -305,9 +340,9 @@ export function HarnessesPane(): React.JSX.Element {
           </p>
         )}
 
-        {view === null ? (
-          <div className="border-border flex min-h-64 rounded-lg border">
-            {settingsError ? (
+        {loading ? (
+          <div className="border-border flex min-h-64 rounded-lg border @min-[48rem]/providers:flex-1">
+            {view === null && settingsError ? (
               <Empty role="alert">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
@@ -333,10 +368,27 @@ export function HarnessesPane(): React.JSX.Element {
               </Empty>
             )}
           </div>
+        ) : items.length === 0 ? (
+          <div className="border-border flex min-h-64 rounded-lg border @min-[48rem]/providers:flex-1">
+            <Empty>
+              <EmptyHeader>
+                <EmptyTitle>No providers found</EmptyTitle>
+                <EmptyDescription>
+                  Watchtower did not detect a coding agent on this machine. Add a provider to set one up.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button type="button" size="xs" onClick={() => setAddOpen(true)}>
+                  <Plus /> Add provider
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </div>
         ) : (
           <div
-            // From a 48rem container the group is a fixed-height master/detail; below it the list stacks above the detail.
-            className="border-border overflow-hidden rounded-lg border @min-[48rem]/providers:grid @min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem] @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]"
+            // From a 48rem container the group fills the pane's height as a master/detail whose list and detail scroll
+            // on their own; below it the list stacks above the detail and the dialog body is the only scroll.
+            className="border-border overflow-hidden rounded-lg border @min-[48rem]/providers:grid @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1 @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)] @min-[48rem]/providers:grid-rows-[minmax(0,1fr)]"
           >
             <div className="border-border/60 bg-muted/10 border-b @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
               <ScrollArea className="max-h-72 @min-[48rem]/providers:max-h-none @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1">
@@ -371,7 +423,7 @@ export function HarnessesPane(): React.JSX.Element {
                     <HarnessDetail
                       key={selectedItem.instanceId}
                       item={selectedItem}
-                      encryptionAvailable={view.encryptionAvailable}
+                      encryptionAvailable={view?.encryptionAvailable ?? false}
                       write={write}
                       onRemove={remove}
                       onCheck={check}
@@ -379,25 +431,18 @@ export function HarnessesPane(): React.JSX.Element {
                     />
                   </div>
                 </ScrollArea>
-              ) : (
-                <Empty className="min-h-64">
-                  <EmptyHeader>
-                    <EmptyTitle>No providers configured</EmptyTitle>
-                    <EmptyDescription>Add a provider to choose its settings here.</EmptyDescription>
-                  </EmptyHeader>
-                  <EmptyContent>
-                    <Button type="button" size="xs" onClick={() => setAddOpen(true)}>
-                      <Plus /> Add provider
-                    </Button>
-                  </EmptyContent>
-                </Empty>
-              )}
+              ) : null}
             </div>
           </div>
         )}
       </section>
 
-      <AddHarnessDialog open={addOpen} onOpenChange={setAddOpen} onCreated={id => select(id)} />
+      <AddHarnessDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        onCreated={id => select(id)}
+        shownInstanceIds={shownIds}
+      />
     </div>
   )
 }

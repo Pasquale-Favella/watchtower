@@ -1,5 +1,5 @@
 import { ChevronDown, ExternalLink } from 'lucide-react'
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Badge } from '@/renderer/components/ui/badge'
@@ -32,6 +32,7 @@ import {
   type IdentityDraft,
   instanceIdIssue,
   isConfiguredRegistryAgent,
+  isDriverDefaultInstance,
   LOCAL_COMMAND_INPUT_ID,
   type LocalCommandField,
   normalizeAccentColor,
@@ -46,6 +47,7 @@ import {
   wizardFeaturedDrivers,
   wizardFlow,
   type WizardGate,
+  wizardIdsInUse,
   wizardMoreDrivers,
 } from './harness-add-dialog-logic'
 import { HarnessAuthSection } from './harness-auth-section'
@@ -68,10 +70,13 @@ export function AddHarnessDialog({
   open,
   onOpenChange,
   onCreated,
+  shownInstanceIds,
 }: {
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly onCreated: (instanceId: string) => void
+  /** Ids of the instances the Providers list shows; a default instance that is not among them is free to take. */
+  readonly shownInstanceIds: ReadonlySet<string>
 }) {
   const [busy, setBusy] = useState(false)
   return (
@@ -84,7 +89,12 @@ export function AddHarnessDialog({
       }}
     >
       <WizardPopup size="wide" showCloseButton={!busy}>
-        <AddHarnessWizard onClose={() => onOpenChange(false)} onCreated={onCreated} onBusyChange={setBusy} />
+        <AddHarnessWizard
+          onClose={() => onOpenChange(false)}
+          onCreated={onCreated}
+          onBusyChange={setBusy}
+          shownInstanceIds={shownInstanceIds}
+        />
       </WizardPopup>
     </Dialog>
   )
@@ -132,12 +142,14 @@ function AddHarnessWizard({
   onClose,
   onCreated,
   onBusyChange,
+  shownInstanceIds,
 }: {
   readonly onClose: () => void
   readonly onCreated: (instanceId: string) => void
   readonly onBusyChange: (busy: boolean) => void
+  readonly shownInstanceIds: ReadonlySet<string>
 }) {
-  const { settings, instances, idsInUse, create } = useHarnessInstancesStore()
+  const { settings, instances, idsInUse: reservedIds, create, upsert } = useHarnessInstancesStore()
   const uninstallAgent = useAcpRegistryUninstallStore()
   const { openExternal } = useNativeStore()
   const encryptionAvailable = settings.data?.encryptionAvailable ?? false
@@ -197,6 +209,10 @@ function AddHarnessWizard({
   const info = harnessDriverInfo(driver)
   const identity = getIdentityDraft(identities, driver)
   const config = configs[driver] ?? {}
+  const idsInUse = useMemo(
+    () => (instances === null ? reservedIds : wizardIdsInUse(driver, instances, shownInstanceIds)),
+    [driver, instances, reservedIds, shownInstanceIds],
+  )
   const instanceId = identity.instanceIdOverride ?? suggestInstanceId(driver, identity.label, idsInUse)
   const idIssue = instanceIdIssue(instanceId, idsInUse)
   const selectionIssue = acpSelectionIssue(flow, { agentId: agent?.id ?? null, commandPath: local.commandPath })
@@ -265,7 +281,9 @@ function AddHarnessWizard({
       setIssue(built.message)
       return
     }
-    const created = await saving.run(() => create(instanceId, built.instance))
+    // A default instance that is not listed yet is synthesized, so `create` would refuse it: set it up in place.
+    const save = isDriverDefaultInstance(driver, instanceId) ? upsert : create
+    const created = await saving.run(() => save(instanceId, built.instance))
     if (!created) return
     onCreated(instanceId)
     if (flow === 'registry') {

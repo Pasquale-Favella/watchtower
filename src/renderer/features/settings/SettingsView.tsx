@@ -12,6 +12,7 @@ import {
   SidebarMenuItem,
   SidebarProvider,
 } from '@/renderer/components/ui/sidebar'
+import { cn } from '@/renderer/shared/lib/utils'
 
 import { AliasesPane } from './aliases-pane'
 import { AnalyticsPane } from './analytics-pane'
@@ -27,6 +28,9 @@ import { SkillsPane } from './skills-pane'
 import { SourceControlPane } from './source-control-pane'
 import { useSettingsDialogStore } from './use-settings-dialog-store'
 import { WorkspacePane } from './workspace-pane'
+
+/** Panes that fill the dialog body and scroll their own regions; every other pane scrolls as a whole. */
+const FILL_HEIGHT_PANES: ReadonlySet<SettingsPane> = new Set(['harnesses'])
 
 const GROUP_ICONS = { general: Settings, analytics: ChartNoAxesCombined, workspace: PanelsTopLeft }
 
@@ -128,7 +132,13 @@ export function SettingsDialog(): React.JSX.Element {
               </span>{' '}
               <span className="text-foreground">{title}</span>
             </div>
-            <div key={pane} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+            <div
+              key={pane}
+              className={cn(
+                'min-h-0 flex-1 overflow-y-auto p-4 sm:p-5',
+                FILL_HEIGHT_PANES.has(pane) && 'flex flex-col',
+              )}
+            >
               <SettingsPaneContent pane={pane} />
             </div>
           </section>

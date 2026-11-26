@@ -85,6 +85,8 @@ export interface HarnessInstanceItem {
   readonly accentColor: string | null
   readonly badgeLabel: string | null
   readonly enabled: boolean
+  /** The lifecycle probe found this harness on the machine (it has a row), whatever its state. */
+  readonly detected: boolean
   readonly tone: HarnessTone
   readonly headline: string
   readonly detail: string | null
@@ -166,6 +168,7 @@ export function mergeHarnessInstances(inputs: HarnessEntryInputs): HarnessInstan
         accentColor: settings?.accentColor ?? null,
         badgeLabel: info.badgeLabel ?? null,
         enabled,
+        detected: row !== undefined,
         tone,
         headline,
         detail,
@@ -196,6 +199,35 @@ export function sortHarnessInstances<T extends Pick<HarnessInstanceItem, 'tone'>
     ...items.filter(item => item.tone !== 'not-installed'),
     ...items.filter(item => item.tone === 'not-installed'),
   ]
+}
+
+/** What the Providers list needs besides each item to decide which rows are worth showing. */
+export interface ProviderVisibility {
+  /** The instance a deep link asked for (sidebar pill, update flow): shown even when it is not set up. */
+  readonly focusId: string | null
+  /** Drivers whose Managed Runtime is installed on disk (Antigravity today). */
+  readonly managedRuntimeDrivers: ReadonlySet<HarnessDriver>
+}
+
+/**
+ * Whether a row earns its place in the Providers list. A stored instance always does (the user configured it, extras
+ * included). An unconfigured default does only when the harness was found on this machine and is enabled (Antigravity
+ * starts disabled, so it needs its managed runtime or a stored setting), or when it is the deep-link target. Every
+ * other driver is offered by Add provider instead.
+ */
+export function isProviderShown(
+  item: Pick<HarnessInstanceItem, 'instanceId' | 'driver' | 'enabled' | 'detected' | 'settings'>,
+  visibility: ProviderVisibility,
+): boolean {
+  if (item.settings !== undefined || item.instanceId === visibility.focusId) return true
+  return (item.detected && item.enabled) || visibility.managedRuntimeDrivers.has(item.driver)
+}
+
+/** The items the Providers list shows, in their given order. */
+export function visibleHarnessInstances<
+  T extends Pick<HarnessInstanceItem, 'instanceId' | 'driver' | 'enabled' | 'detected' | 'settings'>,
+>(items: readonly T[], visibility: ProviderVisibility): T[] {
+  return items.filter(item => isProviderShown(item, visibility))
 }
 
 /** Keeps the selection while it exists; otherwise the first detected instance, then the first one. */
