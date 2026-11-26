@@ -110,6 +110,25 @@ export async function detectHarnesses(options: DetectOptions = {}): Promise<Harn
   return found
 }
 
+/**
+ * Where a disabled instance would run from, or '' when its harness is not on this machine. Disabled instances are never
+ * probed or launched; the path only lets the Providers list tell a harness the user turned off from one that is absent.
+ */
+function locateDisabledBinary(
+  spec: HarnessSpec,
+  settings: StoredHarnessInstance['config'],
+  options: DetectOptions,
+): string {
+  if (settings?.binaryPath !== undefined)
+    return (options.resolveOverride ?? resolveHarnessBinaryPath)(settings.binaryPath) ?? ''
+  const commandExists = options.commandExists ?? which
+  for (const cmd of spec.commands) {
+    const found = commandExists(cmd)
+    if (found) return found
+  }
+  return options.resolveBundled?.(spec) ?? (spec.kind === 'codex' ? options.resolveNativeCodex?.() : null) ?? ''
+}
+
 async function detectInstance(
   spec: HarnessSpec,
   instanceId: string,
@@ -126,7 +145,8 @@ async function detectInstance(
     scrubEnv: spec.scrubEnv,
   }
   if (instance && !resolveInstanceEnabled(instance)) {
-    return { ...info, bin: '', unavailable: { status: 'disabled', message: DISABLED_HARNESS } }
+    const bin = locateDisabledBinary(spec, settings, options)
+    return { ...info, bin, unavailable: { status: 'disabled', message: DISABLED_HARNESS } }
   }
   if (settings?.binaryPath !== undefined) {
     const binaryOverride = (options.resolveOverride ?? resolveHarnessBinaryPath)(settings.binaryPath)

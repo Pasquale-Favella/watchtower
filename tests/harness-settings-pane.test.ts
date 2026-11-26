@@ -25,6 +25,7 @@ import {
   formatVersionLabel,
   instanceIconUrl,
   isEnvironmentUnchanged,
+  isToggledOffDefault,
   latestCheckedAt,
   launchArgsIssue,
   maskEmail,
@@ -690,11 +691,86 @@ describe('visibleHarnessInstances', () => {
     const ids = shown({
       settings: settings({
         claude_work: { driver: 'claude', displayName: 'Work Claude' },
-        goose: { driver: 'goose', enabled: false },
+        goose: { driver: 'goose', enabled: false, displayName: 'Old Goose' },
       }),
       rows: [],
     })
     expect(ids).toEqual(['goose', 'claude_work'])
+  })
+
+  it('hides a default that was only switched off and is not on this machine', () => {
+    const toggledOff = settings({
+      grok: { driver: 'grok', enabled: false },
+      gemini: { driver: 'gemini', enabled: false },
+      claude_off: { driver: 'claude', enabled: false },
+    })
+    // Main lists disabled instances without probing them: no executable means the harness was not found.
+    const rows = [
+      row('claude'),
+      row('grok', { status: 'disabled', binaryPath: undefined, version: undefined }),
+      row('gemini', { status: 'disabled', binaryPath: undefined, version: undefined }),
+      row('claude_off', { kind: 'claude', status: 'disabled', binaryPath: undefined }),
+    ]
+    // An extra instance is the user's own creation, so switching it off never hides it.
+    expect(shown({ settings: toggledOff, rows })).toEqual(['claude', 'claude_off'])
+    // Before the first rows arrive nothing counts as detected, so the noise stays out of the list.
+    expect(shown({ settings: toggledOff, rows: null })).toEqual(['claude_off'])
+  })
+
+  it('keeps a switched-off default listed when it is on this machine', () => {
+    const ids = shown({
+      settings: settings({ gemini: { driver: 'gemini', enabled: false } }),
+      rows: [row('gemini', { status: 'disabled', binaryPath: '/bin/gemini' })],
+    })
+    expect(ids).toEqual(['gemini'])
+    const gemini = mergeHarnessInstances({
+      settings: settings({ gemini: { driver: 'gemini', enabled: false } }),
+      rows: [row('gemini', { status: 'disabled', binaryPath: '/bin/gemini' })],
+      maintenance: null,
+    }).find(item => item.instanceId === 'gemini')
+    // Disabled, it runs nothing: the executable it would use is not shown as the one in use.
+    expect(gemini).toMatchObject({ detected: true, tone: 'disabled', binaryPath: null })
+  })
+
+  it('keeps an undetected default listed while it carries real configuration', () => {
+    const ids = shown({
+      settings: settings({
+        goose: { driver: 'goose', enabled: false, accentColor: '#22c55e' },
+        grok: { driver: 'grok', enabled: false, config: { binaryPath: '/opt/grok' } },
+        qwen: {
+          driver: 'qwen',
+          enabled: false,
+          environment: [{ name: 'QWEN_FLAG', sensitive: false, value: 'on' }],
+        },
+        kimi: { driver: 'kimi', enabled: false, displayName: 'Kimi' },
+        cline: { driver: 'cline', enabled: false, environment: [], config: {} },
+      }),
+      rows: [],
+    })
+    expect(ids).toEqual(['grok', 'goose', 'qwen', 'kimi'])
+  })
+
+  it('tells a switched-off default apart from a configured one', () => {
+    const item = (instance: NonNullable<Parameters<typeof isToggledOffDefault>[0]['settings']>, isDefault = true) =>
+      isToggledOffDefault({ isDefault, settings: instance })
+    expect(item({ driver: 'gemini', enabled: false })).toBe(true)
+    expect(item({ driver: 'gemini', enabled: false, environment: [], config: {} })).toBe(true)
+    expect(item({ driver: 'gemini' })).toBe(false)
+    expect(item({ driver: 'gemini', enabled: true })).toBe(false)
+    expect(item({ driver: 'gemini', enabled: false, displayName: 'Gemini' })).toBe(false)
+    expect(item({ driver: 'gemini', enabled: false, config: { binaryPath: '/bin/gemini' } })).toBe(false)
+    expect(item({ driver: 'claude', enabled: false }, false)).toBe(false)
+    expect(isToggledOffDefault({ isDefault: true, settings: undefined })).toBe(false)
+  })
+
+  it('lists the detected harnesses once the first lifecycle rows arrive', () => {
+    const configured = settings({ codex: { driver: 'codex', config: { favoriteModels: ['gpt'] } } })
+    expect(shown({ settings: configured, rows: null })).toEqual(['codex'])
+    expect(shown({ settings: configured, rows: [row('claude'), row('codex'), row('opencode')] })).toEqual([
+      'claude',
+      'codex',
+      'opencode',
+    ])
   })
 
   it('lists a detected default that the user disabled, because it is stored', () => {

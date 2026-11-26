@@ -162,8 +162,9 @@ export function suggestInstanceId(
 
 /**
  * The ids a new `driver` instance must not take: every stored instance, every default instance the Providers list
- * shows, and the default ids of other drivers. The driver's own default id stays free while that default is hidden
- * (not stored, not detected), so choosing the driver sets up that default instead of an extra `<kind>_2`.
+ * shows, and the default ids of other drivers. The driver's own default id stays free while the list hides that
+ * default (not detected, and not stored or only switched off), so choosing the driver sets up, or re-enables, that
+ * default instead of adding an extra `<kind>_2`.
  */
 export function wizardIdsInUse(
   driver: HarnessDriver,
@@ -174,9 +175,9 @@ export function wizardIdsInUse(
     entries
       .filter(
         entry =>
-          entry.stored ||
           shownIds.has(entry.instanceId) ||
-          (isDefaultInstanceId(entry.instanceId) && entry.instanceId !== driver),
+          (!isDriverDefaultInstance(driver, entry.instanceId) &&
+            (entry.stored || isDefaultInstanceId(entry.instanceId))),
       )
       .map(entry => entry.instanceId),
   )

@@ -10,7 +10,7 @@ function lookup(installed: string[]): (cmd: string) => string | null {
 }
 
 describe('detectHarnesses — registry detection (seam: pure logic)', () => {
-  it('reports disabled and invalid overrides without looking on PATH', async () => {
+  it('reports disabled and invalid overrides without probing them', async () => {
     const lookedUp: string[] = []
     const harnesses = await detectHarnesses({
       specs: harnessSpecs.filter(spec => spec.kind === 'claude' || spec.kind === 'codex'),
@@ -24,10 +24,27 @@ describe('detectHarnesses — registry detection (seam: pure logic)', () => {
         return null
       },
     })
-    expect(lookedUp).toEqual([])
+    // The disabled default is only looked up, so the Providers list can tell it is not on this machine.
+    expect(lookedUp).toEqual(['claude-agent-acp'])
     expect(harnesses).toMatchObject([
-      { kind: 'claude', unavailable: { status: 'disabled', message: 'This Harness is disabled.' } },
+      { kind: 'claude', bin: '', unavailable: { status: 'disabled', message: 'This Harness is disabled.' } },
       { kind: 'codex', unavailable: { status: 'error', message: 'The configured binary path is not executable.' } },
+    ])
+  })
+
+  it('names the executable a disabled instance would run when its harness is installed', async () => {
+    const harnesses = await detectHarnesses({
+      specs: harnessSpecs.filter(spec => spec.kind === 'claude' || spec.kind === 'codex'),
+      settings: {
+        claude: { driver: 'claude', enabled: false },
+        codex: { driver: 'codex', enabled: false, config: { binaryPath: '~/codex' } },
+      },
+      resolveOverride: path => (path === '~/codex' ? 'C:\\tools\\codex.exe' : undefined),
+      commandExists: lookup(['claude-agent-acp']),
+    })
+    expect(harnesses).toMatchObject([
+      { kind: 'claude', bin: 'C:\\bin\\claude-agent-acp.exe', unavailable: { status: 'disabled' } },
+      { kind: 'codex', bin: 'C:\\tools\\codex.exe', unavailable: { status: 'disabled' } },
     ])
   })
 

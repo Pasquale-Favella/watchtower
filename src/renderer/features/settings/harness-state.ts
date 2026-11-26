@@ -85,7 +85,10 @@ export interface HarnessInstanceItem {
   readonly accentColor: string | null
   readonly badgeLabel: string | null
   readonly enabled: boolean
-  /** The lifecycle probe found this harness on the machine (it has a row), whatever its state. */
+  /**
+   * This harness was found on the machine: the lifecycle probe has a row for it, and a disabled one, which is never
+   * probed, names the executable it would run.
+   */
   readonly detected: boolean
   readonly tone: HarnessTone
   readonly headline: string
@@ -168,13 +171,14 @@ export function mergeHarnessInstances(inputs: HarnessEntryInputs): HarnessInstan
         accentColor: settings?.accentColor ?? null,
         badgeLabel: info.badgeLabel ?? null,
         enabled,
-        detected: row !== undefined,
+        detected: row !== undefined && (row.status !== 'disabled' || row.binaryPath !== undefined),
         tone,
         headline,
         detail,
         auth: tone === 'disabled' || tone === 'not-installed' ? null : authSummary(row),
         version: row?.version ?? advisory?.currentVersion ?? null,
-        binaryPath: row?.binaryPath ?? null,
+        // A disabled instance runs nothing, so its executable is not "in use".
+        binaryPath: tone === 'disabled' ? null : (row?.binaryPath ?? null),
         advisory,
         updateAvailable,
         canUpdate: updateAvailable && advisory?.canUpdate === true && enabled && installed,
@@ -209,24 +213,44 @@ export interface ProviderVisibility {
   readonly managedRuntimeDrivers: ReadonlySet<HarnessDriver>
 }
 
+type ProviderVisibilityFields = Pick<
+  HarnessInstanceItem,
+  'instanceId' | 'driver' | 'isDefault' | 'enabled' | 'detected' | 'settings'
+>
+
 /**
- * Whether a row earns its place in the Providers list. A stored instance always does (the user configured it, extras
- * included). An unconfigured default does only when the harness was found on this machine and is enabled (Antigravity
- * starts disabled, so it needs its managed runtime or a stored setting), or when it is the deep-link target. Every
- * other driver is offered by Add provider instead.
+ * A stored default instance that holds nothing but `enabled: false`: what switching a default off leaves behind. It
+ * carries no configuration worth listing on its own.
  */
-export function isProviderShown(
-  item: Pick<HarnessInstanceItem, 'instanceId' | 'driver' | 'enabled' | 'detected' | 'settings'>,
-  visibility: ProviderVisibility,
-): boolean {
-  if (item.settings !== undefined || item.instanceId === visibility.focusId) return true
-  return (item.detected && item.enabled) || visibility.managedRuntimeDrivers.has(item.driver)
+export function isToggledOffDefault(item: Pick<HarnessInstanceItem, 'isDefault' | 'settings'>): boolean {
+  const stored = item.settings
+  if (!item.isDefault || stored === undefined || stored.enabled !== false) return false
+  return (
+    stored.displayName === undefined &&
+    stored.accentColor === undefined &&
+    (stored.environment?.length ?? 0) === 0 &&
+    Object.values(stored.config ?? {}).every(value => value === undefined)
+  )
+}
+
+/**
+ * Whether a row earns its place in the Providers list. A stored instance does (the user configured it, extras
+ * included), except a default that was only switched off and is not on this machine. An unconfigured default does only
+ * when the harness was found on this machine and is enabled. Antigravity starts disabled, so it needs its managed
+ * runtime or a stored setting. The deep-link target is always listed. Every other driver is offered by Add provider,
+ * which sets up a hidden default in place.
+ */
+export function isProviderShown(item: ProviderVisibilityFields, visibility: ProviderVisibility): boolean {
+  if (item.instanceId === visibility.focusId || visibility.managedRuntimeDrivers.has(item.driver)) return true
+  if (item.settings !== undefined) return item.detected || !isToggledOffDefault(item)
+  return item.detected && item.enabled
 }
 
 /** The items the Providers list shows, in their given order. */
-export function visibleHarnessInstances<
-  T extends Pick<HarnessInstanceItem, 'instanceId' | 'driver' | 'enabled' | 'detected' | 'settings'>,
->(items: readonly T[], visibility: ProviderVisibility): T[] {
+export function visibleHarnessInstances<T extends ProviderVisibilityFields>(
+  items: readonly T[],
+  visibility: ProviderVisibility,
+): T[] {
   return items.filter(item => isProviderShown(item, visibility))
 }
 

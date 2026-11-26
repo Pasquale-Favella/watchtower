@@ -84,7 +84,8 @@ interface HubState {
   scanActivity: LifecycleScanActivity
   currency: ActiveCurrency
   updater: UpdateStatus
-  harnesses: CoachHarnessRow[]
+  /** The harness rows main last published or read; undefined until the first detection reports. */
+  harnesses: CoachHarnessRow[] | undefined
   readonly revisions: Record<SnapshotField, number>
 }
 
@@ -208,7 +209,7 @@ function buildFrame(
           ...(selected.has('scan') ? { scanActivity: makeActivitySnapshot(state) } : {}),
           ...(selected.has('currency') ? { currency: state.currency } : {}),
           ...(selected.has('updates') ? { updater: state.updater } : {}),
-          ...(selected.has('harnesses') ? { harnesses: state.harnesses } : {}),
+          ...(selected.has('harnesses') && state.harnesses !== undefined ? { harnesses: state.harnesses } : {}),
         },
       })
     }
@@ -386,7 +387,7 @@ const makeLifecycleHub = Effect.fnUntraced(function* <R>(
     scanActivity: zeroActivity(),
     currency: defaultCurrency,
     updater: { ...defaultUpdater },
-    harnesses: [],
+    harnesses: undefined,
     revisions: { scanStatus: 0, scanActivity: 0, currency: 0, updater: 0, harnesses: 0 },
   }
   const subscribers = new Set<Subscriber>()
@@ -473,8 +474,13 @@ const makeLifecycleHub = Effect.fnUntraced(function* <R>(
     snapshotMode: 'versions' | 'state' = 'state',
   ): Stream.Stream<AppLifecycleFrame | PanelLifecycleFrame | BeaconLifecycleFrame, LifecycleRpcError> {
     const selectedCategories = new Set(categories ?? ALL_CATEGORIES)
-    const snapshotCategories =
-      role === 'app' && snapshotMode === 'versions' ? new Set<LifecycleAppEventCategory>() : selectedCategories
+    const versionsOnly = role === 'app' && snapshotMode === 'versions'
+    const readCategories = versionsOnly ? new Set<LifecycleAppEventCategory>() : selectedCategories
+    // A version-only snapshot reads nothing, but it still carries the harness rows main last published: they have no
+    // RPC of their own, so a window that subscribes after detection settled would otherwise never receive them.
+    const frameCategories = versionsOnly
+      ? new Set<LifecycleAppEventCategory>(selectedCategories.has('harnesses') ? ['harnesses'] : [])
+      : selectedCategories
     return Stream.unwrap(
       Effect.gen(function* () {
         const queue = yield* Queue.bounded<LifecycleEnvelope, LifecycleRpcError>(capacity)
@@ -490,10 +496,10 @@ const makeLifecycleHub = Effect.fnUntraced(function* <R>(
               Queue.shutdownUnsafe(queue)
             }),
         )
-        const current = yield* snapshot(role, snapshotCategories)
+        const current = yield* snapshot(role, readCategories)
         if (generation !== workerGeneration)
           return yield* Effect.fail(new LifecycleRpcError({ code: 'resnapshot', message: 'Lifecycle state changed' }))
-        const frame = buildFrame(current, role, snapshotCategories)
+        const frame = buildFrame(current, role, frameCategories)
         const stream = Stream.fromQueue(queue).pipe(
           Stream.filter(
             envelope => envelope.sequence > current.sequence && accepts(role, envelope.event, selectedCategories),

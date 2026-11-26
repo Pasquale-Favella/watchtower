@@ -498,6 +498,46 @@ describe('main lifecycle RPC hub', () => {
     expect(frames[1]).toMatchObject({ _tag: 'Event', envelope: { event: storeEvent } })
   })
 
+  it('carries the last published harness rows in a version-only snapshot without reading them', async () => {
+    let reads = 0
+    const unavailable = () => {
+      reads += 1
+      return Effect.fail(new Error('not read in versions mode'))
+    }
+    const snapshots = await Effect.runPromise(
+      Effect.gen(function* () {
+        const hub = yield* LifecycleHub
+        const head = (categories?: Parameters<typeof hub.events>[1]) =>
+          Stream.runHead(hub.events('app', categories, 'versions')).pipe(Effect.map(Option.getOrThrow))
+        const beforeDetection = yield* head()
+        // Detection settled before this window subscribed: no further HarnessesChanged will reach it.
+        yield* hub.publish({ _tag: 'HarnessesChanged', rows: harnesses })
+        return { beforeDetection, afterDetection: yield* head(), withoutHarnesses: yield* head(['store']) }
+      }).pipe(
+        Effect.provide(
+          lifecycleLayer({
+            epoch: 'versions-harnesses',
+            readSnapshot: {
+              scanStatus: unavailable,
+              scanActivity: unavailable,
+              currency: unavailable,
+              updater: unavailable,
+              harnesses: unavailable,
+            },
+          }),
+        ),
+      ),
+    )
+    expect(reads).toBe(0)
+    const state = (frame: (typeof snapshots)['afterDetection']) => {
+      if (frame._tag !== 'Snapshot' || frame.role !== 'app') throw new Error('Expected app snapshot')
+      return frame.state
+    }
+    expect(state(snapshots.beforeDetection).harnesses).toBeUndefined()
+    expect(state(snapshots.afterDetection).harnesses).toEqual(harnesses)
+    expect(state(snapshots.withoutHarnesses).harnesses).toBeUndefined()
+  })
+
   it('resnapshots after worker replacement and drops buffered events from the old owner', async () => {
     const seen: string[] = []
     const result = await Effect.runPromise(

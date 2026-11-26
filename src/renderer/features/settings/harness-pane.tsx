@@ -198,8 +198,10 @@ export function HarnessesPane(): React.JSX.Element {
     [view, rows, maintenanceRows, focusId, runtimeInstalled],
   )
   const shownIds = useMemo(() => new Set<string>(items.map(item => item.instanceId)), [items])
-  // Detection arrives after the settings: until it does, only configured instances can be listed.
-  const loading = view === null || (rows === null && items.length === 0)
+  // Detection arrives after the settings: until it does, only configured instances can be listed, and the list says
+  // it is still looking. The items re-filter as soon as the lifecycle rows arrive.
+  const detecting = rows === null
+  const loading = view === null || (detecting && items.length === 0)
   const selectedId = resolveSelectedInstanceId(selected, items)
   const selectedItem = items.find(item => item.instanceId === selectedId) ?? null
   const candidates = updateCandidates(items)
@@ -405,6 +407,16 @@ export function HarnessesPane(): React.JSX.Element {
                       />
                     ))}
                   </ul>
+                  {detecting && (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="text-muted-foreground border-border/50 flex items-center gap-3 border-t px-3 py-3 text-[12px]"
+                    >
+                      <LoaderCircle className="size-4 shrink-0 animate-spin" />
+                      Detecting providers on this machine…
+                    </p>
+                  )}
                 </nav>
                 <button
                   type="button"

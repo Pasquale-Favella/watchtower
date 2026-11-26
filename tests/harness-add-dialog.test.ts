@@ -214,6 +214,18 @@ describe('wizardIdsInUse', () => {
     expect(instanceIdIssue('claude', used)).toBe('An instance with this id already exists.')
   })
 
+  it('frees the default id of a driver that was only switched off and is hidden, so Add provider re-enables it', () => {
+    const toggled = [...entries, { instanceId: 'grok', stored: true }]
+    const used = wizardIdsInUse('grok', toggled, new Set(['claude']))
+    expect(used.has('grok')).toBe(false)
+    expect(suggestInstanceId('grok', '', used)).toBe('grok')
+    expect(isDriverDefaultInstance('grok', 'grok')).toBe(true)
+    // Listed, the same stored default keeps its id.
+    expect(wizardIdsInUse('grok', toggled, new Set(['grok'])).has('grok')).toBe(true)
+    // Other drivers never take it.
+    expect(wizardIdsInUse('claude', toggled, new Set()).has('grok')).toBe(true)
+  })
+
   it('reserves the default ids of other drivers even when they are hidden', () => {
     const used = wizardIdsInUse('claude', entries, new Set())
     expect(used.has('gemini')).toBe(true)
