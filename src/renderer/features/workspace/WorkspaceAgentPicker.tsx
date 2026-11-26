@@ -29,7 +29,7 @@ import {
   modelDisplayName,
 } from './model-picker/catalog.js'
 import { composerControlClass } from './model-picker/composer-control.js'
-import { connectionIdentity } from './model-picker/connection-identity.js'
+import { connectionIdentity, connectionInstanceId } from './model-picker/connection-identity.js'
 import { ModelPickerPanel } from './model-picker/model-picker-panel.js'
 import { withCustomModels } from './model-picker/model-preferences.js'
 import { PermissionsFooter } from './model-picker/permissions.js'
@@ -125,7 +125,7 @@ export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
   }
 
   const harnessSettings = useHarnessSettingsView()
-  const preferences = useHarnessModelPreferences(selectedConnection?.harnessKind)
+  const preferences = useHarnessModelPreferences(selectedConnection ? connectionInstanceId(selectedConnection) : null)
   // Selections validate against live plus custom models. Hidden models stay valid, so a hidden choice is kept.
   const view = withCustomModels(
     catalogView({ inspection, failed: own.failed, sessionModels: props.sessionModels }),

@@ -5,11 +5,11 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
-import { cn } from '@/renderer/shared/lib/utils'
 import type { HarnessAuthResponse } from '@/shared/schemas/harness-auth.js'
 import { type HarnessDriver, harnessDriverInfo } from '@/shared/schemas/harness-drivers.js'
 
 import { useAction } from './harness-pane-hooks'
+import { MaskedEmailText } from './harness-pane-parts'
 import {
   authAccountDescription,
   authStartLabel,
@@ -21,7 +21,6 @@ import { ConfirmRemove } from './pane-parts'
 import { useHarnessAuthStore } from './use-settings-store'
 
 const COPIED_MS = 1500
-const INPUT_CLASS = 'h-7 text-[12.5px] md:text-[12.5px]'
 
 /** The values typed into the current interaction. They belong to one flow step and are dropped when it changes. */
 interface InteractionDraft {
@@ -52,6 +51,12 @@ export function HarnessAuthSection({
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   const copyTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(copyTimer.current), [])
+  // The copy result is a passing notice: it returns to the idle label after a moment, whether it worked or not.
+  const showCopy = (result: 'copied' | 'failed') => {
+    setCopy(result)
+    window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopy('idle'), COPIED_MS)
+  }
 
   const auth = store.state.data
   const loadError = store.state.error
@@ -86,12 +91,10 @@ export function HarnessAuthSection({
     try {
       await navigator.clipboard.writeText(url)
     } catch {
-      setCopy('failed')
+      showCopy('failed')
       return
     }
-    setCopy('copied')
-    window.clearTimeout(copyTimer.current)
-    copyTimer.current = window.setTimeout(() => setCopy('idle'), COPIED_MS)
+    showCopy('copied')
     if (needsConsent) await send({ type: 'browser', action: 'accept' })
   }
   const start = () =>
@@ -126,11 +129,15 @@ export function HarnessAuthSection({
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-foreground text-[12.5px] font-medium">Account</span>
           <span role="status" className="text-muted-foreground text-[11px] break-words">
-            {auth === null
-              ? loadError === null
-                ? 'Checking sign-in…'
-                : 'Sign-in status is unavailable.'
-              : authAccountDescription(auth, method)}
+            {auth === null ? (
+              loadError === null ? (
+                'Checking sign-in…'
+              ) : (
+                'Sign-in status is unavailable.'
+              )
+            ) : (
+              <MaskedEmailText text={authAccountDescription(auth, method)} />
+            )}
           </span>
           {blocked && <span className="text-muted-foreground text-[11px]">{disabledReason}</span>}
           {failure && (
@@ -165,14 +172,7 @@ export function HarnessAuthSection({
               <Button type="button" variant="outline" size="xs" disabled={disabled} onClick={() => void openBrowser()}>
                 Open browser
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                aria-label="Copy sign-in link"
-                disabled={disabled}
-                onClick={() => void copyLink()}
-              >
+              <Button type="button" variant="ghost" size="xs" disabled={disabled} onClick={() => void copyLink()}>
                 {copy === 'copied' ? <Check /> : <Copy />}
                 {copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Copy failed' : 'Copy link'}
               </Button>
@@ -220,7 +220,7 @@ export function HarnessAuthSection({
             <label key={field.name} className="flex flex-col gap-1 text-[12px]">
               {field.label}
               <Input
-                className={INPUT_CLASS}
+                size="sm"
                 type={field.secret ? 'password' : 'text'}
                 autoComplete="off"
                 spellCheck={false}
@@ -246,7 +246,8 @@ export function HarnessAuthSection({
           <div className="flex items-center gap-1.5">
             <Input
               id={`${idPrefix}-callback`}
-              className={cn(INPUT_CLASS, 'font-mono')}
+              size="sm"
+              className="font-mono"
               type="url"
               autoComplete="off"
               spellCheck={false}
@@ -272,7 +273,7 @@ export function HarnessAuthSection({
           <p role="alert" className="text-destructive text-[11px] break-words">
             {action.error ?? loadError}
           </p>
-          {action.error === null && (
+          {loadError !== null && (
             <Button type="button" variant="outline" size="xs" onClick={store.refresh}>
               Retry
             </Button>

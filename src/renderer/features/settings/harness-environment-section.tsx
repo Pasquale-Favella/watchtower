@@ -2,6 +2,7 @@ import { Plus, X } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
+import { Input } from '@/renderer/components/ui/input'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import type {
@@ -101,22 +102,24 @@ export function HarnessEnvironmentSection({
               if (event.key === 'Enter' && event.target instanceof HTMLInputElement) commit(drafts)
             }}
           >
-            <input
+            <Input
+              size="sm"
               aria-label={`Name of ${label}`}
               value={draft.name}
               placeholder="NAME"
               spellCheck={false}
-              className="border-input focus-visible:border-ring focus-visible:ring-ring/50 h-7 w-[9rem] shrink-0 rounded-lg border bg-transparent px-2 font-mono text-[12px] outline-none focus-visible:ring-3"
+              className="w-[9rem] shrink-0 font-mono"
               onChange={event => update(draft.id, current => renameEnvironmentDraft(current, event.target.value))}
             />
-            <input
+            <Input
+              size="sm"
               aria-label={`Value of ${label}`}
               type={draft.sensitive ? 'password' : 'text'}
               autoComplete="off"
               value={draft.stored ? '' : draft.value}
               placeholder={draft.stored ? 'Stored securely. Type to replace.' : 'value'}
               spellCheck={false}
-              className="border-input focus-visible:border-ring focus-visible:ring-ring/50 h-7 min-w-0 flex-1 rounded-lg border bg-transparent px-2 font-mono text-[12px] outline-none focus-visible:ring-3"
+              className="min-w-0 flex-1 font-mono"
               onChange={event => update(draft.id, current => editEnvironmentDraftValue(current, event.target.value))}
             />
             <TextTooltip

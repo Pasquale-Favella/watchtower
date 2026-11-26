@@ -19,6 +19,7 @@ import {
   knownModels,
   type ModelChoice,
 } from './catalog.js'
+import { connectionInstanceId } from './connection-identity.js'
 import { ConnectionRail } from './connection-rail.js'
 import { ModelList } from './model-list.js'
 import { withCustomModels, withModelPreferences } from './model-preferences.js'
@@ -73,8 +74,9 @@ export function ModelPickerPanel({
   // Only a previewed connection is inspected here, and only while this popover is open.
   const previewed = useWorkspaceConnectionCatalog(previewId)
   const catalog = previewIsActive ? activeCatalog : previewed
-  const preferences = useHarnessModelPreferences(previewConnectionInfo?.harnessKind)
-  const favorites = useToggleFavoriteModel(previewConnectionInfo?.harnessKind)
+  const previewInstanceId = previewConnectionInfo ? connectionInstanceId(previewConnectionInfo) : null
+  const preferences = useHarnessModelPreferences(previewInstanceId)
+  const favorites = useToggleFavoriteModel(previewInstanceId)
   const settings = useHarnessSettingsView()
   const liveView = catalogView({
     inspection: catalog.inspection,

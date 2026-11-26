@@ -10,6 +10,7 @@ import {
   instanceIdIssue,
   isConfiguredRegistryAgent,
   normalizeAccentColor,
+  registryAgentToRelease,
   registryProgressLabel,
   registrySearchRequest,
   resolveWizardNavigation,
@@ -247,6 +248,29 @@ describe('ACP Registry', () => {
     expect(isConfiguredRegistryAgent([], 'mine')).toBe(false)
   })
 
+  it('releases a registry agent only when no other instance runs it', () => {
+    const mine = entry('acp-registry_mine', {
+      driver: 'acp-registry',
+      config: { source: 'registry', agentId: 'mine' },
+    })
+    const twin = entry('acp-registry_twin', {
+      driver: 'acp-registry',
+      config: { source: 'registry', agentId: 'mine' },
+    })
+    const local = entry('acp-registry_local', {
+      driver: 'acp-registry',
+      config: { source: 'local', agentId: 'mine', commandPath: '/bin/x' },
+    })
+    const claude = entry('claude_2', { driver: 'claude' })
+    expect(registryAgentToRelease([mine, claude], 'acp-registry_mine')).toBe('mine')
+    // A local command never counts as running a registry agent, so it does not keep the files in use.
+    expect(registryAgentToRelease([mine, local], 'acp-registry_mine')).toBe('mine')
+    expect(registryAgentToRelease([mine, twin], 'acp-registry_mine')).toBeNull()
+    expect(registryAgentToRelease([mine, local], 'acp-registry_local')).toBeNull()
+    expect(registryAgentToRelease([mine, claude], 'claude_2')).toBeNull()
+    expect(registryAgentToRelease([mine], 'missing')).toBeNull()
+  })
+
   it('says Downloading for a binary and Preparing for a package', () => {
     expect(registryProgressLabel('binary')).toBe('Downloading')
     expect(registryProgressLabel('npx')).toBe('Preparing')
@@ -395,14 +419,31 @@ describe('buildHarnessInstance', () => {
 
   it('needs the executable of a local command and a valid environment name', () => {
     const local = buildInput({ flow: 'local', driver: 'acp-registry' })
-    expect(buildHarnessInstance(local)).toEqual({ ok: false, message: 'Enter the executable to run.' })
+    expect(buildHarnessInstance(local)).toEqual({
+      ok: false,
+      message: 'Enter the executable to run.',
+      field: 'commandPath',
+    })
     const bad = { ...emptyEnvironmentDraft('a'), name: '1BAD', value: 'x' }
     const result = buildHarnessInstance({
       ...local,
       local: { commandPath: '/bin/a', argsText: '' },
       environment: [bad],
     })
-    expect(result.ok).toBe(false)
+    expect(result).toMatchObject({ ok: false, field: 'environment' })
+  })
+
+  it('names the Provider-step field a local command failure belongs to', () => {
+    const local = buildInput({ flow: 'local', driver: 'acp-registry' })
+    expect(buildHarnessInstance({ ...local, local: { commandPath: '/bin/a\0b', argsText: '' } })).toMatchObject({
+      ok: false,
+      field: 'commandPath',
+    })
+    expect(
+      buildHarnessInstance({ ...local, local: { commandPath: '/bin/a', argsText: '--api-key=abc' } }),
+    ).toMatchObject({ ok: false, field: 'args' })
+    // A standard driver's failure belongs to its own form, not to the Provider step.
+    expect(buildHarnessInstance(buildInput({ config: { binaryPath: '/bin/a\0b' } }))).not.toHaveProperty('field')
   })
 })
 

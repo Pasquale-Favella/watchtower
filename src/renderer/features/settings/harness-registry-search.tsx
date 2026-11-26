@@ -1,4 +1,4 @@
-import { ExternalLink, Search } from 'lucide-react'
+import { ExternalLink, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
@@ -14,6 +14,7 @@ import {
   ACP_DRIVER,
   isConfiguredRegistryAgent,
   REGISTRY_SEARCH_DEBOUNCE_MS,
+  REGISTRY_SEARCH_INPUT_ID,
   registryProgressLabel,
   registrySearchRequest,
   selectableRegistryAgents,
@@ -55,7 +56,8 @@ export function AcpRegistrySearchStep({
 
   const agents = registry.search.data ? selectableRegistryAgents(registry.search.data.agents) : null
   const searching = registry.search.status === 'loading' && agents === null
-  const error = prepareError ?? registry.search.error
+  const searchError = registry.search.error
+  const error = prepareError ?? searchError
   const busy = preparingId !== null
 
   const add = async (agent: AcpRegistryAgent) => {
@@ -88,10 +90,27 @@ export function AcpRegistrySearchStep({
             aria-label="Search ACP Registry"
             placeholder="Search agents…"
             maxLength={ACP_REGISTRY_LIMITS.queryLength}
-            className="h-7 pl-8 text-[12.5px] md:text-[12.5px]"
+            id={REGISTRY_SEARCH_INPUT_ID}
+            size="sm"
+            className="pl-8"
             value={text}
             disabled={busy}
-            onChange={event => setText(event.target.value)}
+            onChange={event => {
+              setPrepareError(null)
+              setText(event.target.value)
+            }}
+            onKeyDown={event => {
+              // Escape clears what was typed, or ends an IME composition; only an empty field lets it close the dialog.
+              if (event.key !== 'Escape') return
+              if (event.nativeEvent.isComposing) {
+                event.stopPropagation()
+              } else if (text !== '') {
+                event.stopPropagation()
+                event.preventDefault()
+                setPrepareError(null)
+                setText('')
+              }
+            }}
           />
         </div>
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onLocalCommand}>
@@ -108,9 +127,16 @@ export function AcpRegistrySearchStep({
       </div>
 
       {error !== null && (
-        <p role="alert" className="text-destructive text-[11.5px] break-words">
-          {error}
-        </p>
+        <div className="flex items-start justify-between gap-3">
+          <p role="alert" className="text-destructive text-[11.5px] break-words">
+            {error}
+          </p>
+          {prepareError === null && searchError !== null && (
+            <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={registry.refresh}>
+              <RefreshCw /> Retry
+            </Button>
+          )}
+        </div>
       )}
 
       {searching && (

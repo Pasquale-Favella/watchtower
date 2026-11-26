@@ -1,5 +1,5 @@
 import { ChevronDown, ExternalLink } from 'lucide-react'
-import { type KeyboardEvent, useEffect, useState } from 'react'
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Badge } from '@/renderer/components/ui/badge'
@@ -31,8 +31,12 @@ import {
   IDENTITY_STEP,
   type IdentityDraft,
   instanceIdIssue,
+  isConfiguredRegistryAgent,
+  LOCAL_COMMAND_INPUT_ID,
+  type LocalCommandField,
   normalizeAccentColor,
   PROVIDER_STEP,
+  REGISTRY_SEARCH_INPUT_ID,
   resolveWizardNavigation,
   setConfigValue,
   suggestInstanceId,
@@ -49,9 +53,9 @@ import { useAction } from './harness-pane-hooks'
 import { AcpRegistrySearchStep } from './harness-registry-search'
 import { type EnvironmentDraft } from './harness-state'
 import { WizardConfigFields, WizardEnvironmentEditor, WizardField } from './harness-wizard-fields'
-import { useHarnessAuthStore, useHarnessInstancesStore } from './use-settings-store'
+import { useAcpRegistryUninstallStore, useHarnessAuthStore, useHarnessInstancesStore } from './use-settings-store'
 
-const FIELD_INPUT_CLASS = 'h-7 text-[12.5px] md:text-[12.5px]'
+const LOCAL_ARGS_INPUT_ID = 'add-harness-command-args'
 const FEATURED_DRIVERS = wizardFeaturedDrivers()
 const MORE_DRIVERS = wizardMoreDrivers()
 const INITIAL_DRIVER: HarnessDriver = FEATURED_DRIVERS[0]?.driver ?? 'claude'
@@ -133,7 +137,8 @@ function AddHarnessWizard({
   readonly onCreated: (instanceId: string) => void
   readonly onBusyChange: (busy: boolean) => void
 }) {
-  const { settings, idsInUse, create } = useHarnessInstancesStore()
+  const { settings, instances, idsInUse, create } = useHarnessInstancesStore()
+  const uninstallAgent = useAcpRegistryUninstallStore()
   const { openExternal } = useNativeStore()
   const encryptionAvailable = settings.data?.encryptionAvailable ?? false
   const saving = useAction()
@@ -151,6 +156,38 @@ function AddHarnessWizard({
   const [attempted, setAttempted] = useState(false)
   const [issue, setIssue] = useState<string | null>(null)
   const [createdId, setCreatedId] = useState<string | null>(null)
+  const [localIssue, setLocalIssue] = useState<{ readonly field: LocalCommandField; readonly message: string } | null>(
+    null,
+  )
+  const panelRef = useRef<HTMLDivElement>(null)
+  // The id of the control that should take focus once the next step or flow swap has rendered.
+  const focusTarget = useRef<string | null>(null)
+
+  // A registry agent is downloaded when it is chosen, before any instance runs it. One that ends up unused (the
+  // wizard closes, or another choice replaces it) has its files removed again. Main refuses to remove an agent an
+  // instance still runs, so a stale answer here is harmless and a refusal is not worth reporting.
+  const instancesRef = useRef(instances)
+  useEffect(() => {
+    instancesRef.current = instances
+  })
+  const releaseAgent = useCallback(
+    (agentId: string) => {
+      const current = instancesRef.current
+      if (current !== null && isConfiguredRegistryAgent(current, agentId)) return
+      void uninstallAgent({ agentId })
+    },
+    [uninstallAgent],
+  )
+  const unusedAgentId = useRef<string | null>(null)
+  useEffect(() => {
+    unusedAgentId.current = createdId === null && agent !== null ? agent.id : null
+  })
+  useEffect(
+    () => () => {
+      if (unusedAgentId.current !== null) releaseAgent(unusedAgentId.current)
+    },
+    [releaseAgent],
+  )
 
   const busy = saving.pending || preparing
   useEffect(() => onBusyChange(busy), [busy, onBusyChange])
@@ -183,6 +220,7 @@ function AddHarnessWizard({
   const reset = () => {
     setAttempted(false)
     setIssue(null)
+    setLocalIssue(null)
   }
   const selectDriver = (next: HarnessDriver) => {
     setDriver(next)
@@ -194,6 +232,7 @@ function AddHarnessWizard({
     if (locked) return
     setAttempted(true)
     setIssue(null)
+    setLocalIssue(null)
     if (selectionIssue !== null) {
       setStep(PROVIDER_STEP)
       return
@@ -214,6 +253,15 @@ function AddHarnessWizard({
       environment,
     })
     if (!built.ok) {
+      if (flow === 'local' && built.field !== undefined) {
+        // The command, its arguments and its variables are all entered on the Provider step: go back to the one at fault.
+        if (built.field === 'environment') setIssue(built.message)
+        else setLocalIssue({ field: built.field, message: built.message })
+        focusTarget.current = built.field === 'commandPath' ? LOCAL_COMMAND_INPUT_ID : LOCAL_ARGS_INPUT_ID
+        setShowMore(true)
+        setStep(PROVIDER_STEP)
+        return
+      }
       setIssue(built.message)
       return
     }
@@ -257,6 +305,7 @@ function AddHarnessWizard({
   }
 
   const handlePrepared = (prepared: AcpRegistryAgent) => {
+    if (agent !== null && agent.id !== prepared.id) releaseAgent(agent.id)
     setAgent(prepared)
     setDriver(ACP_DRIVER)
     setLocalCommand(false)
@@ -267,6 +316,8 @@ function AddHarnessWizard({
     setStep(IDENTITY_STEP)
   }
   const handleLocalCommand = () => {
+    if (agent !== null) releaseAgent(agent.id)
+    focusTarget.current = LOCAL_COMMAND_INPUT_ID
     setAgent(null)
     setDriver(ACP_DRIVER)
     setLocalCommand(true)
@@ -278,7 +329,41 @@ function AddHarnessWizard({
   const aboutUrl = agent?.website ?? agent?.repository ?? null
   const showIdError = attempted && idIssue !== null && step >= IDENTITY_STEP
   const showSelectionError = attempted && selectionIssue !== null && step === PROVIDER_STEP
+  const commandError = showSelectionError
+    ? selectionIssue
+    : localIssue?.field === 'commandPath'
+      ? localIssue.message
+      : null
+  const argsError = localIssue?.field === 'args' ? localIssue.message : null
   const error = issue ?? saving.error
+
+  // A step or flow swap unmounts the control that had focus (Enter in a field, Configure manually, Continue to
+  // sign-in), which would drop focus to the page behind the dialog. Focus goes to the control the swap was meant to
+  // reveal, else to the first control of the new panel, else to the footer. Focus that is still inside the dialog on
+  // a live control (the Next button, say) is left alone.
+  const swapKey = `${step}:${flow}:${createdId ?? ''}`
+  const shownSwap = useRef(swapKey)
+  useEffect(() => {
+    if (shownSwap.current === swapKey) return
+    shownSwap.current = swapKey
+    const panel = panelRef.current
+    const popup = panel?.closest<HTMLElement>('[role="dialog"]') ?? null
+    const target = focusTarget.current === null ? null : document.getElementById(focusTarget.current)
+    focusTarget.current = null
+    if (target !== null) {
+      target.focus()
+      return
+    }
+    const active = document.activeElement
+    if (popup === null || (active !== null && active !== document.body && active !== popup && popup.contains(active)))
+      return
+    const enabled = ':not([disabled]):not([aria-disabled="true"])'
+    const next =
+      panel?.querySelector<HTMLElement>(
+        `input${enabled}, textarea${enabled}, button${enabled}, [role="radio"]${enabled}`,
+      ) ?? popup.querySelector<HTMLElement>(`[data-slot="wizard-footer"] button${enabled}`)
+    next?.focus()
+  }, [swapKey])
 
   return (
     <>
@@ -297,7 +382,7 @@ function AddHarnessWizard({
 
       {createdId !== null ? (
         <>
-          <WizardPanel>
+          <WizardPanel ref={panelRef}>
             <p className="text-muted-foreground text-[12.5px]">
               {previewName} was added. Sign in now, or do it later from its settings.
             </p>
@@ -309,7 +394,7 @@ function AddHarnessWizard({
         </>
       ) : (
         <>
-          <WizardPanel>
+          <WizardPanel ref={panelRef}>
             {step === PROVIDER_STEP && (
               <>
                 <section className="flex flex-col gap-2" aria-labelledby="add-harness-provider-heading">
@@ -325,7 +410,7 @@ function AddHarnessWizard({
                   />
                 </section>
                 <Collapsible open={showMore} onOpenChange={setShowMore}>
-                  <CollapsibleTrigger render={<Button type="button" variant="ghost" size="xs" />}>
+                  <CollapsibleTrigger render={<Button type="button" variant="ghost" size="xs" />} disabled={preparing}>
                     {showMore ? 'Show less' : 'Show more'}
                     <ChevronDown className={showMore ? 'rotate-180 transition-transform' : 'transition-transform'} />
                   </CollapsibleTrigger>
@@ -354,41 +439,58 @@ function AddHarnessWizard({
                                 Run an ACP executable that is already installed on this computer.
                               </p>
                             </div>
-                            <Button type="button" variant="ghost" size="xs" onClick={() => setLocalCommand(false)}>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => {
+                                focusTarget.current = REGISTRY_SEARCH_INPUT_ID
+                                setLocalCommand(false)
+                              }}
+                            >
                               Search registry
                             </Button>
                           </div>
-                          <WizardField
-                            id="add-harness-command"
-                            label="Executable"
-                            error={showSelectionError ? selectionIssue : null}
-                          >
+                          <WizardField id={LOCAL_COMMAND_INPUT_ID} label="Executable" error={commandError}>
                             <Input
-                              id="add-harness-command"
-                              className={FIELD_INPUT_CLASS + ' font-mono'}
+                              id={LOCAL_COMMAND_INPUT_ID}
+                              size="sm"
+                              className="font-mono"
                               placeholder="/usr/local/bin/my-agent"
                               autoComplete="off"
                               spellCheck={false}
-                              aria-invalid={showSelectionError}
-                              aria-describedby={showSelectionError ? 'add-harness-command-error' : undefined}
+                              aria-invalid={commandError !== null}
+                              aria-describedby={commandError !== null ? `${LOCAL_COMMAND_INPUT_ID}-error` : undefined}
                               value={local.commandPath}
-                              onChange={event => setLocal(current => ({ ...current, commandPath: event.target.value }))}
+                              onChange={event => {
+                                setLocalIssue(null)
+                                setLocal(current => ({ ...current, commandPath: event.target.value }))
+                              }}
                             />
                           </WizardField>
                           <WizardField
-                            id="add-harness-command-args"
+                            id={LOCAL_ARGS_INPUT_ID}
                             label="Arguments"
                             description="One argument per line. Credentials belong in environment variables."
+                            error={argsError}
                           >
                             <Textarea
-                              id="add-harness-command-args"
+                              id={LOCAL_ARGS_INPUT_ID}
                               rows={2}
                               spellCheck={false}
-                              aria-describedby="add-harness-command-args-description"
+                              aria-invalid={argsError !== null}
+                              aria-describedby={
+                                argsError !== null
+                                  ? `${LOCAL_ARGS_INPUT_ID}-description ${LOCAL_ARGS_INPUT_ID}-error`
+                                  : `${LOCAL_ARGS_INPUT_ID}-description`
+                              }
                               className="min-h-0 font-mono text-[12px] md:text-[12px]"
                               placeholder="--acp"
                               value={local.argsText}
-                              onChange={event => setLocal(current => ({ ...current, argsText: event.target.value }))}
+                              onChange={event => {
+                                setLocalIssue(null)
+                                setLocal(current => ({ ...current, argsText: event.target.value }))
+                              }}
                             />
                           </WizardField>
                           <WizardEnvironmentEditor
@@ -449,7 +551,7 @@ function AddHarnessWizard({
                 <WizardField id="add-harness-label" label="Label" description="Shown in the provider list.">
                   <Input
                     id="add-harness-label"
-                    className={FIELD_INPUT_CLASS}
+                    size="sm"
                     placeholder="e.g. Work"
                     maxLength={64}
                     autoComplete="off"
@@ -467,7 +569,8 @@ function AddHarnessWizard({
                 >
                   <Input
                     id="add-harness-instance-id"
-                    className={FIELD_INPUT_CLASS + ' font-mono'}
+                    size="sm"
+                    className="font-mono"
                     placeholder={`${driver}_work`}
                     autoComplete="off"
                     spellCheck={false}

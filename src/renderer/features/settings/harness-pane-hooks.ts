@@ -80,6 +80,13 @@ export type SettingsWriteResult =
 export type SettingsWriteRequest =
   HarnessSettingsMutation | ((settings: HarnessSettingsView | null) => HarnessSettingsMutation | null)
 
+/** How long one settings write may take before the queue gives up on it and moves on. */
+export const SETTINGS_WRITE_TIMEOUT_MS = 30_000
+
+/** Why a builder that declined to write ends in a failure: the instance it meant to change is gone. */
+export const WRITE_TARGET_MISSING_MESSAGE = 'This provider no longer exists. Close this and refresh the list.'
+export const WRITE_TIMEOUT_MESSAGE = 'Saving took too long. Check the connection and try again.'
+
 export interface SerialSettingsWriter {
   readonly write: (request: SettingsWriteRequest) => Promise<SettingsWriteResult>
   /** Hands the saved view over; it only takes effect while no write is pending. */
@@ -91,10 +98,13 @@ export interface SerialSettingsWriter {
  * field), so it must start from what the previous write left, not from the view that still lags behind it;
  * otherwise a name saved a moment earlier would be written back as it was. Each write resolves with its own result,
  * and a builder receives the settings the previous write returned (the saved view while nothing is pending).
+ * A builder that returns null found nothing to change (its instance was deleted elsewhere), which is a failure of
+ * that write. A write that does not settle within `timeoutMs` fails too, so one lost reply cannot block the queue.
  */
 export function createSerialSettingsWriter(
   update: (mutation: HarnessSettingsMutation) => Promise<SettingsWriteResult>,
   initial: HarnessSettingsView | null,
+  timeoutMs: number = SETTINGS_WRITE_TIMEOUT_MS,
 ): SerialSettingsWriter {
   let latest = initial
   let pending = 0
@@ -104,11 +114,19 @@ export function createSerialSettingsWriter(
     const run = tail.then(async (): Promise<SettingsWriteResult> => {
       const mutation = typeof request === 'function' ? request(latest) : request
       if (mutation === null) {
-        return latest === null ? { ok: false, message: 'Settings are not loaded yet.' } : { ok: true, settings: latest }
+        return { ok: false, message: latest === null ? 'Settings are not loaded yet.' : WRITE_TARGET_MISSING_MESSAGE }
       }
-      const result = await update(mutation)
-      if (result.ok) latest = result.settings
-      return result
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const expired = new Promise<SettingsWriteResult>(resolve => {
+        timer = setTimeout(() => resolve({ ok: false, message: WRITE_TIMEOUT_MESSAGE }), timeoutMs)
+      })
+      try {
+        const result = await Promise.race([update(mutation), expired])
+        if (result.ok) latest = result.settings
+        return result
+      } finally {
+        clearTimeout(timer)
+      }
     })
     const settled = run.finally(() => {
       pending -= 1

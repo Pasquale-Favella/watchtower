@@ -19,7 +19,6 @@ import {
   setDraftSensitive,
 } from './harness-state'
 
-const INPUT_CLASS = 'h-7 text-[12.5px] md:text-[12.5px]'
 const MONO_KEYS: ReadonlySet<string> = new Set(['binaryPath', 'homePath', 'commandPath'])
 
 /** A label and optional description above a control, for a stacked wizard form. */
@@ -122,7 +121,8 @@ export function WizardConfigFields({
                 autoComplete="off"
                 spellCheck={false}
                 aria-describedby={describedBy}
-                className={cn(INPUT_CLASS, MONO_KEYS.has(field.key) && 'font-mono')}
+                size="sm"
+                className={cn(MONO_KEYS.has(field.key) && 'font-mono')}
                 placeholder={field.placeholder}
                 value={value}
                 onChange={event => onChange(field.key, event.target.value)}
@@ -176,7 +176,8 @@ export function WizardEnvironmentEditor({
               aria-label={`Name of ${name}`}
               placeholder="NAME"
               spellCheck={false}
-              className={cn(INPUT_CLASS, 'w-36 shrink-0 font-mono')}
+              size="sm"
+              className="w-36 shrink-0 font-mono"
               value={draft.name}
               onChange={event => update(draft.id, current => renameEnvironmentDraft(current, event.target.value))}
             />
@@ -186,7 +187,8 @@ export function WizardEnvironmentEditor({
               autoComplete="off"
               spellCheck={false}
               placeholder="value"
-              className={cn(INPUT_CLASS, 'min-w-0 flex-1 font-mono')}
+              size="sm"
+              className="min-w-0 flex-1 font-mono"
               value={draft.value}
               onChange={event => update(draft.id, current => editEnvironmentDraftValue(current, event.target.value))}
             />

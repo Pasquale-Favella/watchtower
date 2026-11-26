@@ -1,5 +1,5 @@
 import { LoaderCircle, Plus, RefreshCw, ServerCrash } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { Button } from '@/renderer/components/ui/button'
@@ -19,8 +19,10 @@ import { useProvidersFocus } from '@/renderer/features/updates/use-providers-nav
 import { useTick } from '@/renderer/shared/hooks/use-tick'
 import { cn } from '@/renderer/shared/lib/utils'
 import { type HarnessInstanceId, isHarnessKind } from '@/shared/schemas/harness-drivers.js'
+import { listHarnessInstances } from '@/shared/schemas/harness-settings.js'
 
 import { AddHarnessDialog } from './harness-add-dialog'
+import { registryAgentToRelease } from './harness-add-dialog-logic'
 import { VersionAdvisoryButton } from './harness-advisory'
 import { HarnessDetail } from './harness-detail'
 import { type ActionOutcome, type SettingsWriteRequest, useAction, useSerialSettingsWrites } from './harness-pane-hooks'
@@ -41,6 +43,7 @@ import {
 } from './harness-state'
 import { ConfirmRemove } from './pane-parts'
 import {
+  useAcpRegistryUninstallStore,
   useHarnessInstancesStore,
   useHarnessMaintenanceStore,
   useHarnessRowsStore,
@@ -64,6 +67,8 @@ function ProviderListRow({
   const attention = item.tone === 'warning' || item.tone === 'error'
   const version = formatVersionLabel(item.version)
   const progress = isUpdateInFlight(item.updateState) ? describeUpdateState(item.updateState, item.displayName) : null
+  // The row clamps the status to two lines; the tooltip on the row carries the whole diagnostic.
+  const statusText = attention && item.detail ? `${item.headline} · ${item.detail}` : item.headline
   return (
     <li>
       <div
@@ -72,12 +77,18 @@ function ProviderListRow({
           selected ? 'bg-foreground/[0.06]' : 'hover:bg-muted/25',
         )}
       >
-        <button
-          type="button"
-          aria-label={`Select ${item.displayName}`}
-          aria-pressed={selected}
-          className="focus-visible:ring-ring absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset"
-          onClick={onSelect}
+        <TextTooltip
+          label={statusText === item.headline ? null : `${item.displayName}\n${statusText}`}
+          side="right"
+          trigger={
+            <button
+              type="button"
+              aria-label={`Select ${item.displayName}`}
+              aria-pressed={selected}
+              className="focus-visible:ring-ring absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset"
+              onClick={onSelect}
+            />
+          }
         />
         <div
           className={cn(
@@ -110,7 +121,7 @@ function ProviderListRow({
                 />
               )}
               <span aria-live="polite" className="line-clamp-2 [overflow-wrap:anywhere]">
-                {progress ?? (attention && item.detail ? `${item.headline} · ${item.detail}` : item.headline)}
+                {progress ?? statusText}
               </span>
             </span>
           </span>
@@ -140,6 +151,11 @@ export function HarnessesPane(): React.JSX.Element {
   const [selected, setSelected] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const detailRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLElement>(null)
+  // The instance to bring into view once it is selected and on screen, and the one that was just removed.
+  const revealId = useRef<string | null>(null)
+  const removedId = useRef<string | null>(null)
+  const uninstallAgent = useAcpRegistryUninstallStore()
   const refreshAction = useAction()
   const checkAction = useAction()
   const updateAllAction = useAction()
@@ -172,10 +188,39 @@ export function HarnessesPane(): React.JSX.Element {
     const { failures } = summarizeHarnessUpdates(outcomes, names)
     return failures.length === 0 ? { ok: true } : { ok: false, message: failures.join(' ') }
   }
+  // A new instance is in `selected` before the settings view contains it; until then the list shows the fallback. The
+  // scroll waits for the instance to be the one shown, so it reveals its own detail and row.
   const select = (instanceId: HarnessInstanceId) => {
+    revealId.current = instanceId
     setSelected(instanceId)
+  }
+  useEffect(() => {
+    if (revealId.current === null || revealId.current !== selectedId) return
+    revealId.current = null
     // Stacked layout: bring the detail into view; side by side it is already there.
-    requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'nearest' }))
+    detailRef.current?.scrollIntoView({ block: 'nearest' })
+    listRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [selectedId, items])
+  // Deleting an instance unmounts its detail, and the focused Delete button with it: focus moves to the row that
+  // takes its place once the list no longer holds the deleted one.
+  useEffect(() => {
+    if (removedId.current === null || items.some(item => item.instanceId === removedId.current)) return
+    removedId.current = null
+    listRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
+  }, [items])
+
+  // Removes an instance (or resets a default one). A registry agent that no other instance runs loses its managed
+  // files too; main refuses while the agent is in use, which is not worth telling the user about.
+  const remove = async (instanceId: HarnessInstanceId): Promise<ActionOutcome> => {
+    const release: { agentId: string | null } = { agentId: null }
+    const result = await write(saved => {
+      release.agentId = saved ? registryAgentToRelease(listHarnessInstances(saved.instances), instanceId) : null
+      return { _tag: 'remove', instanceId }
+    })
+    if (!result.ok) return result
+    removedId.current = instanceId
+    if (release.agentId !== null) void uninstallAgent({ agentId: release.agentId })
+    return { ok: true }
   }
 
   const addButton = (
@@ -253,7 +298,7 @@ export function HarnessesPane(): React.JSX.Element {
           </div>
         </div>
         <InlineError message={refreshAction.error ?? checkAction.error ?? updateAllAction.error} />
-        <QueryErrorNotice error={settingsError} hasData={view !== null} />
+        {view !== null && <QueryErrorNotice error={settingsError} hasData />}
         {maintenance.rows.error && (
           <p role="status" className="text-muted-foreground text-[11px]">
             Version checks are unavailable right now.
@@ -271,6 +316,11 @@ export function HarnessesPane(): React.JSX.Element {
                   <EmptyTitle>Providers could not be loaded</EmptyTitle>
                   <EmptyDescription>{settingsError}</EmptyDescription>
                 </EmptyHeader>
+                <EmptyContent>
+                  <Button type="button" variant="outline" size="xs" onClick={harnessSettings.reload}>
+                    <RefreshCw /> Retry
+                  </Button>
+                </EmptyContent>
               </Empty>
             ) : (
               <Empty role="status" aria-live="polite">
@@ -290,7 +340,7 @@ export function HarnessesPane(): React.JSX.Element {
           >
             <div className="border-border/60 bg-muted/10 border-b @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
               <ScrollArea className="max-h-72 @min-[48rem]/providers:max-h-none @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1">
-                <nav aria-label="Providers">
+                <nav ref={listRef} aria-label="Providers">
                   <ul className="divide-border/50 divide-y">
                     {items.map(item => (
                       <ProviderListRow
@@ -323,6 +373,7 @@ export function HarnessesPane(): React.JSX.Element {
                       item={selectedItem}
                       encryptionAvailable={view.encryptionAvailable}
                       write={write}
+                      onRemove={remove}
                       onCheck={check}
                       onUpdate={update}
                     />

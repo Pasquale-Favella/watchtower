@@ -1,8 +1,7 @@
-import { Eye, EyeOff, RotateCcw, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { RotateCcw, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
-import { Button } from '@/renderer/components/ui/button'
 import type { HarnessConfigFormField } from '@/shared/schemas/harness-driver-config.js'
 import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 import {
@@ -27,6 +26,7 @@ import {
   InfoRow,
   InlineError,
   InstanceIcon,
+  MaskedEmailText,
   Section,
   SettingRow,
   ToneDot,
@@ -39,9 +39,7 @@ import {
   type HarnessInstanceItem,
   hasCustomSettings,
   instanceIconUrl,
-  maskEmail,
   preferencesFromSettings,
-  splitAuthEmail,
   withInstanceConfig,
 } from './harness-state'
 import { HarnessUpdatesSection } from './harness-updates-section'
@@ -52,36 +50,14 @@ export interface HarnessDetailProps {
   readonly encryptionAvailable: boolean
   /** Runs one settings write through the page's serial queue. */
   readonly write: (request: SettingsWriteRequest) => Promise<SettingsWriteResult>
+  /** Deletes an extra instance or resets a default one, with whatever the instance leaves behind. */
+  readonly onRemove: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
   readonly onCheck: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
   readonly onUpdate: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
 }
 
-/** An email address inside an authentication label: masked until the user asks to see it. */
-function AuthLabel({ label }: { readonly label: string }) {
-  const [revealed, setRevealed] = useState(false)
-  const parts = splitAuthEmail(label)
-  if (parts === null) return <>{label}</>
-  return (
-    <span className="inline-flex flex-wrap items-center justify-end gap-x-1">
-      {parts.prefix}
-      <span>{revealed ? parts.email : maskEmail(parts.email)}</span>
-      {parts.suffix}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={revealed ? 'Hide email address' : 'Show email address'}
-        aria-pressed={revealed}
-        onClick={() => setRevealed(shown => !shown)}
-      >
-        {revealed ? <EyeOff /> : <Eye />}
-      </Button>
-    </span>
-  )
-}
-
 /** The settings card of one Harness Instance, from its header down to updates. */
-export function HarnessDetail({ item, encryptionAvailable, write, onCheck, onUpdate }: HarnessDetailProps) {
+export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCheck, onUpdate }: HarnessDetailProps) {
   const { instanceId, driver, settings } = item
   const idPrefix = `harness-${instanceId}`
   const identityAction = useAction()
@@ -97,6 +73,14 @@ export function HarnessDetail({ item, encryptionAvailable, write, onCheck, onUpd
     item.tone === 'disabled' ? 'disabled' : item.tone === 'not-installed' ? 'not-installed' : 'available'
   const dirty = item.isDefault && hasCustomSettings(settings)
   const version = formatVersionLabel(item.version)
+  // Resetting removes the Reset button that had focus; focus moves to the heading once it is gone.
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const focusAfterReset = useRef(false)
+  useEffect(() => {
+    if (dirty || !focusAfterReset.current) return
+    focusAfterReset.current = false
+    headingRef.current?.focus()
+  }, [dirty])
 
   // Name and colour are saved together by one patch, so each change starts from the latest saved other half.
   const saveIdentity = (change: { readonly displayName?: string | null; readonly accentColor?: string | null }) =>
@@ -143,7 +127,13 @@ export function HarnessDetail({ item, encryptionAvailable, write, onCheck, onUpd
     <div className="flex min-w-0 flex-col gap-5" role="region" aria-label={`${item.displayName} settings`}>
       <header className="flex flex-wrap items-center gap-2">
         <InstanceIcon driver={driver} accentColor={item.accentColor} iconUrl={instanceIconUrl(item)} />
-        <h2 className="min-w-0 truncate text-[14px] font-semibold tracking-tight">{item.displayName}</h2>
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          className="min-w-0 truncate text-[14px] font-semibold tracking-tight outline-none"
+        >
+          {item.displayName}
+        </h2>
         {!item.isDefault && <Badge variant="outline">{item.defaultName}</Badge>}
         {item.badgeLabel && <Badge variant="secondary">{item.badgeLabel}</Badge>}
         <ToneDot tone={item.tone} />
@@ -158,7 +148,13 @@ export function HarnessDetail({ item, encryptionAvailable, write, onCheck, onUpd
               description="Clears the name, colour, runtime settings, variables and model choices. Stored secrets are removed."
               confirmLabel="Reset to defaults"
               tone="default"
-              onConfirm={() => void removeAction.run(() => write({ _tag: 'remove', instanceId }))}
+              onConfirm={() =>
+                void removeAction
+                  .run(() => onRemove(instanceId))
+                  .then(ok => {
+                    focusAfterReset.current = ok
+                  })
+              }
             />
           )}
           {!item.isDefault && (
@@ -168,7 +164,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onCheck, onUpd
               title={`Delete ${item.displayName}?`}
               description="Removes this provider with its settings, variables and stored secrets. Existing sessions are kept."
               confirmLabel="Delete provider"
-              onConfirm={() => void removeAction.run(() => write({ _tag: 'remove', instanceId }))}
+              onConfirm={() => void removeAction.run(() => onRemove(instanceId))}
             />
           )}
         </span>
@@ -182,7 +178,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onCheck, onUpd
         </InfoRow>
         {item.auth && (
           <InfoRow label="Authentication">
-            <AuthLabel label={item.auth.label} />
+            <MaskedEmailText text={item.auth.label} className="justify-end" />
             {item.auth.signedIn === false && item.auth.loginCommand && (
               <span className="block">
                 Sign in with <code className="bg-muted rounded px-1 py-0.5">{item.auth.loginCommand}</code>, then

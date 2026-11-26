@@ -55,7 +55,8 @@ function SecretInput({
       value={draft}
       disabled={disabled}
       placeholder={stored ? 'Stored securely. Type to replace.' : (field.placeholder ?? '')}
-      className="h-7 font-mono text-[12px] md:text-[12px]"
+      size="sm"
+      className="font-mono"
       onChange={event => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={event => {
@@ -68,132 +69,127 @@ function SecretInput({
   )
 }
 
-/**
- * The Runtime section: a form generated from the driver's config annotations (control, label, description,
- * placeholder, order, hidden, clear-when-empty, secret). Each field saves on its own when it loses focus or on Enter.
- * Renders nothing for a driver whose annotated fields are all hidden.
- */
-export function HarnessRuntimeForm({
+/** One generated field with its own save state, so one field's pending save or failure never touches another. */
+function RuntimeFieldRow({
   instanceId,
-  driver,
+  field,
   config,
   encryptionAvailable,
   binaryInUse,
   onSaveField,
-}: HarnessRuntimeFormProps) {
-  const fields = harnessConfigFormFields(driver).filter(field => !field.hidden)
+}: Omit<HarnessRuntimeFormProps, 'driver'> & { readonly field: HarnessConfigFormField }) {
   const action = useAction()
-  const [failedKey, setFailedKey] = useState<string | null>(null)
-  if (fields.length === 0) return null
+  const save = (input: string | boolean) => void action.run(() => onSaveField(field, input))
 
-  const save = (field: HarnessConfigFormField, input: string | boolean) => {
-    setFailedKey(null)
-    void action.run(() => onSaveField(field, input)).then(ok => setFailedKey(ok ? null : field.key))
+  const id = `harness-${instanceId}-${field.key}`
+  const secret = field.secret === true || field.control === 'password'
+  const set = secret ? configSecretStored(config, field) : config?.[field.key] !== undefined
+  const text = configFieldText(config, field)
+  const resettable = set && field.clearWhenEmpty !== 'persist'
+  const onReset = resettable ? () => save(field.control === 'switch' ? false : '') : undefined
+  const invalid = action.error !== null
+  let control: React.ReactNode
+  if (secret) {
+    control = (
+      <SecretInput id={id} field={field} stored={set} disabled={!encryptionAvailable} onCommit={value => save(value)} />
+    )
+  } else if (field.control === 'switch') {
+    control = (
+      <Switch
+        id={id}
+        aria-label={field.label}
+        checked={configFieldSwitch(config, field)}
+        disabled={action.pending}
+        onCheckedChange={checked => save(checked)}
+      />
+    )
+  } else if (field.control === 'select') {
+    const options = field.options ?? []
+    const canDefault = field.clearWhenEmpty === 'omit'
+    const selected = text === '' ? DEFAULT_CHOICE : text
+    control = (
+      <Select
+        value={selected}
+        disabled={action.pending}
+        onValueChange={value => {
+          if (value) save(value === DEFAULT_CHOICE ? '' : value)
+        }}
+      >
+        <SelectTrigger id={id} size="sm" className="w-full text-[12.5px]">
+          <SelectValue>
+            {selected === DEFAULT_CHOICE
+              ? 'Default'
+              : (options.find(option => option.value === selected)?.label ?? selected)}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {canDefault && <SelectItem value={DEFAULT_CHOICE}>Default</SelectItem>}
+          {options.map(option => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    )
+  } else if (field.control === 'textarea' || field.control === 'args') {
+    control = (
+      <DraftTextarea
+        id={id}
+        value={text}
+        placeholder={field.placeholder ?? (field.control === 'args' ? '--flag' : undefined)}
+        invalid={invalid}
+        onCommit={value => save(value)}
+      />
+    )
+  } else {
+    control = (
+      <DraftInput
+        id={id}
+        value={text}
+        placeholder={field.key === 'binaryPath' && binaryInUse ? binaryInUse : field.placeholder}
+        invalid={invalid}
+        className="font-mono"
+        onCommit={value => save(value)}
+      />
+    )
   }
+  const description = [
+    field.description,
+    field.control === 'args' ? 'One per line. Credentials belong in environment variables, not here.' : null,
+    secret && !encryptionAvailable ? SECURE_STORAGE_UNAVAILABLE : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <>
+      <SettingRow
+        id={id}
+        label={field.label}
+        description={description || undefined}
+        stacked
+        onReset={onReset}
+        resetLabel={secret ? `Remove ${field.label}` : `Reset ${field.label}`}
+        control={control}
+      />
+      <InlineError message={action.error} />
+    </>
+  )
+}
 
+/**
+ * The Runtime section: a form generated from the driver's config annotations (control, label, description,
+ * placeholder, order, hidden, clear-when-empty, secret). Each field saves on its own when it loses focus or on Enter,
+ * and keeps its own pending and error state. Renders nothing for a driver whose annotated fields are all hidden.
+ */
+export function HarnessRuntimeForm({ driver, ...rest }: HarnessRuntimeFormProps) {
+  const fields = harnessConfigFormFields(driver).filter(field => !field.hidden)
+  if (fields.length === 0) return null
   return (
     <Section title="Runtime">
-      {fields.map(field => {
-        const id = `harness-${instanceId}-${field.key}`
-        const secret = field.secret === true || field.control === 'password'
-        const set = secret ? configSecretStored(config, field) : config?.[field.key] !== undefined
-        const text = configFieldText(config, field)
-        const resettable = set && field.clearWhenEmpty !== 'persist'
-        const onReset = resettable ? () => save(field, field.control === 'switch' ? false : '') : undefined
-        const invalid = failedKey === field.key
-        let control: React.ReactNode
-        if (secret) {
-          control = (
-            <SecretInput
-              id={id}
-              field={field}
-              stored={set}
-              disabled={!encryptionAvailable}
-              onCommit={value => save(field, value)}
-            />
-          )
-        } else if (field.control === 'switch') {
-          control = (
-            <Switch
-              id={id}
-              aria-label={field.label}
-              checked={configFieldSwitch(config, field)}
-              disabled={action.pending}
-              onCheckedChange={checked => save(field, checked)}
-            />
-          )
-        } else if (field.control === 'select') {
-          const options = field.options ?? []
-          const canDefault = field.clearWhenEmpty === 'omit'
-          const selected = text === '' ? DEFAULT_CHOICE : text
-          control = (
-            <Select
-              value={selected}
-              disabled={action.pending}
-              onValueChange={value => {
-                if (value) save(field, value === DEFAULT_CHOICE ? '' : value)
-              }}
-            >
-              <SelectTrigger id={id} size="sm" className="w-full text-[12.5px]">
-                <SelectValue>
-                  {selected === DEFAULT_CHOICE
-                    ? 'Default'
-                    : (options.find(option => option.value === selected)?.label ?? selected)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {canDefault && <SelectItem value={DEFAULT_CHOICE}>Default</SelectItem>}
-                {options.map(option => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )
-        } else if (field.control === 'textarea' || field.control === 'args') {
-          control = (
-            <DraftTextarea
-              id={id}
-              value={text}
-              placeholder={field.placeholder ?? (field.control === 'args' ? '--flag' : undefined)}
-              invalid={invalid}
-              onCommit={value => save(field, value)}
-            />
-          )
-        } else {
-          control = (
-            <DraftInput
-              id={id}
-              value={text}
-              placeholder={field.key === 'binaryPath' && binaryInUse ? binaryInUse : field.placeholder}
-              invalid={invalid}
-              className="font-mono"
-              onCommit={value => save(field, value)}
-            />
-          )
-        }
-        const description = [
-          field.description,
-          field.control === 'args' ? 'One per line. Credentials belong in environment variables, not here.' : null,
-          secret && !encryptionAvailable ? SECURE_STORAGE_UNAVAILABLE : null,
-        ]
-          .filter(Boolean)
-          .join(' ')
-        return (
-          <SettingRow
-            key={field.key}
-            id={id}
-            label={field.label}
-            description={description || undefined}
-            stacked
-            onReset={onReset}
-            resetLabel={secret ? `Remove ${field.label}` : `Reset ${field.label}`}
-            control={control}
-          />
-        )
-      })}
-      <InlineError message={action.error} />
+      {fields.map(field => (
+        <RuntimeFieldRow key={field.key} field={field} {...rest} />
+      ))}
     </Section>
   )
 }

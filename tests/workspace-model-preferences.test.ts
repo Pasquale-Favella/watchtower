@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
+import { selectHarnessModelPreferences } from '@/renderer/features/workspace/harness-preferences-hooks.js'
 import {
   agentSetupCopy,
   agentSetupState,
   agentTriggerFallbackLabel,
 } from '@/renderer/features/workspace/model-picker/agent-setup-state.js'
 import type { CatalogView, ModelChoice } from '@/renderer/features/workspace/model-picker/catalog.js'
-import { connectionIdentity } from '@/renderer/features/workspace/model-picker/connection-identity.js'
+import {
+  connectionForInstance,
+  connectionIdentity,
+  connectionInstanceId,
+} from '@/renderer/features/workspace/model-picker/connection-identity.js'
 import {
   applyModelPreferences,
   groupFavoritesFirst,
@@ -211,6 +216,54 @@ describe('connectionIdentity', () => {
     expect(connectionIdentity(settings, { label: 'Codex', harnessKind: 'codex' })).toEqual({
       label: 'Codex',
       accentColor: null,
+    })
+  })
+
+  describe('with an extra instance of the same driver', () => {
+    const settings: HarnessSettingsView = {
+      automaticUpdateChecks: true,
+      encryptionAvailable: true,
+      instances: {
+        claude: { driver: 'claude', displayName: 'Personal', accentColor: '#112233' },
+        claude_work: {
+          driver: 'claude',
+          displayName: 'Work Claude',
+          accentColor: '#445566',
+          config: { favoriteModels: ['opus'], hiddenModels: ['haiku'] },
+        },
+      },
+    }
+    const work = { label: 'Claude Code', harnessKind: 'claude', instanceId: 'claude_work' }
+    const personal = { label: 'Claude Code', harnessKind: 'claude', instanceId: 'claude' }
+
+    it('names a connection after its own instance, not the one of its kind', () => {
+      expect(connectionIdentity(settings, work)).toEqual({ label: 'Work Claude', accentColor: '#445566' })
+      expect(connectionIdentity(settings, personal)).toEqual({ label: 'Personal', accentColor: '#112233' })
+    })
+
+    it('falls back to the detected label while the extra instance is not in the view', () => {
+      expect(connectionIdentity(null, work)).toEqual({ label: 'Claude Code', accentColor: null })
+    })
+
+    it('resolves an instance id, defaulting to the kind', () => {
+      expect(connectionInstanceId(work)).toBe('claude_work')
+      expect(connectionInstanceId({ harnessKind: 'codex' })).toBe('codex')
+    })
+
+    it('finds the connection that runs an instance', () => {
+      const connections = [{ harnessKind: 'claude' }, { harnessKind: 'claude', instanceId: 'claude_work' }]
+      expect(connectionForInstance(connections, 'claude_work')).toBe(connections[1])
+      expect(connectionForInstance(connections, 'claude')).toBe(connections[0])
+      expect(connectionForInstance(connections, 'claude_other')).toBeNull()
+      expect(connectionForInstance(null, 'claude')).toBeNull()
+    })
+
+    it('reads model preferences of the extra instance, not of its kind', () => {
+      expect(selectHarnessModelPreferences(settings, connectionInstanceId(work))).toMatchObject({
+        favorites: ['opus'],
+        hidden: ['haiku'],
+      })
+      expect(selectHarnessModelPreferences(settings, connectionInstanceId(personal)).favorites).toEqual([])
     })
   })
 })

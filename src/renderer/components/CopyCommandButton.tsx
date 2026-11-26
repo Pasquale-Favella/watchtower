@@ -20,25 +20,29 @@ export function CopyCommandButton({
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  // The result is a passing notice: the label returns to `label` after a moment, whether the copy worked or not.
+  const show = (result: 'copied' | 'failed') => {
+    setState(result)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setState('idle'), COPIED_MS)
+  }
+  const text = state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : label
   return (
     <Button
       type="button"
       variant={variant}
       size="xs"
-      aria-label={ariaLabel ?? `Copy command ${command}`}
+      // The accessible name always contains the visible text: the longer description gives way to the result.
+      aria-label={state === 'idle' ? (ariaLabel ?? `Copy command ${command}`) : text}
       onClick={() => {
         navigator.clipboard.writeText(command).then(
-          () => {
-            setState('copied')
-            window.clearTimeout(timer.current)
-            timer.current = window.setTimeout(() => setState('idle'), COPIED_MS)
-          },
-          () => setState('failed'),
+          () => show('copied'),
+          () => show('failed'),
         )
       }}
     >
       {state === 'copied' ? <Check /> : <Copy />}
-      {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : label}
+      {text}
     </Button>
   )
 }

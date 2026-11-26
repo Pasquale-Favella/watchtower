@@ -9,10 +9,8 @@ import {
 } from '@/renderer/features/settings/harness-settings-atoms'
 import { useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
 import {
-  HARNESS_KINDS,
   type HarnessCustomModel,
   harnessInstanceModelPreferences,
-  type HarnessKind,
   type HarnessSettingsMutation,
   type HarnessSettingsView,
 } from '@/shared/schemas/harness-settings.js'
@@ -42,27 +40,23 @@ export function useHarnessSettingsView(): HarnessSettingsView | null {
   return useRemoteQuery(harnessSettingsQuery, HARNESS_SETTINGS_REQUEST, () => 'harness-settings').data
 }
 
-/** Pure selector, exported for tests and non-hook callers. `kind` is a Harness kind (e.g. a connection's harnessKind). */
+/** Pure selector, exported for tests and non-hook callers. `instanceId` names one Harness Instance (a connection's
+ *  `connectionInstanceId`); a kind's default instance has the kind as its id (ADR 0049). */
 export function selectHarnessModelPreferences(
   settings: HarnessSettingsView | null,
-  kind: string | null | undefined,
+  instanceId: string | null | undefined,
 ): HarnessModelPreferences {
-  if (!settings || !kind) return EMPTY_HARNESS_MODEL_PREFERENCES
-  // The kind's default instance (ADR 0049: its id equals the kind).
-  const entry = Object.hasOwn(settings.instances, kind) ? settings.instances[kind] : undefined
+  if (!settings || !instanceId) return EMPTY_HARNESS_MODEL_PREFERENCES
+  const entry = Object.hasOwn(settings.instances, instanceId) ? settings.instances[instanceId] : undefined
   if (!entry?.config) return EMPTY_HARNESS_MODEL_PREFERENCES
   const { hidden, favorites, order, customModels } = harnessInstanceModelPreferences(entry)
   return { hidden, favorites, order, customModels }
 }
 
-/** Model hide/favourite/order/custom preferences of one Harness kind, for the model picker (S5). */
-export function useHarnessModelPreferences(kind: string | null | undefined): HarnessModelPreferences {
+/** Model hide/favourite/order/custom preferences of one Harness Instance, for the model picker (S5). */
+export function useHarnessModelPreferences(instanceId: string | null | undefined): HarnessModelPreferences {
   const settings = useHarnessSettingsView()
-  return useMemo(() => selectHarnessModelPreferences(settings, kind), [settings, kind])
-}
-
-function isHarnessKind(kind: string | null | undefined): kind is HarnessKind {
-  return kind != null && (HARNESS_KINDS as readonly string[]).includes(kind)
+  return useMemo(() => selectHarnessModelPreferences(settings, instanceId), [settings, instanceId])
 }
 
 type WriteSettings = (patch: HarnessSettingsMutation) => Promise<HarnessSettingsCommandResult>
@@ -76,17 +70,17 @@ type WriteSettings = (patch: HarnessSettingsMutation) => Promise<HarnessSettings
 export function createFavoriteToggler(input: {
   readonly write: WriteSettings
   readonly readView: () => HarnessSettingsView | null
-}): (kind: HarnessKind, slug: string) => Promise<HarnessSettingsCommandResult> {
+}): (instanceId: string, slug: string) => Promise<HarnessSettingsCommandResult> {
   let queue: Promise<unknown> = Promise.resolve()
   let last: { readonly settings: HarnessSettingsView; readonly viewAtWrite: HarnessSettingsView | null } | null = null
-  return (kind, slug) => {
+  return (instanceId, slug) => {
     const run = queue.then(async () => {
       const view = input.readView()
       const base = last !== null && last.viewAtWrite === view ? last.settings : view
-      const preferences = selectHarnessModelPreferences(base, kind)
+      const preferences = selectHarnessModelPreferences(base, instanceId)
       const result = await input.write({
         _tag: 'set-model-preferences',
-        instanceId: kind,
+        instanceId,
         ...toggleFavoriteModel(preferences, slug),
       })
       if (result.ok) last = { settings: result.settings, viewAtWrite: input.readView() }
@@ -98,11 +92,11 @@ export function createFavoriteToggler(input: {
 }
 
 /**
- * Stars or un-stars a model of one Harness kind from the picker. Writes `set-model-preferences` through the Harness
+ * Stars or un-stars a model of one Harness Instance from the picker. Writes `set-model-preferences` through the Harness
  * Settings update command, so Settings > Providers shows the same favourites. Writes are serialized and `pending`
  * is true while one is in flight, so the picker disables its stars. Failures raise a toast.
  */
-export function useToggleFavoriteModel(kind: string | null | undefined): {
+export function useToggleFavoriteModel(instanceId: string | null | undefined): {
   readonly toggle: (slug: string) => void
   readonly pending: boolean
 } {
@@ -117,20 +111,20 @@ export function useToggleFavoriteModel(kind: string | null | undefined): {
   const [pending, setPending] = useState(false)
   const toggle = useCallback(
     (slug: string) => {
-      if (!isHarnessKind(kind)) return
+      if (!instanceId) return
       togglerRef.current ??= createFavoriteToggler({
         write: patch => updateHarnessSettings(registry, patch),
         readView: () => viewRef.current,
       })
       setPending(true)
       void togglerRef
-        .current(kind, slug)
+        .current(instanceId, slug)
         .then(result => {
           if (!result.ok) showErrorToast('harness-favorite-model', 'Could not update favorites', result.message)
         })
         .finally(() => setPending(false))
     },
-    [kind, registry],
+    [instanceId, registry],
   )
   return { toggle, pending }
 }

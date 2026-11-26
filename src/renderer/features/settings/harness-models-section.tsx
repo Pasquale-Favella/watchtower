@@ -167,7 +167,7 @@ export function HarnessModelsSection({
             aria-label={`Filter ${harnessName} models`}
             placeholder="Filter models"
             value={filter}
-            className="h-7 text-[12.5px] md:text-[12.5px]"
+            size="sm"
             onChange={event => setFilter(event.target.value)}
           />
         </div>
@@ -379,7 +379,8 @@ function CustomModelForm({
           placeholder="Model slug"
           spellCheck={false}
           aria-invalid={issue ? true : undefined}
-          className="h-7 flex-1 font-mono text-[12px] md:text-[12px]"
+          size="sm"
+          className="flex-1 font-mono"
           onChange={event => setSlug(event.target.value)}
         />
         <label htmlFor={`${idPrefix}-name`} className="sr-only">
@@ -389,7 +390,8 @@ function CustomModelForm({
           id={`${idPrefix}-name`}
           value={name}
           placeholder="Display name (optional)"
-          className="h-7 flex-1 text-[12.5px] md:text-[12.5px]"
+          size="sm"
+          className="flex-1"
           onChange={event => setName(event.target.value)}
         />
       </div>

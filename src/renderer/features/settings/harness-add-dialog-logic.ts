@@ -36,6 +36,10 @@ import {
 /** The ACP driver behind registry agents and local ACP commands; it never appears in the driver grids. */
 export const ACP_DRIVER: HarnessDriver = 'acp-registry'
 
+/** Ids of the Provider step's two entry fields, so the wizard can move focus to the one a swap reveals. */
+export const REGISTRY_SEARCH_INPUT_ID = 'add-harness-registry-search'
+export const LOCAL_COMMAND_INPUT_ID = 'add-harness-command'
+
 /** How long typing must pause before the ACP Registry is searched. */
 export const REGISTRY_SEARCH_DEBOUNCE_MS = 300
 
@@ -179,15 +183,38 @@ export function registrySearchRequest(text: string): AcpRegistrySearchInput {
   return query === '' ? { query: '', limit: ACP_REGISTRY_LIMITS.maxAgents } : { query }
 }
 
+/** The ACP Registry agent an instance runs, or null for any other instance (including a local command). */
+function registryAgentIdOf(entry: HarnessInstanceEntry<HarnessInstanceView>): string | null {
+  const config = entry.instance.config
+  return entry.driver === ACP_DRIVER && config?.source !== 'local' ? (config?.agentId ?? null) : null
+}
+
 /** True when a registry agent (not a local command) with this id is already configured. */
 export function isConfiguredRegistryAgent(
   entries: ReadonlyArray<HarnessInstanceEntry<HarnessInstanceView>>,
   agentId: string,
 ): boolean {
-  return entries.some(entry => {
-    const config = entry.instance.config
-    return entry.driver === ACP_DRIVER && config?.source !== 'local' && config?.agentId === agentId
-  })
+  return entries.some(entry => registryAgentIdOf(entry) === agentId)
+}
+
+/**
+ * The registry agent whose managed files become unused when `instanceId` goes away: the agent that instance runs,
+ * unless another instance runs it too. Null for any other instance. Main refuses to uninstall an agent in use, so a
+ * stale answer is harmless.
+ */
+export function registryAgentToRelease(
+  entries: ReadonlyArray<HarnessInstanceEntry<HarnessInstanceView>>,
+  instanceId: string,
+): string | null {
+  const target = entries.find(entry => entry.instanceId === instanceId)
+  const agentId = target === undefined ? null : registryAgentIdOf(target)
+  if (agentId === null) return null
+  return isConfiguredRegistryAgent(
+    entries.filter(entry => entry.instanceId !== instanceId),
+    agentId,
+  )
+    ? null
+    : agentId
 }
 
 /** What the Add button says while a registry agent is being fetched: a download for a binary, else an install. */
@@ -255,10 +282,15 @@ export interface BuildInstanceInput {
   readonly environment: ReadonlyArray<EnvironmentDraft>
 }
 
-export type BuildInstanceResult =
-  { readonly ok: true; readonly instance: HarnessInstanceConfig } | { readonly ok: false; readonly message: string }
+/** The Provider-step control a local command's failure belongs to. */
+export type LocalCommandField = 'commandPath' | 'args' | 'environment'
 
-const fail = (message: string): BuildInstanceResult => ({ ok: false, message })
+export type BuildInstanceResult =
+  | { readonly ok: true; readonly instance: HarnessInstanceConfig }
+  | { readonly ok: false; readonly message: string; readonly field?: LocalCommandField }
+
+const fail = (message: string, field?: LocalCommandField): BuildInstanceResult =>
+  field === undefined ? { ok: false, message } : { ok: false, message, field }
 
 function standardConfig(
   input: BuildInstanceInput,
@@ -303,16 +335,16 @@ export function buildHarnessInstance(input: BuildInstanceInput): BuildInstanceRe
     config = { source: 'registry', agentId: input.agentId, distribution: 'auto' }
   } else {
     const commandPath = input.local.commandPath.trim()
-    if (commandPath === '') return fail('Enter the executable to run.')
+    if (commandPath === '') return fail('Enter the executable to run.', 'commandPath')
     const pathIssue = binaryPathIssue(commandPath)
-    if (pathIssue) return fail(pathIssue)
+    if (pathIssue) return fail(pathIssue, 'commandPath')
     const lines = input.local.argsText.split('\n')
     const argsIssue = launchArgsIssue(lines)
-    if (argsIssue) return fail(argsIssue)
+    if (argsIssue) return fail(argsIssue, 'args')
     const args = normalizeLaunchArgs(lines)
     config = { source: 'local', commandPath, ...(args.length > 0 ? { commandArgs: args } : {}) }
     environment = environmentDraftsToInput(input.environment)
-    if (!environment.ok) return fail(environment.message)
+    if (!environment.ok) return fail(environment.message, 'environment')
   }
   const name = input.label.trim()
   const accent = normalizeAccentColor(input.accentColor)

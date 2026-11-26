@@ -87,6 +87,7 @@ import {
   updatesMachineAtom,
 } from '@/renderer/features/settings/updates-atoms'
 import { useWorkspaceConnectionCatalog, useWorkspaceConnections } from '@/renderer/features/workspace/connection-hooks'
+import { connectionForInstance } from '@/renderer/features/workspace/model-picker/connection-identity'
 import { scanStateAtom } from '@/renderer/stores/atoms/scan'
 import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
 import type {
@@ -206,8 +207,12 @@ export function useHarnessSettingsStore() {
     pinWindowAtom(registry, refreshHarnessesAtom)
   }, [registry])
   const update = useCallback((patch: HarnessSettingsMutation) => updateHarnessSettings(registry, patch), [registry])
+  const reload = useAtomSet(harnessSettingsQuery.refreshAtom)
+  const reloadSettings = useCallback(() => reload(), [reload])
   return {
     settings: useRemoteQuery(harnessSettingsQuery, HARNESS_SETTINGS_REQUEST, () => 'harness-settings'),
+    /** Re-reads the settings view, so a failed load can be retried. */
+    reload: reloadSettings,
     /** Resolves `{ ok, settings }` or `{ ok: false, message }`; never rejects on RPC failure. Writes may overlap. */
     update,
     /** Re-detects and re-probes every Harness. */
@@ -246,10 +251,11 @@ export interface HarnessDiscoveredModels {
   readonly retry: () => void
 }
 
-/** Models a Harness lists on its live connection, read from the same inspection the model picker uses. */
-export function useHarnessDiscoveredModelsStore(kind: string): HarnessDiscoveredModels {
+/** Models a Harness Instance lists on its live connection, read from the same inspection the model picker uses. The
+ *  connection is the one that runs this instance (its own id, or the kind's default instance). */
+export function useHarnessDiscoveredModelsStore(instanceId: string): HarnessDiscoveredModels {
   const connections = useWorkspaceConnections().data?.items ?? null
-  const connection = connections?.find(item => item.harnessKind === kind) ?? null
+  const connection = connectionForInstance(connections, instanceId)
   const catalog = useWorkspaceConnectionCatalog(connection?.connectionId ?? '')
   const items = catalog.inspection?.capabilities.models
   const retry = catalog.retry
@@ -302,11 +308,22 @@ export function useAcpRegistryStore(request: AcpRegistrySearchInput | null) {
   const registry = useContext(RegistryContext)
   const prepare = useCallback((input: AcpRegistryPrepareInput) => prepareAcpAgent(registry, input), [registry])
   const uninstall = useCallback((input: AcpRegistryUninstallInput) => uninstallAcpAgent(registry, input), [registry])
+  const reload = useAtomSet(acpRegistrySearchQuery.refreshAtom)
+  const refresh = useCallback(() => reload(), [reload])
   return {
     search: useRemoteQuery(acpRegistrySearchQuery, request, acpRegistrySearchKey),
+    /** Re-runs the current search, so a failed one can be retried. */
+    refresh,
     prepare,
     uninstall,
   }
+}
+
+/** Removes a registry agent's managed files without selecting a search, so it can run beside the wizard's own. The
+ *  backend refuses while an instance still uses the agent. */
+export function useAcpRegistryUninstallStore() {
+  const registry = useContext(RegistryContext)
+  return useCallback((input: AcpRegistryUninstallInput) => uninstallAcpAgent(registry, input), [registry])
 }
 
 /** The Managed Runtime install of one driver (Antigravity today) and its commands. `refresh` re-runs the state

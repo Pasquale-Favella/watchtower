@@ -7,7 +7,11 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createHarnessMaintenanceAtoms } from '@/renderer/features/settings/harness-maintenance-atoms.js'
-import { createSerialSettingsWriter } from '@/renderer/features/settings/harness-pane-hooks.js'
+import {
+  createSerialSettingsWriter,
+  WRITE_TARGET_MISSING_MESSAGE,
+  WRITE_TIMEOUT_MESSAGE,
+} from '@/renderer/features/settings/harness-pane-hooks.js'
 import {
   editEnvironmentDraftValue,
   environmentDraftsToInput,
@@ -162,6 +166,31 @@ describe('serial settings writes', () => {
     expect(seen).toEqual(['Work'])
     releases[1]?.()
     expect((await second).ok).toBe(true)
+  })
+
+  it('fails a write whose builder finds its instance gone', async () => {
+    const update = vi.fn(async () => ({ ok: true as const, settings: view() }))
+    const writer = createSerialSettingsWriter(update, view())
+    expect(await writer.write(() => null)).toEqual({ ok: false, message: WRITE_TARGET_MISSING_MESSAGE })
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('gives up on a write that never settles and lets the next one run', async () => {
+    vi.useFakeTimers()
+    try {
+      const update = vi
+        .fn<(mutation: unknown) => Promise<{ ok: true; settings: HarnessSettingsView }>>()
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockResolvedValueOnce({ ok: true, settings: view('After') })
+      const writer = createSerialSettingsWriter(update, view(), 1000)
+      const stuck = writer.write({ _tag: 'set-enabled', instanceId: 'claude', enabled: false })
+      const next = writer.write({ _tag: 'set-enabled', instanceId: 'claude', enabled: true })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await stuck).toEqual({ ok: false, message: WRITE_TIMEOUT_MESSAGE })
+      expect((await next).ok).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('follows the saved view only while nothing is pending and skips a write the builder declines', async () => {
@@ -360,6 +389,28 @@ describe('favourite stars from the picker', () => {
     expect(overlapped).toBe(false)
     // The view never refetched in this test, so only the previous result can carry the earlier stars forward.
     expect(sent).toEqual([['a'], ['a', 'b'], ['b']])
+  })
+
+  it('stars a model of an extra instance under its own id', async () => {
+    const current: HarnessSettingsView = {
+      automaticUpdateChecks: true,
+      encryptionAvailable: true,
+      instances: {
+        claude: { driver: 'claude', config: { favoriteModels: ['base'] } },
+        claude_work: { driver: 'claude', config: { favoriteModels: ['mine'] } },
+      },
+    }
+    const sent: Array<{ instanceId: string; favorites: readonly string[] }> = []
+    const toggle = createFavoriteToggler({
+      readView: () => current,
+      write: patch => {
+        if (patch._tag !== 'set-model-preferences') throw new Error('unexpected patch')
+        sent.push({ instanceId: patch.instanceId, favorites: patch.favorites })
+        return Promise.resolve({ ok: true as const, settings: current })
+      },
+    })
+    await toggle('claude_work', 'extra')
+    expect(sent).toEqual([{ instanceId: 'claude_work', favorites: ['mine', 'extra'] }])
   })
 
   it('keeps going after a failed write', async () => {

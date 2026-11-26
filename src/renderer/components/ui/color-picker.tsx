@@ -6,6 +6,9 @@ import { cn } from '@/renderer/shared/lib/utils'
 
 const clamp = (value: number): number => Math.min(1, Math.max(0, value))
 
+/** How long keyboard and typed changes rest before they count as one finished change. */
+const COMMIT_DELAY_MS = 600
+
 /** Pointer capture for a drag surface: `move` runs on press and on every move, `end` once on release. */
 function useDrag(move: (event: React.PointerEvent<HTMLDivElement>) => void, end: () => void) {
   const active = React.useRef<number | null>(null)
@@ -34,18 +37,35 @@ interface ColorPickerProps extends Omit<React.ComponentProps<'div'>, 'onChange'>
   readonly label: string
   /** The colour as `#rrggbb`. */
   readonly value: string
-  /** Called while a pointer drag is in progress, so a caller can preview without saving. */
+  /** Called on every change before it is final: a pointer drag, a keyboard step or a valid typed hex. A caller can
+   *  preview with it without saving. */
   readonly onChange: (hex: string) => void
-  /** Called once per finished change: pointer release, a keyboard step or a valid typed hex. */
+  /** Called once per finished change: pointer release, or a keyboard or typed change once it has rested for a
+   *  moment, focus has left the picker or the picker closes. Never once per keystroke. */
   readonly onChangeEnd: (hex: string) => void
 }
 
 /** A saturation and brightness plane, a hue slider and a hex field. Keyboard and pointer operable. */
-function ColorPicker({ label, value, onChange, onChangeEnd, className, ...props }: ColorPickerProps) {
+function ColorPicker({ label, value, onChange, onChangeEnd, onBlur, className, ...props }: ColorPickerProps) {
   const [hsv, setHsv] = React.useState<HsvColor>(() => hexToHsv(value))
   const [hexDraft, setHexDraft] = React.useState<string | null>(null)
   const [seen, setSeen] = React.useState(value)
   const dragging = React.useRef(false)
+  // The last keyboard or typed colour that has not been reported as finished yet, and the timer that will do so.
+  const unsent = React.useRef<string | null>(null)
+  const timer = React.useRef<number | undefined>(undefined)
+  const reportEnd = React.useRef(onChangeEnd)
+  React.useEffect(() => {
+    reportEnd.current = onChangeEnd
+  })
+  const flush = React.useCallback(() => {
+    window.clearTimeout(timer.current)
+    const hex = unsent.current
+    unsent.current = null
+    if (hex !== null) reportEnd.current(hex)
+  }, [])
+  // Closing the picker unmounts it: the pending change is finished then, not lost.
+  React.useEffect(() => flush, [flush])
   const current = hsvToHex(hsv.h, hsv.s, hsv.v)
   // Follow the value from outside, but keep the hue when the colour is the same (a grey has no hue of its own).
   if (seen !== value) {
@@ -53,15 +73,22 @@ function ColorPicker({ label, value, onChange, onChangeEnd, className, ...props 
     if (current !== value.toLowerCase()) setHsv(hexToHsv(value))
   }
 
+  const preview = (hex: string) => {
+    onChange(hex)
+    if (dragging.current) return
+    unsent.current = hex
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(flush, COMMIT_DELAY_MS)
+  }
   const apply = (next: HsvColor) => {
     setHsv(next)
     setHexDraft(null)
-    const hex = hsvToHex(next.h, next.s, next.v)
-    if (dragging.current) onChange(hex)
-    else onChangeEnd(hex)
+    preview(hsvToHex(next.h, next.s, next.v))
   }
   const finishDrag = () => {
     dragging.current = false
+    unsent.current = null
+    window.clearTimeout(timer.current)
     onChangeEnd(current)
   }
 
@@ -100,7 +127,16 @@ function ColorPicker({ label, value, onChange, onChangeEnd, className, ...props 
   }
 
   return (
-    <div data-slot="color-picker" className={cn('flex w-56 flex-col gap-3', className)} {...props}>
+    <div
+      data-slot="color-picker"
+      className={cn('flex w-56 flex-col gap-3', className)}
+      onBlur={event => {
+        onBlur?.(event)
+        // Focus moving between the picker's own controls is not leaving it.
+        if (!event.currentTarget.contains(event.relatedTarget)) flush()
+      }}
+      {...props}
+    >
       <div
         role="group"
         aria-label={`${label} saturation and brightness`}
@@ -161,13 +197,14 @@ function ColorPicker({ label, value, onChange, onChangeEnd, className, ...props 
         aria-label={`${label} hex value`}
         spellCheck={false}
         value={hexDraft ?? current}
-        className="h-7 font-mono text-[12px] md:text-[12px]"
+        size="sm"
+        className="font-mono"
         onChange={event => {
           const typed = event.currentTarget.value
           setHexDraft(typed)
           if (!isHexColor(typed)) return
           setHsv(hexToHsv(typed))
-          onChangeEnd(typed.toLowerCase())
+          preview(typed.toLowerCase())
         }}
         onBlur={() => setHexDraft(null)}
       />

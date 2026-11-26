@@ -1,4 +1,4 @@
-import { RotateCcw } from 'lucide-react'
+import { Eye, EyeOff, RotateCcw } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
 
 import {
@@ -13,6 +13,7 @@ import {
 } from '@/renderer/components/ui/alert-dialog'
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
+import { Textarea } from '@/renderer/components/ui/textarea'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon'
 import { cn } from '@/renderer/shared/lib/utils'
@@ -20,7 +21,7 @@ import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 
 import { useDraft } from './harness-pane-hooks'
 import type { HarnessTone } from './harness-state'
-import { HARNESS_TONE_LABELS } from './harness-state'
+import { HARNESS_TONE_LABELS, maskEmail, splitAuthEmail } from './harness-state'
 
 const TONE_CLASSES: Record<HarnessTone, string> = {
   ready: 'bg-emerald-500',
@@ -64,6 +65,30 @@ export function InstanceIcon({
           style={{ background: accentColor }}
         />
       )}
+    </span>
+  )
+}
+
+/** Text that may name an email address: the address is masked until the user asks to see it. */
+export function MaskedEmailText({ text, className }: { readonly text: string; readonly className?: string }) {
+  const [revealed, setRevealed] = useState(false)
+  const email = splitAuthEmail(text)
+  if (email === null) return <>{text}</>
+  return (
+    <span className={cn('inline-flex flex-wrap items-center gap-x-1', className)}>
+      {email.prefix}
+      <span>{revealed ? email.email : maskEmail(email.email)}</span>
+      {email.suffix}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={revealed ? 'Hide email address' : 'Show email address'}
+        aria-pressed={revealed}
+        onClick={() => setRevealed(shown => !shown)}
+      >
+        {revealed ? <EyeOff /> : <Eye />}
+      </Button>
     </span>
   )
 }
@@ -258,7 +283,8 @@ export function DraftInput({
       value={draft}
       placeholder={placeholder}
       disabled={disabled}
-      className={cn('h-7 text-[12.5px] md:text-[12.5px]', className)}
+      size="sm"
+      className={className}
       onChange={event => {
         committed.current = null
         setDraft(event.target.value)
@@ -280,7 +306,7 @@ export function DraftInput({
   )
 }
 
-/** A multi-line draft that saves on blur; used for launch arguments, one per line. */
+/** A multi-line draft that saves on blur; used for launch arguments, one per line. Escape reverts. */
 export function DraftTextarea({
   id,
   value,
@@ -298,7 +324,7 @@ export function DraftTextarea({
 }) {
   const [draft, setDraft] = useDraft(value)
   return (
-    <textarea
+    <Textarea
       id={id}
       rows={2}
       value={draft}
@@ -306,7 +332,7 @@ export function DraftTextarea({
       disabled={disabled}
       aria-invalid={invalid || undefined}
       spellCheck={false}
-      className="border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/30 w-full resize-y rounded-lg border bg-transparent px-2.5 py-1.5 font-mono text-[12px] outline-none focus-visible:ring-3 disabled:opacity-50"
+      className="min-h-0 font-mono text-[12px] md:text-[12px]"
       onChange={event => setDraft(event.target.value)}
       onBlur={() => {
         if (draft !== value) onCommit(draft)
