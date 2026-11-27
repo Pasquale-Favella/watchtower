@@ -463,15 +463,12 @@ export const claude: DiscoverableProvider = {
   // Each config dir's `projects/` subdir is what discoverSessions readdir's,
   // plus the Claude Desktop sessions base. Resolved via the same helpers so a
   // CLAUDE_CONFIG_DIR(S) override is reflected exactly.
-  async probeRoots(): Promise<ProbeRoot[]> {
-    // The provider-inspection contract still requires Promise roots. Remove
-    // this runtime edge when probeRoots accepts Effect directly.
-
-    const dirs = await Effect.runPromise(getClaudeConfigDirsEffect())
+  probeRootsEffect: Effect.fnUntraced(function* (): Effect.fn.Return<ProbeRoot[], Error> {
+    const dirs = yield* getClaudeConfigDirsEffect()
     const roots: ProbeRoot[] = dirs.map(dir => ({ path: join(dir, 'projects'), label: 'projects' }))
     roots.push(...getDesktopSessionsDirs().map(path => ({ path, label: 'desktop' })))
     return roots
-  },
+  }),
 
   discoverSessionsEffect: discoverClaudeSessionsEffect,
 }

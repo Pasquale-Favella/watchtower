@@ -1,8 +1,9 @@
 import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { useCallback, useContext, useEffect } from 'react'
+import { useCallback, useContext, useEffect, useMemo } from 'react'
 
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
+import { useWorkspaceProject } from './hooks.js'
 import {
   hydrateWorkspaceNavigation,
   updateWorkspaceNavigationAtom,
@@ -38,4 +39,15 @@ export function useWorkspaceNavigation() {
   )
 
   return { navigation, selectProject, selectTask, selectConversation }
+}
+
+/**
+ * The remembered Project as views should use it. A Project that fails to load (deleted elsewhere, or the app is
+ * reconnecting) counts as no selection; the stored id is left alone, so the user's next choice replaces it and a
+ * reconnect brings it back.
+ */
+export function useSelectedWorkspaceProject(projectId: ProjectId | null) {
+  const request = useMemo(() => (projectId ? { projectId } : null), [projectId])
+  const query = useWorkspaceProject(request)
+  return { projectId: query.error ? null : projectId, query }
 }

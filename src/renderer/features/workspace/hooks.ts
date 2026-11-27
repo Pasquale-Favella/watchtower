@@ -1,20 +1,25 @@
-import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type * as Atom from 'effect/reactivity/Atom'
-import { useCallback, useContext, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useId, useState } from 'react'
 
 import type { RpcQuerySlot } from '@/renderer/stores/atoms/rpc-query.js'
 import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query.js'
+import type { ConversationId } from '@/shared/schemas/workspace.js'
 
 import {
   cancelQueuedFollowUpAtom,
   cloneProjectAtom,
+  conversationPayloadsAtom,
+  conversationTranscriptAtom,
+  conversationTranscriptDriverAtom,
   createProjectAtom,
   createTaskAtom,
   enqueueFollowUpAtom,
   initializeProjectGitAtom,
   interruptAtom,
+  loadConversationPayloadAtom,
   makeCreateWorktreeAtom,
   promoteQueuedFollowUpAtom,
   registerProjectAtom,
@@ -27,10 +32,8 @@ import {
   steerAtom,
   switchBranchAtom,
   workspaceBranches,
-  workspaceConversation,
   workspaceFollowUps,
   workspaceNativeAgentSessions,
-  workspacePayload,
   workspaceProject,
   workspaceProjectionAtom,
   workspaceProjects,
@@ -45,13 +48,8 @@ import {
   workspaceTasksForSidebar,
   workspaceTaskSnapshot,
 } from './atoms.js'
-import {
-  nextConversationRequest,
-  nextPayloadRequest,
-  type WorkspaceCommandInput,
-  workspaceQueryKey,
-  type WorkspaceRequest,
-} from './lib.js'
+import { conversationInstanceKey, type PayloadTarget, readFailureMessage } from './conversation-transcript.js'
+import { type WorkspaceCommandInput, workspaceQueryKey, type WorkspaceRequest } from './lib.js'
 import { WorkspaceQueryScopeContext } from './side-chat/scope-context.js'
 import { useWorkspaceOperation } from './use-workspace-operation.js'
 
@@ -136,18 +134,40 @@ export const useWorkspaceQueuedFollowUps = (request: WorkspaceRequest<'workspace
 export const useWorkspaceBranches = (request: WorkspaceRequest<'workspace:listBranches'> | null) =>
   useWorkspaceQuery(workspaceBranches, request)
 
-export function useWorkspaceConversation(request: WorkspaceRequest<'workspace:readConversationPage'> | null) {
-  const query = useWorkspaceQuery(workspaceConversation, request)
+/** The mounted Conversation's transcript: pages load in order and catch up with new events on their own. */
+export function useConversationTranscript(conversationId: ConversationId) {
+  useWorkspaceLifetime()
+  const key = conversationInstanceKey(conversationId, useId())
+  useAtomMount(conversationTranscriptDriverAtom(key))
+  const [transcript, askOlderPage] = useAtom(conversationTranscriptAtom(key))
+  const loadOlder = useCallback(() => askOlderPage(undefined), [askOlderPage])
+  const active = transcript.activeRequest
+  const failed = transcript.failure !== null
   return {
-    ...query,
-    nextRequest: request && query.data ? nextConversationRequest(request, query.data) : null,
-    resumeAfterSequence: query.data && !query.data.hasMore ? query.data.highWatermark : null,
+    items: transcript.items,
+    error: transcript.failure ? readFailureMessage(transcript.failure.error) : null,
+    /** No page has landed since the last read started, and that read has not failed. */
+    loading: !transcript.settled && !failed,
+    settled: transcript.settled,
+    busy: active !== null,
+    hasOlderHistory: transcript.olderRequest !== null,
+    loadingOlder:
+      active?.direction === 'backward' && active.beforeSequence !== undefined && !failed && transcript.items.length > 0,
+    historyExhausted: transcript.settled && transcript.olderRequest === null && active?.direction !== 'backward',
+    loadOlder,
   }
 }
 
-export function useWorkspacePayload(request: WorkspaceRequest<'workspace:readWorkspacePayload'> | null) {
-  const query = useWorkspaceQuery(workspacePayload, request)
-  return { ...query, nextRequest: request && query.data ? nextPayloadRequest(request, query.data) : null }
+/** Full payloads of the mounted Conversation's truncated messages and events, loaded when the reader asks. */
+export function useConversationPayloads(conversationId: ConversationId) {
+  const key = conversationInstanceKey(conversationId, useId())
+  const payloads = useAtomValue(conversationPayloadsAtom(key))
+  const [load, startLoad] = useAtom(loadConversationPayloadAtom(key))
+  const loadPayload = useCallback(
+    (reference: PayloadTarget['reference'], owner: string) => startLoad({ reference, owner }),
+    [startLoad],
+  )
+  return { active: payloads.active, results: payloads.results, pending: load.waiting, load: loadPayload }
 }
 
 function commandStatus(result: AsyncResult.AsyncResult<unknown, unknown>): 'idle' | 'pending' | 'success' | 'error' {

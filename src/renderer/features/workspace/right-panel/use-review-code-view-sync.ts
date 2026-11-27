@@ -1,5 +1,5 @@
 import type { CodeViewHandle } from '@pierre/diffs/react'
-import { type RefObject, useEffect, useEffectEvent } from 'react'
+import { type RefCallback, type RefObject, useCallback, useEffect, useEffectEvent } from 'react'
 
 import type { ReviewAnnotationGroup } from '../review/AnnotationComment.js'
 import type { CodeSearchMatch } from './code-processing-protocol.js'
@@ -85,19 +85,39 @@ export function useRevealSearchMatch(
   }, [viewer, match, onUnfoldFile])
 }
 
-/** Calls `onLoad` whenever `sentinel` scrolls into view; re-arms after `remaining` changes. */
-export function useLoadWhenVisible(
-  sentinel: RefObject<HTMLElement | null>,
-  onLoad: () => void,
-  remaining: number,
-): void {
-  useEffect(() => {
-    const element = sentinel.current
-    if (!element) return
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) onLoad()
-    })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [sentinel, onLoad, remaining])
+/** Calls `onVisible` each time `element` comes into view, until the returned cleanup disconnects. */
+function observeVisibility(element: Element, onVisible: () => void): () => void {
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) onVisible()
+  })
+  observer.observe(element)
+  return () => observer.disconnect()
+}
+
+/**
+ * A callback ref that calls `onLoad` while its element is in view and files remain. It re-arms after
+ * `remaining` changes, so a sentinel that stays in view keeps loading batch after batch.
+ */
+export function useLoadWhenVisible(onLoad: () => void, remaining: number): RefCallback<HTMLElement> {
+  return useCallback(
+    (element: HTMLElement | null) => (element && remaining > 0 ? observeVisibility(element, onLoad) : undefined),
+    [onLoad, remaining],
+  )
+}
+
+/**
+ * A callback ref that requests the patch at `path` as soon as its element is rendered while `needed`, and again
+ * whenever `path`, `needed` or `onRequest` change (the request deduplicates reads in flight).
+ */
+export function useRequestWhileNeeded(
+  path: string,
+  needed: boolean,
+  onRequest: (path: string) => void,
+): RefCallback<HTMLElement> {
+  return useCallback(
+    (element: HTMLElement | null) => {
+      if (element && needed) onRequest(path)
+    },
+    [path, needed, onRequest],
+  )
 }

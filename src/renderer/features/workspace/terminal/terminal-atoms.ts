@@ -4,6 +4,7 @@ import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
+import * as Atom from 'effect/reactivity/Atom'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
@@ -12,10 +13,14 @@ import { TerminalRpcError } from '@/shared/rpc/terminal.js'
 import {
   type DraftTerminalTarget,
   type TerminalId,
+  terminalIdSchema,
   type TerminalOwner,
   type TerminalOwnerRequest,
   terminalSessionKey,
+  type TerminalTarget,
+  terminalTarget,
   terminalTargetPayload,
+  terminalTargetSchema,
 } from '@/shared/schemas/terminal.js'
 import type { TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
@@ -39,7 +44,6 @@ const CONNECTION_LOST = 'Connection interrupted. Reconnecting.'
 
 const listeners = new Map<string, Set<TerminalSessionListener>>()
 const commandQueues = new Map<string, Queue.Queue<SessionCommand>>()
-const sessionAtoms = new Map<string, ReturnType<typeof createSessionAtom>>()
 
 function publish(key: string, event: TerminalSessionEvent): void {
   for (const listener of [...(listeners.get(key) ?? [])]) listener(event)
@@ -151,18 +155,33 @@ function createSessionAtom(taskId: TerminalOwner, terminalId: TerminalId) {
 }
 
 /**
- * One live attachment per session. Mounting it opens the session if needed, then streams its
- * snapshot and output. Unmounting ends the stream; the server keeps the process running.
+ * The family key of one session: its owner target and terminal id. The target is rebuilt field by field, so the
+ * same session always gets the same key (one attachment), whatever property order the caller's object had.
  */
-export function terminalSessionAtom(taskId: TerminalOwner, terminalId: TerminalId) {
-  const key = terminalSessionKey(taskId, terminalId)
-  let atom = sessionAtoms.get(key)
-  if (!atom) {
-    atom = createSessionAtom(taskId, terminalId)
-    sessionAtoms.set(key, atom)
-  }
-  return atom
+export function terminalSessionAtomKey(owner: TerminalOwner, terminalId: TerminalId): string {
+  const target = terminalTarget(owner)
+  const canonical: TerminalTarget =
+    target.kind === 'task'
+      ? { kind: 'task', taskId: target.taskId }
+      : {
+          kind: 'draft',
+          draftId: target.draftId,
+          projectId: target.projectId,
+          ...(target.checkoutId ? { checkoutId: target.checkoutId } : {}),
+        }
+  return JSON.stringify([canonical, terminalId])
 }
+
+const sessionAtomKeySchema = Schema.fromJsonString(Schema.Tuple([terminalTargetSchema, terminalIdSchema]))
+
+/**
+ * One live attachment per session, keyed by `terminalSessionAtomKey`. Mounting it opens the session if needed, then
+ * streams its snapshot and output. Unmounting ends the stream; the server keeps the process running.
+ */
+export const terminalSessionAtom = Atom.family((key: string) => {
+  const [target, terminalId] = Schema.decodeUnknownSync(sessionAtomKeySchema)(key)
+  return createSessionAtom(target, terminalId)
+})
 
 export interface TerminalTabInput extends TerminalOwnerRequest {
   readonly terminalId: TerminalId

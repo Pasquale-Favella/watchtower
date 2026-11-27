@@ -194,15 +194,16 @@ describe('getDesktopSessionsDirs (WATCHTOWER_DESKTOP_SESSIONS_DIR + APPDATA + LO
 })
 
 describe('the module-level claude provider (zero-edit registry wiring)', () => {
-  it('probeRoots resolves the same dirs the unthreaded seams return', async () => {
-    // `claude` is built at module scope, and `Provider.probeRoots()` takes no
+  it('probeRootsEffect resolves the same dirs the unthreaded seams return', async () => {
+    // `claude` is built at module scope, and `probeRootsEffect()` takes no
     // snapshot: the `(paths ?? appPaths())` default is what keeps the registry
     // entry working without edits.
     const dirs = await Effect.runPromise(getClaudeConfigDirsEffect())
     const [firstDir] = dirs
     expect(firstDir).toBeDefined()
-    const roots = await claude.probeRoots?.()
-    expect(roots?.[0]?.path).toBe(join(firstDir ?? homedir(), 'projects'))
-    expect(roots?.slice(dirs.length).map(root => root.label)).toEqual(getDesktopSessionsDirs().map(() => 'desktop'))
+    if (!claude.probeRootsEffect) throw new Error('claude does not expose probe roots')
+    const roots = await Effect.runPromise(claude.probeRootsEffect())
+    expect(roots[0]?.path).toBe(join(firstDir ?? homedir(), 'projects'))
+    expect(roots.slice(dirs.length).map(root => root.label)).toEqual(getDesktopSessionsDirs().map(() => 'desktop'))
   })
 })

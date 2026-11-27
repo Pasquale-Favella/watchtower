@@ -1,5 +1,5 @@
 import { LoaderCircle } from 'lucide-react'
-import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from 'react'
+import { type Ref, useImperativeHandle, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
@@ -8,32 +8,27 @@ import { cn } from '@/renderer/shared/lib/utils'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { WorkspaceConnection, WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
-import { useRememberedAgentChoices } from './agent-preferences.js'
 import {
   configOptionsForModel,
   configValueForOption,
   configValuesForOptions,
   isModelSpecificConfigOption,
 } from './config-values.js'
-import { useWorkspaceConnectionCatalog } from './connection-hooks.js'
-import { useHarnessModelPreferences, useHarnessSettingsView } from './harness-preferences-hooks.js'
+import { useHarnessSettingsView } from './harness-preferences-hooks.js'
 import type { AccessModeOption } from './model-picker/access-mode.js'
 import { agentSetupState, agentTriggerFallbackLabel } from './model-picker/agent-setup-state.js'
 import {
-  catalogView,
   connectionEffort,
   effortFor,
   effortTitleFor,
-  knownModels,
   type ModelChoice,
   modelDisplayName,
 } from './model-picker/catalog.js'
 import { composerControlClass } from './model-picker/composer-control.js'
-import { connectionIdentity, connectionInstanceId } from './model-picker/connection-identity.js'
+import { connectionIdentity } from './model-picker/connection-identity.js'
 import { ModelPickerPanel } from './model-picker/model-picker-panel.js'
-import { withCustomModels } from './model-picker/model-preferences.js'
 import { PermissionsFooter } from './model-picker/permissions.js'
-import { normalizationFor, resolveAgentChoice } from './model-picker/selection.js'
+import { useAgentChoice } from './use-agent-choice.js'
 
 export interface WorkspaceAgentPickerControl {
   readonly open: (query?: string) => void
@@ -90,7 +85,8 @@ function focusEffort(popup: HTMLElement | null) {
 /** The composer's model picker: one trigger names the model and its effort. Its popover holds the
  *  agent rail, the searchable models, the effort column of the chosen model and the permissions footer. The selected
  *  agent's catalog is inspected as soon as the picker mounts and cached per connection for the session. Remembered
- *  choices and the Conversation's own choice are resolved here, and the parent is kept in step with what is shown. */
+ *  choices and the Conversation's own choice are resolved by `useAgentChoice`, which the parent calls with the same
+ *  props, so the parent submits what is shown without the picker writing its resolution back. */
 export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
   const { connectionId, onModelChange, onModeChange } = props
   const [open, setOpen] = useState(false)
@@ -113,11 +109,14 @@ export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
     [],
   )
 
-  const remembered = useRememberedAgentChoices()
-  const selectedConnection = props.connections.find(connection => connection.connectionId === connectionId) ?? null
-  const own = useWorkspaceConnectionCatalog(connectionId)
-  const parentInspection = props.inspection && props.inspection.connectionId === connectionId ? props.inspection : null
-  const inspection = parentInspection ?? own.inspection
+  const { remembered, selectedConnection, own, inspection, view, models, resolved } = useAgentChoice({
+    connections: props.connections,
+    connectionId,
+    modelId: props.modelId,
+    modeId: props.modeId,
+    inspection: props.inspection,
+    sessionModels: props.sessionModels,
+  })
   const activeCatalog = {
     ...own,
     inspection,
@@ -125,47 +124,11 @@ export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
   }
 
   const harnessSettings = useHarnessSettingsView()
-  const preferences = useHarnessModelPreferences(selectedConnection ? connectionInstanceId(selectedConnection) : null)
-  // Selections validate against live plus custom models. Hidden models stay valid, so a hidden choice is kept.
-  const view = withCustomModels(
-    catalogView({ inspection, failed: own.failed, sessionModels: props.sessionModels }),
-    preferences.customModels,
-  )
-  const models = knownModels(view)
-  const resolved = resolveAgentChoice({
-    conversation: { modelId: props.modelId, modeId: props.modeId },
-    remembered: remembered.choiceFor(connectionId),
-    models,
-    connectionEffort: connectionEffort(inspection),
-  }).choice
   const effortOptions = effortFor({ models, connectionEffort: connectionEffort(inspection), modelId: resolved.modelId })
   const baseConfigOptions = inspection?.capabilities.configOptions ?? []
   const selectedModel = models?.find(model => model.id === resolved.modelId)
   const configOptions = configOptionsForModel(baseConfigOptions, selectedModel)
   const configValues = configValuesForOptions(configOptions, props.configValues ?? {})
-
-  // Keep the parent's stored choice equal to the one shown, so a submission uses what the user sees. A key guards
-  // against repeated updates while the parent still holds a different value.
-  const normalization = normalizationFor({ modelId: props.modelId, modeId: props.modeId }, resolved)
-  const normalizeModel = normalization?.modelId
-  const normalizeMode = normalization?.modeId
-  const normalizing = normalization !== null
-  const normalizationKey = `${connectionId}\u0000${resolved.modelId}\u0000${resolved.modeId}`
-  // The catalog arrives asynchronously, so no handler sees the change: report it from the effect with the latest callbacks.
-  const reportNormalization = useEffectEvent((modelId: string | undefined, modeId: string | undefined) => {
-    if (modelId !== undefined) onModelChange(modelId)
-    if (modeId !== undefined) onModeChange(modeId)
-  })
-  const syncedKey = useRef('')
-  useEffect(() => {
-    if (!normalizing) {
-      syncedKey.current = ''
-      return
-    }
-    if (syncedKey.current === normalizationKey) return
-    syncedKey.current = normalizationKey
-    reportNormalization(normalizeModel, normalizeMode)
-  }, [normalizing, normalizationKey, normalizeModel, normalizeMode])
 
   function commit(targetConnectionId: string, modelId: string, modeId: string) {
     if (props.lockedConnectionId && targetConnectionId !== props.lockedConnectionId) return

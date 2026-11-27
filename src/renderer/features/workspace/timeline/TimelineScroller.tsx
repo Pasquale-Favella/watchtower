@@ -58,6 +58,7 @@ export function TimelineScroller<Row extends { readonly id: string }>({
   historyExhausted = false,
   header,
   minimapItems,
+  onEarlierHistoryNeeded,
 }: {
   readonly conversationId: string
   readonly rows: readonly Row[]
@@ -68,6 +69,8 @@ export function TimelineScroller<Row extends { readonly id: string }>({
   /** Rendered above the oldest row, inside the list so it scrolls with the history (e.g. the load-earlier control). */
   readonly header?: React.ReactNode
   readonly minimapItems?: readonly TimelineMinimapItem[]
+  /** Asked while the remembered row is not loaded yet and older history remains; repeated asks are harmless. */
+  readonly onEarlierHistoryNeeded?: (() => void) | undefined
 }): React.JSX.Element {
   const listRef = useRef<LegendListRef | null>(null)
   const readyRef = useRef(false)
@@ -102,7 +105,7 @@ export function TimelineScroller<Row extends { readonly id: string }>({
   useTimelineFollowSubscription(listRef, dispatch, rememberPosition)
   useScrollPillDelay(follow.pill, dispatch)
 
-  // An older page can supply a remembered row that was outside the opening page.
+  // An older page can supply a remembered row that was outside the opening page, so restoration asks for older pages.
   const restoreAnchor = useCallback(() => {
     if (!readyRef.current || restoredRef.current || restoringRef.current || !remembered) return
     if (!rows.some(row => row.id === remembered.messageId)) {
@@ -110,6 +113,8 @@ export function TimelineScroller<Row extends { readonly id: string }>({
         restoredRef.current = true
         setRestorationPending(false)
         writeScrollAnchor(conversationId, null)
+      } else {
+        onEarlierHistoryNeeded?.()
       }
       return
     }
@@ -123,7 +128,7 @@ export function TimelineScroller<Row extends { readonly id: string }>({
       setRestorationPending(false)
     }
     void restorePosition(list, remembered, () => listRef.current === list && !restoredRef.current).then(finish, finish)
-  }, [conversationId, historyExhausted, remembered, rows])
+  }, [conversationId, historyExhausted, onEarlierHistoryNeeded, remembered, rows])
   useRunOnLayout(restoreAnchor)
 
   const getList = useCallback(() => listRef.current, [])

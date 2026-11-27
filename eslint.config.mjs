@@ -45,6 +45,8 @@ const EFFECT_COMPOSITION_ROOTS = [
   'src/infrastructure/agent-harnesses/process-tree.ts',
   'src/platform/electron/workers/context.ts',
   'src/platform/electron/workers/client.ts',
+  // db-worker thread entry point: it owns its runtime like the other worker roots.
+  'src/platform/electron/workers/entry.ts',
   'src/renderer/features/workspace/right-panel/code-processing.worker.ts',
   'src/renderer/features/workspace/right-panel/csv-preview.worker.ts',
   'src/renderer/features/workspace/right-panel/file-previews/preview.worker.ts',
@@ -252,9 +254,9 @@ export default tseslint.config(
       'simple-import-sort': simpleImportSort,
     },
     rules: {
-      // Every new rule here is an error for new code; existing sites are
-      // baselined in eslint-suppressions.json and removed in their own diffs
-      // (react skill, lint.md 0 and 4). Never downgrade a rule to warn.
+      // Every new rule here is an error for new code. Existing sites of a new
+      // rule are baselined with `eslint --suppress-rule` and pruned in their own
+      // diffs (react skill, lint.md). Never downgrade a rule to warn.
       ...reactHooks.configs.flat['recommended-latest'].rules,
       'react-hooks/exhaustive-deps': 'error',
       'react-hooks/no-deriving-state-in-effects': 'error',

@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import type * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect } from 'react'
 
 import { pinWindowAtom, querySnapshot } from '@/renderer/stores/hooks/use-remote-query.js'
 import type { WorkspaceConnection, WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
@@ -81,26 +81,18 @@ function connectionListKey(items: readonly WorkspaceConnection[]): string {
   return items.map(item => [item.connectionId, item.driverId, item.harnessKind].join('\u0000')).join('\u0001')
 }
 
-/** Caller-local inspection of the connection named by the last `execute`. Re-executing the same connection refreshes
- *  it. Choosing another connection reuses its cached inspection when there is one. */
-export function useInspectWorkspaceConnection() {
-  const registry = useContext(RegistryContext)
-  const [focus, setFocus] = useState<string | null>(null)
-  const requestedConnection = useRef<string | null>(null)
-  const result = useAtomValue(inspectionAtom(focus))
+export interface SelectedConnectionInspection {
+  /** The latest inspection of the connection. Kept while a refresh runs and after a later failure. */
+  readonly data: WorkspaceConnectionInspection | null
+  readonly pending: boolean
+  readonly error: string | null
+}
+
+/** The inspection of the connection a composer has selected, from the per-connection cache kept for the app session.
+ *  Reading a connection starts its inspection once; switching back shows the cached facts at once. `null` reads
+ *  nothing, so no inspection starts for a connection that is not selectable. */
+export function useSelectedConnectionInspection(connectionId: string | null): SelectedConnectionInspection {
+  const result = useAtomValue(inspectionAtom(connectionId))
   const reading = readInspection(result)
-  return {
-    execute: (input: { readonly connectionId: string }): Promise<void> => {
-      if (requestedConnection.current === input.connectionId) {
-        registry.refresh(connectionInspectionAtom(input.connectionId))
-      } else {
-        requestedConnection.current = input.connectionId
-        setFocus(input.connectionId)
-      }
-      return Promise.resolve()
-    },
-    pending: reading.pending,
-    data: reading.value,
-    error: querySnapshot(result).error,
-  }
+  return { data: reading.value, pending: reading.pending, error: querySnapshot(result).error }
 }

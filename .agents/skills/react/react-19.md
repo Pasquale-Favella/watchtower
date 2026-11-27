@@ -150,7 +150,7 @@ Lint: `react-hooks/purity` and `immutability` catch some impure reducers.
 ## Forms
 
 **Prefer `<form action={fn}>` over `onSubmit` + `preventDefault` for new forms.**
-React runs `fn(formData)` in a transition, exposes pending state to `useFormStatus`, orders submissions and works with `useActionState` / `useOptimistic`. Fields can be uncontrolled (`name` + `defaultValue`). `formAction` on a button gives a second submit type. All existing forms (`PullRequestDiscussion.tsx:53`, `WorkspaceDevicePanel.tsx`, `PullRequestActions.tsx`) use `onSubmit` + `void commands.execute(...).then(...)`: do not mass-migrate, but do not copy that shape into new forms.
+React runs `fn(formData)` in a transition, exposes pending state to `useFormStatus`, orders submissions and works with `useActionState` / `useOptimistic`. Fields can be uncontrolled (`name` + `defaultValue`). `formAction` on a button gives a second submit type. All existing forms (`PullRequestDiscussion.tsx`, `WorkspaceDevicePanel.tsx`, `PullRequestActions.tsx`) use `onSubmit` + `void commands.execute(...).then(...)`: do not mass-migrate, but do not copy that shape into new forms.
 **Why:** the `void ... .then(setX)` chain has no pending state, no ordering and sets state after unmount.
 Lint: none — check by hand.
 
@@ -216,7 +216,7 @@ Lint: none — check by hand.
 Hidden children keep React and DOM state (drafts, scroll, xterm buffer), get `display: none`, re-render at low priority, and **have their Effects cleaned up**; showing them re-runs the Effects.
 **Why:** `cond &&` loses state on every toggle; `display: none` keeps listeners, timers and polls running while invisible.
 ```tsx
-// today: WorkspaceRightPanel.tsx:98-120 + :295
+// today: WorkspaceRightPanel.tsx
 <div style={{ display: visible ? 'flex' : 'none' }} inert={!visible}>{body}</div>
 // with Activity
 <Activity mode={visible ? 'visible' : 'hidden'}>
@@ -242,12 +242,12 @@ Lint: none — check by hand.
 ## Other APIs
 
 **Declare `lazy()` at module scope and put an Error Boundary above it.**
-Inside a component it creates a new type each render and remounts the subtree. Repo examples are correct on scope (`attachment-preview.tsx:11`, `right-panel/FilePanel.tsx:44`, `right-panel/file-previews/ExtendedFilePreview.tsx:11`) but have only `<Suspense>`, no boundary: a failed chunk load rejects to the root. Switch to a lazy view inside a transition to avoid hiding visible UI.
+Inside a component it creates a new type each render and remounts the subtree. Repo examples are correct on scope (`attachment-preview.tsx`, `right-panel/FilePanel.tsx`, `right-panel/file-previews/ExtendedFilePreview.tsx`) but have only `<Suspense>`, no boundary: a failed chunk load rejects to the root. Switch to a lazy view inside a transition to avoid hiding visible UI.
 **Why:** state loss on every render; blank window on chunk failure.
 Lint: `react-hooks/static-components` for component types created in render; `lazy` coverage unverified.
 
 **`useId` is for accessibility attributes only.**
-Not list keys, not cache keys, not atom family keys. Call once and suffix for related elements (`${idPrefix}-panel-${surface}` in `WorkspaceRightPanel.tsx`). React 19.2 ids look like `_r_1_` and are valid in CSS selectors and `url(#id)`, so `.replace(/:/g, '')` (`features/overview/Sparkline.tsx:43`) is no longer needed.
+Not list keys, not cache keys, not atom family keys. Call once and suffix for related elements (`${idPrefix}-panel-${surface}` in `WorkspaceRightPanel.tsx`). React 19.2 ids look like `_r_1_` and are valid in CSS selectors and `url(#id)`, so `.replace(/:/g, '')` (still in `features/overview/Sparkline.tsx`) is no longer needed.
 **Why:** the id "may change during rendering" before mount; keys from it remount rows.
 Lint: none — check by hand.
 
@@ -266,7 +266,7 @@ Lint: none.
 
 ## Memoization and React Compiler
 
-**Current state.** No compiler: `electron.vite.config.ts` renderer plugins are `[react(), tailwindcss()]` with `@vitejs/plugin-react` ^5 and no `babel-plugin-react-compiler`. The react-hooks 7.1.1 `flat.recommended` preset is on, so every compiler-derived rule (`refs`, `purity`, `immutability`, `static-components`, `set-state-in-render`, `globals`, `use-memo`, `preserve-manual-memoization`) runs at error and has zero hits. Manual memoization: 193 sites (106 `useMemo`, 86 `useCallback`, 1 `memo` in non-test renderer code).
+**Current state.** No compiler: `electron.vite.config.ts` renderer plugins are `[react(), tailwindcss()]` with `@vitejs/plugin-react` ^5 and no `babel-plugin-react-compiler`. The react-hooks 7.1.1 `flat['recommended-latest']` preset is on, so every compiler-derived rule (`refs`, `purity`, `immutability`, `static-components`, `set-state-in-render`, `set-state-in-effect`, `globals`, `use-memo`, `preserve-manual-memoization`) runs at error and has zero hits (lint.md). Manual memoization: about 265 sites (125 `useMemo`, 140 `useCallback`, 1 `memo` in non-test renderer code, 2026-11-27).
 
 **Code must be correct without memoization.**
 `useMemo`/`useCallback`/`memo` are performance hints; React may drop caches (dev edits, suspend on mount). If removing one changes behaviour, fix the bug: move the object into the Effect, use a functional updater, use `useEffectEvent`, or hold the value in state/a lazily initialised ref.
@@ -283,7 +283,7 @@ const label = useMemo(() => provider.toUpperCase(), [provider])
 const request = useMemo(() => (scope ? { ...scope, number } : null), [scope, number])
 const query = useRemoteQuery(pullRequestQuery, request, key)
 ```
-Lint: `react-hooks/use-memo` (no return value), `exhaustive-deps` (warn).
+Lint: `react-hooks/use-memo` (no return value), `exhaustive-deps` (error).
 
 **Remove the need first.**
 Move objects and functions inside the Effect or outside the component; use `setX(x => ...)` to shrink deps; pass JSX as `children`; keep transient state local (see state-and-purity.md). Never call `useMemo` in a loop: extract a child.

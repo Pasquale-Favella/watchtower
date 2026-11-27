@@ -25,6 +25,7 @@ import { renderedFileKind } from './file-preview-kind.js'
 import { resolvePreviewReference } from './file-preview-reference.js'
 import { TableWithCellTooltips } from './file-previews/TableWithCellTooltips.js'
 import { InspectionNotice } from './inspection-ui.js'
+import { type Numbered, numbered } from './numbered-items.js'
 import { useCsvTablePreview } from './use-csv-table-preview.js'
 import { useImagePreviewViewport } from './use-image-preview-viewport.js'
 
@@ -105,8 +106,11 @@ export function RenderedTextPreview({
 }
 
 /** Each row of the page with its 1-based number in the whole table, which is also its identity. */
-function numberedRows(page: CsvPage): readonly { readonly number: number; readonly cells: readonly string[] }[] {
-  return page.rows.map((cells, index) => ({ number: page.offset + index + 1, cells }))
+function numberedRows(page: CsvPage): readonly {
+  readonly number: number
+  readonly cells: readonly Numbered<string>[]
+}[] {
+  return numbered(page.rows, page.offset + 1).map(({ number, value }) => ({ number, cells: numbered(value) }))
 }
 
 function TablePreview({
@@ -170,8 +174,8 @@ function TablePreview({
           <thead className="bg-background sticky top-0">
             <tr>
               <th className="border-border border px-2 py-1">#</th>
-              {page.headers.map((value, index) => (
-                <th key={index} className="border-border max-w-80 truncate border px-2 py-1">
+              {numbered(page.headers).map(({ number, value }) => (
+                <th key={number} className="border-border max-w-80 truncate border px-2 py-1">
                   {value}
                 </th>
               ))}
@@ -181,7 +185,7 @@ function TablePreview({
             {numberedRows(page).map(({ number, cells }) => (
               <tr key={number}>
                 <td className="text-muted-foreground border-border border px-2 py-1">{number}</td>
-                {cells.map((value, column) => (
+                {cells.map(({ number: column, value }) => (
                   <td key={column} data-cell-preview className="border-border max-w-80 truncate border px-2 py-1">
                     {value}
                   </td>

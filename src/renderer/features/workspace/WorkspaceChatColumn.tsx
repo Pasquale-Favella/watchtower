@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -94,6 +94,8 @@ export function WorkspaceChatColumn({
     [snapshot.data?.runContexts],
   )
   const conversations = detail.data?.conversations ?? []
+  // The shown Conversation is derived: a selection that is not listed (none yet, or gone) falls back to the first one
+  // listed, and navigation keeps only what the user picked.
   const conversation =
     conversations.find(item => item.id === selectedConversationId) ?? (coach ? undefined : conversations[0])
   const preferredCheckoutId = useWorkspaceCheckoutPreference(conversation?.id ?? null)
@@ -110,17 +112,6 @@ export function WorkspaceChatColumn({
     [nativeSessions.data?.items, conversation?.id],
   )
   const parentTask = useParentTaskLink(detail.data?.task.projectId ?? null, taskId, onSelectTask)
-
-  // Navigation falls back to the first listed Conversation once a loaded page shows the selection is missing;
-  // a missing selection with a later page waits for the paging above.
-  useEffect(() => {
-    const conversations = detail.data?.conversations
-    if (!conversations) return
-    if (selectedConversationId && conversations.some(item => item.id === selectedConversationId)) return
-    if (selectedConversationId && detail.data?.nextAfterConversationId) return
-    if (!selectedConversationId && afterConversationId) return
-    onSelectConversation?.(conversations[0]?.id ?? null)
-  }, [afterConversationId, detail.data, onSelectConversation, selectedConversationId])
 
   const header = !coach && (
     <WorkspaceChatHeader

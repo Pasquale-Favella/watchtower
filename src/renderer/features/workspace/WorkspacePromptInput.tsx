@@ -1,6 +1,6 @@
 import * as Schema from 'effect/Schema'
 import { Archive, File, Folder, LoaderCircle, Paperclip, Slash } from 'lucide-react'
-import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useCallback, useId, useMemo, useRef, useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
@@ -143,6 +143,11 @@ function clipboardAttachmentRecords(html: string): PromptAttachment[] {
     }
   }
   return records
+}
+
+/** The ref of the highlighted menu row: the row that becomes highlighted scrolls into view, keyboard or search alike. */
+function scrollIntoNearestView(row: HTMLElement | null): void {
+  row?.scrollIntoView({ block: 'nearest' })
 }
 
 export function WorkspacePromptInput(props: Props): React.JSX.Element {
@@ -404,10 +409,6 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
     else if (trigger?.kind === 'skill') searchStatus = 'Searching agent skills…'
     else searchStatus = 'Searching agent skills and commands…'
   }
-  useEffect(() => {
-    if (trigger) document.getElementById(`${menuId}-${active}`)?.scrollIntoView({ block: 'nearest' })
-  }, [active, menuId, trigger])
-
   useDebouncedFileTrigger(trigger, settled => {
     setQuery(settled)
     setActive(0)
@@ -895,6 +896,7 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
                   <button
                     key={item.view.id}
                     id={`${menuId}-${index}`}
+                    ref={index === active ? scrollIntoNearestView : undefined}
                     type="button"
                     role="option"
                     aria-selected={index === active}

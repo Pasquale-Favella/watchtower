@@ -1,5 +1,5 @@
 import { ChevronDown, ExternalLink } from 'lucide-react'
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Badge } from '@/renderer/components/ui/badge'
@@ -54,6 +54,7 @@ import { useAction } from './harness-pane-hooks'
 import { AcpRegistrySearchStep } from './harness-registry-search'
 import { type EnvironmentDraft } from './harness-state'
 import { WizardConfigFields, WizardEnvironmentEditor, WizardField } from './harness-wizard-fields'
+import { focusAfterWizardSwap } from './harness-wizard-focus'
 import { useReleaseUnusedAcpAgent } from './use-add-harness-wizard-effects'
 import { useAcpRegistryUninstallStore, useHarnessAuthStore, useHarnessInstancesStore } from './use-settings-store'
 
@@ -181,7 +182,6 @@ function AddHarnessWizard({
   const [localIssue, setLocalIssue] = useState<{ readonly field: LocalCommandField; readonly message: string } | null>(
     null,
   )
-  const panelRef = useRef<HTMLDivElement>(null)
   // The id of the control that should take focus once the next step or flow swap has rendered.
   const focusTarget = useRef<string | null>(null)
 
@@ -347,33 +347,20 @@ function AddHarnessWizard({
   const argsError = localIssue?.field === 'args' ? localIssue.message : null
   const error = issue ?? saving.error
 
-  // A step or flow swap unmounts the control that had focus (Enter in a field, Configure manually, Continue to
-  // sign-in), which would drop focus to the page behind the dialog. Focus goes to the control the swap was meant to
-  // reveal, else to the first control of the new panel, else to the footer. Focus that is still inside the dialog on
-  // a live control (the Next button, say) is left alone.
+  // A step or flow swap moves focus (see focusAfterWizardSwap). The ref callback changes identity with the swap, so React
+  // calls it again on the same panel once the swap has rendered; the first render is not a swap.
   const swapKey = `${step}:${flow}:${createdId ?? ''}`
   const shownSwap = useRef(swapKey)
-  useEffect(() => {
-    if (shownSwap.current === swapKey) return
-    shownSwap.current = swapKey
-    const panel = panelRef.current
-    const popup = panel?.closest<HTMLElement>('[role="dialog"]') ?? null
-    const target = focusTarget.current === null ? null : document.getElementById(focusTarget.current)
-    focusTarget.current = null
-    if (target !== null) {
-      target.focus()
-      return
-    }
-    const active = document.activeElement
-    if (popup === null || (active !== null && active !== document.body && active !== popup && popup.contains(active)))
-      return
-    const enabled = ':not([disabled]):not([aria-disabled="true"])'
-    const next =
-      panel?.querySelector<HTMLElement>(
-        `input${enabled}, textarea${enabled}, button${enabled}, [role="radio"]${enabled}`,
-      ) ?? popup.querySelector<HTMLElement>(`[data-slot="wizard-footer"] button${enabled}`)
-    next?.focus()
-  }, [swapKey])
+  const panelRef = useCallback(
+    (panel: HTMLDivElement | null) => {
+      if (panel === null || shownSwap.current === swapKey) return
+      shownSwap.current = swapKey
+      const targetId = focusTarget.current
+      focusTarget.current = null
+      focusAfterWizardSwap(panel, targetId)
+    },
+    [swapKey],
+  )
 
   return (
     <>

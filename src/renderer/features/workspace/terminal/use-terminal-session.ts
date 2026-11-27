@@ -1,5 +1,5 @@
-import { RegistryContext, useAtomSet } from '@effect/atom-react'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useAtomMount, useAtomSet } from '@effect/atom-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { openExternalAtom } from '@/renderer/shared/lib/native-capabilities.js'
 import {
@@ -15,6 +15,7 @@ import {
   sendTerminalCommand,
   subscribeTerminalSession,
   terminalSessionAtom,
+  terminalSessionAtomKey,
 } from './terminal-atoms.js'
 import { terminalInputChunks, type TerminalSessionEvent } from './terminal-storage.js'
 
@@ -39,7 +40,6 @@ export function useTerminalSession(
   const [identity, setIdentity] = useState({ key: ownerKey, owner: taskId })
   if (identity.key !== ownerKey) setIdentity({ key: ownerKey, owner: taskId })
   const owner = identity.key === ownerKey ? identity.owner : taskId
-  const registry = useContext(RegistryContext)
   const listenerRef = useRef(onEvent)
   // Setters from useAtomSet change identity on every render. They are read through refs so the
   // controller, and the pane's xterm built on it, stays stable for the life of the session.
@@ -54,14 +54,9 @@ export function useTerminalSession(
     openExternalRef.current = openExternal
   })
 
-  useEffect(() => {
-    const unsubscribe = subscribeTerminalSession(owner, terminalId, event => listenerRef.current(event))
-    const unmount = registry.mount(terminalSessionAtom(owner, terminalId))
-    return () => {
-      unmount()
-      unsubscribe()
-    }
-  }, [registry, owner, terminalId])
+  // Listen before the session mounts so its first events reach the pane.
+  useEffect(() => subscribeTerminalSession(owner, terminalId, event => listenerRef.current(event)), [owner, terminalId])
+  useAtomMount(terminalSessionAtom(terminalSessionAtomKey(owner, terminalId)))
 
   return useMemo<TerminalSessionController>(
     () => ({

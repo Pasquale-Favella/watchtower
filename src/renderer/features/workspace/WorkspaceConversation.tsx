@@ -1,5 +1,5 @@
 import { ArrowUpRight, BotIcon } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
 import { Markdown } from '@/renderer/components/Markdown'
 import { MarkdownNavigationContext } from '@/renderer/components/markdown/MarkdownNavigation'
@@ -8,54 +8,46 @@ import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useWorkspaceConnections } from '@/renderer/features/workspace/connection-hooks.js'
 import {
-  useWorkspaceConversation,
+  useConversationPayloads,
+  useConversationTranscript,
   useWorkspaceEvents,
-  useWorkspacePayload,
 } from '@/renderer/features/workspace/hooks.js'
-import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 import type {
-  WorkspaceConversationPageItem,
   WorkspaceExecutionEvent,
   WorkspacePayloadReference,
   WorkspaceRunContext,
 } from '@/shared/schemas/workspace-store.js'
 
 import {
-  canonicalPayload,
+  payloadCacheKey,
+  payloadReferenceKey,
+  type PayloadResult,
+  type PayloadTarget,
+} from './conversation-transcript.js'
+import {
   type ConversationAssistantTurn,
-  conversationCatchupRequest,
   type ConversationStatusNotice,
   type ConversationTurnBlock,
   type ConversationUserMessage,
   decodeConversationEvent,
-  decodeConversationPayload,
   driverEventSummary,
   eventSummary,
   handoffEndpoints,
   isActiveRunStatus,
-  mergeConversationItems,
   messagePayloadReference,
   projectConversationView,
 } from './conversation-view.js'
 import { type ParentTaskLink, useChatDelegationsById, useParentTaskLink } from './delegation/chat-delegation-hooks.js'
 import { DelegationWakeNotice } from './delegation/DelegationWakeNotice.js'
 import { useMarkdownImageLoader } from './markdown-navigation-hooks.js'
-import {
-  createPayloadCache,
-  MAX_DISPLAY_PAYLOAD_BYTES,
-  type PayloadCache,
-  payloadExceedsDisplayLimit,
-  readPayload,
-  rememberPayload,
-  wasPayloadReleased,
-} from './payload-cache.js'
+import { type PayloadCache, readPayload, wasPayloadReleased } from './payload-cache.js'
 import { PromptMessageContent } from './PromptMessageContent.js'
 import { optimisticUserMessage, submissionEcho } from './submission-state.js'
 import { ActivityRow } from './timeline/ActivityRow.js'
 import { ContextHandoffNotice } from './timeline/ContextHandoffNotice.js'
-import { readExpandedFolds, readScrollAnchor, setFoldExpanded } from './timeline/conversation-memory.js'
+import { readExpandedFolds, setFoldExpanded } from './timeline/conversation-memory.js'
 import { DelegateRow } from './timeline/DelegateRow.js'
 import { delegationStartId } from './timeline/delegation-tools.js'
 import { DelegationRow } from './timeline/DelegationRow.js'
@@ -72,42 +64,6 @@ import { turnCopyText } from './timeline/turn-segments.js'
 import { TurnFoldRow, WorkGroupRow } from './timeline/WorkLog.js'
 import { useConversationSubmissionReconcile } from './use-conversation-submission-reconcile.js'
 import { usePendingStart } from './use-pending-start.js'
-
-const PAGE_SIZE = 100
-const PAYLOAD_CHUNK_SIZE = 65_536
-
-type ResolvedPayload = ReturnType<typeof decodeConversationPayload>
-type PayloadResult = {
-  readonly key: string
-  readonly owner: string
-  readonly value: ResolvedPayload
-  readonly error: string | null
-}
-type Transcript = { readonly conversationId: ConversationId; readonly items: WorkspaceConversationPageItem[] }
-
-function rememberPayloadResult(
-  setResults: React.Dispatch<React.SetStateAction<PayloadCache<PayloadResult>>>,
-  result: PayloadResult,
-  bytes: number,
-): void {
-  const cacheKey = payloadCacheKey(result.owner, result.key)
-  setResults(current => rememberPayload(current, cacheKey, result, bytes, cacheKey))
-}
-
-const initialRequest = (conversationId: ConversationId): WorkspaceRequest<'workspace:readConversationPage'> => ({
-  conversationId,
-  afterSequence: 0,
-  direction: 'backward',
-  limit: PAGE_SIZE,
-})
-
-function referenceKey(reference: WorkspacePayloadReference): string {
-  return `${reference.kind}:${reference.id}:${reference.digest}`
-}
-
-function payloadCacheKey(owner: string, key: string): string {
-  return `${owner}|${key}`
-}
 
 /** Read-only durable transcript for one Conversation. */
 export function WorkspaceConversation({
@@ -179,7 +135,7 @@ function WorkspaceConversationView({
   readonly onOpenParentTask?: ((taskId: TaskId) => void) | undefined
   readonly coach?: { readonly assistantAction: (markdown: string) => React.ReactNode } | undefined
 }): React.JSX.Element {
-  const { projection, stream } = useWorkspaceEvents()
+  const { stream } = useWorkspaceEvents()
   const connections = useWorkspaceConnections()
   const connectionLabels = useMemo(
     () =>
@@ -193,21 +149,13 @@ function WorkspaceConversationView({
   )
   const { submissions, messageKeys, reconcile } = usePendingStart()
   const submission = submissions[conversationId] ?? null
-  const [transcript, setTranscript] = useState<Transcript>({ conversationId, items: [] })
-  const items = transcript.items
+  // Rendering follows the loaded pages. Older pages prepend, and the timeline keeps the reader's anchor.
+  const transcript = useConversationTranscript(conversationId)
+  const { items, hasOlderHistory } = transcript
   const taskId = items[0]?.event.taskId ?? null
   const parentTask = useParentTaskLink(projectId ?? null, leading == null ? taskId : null, onOpenParentTask)
   const hasLeading = leading != null || parentTask !== null
   const delegationsById = useChatDelegationsById(coach ? null : taskId)
-  const [openingAnchor] = useState(() => readScrollAnchor(conversationId))
-  const restoredAnchor = useRef(openingAnchor === null)
-  const [highWatermark, setHighWatermark] = useState(0)
-  const [hasOlderHistory, setHasOlderHistory] = useState(false)
-  const [olderRequest, setOlderRequest] = useState<WorkspaceRequest<'workspace:readConversationPage'> | null>(null)
-  const [activeRequest, setActiveRequest] = useState<WorkspaceRequest<'workspace:readConversationPage'> | null>(() =>
-    initialRequest(conversationId),
-  )
-  const [processedRequest, setProcessedRequest] = useState<string | null>(null)
   const [expandedFolds, setExpandedFolds] = useState<ReadonlySet<string>>(() => readExpandedFolds(conversationId))
   const [disclosureChoices, setDisclosureChoices] = useState<Readonly<Record<string, boolean>>>({})
   const [preservedWorkTurns, setPreservedWorkTurns] = useState<ReadonlySet<string>>(() => new Set())
@@ -215,20 +163,12 @@ function WorkspaceConversationView({
     setDisclosureChoices(current => ({ ...current, [key]: open }))
     if (!withinFold) setPreservedWorkTurns(current => new Set(current).add(turnId))
   }, [])
-  const conversationRequest = activeRequest
-  const conversation = useWorkspaceConversation(conversationRequest)
-  const [activePayload, setActivePayload] = useState<{
-    readonly reference: WorkspacePayloadReference
-    readonly owner: string
-  } | null>(null)
-  const [payloadRequest, setPayloadRequest] = useState<WorkspaceRequest<'workspace:readWorkspacePayload'> | null>(null)
-  const [payloadJson, setPayloadJson] = useState('')
-  const [payloadByteLength, setPayloadByteLength] = useState(0)
-  const [payloadProcessedRequest, setPayloadProcessedRequest] = useState<string | null>(null)
-  const [payloadResults, setPayloadResults] = useState<PayloadCache<PayloadResult>>(() => createPayloadCache())
-  const payloadIdentityRef = useRef<string | null>(null)
-  const payload = useWorkspacePayload(payloadRequest)
-  const payloadPending = payloadRequest !== null
+  const {
+    active: activePayload,
+    results: payloadResults,
+    pending: payloadPending,
+    load: loadPayload,
+  } = useConversationPayloads(conversationId)
   const timelineExtraData = useMemo(
     () => ({
       activePayload,
@@ -257,168 +197,6 @@ function WorkspaceConversationView({
       harnessKinds,
     ],
   )
-
-  const requestKey = conversationRequest ? JSON.stringify(conversationRequest) : null
-  useEffect(() => {
-    if (!conversationRequest || !conversation.data || !requestKey || processedRequest === requestKey) return
-    const page = conversation.data
-    const nextRequest = conversation.nextRequest
-    setTranscript(current => ({
-      conversationId,
-      items: mergeConversationItems(current.items, page.items),
-    }))
-    setProcessedRequest(requestKey)
-    if (conversationRequest.direction === 'backward') {
-      if (conversationRequest.beforeSequence === undefined) setHighWatermark(page.highWatermark)
-      setOlderRequest(nextRequest)
-      setHasOlderHistory(nextRequest !== null)
-      setActiveRequest(null)
-    } else {
-      setHighWatermark(conversationRequest.throughSequence ?? page.highWatermark)
-      setActiveRequest(nextRequest)
-    }
-  }, [conversation.data, conversation.nextRequest, conversationRequest, conversationId, processedRequest, requestKey])
-
-  const payloadRequestKey = payloadRequest ? JSON.stringify(payloadRequest) : null
-  useEffect(() => {
-    if (!payload.error || !activePayload || !payloadRequest) return
-    rememberPayloadResult(
-      setPayloadResults,
-      {
-        key: referenceKey(activePayload.reference),
-        owner: activePayload.owner,
-        value: null,
-        error: payload.error,
-      },
-      0,
-    )
-    setPayloadRequest(null)
-    setPayloadJson('')
-    setPayloadByteLength(0)
-  }, [activePayload, payload.error, payloadRequest])
-
-  useEffect(() => {
-    if (
-      !activePayload ||
-      !payloadRequest ||
-      !payload.data ||
-      !payloadRequestKey ||
-      payloadProcessedRequest === payloadRequestKey
-    )
-      return
-    const owner = activePayload.owner
-    const key = referenceKey(activePayload.reference)
-    const chunkBytes = new TextEncoder().encode(payload.data.json).byteLength
-    if (payloadExceedsDisplayLimit(payloadByteLength, chunkBytes, payload.data.total, MAX_DISPLAY_PAYLOAD_BYTES)) {
-      rememberPayloadResult(
-        setPayloadResults,
-        { key, owner, value: null, error: 'Full content exceeds the 8 MiB individual display limit.' },
-        0,
-      )
-      setPayloadRequest(null)
-      setPayloadProcessedRequest(payloadRequestKey)
-      setPayloadJson('')
-      setPayloadByteLength(0)
-      return
-    }
-    if (payload.data.total < 0 || payloadJson.length + payload.data.json.length > payload.data.total) {
-      rememberPayloadResult(
-        setPayloadResults,
-        {
-          key,
-          owner,
-          value: null,
-          error: 'Payload length did not match its reference.',
-        },
-        0,
-      )
-      setPayloadRequest(null)
-      setPayloadProcessedRequest(payloadRequestKey)
-      setPayloadJson('')
-      setPayloadByteLength(0)
-      return
-    }
-    const assembled = payloadJson + payload.data.json
-    setPayloadJson(assembled)
-    const assembledBytes = payloadByteLength + chunkBytes
-    setPayloadByteLength(assembledBytes)
-    setPayloadProcessedRequest(payloadRequestKey)
-    if (payload.data.nextAfterOffset !== null) {
-      setPayloadRequest({
-        reference: activePayload.reference,
-        afterOffset: payload.data.nextAfterOffset,
-        limit: PAYLOAD_CHUNK_SIZE,
-      })
-      return
-    }
-    if (assembled.length !== payload.data.total) {
-      rememberPayloadResult(setPayloadResults, { key, owner, value: null, error: 'Payload was incomplete.' }, 0)
-      setPayloadRequest(null)
-      setPayloadJson('')
-      setPayloadByteLength(0)
-      return
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(assembled)
-    } catch {
-      rememberPayloadResult(setPayloadResults, { key, owner, value: null, error: 'Payload was not valid JSON.' }, 0)
-      setPayloadRequest(null)
-      setPayloadJson('')
-      setPayloadByteLength(0)
-      return
-    }
-    void crypto.subtle
-      .digest('SHA-256', new TextEncoder().encode(canonicalPayload(parsed)))
-      .then(digest => {
-        if (payloadIdentityRef.current !== `${conversationId}|${key}`) return
-        const actual = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('')
-        const digestMatches = actual === activePayload.reference.digest
-        const value = digestMatches ? decodeConversationPayload(activePayload.reference, assembled) : null
-        rememberPayloadResult(
-          setPayloadResults,
-          {
-            key,
-            owner,
-            value,
-            error: !digestMatches
-              ? 'Payload digest did not match its reference.'
-              : value
-                ? null
-                : 'Payload type or identity did not match its reference.',
-          },
-          value === null ? 0 : assembledBytes,
-        )
-        setPayloadRequest(null)
-        setPayloadJson('')
-        setPayloadByteLength(0)
-      })
-      .catch(() => {
-        if (payloadIdentityRef.current !== `${conversationId}|${key}`) return
-        rememberPayloadResult(
-          setPayloadResults,
-          {
-            key,
-            owner,
-            value: null,
-            error: 'Unable to verify payload identity.',
-          },
-          0,
-        )
-        setPayloadRequest(null)
-        setPayloadJson('')
-        setPayloadByteLength(0)
-      })
-  }, [
-    activePayload,
-    conversationId,
-    payload.data,
-    payloadJson,
-    payloadByteLength,
-    payloadProcessedRequest,
-    payloadRequest,
-    payloadRequestKey,
-  ])
 
   useConversationSubmissionReconcile(reconcile, conversationId, items)
   const rows = useMemo(() => {
@@ -467,50 +245,6 @@ function WorkspaceConversationView({
     hasOlderHistory,
   ])
   const minimapItems = useMemo(() => buildTimelineMinimapItems(rows), [rows])
-  useEffect(() => {
-    if (activeRequest || conversation.error) return
-    if (!restoredAnchor.current) {
-      if (
-        readScrollAnchor(conversationId) === null ||
-        rows.some(row => row.id === openingAnchor?.messageId) ||
-        !olderRequest
-      ) {
-        restoredAnchor.current = true
-      } else {
-        setProcessedRequest(null)
-        setActiveRequest(olderRequest)
-        return
-      }
-    }
-    const request = conversationCatchupRequest(
-      conversationId,
-      highWatermark,
-      projection.lastAppliedSequence,
-      false,
-      PAGE_SIZE,
-    )
-    if (!request) return
-    setProcessedRequest(null)
-    setActiveRequest(request)
-  }, [
-    activeRequest,
-    conversation.error,
-    conversationId,
-    highWatermark,
-    olderRequest,
-    openingAnchor,
-    projection.lastAppliedSequence,
-    rows,
-  ])
-  // Rendering follows the loaded pages. Older pages prepend, and the timeline keeps the reader's anchor.
-  const loadPayload = (reference: WorkspacePayloadReference, owner: string) => {
-    payloadIdentityRef.current = `${conversationId}|${referenceKey(reference)}`
-    setActivePayload({ reference, owner })
-    setPayloadJson('')
-    setPayloadByteLength(0)
-    setPayloadProcessedRequest(null)
-    setPayloadRequest({ reference, afterOffset: 0, limit: PAYLOAD_CHUNK_SIZE })
-  }
 
   const toggleFold = useCallback(
     (key: string, open: boolean) => {
@@ -526,12 +260,12 @@ function WorkspaceConversationView({
   )
 
   const getPayloadResult = (owner: string, reference: WorkspacePayloadReference): PayloadResult | null =>
-    readPayload(payloadResults, payloadCacheKey(owner, referenceKey(reference)))
+    readPayload(payloadResults, payloadCacheKey(owner, payloadReferenceKey(reference)))
 
   const wasPayloadPreviouslyReleased = (owner: string, reference: WorkspacePayloadReference): boolean =>
-    wasPayloadReleased(payloadResults, payloadCacheKey(owner, referenceKey(reference)))
+    wasPayloadReleased(payloadResults, payloadCacheKey(owner, payloadReferenceKey(reference)))
 
-  if (conversation.status === 'loading' && processedRequest === null && rows.length === 0) {
+  if (transcript.loading && rows.length === 0) {
     return (
       <div className="px-4 py-5">
         <LoadingRegion label="Loading conversation…" className="max-w-chat mx-auto flex flex-col gap-5">
@@ -543,31 +277,24 @@ function WorkspaceConversationView({
       </div>
     )
   }
-  if (conversation.error && rows.length === 0) {
+  if (transcript.error && rows.length === 0) {
     return (
       <div className="text-destructive p-5 text-sm" role="alert">
-        {conversation.error}
+        {transcript.error}
       </div>
     )
   }
-
-  const showsOlderControl = hasOlderHistory && olderRequest !== null
-  const loadingOlder =
-    activeRequest?.direction === 'backward' &&
-    activeRequest.beforeSequence !== undefined &&
-    conversation.status === 'loading' &&
-    items.length > 0
 
   return (
     <section
       className="flex min-h-0 flex-col"
       aria-label="Conversation history"
-      aria-busy={activeRequest !== null}
+      aria-busy={transcript.busy}
       data-history-start={items[0]?.event.sequence}
     >
-      {conversation.error && (
+      {transcript.error && (
         <p className="text-destructive p-3 text-sm" role="alert">
-          {conversation.error}
+          {transcript.error}
         </p>
       )}
       {stream.status === 'reconnecting' && (
@@ -575,7 +302,7 @@ function WorkspaceConversationView({
           Reconnecting to new conversation activity…
         </p>
       )}
-      {rows.length === 0 && processedRequest !== null ? (
+      {rows.length === 0 && transcript.settled ? (
         <p className="text-muted-foreground p-5 text-sm">Send a message to start the conversation.</p>
       ) : (
         <TimelineScroller
@@ -583,17 +310,14 @@ function WorkspaceConversationView({
           rows={rows}
           getRowType={timelineRowType}
           extraData={timelineExtraData}
-          historyExhausted={processedRequest !== null && !hasOlderHistory && activeRequest?.direction !== 'backward'}
+          historyExhausted={transcript.historyExhausted}
+          onEarlierHistoryNeeded={transcript.loadOlder}
           minimapItems={minimapItems}
           header={
             <TimelineHistoryControl
-              hasMore={showsOlderControl}
-              loading={loadingOlder}
-              onLoadEarlier={() => {
-                if (activeRequest !== null || !olderRequest) return
-                setProcessedRequest(null)
-                setActiveRequest(olderRequest)
-              }}
+              hasMore={hasOlderHistory}
+              loading={transcript.loadingOlder}
+              onLoadEarlier={transcript.loadOlder}
             />
           }
           renderRow={row => {
@@ -707,13 +431,8 @@ function DelegatedByOrigin({ parent }: { readonly parent: ParentTaskLink }): Rea
 }
 
 interface PayloadProps {
-  readonly activePayload: { readonly reference: WorkspacePayloadReference; readonly owner: string } | null
-  readonly payloadResult: {
-    readonly key: string
-    readonly owner: string
-    readonly value: ResolvedPayload
-    readonly error: string | null
-  } | null
+  readonly activePayload: PayloadTarget | null
+  readonly payloadResult: PayloadResult | null
   readonly released: boolean
   readonly payloadPending: boolean
   readonly onLoadPayload: (reference: WorkspacePayloadReference, owner: string) => void
@@ -736,7 +455,9 @@ function UserMessageEntry({
   const message = entry.message
   const reference = messagePayloadReference(message)
   const fullMessage =
-    payloadResult?.owner === `message:${message.id}` && reference && payloadResult.key === referenceKey(reference)
+    payloadResult?.owner === `message:${message.id}` &&
+    reference &&
+    payloadResult.key === payloadReferenceKey(reference)
       ? payloadResult.value
       : null
   let content: string | undefined = message.content
@@ -778,7 +499,7 @@ function UserMessageEntry({
 }
 
 interface HydratedTurnProps {
-  readonly activePayload: { readonly reference: WorkspacePayloadReference; readonly owner: string } | null
+  readonly activePayload: PayloadTarget | null
   readonly payloadResults: PayloadCache<PayloadResult>
   readonly payloadPending: boolean
   readonly onLoadPayload: (reference: WorkspacePayloadReference, owner: string) => void
@@ -841,10 +562,10 @@ function TurnBlock({
     case 'unavailable': {
       const owner = `event:${block.sequence}`
       const result = block.reference
-        ? readPayload(payloadResults, payloadCacheKey(owner, referenceKey(block.reference)))
+        ? readPayload(payloadResults, payloadCacheKey(owner, payloadReferenceKey(block.reference)))
         : null
       const released = block.reference
-        ? wasPayloadReleased(payloadResults, payloadCacheKey(owner, referenceKey(block.reference)))
+        ? wasPayloadReleased(payloadResults, payloadCacheKey(owner, payloadReferenceKey(block.reference)))
         : false
       return (
         <div className="rounded border p-3 text-sm">
@@ -936,19 +657,14 @@ function PayloadControl({
 }: {
   readonly reference: WorkspacePayloadReference
   readonly owner: string
-  readonly active: { readonly reference: WorkspacePayloadReference; readonly owner: string } | null
-  readonly result: {
-    readonly key: string
-    readonly owner: string
-    readonly value: ResolvedPayload
-    readonly error: string | null
-  } | null
+  readonly active: PayloadTarget | null
+  readonly result: PayloadResult | null
   readonly pending: boolean
   readonly onLoad: (reference: WorkspacePayloadReference, owner: string) => void
   readonly released?: boolean
 }) {
-  const isActive = active?.owner === owner && referenceKey(active.reference) === referenceKey(reference)
-  const resolved = result?.owner === owner && result.key === referenceKey(reference) ? result.value : null
+  const isActive = active?.owner === owner && payloadReferenceKey(active.reference) === payloadReferenceKey(reference)
+  const resolved = result?.owner === owner && result.key === payloadReferenceKey(reference) ? result.value : null
   return (
     <div className="mt-2 space-y-2">
       {resolved && 'content' in resolved && (
@@ -961,7 +677,7 @@ function PayloadControl({
           event={decodeConversationEvent(resolved) ?? { kind: 'nativeNotice', message: 'Unrecognized event detail.' }}
         />
       )}
-      {result?.owner === owner && result.key === referenceKey(reference) && result.error && (
+      {result?.owner === owner && result.key === payloadReferenceKey(reference) && result.error && (
         <p role="alert" className="text-destructive text-sm">
           {result.error}
         </p>

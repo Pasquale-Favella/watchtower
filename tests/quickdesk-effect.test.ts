@@ -109,7 +109,9 @@ describe('QuickDesk Effect provider', () => {
       ['second-profile', 'sessions-db', join(second, 'sessions', 'sessions.db')],
       ['default', 'sessions-db', join(root, 'sessions', 'sessions.db')],
     ])
-    expect(await providerAt(root).probeRoots?.()).toEqual([
+    const provider = providerAt(root)
+    if (!provider.probeRootsEffect) throw new Error('QuickDesk provider did not provide probeRootsEffect')
+    expect(await Effect.runPromise(provider.probeRootsEffect())).toEqual([
       { path: first, label: 'first-profile' },
       { path: second, label: 'second-profile' },
       { path: root, label: 'default' },

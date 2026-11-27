@@ -5,14 +5,10 @@ import {
   connectionStatus,
   effortFor,
   knownModels,
-  modelDisplayName,
   type ModelChoice,
+  modelDisplayName,
 } from '@/renderer/features/workspace/model-picker/catalog.js'
-import {
-  modeForModelCommit,
-  normalizationFor,
-  resolveAgentChoice,
-} from '@/renderer/features/workspace/model-picker/selection.js'
+import { modeForModelCommit, resolveAgentChoice } from '@/renderer/features/workspace/model-picker/selection.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
 const models: readonly ModelChoice[] = [
@@ -235,26 +231,6 @@ describe('modeForModelCommit', () => {
         connectionEffort: null,
       }),
     ).toBe('')
-  })
-})
-
-describe('normalizationFor', () => {
-  it('returns nothing when the parent already holds the shown choice', () => {
-    expect(normalizationFor({ modelId: 'fast', modeId: 'low' }, { modelId: 'fast', modeId: 'low' })).toBeNull()
-  })
-
-  it('updates the model and carries an effort only when the model changed', () => {
-    expect(normalizationFor({ modelId: 'retired', modeId: 'high' }, blank)).toEqual({ modelId: '' })
-    expect(normalizationFor({ modelId: 'plain', modeId: 'x' }, { modelId: 'fast', modeId: 'low' })).toEqual({
-      modelId: 'fast',
-      modeId: 'low',
-    })
-  })
-
-  it('updates only the effort when the model already matches', () => {
-    expect(normalizationFor({ modelId: 'fast', modeId: 'turbo' }, { modelId: 'fast', modeId: '' })).toEqual({
-      modeId: '',
-    })
   })
 })
 

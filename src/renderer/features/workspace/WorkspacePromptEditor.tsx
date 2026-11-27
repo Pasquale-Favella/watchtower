@@ -5,7 +5,7 @@ import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { EditorContent, type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { createContext, type Ref, useContext, useEffect, useImperativeHandle, useRef } from 'react'
+import { createContext, type Ref, useContext, useImperativeHandle, useRef } from 'react'
 
 import {
   Popover,
@@ -28,6 +28,7 @@ import {
   usePromptEditorAttributes,
   usePromptEditorRefSync,
   usePromptEditorRichText,
+  usePromptEditorValueSync,
 } from './use-prompt-editor-sync.js'
 
 export type PromptInputSelection = {
@@ -665,6 +666,8 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
     {
       extensions: [...PROMPT_EXTENSIONS, PROMPT_MARKDOWN_EXTENSION],
       content: documentContent(props.value, props),
+      // Tiptap focuses the end of the prompt once the editor is mounted.
+      autofocus: props.autoFocus ? 'end' : false,
       editorProps: {
         attributes: editorAttributes(props),
         handleKeyDown: (_view, event) => {
@@ -770,21 +773,31 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
 
   usePromptEditorRefSync(propsRef, props)
 
-  const { skills, commands, attachments, hideFileMentions, value } = props
-  useEffect(() => {
-    if (!editor) return
-    const catalog = { skills, commands, attachments, ...(hideFileMentions ? { hideFileMentions } : {}) }
-    const snapshot = readDocument(editor.state.doc)
-    const cursor = snapshot.value === value ? positionToMarkdown(snapshot, editor.state.selection.from) : value.length
-    const normalized = editor.schema.nodeFromJSON(documentContent(value, catalog, snapshot.inlineTokens))
-    if (snapshot.value !== value || !editor.state.doc.eq(normalized)) {
+  usePromptEditorValueSync(
+    editor,
+    {
+      value: props.value,
+      skills: props.skills,
+      commands: props.commands,
+      attachments: props.attachments,
+      hideFileMentions: props.hideFileMentions,
+    },
+    (current, { value, skills, commands, attachments, hideFileMentions }) => {
+      if (!current) return
+      const catalog = { skills, commands, attachments, ...(hideFileMentions ? { hideFileMentions } : {}) }
+      const snapshot = readDocument(current.state.doc)
+      const cursor =
+        snapshot.value === value ? positionToMarkdown(snapshot, current.state.selection.from) : value.length
+      const normalized = current.schema.nodeFromJSON(documentContent(value, catalog, snapshot.inlineTokens))
+      if (snapshot.value !== value || !current.state.doc.eq(normalized)) {
+        acceptedValueRef.current = value
+        const document = setEditorValue(current, value, cursor, catalog, snapshot.inlineTokens)
+        const selection = selectionRange(document, current.state.selection.from, current.state.selection.to)
+        propsRef.current.onSelectionChange(value, selection.start, selection.end)
+      }
       acceptedValueRef.current = value
-      const document = setEditorValue(editor, value, cursor, catalog, snapshot.inlineTokens)
-      const selection = selectionRange(document, editor.state.selection.from, editor.state.selection.to)
-      propsRef.current.onSelectionChange(value, selection.start, selection.end)
-    }
-    acceptedValueRef.current = value
-  }, [editor, value, skills, commands, attachments, hideFileMentions])
+    },
+  )
 
   usePromptEditorAttributes(editor, {
     placeholder: props.placeholder,
@@ -793,10 +806,6 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
     expanded: props.expanded,
     activeDescendant: props.activeDescendant,
   })
-
-  useEffect(() => {
-    if (props.autoFocus) editor?.commands.focus('end')
-  }, [editor, props.autoFocus])
 
   usePromptEditorRichText(editor, props.richText !== false)
 

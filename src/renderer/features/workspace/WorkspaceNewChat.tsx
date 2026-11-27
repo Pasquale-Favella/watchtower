@@ -1,5 +1,5 @@
 import { ArrowUp } from 'lucide-react'
-import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentType, useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Popover } from '@/renderer/components/ui/popover'
@@ -24,7 +24,7 @@ import type { CheckoutMode } from './checkout-strip-state.js'
 import { shouldSubmitComposerKey } from './composer-state.js'
 import { ComposerActionTooltip } from './ComposerActionHint.js'
 import { configOptionsForModel, configValuesForOptions } from './config-values.js'
-import { useInspectWorkspaceConnection, useWorkspaceConnections } from './connection-hooks.js'
+import { useSelectedConnectionInspection, useWorkspaceConnections } from './connection-hooks.js'
 import { isDiffAvailable } from './diff-availability.js'
 import { useErrorToast } from './error-toast.js'
 import { resolveAccessMode } from './model-picker/access-mode.js'
@@ -52,6 +52,7 @@ import { useTerminalAdoption } from './terminal/use-terminal-adoption.js'
 import { useTerminalDrawer } from './terminal/use-terminal-drawer.js'
 import { PREVIOUS_CHECKOUT_DRAWER } from './terminal/use-terminal-group-context.js'
 import { type TerminalExcerpt, WorkspaceTerminalDrawer } from './terminal/WorkspaceTerminalDrawer.js'
+import { useAgentChoice } from './use-agent-choice.js'
 import { useComposerDraftRef } from './use-composer-draft-ref.js'
 import { CONVERSATION_DETAILS_LANE_STYLE, useConversationDetailsLayout } from './use-conversation-details-layout.js'
 import { useConversationDetailsVisibility } from './use-conversation-details-visibility.js'
@@ -140,7 +141,6 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
     accessMode,
     setAccessMode,
   } = useWorkspaceAgentPreferences()
-  const inspectedConnection = useRef('')
   const [projectCursor, setProjectCursor] = useState<string | undefined>()
   const [priorProjectPages, setPriorProjectPages] = useState<WorkspaceProjectReadPage['items']>([])
   const [intent, setIntent] = useState<CreationIntent | null>(null)
@@ -154,7 +154,6 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
   )
   const projects = useNewChatProjects(coach ? null : projectListRequest)
   const connections = useWorkspaceConnections()
-  const inspect = useInspectWorkspaceConnection()
   const ensureScratch = useEnsureScratchProject()
   const ensureCoach = useEnsureCoachProject()
   const createTask = useCreateTask()
@@ -162,12 +161,22 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
   const switchBranch = useSwitchBranch()
   const startRun = useStartRun()
   const pendingStarts = usePendingStart()
-  const inspected = inspect.data?.connectionId === connectionId ? inspect.data : null
   const selectedConnection = connections.data?.items.find(item => item.connectionId === connectionId) ?? null
+  // Only a detected connection is inspected; a remembered one that is gone stays idle.
+  const inspect = useSelectedConnectionInspection(selectedConnection ? connectionId : null)
+  const inspected = inspect.data?.connectionId === connectionId ? inspect.data : null
+  // The picker resolves the same choice from the same input, so what is submitted is what it shows.
+  const { resolved: agentChoice } = useAgentChoice({
+    connections: connections.data?.items ?? [],
+    connectionId,
+    modelId,
+    modeId,
+    inspection: inspected,
+  })
   const capabilities = inspected?.capabilities
   const configOptions = configOptionsForModel(
     capabilities?.configOptions ?? [],
-    capabilities?.models.items.find(model => model.id === modelId),
+    capabilities?.models.items.find(model => model.id === agentChoice.modelId),
   )
   const canSubmit = Boolean(
     selectedConnection &&
@@ -228,13 +237,6 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
   }
 
   const draftRef = useComposerDraftRef(draft)
-  const inspectSelectedConnection = inspect.execute
-  const inspectingConnection = inspect.pending
-  useEffect(() => {
-    if (!selectedConnection || inspected || inspectingConnection || inspectedConnection.current === connectionId) return
-    inspectedConnection.current = connectionId
-    void inspectSelectedConnection({ connectionId }).catch(() => {})
-  }, [selectedConnection, inspected, inspectingConnection, connectionId, inspectSelectedConnection])
 
   const loadMoreProjects = () => {
     const page = projects.data
@@ -408,8 +410,8 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
       checkoutId: projectId ? (project.data?.mainCheckout.id ?? null) : null,
       connectionId: selectedConnection.connectionId,
       driverId: selectedConnection.driverId,
-      modelId: modelId || null,
-      modeId: modeId || null,
+      modelId: agentChoice.modelId || null,
+      modeId: agentChoice.modeId || null,
       configValues: configValuesForOptions(configOptions, rememberedConfigValues),
       accessMode: access.mode,
       worktree:

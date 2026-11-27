@@ -1,5 +1,5 @@
 import { LoaderCircle, Plus, RefreshCw, ServerCrash } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { Button } from '@/renderer/components/ui/button'
@@ -59,6 +59,17 @@ import {
 
 const NO_DRIVERS: ReadonlySet<HarnessDriver> = new Set()
 const MANAGED_RUNTIME_DRIVERS: ReadonlySet<HarnessDriver> = new Set<HarnessDriver>(['antigravity'])
+
+// Ref callbacks that run when they are attached, so a render that attaches one has the DOM they act on.
+/** Brings the selected row and the detail into view. Stacked layout: the detail is below the list; side by side it is already there. */
+function revealSelection(group: HTMLElement | null): void {
+  group?.querySelector('[data-provider-detail]')?.scrollIntoView({ block: 'nearest' })
+  group?.querySelector('nav [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+}
+/** Moves focus to the selected row. */
+function focusSelectedRow(list: HTMLElement | null): void {
+  list?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
+}
 
 function ProviderListRow({
   item,
@@ -166,11 +177,9 @@ export function HarnessesPane(): React.JSX.Element {
   // The instance a deep link asked for stays listed while it is the one in play, even when it is not set up.
   const [focusId, setFocusId] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
-  const detailRef = useRef<HTMLDivElement>(null)
-  const listRef = useRef<HTMLElement>(null)
-  // The instance to bring into view once it is selected and on screen, and the one that was just removed.
-  const revealId = useRef<string | null>(null)
-  const removedId = useRef<string | null>(null)
+  // The instance to bring into view once it is the one shown, and the one that was just removed.
+  const [revealId, setRevealId] = useState<string | null>(null)
+  const [removedId, setRemovedId] = useState<string | null>(null)
   const uninstallAgent = useAcpRegistryUninstallStore()
   const refreshAction = useAction()
   const checkAction = useAction()
@@ -179,6 +188,8 @@ export function HarnessesPane(): React.JSX.Element {
   const focus = useCallback((kind: HarnessKind) => {
     setSelected(kind)
     setFocusId(kind)
+    setRevealId(null)
+    setRemovedId(null)
   }, [])
   useProvidersFocus(focus)
 
@@ -204,6 +215,12 @@ export function HarnessesPane(): React.JSX.Element {
   const loading = view === null || (detecting && items.length === 0)
   const selectedId = resolveSelectedInstanceId(selected, items)
   const selectedItem = items.find(item => item.instanceId === selectedId) ?? null
+  // A new instance is in `selected` before the settings view contains it; until then the list shows the fallback. The
+  // scroll waits for the instance to be the one shown, so it reveals its own detail and row.
+  const revealing = revealId !== null && revealId === selectedId
+  // Deleting an instance unmounts its detail, and the focused Delete button with it: focus moves to the row that
+  // takes its place once the list no longer holds the deleted one.
+  const removedGone = removedId !== null && !items.some(item => item.instanceId === removedId)
   const candidates = updateCandidates(items)
   const checkedAt = latestCheckedAt(maintenanceRows)
 
@@ -220,27 +237,12 @@ export function HarnessesPane(): React.JSX.Element {
     const { failures } = summarizeHarnessUpdates(outcomes, names)
     return failures.length === 0 ? { ok: true } : { ok: false, message: failures.join(' ') }
   }
-  // A new instance is in `selected` before the settings view contains it; until then the list shows the fallback. The
-  // scroll waits for the instance to be the one shown, so it reveals its own detail and row.
   const select = (instanceId: HarnessInstanceId) => {
-    revealId.current = instanceId
+    setRevealId(instanceId)
+    setRemovedId(null)
     setSelected(instanceId)
     setFocusId(current => (current === instanceId ? current : null))
   }
-  useEffect(() => {
-    if (revealId.current === null || revealId.current !== selectedId) return
-    revealId.current = null
-    // Stacked layout: bring the detail into view; side by side it is already there.
-    detailRef.current?.scrollIntoView({ block: 'nearest' })
-    listRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [selectedId, items])
-  // Deleting an instance unmounts its detail, and the focused Delete button with it: focus moves to the row that
-  // takes its place once the list no longer holds the deleted one.
-  useEffect(() => {
-    if (removedId.current === null || items.some(item => item.instanceId === removedId.current)) return
-    removedId.current = null
-    listRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
-  }, [items])
 
   // Removes an instance (or resets a default one). A registry agent that no other instance runs loses its managed
   // files too; main refuses while the agent is in use, which is not worth telling the user about.
@@ -254,7 +256,7 @@ export function HarnessesPane(): React.JSX.Element {
       return { _tag: 'remove', instanceId }
     })
     if (!result.ok) return result
-    removedId.current = instanceId
+    setRemovedId(instanceId)
     setFocusId(current => (current === instanceId && !isDefaultInstanceId(instanceId) ? null : current))
     if (release.agentId !== null) void uninstallAgent({ agentId: release.agentId })
     return { ok: true }
@@ -388,13 +390,14 @@ export function HarnessesPane(): React.JSX.Element {
           </div>
         ) : (
           <div
+            ref={revealing ? revealSelection : undefined}
             // From a 48rem container the group fills the pane's height as a master/detail whose list and detail scroll
             // on their own; below it the list stacks above the detail and the dialog body is the only scroll.
             className="border-border overflow-hidden rounded-lg border @min-[48rem]/providers:grid @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1 @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)] @min-[48rem]/providers:grid-rows-[minmax(0,1fr)]"
           >
             <div className="border-border/60 bg-muted/10 border-b @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
               <ScrollArea className="max-h-72 @min-[48rem]/providers:max-h-none @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1">
-                <nav ref={listRef} aria-label="Providers">
+                <nav ref={removedGone ? focusSelectedRow : undefined} aria-label="Providers">
                   <ul className="divide-border/50 divide-y">
                     {items.map(item => (
                       <ProviderListRow
@@ -428,7 +431,7 @@ export function HarnessesPane(): React.JSX.Element {
                 </button>
               </ScrollArea>
             </div>
-            <div ref={detailRef} data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
+            <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
               {selectedItem ? (
                 <ScrollArea className="@min-[48rem]/providers:h-full">
                   <div className="p-4">

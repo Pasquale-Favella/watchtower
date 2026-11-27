@@ -7,7 +7,7 @@ import {
   LoaderCircle,
   MessageSquare,
 } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useId, useState } from 'react'
 
 import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -39,6 +39,7 @@ import { sideChatStatus, sideChatStatusLabel, sideChatTabState } from './side-ch
 import { useSideChatQueryScope } from './side-chat/use-side-chat-query-scope.js'
 import type { ConversationDetailsItems } from './use-conversation-details-items.js'
 import {
+  useDeferredFocus,
   useReportSideChatRunning,
   useTransientAnnouncement,
   useWindowFocusRevision,
@@ -68,25 +69,14 @@ export function WorkspaceConversationDetailsActions(props: Props): React.JSX.Ele
   const project = useWorkspaceProject(openProjectRequest(props.projectId))
   const initializeGit = shouldShowInitializeGit(project.data, props.checkoutId)
   const versionControlHeadingId = useId()
-  const versionControlHeading = useRef<HTMLHeadingElement>(null)
   const [announcement, announce] = useTransientAnnouncement()
-  const [focusVersionControl, setFocusVersionControl] = useState(false)
+  // The Initialize Git row unmounts once the project refreshes, so focus moves to the section heading, which stays.
+  // The heading can lag the refresh by a render, so the focus waits for it to mount, then gives up after a moment.
+  const [versionControlHeading, focusVersionControl] = useDeferredFocus(!initializeGit)
   const onGitInitialized = useCallback(() => {
     announce(INITIALIZE_GIT_SUCCESS_MESSAGE)
-    setFocusVersionControl(true)
-  }, [announce])
-  // The Initialize Git row unmounts once the project refreshes, so focus moves to the section heading, which stays.
-  // The heading can lag the refresh by a render, so keep trying until it mounts, then give up after a moment.
-  useEffect(() => {
-    if (!focusVersionControl || initializeGit) return
-    if (versionControlHeading.current) {
-      versionControlHeading.current.focus()
-      setFocusVersionControl(false)
-      return
-    }
-    const giveUp = setTimeout(() => setFocusVersionControl(false), 5000)
-    return () => clearTimeout(giveUp)
-  }, [focusVersionControl, initializeGit, project.data])
+    focusVersionControl()
+  }, [announce, focusVersionControl])
   const sideChats = useSideChats(props.visible.sideChats ? (props.taskId ?? null) : null)
   const sideChatItems = sideChats.items.filter(
     item => !props.conversationId || item.parentConversationId === props.conversationId,

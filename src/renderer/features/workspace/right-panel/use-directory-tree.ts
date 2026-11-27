@@ -1,10 +1,11 @@
-import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomMount, useAtomValue } from '@effect/atom-react'
 import * as Atom from 'effect/reactivity/Atom'
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
+import { useCallback, useContext, useState } from 'react'
 
 import type { CheckoutScope, DirectoryListing } from '@/shared/schemas/checkout-inspection.js'
 
-import { useWorkspaceOperation } from '../use-workspace-operation.js'
+import { runWorkspaceOperation } from '../workspace-operation.js'
 import { checkoutListEntriesAtom } from './checkout-inspection-atoms.js'
 
 interface QueuedDirectoryLoad {
@@ -48,18 +49,6 @@ export class DirectoryLoadQueue {
         })
     }
   }
-}
-
-interface DirectoryOwner {
-  readonly identity: string
-  readonly requests: Map<string, Promise<void>>
-  epoch: number
-}
-
-interface DirectoryState {
-  readonly owner: DirectoryOwner
-  readonly error: string | null
-  readonly pending: number
 }
 
 /** Shares an in-flight directory read across explorers in the same window registry. */
@@ -198,114 +187,128 @@ function reachableListings(listings: ReadonlyMap<string, DirectoryListing>, root
   return reachable
 }
 
-function initialDirectoryState(owner: DirectoryOwner): DirectoryState {
-  return { owner, error: null, pending: 0 }
+/** One explorer's tree: a checkout and the folder it is rooted at. */
+interface DirectoryTarget {
+  readonly projectId: CheckoutScope['projectId']
+  readonly checkoutId: NonNullable<CheckoutScope['checkoutId']> | null
+  readonly root: string
 }
+
+interface DirectoryStatus {
+  readonly pending: number
+  readonly error: string | null
+}
+
+const IDLE_STATUS: DirectoryStatus = { pending: 0, error: null }
+
+/** Reads in flight and the last failure for one target. It starts over once no explorer shows the target. */
+const directoryStatusAtom = Atom.family<DirectoryTarget, Atom.Writable<DirectoryStatus>>(() =>
+  Atom.make<DirectoryStatus>(IDLE_STATUS),
+)
+
+function targetScope(target: DirectoryTarget): CheckoutScope {
+  return { projectId: target.projectId, ...(target.checkoutId ? { checkoutId: target.checkoutId } : {}) }
+}
+
+/** Reads one folder into the shared cache unless it is cached or already being read; `force` reads it again. */
+function loadDirectory(
+  registry: AtomRegistry.AtomRegistry,
+  target: DirectoryTarget,
+  path: string,
+  force = false,
+  generation?: number | symbol,
+): Promise<void> {
+  const stateAtom = directoryTreeStateAtom(directoryScopeKey(targetScope(target)))
+  const statusAtom = directoryStatusAtom(target)
+  const { requests, queue, listings } = registry.get(stateAtom)
+  const shared = requests.get(path)
+  if (shared && !force) return shared
+  if (!force && listings.has(path)) return Promise.resolve()
+  registry.update(statusAtom, status => ({ ...status, pending: status.pending + 1 }))
+  const request = requests.run(
+    path,
+    () =>
+      queue.run(async () => {
+        try {
+          const listing = await runWorkspaceOperation(registry, checkoutListEntriesAtom, {
+            ...targetScope(target),
+            path,
+            includeIgnored: true,
+          })
+          if (requests.isClosed()) return
+          registry.set(stateAtom, { path, listing })
+          registry.update(statusAtom, status => ({ ...status, error: null }))
+        } catch (cause) {
+          registry.update(statusAtom, status => ({
+            ...status,
+            error: cause instanceof Error ? cause.message : 'Could not load files.',
+          }))
+        }
+      }),
+    generation,
+  )
+  void request.finally(() => {
+    registry.update(statusAtom, status => ({ ...status, pending: Math.max(0, status.pending - 1) }))
+  })
+  return request
+}
+
+/** Reads every cached folder reachable from the root again, and the root itself when it is not cached. */
+function refreshDirectories(
+  registry: AtomRegistry.AtomRegistry,
+  target: DirectoryTarget,
+  generation: number | symbol,
+): void {
+  const { listings } = registry.get(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
+  for (const path of reachableListings(listings, target.root)) {
+    if (listings.has(path)) void loadDirectory(registry, target, path, true, generation)
+  }
+  if (!listings.has(target.root)) void loadDirectory(registry, target, target.root, true, generation)
+}
+
+/** While mounted, reads the target's root folder whenever the cache does not hold it. */
+const rootListingAtom = Atom.family((target: DirectoryTarget) =>
+  Atom.readable(get => {
+    const { listings } = get(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
+    if (!listings.has(target.root)) void loadDirectory(get.registry, target, target.root)
+    return null
+  }),
+)
+
+/** Mounted once per revision: refreshes what the target has cached, sharing the reads with other explorers. */
+const revisionRefreshAtom = Atom.family((request: { readonly target: DirectoryTarget; readonly revision: number }) =>
+  Atom.readable(get => {
+    refreshDirectories(get.registry, request.target, request.revision)
+    return null
+  }),
+)
+
+const noRefreshAtom = Atom.make(null)
 
 /** Lazy listings retain loaded folders and refresh them without blanking the explorer. */
 export function useDirectoryTree(scope: CheckoutScope, root: string, revision: number) {
   const registry = useContext(RegistryContext)
-  const execute = useWorkspaceOperation(checkoutListEntriesAtom)
-  const scopeKey = directoryScopeKey(scope)
-  const stateAtom = useMemo(() => directoryTreeStateAtom(scopeKey), [scopeKey])
-  const cacheState = useAtomValue(stateAtom)
-  const writeListing = useAtomSet(stateAtom)
-  const projectId = scope.projectId
-  const checkoutId = scope.checkoutId
-  const identity = JSON.stringify([projectId, checkoutId ?? null, root])
-  const owner = useMemo<DirectoryOwner>(
-    () => ({
-      identity,
-      requests: new Map(),
-      epoch: 0,
-    }),
-    [identity],
-  )
-  const [settled, setSettled] = useState(() => initialDirectoryState(owner))
-  const update = useCallback(
-    (change: (state: DirectoryState) => DirectoryState) => {
-      setSettled(previous => change(previous.owner === owner ? previous : initialDirectoryState(owner)))
-    },
-    [owner],
-  )
+  const target: DirectoryTarget = { projectId: scope.projectId, checkoutId: scope.checkoutId ?? null, root }
+  const cacheState = useAtomValue(directoryTreeStateAtom(directoryScopeKey(scope)))
+  const status = useAtomValue(directoryStatusAtom(target))
+  // A tree shown for the first time keeps its cached folders; only a later revision refreshes them.
+  const identity = JSON.stringify([target.projectId, target.checkoutId, root])
+  const [shown, setShown] = useState({ identity, revision })
+  if (shown.identity !== identity) setShown({ identity, revision })
+  const shownRevision = shown.identity === identity ? shown.revision : revision
+  useAtomMount(rootListingAtom(target))
+  useAtomMount(revision === shownRevision ? noRefreshAtom : revisionRefreshAtom({ target, revision }))
+  const { projectId, checkoutId } = target
   const load = useCallback(
-    (path: string, force = false, generation?: number | symbol): Promise<void> => {
-      const key = path
-      const current = owner.requests.get(path)
-      if (current && !force) return current
-      const sharedRequests = registry.get(stateAtom).requests
-      const sharedRequest = sharedRequests.get(key)
-      if (sharedRequest && !force) return sharedRequest
-      if (!force && registry.get(stateAtom).listings.has(key)) return Promise.resolve()
-      const epoch = owner.epoch
-      update(previous => ({ ...previous, pending: previous.pending + 1 }))
-      const request = sharedRequests.run(
-        key,
-        () =>
-          cacheState.queue.run(async () => {
-            try {
-              const result = await execute({
-                projectId,
-                ...(checkoutId ? { checkoutId } : {}),
-                path,
-                includeIgnored: true,
-              })
-              if (sharedRequests.isClosed()) return
-              writeListing({ path, listing: result })
-              if (owner.epoch === epoch) update(previous => ({ ...previous, error: null }))
-            } catch (cause) {
-              if (owner.epoch === epoch)
-                update(previous => ({
-                  ...previous,
-                  error: cause instanceof Error ? cause.message : 'Could not load files.',
-                }))
-            }
-          }),
-        generation,
-      )
-      void request.finally(() => {
-        if (owner.requests.get(path) === request) owner.requests.delete(path)
-        if (owner.epoch === epoch) update(previous => ({ ...previous, pending: Math.max(0, previous.pending - 1) }))
-      })
-      owner.requests.set(path, request)
-      return request
-    },
-    [cacheState, checkoutId, execute, owner, projectId, registry, stateAtom, update, writeListing],
+    (path: string, force = false, generation?: number | symbol): Promise<void> =>
+      loadDirectory(registry, { projectId, checkoutId, root }, path, force, generation),
+    [registry, projectId, checkoutId, root],
   )
-  const refresh = useCallback(
-    (generation: number | symbol) => {
-      const listings = cacheState.listings
-      for (const path of reachableListings(listings, root)) {
-        if (listings.has(path)) void load(path, true, generation)
-      }
-      if (!listings.has(root)) void load(root, true, generation)
-    },
-    [cacheState, load, root],
-  )
-
-  useEffect(() => {
-    update(previous => ({ ...previous, pending: 0 }))
-    return () => {
-      owner.epoch++
-      owner.requests.clear()
-    }
-  }, [owner, update])
-  const previousRevision = useRef(revision)
-  useEffect(() => {
-    if (previousRevision.current !== revision) {
-      previousRevision.current = revision
-      refresh(revision)
-    } else if (!cacheState.listings.has(root)) {
-      void load(root)
-    }
-  }, [cacheState, load, refresh, revision, root])
-
-  const state = settled.owner === owner ? settled : initialDirectoryState(owner)
   return {
     listings: cacheState.listings,
     load,
-    refresh: () => refresh(Symbol()),
-    error: state.error,
-    pending: state.pending > 0,
+    refresh: () => refreshDirectories(registry, { projectId, checkoutId, root }, Symbol()),
+    error: status.error,
+    pending: status.pending > 0,
   }
 }

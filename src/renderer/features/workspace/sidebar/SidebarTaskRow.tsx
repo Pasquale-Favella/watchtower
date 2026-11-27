@@ -1,6 +1,6 @@
 import { differenceInMinutes } from 'date-fns'
 import { Archive, ArchiveRestore, Pencil } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
@@ -90,7 +90,13 @@ export function SidebarTaskRow({
     input?.focus()
     input?.select()
   }, [])
-  const rowRef = useRef<HTMLLIElement>(null)
+  // A row revealed for a Delegated Task scrolls into view when it attaches and whenever the reveal target changes.
+  const attachRow = useCallback(
+    (row: HTMLLIElement | null) => {
+      if (row && revealForTaskId) row.scrollIntoView({ block: 'nearest' })
+    },
+    [revealForTaskId],
+  )
   const committing = useRef(false)
   const settled = useRef(false)
   const latestRun = task.runtime.latestRun
@@ -115,10 +121,6 @@ export function SidebarTaskRow({
   const slim = section === 'completed' || section === 'archived'
   let tooltipState = `Task lifecycle · ${taskLifecycleLabel(task.status)}`
   if (label) tooltipState = sectionLabel === label ? label : `${sectionLabel} · ${label}`
-
-  useEffect(() => {
-    if (revealForTaskId) rowRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [revealForTaskId])
 
   const cancelRename = () => {
     settled.current = true
@@ -162,7 +164,7 @@ export function SidebarTaskRow({
   }
 
   return (
-    <li ref={rowRef} className="group/task relative list-none rounded-md">
+    <li ref={attachRow} className="group/task relative list-none rounded-md">
       <div className="relative flex items-center">
         {editing ? (
           <Input

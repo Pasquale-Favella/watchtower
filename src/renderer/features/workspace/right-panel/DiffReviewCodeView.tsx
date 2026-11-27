@@ -11,7 +11,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
@@ -36,7 +36,12 @@ import { diffFileKey } from './diff-tree.js'
 import { ChangeStats } from './inspection-ui.js'
 import { useCodeSearch, useDiffMetadata } from './use-code-processing.js'
 import { useCodeWorkerFallback } from './use-code-worker-status.js'
-import { useFocusOnRequest, useLoadWhenVisible, useRevealSearchMatch } from './use-review-code-view-sync.js'
+import {
+  useFocusOnRequest,
+  useLoadWhenVisible,
+  useRequestWhileNeeded,
+  useRevealSearchMatch,
+} from './use-review-code-view-sync.js'
 
 interface Props {
   readonly searchRequest: number
@@ -166,10 +171,8 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
     }
   })
 
-  const { remaining, onLoadNext } = props
-  useEffect(() => {
-    if (searchOpen && remaining) onLoadNext()
-  }, [searchOpen, remaining, onLoadNext])
+  // Search covers every file, so the open search panel keeps loading batches until none remain.
+  const loadRemainingForSearch = useLoadWhenVisible(props.onLoadNext, props.remaining)
 
   function beginComment(range: SelectedLineRange | null, fileKey: string): void {
     const file = byKey.get(fileKey)
@@ -262,7 +265,7 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
               {['Aa', 'ab', '.*'][index]}
             </Button>
           ))}
-          <span role="status" className="text-muted-foreground px-1 text-[11px]">
+          <span ref={loadRemainingForSearch} role="status" className="text-muted-foreground px-1 text-[11px]">
             {search.pending || props.remaining
               ? 'Searching…'
               : `${search.matches.length ? (matchIndex % search.matches.length) + 1 : 0} / ${search.matches.length}${search.truncated ? '+' : ''}`}
@@ -539,11 +542,10 @@ function DiffToggle({
   readonly onToggle: () => void
   readonly onRequest: (path: string) => void
 }): React.JSX.Element {
-  useEffect(() => {
-    if (pending && !collapsed) onRequest(file.path)
-  }, [pending, collapsed, onRequest, file.path])
+  const requestWhileNeeded = useRequestWhileNeeded(file.path, pending && !collapsed, onRequest)
   return (
     <Button
+      ref={requestWhileNeeded}
       variant="ghost"
       size="icon-xs"
       aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${file.path}`}
@@ -568,8 +570,7 @@ function LoadMore({
   readonly remaining: number
   readonly onLoad: () => void
 }): React.JSX.Element {
-  const sentinel = useRef<HTMLDivElement>(null)
-  useLoadWhenVisible(sentinel, onLoad, remaining)
+  const sentinel = useLoadWhenVisible(onLoad, remaining)
   return (
     <div ref={sentinel} className="flex justify-center p-3">
       <Button variant="ghost" size="sm" onClick={onLoad}>

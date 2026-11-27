@@ -143,8 +143,10 @@ describe('Kimicode native Effect provider', () => {
       },
     ])
     await expect(discoverProviderSessions(provider)).resolves.toEqual(found)
-    if (!provider.probeRoots) throw new Error('Kimicode root probe is unavailable')
-    await expect(provider.probeRoots()).resolves.toEqual([{ path: root, label: 'Kimi Code home' }])
+    if (!provider.probeRootsEffect) throw new Error('Kimicode root probe is unavailable')
+    await expect(Effect.runPromise(provider.probeRootsEffect())).resolves.toEqual([
+      { path: root, label: 'Kimi Code home' },
+    ])
   })
 
   it('preserves the legacy call payload and reads wire before its state sidecar', async () => {

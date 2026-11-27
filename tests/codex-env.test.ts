@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
 
 import { type AppPaths, appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
@@ -8,9 +9,9 @@ import { codex, createCodexProvider } from '../src/infrastructure/provider-adapt
 import type { Provider } from '../src/infrastructure/provider-adapters/types.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
 
-async function probeRoots(provider: Pick<Provider, 'name' | 'probeRoots'>) {
-  if (!provider.probeRoots) throw new Error(`${provider.name} does not expose probe roots`)
-  return provider.probeRoots()
+async function probeRoots(provider: Pick<Provider, 'name' | 'probeRootsEffect'>) {
+  if (!provider.probeRootsEffect) throw new Error(`${provider.name} does not expose probe roots`)
+  return Effect.runPromise(provider.probeRootsEffect())
 }
 
 // CODEX_HOME exemplar seam: `createCodexProvider(codexDir?, paths?)` takes ONE

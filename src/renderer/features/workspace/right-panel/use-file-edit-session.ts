@@ -1,5 +1,6 @@
-import { RegistryContext, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomMount, useAtomValue } from '@effect/atom-react'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
@@ -9,7 +10,8 @@ import { useCallback, useContext, useEffect, useMemo } from 'react'
 import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
 import type { CheckoutScope, FileContent, WriteFileRequest } from '@/shared/schemas/checkout-inspection.js'
 
-import { useWorkspaceOperation } from '../use-workspace-operation.js'
+import { runWorkspaceOperation } from '../workspace-operation.js'
+import { checkoutFileKey, lastCheckoutFileReadAtom, parseCheckoutFileKey } from './checkout-file-atoms.js'
 import { FileEditSession, type FileEditState } from './file-edit-session.js'
 
 const runtime = ApplicationClient.runtime.factory(get =>
@@ -25,10 +27,6 @@ const snapshots = Atom.family((key: string) =>
 )
 const sessions = new WeakMap<AtomRegistry.AtomRegistry, Map<string, FileEditSession>>()
 const retainedDraftSchema = Schema.Struct({ content: Schema.String, savedContent: Schema.String })
-
-function fileKey(scope: CheckoutScope, path: string): string {
-  return JSON.stringify([scope.projectId, scope.checkoutId ?? null, path])
-}
 
 function storageKey(key: string): string {
   return `watchtower.workspace.file-draft.v1:${key}`
@@ -116,57 +114,72 @@ function openFileEditSession(source: SessionSource, draft: Partial<FileEditState
   })
 }
 
+/** Pushes one disk read into the file's shared session, opening the session, seeded from its draft, on the first. */
+function receiveFileRead(registry: AtomRegistry.AtomRegistry, key: string, remote: string, file: FileContent): void {
+  const ownedSessions = registrySessions(registry)
+  const atom = snapshots(key)
+  const session = ownedSessions.get(key)
+  if (session) {
+    session.receive(remote, file.revision)
+    registry.set(atom, session.snapshot)
+    return
+  }
+  const draft = readDraft(key)
+  const { scope, path } = parseCheckoutFileKey(key)
+  const opened = openFileEditSession(
+    {
+      key,
+      atom,
+      registry,
+      scope,
+      path,
+      remote,
+      revision: file.revision,
+      persist: request => runWorkspaceOperation(registry, writeFileAtom, request),
+    },
+    draft,
+  )
+  ownedSessions.set(key, opened)
+  if (draft.content !== undefined) {
+    opened.change(draft.content)
+    opened.receive(remote, file.revision)
+  } else registry.set(atom, opened.snapshot)
+}
+
+/** While mounted, every settled text read of the file reaches its shared session. */
+const fileReadReceiverAtom = Atom.family((key: string) =>
+  Atom.readable(get => {
+    const read = get(lastCheckoutFileReadAtom(key))
+    if (read === null || Exit.isFailure(read)) return null
+    const file = read.value
+    if (!file.binary && !file.truncated && file.content !== null) receiveFileRead(get.registry, key, file.content, file)
+    return null
+  }),
+)
+const noFileReadReceiverAtom = Atom.make(null)
+
 export function useFlushFileEdits(): (scope: CheckoutScope, path: string) => Promise<boolean> {
   const registry = useContext(RegistryContext)
   return useCallback(
     (scope: CheckoutScope, path: string) => {
-      return sessions.get(registry)?.get(fileKey(scope, path))?.flush() ?? Promise.resolve(true)
+      return sessions.get(registry)?.get(checkoutFileKey(scope, path))?.flush() ?? Promise.resolve(true)
     },
     [registry],
   )
 }
 
 export function useFileEditSession(scope: CheckoutScope, path: string | null, file: FileContent | null) {
-  const projectId = scope.projectId
-  const checkoutId = scope.checkoutId
   const registry = useContext(RegistryContext)
-  const persist = useWorkspaceOperation(writeFileAtom)
   const ownedSessions = registrySessions(registry)
   const flushFileEdits = useFlushFileEdits()
-  const key = fileKey(scope, path ?? '')
+  const key = checkoutFileKey(scope, path ?? '')
   const atom = useMemo(() => snapshots(key), [key])
   const state = useAtomValue(atom)
   const remote = file?.content ?? null
   const writable = path !== null && file !== null && !file.binary && !file.truncated && remote !== null
 
-  useEffect(() => {
-    if (!writable || path === null || remote === null) return
-    let session = ownedSessions.get(key)
-    if (!session) {
-      const draft = readDraft(key)
-      session = openFileEditSession(
-        {
-          key,
-          atom,
-          registry,
-          scope: { projectId, ...(checkoutId ? { checkoutId } : {}) },
-          path,
-          remote,
-          revision: file?.revision,
-          persist,
-        },
-        draft,
-      )
-      ownedSessions.set(key, session)
-      if (draft.content !== undefined) {
-        session.change(draft.content)
-        session.receive(remote, file?.revision)
-      } else registry.set(atom, session.snapshot)
-    } else {
-      session.receive(remote, file?.revision)
-      registry.set(atom, session.snapshot)
-    }
-  }, [atom, key, path, persist, registry, remote, projectId, checkoutId, writable, ownedSessions, file?.revision])
+  // The shared FileEditSession lives outside React; while the file is writable it receives each disk read.
+  useAtomMount(writable ? fileReadReceiverAtom(key) : noFileReadReceiverAtom)
 
   useEffect(() => {
     function beforeUnload(event: BeforeUnloadEvent): void {

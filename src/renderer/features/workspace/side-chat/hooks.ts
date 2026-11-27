@@ -19,6 +19,7 @@ import {
   type SideChatTabInfo,
   sideChatTabsAtom,
 } from './side-chat-atoms.js'
+import { sideChatListWithLiveTitlesAtom } from './side-chat-list-atoms.js'
 import type { SideChatTabState } from './status.js'
 
 const SIDE_CHAT_BINDING_POLL_MS = 3000
@@ -41,8 +42,11 @@ export function useSideChatBinding(id: string) {
   }, [deleted, id, registry])
   return { ...querySnapshot(result), deleted }
 }
+/** The parent's side chats; an open side chat shows its live title. */
 export function useSideChats(parentTaskId: TaskId | null) {
-  const query = querySnapshot(useAtomValue(parentTaskId ? sideChatListAtom(parentTaskId) : emptySideChatListAtom))
+  const query = querySnapshot(
+    useAtomValue(parentTaskId ? sideChatListWithLiveTitlesAtom(parentTaskId) : emptySideChatListAtom),
+  )
   return { ...query, items: query.data?.items ?? [] }
 }
 export function useCreateSideChat() {
@@ -141,15 +145,18 @@ export function useBringBackSideChat(id: string) {
     },
   }
 }
-/** The parent's side chat list shows each side chat's title, so it reloads when a side chat's live title changes. */
+/**
+ * While its pane is open, the parent's side chat list shows the live title (useSideChats derives it from the published
+ * tab). Once the title has changed, the pane re-reads the list when it goes away, so the list keeps the new title.
+ */
 export function useSideChatTitleRefresh(parentTaskId: TaskId, title: string): void {
   const registry = useContext(RegistryContext)
-  const shown = useRef(title)
+  const [openedWithTitle] = useState(title)
+  const renamed = title !== openedWithTitle
   useEffect(() => {
-    if (shown.current === title) return
-    shown.current = title
-    registry.refresh(sideChatListAtom(parentTaskId))
-  }, [parentTaskId, registry, title])
+    if (!renamed) return
+    return () => registry.refresh(sideChatListAtom(parentTaskId))
+  }, [parentTaskId, registry, renamed])
 }
 
 /** The side draft starts with the main chat's composer preferences, on the side chat's shared checkout. */
@@ -164,7 +171,9 @@ export function useSideChatPreferences(
   useEffect(() => {
     if (initialized.current || side.preferences) return
     initialized.current = true
-    side.setPreferences({ ...parent.preferences, checkoutId })
+    // A fresh-session request is about the parent's own agent session (the parent keeps it stored once a newer
+    // session ran), so the side chat does not inherit it.
+    side.setPreferences({ ...parent.preferences, checkoutId, resumeNativeContext: true, resumeSessionId: '' })
   }, [checkoutId, parent.preferences, side])
 }
 

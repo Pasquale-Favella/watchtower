@@ -23,7 +23,3 @@ electron.vite.config.ts
 tsconfig.json
 tsconfig.web.json
 vitest.config.ts
-
-# ESLint writes the bulk-suppressions baseline (`--suppress-rule`,
-# `--prune-suppressions`); reformatting it would churn on every rewrite.
-eslint-suppressions.json

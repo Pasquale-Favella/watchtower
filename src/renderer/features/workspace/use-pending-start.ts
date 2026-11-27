@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
-import { useCallback, useContext, useEffect } from 'react'
+import { useCallback, useContext, useEffect, useEffectEvent, useRef } from 'react'
 
 import type { ConversationId } from '@/shared/schemas/workspace.js'
 import type { WorkspaceConversationPageItem } from '@/shared/schemas/workspace-store.js'
@@ -12,7 +12,7 @@ import {
   submissionMessageKeysAtom,
   updatePendingStartStoreAtom,
 } from './pending-start-atoms.js'
-import type { PendingStartCommand } from './pending-start-state.js'
+import type { PendingStartCommand, PendingStartRecord } from './pending-start-state.js'
 
 function browserStorage(): Storage | null {
   try {
@@ -59,4 +59,30 @@ export function usePendingStart() {
   )
 
   return { store, submissions, messageKeys, capture, reconcile, discard }
+}
+
+/**
+ * Hands `recover` each saved start of this Conversation that an earlier window left uncertain, once per command
+ * while the caller is mounted. It watches the pending-start store itself, so a record restored when the store hydrates
+ * is seen as soon as it lands. Call it after `usePendingStart`, whose effect hydrates the store first.
+ */
+export function useUncertainStartRecovery(
+  conversationId: ConversationId,
+  recover: (record: PendingStartRecord) => void,
+): void {
+  const registry = useContext(RegistryContext)
+  const attempted = useRef('')
+  const onUncertain = useEffectEvent(recover)
+  useEffect(() => {
+    return registry.subscribe(
+      pendingStartStoreAtom,
+      store => {
+        const record = store.records[conversationId]
+        if (record?.state !== 'uncertain' || attempted.current === record.command.commandId) return
+        attempted.current = record.command.commandId
+        onUncertain(record)
+      },
+      { immediate: true },
+    )
+  }, [registry, conversationId])
 }

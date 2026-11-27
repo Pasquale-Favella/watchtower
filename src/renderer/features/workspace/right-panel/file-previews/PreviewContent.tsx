@@ -6,6 +6,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 
 import { InspectionNotice } from '../inspection-ui.js'
+import { numbered } from '../numbered-items.js'
 import { PAGE_ROWS, type PreviewDocument } from './preview-types.js'
 import { TableWithCellTooltips } from './TableWithCellTooltips.js'
 
@@ -181,10 +182,10 @@ export function PreviewContent({ document, path, onSelect, pending }: Props): Re
     )
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-auto p-3" aria-label="Notebook cells">
-      {document.cells.slice(0, cellLimit).map((cell, index) => (
-        <section key={index} className="border-border overflow-hidden rounded-md border">
+      {numbered(document.cells.slice(0, cellLimit)).map(({ number: cellNumber, value: cell }) => (
+        <section key={cellNumber} className="border-border overflow-hidden rounded-md border">
           <div className="text-muted-foreground bg-muted/30 border-border border-b px-2 py-1 text-[10px]">
-            Cell {index + 1} · {cell.kind}
+            Cell {cellNumber} · {cell.kind}
           </div>
           <div className="p-3">
             {cell.kind === 'markdown' ? (
@@ -193,13 +194,13 @@ export function PreviewContent({ document, path, onSelect, pending }: Props): Re
               <pre className="font-mono text-xs whitespace-pre-wrap">{cell.source}</pre>
             )}
           </div>
-          {cell.outputs.map((output, outputIndex) => (
-            <div key={outputIndex} className="border-border border-t p-3">
+          {numbered(cell.outputs).map(({ number: outputNumber, value: output }) => (
+            <div key={outputNumber} className="border-border border-t p-3">
               {output.kind === 'text' && <pre className="font-mono text-xs whitespace-pre-wrap">{output.value}</pre>}
               {output.kind === 'image' && (
-                <img src={output.value} alt={`Cell ${index + 1} output`} className="max-w-full" />
+                <img src={output.value} alt={`Cell ${cellNumber} output`} className="max-w-full" />
               )}
-              {output.kind === 'html' && <PassiveDocument content={output.value} title={`Cell ${index + 1} output`} />}
+              {output.kind === 'html' && <PassiveDocument content={output.value} title={`Cell ${cellNumber} output`} />}
             </div>
           ))}
         </section>
@@ -228,6 +229,7 @@ function PreviewTable({
   readonly document: Extract<PreviewDocument, { kind: 'table' }>
 }): React.JSX.Element {
   const [scrollTop, setScrollTop] = useState(0)
+  const columns = numbered(document.columns)
   const first = Math.max(0, Math.floor(scrollTop / 26) - 8)
   const last = Math.min(document.rows.length, first + 60)
   return (
@@ -241,16 +243,16 @@ function PreviewTable({
       >
         <colgroup>
           <col style={{ width: 52 }} />
-          {document.columns.map((_, index) => (
-            <col key={index} style={{ width: 160 }} />
+          {columns.map(({ number }) => (
+            <col key={number} style={{ width: 160 }} />
           ))}
         </colgroup>
         <thead className="bg-background sticky top-0">
           <tr>
             <th className="border-border border px-2 leading-6">#</th>
-            {document.columns.map((column, index) => (
-              <th key={index} data-cell-preview className="border-border truncate border px-2 leading-6">
-                {column}
+            {columns.map(({ number, value }) => (
+              <th key={number} data-cell-preview className="border-border truncate border px-2 leading-6">
+                {value}
               </th>
             ))}
           </tr>
@@ -266,13 +268,13 @@ function PreviewTable({
               <td className="border-border text-muted-foreground h-[26px] border px-2 leading-6 tabular-nums">
                 {number}
               </td>
-              {document.columns.map((_, column) => (
+              {columns.map(({ number }) => (
                 <td
-                  key={column}
+                  key={number}
                   data-cell-preview
                   className="border-border h-[26px] truncate border px-2 leading-6 whitespace-pre"
                 >
-                  {row[column] ?? ''}
+                  {row[number - 1] ?? ''}
                 </td>
               ))}
             </tr>

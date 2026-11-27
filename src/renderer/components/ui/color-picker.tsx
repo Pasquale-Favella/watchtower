@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import { Input } from '@/renderer/components/ui/input'
+import { useDeferredCommit } from '@/renderer/components/ui/use-deferred-commit'
 import { hexToHsv, type HsvColor, hsvToHex, isHexColor } from '@/renderer/shared/lib/color'
 import { cn } from '@/renderer/shared/lib/utils'
 
@@ -51,21 +52,9 @@ function ColorPicker({ label, value, onChange, onChangeEnd, onBlur, className, .
   const [hexDraft, setHexDraft] = React.useState<string | null>(null)
   const [seen, setSeen] = React.useState(value)
   const dragging = React.useRef(false)
-  // The last keyboard or typed colour that has not been reported as finished yet, and the timer that will do so.
-  const unsent = React.useRef<string | null>(null)
-  const timer = React.useRef<number | undefined>(undefined)
-  const reportEnd = React.useRef(onChangeEnd)
-  React.useEffect(() => {
-    reportEnd.current = onChangeEnd
-  })
-  const flush = React.useCallback(() => {
-    window.clearTimeout(timer.current)
-    const hex = unsent.current
-    unsent.current = null
-    if (hex !== null) reportEnd.current(hex)
-  }, [])
-  // Closing the picker unmounts it: the pending change is finished then, not lost.
-  React.useEffect(() => flush, [flush])
+  // The last keyboard or typed colour that has not been reported as finished yet. Closing the picker unmounts it: the
+  // pending change is finished then, not lost.
+  const { schedule, flush, cancel } = useDeferredCommit(onChangeEnd, COMMIT_DELAY_MS)
   const current = hsvToHex(hsv.h, hsv.s, hsv.v)
   // Follow the value from outside, but keep the hue when the colour is the same (a grey has no hue of its own).
   if (seen !== value) {
@@ -76,9 +65,7 @@ function ColorPicker({ label, value, onChange, onChangeEnd, onBlur, className, .
   const preview = (hex: string) => {
     onChange(hex)
     if (dragging.current) return
-    unsent.current = hex
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(flush, COMMIT_DELAY_MS)
+    schedule(hex)
   }
   const apply = (next: HsvColor) => {
     setHsv(next)
@@ -87,8 +74,7 @@ function ColorPicker({ label, value, onChange, onChangeEnd, onBlur, className, .
   }
   const finishDrag = () => {
     dragging.current = false
-    unsent.current = null
-    window.clearTimeout(timer.current)
+    cancel()
     onChangeEnd(current)
   }
 

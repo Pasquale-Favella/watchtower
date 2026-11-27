@@ -1,5 +1,5 @@
 import { ArrowUp, ListPlus, Square } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
@@ -32,7 +32,7 @@ import {
 import { ComposerActionTooltip } from './ComposerActionHint.js'
 import { configOptionsForModel, configValuesForOptions, withoutModelSpecificConfigValues } from './config-values.js'
 import {
-  useInspectWorkspaceConnection,
+  useSelectedConnectionInspection,
   useWorkspaceConnectionCatalog,
   useWorkspaceConnections,
 } from './connection-hooks.js'
@@ -70,8 +70,9 @@ import { promptWithReviewComments, reviewCommentsIncludedInPrompt } from './revi
 import { useReviewComments } from './review/use-review-comments.js'
 import { useCreateSideChat, useDeleteSideChat } from './side-chat/hooks.js'
 import { sideChatCommandBlock } from './side-chat/status.js'
+import { useAgentChoice } from './use-agent-choice.js'
 import { useComposerDraftRef } from './use-composer-draft-ref.js'
-import { usePendingStart } from './use-pending-start.js'
+import { usePendingStart, useUncertainStartRecovery } from './use-pending-start.js'
 import { usePromptHistory } from './use-prompt-history.js'
 import { useWorkspaceDraft } from './use-workspace-draft.js'
 import { WorkspaceAgentPicker } from './WorkspaceAgentPicker.js'
@@ -143,7 +144,6 @@ function WorkspaceComposerContent({
   const { accessMode: defaultAccessMode } = useWorkspaceAgentPreferences()
   const attachments = usePromptAttachments(conversationId)
   const reviewComments = useReviewComments(conversationId)
-  const inspectionRequested = useRef('')
   const agentPickerRef = useRef<{ open: (query?: string) => void }>(null)
   const [selectedConnectionId, setSelectedConnectionId] = useState('')
   const [selectedModelId, setModelId] = useState<string | null>(null)
@@ -172,7 +172,6 @@ function WorkspaceComposerContent({
   const sessions = useWorkspaceNativeAgentSessions({ taskId: task.id, options: { limit: 50 } })
   const followUps = useWorkspaceQueuedFollowUps({ conversationId, options: { limit: 50 } })
   const connections = useWorkspaceConnections()
-  const inspect = useInspectWorkspaceConnection()
   const startRun = useStartRun()
   const createSideChat = useCreateSideChat()
   const deleteSideChat = useDeleteSideChat()
@@ -184,22 +183,20 @@ function WorkspaceComposerContent({
   const promoteFollowUp = usePromoteQueuedFollowUp()
   const pendingStarts = usePendingStart()
   const submission = pendingStarts.submissions[conversationId] ?? null
-  const recoveryAttempt = useRef('')
-  const capturePending = pendingStarts.capture
   const savedStart = pendingStarts.store.records[conversationId]
-  const executeStart = startRun.execute
-  useEffect(() => {
-    if (savedStart?.state !== 'uncertain' || recoveryAttempt.current === savedStart.command.commandId) return
-    recoveryAttempt.current = savedStart.command.commandId
-    const captured = capturePending(savedStart)
-    if (!captured.error)
-      void executeStart(savedStart.command)
-        .then(() => {
-          attachments.clearCaptured(savedStart.command.attachments ?? [])
-          reviewComments.clearCaptured(reviewCommentsIncludedInPrompt(savedStart.command.prompt, reviewComments.items))
-        })
-        .catch(() => {})
-  }, [savedStart, capturePending, executeStart, attachments, reviewComments])
+  // A start an earlier window could not confirm is resent once with its original command id, so a Run the
+  // application already admitted is not started twice.
+  useUncertainStartRecovery(conversationId, record => {
+    const captured = pendingStarts.capture(record)
+    if (captured.error) return
+    startRun
+      .execute(record.command)
+      .then(() => {
+        attachments.clearCaptured(record.command.attachments ?? [])
+        reviewComments.clearCaptured(reviewCommentsIncludedInPrompt(record.command.prompt, reviewComments.items))
+      })
+      .catch(() => {})
+  })
   // Same page the request drawer reads, so the composer knows what the agent waits for without another read.
   const pendingRequests = useWorkspacePendingRequests(firstPendingRequest(task.id))
 
@@ -239,27 +236,21 @@ function WorkspaceComposerContent({
     detectedConnectionIds,
   )
   const handoffTarget = connectionHandoffTarget(continuation, preferredConnectionId)
-  const freshSessionRequested = preferences?.resumeNativeContext === false || handoffTarget !== null
+  // A fresh session asked for while `resumeSessionId` was current is spent once a newer session runs in this
+  // Conversation. Until the snapshot arrives that is unknown, so the request is not announced yet.
+  const freshFromSessionId = preferences?.resumeSessionId
+  const runConversationIds = new Map(
+    (snapshot.data?.runContexts ?? []).map(context => [context.runId, context.conversationId] as const),
+  )
+  const latestSessionId = [...(snapshot.data?.runs ?? [])]
+    .filter(run => runConversationIds.get(run.id) === conversationId && run.sessionId)
+    .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))[0]?.sessionId
+  const freshRequestSpent = Boolean(
+    freshFromSessionId && (snapshot.data === null || (latestSessionId && latestSessionId !== freshFromSessionId)),
+  )
+  const freshSessionRequested =
+    (preferences?.resumeNativeContext === false && !freshRequestSpent) || handoffTarget !== null
   const freshSessionNotice = freshSessionRequested
-  useEffect(() => {
-    const previousSessionId = preferences?.resumeSessionId
-    const runConversationIds = new Map(
-      (snapshot.data?.runContexts ?? []).map(context => [context.runId, context.conversationId] as const),
-    )
-    const latestSessionId = [...(snapshot.data?.runs ?? [])]
-      .filter(run => runConversationIds.get(run.id) === conversationId && run.sessionId)
-      .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))[0]?.sessionId
-    if (freshSessionRequested && previousSessionId && latestSessionId && latestSessionId !== previousSessionId) {
-      setPreferences({ resumeNativeContext: true, resumeSessionId: '' })
-    }
-  }, [
-    conversationId,
-    freshSessionRequested,
-    preferences?.resumeSessionId,
-    setPreferences,
-    snapshot.data?.runContexts,
-    snapshot.data?.runs,
-  ])
   // A started chat continues its agent session and stays with that agent.
   const resumeMode = continuation !== null && !freshSessionRequested
   const selectedSession = resumeMode ? continuation : null
@@ -288,9 +279,10 @@ function WorkspaceComposerContent({
     conversationId,
     connectionId,
   })
-  const modelId = selectedModelId ?? preferences?.modelId ?? lastChoice.modelId
-  const modeId = selectedModeId ?? preferences?.modeId ?? lastChoice.modeId
-  const inspection = inspect.data?.connectionId === connectionId ? inspect.data : null
+  const chosenModelId = selectedModelId ?? preferences?.modelId ?? lastChoice.modelId
+  const chosenModeId = selectedModeId ?? preferences?.modeId ?? lastChoice.modeId
+  const connectionInspection = useSelectedConnectionInspection(connectionId || null)
+  const inspection = connectionInspection.data?.connectionId === connectionId ? connectionInspection.data : null
   const observedSession = useMemo(() => {
     if (resumeMode && selectedSession) return selectedSession
     const byId = new Map(sessionChoices.map(session => [session.id, session]))
@@ -324,6 +316,16 @@ function WorkspaceComposerContent({
         : inspection,
     [inspection, observedSession],
   )
+  // The picker resolves the same choice from the same input, so what is submitted is what it shows.
+  const { resolved: agentChoice } = useAgentChoice({
+    connections: connections.data?.items ?? [],
+    connectionId,
+    modelId: chosenModelId,
+    modeId: chosenModeId,
+    inspection: inspected,
+  })
+  const modelId = agentChoice.modelId
+  const modeId = agentChoice.modeId
   const declaredConfigOptions = inspected?.capabilities.configOptions ?? []
   const configOptions = configOptionsForModel(
     declaredConfigOptions,
@@ -461,14 +463,6 @@ function WorkspaceComposerContent({
   else if (inspected && resumeMode && !validatedSession)
     submissionHint = "This chat's agent session could not be confirmed. Start a new chat to continue."
   else if (inspected && !submitAvailable) submissionHint = 'The selected agent cannot continue this chat.'
-
-  const inspectSelectedConnection = inspect.execute
-  const inspectionPending = inspect.pending
-  useEffect(() => {
-    if (!connectionId || inspected || inspectionPending || inspectionRequested.current === connectionId) return
-    inspectionRequested.current = connectionId
-    void inspectSelectedConnection({ connectionId }).catch(() => {})
-  }, [connectionId, inspected, inspectionPending, inspectSelectedConnection])
 
   const sendIntent = async (nextIntent: Intent) => {
     setError(null)
@@ -1165,12 +1159,12 @@ function WorkspaceComposerContent({
                 controlRef={agentPickerRef}
                 connections={connections.data?.items ?? []}
                 connectionId={connectionId}
-                modelId={modelId}
-                modeId={modeId}
+                modelId={chosenModelId}
+                modeId={chosenModeId}
                 configValues={configValues}
                 disabled={agentPickerDisabled}
                 inspection={inspected}
-                pending={inspect.pending}
+                pending={connectionInspection.pending}
                 {...(lockedConnectionId ? { lockedConnectionId } : {})}
                 access={{ ...access, onChange: changeAccessMode }}
                 onConnectionChange={id => {

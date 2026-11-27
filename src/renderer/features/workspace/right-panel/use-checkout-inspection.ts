@@ -1,3 +1,8 @@
+import { useAtomValue } from '@effect/atom-react'
+import * as Cause from 'effect/Cause'
+import * as Exit from 'effect/Exit'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Atom from 'effect/reactivity/Atom'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Schema from 'effect/Schema'
 import { useEffect, useEffectEvent, useState } from 'react'
@@ -16,11 +21,17 @@ import type {
 import { settleWhileLive } from '../settle-while-live.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import {
+  checkoutFileKey,
+  type CheckoutFileRead,
+  checkoutFileReadAtom,
+  checkoutFileReadKey,
+  lastCheckoutFileReadAtom,
+} from './checkout-file-atoms.js'
+import {
   checkoutBranchesAtom,
   checkoutDiffPreviewAtom,
   checkoutFilePatchAtom,
   checkoutListEntriesAtom,
-  checkoutReadFileAtom,
 } from './checkout-inspection-atoms.js'
 
 export interface InspectionFailure {
@@ -129,15 +140,32 @@ export function useCheckoutDirectory(
   return useInspectionQuery(identity, revision, () => execute({ ...scope, path, includeIgnored: true }))
 }
 
+type FileReadAtom = Atom.Atom<AsyncResult.AsyncResult<FileContent, unknown>>
+
+const idleFileReadAtom = Atom.make(AsyncResult.initial<FileContent, unknown>())
+const noLastFileReadAtom = Atom.make<CheckoutFileRead | null>(null)
+
+function settledFileRead(read: CheckoutFileRead): InspectionState<FileContent> {
+  return Exit.isSuccess(read)
+    ? { data: read.value, error: null, loading: false }
+    : { data: null, error: describeInspectionFailure(Cause.squash(read.cause)), loading: false }
+}
+
+/**
+ * Reads one file for the current revision. A new revision keeps the file's last read on screen until its own
+ * read settles, so a focus refresh does not blank the panel; a new file starts loading.
+ */
 export function useCheckoutFileContent(
   scope: CheckoutScope,
   path: string | null,
   revision: number,
 ): InspectionState<FileContent> {
-  const execute = useWorkspaceOperation(checkoutReadFileAtom)
-  const identity = path === null ? null : JSON.stringify(['file', scope, path])
-  return useInspectionQuery(identity, revision, () => {
-    if (path === null) return Promise.reject(new Error('No file selected'))
-    return execute({ ...scope, path, includeIgnored: true })
-  })
+  const readAtom: FileReadAtom =
+    path === null ? idleFileReadAtom : checkoutFileReadAtom(checkoutFileReadKey(scope, path, revision))
+  const read = useAtomValue(readAtom)
+  const last = useAtomValue(path === null ? noLastFileReadAtom : lastCheckoutFileReadAtom(checkoutFileKey(scope, path)))
+  if (path === null) return { data: null, error: null, loading: false }
+  if (read._tag === 'Success') return { data: read.value, error: null, loading: false }
+  if (read._tag === 'Failure') return settledFileRead(Exit.failCause(read.cause))
+  return last === null ? { data: null, error: null, loading: true } : settledFileRead(last)
 }

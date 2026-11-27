@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { HarnessSettingsMutation, HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
 
@@ -35,31 +35,6 @@ export function useAction(): {
   }, [])
   const clear = useCallback(() => setError(null), [])
   return { pending, error, run, clear }
-}
-
-/**
- * The values last sent for one group of settings. A save only shows in the saved view once it returned, so a second
- * commit made meanwhile must start from what the first one sent, not from the old saved view; otherwise it would
- * write the old values back. Use `get` and `set` in event handlers. It follows `saved` again once no save is pending
- * (including after a failed one).
- */
-export function useCommittedValues<T>(
-  saved: T,
-  pending: boolean,
-): { readonly get: () => T; readonly set: (next: T) => void } {
-  const committed = useRef(saved)
-  useEffect(() => {
-    if (!pending) committed.current = saved
-  }, [saved, pending])
-  return useMemo(
-    () => ({
-      get: () => committed.current,
-      set: (next: T) => {
-        committed.current = next
-      },
-    }),
-    [],
-  )
 }
 
 /** A local draft of `value` that follows the saved value whenever it changes. */

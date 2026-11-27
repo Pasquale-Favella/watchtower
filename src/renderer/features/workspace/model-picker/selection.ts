@@ -70,20 +70,3 @@ function validated(
   const modeId = candidate.modeId !== '' && !offersMode ? '' : candidate.modeId
   return { choice: { modelId: candidate.modelId, modeId }, source }
 }
-
-/**
- * The props update that makes the parent's stored choice match what the picker shows, or null when they agree.
- * Changing the model clears the effort in the parent, so an effort is only sent after the model change.
- */
-export function normalizationFor(
-  current: AgentChoice,
-  resolved: AgentChoice,
-): { readonly modelId?: string; readonly modeId?: string } | null {
-  if (current.modelId === resolved.modelId && current.modeId === resolved.modeId) return null
-  const modelChanged = current.modelId !== resolved.modelId
-  const modeAfterModel = modelChanged ? '' : current.modeId
-  const update: { modelId?: string; modeId?: string } = {}
-  if (modelChanged) update.modelId = resolved.modelId
-  if (resolved.modeId !== modeAfterModel) update.modeId = resolved.modeId
-  return update
-}

@@ -1,6 +1,6 @@
 import { Maximize2, Minimize2, RefreshCw, X } from 'lucide-react'
 import type React from 'react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useId, useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/renderer/components/ui/sheet'
@@ -41,7 +41,7 @@ const KEYBOARD_RESIZE_STEP = 16
 export interface WorkspaceRightPanelProps {
   readonly projectId?: ProjectId | undefined
   readonly checkoutId?: WorkspaceCheckoutId | undefined
-  /** False hides every Diff entry and closes a Diff tab left from before, for checkouts with no Git history. */
+  /** False hides every Diff entry, including a Diff tab left from before, for checkouts with no Git history. */
   readonly diffAvailable?: boolean | undefined
   readonly controls?: RightPanelControls | undefined
   readonly open?: boolean | undefined
@@ -107,11 +107,6 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
       controls.openFile(detail.path)
     }
   })
-  const staleDiff = !diffAvailable && controls.surfaces.includes('diff')
-  const closeStaleDiff = controls.closeSurface
-  useEffect(() => {
-    if (staleDiff) closeStaleDiff('diff')
-  }, [staleDiff, closeStaleDiff])
   if (controls.open && activeSurface && !mountedSurfaces.has(activeSurface)) {
     setMountedSurfaces(previous => new Set([...previous, activeSurface]))
   }

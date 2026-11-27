@@ -1,5 +1,7 @@
+import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
+
 import { useWorkspaceHotkeys } from './use-workspace-hotkeys.js'
-import { useWorkspaceNavigation } from './use-workspace-navigation.js'
+import { useSelectedWorkspaceProject, useWorkspaceNavigation } from './use-workspace-navigation.js'
 import { WorkspaceChatColumn } from './WorkspaceChatColumn.js'
 import { WorkspaceNewChat } from './WorkspaceNewChat.js'
 import { WorkspaceProjectDialog } from './WorkspaceProjectDialog.js'
@@ -21,7 +23,7 @@ export function WorkspaceView() {
             onSelectConversation={selectConversation}
           />
         ) : (
-          <WorkspaceNewChat
+          <SelectedProjectNewChat
             projectId={navigation.projectId}
             onProjectChange={selectProject}
             onStarted={(projectId, taskId, conversationId) => {
@@ -34,4 +36,18 @@ export function WorkspaceView() {
       </section>
     </main>
   )
+}
+
+/** A new chat starts in the remembered Project only while that Project still loads; otherwise it starts without one. */
+function SelectedProjectNewChat({
+  projectId,
+  onProjectChange,
+  onStarted,
+}: {
+  readonly projectId: ProjectId | null
+  readonly onProjectChange: (projectId: ProjectId | null) => void
+  readonly onStarted: (projectId: ProjectId, taskId: TaskId, conversationId: ConversationId) => void
+}) {
+  const selected = useSelectedWorkspaceProject(projectId)
+  return <WorkspaceNewChat projectId={selected.projectId} onProjectChange={onProjectChange} onStarted={onStarted} />
 }

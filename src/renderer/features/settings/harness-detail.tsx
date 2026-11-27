@@ -1,5 +1,5 @@
 import { RotateCcw, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
 import type { HarnessConfigFormField } from '@/shared/schemas/harness-driver-config.js'
@@ -73,14 +73,17 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
     item.tone === 'disabled' ? 'disabled' : item.tone === 'not-installed' ? 'not-installed' : 'available'
   const dirty = item.isDefault && hasCustomSettings(settings)
   const version = formatVersionLabel(item.version)
-  // Resetting removes the Reset button that had focus; focus moves to the heading once it is gone.
-  const headingRef = useRef<HTMLHeadingElement>(null)
+  // Resetting removes the Reset button that had focus; focus moves to the heading once it is gone. The ref callback
+  // changes identity when `dirty` does, so React calls it again on the mounted heading right after the button went.
   const focusAfterReset = useRef(false)
-  useEffect(() => {
-    if (dirty || !focusAfterReset.current) return
-    focusAfterReset.current = false
-    headingRef.current?.focus()
-  }, [dirty])
+  const headingRef = useCallback(
+    (heading: HTMLHeadingElement | null) => {
+      if (heading === null || dirty || !focusAfterReset.current) return
+      focusAfterReset.current = false
+      heading.focus()
+    },
+    [dirty],
+  )
 
   // Name and colour are saved together by one patch, so each change starts from the latest saved other half.
   const saveIdentity = (change: { readonly displayName?: string | null; readonly accentColor?: string | null }) =>
@@ -148,13 +151,14 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
               description="Clears the name, colour, runtime settings, variables and model choices. Stored secrets are removed."
               confirmLabel="Reset to defaults"
               tone="default"
-              onConfirm={() =>
+              onConfirm={() => {
+                focusAfterReset.current = true
                 void removeAction
                   .run(() => onRemove(instanceId))
                   .then(ok => {
-                    focusAfterReset.current = ok
+                    focusAfterReset.current &&= ok
                   })
-              }
+              }}
             />
           )}
           {!item.isDefault && (

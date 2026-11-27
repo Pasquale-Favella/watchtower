@@ -153,28 +153,6 @@ export const discoverClineTaskCandidatesInBaseDirsEffect = Effect.fn('discoverCl
   },
 )
 
-// Remove these Promise adapters once all direct discovery callers use Effect.
-export function discoverClineTasks(
-  extensionId: string,
-  providerName: string,
-  displayName: string,
-  overrideDir?: string | string[],
-): Promise<SessionSource[]> {
-  return Effect.runPromise(discoverClineTaskCandidatesEffect(extensionId, providerName, displayName, overrideDir)).then(
-    candidates => candidates.map(candidate => candidate.source),
-  )
-}
-
-export function discoverClineTasksInBaseDirs(
-  baseDirs: string[],
-  providerName: string,
-  displayName: string,
-): Promise<SessionSource[]> {
-  return Effect.runPromise(discoverClineTaskCandidatesInBaseDirsEffect(baseDirs, providerName, displayName)).then(
-    candidates => candidates.map(candidate => candidate.source),
-  )
-}
-
 const MODEL_TAG_RE = /<model>([^<]+)<\/model>/
 const WORKSPACE_DIR_RE = /Current Workspace Directory \(([^)]+)\)/
 

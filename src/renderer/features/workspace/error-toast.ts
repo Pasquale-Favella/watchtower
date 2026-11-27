@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useEffectEvent, useRef } from 'react'
 import { toast } from 'sonner'
 
 export interface ErrorToastAction {
@@ -36,27 +36,24 @@ export function useErrorToast(
   error: string | null | undefined,
   action?: ErrorToastAction | undefined,
 ): void {
-  const actionRef = useRef(action)
-  useEffect(() => {
-    actionRef.current = action
-  })
+  const runAction = useEffectEvent(() => action?.onClick())
   const shown = useRef(false)
   const actionLabel = action?.label
+  // Keeps the toast in step with the error: shown (or updated in place under the same id) while there is one,
+  // dismissed once it clears. No cleanup between updates: a dismiss followed by a re-show would close the new toast.
   useEffect(() => {
-    if (!error) {
-      if (shown.current) {
-        shown.current = false
-        toast.dismiss(id)
-      }
-      return
+    if (error) {
+      shown.current = true
+      showErrorToast(
+        id,
+        title,
+        error,
+        actionLabel === undefined ? undefined : { label: actionLabel, onClick: () => runAction() },
+      )
+    } else if (shown.current) {
+      shown.current = false
+      toast.dismiss(id)
     }
-    shown.current = true
-    showErrorToast(
-      id,
-      title,
-      error,
-      actionLabel === undefined ? undefined : { label: actionLabel, onClick: () => actionRef.current?.onClick() },
-    )
   }, [id, title, error, actionLabel])
   // A toast must not outlive the view whose callback it carries.
   useEffect(

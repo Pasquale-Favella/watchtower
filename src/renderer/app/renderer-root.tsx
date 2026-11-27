@@ -4,6 +4,8 @@ import type { ReactNode } from 'react'
 import { type RendererRuntimeOwner, rendererRuntimeOwner } from '@/renderer/app/renderer-runtime.js'
 import { Toaster } from '@/renderer/components/ui/sonner'
 import { hydratePreferences, preferencesAtom } from '@/renderer/features/settings/preferences-atoms'
+import { hydrateWorkspaceDrafts } from '@/renderer/features/workspace/draft-atoms.js'
+import { hydrateNewChatDraft } from '@/renderer/features/workspace/new-chat-atoms.js'
 import { browserPreferenceStorage } from '@/renderer/shared/lib/preferences-browser'
 import { themeIsDark } from '@/renderer/shared/lib/shell'
 import { hydrateAppVertical } from '@/renderer/stores/atoms/app-vertical.js'
@@ -23,6 +25,10 @@ export function initializeRendererWindow(
   const { registry } = owner
   const unsubscribe = hydratePreferences(registry, storage)
   hydrateAppVertical(registry, storage)
+  // Drafts are read once per window, before any composer renders them.
+  const drafts = browserDraftStorage(browser)
+  hydrateNewChatDraft(registry, drafts)
+  hydrateWorkspaceDrafts(registry, drafts)
   const preferences = registry.get(preferencesAtom)
   registry.set(periodAtom, preferences.defaultPeriod)
   browser.document.documentElement.classList.toggle(
@@ -44,6 +50,15 @@ export function initializeRendererWindow(
   }
   browser.addEventListener('beforeunload', dispose)
   return dispose
+}
+
+/** The window's local storage, or null where the browser refuses access to it. */
+function browserDraftStorage(browser: Window): Storage | null {
+  try {
+    return browser.localStorage
+  } catch {
+    return null
+  }
 }
 
 export interface RendererRootProps {

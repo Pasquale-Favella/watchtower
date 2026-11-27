@@ -32,12 +32,14 @@ Because the app or window started?
   → initializeRendererWindow / renderer-root.tsx, or a pinned atom. Never useEffect(…, []).
 Because remote data or a main-process event is needed?
   → an atom behind a feature store hook (effect-atoms.md). Never fetch in a component.
+Because a DOM node this component renders must be focused, scrolled, measured or observed?
+  → a React 19 callback ref (ref={fn}, optionally returning a cleanup). Not an Effect.
 Because the component is on screen and must stay in sync with something outside React
-(DOM API, xterm, pdf.js, ResizeObserver, a third-party widget, a window event)?
-  → useEffect, inside a named hook, with a cleanup that mirrors the setup.
+(xterm, pdf.js, a third-party widget, a window event, a timer)?
+  → useEffect, inside a named use-*.ts hook, with a cleanup that mirrors the setup.
 ```
 
-Only the last branch is an Effect.
+Only the last branch is an Effect, and `.tsx` files may not contain one (`watchtower-effect/no-effect-in-component`).
 
 ## Non-negotiable rules
 
@@ -52,7 +54,23 @@ Only the last branch is an Effect.
 9. **Every Effect cleans up** what it set up, and async Effects ignore stale results (`AbortController` or an `ignore` flag in the cleanup, never `mounted.current`).
 10. **No timers in components.** Refresh is event-driven through store invalidation; if polling is unavoidable it lives in an atom (`Atom.withRefresh`, [effect-atoms.md](effect-atoms.md) P9), never in a `setInterval` effect. `setTimeout(…, 0)` or `requestAnimationFrame` to "wait for the render" hides an ordering bug.
 11. **Keys are stable entity ids**, never indexes for lists that reorder, insert or delete, never random values.
-12. **Fix the code, not the linter.** A react-hooks rule firing is a bug report. `eslint-disable` for a react-hooks rule is not acceptable; any other disable needs a written reason.
+12. **Fix the code, not the linter.** A react-hooks rule firing is a bug report. `eslint-disable` for a react-hooks rule is not acceptable; any other disable needs a written reason. The lint baseline is zero and every React rule is an error: a lint failure in your diff is yours.
+13. **DOM-node work uses a callback ref, not an Effect.** Focus, scroll-into-view, measuring and observers go in `ref={fn}`; React 19 runs the function when the node attaches and runs the function it returns when the node detaches. Define it at module scope or with `useCallback` (an inline arrow re-attaches every render) and use a block body.
+```tsx
+// BAD: ref object + Effect
+const row = useRef<HTMLLIElement>(null)
+useEffect(() => { if (active) row.current?.scrollIntoView({ block: 'nearest' }) }, [active])
+// GOOD: attached only while active, no deps array, no ref object
+function scrollIntoNearestView(node: HTMLElement | null): void { node?.scrollIntoView({ block: 'nearest' }) }
+<li ref={active ? scrollIntoNearestView : undefined} />
+// observer: return the cleanup
+const observeWidth = useCallback((node: HTMLElement) => {
+  const observer = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width ?? 0))
+  observer.observe(node)
+  return () => observer.disconnect()
+}, [])
+```
+Details and caveats: [effects.md](effects.md) "Focus, scroll, measure, observe".
 
 ## Legitimate Effects in this codebase
 
@@ -60,18 +78,19 @@ Keep an Effect when it is one of these, and put it in a named hook (`useTerminal
 
 - pinning an atom or query slot for the window (`pinWindowAtom`), done once inside the store hook;
 - creating and disposing an imperative widget (xterm, pdf.js, `@pierre/trees`);
-- `ResizeObserver` / `IntersectionObserver` / `MutationObserver`;
+- a long-lived `ResizeObserver` / `IntersectionObserver` / `MutationObserver` that must follow props or outlive one node (otherwise a callback ref);
 - `window` / `document` event listeners that have no React equivalent;
-- focus, scroll and selection after a commit;
+- selection and widget state after a commit that has no node to hang a callback ref on;
 - a timer whose tick is the feature (a clock), seeded in the `useState` initializer.
 
 Everything else is a candidate for the decision tree above.
 
 ## Before you finish
 
-- [ ] No new `useEffect` in a `.tsx` file. If one is needed, it lives in a named hook and fits the list above.
+- [ ] No `useEffect` in a `.tsx` file (lint fails). If one is needed, it lives in a named `use-*.ts` hook, fits the list above, and has no `async`/`.then` inside (lint fails).
+- [ ] Focus, scroll and observers use a callback ref before an Effect.
 - [ ] No `useState` that duplicates something computable or something an atom owns.
 - [ ] Loading and error states come from `AsyncResult` / `QuerySnapshot`, not hand-made flags.
 - [ ] Commands run in event handlers through mutation atoms; no `Effect.runPromise` in components.
-- [ ] `npm run lint` adds no new warnings in the files you touched, and `npm run typecheck:web` passes.
+- [ ] `npx eslint <touched files>` is clean (0 errors, no new warnings; the baseline is zero and there is no suppression file), and `npm run typecheck:web` passes. `npm run lint` is the whole-repo gate (`--concurrency 2`, content cache).
 - [ ] If you corrected the same mistake twice, propose a lint rule for it ([lint.md](lint.md)).

@@ -18,7 +18,6 @@ const mutableQueries = [
   'workspaceFollowUps',
   'workspaceBranches',
 ] as const
-const allQueries = [...mutableQueries, 'workspaceConversation', 'workspacePayload'] as const
 /** Each embedded conversation selects its own reads while using the window's event subscription. */
 export function useSideChatQueryScope(): ReadonlyMap<object, object> {
   const registry = useContext(RegistryContext)
@@ -27,8 +26,8 @@ export function useSideChatQueryScope(): ReadonlyMap<object, object> {
     const release = workspace.registerScopedWorkspaceQueries(mutableQueries.map(name => scoped[name]))
     return () => {
       release()
-      for (const name of allQueries) registry.set(scoped[name].resetAtom as Atom.Writable<unknown, void>, undefined)
+      for (const name of mutableQueries) registry.set(scoped[name].resetAtom as Atom.Writable<unknown, void>, undefined)
     }
   }, [registry, scoped])
-  return useMemo(() => new Map<object, object>(allQueries.map(name => [workspace[name], scoped[name]])), [scoped])
+  return useMemo(() => new Map<object, object>(mutableQueries.map(name => [workspace[name], scoped[name]])), [scoped])
 }

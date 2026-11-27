@@ -1,6 +1,6 @@
 import { PluginKey } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/react'
-import { type RefObject, useEffect, useLayoutEffect } from 'react'
+import { type RefObject, useEffect, useEffectEvent, useLayoutEffect } from 'react'
 
 /** Plugin state of the prompt editor's Markdown decorations; a transaction meta with a boolean switches them. */
 export const markdownRichTextKey = new PluginKey<boolean>('prompt-markdown-rich-text')
@@ -39,6 +39,32 @@ export function usePromptEditorRefSync<T>(ref: RefObject<T>, value: T): void {
   useLayoutEffect(() => {
     ref.current = value
   }, [ref, value])
+}
+
+/** The controlled value of the prompt editor and the token catalog its document is built from. */
+export type PromptEditorValueInput<Skill, Attachment> = {
+  readonly value: string
+  readonly skills: readonly Skill[]
+  readonly commands: readonly string[]
+  readonly attachments: readonly Attachment[]
+  readonly hideFileMentions?: boolean | undefined
+}
+
+/**
+ * Writes the controlled value into the editor after each commit that changes it or its catalog: a draft the parent
+ * cleared or restored, or a skill list that arrived later. Typing round-trips through `onChange` and comes back
+ * equal, so `write` only touches the document when it differs. `write` always sees the latest render.
+ */
+export function usePromptEditorValueSync<Skill, Attachment>(
+  editor: Editor | null,
+  input: PromptEditorValueInput<Skill, Attachment>,
+  write: (editor: Editor | null, input: PromptEditorValueInput<Skill, Attachment>) => void,
+): void {
+  const { value, skills, commands, attachments, hideFileMentions } = input
+  const writeValue = useEffectEvent(write)
+  useEffect(() => {
+    writeValue(editor, { value, skills, commands, attachments, hideFileMentions })
+  }, [editor, value, skills, commands, attachments, hideFileMentions])
 }
 
 /** Keeps the editable element's ARIA attributes in step with the props that describe it. */

@@ -1,34 +1,22 @@
-import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { useCallback, useContext, useEffect } from 'react'
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useCallback } from 'react'
 
 import { filePromptToken } from '@/shared/prompt-links.js'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { ConversationId } from '@/shared/schemas/workspace.js'
 
 import {
-  hydrateWorkspaceDrafts,
   updateWorkspaceComposerPreferenceAtom,
   updateWorkspaceDraftAtom,
   workspaceComposerPreferencesAtom,
   workspaceDraftsAtom,
 } from './draft-atoms.js'
 
-function browserStorage(): Storage | null {
-  try {
-    return typeof window === 'undefined' ? null : window.localStorage
-  } catch {
-    return null
-  }
-}
-
 export function useWorkspaceDraft(conversationId: ConversationId) {
-  const registry = useContext(RegistryContext)
   const drafts = useAtomValue(workspaceDraftsAtom)
   const preferences = useAtomValue(workspaceComposerPreferencesAtom)
   const update = useAtomSet(updateWorkspaceDraftAtom)
   const updatePreference = useAtomSet(updateWorkspaceComposerPreferenceAtom)
-
-  useEffect(() => hydrateWorkspaceDrafts(registry, browserStorage()), [registry])
 
   const setDraft = useCallback((text: string) => update({ conversationId, text }), [conversationId, update])
   const setPreferences = useCallback(
@@ -55,9 +43,7 @@ export function useWorkspaceDraft(conversationId: ConversationId) {
 
 /** Reads the composer's checkout choice before a Conversation has an Agent Run. */
 export function useWorkspaceCheckoutPreference(conversationId: ConversationId | null): string | null {
-  const registry = useContext(RegistryContext)
   const preferences = useAtomValue(workspaceComposerPreferencesAtom)
-  useEffect(() => hydrateWorkspaceDrafts(registry, browserStorage()), [registry])
   return conversationId ? (preferences[conversationId]?.checkoutId ?? null) : null
 }
 

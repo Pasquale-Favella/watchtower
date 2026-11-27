@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, FolderPlus, MessageCircle, Search, SquarePen, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
 import { displayShortcutForAction } from '@/renderer/app/shortcuts'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
@@ -21,23 +21,17 @@ import {
   sidebarTaskPresentation,
   type TaskSectionId,
 } from './delegation/sidebar-delegation.js'
-import { useWorkspaceProject, useWorkspaceProjects, type WorkspaceRequest } from './hooks.js'
+import { useWorkspaceProjects, type WorkspaceRequest } from './hooks.js'
 import { hasNoUserProjects } from './project-list-state.js'
 import { appendUniquePage, compareTaskActivity } from './project-ui.js'
-import {
-  type LoadedTasksByProject,
-  nextTaskCursorToRequest,
-  SIDEBAR_TASK_PAGE_SIZE,
-  type SidebarTask,
-  type SidebarTaskPage,
-  taskPageKey,
-  withTasksPage,
-} from './sidebar/sidebar-task-pages.js'
+import { nextTaskCursorToRequest, SIDEBAR_TASK_PAGE_SIZE, type SidebarTask } from './sidebar/sidebar-task-pages.js'
 import { SidebarTaskPageRefresh } from './sidebar/SidebarTaskPageRefresh.js'
 import { SidebarTaskRow } from './sidebar/SidebarTaskRow.js'
 import { useSidebarDelegatedParent } from './sidebar/use-sidebar-delegated-parent.js'
 import { useSidebarModels } from './sidebar/use-sidebar-models.js'
+import { useSidebarTaskPages } from './sidebar/use-sidebar-task-pages.js'
 import { useWorkspaceProjectDialog } from './use-project-dialog.js'
+import { useSelectedWorkspaceProject } from './use-workspace-navigation.js'
 
 const NO_PROJECT_LABEL = 'No project'
 const FIRST_PROJECT_PAGE: WorkspaceRequest<'workspace:listProjects'> = { options: { limit: SIDEBAR_TASK_PAGE_SIZE } }
@@ -91,15 +85,21 @@ export function WorkspaceProjects({
   const projectsQuery = useWorkspaceProjects(projectRequest)
   const [projects, setProjects] = useState<WorkspaceProjectReadPage['items']>([])
   const [mergedProjectPage, setMergedProjectPage] = useState<WorkspaceProjectReadPage | null>(null)
-  const selectedProjectQuery = useWorkspaceProject(selectedProjectId ? { projectId: selectedProjectId } : null)
+  // A remembered Project that no longer loads counts as no selection: its chats are not paged or revealed.
+  const { projectId: activeProjectId, query: selectedProjectQuery } = useSelectedWorkspaceProject(selectedProjectId)
   const [mergedRestoredProject, setMergedRestoredProject] = useState<
     NonNullable<typeof selectedProjectQuery.data>['project'] | null
   >(null)
-  const [loadedTasks, setLoadedTasks] = useState<LoadedTasksByProject>({})
   const [taskCursors, setTaskCursors] = useState<Readonly<Record<string, ReadonlyArray<string | null>>>>({})
-  const [taskErrors, setTaskErrors] = useState<
-    Readonly<Record<string, { readonly projectId: ProjectId; readonly error: string }>>
-  >({})
+  const cursorsFor = useCallback((projectId: ProjectId) => taskCursors[projectId] ?? FIRST_TASK_CURSORS, [taskCursors])
+  const requestTaskCursor = useCallback((projectId: ProjectId, cursor: TaskId) => {
+    setTaskCursors(current => withRequestedTaskCursor(current, projectId, cursor))
+  }, [])
+  const taskPages = useMemo(
+    () => projects.flatMap(project => cursorsFor(project.id).map(afterId => ({ projectId: project.id, afterId }))),
+    [cursorsFor, projects],
+  )
+  const { loadedTasks, taskErrors } = useSidebarTaskPages(taskPages)
   const [collapsedSections, setCollapsedSections] = useState<ReadonlySet<TaskSectionId>>(
     () =>
       new Set(TASK_SECTIONS.filter(section => taskSectionIsCollapsedByDefault(section.id)).map(section => section.id)),
@@ -112,7 +112,7 @@ export function WorkspaceProjects({
   const [search, setSearch] = useState('')
   const projectDialog = useWorkspaceProjectDialog()
   const addProjectShortcut = displayShortcutForAction('addProject')
-  const delegatedParentId = useSidebarDelegatedParent(selectedProjectId, selectedTaskId)
+  const delegatedParentId = useSidebarDelegatedParent(activeProjectId, selectedTaskId)
   const connectionsQuery = useWorkspaceConnections()
   const connectionsById = useMemo(
     () => new Map((connectionsQuery.data?.items ?? []).map(connection => [connection.connectionId, connection])),
@@ -152,28 +152,8 @@ export function WorkspaceProjects({
         ])
       })
   }
-  useEffect(() => {
-    if (selectedProjectId && selectedProjectQuery.error) onSelectProject(null)
-  }, [onSelectProject, selectedProjectId, selectedProjectQuery.error])
-
-  const rememberTasksPage = useCallback((projectId: ProjectId, afterId: string | null, page: SidebarTaskPage) => {
-    setLoadedTasks(current => withTasksPage(current, projectId, afterId, page))
-  }, [])
-
-  const rememberTasksError = useCallback((projectId: ProjectId, afterId: string | null, error: string | null) => {
-    const key = `${projectId}:${taskPageKey(afterId)}`
-    setTaskErrors(current => {
-      if ((current[key]?.error ?? null) === error) return current
-      if (error) return { ...current, [key]: { projectId, error } }
-      return Object.fromEntries(Object.entries(current).filter(([entryKey]) => entryKey !== key))
-    })
-  }, [])
 
   const projectsById = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
-  const cursorsFor = useCallback((projectId: ProjectId) => taskCursors[projectId] ?? FIRST_TASK_CURSORS, [taskCursors])
-  const requestTaskCursor = useCallback((projectId: ProjectId, cursor: TaskId) => {
-    setTaskCursors(current => withRequestedTaskCursor(current, projectId, cursor))
-  }, [])
 
   const showNoProjects = hasNoUserProjects(projects, Boolean(projectPage?.nextAfterId))
   const searchTerm = search.trim().toLocaleLowerCase()
@@ -182,20 +162,20 @@ export function WorkspaceProjects({
     () => projects.flatMap(project => loadedTasks[project.id]?.items ?? []),
     [loadedTasks, projects],
   )
-  const selectedProjectTasks = selectedProjectId ? (loadedTasks[selectedProjectId]?.items ?? []) : []
+  const selectedProjectTasks = activeProjectId ? (loadedTasks[activeProjectId]?.items ?? []) : []
   const activeTaskId = resolveSidebarTaskSelection(selectedTaskId, delegatedParentId, selectedProjectTasks)
   const activeTask = selectedProjectTasks.find(task => task.id === activeTaskId)
   const revealSection = delegatedParentId && activeTask ? sidebarTaskPresentation(activeTask).section : undefined
-  const selectedProjectGroup = selectedProjectId ? loadedTasks[selectedProjectId] : undefined
+  const selectedProjectGroup = activeProjectId ? loadedTasks[activeProjectId] : undefined
   const delegatedParentCursor =
-    delegatedParentId && selectedProjectId && !activeTask
-      ? nextTaskCursorToRequest(selectedProjectGroup, cursorsFor(selectedProjectId))
+    delegatedParentId && activeProjectId && !activeTask
+      ? nextTaskCursorToRequest(selectedProjectGroup, cursorsFor(activeProjectId))
       : null
 
   // A Delegated Task's parent row may sit on a later page: keep paging that Project until it is listed.
   // Requesting the cursor makes nextTaskCursorToRequest return null, which ends the render-time update.
-  if (selectedProjectId && delegatedParentCursor)
-    setTaskCursors(current => withRequestedTaskCursor(current, selectedProjectId, delegatedParentCursor))
+  if (activeProjectId && delegatedParentCursor)
+    setTaskCursors(current => withRequestedTaskCursor(current, activeProjectId, delegatedParentCursor))
 
   // Selecting a Delegated Task expands the section that holds its parent row, once per selection.
   if (revealedFor.section !== revealSection || revealedFor.taskId !== selectedTaskId) {
@@ -259,11 +239,11 @@ export function WorkspaceProjects({
     tasks: tasksBySection.get(section.id)?.sort((left, right) => compareTaskActivity(left.task, right.task)) ?? [],
   })).filter(section => section.tasks.length > 0)
 
-  const failedProjectIds = new Set(Object.values(taskErrors).map(failure => failure.projectId))
+  const failedProjectIds = new Set(taskErrors.map(failure => failure.projectId))
   const tasksStillLoading = projects.some(
     project => loadedTasks[project.id] === undefined && !failedProjectIds.has(project.id),
   )
-  const taskError = Object.values(taskErrors)[0]?.error ?? null
+  const taskError = taskErrors[0]?.error ?? null
   const canLoadMoreChats = projects.some(project => loadedTasks[project.id]?.nextAfterId)
   const projectCanLoadMore = Boolean(projectPage?.nextAfterId)
   const initialLoading =
@@ -357,17 +337,13 @@ export function WorkspaceProjects({
       )}
       <QueryErrorNotice error={projectsQuery.error} hasData={projects.length > 0} />
 
-      {projects.map(project =>
-        cursorsFor(project.id).map(afterId => (
-          <SidebarTaskPageRefresh
-            key={`${project.id}:${afterId ?? 'first'}`}
-            projectId={project.id}
-            afterId={afterId}
-            onTasksPage={rememberTasksPage}
-            onTasksError={rememberTasksError}
-          />
-        )),
-      )}
+      {taskPages.map(page => (
+        <SidebarTaskPageRefresh
+          key={`${page.projectId}:${page.afterId ?? 'first'}`}
+          projectId={page.projectId}
+          afterId={page.afterId}
+        />
+      ))}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         <QueryErrorNotice error={taskError} hasData={allTasks.length > 0} />

@@ -1,5 +1,8 @@
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
+import * as Queue from 'effect/Queue'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
@@ -11,8 +14,27 @@ import { RendererConnection } from '@/shared/rpc/reconnecting-protocol.js'
 import type { WorkspaceEventFrame, WorkspaceRpcError } from '@/shared/rpc/workspace.js'
 import type { ProjectId } from '@/shared/schemas/workspace.js'
 import type { ProjectSetupError } from '@/shared/schemas/workspace-projects.js'
+import type { WorkspacePayloadReference } from '@/shared/schemas/workspace-store.js'
 
 import { createWorkspaceIntent, retryWorkspaceIntent } from './commands.js'
+import {
+  appendPayloadChunk,
+  canAskOlderPage,
+  canonicalPayloadBytes,
+  conversationIdOfInstanceKey,
+  type ConversationPayloads,
+  initialConversationPayloads,
+  initialTranscript,
+  landTranscriptPage,
+  nextIdleTranscriptRequest,
+  PAYLOAD_CHUNK_SIZE,
+  type PayloadAssembly,
+  payloadFailure,
+  type PayloadTarget,
+  readFailureMessage,
+  rememberPayloadOutcome,
+  verifiedPayloadOutcome,
+} from './conversation-transcript.js'
 import { applyWorkspaceFrame, createWorkspaceProjection, workspaceResume } from './events.js'
 import { workspaceQueryKey, type WorkspaceRequest } from './lib.js'
 import { newChatProject } from './new-chat-atoms.js'
@@ -103,11 +125,6 @@ export function createWorkspaceAtoms(
     query: (request: WorkspaceRequest<'workspace:listNativeAgentSessions'>, id: string) =>
       client.query('workspace:listNativeAgentSessions', request, queryOptions(id)),
   })
-  const workspaceConversation = createRpcQuerySlot({
-    key: workspaceQueryKey,
-    query: (request: WorkspaceRequest<'workspace:readConversationPage'>, id: string) =>
-      client.query('workspace:readConversationPage', request, queryOptions(id)),
-  })
   const workspaceRequests = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listPendingRuntimeRequests'>, id: string) =>
@@ -127,11 +144,6 @@ export function createWorkspaceAtoms(
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listQueuedFollowUps'>, id: string) =>
       client.query('workspace:listQueuedFollowUps', request, queryOptions(id)),
-  })
-  const workspacePayload = createRpcQuerySlot({
-    key: workspaceQueryKey,
-    query: (request: WorkspaceRequest<'workspace:readWorkspacePayload'>, id: string) =>
-      client.query('workspace:readWorkspacePayload', request, queryOptions(id)),
   })
   const workspaceBranches = createRpcQuerySlot({
     key: workspaceQueryKey,
@@ -211,9 +223,6 @@ export function createWorkspaceAtoms(
             ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
           ]
     queryPolling.refresh(registry, [...targets, ...scopedQueries])
-    const conversation = registry.get(workspaceConversation.requestAtom)
-    if (conversation && conversation.throughSequence === undefined)
-      queryPolling.refresh(registry, [workspaceConversation])
   }
 
   const executeCommand = Effect.fnUntraced(function* <Request extends { readonly commandId: string }, Value>(
@@ -296,6 +305,118 @@ export function createWorkspaceAtoms(
     )
   const createWorktreeAtom = makeCreateWorktreeAtom()
 
+  // A mounted Conversation transcript reads its pages in order: the tail page, then forward catch-up pages whenever
+  // the window's projection moves past the loaded watermark, and an older page whenever the reader asks for one.
+  const transcriptStateAtom = Atom.family((key: string) =>
+    Atom.make(initialTranscript(conversationIdOfInstanceKey(key))),
+  )
+  /** A reader asked for the next older page; it stays asked until an idle transcript starts that read. */
+  const transcriptOlderAskedAtom = Atom.family<string, Atom.Writable<boolean>>(() => Atom.make(false))
+  const driveTranscript = Effect.fnUntraced(function* (registry: AtomRegistry.AtomRegistry, key: string) {
+    const conversationId = conversationIdOfInstanceKey(key)
+    const stateAtom = transcriptStateAtom(key)
+    const olderAskedAtom = transcriptOlderAskedAtom(key)
+    const rpc = yield* client
+    // New events, a stream reconnect and a reader's ask each wake an idle (or failed) transcript.
+    const wake = yield* Queue.sliding<true>(1)
+    const signal = () => {
+      Queue.offerUnsafe(wake, true)
+    }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => [
+        registry.subscribe(workspaceProjectionAtom, signal),
+        registry.subscribe(workspaceStreamStateAtom, signal),
+        registry.subscribe(olderAskedAtom, asked => {
+          if (asked) signal()
+        }),
+      ]),
+      stops =>
+        Effect.sync(() => {
+          for (const stop of stops) stop()
+        }),
+    )
+    while (true) {
+      const state = registry.get(stateAtom)
+      let request = state.activeRequest
+      if (request === null) {
+        const olderAsked = registry.get(olderAskedAtom)
+        if (olderAsked) registry.set(olderAskedAtom, false)
+        request = nextIdleTranscriptRequest(
+          state,
+          conversationId,
+          registry.get(workspaceProjectionAtom).lastAppliedSequence,
+          olderAsked,
+        )
+        if (request === null) {
+          yield* Queue.take(wake)
+          continue
+        }
+        registry.set(stateAtom, { ...state, activeRequest: request, settled: false })
+      } else if (state.failure !== null) {
+        yield* Queue.take(wake)
+      }
+      const page = yield* Effect.exit(rpc('workspace:readConversationPage', request))
+      const current = registry.get(stateAtom)
+      registry.set(
+        stateAtom,
+        Exit.isSuccess(page)
+          ? landTranscriptPage(current, request, page.value)
+          : { ...current, failure: { error: Cause.squash(page.cause) } },
+      )
+    }
+  })
+  /** Runs the transcript's reads while mounted; unmounting interrupts the read in flight. */
+  const conversationTranscriptDriverAtom = Atom.family((key: string) =>
+    workspaceRuntime.atom(get => driveTranscript(get.registry, key)),
+  )
+  /** Reads the transcript; writing asks for the next older page (queued behind a catch-up read). */
+  const conversationTranscriptAtom = Atom.family((key: string) =>
+    Atom.writable(
+      get => get(transcriptStateAtom(key)),
+      context => {
+        if (!canAskOlderPage(context.get(transcriptStateAtom(key)))) return
+        context.set(transcriptOlderAskedAtom(key), true)
+      },
+    ),
+  )
+
+  const readConversationPayload = Effect.fnUntraced(function* (rpc: Client, reference: WorkspacePayloadReference) {
+    let assembly: PayloadAssembly = { json: '', bytes: 0 }
+    let afterOffset = 0
+    while (true) {
+      const page = yield* Effect.exit(
+        rpc('workspace:readWorkspacePayload', { reference, afterOffset, limit: PAYLOAD_CHUNK_SIZE }),
+      )
+      if (Exit.isFailure(page)) return payloadFailure(readFailureMessage(Cause.squash(page.cause)))
+      const step = appendPayloadChunk(assembly, page.value)
+      if (step._tag === 'failed') return payloadFailure(step.error)
+      assembly = step.assembly
+      if (step._tag === 'complete') break
+      afterOffset = step.afterOffset
+    }
+    const bytes = canonicalPayloadBytes(assembly.json)
+    if (bytes === null) return payloadFailure('Payload was not valid JSON.')
+    const digest = yield* Effect.exit(Effect.tryPromise(() => crypto.subtle.digest('SHA-256', bytes)))
+    return Exit.isSuccess(digest)
+      ? verifiedPayloadOutcome(reference, assembly, digest.value)
+      : payloadFailure('Unable to verify payload identity.')
+  })
+  /** Full payloads loaded for one mounted Conversation, within its cache budget. */
+  const conversationPayloadsAtom = Atom.family<string, Atom.Writable<ConversationPayloads>>(() =>
+    Atom.make(initialConversationPayloads()),
+  )
+  /** Loads one payload in chunks and verifies it; a new load replaces the one in flight. */
+  const loadConversationPayloadAtom = Atom.family((key: string) =>
+    workspaceRuntime.fn<PayloadTarget>()((target, get) =>
+      Effect.gen(function* () {
+        const payloadsAtom = conversationPayloadsAtom(key)
+        get.registry.set(payloadsAtom, { ...get.registry.get(payloadsAtom), active: target })
+        const outcome = yield* readConversationPayload(yield* client, target.reference)
+        get.registry.set(payloadsAtom, rememberPayloadOutcome(get.registry.get(payloadsAtom), target, outcome))
+      }),
+    ),
+  )
+
   const makeSubscription = Effect.fnUntraced(function* (
     get: Atom.AtomContext,
     events: (afterSequence: number) => Stream.Stream<WorkspaceEventFrame, unknown>,
@@ -354,12 +475,10 @@ export function createWorkspaceAtoms(
     workspaceTask,
     workspaceTaskSnapshot,
     workspaceNativeAgentSessions,
-    workspaceConversation,
     workspaceRequests,
     workspaceRequestResponses,
     workspaceSteerIntents,
     workspaceFollowUps,
-    workspacePayload,
     workspaceBranches,
     workspaceProjectionAtom,
     workspaceStreamStateAtom,
@@ -381,6 +500,10 @@ export function createWorkspaceAtoms(
     switchBranchAtom,
     createWorktreeAtom,
     makeCreateWorktreeAtom,
+    conversationTranscriptAtom,
+    conversationTranscriptDriverAtom,
+    conversationPayloadsAtom,
+    loadConversationPayloadAtom,
   }
 }
 
@@ -396,12 +519,10 @@ export const {
   workspaceTask,
   workspaceTaskSnapshot,
   workspaceNativeAgentSessions,
-  workspaceConversation,
   workspaceRequests,
   workspaceRequestResponses,
   workspaceSteerIntents,
   workspaceFollowUps,
-  workspacePayload,
   workspaceBranches,
   workspaceProjectionAtom,
   workspaceStreamStateAtom,
@@ -423,4 +544,8 @@ export const {
   switchBranchAtom,
   createWorktreeAtom,
   makeCreateWorktreeAtom,
+  conversationTranscriptAtom,
+  conversationTranscriptDriverAtom,
+  conversationPayloadsAtom,
+  loadConversationPayloadAtom,
 } = createWorkspaceAtoms()
