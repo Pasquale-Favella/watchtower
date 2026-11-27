@@ -38,6 +38,11 @@ import { WorkspaceQueryScopeContext } from './side-chat/scope-context.js'
 import { sideChatStatus, sideChatStatusLabel, sideChatTabState } from './side-chat/status.js'
 import { useSideChatQueryScope } from './side-chat/use-side-chat-query-scope.js'
 import type { ConversationDetailsItems } from './use-conversation-details-items.js'
+import {
+  useReportSideChatRunning,
+  useTransientAnnouncement,
+  useWindowFocusRevision,
+} from './use-conversation-details-sync.js'
 import { CheckoutStrip } from './WorkspaceCheckoutStrip.js'
 
 interface Props {
@@ -64,12 +69,12 @@ export function WorkspaceConversationDetailsActions(props: Props): React.JSX.Ele
   const initializeGit = shouldShowInitializeGit(project.data, props.checkoutId)
   const versionControlHeadingId = useId()
   const versionControlHeading = useRef<HTMLHeadingElement>(null)
-  const [announcement, setAnnouncement] = useState('')
+  const [announcement, announce] = useTransientAnnouncement()
   const [focusVersionControl, setFocusVersionControl] = useState(false)
   const onGitInitialized = useCallback(() => {
-    setAnnouncement(INITIALIZE_GIT_SUCCESS_MESSAGE)
+    announce(INITIALIZE_GIT_SUCCESS_MESSAGE)
     setFocusVersionControl(true)
-  }, [])
+  }, [announce])
   // The Initialize Git row unmounts once the project refreshes, so focus moves to the section heading, which stays.
   // The heading can lag the refresh by a render, so keep trying until it mounts, then give up after a moment.
   useEffect(() => {
@@ -82,11 +87,6 @@ export function WorkspaceConversationDetailsActions(props: Props): React.JSX.Ele
     const giveUp = setTimeout(() => setFocusVersionControl(false), 5000)
     return () => clearTimeout(giveUp)
   }, [focusVersionControl, initializeGit, project.data])
-  useEffect(() => {
-    if (announcement === '') return
-    const clear = setTimeout(() => setAnnouncement(''), 5000)
-    return () => clearTimeout(clear)
-  }, [announcement])
   const sideChats = useSideChats(props.visible.sideChats ? (props.taskId ?? null) : null)
   const sideChatItems = sideChats.items.filter(
     item => !props.conversationId || item.parentConversationId === props.conversationId,
@@ -129,7 +129,7 @@ export function WorkspaceConversationDetailsActions(props: Props): React.JSX.Ele
       {scope &&
         !props.isScratch &&
         !project.data?.project.isCoach &&
-        (initializeGit || props.taskId || props.checkoutControls || props.onOpenDiff) &&
+        Boolean(initializeGit || props.taskId || props.checkoutControls || props.onOpenDiff) &&
         (props.visible.branch || props.visible.changes || props.visible.pullRequests) && (
           <section aria-labelledby={versionControlHeadingId} className="p-2">
             <h3 id={versionControlHeadingId} ref={versionControlHeading} tabIndex={-1} className="sr-only outline-none">
@@ -242,10 +242,7 @@ function SideChatRelationshipStatus({
   const snapshot = useWorkspaceTaskSnapshot({ taskId: item.taskId, runLimit: 100 })
   const latestRuns = snapshot.data?.runs ?? []
   const running = sideChatTabState({ runs: latestRuns, pendingRequestKind: null }) === 'running'
-  useEffect(() => {
-    onRunningChange(item.id, running)
-    return () => onRunningChange(item.id, false)
-  }, [item.id, running, onRunningChange])
+  useReportSideChatRunning(item.id, running, onRunningChange)
   const status = snapshot.error
     ? 'Status unavailable'
     : snapshot.data
@@ -304,7 +301,7 @@ function ActionRow({
       disabled={disabled}
       aria-disabled={blocked || undefined}
     >
-      {icon && <span className="text-muted-foreground [&_svg]:size-4">{icon}</span>}
+      {icon ? <span className="text-muted-foreground [&_svg]:size-4">{icon}</span> : null}
       <span className="flex-1">{label}</span>
       <ArrowUpRight aria-hidden="true" className="text-muted-foreground size-3" />
     </Button>
@@ -353,13 +350,8 @@ function ConversationDiffRow({
   readonly activeRun: boolean
   readonly onOpen: () => void
 }): React.JSX.Element {
-  const [focusRevision, setFocusRevision] = useState(0)
+  const focusRevision = useWindowFocusRevision()
   const preview = useCheckoutDiffPreview(scope, { kind: 'working-tree' }, focusRevision * 2 + Number(activeRun))
-  useEffect(() => {
-    const refresh = () => setFocusRevision(revision => revision + 1)
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
-  }, [])
   const totals = preview.data?.files.reduce(
     (total, file) => ({ additions: total.additions + file.additions, deletions: total.deletions + file.deletions }),
     { additions: 0, deletions: 0 },

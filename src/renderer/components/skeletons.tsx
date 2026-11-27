@@ -3,8 +3,11 @@ import type { ReactNode } from 'react'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { cn } from '@/renderer/shared/lib/utils'
 
+import { slotKeys } from './occurrence-keys'
+
 /** Decorative bar-chart silhouette heights, cycled by the bar skeleton. */
 const BAR_HEIGHTS = [38, 62, 46, 74, 52, 86, 64, 92, 58, 78, 48, 68, 42, 58]
+const BAR_SLOTS = BAR_HEIGHTS.map((height, slot) => ({ key: `bar-${slot}`, height }))
 
 /** Loading wrapper: announces `label` through a status region (screen
  * readers) while the visual skeleton content is hidden from assistive tech.
@@ -70,8 +73,8 @@ export function SkeletonMetricCard() {
 export function SkeletonLines({ lines = 3 }: { lines?: number }) {
   return (
     <div className="flex flex-col gap-2.5" aria-hidden="true">
-      {Array.from({ length: lines }).map((_, i) => (
-        <Skeleton key={i} className={cn('h-3', i === lines - 1 && 'w-3/5')} />
+      {slotKeys('line', lines).map((key, i) => (
+        <Skeleton key={key} className={cn('h-3', i === lines - 1 && 'w-3/5')} />
       ))}
     </div>
   )
@@ -82,8 +85,8 @@ export function SkeletonLines({ lines = 3 }: { lines?: number }) {
 export function SkeletonBars({ className }: { className?: string }) {
   return (
     <div className={cn('flex items-end gap-1.5', className)} aria-hidden="true">
-      {BAR_HEIGHTS.map((height, i) => (
-        <Skeleton key={i} style={{ height: `${height}%` }} className="w-full rounded-[3px]" />
+      {BAR_SLOTS.map(({ key, height }) => (
+        <Skeleton key={key} style={{ height: `${height}%` }} className="w-full rounded-[3px]" />
       ))}
     </div>
   )
@@ -109,8 +112,8 @@ export function SkeletonPills() {
 export function SkeletonRows({ rows = 7, className }: { rows?: number; className?: string }) {
   return (
     <div className={cn('flex flex-col', className)} aria-hidden="true">
-      {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="border-border flex items-center gap-3 border-t py-2.5 first:border-t-0">
+      {slotKeys('row', rows).map(key => (
+        <div key={key} className="border-border flex items-center gap-3 border-t py-2.5 first:border-t-0">
           <Skeleton className="h-3.5 w-2/5" />
           <Skeleton className="h-3 w-16" />
           <Skeleton className="ml-auto h-3 w-20" />
@@ -128,8 +131,8 @@ const CODE_LINE_WIDTHS = ['w-3/5', 'w-4/5', 'w-2/5', 'w-11/12', 'w-1/2', 'w-3/4'
 export function SkeletonCode({ lines = 12, className }: { lines?: number; className?: string }) {
   return (
     <div className={cn('flex flex-col gap-2.5', className)} aria-hidden="true">
-      {Array.from({ length: lines }).map((_, i) => (
-        <div key={i} className="flex items-center gap-3">
+      {slotKeys('line', lines).map((key, i) => (
+        <div key={key} className="flex items-center gap-3">
           <Skeleton className="h-2.5 w-5 shrink-0" />
           <Skeleton className={cn('h-2.5', CODE_LINE_WIDTHS[i % CODE_LINE_WIDTHS.length])} />
         </div>

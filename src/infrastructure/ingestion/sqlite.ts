@@ -62,7 +62,7 @@ function loadDriver(): boolean {
   // Node's `process.emit` signature is overloaded; we intercept the 'warning' channel
   // only and proxy everything else through unchanged. The `any` cast avoids chasing the
   // overload union which isn't worth its verbosity for a single-purpose shim.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- process.emit's overload union is not worth matching here; the any cast avoids chasing it.
   process.emit = function patchedEmit(this: NodeJS.Process, event: string, ...args: any[]): boolean {
     if (event === 'warning') {
       const warning = args[0] as { name?: string; message?: string } | undefined
@@ -74,7 +74,7 @@ function loadDriver(): boolean {
         return false
       }
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- origEmit is the saved overloaded process.emit, so forwarding the untyped args through .call needs the cast.
     return (origEmit as any).call(this, event, ...args)
   } as typeof process.emit
 

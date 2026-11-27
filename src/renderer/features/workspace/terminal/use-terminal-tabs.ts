@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import * as Schema from 'effect/Schema'
-import { useCallback, useContext, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useEffectEvent, useState } from 'react'
 
 import { TerminalRpcError } from '@/shared/rpc/terminal.js'
 import {
@@ -77,7 +77,8 @@ export function useTerminalTabs(owner: TerminalOwner, groupId = 'drawer') {
     setStatuses(previous => (previous[id] === status ? previous : { ...previous, [id]: status }))
   }, [])
   const queuedCommands = useQueuedTerminalCommands(ownerKey)
-  useEffect(() => {
+  /** Hands the oldest queued command to the active shell, opening a terminal first when none can take it. */
+  const drainQueuedCommand = useEffectEvent(() => {
     const next = groupId === 'drawer' ? queuedCommands[0] : undefined
     if (next === undefined) return
     const target = layout.active === null ? null : statuses[layout.active]
@@ -88,7 +89,10 @@ export function useTerminalTabs(owner: TerminalOwner, groupId = 'drawer') {
     if (layout.active === null || target !== 'running') return
     const data = next.replace(/\r?\n/g, '\r') + '\r'
     if (sendTerminalCommand(owner, layout.active, { _tag: 'write', data })) takeTerminalCommand(ownerKey)
-  }, [create, entries, groupId, layout.active, owner, ownerKey, queuedCommands, statuses, terminals])
+  })
+  useEffect(() => {
+    drainQueuedCommand()
+  }, [entries, groupId, layout.active, owner, ownerKey, queuedCommands, statuses, terminals])
 
   return {
     terminals,

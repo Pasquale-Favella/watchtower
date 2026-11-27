@@ -4,8 +4,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefObject,
-  useEffect,
   useRef,
   useState,
 } from 'react'
@@ -46,6 +44,7 @@ import {
   type TerminalPaneStatus,
 } from './terminal-storage'
 import { type TerminalExcerpt, TerminalPane } from './TerminalPane'
+import { useTerminalContainerHeight } from './use-terminal-container-height'
 import { useTerminalTabs } from './use-terminal-tabs'
 
 export type { TerminalExcerpt } from './TerminalPane'
@@ -79,21 +78,6 @@ export function WorkspaceTerminalPanel(
   return <WorkspaceTerminalDrawer {...props} open={props.visible ?? true} placement="panel" />
 }
 
-function useContainerHeight(ref: RefObject<HTMLElement | null>): number {
-  const [height, setHeight] = useState(0)
-  useEffect(() => {
-    const container = ref.current?.parentElement
-    if (!container) return
-    const observer = new ResizeObserver(entries => {
-      const entry = entries[0]
-      if (entry) setHeight(entry.contentRect.height)
-    })
-    observer.observe(container)
-    return () => observer.disconnect()
-  }, [ref])
-  return height
-}
-
 function statusDotClass(status: TerminalPaneStatus | undefined): string {
   switch (status) {
     case 'running':
@@ -102,7 +86,9 @@ function statusDotClass(status: TerminalPaneStatus | undefined): string {
       return 'bg-muted-foreground/50'
     case 'failed':
       return 'bg-destructive'
-    default:
+    case 'connecting':
+    case 'ended':
+    case undefined:
       return 'bg-muted-foreground/30'
   }
 }
@@ -150,7 +136,7 @@ function TerminalDrawer({
 }: WorkspaceTerminalDrawerProps & { readonly owner: TerminalOwner }) {
   const tabs = useTerminalTabs(owner, groupId)
   const sectionRef = useRef<HTMLElement>(null)
-  const containerHeight = useContainerHeight(sectionRef)
+  const containerHeight = useTerminalContainerHeight(sectionRef)
   const dragRef = useRef<{ readonly pointerY: number; readonly height: number; latest: number } | null>(null)
   const [pendingClose, setPendingClose] = useState<TerminalId | null>(null)
   const viewportHeight = typeof window === 'undefined' ? 0 : window.innerHeight
@@ -168,7 +154,7 @@ function TerminalDrawer({
   /** A running shell asks first, because closing stops its process and clears its history. */
   const requestClose = (id: TerminalId) => {
     if (tabs.statuses[id] === 'running') setPendingClose(id)
-    else tabs.close(id)
+    else void tabs.close(id)
   }
   const run = (action: TerminalAction | 'close') => {
     if (action === 'close') {
@@ -360,7 +346,7 @@ function TerminalDrawer({
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                if (pendingClose) tabs.close(pendingClose)
+                if (pendingClose) void tabs.close(pendingClose)
                 setPendingClose(null)
               }}
             >

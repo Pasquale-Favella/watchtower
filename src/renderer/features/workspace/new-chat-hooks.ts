@@ -45,7 +45,8 @@ export function useNewChatProject(request: WorkspaceRequest<'workspace:getProjec
   const active = request !== null
   // Retained so workspace commands and the fallback poll refresh it like the other project reads.
   useEffect(() => {
-    if (active) return retainWorkspaceQuery(registry, newChatProject)
+    if (!active) return
+    return retainWorkspaceQuery(registry, newChatProject)
   }, [registry, active])
   return useRemoteQuery(newChatProject, request, workspaceQueryKey)
 }

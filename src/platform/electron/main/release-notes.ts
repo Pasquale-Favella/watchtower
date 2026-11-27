@@ -140,7 +140,7 @@ function neutralizeMarkdown(text: string): string {
 function tidy(text: string): string {
   return (
     text
-      // eslint-disable-next-line no-control-regex
+      // eslint-disable-next-line no-control-regex -- stripping control characters from release-note markdown is the intent of this regex.
       .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
       .replace(/\r\n?/g, '\n')
       .replace(/\t/g, ' ')

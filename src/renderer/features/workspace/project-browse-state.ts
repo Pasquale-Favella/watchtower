@@ -164,7 +164,7 @@ export function githubDescription(readiness: RemoteSourceReadiness['github'] | n
       return 'Sign in first: run gh auth login'
     case 'unavailable':
       return 'Requires GitHub CLI (gh)'
-    default:
+    case null:
       return 'Checking GitHub CLI…'
   }
 }

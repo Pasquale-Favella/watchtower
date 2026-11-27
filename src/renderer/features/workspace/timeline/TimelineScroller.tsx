@@ -1,16 +1,17 @@
 import { LegendList, type LegendListRef, type MaintainScrollAtEndOptions } from '@legendapp/list/react'
 import { ArrowDownIcon } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useReducer, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 
 import { readScrollAnchor, type TimelineScrollAnchor, writeScrollAnchor } from './conversation-memory.js'
-import { initialTimelineFollow, reduceTimelineFollow, SCROLL_PILL_SHOW_DELAY_MS } from './follow-state.js'
+import { initialTimelineFollow, reduceTimelineFollow } from './follow-state.js'
 import { attachTimelineViewport, prefersReducedMotion } from './scroll-keys.js'
 import { glideScroll } from './scroll-tween.js'
 import { TIMELINE_MINIMAP_JUMP_INSET_PX, type TimelineMinimapItem } from './timeline-minimap.js'
 import { TimelineMinimap } from './TimelineMinimap.js'
+import { useRunOnLayout, useScrollPillDelay, useTimelineFollowSubscription } from './use-timeline-scroller-sync.js'
 
 const MAINTAIN_END = {
   animated: false,
@@ -98,28 +99,8 @@ export function TimelineScroller<Row extends { readonly id: string }>({
     attachTimelineViewport(list?.getScrollableNode() ?? null, () => list?.cancelScroll())
   }, [])
 
-  useEffect(() => {
-    const list = listRef.current
-    if (!list) return
-    const state = list.getState()
-    const stopEnd = state.listen('isAtEnd', atEnd => {
-      dispatch({ type: 'atEndChanged', atEnd })
-    })
-    const stopFollow = state.listen('isFollowingEnd', following => {
-      dispatch({ type: following ? 'resume' : 'scrolledUp' })
-    })
-    return () => {
-      rememberPosition()
-      stopEnd()
-      stopFollow()
-    }
-  }, [rememberPosition])
-
-  useEffect(() => {
-    if (follow.pill !== 'pending') return
-    const id = window.setTimeout(() => dispatch({ type: 'pillDelayElapsed' }), SCROLL_PILL_SHOW_DELAY_MS)
-    return () => window.clearTimeout(id)
-  }, [follow.pill])
+  useTimelineFollowSubscription(listRef, dispatch, rememberPosition)
+  useScrollPillDelay(follow.pill, dispatch)
 
   // An older page can supply a remembered row that was outside the opening page.
   const restoreAnchor = useCallback(() => {
@@ -143,7 +124,7 @@ export function TimelineScroller<Row extends { readonly id: string }>({
     }
     void restorePosition(list, remembered, () => listRef.current === list && !restoredRef.current).then(finish, finish)
   }, [conversationId, historyExhausted, remembered, rows])
-  useLayoutEffect(restoreAnchor, [restoreAnchor])
+  useRunOnLayout(restoreAnchor)
 
   const getList = useCallback(() => listRef.current, [])
   const jumpTo = useCallback(async (item: TimelineMinimapItem): Promise<void> => {

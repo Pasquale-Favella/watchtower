@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import * as Atom from 'effect/reactivity/Atom'
 import * as Schema from 'effect/Schema'
-import { useContext, useEffect } from 'react'
+import { useContext } from 'react'
 
 import { type ReviewComment, withoutCapturedReviewComments } from './review-comments.js'
 import { ReviewOwnerContext } from './review-context.js'
@@ -22,8 +22,27 @@ const commentSchema = Schema.Struct({
 })
 const storageSchema = Schema.Record(Schema.String, Schema.Array(commentSchema))
 type Entries = Readonly<Record<string, readonly ReviewComment[]>>
-const entriesAtom = Atom.keepAlive(Atom.make<Entries>({}))
-const hydrated = new WeakSet<object>()
+
+/** Comments saved by an earlier session; an unreadable or missing store starts empty. */
+function readStoredEntries(): Entries {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return {}
+    const decoded = Schema.decodeUnknownOption(storageSchema)(JSON.parse(raw))
+    return decoded._tag === 'Some' ? decoded.value : {}
+  } catch {
+    /* Comments remain available in this window when storage is unavailable. */
+    return {}
+  }
+}
+
+/** The atom starts from what storage holds, so the first read already has the saved comments. */
+const entriesAtom = Atom.keepAlive(
+  Atom.writable(
+    () => readStoredEntries(),
+    (context, value: Entries) => context.setSelf(value),
+  ),
+)
 const EMPTY_COMMENTS: readonly ReviewComment[] = []
 
 export function useReviewComments(ownerKey?: string) {
@@ -31,18 +50,6 @@ export function useReviewComments(ownerKey?: string) {
   const key = ownerKey ?? inherited
   const registry = useContext(RegistryContext)
   const entries = useAtomValue(entriesAtom)
-  useEffect(() => {
-    if (hydrated.has(registry)) return
-    hydrated.add(registry)
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY)
-      if (!raw) return
-      const decoded = Schema.decodeUnknownOption(storageSchema)(JSON.parse(raw))
-      if (decoded._tag === 'Some') registry.set(entriesAtom, decoded.value)
-    } catch {
-      /* Comments remain available in this window when storage is unavailable. */
-    }
-  }, [registry])
 
   function write(target: string, items: readonly ReviewComment[]): void {
     const next = { ...registry.get(entriesAtom), [target]: items }

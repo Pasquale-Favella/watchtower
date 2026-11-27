@@ -68,6 +68,54 @@ function registrySessions(registry: AtomRegistry.AtomRegistry): Map<string, File
   return owned
 }
 
+interface SessionSource {
+  readonly key: string
+  readonly atom: Atom.Writable<FileEditState>
+  readonly registry: AtomRegistry.AtomRegistry
+  readonly scope: CheckoutScope
+  readonly path: string
+  readonly remote: string
+  readonly revision: FileContent['revision'] | undefined
+  readonly persist: (request: WriteFileRequest) => Promise<{ readonly revision?: string | undefined }>
+}
+
+/** Opens the edit session for one file, seeded from the retained draft, and mirrors it into its atom and storage. */
+function openFileEditSession(source: SessionSource, draft: Partial<FileEditState>): FileEditSession {
+  const { key, atom, registry, scope, path, remote, revision, persist } = source
+  let latestDraft: FileEditState | null = null
+  let retainTimer: ReturnType<typeof setTimeout> | undefined
+  return new FileEditSession({
+    content: draft.savedContent ?? remote,
+    revision: draft.savedContent === undefined || draft.savedContent === remote ? revision : undefined,
+    persist: async (content, expectedContent) => {
+      const result = await persist({
+        projectId: scope.projectId,
+        ...(scope.checkoutId ? { checkoutId: scope.checkoutId } : {}),
+        path,
+        content,
+        expectedContent,
+        includeIgnored: true,
+      })
+      return result.revision
+    },
+    changed: next => {
+      registry.set(atom, next)
+      latestDraft = next
+      if (next.content === next.savedContent) {
+        clearTimeout(retainTimer)
+        retainTimer = undefined
+        retainDraft(key, next)
+      } else if (retainTimer === undefined) {
+        retainTimer = setTimeout(() => {
+          retainTimer = undefined
+          if (latestDraft) retainDraft(key, latestDraft)
+        }, 150)
+      }
+    },
+    confirmed: () => window.dispatchEvent(new Event('watchtower:checkout-files-changed')),
+  })
+}
+
 export function useFlushFileEdits(): (scope: CheckoutScope, path: string) => Promise<boolean> {
   const registry = useContext(RegistryContext)
   return useCallback(
@@ -96,38 +144,19 @@ export function useFileEditSession(scope: CheckoutScope, path: string | null, fi
     let session = ownedSessions.get(key)
     if (!session) {
       const draft = readDraft(key)
-      let latestDraft: FileEditState | null = null
-      let retainTimer: ReturnType<typeof setTimeout> | undefined
-      session = new FileEditSession({
-        content: draft.savedContent ?? remote,
-        revision: draft.savedContent === undefined || draft.savedContent === remote ? file?.revision : undefined,
-        persist: async (content, expectedContent) => {
-          const result = await persist({
-            projectId,
-            ...(checkoutId ? { checkoutId } : {}),
-            path,
-            content,
-            expectedContent,
-            includeIgnored: true,
-          })
-          return result.revision
+      session = openFileEditSession(
+        {
+          key,
+          atom,
+          registry,
+          scope: { projectId, ...(checkoutId ? { checkoutId } : {}) },
+          path,
+          remote,
+          revision: file?.revision,
+          persist,
         },
-        changed: next => {
-          registry.set(atom, next)
-          latestDraft = next
-          if (next.content === next.savedContent) {
-            clearTimeout(retainTimer)
-            retainTimer = undefined
-            retainDraft(key, next)
-          } else if (retainTimer === undefined) {
-            retainTimer = setTimeout(() => {
-              retainTimer = undefined
-              if (latestDraft) retainDraft(key, latestDraft)
-            }, 150)
-          }
-        },
-        confirmed: () => window.dispatchEvent(new Event('watchtower:checkout-files-changed')),
-      })
+        draft,
+      )
       ownedSessions.set(key, session)
       if (draft.content !== undefined) {
         session.change(draft.content)

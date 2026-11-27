@@ -41,11 +41,11 @@ export function WizardField({
         {label}
       </label>
       {children}
-      {description && (
+      {description ? (
         <p id={`${id}-description`} className="text-muted-foreground text-[11px]">
           {description}
         </p>
-      )}
+      ) : null}
       {error && (
         <p id={`${id}-error`} role="alert" className="text-destructive text-[11px]">
           {error}

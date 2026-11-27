@@ -213,6 +213,15 @@ export function PreviewContent({ document, path, onSelect, pending }: Props): Re
   )
 }
 
+/** The rows in `[first, last)` with their 1-based number in the whole table, which is also their identity. */
+function visibleTableRows(
+  document: Extract<PreviewDocument, { kind: 'table' }>,
+  first: number,
+  last: number,
+): readonly { readonly number: number; readonly row: Extract<PreviewDocument, { kind: 'table' }>['rows'][number] }[] {
+  return document.rows.slice(first, last).map((row, index) => ({ number: document.offset + first + index + 1, row }))
+}
+
 function PreviewTable({
   document,
 }: {
@@ -252,10 +261,10 @@ function PreviewTable({
               <td colSpan={document.columns.length + 1} style={{ height: first * 26, padding: 0 }} />
             </tr>
           )}
-          {document.rows.slice(first, last).map((row, index) => (
-            <tr key={document.offset + first + index}>
+          {visibleTableRows(document, first, last).map(({ number, row }) => (
+            <tr key={number}>
               <td className="border-border text-muted-foreground h-[26px] border px-2 leading-6 tabular-nums">
-                {document.offset + first + index + 1}
+                {number}
               </td>
               {document.columns.map((_, column) => (
                 <td

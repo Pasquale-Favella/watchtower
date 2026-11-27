@@ -31,7 +31,7 @@ export function SaveSkillButton({ markdown }: { readonly markdown: string }): Re
   }
 
   return (
-    <Button type="button" variant="ghost" size="xs" disabled={pending} onClick={save}>
+    <Button type="button" variant="ghost" size="xs" disabled={pending} onClick={() => void save()}>
       Save…
     </Button>
   )

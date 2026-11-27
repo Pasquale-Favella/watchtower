@@ -1,5 +1,5 @@
 import { ExternalLink, RefreshCw, Search } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
@@ -20,16 +20,7 @@ import {
   selectableRegistryAgents,
 } from './harness-add-dialog-logic'
 import { useAcpRegistryStore, useHarnessInstancesStore } from './use-settings-store'
-
-/** The query as the search sees it: it follows the typed text once typing has paused. */
-function useSettledText(text: string): string {
-  const [settled, setSettled] = useState(text)
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(text), REGISTRY_SEARCH_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [text])
-  return settled
-}
+import { useSettledText } from './use-settled-text'
 
 /**
  * Add provider's ACP Registry search: type to filter the public index, then Add downloads or installs the chosen
@@ -48,7 +39,7 @@ export function AcpRegistrySearchStep({
   const { openExternal } = useNativeStore()
   const { instances } = useHarnessInstancesStore()
   const [text, setText] = useState('')
-  const settled = useSettledText(text)
+  const settled = useSettledText(text, REGISTRY_SEARCH_DEBOUNCE_MS)
   const request = useMemo(() => registrySearchRequest(settled), [settled])
   const registry = useAcpRegistryStore(request)
   const [preparingId, setPreparingId] = useState<string | null>(null)

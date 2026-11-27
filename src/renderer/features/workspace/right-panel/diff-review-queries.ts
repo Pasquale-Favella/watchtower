@@ -11,6 +11,7 @@ import type {
   FilePatch,
 } from '@/shared/schemas/checkout-inspection.js'
 
+import { settleWhileLive } from '../settle-while-live.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import { checkoutFilePatchAtom } from './checkout-inspection-atoms.js'
 import { resolvedDiffSelector } from './diff-review-state.js'
@@ -36,13 +37,11 @@ export function useDiffCommits(scope: CheckoutScope, enabled: boolean, revision:
   useEffect(() => {
     if (!enabled) return
     let active = true
-    execute(scope).then(
-      data => {
-        if (active) setSettled({ identity, data })
-      },
-      cause => {
-        if (active) setSettled({ identity, error: describeInspectionFailure(cause).message })
-      },
+    settleWhileLive(
+      execute(scope),
+      () => active,
+      data => setSettled({ identity, data }),
+      cause => setSettled({ identity, error: describeInspectionFailure(cause).message }),
     )
     return () => {
       active = false

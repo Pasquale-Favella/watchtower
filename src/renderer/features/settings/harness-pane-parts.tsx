@@ -225,7 +225,7 @@ export function SettingRow({
           <label htmlFor={id} className="text-foreground text-[12.5px] font-medium">
             {label}
           </label>
-          {description && <div className="text-muted-foreground text-[11px]">{description}</div>}
+          {description ? <div className="text-muted-foreground text-[11px]">{description}</div> : null}
         </div>
         {stacked && onReset && <ResetButton label={resetLabel ?? `Reset ${label}`} onReset={onReset} />}
       </div>

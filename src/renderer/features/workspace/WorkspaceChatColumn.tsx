@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -63,6 +63,12 @@ export function WorkspaceChatColumn({
     taskId,
     options: { limit: 30, ...(afterConversationId ? { afterId: afterConversationId } : {}) },
   })
+  // A selected Conversation that is not on the loaded page sits on a later one: keep paging until it is listed.
+  const selectionPage =
+    detail.data && selectedConversationId && !detail.data.conversations.some(item => item.id === selectedConversationId)
+      ? detail.data.nextAfterConversationId
+      : null
+  if (selectionPage && selectionPage !== afterConversationId) setAfterConversationId(selectionPage)
   const project = useWorkspaceProject(detail.data ? { projectId: detail.data.task.projectId } : null)
   const diffAvailable = isDiffAvailable(project.data)
   const panel = useRightPanel(coach ? null : taskId, { diffAvailable })
@@ -105,14 +111,13 @@ export function WorkspaceChatColumn({
   )
   const parentTask = useParentTaskLink(detail.data?.task.projectId ?? null, taskId, onSelectTask)
 
+  // Navigation falls back to the first listed Conversation once a loaded page shows the selection is missing;
+  // a missing selection with a later page waits for the paging above.
   useEffect(() => {
     const conversations = detail.data?.conversations
     if (!conversations) return
     if (selectedConversationId && conversations.some(item => item.id === selectedConversationId)) return
-    if (selectedConversationId && detail.data?.nextAfterConversationId) {
-      setAfterConversationId(detail.data.nextAfterConversationId)
-      return
-    }
+    if (selectedConversationId && detail.data?.nextAfterConversationId) return
     if (!selectedConversationId && afterConversationId) return
     onSelectConversation?.(conversations[0]?.id ?? null)
   }, [afterConversationId, detail.data, onSelectConversation, selectedConversationId])
@@ -375,21 +380,17 @@ function TaskRightPanel({
   readonly parentBusy?: boolean | undefined
   readonly onRunShellCommand?: ((command: string) => void) | undefined
 }) {
-  const [refreshKey, setRefreshKey] = useState(0)
+  const [statusRefresh, setStatusRefresh] = useState({ taskStatus, refreshKey: 0 })
+  if (statusRefresh.taskStatus !== taskStatus)
+    setStatusRefresh({ taskStatus, refreshKey: statusRefresh.refreshKey + 1 })
   const referenceInDraft = useDraftReference()
   const appendDraft = useDraftAppend()
   const attachments = usePromptAttachments(conversationId ?? 'new-chat')
-  const lastStatus = useRef(taskStatus)
-  useEffect(() => {
-    if (lastStatus.current === taskStatus) return
-    lastStatus.current = taskStatus
-    setRefreshKey(key => key + 1)
-  }, [taskStatus])
   return (
     <WorkspacePanelHost
       {...panel}
       projectId={projectId}
-      refreshKey={refreshKey}
+      refreshKey={statusRefresh.refreshKey}
       reviewOwnerKey={conversationId ?? panel.ownerKey}
       onReferencePath={path => conversationId && referenceInDraft(conversationId, path)}
       onReferenceText={text => conversationId && appendDraft(conversationId, text)}

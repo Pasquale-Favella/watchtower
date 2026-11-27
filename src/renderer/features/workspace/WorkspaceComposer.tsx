@@ -70,6 +70,7 @@ import { promptWithReviewComments, reviewCommentsIncludedInPrompt } from './revi
 import { useReviewComments } from './review/use-review-comments.js'
 import { useCreateSideChat, useDeleteSideChat } from './side-chat/hooks.js'
 import { sideChatCommandBlock } from './side-chat/status.js'
+import { useComposerDraftRef } from './use-composer-draft-ref.js'
 import { usePendingStart } from './use-pending-start.js'
 import { usePromptHistory } from './use-prompt-history.js'
 import { useWorkspaceDraft } from './use-workspace-draft.js'
@@ -155,10 +156,7 @@ function WorkspaceComposerContent({
   const [preparingCheckout, setPreparingCheckout] = useState(false)
   const checkoutPreparation = useRef(createInitialCheckoutPreparation(() => crypto.randomUUID()))
   const checkoutPreparationLock = useRef(false)
-  const draftRef = useRef(draft)
-  useEffect(() => {
-    draftRef.current = draft
-  }, [draft])
+  const draftRef = useComposerDraftRef(draft)
   const actionCommandIds = useRef(new Map<string, string>())
   const commandIdFor = (key: string) => {
     const existing = actionCommandIds.current.get(key)
@@ -1068,7 +1066,7 @@ function WorkspaceComposerContent({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <strong>Agent goal · {latestGoal.status}</strong>
               <span>{latestGoal.tokensUsed.toLocaleString()} tokens used</span>
-              {latestGoal.tokenBudget && <span>Budget {latestGoal.tokenBudget.toLocaleString()}</span>}
+              {latestGoal.tokenBudget != null && <span>Budget {latestGoal.tokenBudget.toLocaleString()}</span>}
               <span>{latestGoal.timeUsedSeconds.toLocaleString()} seconds</span>
             </div>
             <TextTooltip

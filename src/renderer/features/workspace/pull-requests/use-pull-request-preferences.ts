@@ -1,6 +1,6 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import { useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import {
   pullRequestReviewCommentSchema,
@@ -30,29 +30,33 @@ function readReviewDrafts(): Record<string, ReviewDraft> {
   }
 }
 
+function writeReviewDraft(identity: string, value: ReviewDraft): void {
+  try {
+    localStorage.setItem(
+      REVIEW_KEY,
+      JSON.stringify(Object.fromEntries(Object.entries({ ...readReviewDrafts(), [identity]: value }).slice(-100))),
+    )
+  } catch {
+    /* The current review draft remains editable without persistence. */
+  }
+}
+
 export function usePullRequestReviewDraft(identity: string) {
   const [state, setState] = useState<{ readonly identity: string; readonly value: ReviewDraft }>(() => ({
     identity,
     value: readReviewDrafts()[identity] ?? EMPTY_DRAFT,
   }))
   const value = state.identity === identity ? state.value : (readReviewDrafts()[identity] ?? EMPTY_DRAFT)
-  useEffect(() => {
-    if (state.identity !== identity) return
-    try {
-      localStorage.setItem(
-        REVIEW_KEY,
-        JSON.stringify(
-          Object.fromEntries(Object.entries({ ...readReviewDrafts(), [identity]: state.value }).slice(-100)),
-        ),
-      )
-    } catch {
-      /* The current review draft remains editable without persistence. */
-    }
-  }, [identity, state])
+  // Updates made back to back before the next render each build on the previous one.
+  const latest = useRef<{ readonly identity: string; readonly value: ReviewDraft } | null>(null)
   return {
     value,
-    update: (change: (draft: ReviewDraft) => ReviewDraft) =>
-      setState(previous => ({ identity, value: change(previous.identity === identity ? previous.value : value) })),
+    update: (change: (draft: ReviewDraft) => ReviewDraft) => {
+      const next = change(latest.current?.identity === identity ? latest.current.value : value)
+      latest.current = { identity, value: next }
+      setState({ identity, value: next })
+      writeReviewDraft(identity, next)
+    },
   }
 }
 

@@ -1,5 +1,5 @@
 import { ChevronRightIcon, CircleStopIcon } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
@@ -25,6 +25,14 @@ import { CopyTextButton } from './MessageActions.js'
 import { ToolOutputPanel } from './ToolOutputPanel.js'
 import type { ToolBlock } from './work-log.js'
 
+function delegateViewOf(
+  delegation: DelegationRecord | null,
+  tool: ToolBlock,
+  connectionLabels: ReadonlyMap<string, string> | undefined,
+): DelegateView {
+  return delegation ? delegationView(delegation, connectionLabels) : nativeDelegateView({ ...tool, status: 'unknown' })
+}
+
 export function DelegationRow({
   tool,
   delegation,
@@ -40,7 +48,7 @@ export function DelegationRow({
   const openTask = useOpenDelegatedTask()
   const childTaskId: TaskId | null = delegation?.childTaskId ?? toTaskId(tool.orchestration?.childTaskId)
   // The list carries a result preview, so an open row reads the whole result from the record.
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(() => delegateViewOf(delegation, tool, connectionLabels).tone === 'failure')
   const full = useDelegationRecord(expanded && delegation?.resultText ? delegation.id : null)
   const readRecord = useReadDelegation()
   const delegationId = delegation?.id
@@ -107,11 +115,12 @@ export function DelegationRowView({
   readonly onOpen: (taskId: TaskId) => void
   readonly onStop: (record: DelegationRecord) => void
 }): React.JSX.Element {
-  const view: DelegateView = delegation
-    ? delegationView(delegation, connectionLabels)
-    : nativeDelegateView({ ...tool, status: 'unknown' })
+  const view = delegateViewOf(delegation, tool, connectionLabels)
   const [open, setOpen] = useState(view.tone === 'failure')
-  useEffect(() => onOpenChange?.(open), [open, onOpenChange])
+  const changeOpen = (next: boolean) => {
+    setOpen(next)
+    onOpenChange?.(next)
+  }
   const live = view.live
   const detail = (live ? null : delegation && view.preview) ?? view.statusLabel
   const rowClass = 'flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 py-2 text-left'
@@ -125,7 +134,7 @@ export function DelegationRowView({
   return (
     <Collapsible
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={changeOpen}
       className={cn(
         'bg-muted/30 overflow-hidden rounded-lg border text-xs',
         view.tone === 'failure' && 'border-destructive/40',

@@ -1,5 +1,5 @@
 import { LoaderCircle } from 'lucide-react'
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
@@ -151,6 +151,11 @@ export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
   const normalizeMode = normalization?.modeId
   const normalizing = normalization !== null
   const normalizationKey = `${connectionId}\u0000${resolved.modelId}\u0000${resolved.modeId}`
+  // The catalog arrives asynchronously, so no handler sees the change: report it from the effect with the latest callbacks.
+  const reportNormalization = useEffectEvent((modelId: string | undefined, modeId: string | undefined) => {
+    if (modelId !== undefined) onModelChange(modelId)
+    if (modeId !== undefined) onModeChange(modeId)
+  })
   const syncedKey = useRef('')
   useEffect(() => {
     if (!normalizing) {
@@ -159,9 +164,8 @@ export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
     }
     if (syncedKey.current === normalizationKey) return
     syncedKey.current = normalizationKey
-    if (normalizeModel !== undefined) onModelChange(normalizeModel)
-    if (normalizeMode !== undefined) onModeChange(normalizeMode)
-  }, [normalizing, normalizationKey, normalizeModel, normalizeMode, onModelChange, onModeChange])
+    reportNormalization(normalizeModel, normalizeMode)
+  }, [normalizing, normalizationKey, normalizeModel, normalizeMode])
 
   function commit(targetConnectionId: string, modelId: string, modeId: string) {
     if (props.lockedConnectionId && targetConnectionId !== props.lockedConnectionId) return

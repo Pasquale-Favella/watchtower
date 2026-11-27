@@ -1,6 +1,6 @@
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Schema from 'effect/Schema'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 
 import { CheckoutInspectionRpcError } from '@/shared/rpc/checkout-inspection.js'
 import type {
@@ -13,6 +13,7 @@ import type {
   FilePatch,
 } from '@/shared/schemas/checkout-inspection.js'
 
+import { settleWhileLive } from '../settle-while-live.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import {
   checkoutBranchesAtom,
@@ -57,21 +58,16 @@ function useInspectionQuery<Value>(
   revision: number,
   load: () => Promise<Value>,
 ): InspectionState<Value> {
-  const loadRef = useRef(load)
-  useEffect(() => {
-    loadRef.current = load
-  })
+  const startLoad = useEffectEvent(load)
   const [settled, setSettled] = useState<Settled<Value> | null>(null)
   useEffect(() => {
     if (identity === null) return
     let active = true
-    loadRef.current().then(
-      data => {
-        if (active) setSettled({ identity, data, error: null })
-      },
-      error => {
-        if (active) setSettled({ identity, data: null, error: describeInspectionFailure(error) })
-      },
+    settleWhileLive(
+      startLoad(),
+      () => active,
+      data => setSettled({ identity, data, error: null }),
+      error => setSettled({ identity, data: null, error: describeInspectionFailure(error) }),
     )
     return () => {
       active = false

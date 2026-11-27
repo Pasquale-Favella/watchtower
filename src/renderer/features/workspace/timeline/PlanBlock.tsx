@@ -2,6 +2,7 @@ import { CheckIcon, CircleIcon, ClipboardListIcon, LoaderCircleIcon } from 'luci
 import { useState } from 'react'
 
 import { Markdown } from '@/renderer/components/Markdown'
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import {
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -68,10 +69,10 @@ export function PlanBlock({
               max={entries.length}
             />
             <ol className="space-y-2" aria-label="Plan steps">
-              {entries.map((entry, index) => {
+              {withOccurrenceKeys(entries, entry => entry.content).map(({ key, item: entry }) => {
                 const Icon = stepIcons[entry.status]
                 return (
-                  <li key={index} className="flex items-start gap-2.5">
+                  <li key={key} className="flex items-start gap-2.5">
                     <Icon
                       aria-hidden
                       className={cn(

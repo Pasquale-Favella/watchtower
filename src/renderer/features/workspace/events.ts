@@ -102,6 +102,11 @@ function projectRun(
     case 'runInterruptRequested':
       status = 'interruptRequested'
       break
+    case 'contextHandoff':
+    case 'sideChatBringBack':
+    case 'requestResponseRecorded':
+    case 'steerRecorded':
+      break
     case 'requestResponseSettled':
     case 'steerSettled': {
       const settlement = decodeSettlement(event.data)
@@ -149,6 +154,18 @@ function projectRun(
           pendingRequestCount = Math.max(0, pendingRequestCount - 1)
           pendingRequestIds = pendingRequestIds.filter(id => id !== driver.requestId)
           if (pendingRequestCount === 0 && status === 'awaitingInput') status = 'running'
+          break
+        case 'media':
+        case 'capabilitiesUpdated':
+        case 'textDelta':
+        case 'reasoningDelta':
+        case 'toolStarted':
+        case 'toolUpdated':
+        case 'toolCompleted':
+        case 'planUpdated':
+        case 'sessionMetadataUpdated':
+        case 'usageReported':
+        case 'nativeNotice':
           break
       }
       break

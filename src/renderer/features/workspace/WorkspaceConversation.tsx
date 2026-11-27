@@ -70,6 +70,7 @@ import { TimelineHistoryControl } from './timeline/TimelineHistoryControl.js'
 import { TimelineScroller } from './timeline/TimelineScroller.js'
 import { turnCopyText } from './timeline/turn-segments.js'
 import { TurnFoldRow, WorkGroupRow } from './timeline/WorkLog.js'
+import { useConversationSubmissionReconcile } from './use-conversation-submission-reconcile.js'
 import { usePendingStart } from './use-pending-start.js'
 
 const PAGE_SIZE = 100
@@ -155,12 +156,16 @@ export function WorkspaceConversation({
   )
 }
 
+const NO_SESSION_IDS: ReadonlyMap<string, string | null> = new Map()
+const NO_RUN_CONTEXTS: ReadonlyMap<string, WorkspaceRunContext> = new Map()
+const NO_PROMPT_COMMANDS: readonly string[] = []
+
 function WorkspaceConversationView({
   conversationId,
   projectId,
-  sessionIdsByRunId = new Map(),
-  runContextsByRunId = new Map(),
-  promptCommands = [],
+  sessionIdsByRunId = NO_SESSION_IDS,
+  runContextsByRunId = NO_RUN_CONTEXTS,
+  promptCommands = NO_PROMPT_COMMANDS,
   leading,
   onOpenParentTask,
   coach,
@@ -275,9 +280,6 @@ function WorkspaceConversationView({
   }, [conversation.data, conversation.nextRequest, conversationRequest, conversationId, processedRequest, requestKey])
 
   const payloadRequestKey = payloadRequest ? JSON.stringify(payloadRequest) : null
-  useEffect(() => {
-    payloadIdentityRef.current = activePayload ? `${conversationId}|${referenceKey(activePayload.reference)}` : null
-  }, [activePayload, conversationId])
   useEffect(() => {
     if (!payload.error || !activePayload || !payloadRequest) return
     rememberPayloadResult(
@@ -418,7 +420,7 @@ function WorkspaceConversationView({
     payloadRequestKey,
   ])
 
-  useEffect(() => reconcile(conversationId, items), [conversationId, items, reconcile])
+  useConversationSubmissionReconcile(reconcile, conversationId, items)
   const rows = useMemo(() => {
     const hydratedEvents = new Map<number, WorkspaceExecutionEvent>()
     for (const { value: result } of payloadResults.entries.values()) {
@@ -1081,5 +1083,10 @@ function DriverContent({ event }: { readonly event: import('@/shared/schemas/exe
           Usage {event.inputTokens ?? 0} input / {event.outputTokens ?? 0} output tokens
         </p>
       )
+    case 'goalUpdated':
+    case 'goalTurnStarted':
+    case 'goalTurnCompleted':
+    case 'sessionMetadataUpdated':
+      return null
   }
 }

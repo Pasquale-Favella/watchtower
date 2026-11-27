@@ -52,11 +52,11 @@ export interface RendererRootProps {
 
 export function RendererRoot({ children }: RendererRootProps) {
   return (
-    <RegistryContext.Provider value={rendererRuntimeOwner.registry}>
+    <RegistryContext value={rendererRuntimeOwner.registry}>
       {children}
       <ThemeSync />
       <AppToaster />
-    </RegistryContext.Provider>
+    </RegistryContext>
   )
 }
 

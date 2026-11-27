@@ -177,9 +177,11 @@ export function useSideChatTabs(): Readonly<Record<string, SideChatTabInfo>> {
 export function usePublishSideChatTab(id: string, title: string, state: SideChatTabState | null): void {
   const registry = useContext(RegistryContext)
   useEffect(() => {
-    const current = registry.get(sideChatTabsAtom)[id]
-    if (current?.title === title && current.state === state) return
-    registry.set(sideChatTabsAtom, { ...registry.get(sideChatTabsAtom), [id]: { title, state } })
+    // Handing back the same object when nothing changed keeps subscribers from re-rendering.
+    registry.update(sideChatTabsAtom, tabs => {
+      const current = tabs[id]
+      return current?.title === title && current.state === state ? tabs : { ...tabs, [id]: { title, state } }
+    })
   }, [registry, id, title, state])
   useEffect(
     () => () => {

@@ -140,8 +140,14 @@ function headlineFor(tone: HarnessTone, row: CoachHarnessRow | undefined): { hea
     case 'warning':
     case 'error':
       return { headline: message ?? HARNESS_TONE_LABELS[tone], detail: message ? HARNESS_TONE_LABELS[tone] : null }
-    default:
+    case 'pending':
+    case 'disabled':
+    case 'not-installed':
       return { headline: HARNESS_TONE_LABELS[tone], detail: null }
+    default: {
+      const unreachable: never = tone
+      return unreachable
+    }
   }
 }
 

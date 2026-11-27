@@ -82,6 +82,16 @@ export function MarkdownImage({
 
   if (!isEmbeddedMarkdownImage(resolvedSource) || failedSource === resolvedSource) {
     const external = isExternalMarkdownUrl(source)
+    const loadPreview = async (path: string): Promise<void> => {
+      setPreview({ source, url: null, pending: true, error: false })
+      try {
+        const url = await navigation.loadImage?.(path)
+        const safe = url && isEmbeddedMarkdownImage(url) ? url : null
+        setPreview({ source, url: safe, pending: false, error: safe === null })
+      } catch {
+        setPreview({ source, url: null, pending: false, error: true })
+      }
+    }
     return (
       <Dialog open={false}>
         <span className="not-typeset bg-muted/30 text-muted-foreground inline-flex max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-xs">
@@ -93,15 +103,8 @@ export function MarkdownImage({
               size="xs"
               disabled={localPreview?.pending}
               aria-label={`Load ${label} preview`}
-              onClick={async () => {
-                setPreview({ source, url: null, pending: true, error: false })
-                try {
-                  const url = await navigation.loadImage?.(localPath)
-                  const safe = url && isEmbeddedMarkdownImage(url) ? url : null
-                  setPreview({ source, url: safe, pending: false, error: safe === null })
-                } catch {
-                  setPreview({ source, url: null, pending: false, error: true })
-                }
+              onClick={() => {
+                void loadPreview(localPath)
               }}
             >
               {localPreview?.pending ? 'Loading…' : 'Load preview'}

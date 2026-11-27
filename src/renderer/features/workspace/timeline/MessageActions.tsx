@@ -1,13 +1,12 @@
 import { CheckIcon, CopyIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/shared/lib/utils'
 
 import { formatMessageTime } from './message-time.js'
-
-const COPIED_FEEDBACK_MS = 1500
+import { useCopyStatus } from './use-copy-status.js'
 
 /** Hover or focus reveals the row; it stays out of the reading flow until the reader asks for it. */
 export function MessageActions({
@@ -49,17 +48,8 @@ export function CopyTextButton({
   readonly text: string | (() => Promise<string>)
   readonly label: string
 }): React.JSX.Element {
-  const [status, setStatus] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
+  const [status, setStatus] = useCopyStatus()
   const [failure, setFailure] = useState('Could not copy to clipboard')
-  useEffect(() => {
-    if (status === 'idle' || status === 'copying') return
-    const id = window.setTimeout(() => {
-      setStatus('idle')
-    }, COPIED_FEEDBACK_MS)
-    return () => {
-      window.clearTimeout(id)
-    }
-  }, [status])
   const copied = status === 'copied'
   const copy = async () => {
     if (status === 'copying') return

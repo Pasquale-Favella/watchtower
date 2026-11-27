@@ -51,14 +51,12 @@ export function useWorkspacePanelResources(
     if (!taskId) return
     let cancelled = false
     let retry: ReturnType<typeof setTimeout> | undefined
-    const attempt = async () => {
-      try {
-        await bindTask(taskId)
-      } catch {
-        if (!cancelled) retry = setTimeout(() => void attempt(), 1000)
-      }
+    const attempt = () => {
+      bindTask(taskId).catch(() => {
+        if (!cancelled) retry = setTimeout(attempt, 1000)
+      })
     }
-    void attempt()
+    attempt()
     return () => {
       cancelled = true
       if (retry) clearTimeout(retry)

@@ -52,6 +52,7 @@ import { useTerminalAdoption } from './terminal/use-terminal-adoption.js'
 import { useTerminalDrawer } from './terminal/use-terminal-drawer.js'
 import { PREVIOUS_CHECKOUT_DRAWER } from './terminal/use-terminal-group-context.js'
 import { type TerminalExcerpt, WorkspaceTerminalDrawer } from './terminal/WorkspaceTerminalDrawer.js'
+import { useComposerDraftRef } from './use-composer-draft-ref.js'
 import { CONVERSATION_DETAILS_LANE_STYLE, useConversationDetailsLayout } from './use-conversation-details-layout.js'
 import { useConversationDetailsVisibility } from './use-conversation-details-visibility.js'
 import { usePendingStart } from './use-pending-start.js'
@@ -124,7 +125,6 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
     useNewChatDraft(Boolean(coach))
   const attachments = usePromptAttachments(coach ? 'coach-new-chat' : 'new-chat')
   const reviewComments = useReviewComments(panelContext.key)
-  const draftRef = useRef(draft)
   const promptRef = useRef<PromptInputHandle>(null)
   const agentPickerRef = useRef<{ open: (query?: string) => void }>(null)
   const creationLock = useRef(false)
@@ -227,9 +227,7 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
       .catch(cause => setBranchError(cause instanceof Error ? cause.message : 'Could not switch branches.'))
   }
 
-  useEffect(() => {
-    draftRef.current = draft
-  }, [draft])
+  const draftRef = useComposerDraftRef(draft)
   const inspectSelectedConnection = inspect.execute
   const inspectingConnection = inspect.pending
   useEffect(() => {

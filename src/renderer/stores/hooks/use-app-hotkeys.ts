@@ -31,10 +31,20 @@ export function useAppHotkeys(): void {
             case 'addProject':
             case 'newChatWithoutProject':
               // Never reached (global and workspace entries are filtered above) — kept so the
-              // `default` branch's action narrows to a Section.
+              // remaining actions narrow to a Section.
               break
-            default:
+            case 'settings':
+            case 'sessions':
+            case 'models':
+            case 'overview':
+            case 'pullRequests':
+            case 'spend':
+            case 'optimize':
+            case 'compare':
+            case 'coachSkills':
+            case 'workspace':
               navigateToSection(def.action)
+              break
           }
         },
         options: { meta: { name: def.label, description: def.action } },

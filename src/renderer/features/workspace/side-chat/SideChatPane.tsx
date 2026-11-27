@@ -136,6 +136,10 @@ function SideChatContent({
     : (pending.data?.items ?? []).some(item => item.request.kind === 'question')
       ? 'question'
       : null
+  const timelineRoutes = useMemo(
+    () => ({ openDiff: onOpenDiff, runShellCommand: onRunShellCommand }),
+    [onOpenDiff, onRunShellCommand],
+  )
   const tabState = sideChatTabState({ runs: snapshot.data?.runs ?? [], pendingRequestKind })
   // The pane publishes its tab title and state, so the tab strip and the main chat read them without a query of their own.
   usePublishSideChatTab(binding.id, title, tabState)
@@ -192,7 +196,7 @@ function SideChatContent({
         </p>
       )}
       <div className="min-h-0 flex-1 overflow-hidden [&>section]:h-full">
-        <TimelineRoutesContext value={{ openDiff: onOpenDiff, runShellCommand: onRunShellCommand }}>
+        <TimelineRoutesContext value={timelineRoutes}>
           <WorkspaceConversation
             conversationId={binding.conversationId}
             sessionIdsByRunId={sessionIdsByRunId}

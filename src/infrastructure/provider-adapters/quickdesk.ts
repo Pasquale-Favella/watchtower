@@ -729,7 +729,6 @@ export function createQuickdeskProvider(quickworkHomeOverride?: string, paths?: 
 
     async probeRoots(): Promise<ProbeRoot[]> {
       // Remove after Provider exposes an Effect-native probe-root hook.
-      // eslint-disable-next-line no-restricted-syntax
       return (await Effect.runPromise(resolveProfileBases(quickworkHomeOverride, undefined, paths))).map(base => ({
         path: base.path,
         label: base.profile,

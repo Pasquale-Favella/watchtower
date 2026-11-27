@@ -4,6 +4,7 @@ import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { CheckoutGitStatus } from '@/shared/schemas/workspace-checkout-actions.js'
 
 import { showErrorToast } from '../error-toast.js'
+import { settleWhileLive } from '../settle-while-live.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import { checkoutCommitAtom, checkoutStageAtom, checkoutStatusAtom, checkoutUnstageAtom } from './atoms.js'
 
@@ -27,20 +28,18 @@ export function useCheckoutActions(scope: CheckoutScope, revision: number) {
     currentScope.current = scope
   })
   useEffect(() => {
-    let cancelled = false
-    commands.current.readStatus(currentScope.current).then(
+    let active = true
+    settleWhileLive(
+      commands.current.readStatus(currentScope.current),
+      () => active,
       data => {
-        if (!cancelled) {
-          setStatus({ key: scopeKey, data })
-          setError(null)
-        }
+        setStatus({ key: scopeKey, data })
+        setError(null)
       },
-      cause => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not read Git status.')
-      },
+      cause => setError(cause instanceof Error ? cause.message : 'Could not read Git status.'),
     )
     return () => {
-      cancelled = true
+      active = false
     }
   }, [scopeKey, revision, refreshKey])
   const run = useCallback(async (action: () => Promise<unknown>): Promise<boolean> => {

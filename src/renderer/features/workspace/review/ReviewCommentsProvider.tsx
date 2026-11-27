@@ -9,5 +9,5 @@ export function ReviewCommentsProvider({
   readonly ownerKey: string
   readonly children: ReactNode
 }): React.JSX.Element {
-  return <ReviewOwnerContext.Provider value={ownerKey}>{children}</ReviewOwnerContext.Provider>
+  return <ReviewOwnerContext value={ownerKey}>{children}</ReviewOwnerContext>
 }

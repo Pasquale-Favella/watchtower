@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Maximize2, Minus, Plus, Scan, Shapes } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Streamdown } from 'streamdown'
 
 import { Markdown } from '@/renderer/components/Markdown'
@@ -20,18 +20,13 @@ import { Dialog, DialogContent, DialogTitle } from '@/renderer/components/ui/dia
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 
 import { WorkspaceImageAnnotation, type WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
-import {
-  CSV_COLUMN_LIMIT,
-  CSV_PAGE_SIZE,
-  type CsvMethods,
-  type CsvPage,
-  csvWorkerContracts,
-} from './csv-preview-protocol.js'
+import { CSV_COLUMN_LIMIT, CSV_PAGE_SIZE, type CsvPage } from './csv-preview-protocol.js'
 import { renderedFileKind } from './file-preview-kind.js'
 import { resolvePreviewReference } from './file-preview-reference.js'
 import { TableWithCellTooltips } from './file-previews/TableWithCellTooltips.js'
-import { usePreviewWorker } from './file-previews/use-preview-worker.js'
 import { InspectionNotice } from './inspection-ui.js'
+import { useCsvTablePreview } from './use-csv-table-preview.js'
+import { useImagePreviewViewport } from './use-image-preview-viewport.js'
 
 export function RenderedTextPreview({
   path,
@@ -109,8 +104,9 @@ export function RenderedTextPreview({
   )
 }
 
-function createCsvWorker(): Worker {
-  return new Worker(new URL('./csv-preview.worker.ts', import.meta.url), { type: 'module' })
+/** Each row of the page with its 1-based number in the whole table, which is also its identity. */
+function numberedRows(page: CsvPage): readonly { readonly number: number; readonly cells: readonly string[] }[] {
+  return page.rows.map((cells, index) => ({ number: page.offset + index + 1, cells }))
 }
 
 function TablePreview({
@@ -120,54 +116,11 @@ function TablePreview({
   readonly content: string
   readonly delimiter: ',' | '\t'
 }): React.JSX.Element {
-  const worker = usePreviewWorker<CsvMethods>(createCsvWorker, csvWorkerContracts)
-  const { call } = worker
-  const [result, setResult] = useState<{
-    readonly content: string
-    readonly page?: CsvPage
-    readonly error?: string
-  } | null>(null)
-  const lifetime = useRef<AbortController | null>(null)
-  const pageRequest = useRef<AbortController | null>(null)
-  const current = result?.content === content ? result : null
-  const page = current?.page
+  const table = useCsvTablePreview(content, delimiter)
+  const { page, showPage } = table
 
-  useEffect(() => {
-    const controller = new AbortController()
-    lifetime.current = controller
-    void call('parse', { content, delimiter }, { key: 'document', signal: controller.signal })
-      .then(response => {
-        if (!controller.signal.aborted) setResult({ content, page: response })
-      })
-      .catch(cause => {
-        if (!controller.signal.aborted)
-          setResult({ content, error: cause instanceof Error ? cause.message : 'The table could not be parsed.' })
-      })
-    return () => {
-      controller.abort()
-      pageRequest.current?.abort()
-    }
-  }, [call, content, delimiter])
-
-  function showPage(offset: number): void {
-    const owner = lifetime.current
-    if (!owner || owner.signal.aborted) return
-    pageRequest.current?.abort()
-    const controller = new AbortController()
-    pageRequest.current = controller
-    const signal = AbortSignal.any([owner.signal, controller.signal])
-    void call('page', { offset }, { key: 'table-page', signal, timeoutMs: 10_000 })
-      .then(response => {
-        if (!signal.aborted) setResult({ content, page: response })
-      })
-      .catch(cause => {
-        if (!signal.aborted)
-          setResult({ content, error: cause instanceof Error ? cause.message : 'The table page could not be loaded.' })
-      })
-  }
-
-  if (current?.error || worker.error)
-    return <InspectionNotice tone="error">{current?.error ?? worker.error}</InspectionNotice>
+  if (table.error || table.workerError)
+    return <InspectionNotice tone="error">{table.error ?? table.workerError}</InspectionNotice>
   if (!page)
     return (
       <LoadingRegion label="Loading table…" className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -225,10 +178,10 @@ function TablePreview({
             </tr>
           </thead>
           <tbody>
-            {page.rows.map((row, index) => (
-              <tr key={page.offset + index}>
-                <td className="text-muted-foreground border-border border px-2 py-1">{page.offset + index + 1}</td>
-                {row.map((value, column) => (
+            {numberedRows(page).map(({ number, cells }) => (
+              <tr key={number}>
+                <td className="text-muted-foreground border-border border px-2 py-1">{number}</td>
+                {cells.map((value, column) => (
                   <td key={column} data-cell-preview className="border-border max-w-80 truncate border px-2 py-1">
                     {value}
                   </td>
@@ -255,16 +208,9 @@ export function ImageFilePreview({
   const [expanded, setExpanded] = useState(false)
   const [annotate, setAnnotate] = useState(false)
   const [natural, setNatural] = useState({ width: 0, height: 0 })
-  const [viewport, setViewport] = useState({ width: 0, height: 0 })
   const [zoom, setZoom] = useState<number | null>(null)
   const root = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!root.current) return
-    const node = root.current
-    const resize = new ResizeObserver(() => setViewport({ width: node.clientWidth, height: node.clientHeight }))
-    resize.observe(node)
-    return () => resize.disconnect()
-  }, [])
+  const viewport = useImagePreviewViewport(root)
   const fit = natural.width
     ? Math.min(1, Math.max(1, viewport.width - 32) / natural.width, Math.max(1, viewport.height - 32) / natural.height)
     : 1

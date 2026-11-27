@@ -1,5 +1,10 @@
 import { useMemo, useState } from 'react'
 
+import { LoadingRegion } from '@/renderer/components/skeletons'
+import { Button } from '@/renderer/components/ui/button'
+import { Card } from '@/renderer/components/ui/card'
+import { Separator } from '@/renderer/components/ui/separator'
+import { Skeleton } from '@/renderer/components/ui/skeleton'
 import {
   dedupeGroups,
   ModelPickerCombobox,
@@ -9,12 +14,9 @@ import {
 } from '@/renderer/features/models/model-picker'
 import { useAliasPricingStore } from '@/renderer/features/models/use-pricing-store'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { LoadingRegion } from '@/renderer/components/skeletons'
-import { Button } from '@/renderer/components/ui/button'
-import { Card } from '@/renderer/components/ui/card'
-import { Separator } from '@/renderer/components/ui/separator'
-import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+
+const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
 
 /** Settings › Model aliases: full CRUD against the store's alias config
  * table. An alias maps an unrecognized model name to a priced model so its
@@ -123,8 +125,8 @@ export function AliasesPane() {
       <Card className="px-4 py-3">
         {aliasRows === null ? (
           <LoadingRegion label="Loading aliases…" className="flex flex-col gap-3">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="flex items-center gap-2">
+            {SKELETON_ROW_IDS.map(id => (
+              <div key={id} className="flex items-center gap-2">
                 <Skeleton className="h-3.5 w-40" />
                 <Skeleton className="h-3 w-4" />
                 <Skeleton className="h-3.5 w-32" />

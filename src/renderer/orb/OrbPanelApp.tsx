@@ -1,9 +1,7 @@
-import { useEffect, useRef } from 'react'
-
 import { TooltipProvider } from '@/renderer/components/ui/tooltip'
-
 import { OrbPanel } from '@/renderer/orb/OrbPanel'
 import { useOrbPanelAppStore, useOrbPanelBootstrap } from '@/renderer/orb/panel-hooks'
+import { useOrbPanelReveal } from '@/renderer/orb/use-orb-panel-reveal'
 
 /**
  * The panel window's composition root (see main/background-shell.ts): the
@@ -15,24 +13,7 @@ import { useOrbPanelAppStore, useOrbPanelBootstrap } from '@/renderer/orb/panel-
 export function OrbPanelApp() {
   useOrbPanelBootstrap()
   const { expanded, request, panelPainted } = useOrbPanelAppStore()
-  const rootRef = useRef<HTMLDivElement>(null)
-
-  // Open, the root takes DOM focus, so Escape folds a panel the user opened
-  // (a click, the summon shortcut: the window is focused). A peek is shown
-  // without focus, so the OS sends it no keys until it is clicked; it folds
-  // on its own (the main process's timer) or on a click elsewhere. Focusing
-  // an element never activates the window, so a peek still steals nothing.
-  //
-  // Once a fresh frame is on screen (two animation frames), the page tells
-  // the main process, which reveals the window it showed transparent.
-  useEffect(() => {
-    if (!expanded) return
-    rootRef.current?.focus({ preventScroll: true })
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(panelPainted)
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [expanded, panelPainted])
+  const rootRef = useOrbPanelReveal(expanded, panelPainted)
 
   return (
     <TooltipProvider delay={300}>

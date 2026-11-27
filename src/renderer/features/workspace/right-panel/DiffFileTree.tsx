@@ -1,14 +1,12 @@
-import { FileTree, useFileTree, useFileTreeSelector } from '@pierre/trees/react'
+import { FileTree, useFileTreeSelector } from '@pierre/trees/react'
 import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import type { CheckoutScope, DiffFile } from '@/shared/schemas/checkout-inspection.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
 import { useCodeTheme } from '../review/use-code-theme.js'
-import { diffTreePresentation } from './diff-review-tree.js'
-import { applicableFileTreeUpdates, buildFileTreePathUpdates } from './file-tree-paths.js'
+import { useDiffFileTree } from './use-diff-file-tree.js'
 
 interface Props {
   readonly scope: CheckoutScope
@@ -19,79 +17,9 @@ interface Props {
   readonly onReferencePath?: ((path: string) => void) | undefined
 }
 
-const TREE_CSS = `:host {
-  --trees-bg-override: transparent;
-  --trees-fg-override: var(--foreground);
-  --trees-selected-bg-override: var(--muted);
-  --trees-hover-bg-override: var(--muted);
-  --trees-font-family-override: var(--font-sans);
-  --trees-font-size-override: 11.5px;
-} [data-truncate-content='visible'] { overflow:hidden; text-overflow:ellipsis; }
-  [data-truncate-marker] { display:none; }
-  button[data-type='item'],button[data-type='item']::before { border-radius:var(--radius-sm); }`
-
 export function DiffFileTree(props: Props): React.JSX.Element {
   const theme = useCodeTheme()
-  const presentation = useMemo(() => diffTreePresentation(props.files.map(file => file.path)), [props.files])
-  const callbacks = useRef(props)
-  const syncing = useRef(false)
-  useEffect(() => {
-    callbacks.current = props
-  }, [props])
-  const presentationRef = useRef(presentation)
-  const knownPaths = useRef<readonly string[] | null>(null)
-  useEffect(() => {
-    presentationRef.current = presentation
-  }, [presentation])
-  const { model } = useFileTree({
-    paths: [],
-    initialExpansion: 'open',
-    flattenEmptyDirectories: true,
-    density: 'compact',
-    icons: { set: 'complete', colored: true },
-    search: false,
-    unsafeCSS: TREE_CSS,
-    onSelectionChange: paths => {
-      if (syncing.current) return
-      const path = paths.at(-1)
-      if (path && !path.endsWith('/')) callbacks.current.onSelectFile(presentationRef.current.selectionPath(path))
-    },
-    composition: { contextMenu: { enabled: true } },
-  })
-  useEffect(() => {
-    const previous = knownPaths.current
-    knownPaths.current = presentation.paths
-    syncing.current = true
-    try {
-      if (previous === null) model.resetPaths(presentation.paths)
-      else {
-        const updates = applicableFileTreeUpdates(
-          buildFileTreePathUpdates(previous, presentation.paths),
-          path => model.getItem(path) !== null,
-        )
-        if (updates.length > 0) model.batch(updates)
-      }
-      model.setGitStatus(props.files.map(file => ({ path: presentation.modelPath(file.path), status: file.status })))
-    } finally {
-      syncing.current = false
-    }
-  }, [model, presentation, props.files])
-  useEffect(() => {
-    if (!props.selectedPath) return
-    const path = presentation.modelPath(props.selectedPath)
-    const item = model.getItem(path)
-    if (!item || item.isDirectory()) return
-    syncing.current = true
-    for (const selected of model.getSelectedPaths()) model.getItem(selected)?.deselect()
-    const segments = path.split('/')
-    for (let index = 1; index < segments.length; index++) {
-      const folder = model.getItem(`${segments.slice(0, index).join('/')}/`)
-      if (folder !== null && 'expand' in folder) folder.expand()
-    }
-    item.select()
-    model.scrollToPath(path, { offset: 'nearest' })
-    syncing.current = false
-  }, [model, presentation, props.selectedPath])
+  const { model, presentation } = useDiffFileTree(props.files, props.selectedPath, props.onSelectFile)
   const allExpanded = useFileTreeSelector(model, current =>
     presentation.directories.every(path => {
       const item = current.getItem(path)
@@ -188,15 +116,26 @@ function DiffFileMenu(props: MenuProps): React.JSX.Element {
     >
       {!props.directory && (
         <>
-          <button role="menuitem" className={menuClass} onClick={() => action(() => props.onOpenFile?.(props.path))}>
+          <button
+            type="button"
+            role="menuitem"
+            className={menuClass}
+            onClick={() => action(() => props.onOpenFile?.(props.path))}
+          >
             Open file
           </button>
-          <button role="menuitem" className={menuClass} onClick={() => action(() => props.onSelectFile(props.path))}>
+          <button
+            type="button"
+            role="menuitem"
+            className={menuClass}
+            onClick={() => action(() => props.onSelectFile(props.path))}
+          >
             Reveal changes
           </button>
         </>
       )}
       <button
+        type="button"
         role="menuitem"
         className={menuClass}
         onClick={() =>
@@ -208,6 +147,7 @@ function DiffFileMenu(props: MenuProps): React.JSX.Element {
         Copy file path
       </button>
       <button
+        type="button"
         role="menuitem"
         className={menuClass}
         onClick={() =>
@@ -218,10 +158,16 @@ function DiffFileMenu(props: MenuProps): React.JSX.Element {
       >
         Copy mention
       </button>
-      <button role="menuitem" className={menuClass} onClick={() => action(() => props.onReferencePath?.(props.path))}>
+      <button
+        type="button"
+        role="menuitem"
+        className={menuClass}
+        onClick={() => action(() => props.onReferencePath?.(props.path))}
+      >
         Add to chat
       </button>
       <button
+        type="button"
         role="menuitem"
         className={menuClass}
         onClick={() =>
@@ -233,6 +179,7 @@ function DiffFileMenu(props: MenuProps): React.JSX.Element {
         Open in editor
       </button>
       <button
+        type="button"
         role="menuitem"
         className={menuClass}
         onClick={() =>

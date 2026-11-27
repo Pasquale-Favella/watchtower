@@ -124,9 +124,9 @@ managed runtime install. Decisions are recorded in ADR 0049 (amends ADR 0048 and
 ### Decisions
 
 1. **Harness Instances** keyed by an instance id (`^[a-zA-Z][a-zA-Z0-9_-]*$`, max 64). Each built-in driver has a
-  default instance whose id equals the driver kind, synthesized and not stored until edited. Reset = remove the
-  stored entry. Extra instances are created through Add provider and can be deleted. Antigravity's default
-  instance is disabled until enabled.
+   default instance whose id equals the driver kind, synthesized and not stored until edited. Reset = remove the
+   stored entry. Extra instances are created through Add provider and can be deleted. Antigravity's default
+   instance is disabled until enabled.
 
 2. **External harnesses**: the `acp-registry` driver (no default instance) with `source: registry | local`. Local =
    a user-typed command plus args and env.

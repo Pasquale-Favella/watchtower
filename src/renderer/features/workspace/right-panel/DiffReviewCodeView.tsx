@@ -36,6 +36,7 @@ import { diffFileKey } from './diff-tree.js'
 import { ChangeStats } from './inspection-ui.js'
 import { useCodeSearch, useDiffMetadata } from './use-code-processing.js'
 import { useCodeWorkerFallback } from './use-code-worker-status.js'
+import { useFocusOnRequest, useLoadWhenVisible, useRevealSearchMatch } from './use-review-code-view-sync.js'
 
 interface Props {
   readonly searchRequest: number
@@ -129,29 +130,8 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
   const match = search.matches[matchIndex % Math.max(1, search.matches.length)]
   const expandUnchanged =
     searchOpen && canExpandUnchanged(props.files.map(file => processing.metadata.get(diffFileKey(file))))
-  useEffect(() => {
-    if (!props.searchRequest) return
-    requestAnimationFrame(() => searchInput.current?.focus())
-  }, [props.searchRequest])
-  const onUnfoldFile = props.onUnfoldFile
-  useEffect(() => {
-    if (!searchOpen || !match) return
-    onUnfoldFile(match.id)
-    const frame = requestAnimationFrame(() => {
-      viewerRef.current?.scrollTo({
-        id: match.id,
-        type: 'line',
-        lineNumber: match.line,
-        side: match.side,
-        align: 'center',
-      })
-      viewerRef.current?.setSelectedLines({
-        id: match.id,
-        range: { start: match.line, end: match.line, side: match.side },
-      })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [match, searchOpen, viewerRef, onUnfoldFile])
+  useFocusOnRequest(searchInput, props.searchRequest)
+  useRevealSearchMatch(viewerRef, searchOpen ? match : undefined, props.onUnfoldFile)
   function closeSearch(): void {
     setSearchOpen(false)
     viewerRef.current?.clearSelectedLines()
@@ -589,14 +569,7 @@ function LoadMore({
   readonly onLoad: () => void
 }): React.JSX.Element {
   const sentinel = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!sentinel.current) return
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) onLoad()
-    })
-    observer.observe(sentinel.current)
-    return () => observer.disconnect()
-  }, [remaining, onLoad])
+  useLoadWhenVisible(sentinel, onLoad, remaining)
   return (
     <div ref={sentinel} className="flex justify-center p-3">
       <Button variant="ghost" size="sm" onClick={onLoad}>

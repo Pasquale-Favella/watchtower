@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 
 import {
   AlertDialog,
@@ -26,6 +26,7 @@ import { SideChatPane } from './side-chat/SideChatPane.js'
 import { useTerminalGroupActions } from './terminal/use-terminal-group-actions.js'
 import { useTerminalGroupContext } from './terminal/use-terminal-group-context.js'
 import { type TerminalExcerpt, WorkspaceTerminalPanel } from './terminal/WorkspaceTerminalDrawer.js'
+import { useTerminalCloseConfirmation } from './use-terminal-close-confirmation.js'
 import type { useWorkspacePanelResources } from './use-workspace-panel-resources.js'
 import type { WorkspaceImageContext } from './WorkspaceImageAnnotation.js'
 
@@ -58,27 +59,12 @@ export function WorkspacePanelHost(props: Props): React.JSX.Element {
   const sideChat = useCreateSideChat()
   const deleteSideChat = useDeleteSideChat()
   useErrorToast('workspace:panel:side-chat', "Couldn't open side chat", sideChat.error)
-  const [confirming, setConfirming] = useState(false)
-  const decision = useRef<((confirmed: boolean) => void) | null>(null)
-  useEffect(
-    () => () => {
-      decision.current?.(false)
-    },
-    [],
-  )
-  function settle(confirmed: boolean): void {
-    decision.current?.(confirmed)
-    decision.current = null
-    setConfirming(false)
-  }
+  const { confirming, confirm, settle } = useTerminalCloseConfirmation()
   async function beforeClose(surface: RightPanelSurface): Promise<boolean> {
     if (surfaceKind(surface) !== 'terminal') return true
     const context = groupContext(surfaceResource(surface))
     if (!(await terminal.hasRunning(context.target, context.groupId))) return true
-    return new Promise(resolve => {
-      decision.current = resolve
-      setConfirming(true)
-    })
+    return confirm()
   }
   async function close(surface: RightPanelSurface): Promise<void> {
     if (surfaceKind(surface) === 'terminal') {
@@ -213,7 +199,9 @@ export function WorkspacePanelHost(props: Props): React.JSX.Element {
             onReferenceText={props.onReferenceText}
           />
         )
-      default:
+      case 'diff':
+      case 'files':
+      case 'file':
         return null
     }
   }

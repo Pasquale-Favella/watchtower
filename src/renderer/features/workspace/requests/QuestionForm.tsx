@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { Markdown } from '@/renderer/components/Markdown'
 import { Badge } from '@/renderer/components/ui/badge'
@@ -26,14 +26,12 @@ import type { AgentRequest, AgentRequestDecision } from '@/shared/schemas/execut
 import { questionAnswerLabels, questionDecision, type ResponseDeliveryState } from '../request-controls.js'
 import {
   chooseQuestionOption,
-  digitShortcutIndex,
-  forgetQuestionDraft,
   questionCustomAnswer,
   questionProgress,
   readQuestionDraft,
-  rememberQuestionDraft,
   setQuestionCustomAnswer,
 } from '../request-drawer-state.js'
+import { useQuestionAutoAdvance, useQuestionDigitShortcuts, useQuestionDraftMemory } from './question-form-hooks.js'
 
 const AUTO_ADVANCE_MS = 200
 
@@ -44,10 +42,6 @@ interface QuestionFormProps {
   readonly disabled: boolean
   readonly delivery: ResponseDeliveryState | null
   readonly onRespond: (decision: AgentRequestDecision) => void
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && Boolean(target.closest('input, textarea, select, [contenteditable="true"]'))
 }
 
 function answerHint(question: Question): string {
@@ -61,7 +55,7 @@ export function QuestionForm({ request, disabled, delivery, onRespond }: Questio
   const { answers, index } = draft
   const formRef = useRef<HTMLFormElement>(null)
   const submitRef = useRef<HTMLButtonElement>(null)
-  const advanceTimer = useRef<number | null>(null)
+  const autoAdvance = useQuestionAutoAdvance()
   /** Set by a pointer press on a choice, so only clicks auto-advance; arrow keys and shortcuts select without moving on. */
   const pointerChoice = useRef(false)
   const progress = questionProgress(request.questions, answers, index)
@@ -77,15 +71,8 @@ export function QuestionForm({ request, disabled, delivery, onRespond }: Questio
     [request.questions],
   )
 
-  const clearAdvance = () => {
-    if (advanceTimer.current !== null) window.clearTimeout(advanceTimer.current)
-    advanceTimer.current = null
-  }
-  useEffect(() => clearAdvance, [])
-  useEffect(() => rememberQuestionDraft(request, draft), [request, draft])
-  useEffect(() => {
-    if (delivery === 'accepted') forgetQuestionDraft(request)
-  }, [delivery, request])
+  const clearAdvance = autoAdvance.cancel
+  useQuestionDraftMemory(request, draft, delivery)
 
   const goTo = (next: number) => {
     clearAdvance()
@@ -95,10 +82,8 @@ export function QuestionForm({ request, disabled, delivery, onRespond }: Questio
     if (disabled) return
     setDraft(current => ({ ...current, answers: chooseQuestionOption(target, current.answers, optionId) }))
     if (target.multiSelect || !advance) return
-    clearAdvance()
     const targetIndex = request.questions.findIndex(item => item.id === target.id)
-    advanceTimer.current = window.setTimeout(() => {
-      advanceTimer.current = null
+    autoAdvance.schedule(() => {
       if (targetIndex >= progress.total - 1) submitRef.current?.focus()
       else goTo(targetIndex + 1)
     }, AUTO_ADVANCE_MS)
@@ -108,25 +93,9 @@ export function QuestionForm({ request, disabled, delivery, onRespond }: Questio
     setDraft(current => ({ ...current, answers: setQuestionCustomAnswer(target, current.answers, text) }))
   }
 
-  // Inside the form the questionnaire owns digit shortcuts. This fallback keeps them working while focus is
-  // elsewhere in the window (not in a text field), for the first question panel only.
-  const shortcutChoose = useEffectEvent((optionId: string) => question && choose(question, optionId, false))
-  const options = question?.options
-  useEffect(() => {
-    if (disabled || !options?.length) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isEditableTarget(event.target)) return
-      if (document.activeElement?.closest('[data-question-panel]')) return
-      if (document.querySelector('[data-question-panel]') !== formRef.current) return
-      const optionIndex = digitShortcutIndex(event, options.length)
-      const option = optionIndex === null ? undefined : options[optionIndex]
-      if (!option) return
-      event.preventDefault()
-      shortcutChoose(option.id)
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [disabled, options])
+  useQuestionDigitShortcuts(formRef, question?.options, disabled, optionId => {
+    if (question) choose(question, optionId, false)
+  })
 
   if (!question) {
     return <p className="text-muted-foreground text-xs">This request contains no answerable questions.</p>

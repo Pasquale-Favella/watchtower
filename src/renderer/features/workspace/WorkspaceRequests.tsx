@@ -59,7 +59,8 @@ function approvalScopeLabel(scope: NonNullable<AgentRequest['options']>[number][
       return 'For this session'
     case 'project':
       return 'For this project'
-    default:
+    case 'persistent':
+    case undefined:
       return 'Scope set by agent'
   }
 }

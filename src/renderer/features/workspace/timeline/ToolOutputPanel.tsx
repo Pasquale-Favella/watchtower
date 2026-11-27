@@ -1,6 +1,7 @@
 import { WrapTextIcon } from 'lucide-react'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 
+import type { KeyedItem } from '@/renderer/components/occurrence-keys'
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/shared/lib/utils'
@@ -9,6 +10,7 @@ import type { CopySource } from '../delegation/result-copy.js'
 import { CopyTextButton } from './MessageActions.js'
 import { terminalOutputSpans } from './terminal-output.js'
 import { formatToolValue } from './tool-presentation.js'
+import { useToolOutputFollow } from './use-tool-output-follow.js'
 
 export function ToolOutputPanel({
   text,
@@ -27,17 +29,25 @@ export function ToolOutputPanel({
   readonly copySource?: CopySource | undefined
 }): React.JSX.Element {
   const [wrapped, setWrapped] = useState(false)
-  const viewport = useRef<HTMLPreElement | null>(null)
-  const following = useRef(true)
   const formatted = useMemo(() => (terminal ? text : formatToolValue(text)), [terminal, text])
   const spans = useMemo(() => terminalOutputSpans(formatted), [formatted])
   const copyText = useMemo(() => spans.map(span => span.text).join(''), [spans])
-
-  useLayoutEffect(() => {
-    if (running && following.current && viewport.current) {
-      viewport.current.scrollTop = viewport.current.scrollHeight
+  // Output only grows at its end, so a span's offset in the whole text identifies it across updates.
+  const keyedSpans = useMemo(() => {
+    const keyed: KeyedItem<(typeof spans)[number]>[] = []
+    let offset = 0
+    let emptyAtOffset = 0
+    for (const span of spans) {
+      keyed.push({ key: `${offset}:${emptyAtOffset}`, item: span, index: keyed.length })
+      if (span.text.length === 0) emptyAtOffset += 1
+      else {
+        offset += span.text.length
+        emptyAtOffset = 0
+      }
     }
-  }, [formatted, running, wrapped])
+    return keyed
+  }, [spans])
+  const { viewport, onScroll } = useToolOutputFollow(running, formatted, wrapped)
 
   return (
     <section className="overflow-hidden rounded-md border" aria-label={label}>
@@ -67,14 +77,11 @@ export function ToolOutputPanel({
           wrapped ? 'break-words whitespace-pre-wrap' : 'whitespace-pre',
           error && 'text-destructive',
         )}
-        onScroll={event => {
-          const element = event.currentTarget
-          following.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 8
-        }}
+        onScroll={onScroll}
         tabIndex={0}
       >
-        {spans.map((span, index) => (
-          <span key={index} style={span.style}>
+        {keyedSpans.map(({ key, item: span }) => (
+          <span key={key} style={span.style}>
             {span.text}
           </span>
         ))}

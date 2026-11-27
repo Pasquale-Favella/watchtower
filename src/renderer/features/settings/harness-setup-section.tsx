@@ -47,9 +47,9 @@ function SetupRow({
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-foreground text-[12.5px] font-medium">{title}</span>
-          {description && <span className="text-muted-foreground text-[11px] break-words">{description}</span>}
+          {description ? <span className="text-muted-foreground text-[11px] break-words">{description}</span> : null}
         </div>
-        {control && <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">{control}</div>}
+        {control ? <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">{control}</div> : null}
       </div>
       {children}
     </div>

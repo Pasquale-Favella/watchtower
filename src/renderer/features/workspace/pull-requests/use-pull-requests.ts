@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { openExternalAtom } from '@/renderer/shared/lib/native-capabilities.js'
 
 import { showErrorToast } from '../error-toast.js'
+import { settleWhileLive } from '../settle-while-live.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import type { WorkspaceOperation } from '../workspace-operation.js'
 import {
@@ -36,20 +37,19 @@ function usePullRequestQuery<Input, Value, Error>(
   const [settled, setSettled] = useState<QueryState<Value> | null>(null)
   const key = request === null ? null : JSON.stringify(request)
   useEffect(() => {
-    if (key === null || latest.current.request === null) return
+    const { execute: read, request: current } = latest.current
+    if (key === null || current === null) return
     let active = true
-    latest.current.execute(latest.current.request).then(
-      data => {
-        if (active) setSettled({ key, data, error: null })
-      },
-      cause => {
-        if (active)
-          setSettled({
-            key,
-            data: null,
-            error: cause instanceof Error ? cause.message : 'Could not read pull requests.',
-          })
-      },
+    settleWhileLive(
+      read(current),
+      () => active,
+      data => setSettled({ key, data, error: null }),
+      cause =>
+        setSettled({
+          key,
+          data: null,
+          error: cause instanceof Error ? cause.message : 'Could not read pull requests.',
+        }),
     )
     return () => {
       active = false

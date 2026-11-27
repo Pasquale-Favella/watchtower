@@ -42,15 +42,8 @@ export function useWorkspaceConnectionCatalog(connectionId: string): WorkspaceCo
   const registry = useContext(RegistryContext)
   const items = useWorkspaceConnections().data?.items ?? null
   const known = items !== null && items.some(item => item.connectionId === connectionId)
-  const listKey = items === null ? null : connectionListKey(items)
   const reading = readInspection(useAtomValue(inspectionAtom(known ? connectionId : null)))
-  const seenList = useRef<string | null>(null)
-  useEffect(() => {
-    if (listKey === null) return
-    const previous = seenList.current
-    seenList.current = listKey
-    if (known && previous !== null && previous !== listKey) registry.refresh(connectionInspectionAtom(connectionId))
-  }, [connectionId, known, listKey, registry])
+  useReinspectOnConnectionListChange(connectionId)
   return {
     inspection: reading.value,
     pending: reading.pending,
@@ -59,6 +52,29 @@ export function useWorkspaceConnectionCatalog(connectionId: string): WorkspaceCo
       if (known) registry.refresh(connectionInspectionAtom(connectionId))
     },
   }
+}
+
+/** A changed connection list re-inspects this connection; the first list seen only becomes the baseline. */
+function useReinspectOnConnectionListChange(connectionId: string): void {
+  const registry = useContext(RegistryContext)
+  useEffect(() => {
+    let seenList: string | null = null
+    return registry.subscribe(
+      workspaceConnectionsResult,
+      result => {
+        const items = querySnapshot(result).data?.items ?? null
+        if (items === null) return
+        const listKey = connectionListKey(items)
+        const previous = seenList
+        seenList = listKey
+        const known = items.some(item => item.connectionId === connectionId)
+        if (known && previous !== null && previous !== listKey) {
+          registry.refresh(connectionInspectionAtom(connectionId))
+        }
+      },
+      { immediate: true },
+    )
+  }, [connectionId, registry])
 }
 
 function connectionListKey(items: readonly WorkspaceConnection[]): string {

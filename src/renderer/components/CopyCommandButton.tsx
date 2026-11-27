@@ -1,7 +1,7 @@
 import { Check, Copy } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
+import { useCopyResultNotice } from '@/renderer/components/use-copy-result-notice'
 
 const COPIED_MS = 1500
 
@@ -17,15 +17,8 @@ export function CopyCommandButton({
   readonly ariaLabel?: string
   readonly variant?: 'outline' | 'ghost'
 }): React.JSX.Element {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const timer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
   // The result is a passing notice: the label returns to `label` after a moment, whether the copy worked or not.
-  const show = (result: 'copied' | 'failed') => {
-    setState(result)
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setState('idle'), COPIED_MS)
-  }
+  const { state, show } = useCopyResultNotice(COPIED_MS)
   const text = state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : label
   return (
     <Button

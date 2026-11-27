@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 
 import { LoadingRegion, SkeletonLines, SkeletonPage } from '@/renderer/components/skeletons'
 
@@ -6,6 +6,7 @@ import { InspectionNotice } from '../inspection-ui.js'
 import { extendedFilePreviewKind } from './preview-types.js'
 import { PreviewContent } from './PreviewContent.js'
 import { useDocumentPreview } from './use-document-preview.js'
+import { useFontFacePreview } from './use-font-face-preview.js'
 import { usePreviewSource } from './use-preview-source.js'
 
 const PdfPreview = lazy(() => import('./PdfPreview.js'))
@@ -64,25 +65,8 @@ function DocumentPreview({ path, source }: { readonly path: string; readonly sou
 }
 
 function FontPreview({ path, source }: { readonly path: string; readonly source: string }): React.JSX.Element {
-  const [family] = useState(() => `workspace-preview-${crypto.randomUUID()}`)
+  const { family, error } = useFontFacePreview(source)
   const [sample, setSample] = useState('The quick brown fox jumps over the lazy dog. 0123456789')
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    let active = true
-    const face = new FontFace(family, `url("${source}")`)
-    face.load().then(
-      loaded => {
-        if (active) document.fonts.add(loaded)
-      },
-      () => {
-        if (active) setError('The font could not be decoded.')
-      },
-    )
-    return () => {
-      active = false
-      document.fonts.delete(face)
-    }
-  }, [family, source])
   if (error) return <InspectionNotice tone="error">{error}</InspectionNotice>
   return (
     <div className="min-h-0 flex-1 overflow-auto p-4">

@@ -1,6 +1,6 @@
-import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from '@pierre/trees/react'
+import { FileTree, useFileTreeSearch, useFileTreeSelector } from '@pierre/trees/react'
 import { ChevronsDownUp, ChevronsUpDown, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 
 import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -12,30 +12,23 @@ import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navig
 import { usePromptContextSearch } from '../prompt-context-hooks.js'
 import { filePromptToken } from '../prompt-editor.js'
 import { useCodeTheme } from '../review/use-code-theme.js'
-import { reconcileExpandedDirectories } from './directory-tree-loading.js'
-import { applicableFileTreeUpdates, buildFileTreePaths, buildFileTreePathUpdates } from './file-tree-paths.js'
+import { buildFileTreePaths } from './file-tree-paths.js'
 import { InspectionNotice } from './inspection-ui.js'
 import { useDirectoryTree } from './use-directory-tree.js'
+import { useFileExplorerTree } from './use-file-explorer-tree.js'
 
-const TREE_CSS = `
-  :host { --trees-bg-override: transparent; --trees-fg-override: var(--foreground);
-    --trees-selected-bg-override: var(--muted); --trees-hover-bg-override: var(--muted);
-    --trees-border-color-override: var(--border); --trees-font-family-override: var(--font-sans);
-    --trees-font-size-override: 12px; }
-  button[data-type='item'] { border-radius: var(--radius-sm); }
-`
 const IGNORED = new Set(['node_modules', '.git', 'vendor', 'dist', 'out', 'build'])
 
 /** Placeholder rows for the first directory listing: indent and name width vary so the tree reads as nested folders. */
 const LOADING_TREE_ROWS = [
-  { indent: 'pl-0', name: 'w-24' },
-  { indent: 'pl-0', name: 'w-32' },
-  { indent: 'pl-3', name: 'w-20' },
-  { indent: 'pl-3', name: 'w-28' },
-  { indent: 'pl-6', name: 'w-36' },
-  { indent: 'pl-6', name: 'w-24' },
-  { indent: 'pl-3', name: 'w-32' },
-  { indent: 'pl-0', name: 'w-20' },
+  { id: 'row-1', indent: 'pl-0', name: 'w-24' },
+  { id: 'row-2', indent: 'pl-0', name: 'w-32' },
+  { id: 'row-3', indent: 'pl-3', name: 'w-20' },
+  { id: 'row-4', indent: 'pl-3', name: 'w-28' },
+  { id: 'row-5', indent: 'pl-6', name: 'w-36' },
+  { id: 'row-6', indent: 'pl-6', name: 'w-24' },
+  { id: 'row-7', indent: 'pl-3', name: 'w-32' },
+  { id: 'row-8', indent: 'pl-0', name: 'w-20' },
 ]
 
 export interface FileExplorerProps {
@@ -53,16 +46,7 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
   const loadDirectory = directory.load
   const [query, setQuery] = useState('')
   const [expandAll, setExpandAll] = useState(false)
-  const syncing = useRef(false)
-  const traversing = useRef(false)
   const dragging = useRef(false)
-  const callbacks = useRef(props)
-  const knownPaths = useRef<readonly string[] | null>(null)
-  const expandedPaths = useRef(new Set<string>())
-  const revealedSelection = useRef<string | null>(null)
-  useEffect(() => {
-    callbacks.current = props
-  }, [props])
   const [menuPath, setMenuPath] = useState<string | null>(null)
   const navigation = useCheckoutNavigation(props.scope, menuPath)
   const request = useMemo(
@@ -103,27 +87,6 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
     if (query.trim()) for (const entry of search.data?.items ?? []) if (entry.kind === 'file') paths.push(entry.path)
     return buildFileTreePaths(paths, root)
   }, [directory.listings, query, root, search.data])
-  const { model } = useFileTree({
-    paths: [],
-    initialExpansion: 'closed',
-    flattenEmptyDirectories: true,
-    density: 'compact',
-    icons: { set: 'complete', colored: true },
-    search: false,
-    fileTreeSearchMode: 'hide-non-matches',
-    unsafeCSS: TREE_CSS,
-    composition: {
-      contextMenu: { triggerMode: 'right-click', onOpen: item => setMenuPath(item.path.replace(/\/$/, '')) },
-    },
-    dragAndDrop: { canDrop: () => false },
-    onSelectionChange: paths => {
-      if (syncing.current || dragging.current) return
-      const path = paths.at(-1)
-      if (path && !path.endsWith('/')) callbacks.current.onOpenFile(path)
-    },
-  })
-  const treeSearch = useFileTreeSearch(model)
-  const noMatches = query.trim().length > 0 && treeSearch.matchingPaths.length === 0 && search.status !== 'loading'
   const autoExpandable = useCallback(
     (path: string): boolean => {
       return (
@@ -134,6 +97,19 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
     },
     [ignoredDirectories],
   )
+  const model = useFileExplorerTree({
+    entries,
+    query,
+    expandAll,
+    autoExpandable,
+    loadDirectory,
+    selectedPath: props.selectedPath,
+    dragging,
+    onOpenFile: props.onOpenFile,
+    onContextMenuOpen: setMenuPath,
+  })
+  const treeSearch = useFileTreeSearch(model)
+  const noMatches = query.trim().length > 0 && treeSearch.matchingPaths.length === 0 && search.status !== 'loading'
   const allExpanded = useFileTreeSelector(model, current => {
     const folders = entries.filter(autoExpandable)
     return (
@@ -144,85 +120,6 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
       })
     )
   })
-
-  useEffect(() => {
-    const previous = knownPaths.current
-    knownPaths.current = entries
-    syncing.current = true
-    try {
-      if (!previous) {
-        model.resetPaths(entries)
-        return
-      }
-      const updates = applicableFileTreeUpdates(
-        buildFileTreePathUpdates(previous, entries),
-        path => model.getItem(path) !== null,
-      )
-      if (updates.length > 0) model.batch(updates)
-    } finally {
-      syncing.current = false
-    }
-  }, [entries, model])
-  useEffect(() => {
-    if (query.trim()) model.setSearch(query)
-    else model.closeSearch()
-  }, [model, query])
-  useEffect(() => {
-    if (!expandAll || query.trim()) return
-    for (const path of entries) {
-      if (!autoExpandable(path)) continue
-      const item = model.getItem(path)
-      if (item && 'expand' in item && !item.isExpanded()) item.expand()
-    }
-  }, [autoExpandable, entries, expandAll, model, query])
-  useEffect(() => {
-    function loadExpanded(): void {
-      if (query.trim() || traversing.current) return
-      traversing.current = true
-      try {
-        const expanded = reconcileExpandedDirectories(entries, expandedPaths.current, path => {
-          const item = model.getItem(path)
-          return !!item && 'isExpanded' in item && item.isExpanded()
-        })
-        expandedPaths.current = new Set(expanded.paths)
-        for (const path of expanded.newlyExpanded) void loadDirectory(path.slice(0, -1))
-      } finally {
-        traversing.current = false
-      }
-    }
-    loadExpanded()
-    return model.subscribe(loadExpanded)
-  }, [loadDirectory, entries, model, query])
-  useEffect(() => {
-    if (!props.selectedPath) {
-      revealedSelection.current = null
-      return
-    }
-    const parts = props.selectedPath.split('/')
-    for (let index = 1; index < parts.length; index++) void loadDirectory(parts.slice(0, index).join('/'))
-  }, [loadDirectory, props.selectedPath])
-  useEffect(() => {
-    const selected = props.selectedPath
-    if (!selected) {
-      revealedSelection.current = null
-      return
-    }
-    if (revealedSelection.current === selected || !entries.includes(selected)) return
-    revealedSelection.current = selected
-    if (model.getSelectedPaths().includes(selected)) return
-    syncing.current = true
-    const parts = selected.split('/')
-    for (let index = 1; index < parts.length; index++) {
-      const item = model.getItem(`${parts.slice(0, index).join('/')}/`)
-      if (item && 'expand' in item) item.expand()
-    }
-    for (const path of model.getSelectedPaths()) if (path !== selected) model.getItem(path)?.deselect()
-    model.getItem(selected)?.select()
-    model.scrollToPath(selected, { focus: false })
-    queueMicrotask(() => {
-      syncing.current = false
-    })
-  }, [entries, model, props.selectedPath])
 
   function toggleAll(): void {
     const open = !(expandAll || allExpanded)
@@ -273,8 +170,8 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
       )}
       {directory.listings.size === 0 && directory.pending && (
         <LoadingRegion label="Loading files…" className="flex flex-col px-2 py-1">
-          {LOADING_TREE_ROWS.map((row, index) => (
-            <div key={index} className={cn('flex h-6 items-center gap-2', row.indent)}>
+          {LOADING_TREE_ROWS.map(row => (
+            <div key={row.id} className={cn('flex h-6 items-center gap-2', row.indent)}>
               <Skeleton className="size-3 shrink-0 rounded-sm" />
               <Skeleton className={cn('h-2.5', row.name)} />
             </div>
@@ -315,13 +212,19 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
               className="border-border bg-popover text-popover-foreground min-w-44 rounded-md border p-1 shadow-md"
             >
               {!item.path.endsWith('/') && (
-                <button role="menuitem" className={menuClass} onClick={() => action(() => props.onOpenFile(path))}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuClass}
+                  onClick={() => action(() => props.onOpenFile(path))}
+                >
                   Open file
                 </button>
               )}
               {(['vscode', 'cursor', 'vscodium', 'system'] as const).map(editor => (
                 <button
                   key={editor}
+                  type="button"
                   role="menuitem"
                   className={menuClass}
                   onClick={() =>
@@ -334,6 +237,7 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
                 </button>
               ))}
               <button
+                type="button"
                 role="menuitem"
                 className={menuClass}
                 onClick={() =>
@@ -345,6 +249,7 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
                 Reveal in file manager
               </button>
               <button
+                type="button"
                 role="menuitem"
                 className={menuClass}
                 onClick={() =>
@@ -356,6 +261,7 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
                 Copy file path
               </button>
               <button
+                type="button"
                 role="menuitem"
                 className={menuClass}
                 onClick={() =>
@@ -366,7 +272,12 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
               >
                 Copy mention
               </button>
-              <button role="menuitem" className={menuClass} onClick={() => action(() => props.onReferencePath(path))}>
+              <button
+                type="button"
+                role="menuitem"
+                className={menuClass}
+                onClick={() => action(() => props.onReferencePath(path))}
+              >
                 Add to chat
               </button>
             </div>

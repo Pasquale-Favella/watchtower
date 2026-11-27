@@ -66,7 +66,7 @@ export function Stat({
       >
         {value}
       </strong>
-      {sub && <small className="text-muted-foreground truncate text-[9.5px]">{sub}</small>}
+      {sub ? <small className="text-muted-foreground truncate text-[9.5px]">{sub}</small> : null}
     </div>
   )
 }

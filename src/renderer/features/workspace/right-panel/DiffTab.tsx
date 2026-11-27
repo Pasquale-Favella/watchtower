@@ -15,7 +15,7 @@ import {
   Search,
   WrapText,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { LoadingRegion, SkeletonCode } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -45,14 +45,12 @@ import { diffBranchChoices } from './diff-branch-choices.js'
 import { useDiffCommits, useDiffReviewPatches } from './diff-review-queries.js'
 import {
   collapsedDiffFileKeys,
-  DIFF_PREFERENCES_KEY,
   diffReviewSectionId,
   isTestDiffPath,
   readDiffPreferences,
   readDiffReviewSection,
   readExpandedDiffs,
   shownDiffFiles,
-  writeExpandedDiffs,
 } from './diff-review-state.js'
 import { diffFileKey } from './diff-tree.js'
 import { DiffFileTree } from './DiffFileTree.js'
@@ -61,6 +59,13 @@ import { ExplorerPane } from './ExplorerPane.js'
 import { ChangeStats, InspectionNotice } from './inspection-ui.js'
 import { browserStorage } from './right-panel-state.js'
 import { useCheckoutBranches, useCheckoutDiffPreview } from './use-checkout-inspection.js'
+import {
+  type PendingDiffReveal,
+  useDiffRevealRequest,
+  usePendingDiffReveal,
+  usePersistDiffPreferences,
+  usePersistExpandedDiffs,
+} from './use-diff-tab-sync.js'
 
 type ScopeKind = 'working-tree' | 'branch-range' | 'staged' | 'commit'
 const SCOPE_LABELS: Record<ScopeKind, string> = {
@@ -97,9 +102,7 @@ export function DiffTab(props: DiffTabProps): React.JSX.Element {
   const [showGitActions, setShowGitActions] = useState(false)
   const viewer = useRef<CodeViewHandle<ReviewAnnotationGroup, undefined>>(null)
   const review = useReviewComments()
-  const pendingReveal = useRef<{ readonly path: string; readonly line: number; readonly sectionId: string } | null>(
-    null,
-  )
+  const pendingReveal = useRef<PendingDiffReveal | null>(null)
   const selector = useMemo<DiffSourceSelector>(() => {
     const ignoreWhitespace = preferences.ignoreWhitespace
     if (scopeKind === 'commit' && commit) return { kind: 'commit', commit, ignoreWhitespace }
@@ -131,16 +134,8 @@ export function DiffTab(props: DiffTabProps): React.JSX.Element {
     { additions: 0, deletions: 0 },
   )
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(DIFF_PREFERENCES_KEY, JSON.stringify(preferences))
-    } catch {
-      /* Preferences remain local. */
-    }
-  }, [preferences])
-  useEffect(() => {
-    writeExpandedDiffs(browserStorage(), collapseKey, expanded)
-  }, [collapseKey, expanded])
+  usePersistDiffPreferences(preferences)
+  usePersistExpandedDiffs(collapseKey, expanded)
 
   function updateExpanded(next: ReadonlySet<string>): void {
     setFolds({ key: collapseKey, values: next })
@@ -172,44 +167,27 @@ export function DiffTab(props: DiffTabProps): React.JSX.Element {
     patches.requestFile(path)
     requestAnimationFrame(() => viewer.current?.scrollTo({ type: 'item', id: diffFileKey(file), align: 'start' }))
   }
-  useEffect(() => {
-    function onReveal(event: Event): void {
-      const detail = (
-        event as CustomEvent<{ ownerKey: string; path: string; line: number; sectionId: string; mode: string }>
-      ).detail
-      if (!detail || detail.mode !== 'diff' || detail.ownerKey !== review.ownerKey) return
-      const target = readDiffReviewSection(detail.sectionId)
-      if (!target || target.scope.projectId !== scope.projectId || target.scope.checkoutId !== scope.checkoutId) return
-      pendingReveal.current = detail
-      setScopeKind(target.source.kind)
-      setBaseRef(target.source.kind === 'branch-range' ? (target.source.baseRef ?? null) : null)
-      setCommit(target.source.kind === 'commit' ? target.source.commit : null)
-      setPreferences(previous => ({ ...previous, ignoreWhitespace: target.source.ignoreWhitespace ?? false }))
-      setSelectedPath(detail.path)
-    }
-    window.addEventListener('watchtower:reveal-review-comment', onReveal)
-    return () => window.removeEventListener('watchtower:reveal-review-comment', onReveal)
-  }, [review.ownerKey, scope])
-  useEffect(() => {
-    const pending = pendingReveal.current
-    if (!pending || pending.sectionId !== sectionId) return
-    const file = source?.files.find(candidate => candidate.path === pending.path)
-    if (!file) return
-    patches.requestFile(file.path)
-    const key = diffFileKey(file)
-    if (collapsed.has(key)) {
-      const next = new Set(expanded)
-      next.add(key)
-      setFolds({ key: collapseKey, values: next })
-      return
-    }
-    if (!patches.files.has(key)) return
-    pendingReveal.current = null
-    const frame = requestAnimationFrame(() =>
-      viewer.current?.scrollTo({ type: 'line', id: key, lineNumber: pending.line, align: 'center' }),
-    )
-    return () => cancelAnimationFrame(frame)
-  }, [sectionId, source, patches, collapsed, expanded, collapseKey])
+  useDiffRevealRequest(review.ownerKey, detail => {
+    const target = readDiffReviewSection(detail.sectionId)
+    if (!target || target.scope.projectId !== scope.projectId || target.scope.checkoutId !== scope.checkoutId) return
+    pendingReveal.current = detail
+    setScopeKind(target.source.kind)
+    setBaseRef(target.source.kind === 'branch-range' ? (target.source.baseRef ?? null) : null)
+    setCommit(target.source.kind === 'commit' ? target.source.commit : null)
+    setPreferences(previous => ({ ...previous, ignoreWhitespace: target.source.ignoreWhitespace ?? false }))
+    setSelectedPath(detail.path)
+  })
+  usePendingDiffReveal({
+    pendingRef: pendingReveal,
+    viewer,
+    sectionId,
+    source: source ?? null,
+    patches,
+    collapsed,
+    expanded,
+    collapseKey,
+    setFolds,
+  })
 
   return (
     <div

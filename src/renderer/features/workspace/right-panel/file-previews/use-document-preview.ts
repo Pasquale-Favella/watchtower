@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
+import { settleWhileLive } from '../../settle-while-live.js'
 import { type PreviewDocument, type PreviewMethods, previewWorkerContracts } from './preview-types.js'
 import { readPreviewFile } from './read-preview-file.js'
 import { usePreviewWorker } from './use-preview-worker.js'
@@ -9,6 +10,20 @@ function createDocumentPreviewWorker(): Worker {
     type: 'module',
     name: 'watchtower-document-preview',
   })
+}
+
+type PreviewCall = ReturnType<typeof usePreviewWorker<PreviewMethods>>['call']
+
+function openDocument(call: PreviewCall, path: string, source: string, signal: AbortSignal): Promise<PreviewDocument> {
+  return readPreviewFile(source, signal).then(bytes =>
+    call('open', { path, bytes }, { signal, transfer: [bytes], timeoutMs: 30_000 }),
+  )
+}
+
+/** On teardown, cancels the selection in flight at that moment and invalidates every pending result. */
+function supersedePending(selection: RefObject<AbortController | null>, generation: RefObject<number>): void {
+  selection.current?.abort()
+  generation.current++
 }
 
 export function useDocumentPreview(path: string, source: string) {
@@ -22,25 +37,22 @@ export function useDocumentPreview(path: string, source: string) {
   useEffect(() => {
     const controller = new AbortController()
     const current = ++generation.current
-    readPreviewFile(source, controller.signal)
-      .then(bytes => call('open', { path, bytes }, { signal: controller.signal, transfer: [bytes], timeoutMs: 30_000 }))
-      .then(
-        value => {
-          if (controller.signal.aborted || current !== generation.current) return
-          setDocument(value)
-          setError(null)
-          setPending(false)
-        },
-        cause => {
-          if (controller.signal.aborted || current !== generation.current) return
-          setError(cause instanceof Error ? cause.message : 'The file could not be previewed.')
-          setPending(false)
-        },
-      )
+    settleWhileLive(
+      openDocument(call, path, source, controller.signal),
+      () => !controller.signal.aborted && current === generation.current,
+      value => {
+        setDocument(value)
+        setError(null)
+        setPending(false)
+      },
+      cause => {
+        setError(cause instanceof Error ? cause.message : 'The file could not be previewed.')
+        setPending(false)
+      },
+    )
     return () => {
       controller.abort()
-      selection.current?.abort()
-      generation.current++
+      supersedePending(selection, generation)
     }
   }, [call, path, source])
 

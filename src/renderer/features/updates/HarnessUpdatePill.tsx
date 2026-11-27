@@ -1,9 +1,9 @@
 import { CircleCheck, Download, Loader2, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import type { HarnessPillTone } from '@/renderer/features/updates/harness-update-pill'
 import { isRunPendingRestart, restartNoticeText } from '@/renderer/features/updates/update-everything'
+import { useHarnessPillAutoDismiss } from '@/renderer/features/updates/use-harness-pill-auto-dismiss'
 import { useHarnessUpdatePillStore, useUpdateRestartStore } from '@/renderer/features/updates/use-updates-store'
 import { useTick } from '@/renderer/shared/hooks/use-tick'
 import { cn } from '@/renderer/shared/lib/utils'
@@ -25,21 +25,7 @@ function ToneIcon({ tone }: { readonly tone: HarnessPillTone }): React.JSX.Eleme
 /** Transient pill above the footer buttons: Harness update progress, then success or failure (SidebarProviderUpdatePill). */
 export function HarnessUpdatePill(): React.JSX.Element | null {
   const { view, dismiss, openProviders } = useHarnessUpdatePillStore()
-  const key = view?.key ?? null
-  // The dismiss timer belongs to one pill (its key). The view object and its keys are rebuilt on unrelated row
-  // changes, which must not restart the countdown, so the timer reads the latest of them through a ref.
-  const latest = useRef({ dismissAfterMs: view?.dismissAfterMs ?? null, dismissKeys: view?.dismissKeys, dismiss })
-  useEffect(() => {
-    latest.current = { dismissAfterMs: view?.dismissAfterMs ?? null, dismissKeys: view?.dismissKeys, dismiss }
-  })
-
-  useEffect(() => {
-    if (key === null) return
-    const { dismissAfterMs } = latest.current
-    if (dismissAfterMs === null) return
-    const timer = window.setTimeout(() => latest.current.dismiss(latest.current.dismissKeys ?? []), dismissAfterMs)
-    return () => window.clearTimeout(timer)
-  }, [key])
+  useHarnessPillAutoDismiss(view, dismiss)
 
   if (!view) return null
   return (

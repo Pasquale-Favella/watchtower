@@ -13,7 +13,7 @@ import {
   Square,
   X,
 } from 'lucide-react'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
@@ -29,6 +29,14 @@ import type { WorkspacePreviewAction, WorkspacePreviewShortcut } from '@/shared/
 import { normalizeWorkspacePreviewUrl } from '@/shared/schemas/workspace-preview.js'
 
 import { WorkspaceImageAnnotation, type WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import {
+  type PickOperation,
+  useAddressInputSync,
+  useBrowserPopupTabs,
+  useBrowserShortcuts,
+  useCancelPickOnExit,
+  useReportedBrowserTitle,
+} from './use-browser-preview-sync.js'
 import { useWorkspacePreview, useWorkspacePreviewCommands } from './use-workspace-preview.js'
 
 export interface WorkspaceBrowserPreviewProps {
@@ -55,11 +63,7 @@ export function WorkspaceBrowserPreview({
   const hostRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const previewCommands = useWorkspacePreviewCommands()
-  const pickOperation = useRef<{ readonly identity: string; cancelled: boolean } | null>(null)
-  const cancelPickCommand = useRef(previewCommands.cancelPick)
-  const callbacks = useRef({ onTitleChange, onNewTab, onShortcut })
-  const popupSequence = useRef<number | null>(null)
-  const shortcutSequence = useRef<number | null>(null)
+  const pickOperation = useRef<PickOperation | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
   const [capturing, setCapturing] = useState(false)
   const [picking, setPicking] = useState(false)
@@ -68,19 +72,7 @@ export function WorkspaceBrowserPreview({
   const [customWidth, setCustomWidth] = useState('1280')
   const [customHeight, setCustomHeight] = useState('800')
   const identity = JSON.stringify([ownerKey, tabId])
-  useEffect(() => {
-    cancelPickCommand.current = previewCommands.cancelPick
-  })
-  useEffect(
-    () => () => {
-      const operation = pickOperation.current
-      if (operation?.identity !== identity) return
-      operation.cancelled = true
-      pickOperation.current = null
-      void cancelPickCommand.current(ownerKey, tabId).catch(() => undefined)
-    },
-    [identity, ownerKey, tabId],
-  )
+  useCancelPickOnExit(pickOperation, previewCommands.cancelPick, identity, ownerKey, tabId)
   const capture = previewCommands.capture
   const normalizedInitial = initialUrl ? normalizeWorkspacePreviewUrl(initialUrl) : null
   const preview = useWorkspacePreview(
@@ -91,41 +83,10 @@ export function WorkspaceBrowserPreview({
   const state = preview.state
   const url = state?.url ?? normalizedInitial ?? ''
   const operationError = localError ?? preview.error
-  useEffect(() => {
-    callbacks.current = { onTitleChange, onNewTab, onShortcut }
-  })
-  useEffect(() => {
-    if (inputRef.current && document.activeElement !== inputRef.current) inputRef.current.value = url
-  }, [url])
-  useEffect(() => {
-    callbacks.current.onTitleChange?.(state?.title || url || 'Browser')
-  }, [state?.title, url])
-  useEffect(() => {
-    if (!state) return
-    if (popupSequence.current !== null && popupSequence.current !== state.popupSequence && state.popupUrl)
-      callbacks.current.onNewTab?.(state.popupUrl)
-    popupSequence.current = state.popupSequence
-  }, [state])
-  const focusAppRef = useRef(preview.focusApp)
-  useEffect(() => {
-    focusAppRef.current = preview.focusApp
-  })
-  useEffect(() => {
-    if (!state) return
-    const fresh = shortcutSequence.current !== null && shortcutSequence.current !== state.shortcutSequence
-    shortcutSequence.current = state.shortcutSequence
-    if (!fresh || !state.shortcut) return
-    if (state.shortcut === 'address') {
-      void focusAppRef.current().then(
-        () => {
-          inputRef.current?.focus()
-          inputRef.current?.select()
-        },
-        () => undefined,
-      )
-    } else if (callbacks.current.onShortcut) callbacks.current.onShortcut(state.shortcut)
-    else if (state.shortcut === 'new-tab') callbacks.current.onNewTab?.('')
-  }, [state])
+  useAddressInputSync(inputRef, url)
+  useReportedBrowserTitle(onTitleChange, state?.title, url)
+  useBrowserPopupTabs(state, onNewTab)
+  useBrowserShortcuts(state, inputRef, preview.focusApp, onShortcut, onNewTab)
 
   const action = (value: WorkspacePreviewAction) => {
     setLocalError(null)

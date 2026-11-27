@@ -28,7 +28,8 @@ export function requestLabel(request: AgentRequest): string {
       return 'Delegated task approval'
     case 'mcp':
       return 'App access approval'
-    default:
+    case 'other':
+    case undefined:
       return 'Approval requested'
   }
 }

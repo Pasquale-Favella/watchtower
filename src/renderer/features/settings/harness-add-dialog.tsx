@@ -1,5 +1,5 @@
 import { ChevronDown, ExternalLink } from 'lucide-react'
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Badge } from '@/renderer/components/ui/badge'
@@ -31,7 +31,6 @@ import {
   IDENTITY_STEP,
   type IdentityDraft,
   instanceIdIssue,
-  isConfiguredRegistryAgent,
   isDriverDefaultInstance,
   LOCAL_COMMAND_INPUT_ID,
   type LocalCommandField,
@@ -55,6 +54,7 @@ import { useAction } from './harness-pane-hooks'
 import { AcpRegistrySearchStep } from './harness-registry-search'
 import { type EnvironmentDraft } from './harness-state'
 import { WizardConfigFields, WizardEnvironmentEditor, WizardField } from './harness-wizard-fields'
+import { useReleaseUnusedAcpAgent } from './use-add-harness-wizard-effects'
 import { useAcpRegistryUninstallStore, useHarnessAuthStore, useHarnessInstancesStore } from './use-settings-store'
 
 const LOCAL_ARGS_INPUT_ID = 'add-harness-command-args'
@@ -78,7 +78,10 @@ export function AddHarnessDialog({
   /** Ids of the instances the Providers list shows; a default instance that is not among them is free to take. */
   readonly shownInstanceIds: ReadonlySet<string>
 }) {
-  const [busy, setBusy] = useState(false)
+  // The wizard reports what keeps it busy as it starts and ends it, so a close can wait for a download or a save.
+  const [saving, setSaving] = useState(false)
+  const [preparing, setPreparing] = useState(false)
+  const busy = saving || preparing
   return (
     <Dialog
       open={open}
@@ -92,7 +95,9 @@ export function AddHarnessDialog({
         <AddHarnessWizard
           onClose={() => onOpenChange(false)}
           onCreated={onCreated}
-          onBusyChange={setBusy}
+          preparing={preparing}
+          onPreparingChange={setPreparing}
+          onSavingChange={setSaving}
           shownInstanceIds={shownInstanceIds}
         />
       </WizardPopup>
@@ -141,12 +146,18 @@ function ProviderGrid({
 function AddHarnessWizard({
   onClose,
   onCreated,
-  onBusyChange,
+  preparing,
+  onPreparingChange,
+  onSavingChange,
   shownInstanceIds,
 }: {
   readonly onClose: () => void
   readonly onCreated: (instanceId: string) => void
-  readonly onBusyChange: (busy: boolean) => void
+  /** A registry agent is being downloaded; owned by the dialog, which holds its close while it is. */
+  readonly preparing: boolean
+  readonly onPreparingChange: (preparing: boolean) => void
+  /** The new instance is being saved; the dialog holds its close while it is. */
+  readonly onSavingChange: (saving: boolean) => void
   readonly shownInstanceIds: ReadonlySet<string>
 }) {
   const { settings, instances, idsInUse: reservedIds, create, upsert } = useHarnessInstancesStore()
@@ -164,7 +175,6 @@ function AddHarnessWizard({
   const [local, setLocal] = useState({ commandPath: '', argsText: '' })
   const [environment, setEnvironment] = useState<ReadonlyArray<EnvironmentDraft>>([])
   const [showMore, setShowMore] = useState(false)
-  const [preparing, setPreparing] = useState(false)
   const [attempted, setAttempted] = useState(false)
   const [issue, setIssue] = useState<string | null>(null)
   const [createdId, setCreatedId] = useState<string | null>(null)
@@ -175,34 +185,10 @@ function AddHarnessWizard({
   // The id of the control that should take focus once the next step or flow swap has rendered.
   const focusTarget = useRef<string | null>(null)
 
-  // A registry agent is downloaded when it is chosen, before any instance runs it. One that ends up unused (the
-  // wizard closes, or another choice replaces it) has its files removed again. Main refuses to remove an agent an
-  // instance still runs, so a stale answer here is harmless and a refusal is not worth reporting.
-  const instancesRef = useRef(instances)
-  useEffect(() => {
-    instancesRef.current = instances
-  })
-  const releaseAgent = useCallback(
-    (agentId: string) => {
-      const current = instancesRef.current
-      if (current !== null && isConfiguredRegistryAgent(current, agentId)) return
-      void uninstallAgent({ agentId })
-    },
-    [uninstallAgent],
-  )
-  const unusedAgentId = useRef<string | null>(null)
-  useEffect(() => {
-    unusedAgentId.current = createdId === null && agent !== null ? agent.id : null
-  })
-  useEffect(
-    () => () => {
-      if (unusedAgentId.current !== null) releaseAgent(unusedAgentId.current)
-    },
-    [releaseAgent],
-  )
+  // A registry agent that ends up unused (the wizard closes, or another choice replaces it) has its files removed.
+  const releaseAgent = useReleaseUnusedAcpAgent(uninstallAgent, instances, agent, createdId)
 
   const busy = saving.pending || preparing
-  useEffect(() => onBusyChange(busy), [busy, onBusyChange])
 
   const flow = wizardFlow(driver, localCommand)
   const steps = WIZARD_STEPS[flow]
@@ -283,7 +269,13 @@ function AddHarnessWizard({
     }
     // A default instance that is not listed yet is synthesized, so `create` would refuse it: set it up in place.
     const save = isDriverDefaultInstance(driver, instanceId) ? upsert : create
-    const created = await saving.run(() => save(instanceId, built.instance))
+    onSavingChange(true)
+    let created: boolean
+    try {
+      created = await saving.run(() => save(instanceId, built.instance))
+    } finally {
+      onSavingChange(false)
+    }
     if (!created) return
     onCreated(instanceId)
     if (flow === 'registry') {
@@ -522,7 +514,7 @@ function AddHarnessWizard({
                           <AcpRegistrySearchStep
                             onPrepared={handlePrepared}
                             onLocalCommand={handleLocalCommand}
-                            onBusyChange={setPreparing}
+                            onBusyChange={onPreparingChange}
                           />
                           {showSelectionError && (
                             <p role="alert" className="text-destructive text-[11.5px]">

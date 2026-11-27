@@ -3,6 +3,7 @@ import { useEffect, useMemo, useReducer, useState } from 'react'
 
 import type { DiffFile, FilePatch } from '@/shared/schemas/checkout-inspection.js'
 
+import { settleWhileLive } from '../settle-while-live.js'
 import {
   type CodeMethods,
   type CodeProcessingInput,
@@ -54,36 +55,37 @@ export function useDiffMetadata(
   const client = useCodeProcessingClient()
   const [cache, setCache] = useState<ReadonlyMap<FilePatch, FileDiffMetadata>>(() => new Map())
   const [error, setError] = useState<string | null>(null)
+  const pendingFile = files.find(candidate => {
+    const data = patches.get(diffFileKey(candidate))?.data
+    return data !== undefined && !cache.has(data)
+  })
+  const pendingPatch = pendingFile ? patches.get(diffFileKey(pendingFile))?.data : undefined
   useEffect(() => {
-    const file = files.find(candidate => {
-      const data = patches.get(diffFileKey(candidate))?.data
-      return data !== undefined && !cache.has(data)
-    })
-    if (!file) return
-    const data = patches.get(diffFileKey(file))?.data
-    if (!data) return
+    if (!pendingFile || !pendingPatch) return
     const controller = new AbortController()
-    client
-      .request(
-        { kind: 'metadata', file, patch: data, cacheKey: `${sectionId}:${diffFileKey(file)}` },
+    settleWhileLive(
+      client.request(
+        {
+          kind: 'metadata',
+          file: pendingFile,
+          patch: pendingPatch,
+          cacheKey: `${sectionId}:${diffFileKey(pendingFile)}`,
+        },
         controller.signal,
-      )
-      .then(
-        result => {
-          if (controller.signal.aborted || result.kind !== 'metadata') return
-          const activePatches = new Set([...patches.values()].flatMap(state => (state.data ? [state.data] : [])))
-          setCache(previous =>
-            new Map([...previous].filter(([patch]) => activePatches.has(patch))).set(data, result.metadata),
-          )
-          setError(null)
-        },
-        cause => {
-          if (!controller.signal.aborted)
-            setError(cause instanceof Error ? cause.message : 'Could not prepare changes.')
-        },
-      )
+      ),
+      () => !controller.signal.aborted,
+      result => {
+        if (result.kind !== 'metadata') return
+        const activePatches = new Set([...patches.values()].flatMap(state => (state.data ? [state.data] : [])))
+        setCache(previous =>
+          new Map([...previous].filter(([patch]) => activePatches.has(patch))).set(pendingPatch, result.metadata),
+        )
+        setError(null)
+      },
+      cause => setError(cause instanceof Error ? cause.message : 'Could not prepare changes.'),
+    )
     return () => controller.abort()
-  }, [client, files, patches, sectionId, cache])
+  }, [client, pendingFile, pendingPatch, patches, sectionId])
   const metadata = useMemo(
     () =>
       new Map(
@@ -119,21 +121,21 @@ export function useCodeSearch(
     if (!enabled || !options.query) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      client.request({ kind: 'search', files, options }, controller.signal).then(
+      settleWhileLive(
+        client.request({ kind: 'search', files, options }, controller.signal),
+        () => !controller.signal.aborted,
         next => {
-          if (controller.signal.aborted || next.kind !== 'search') return
+          if (next.kind !== 'search') return
           setSettled({ files, options, ...next, error: null })
         },
-        cause => {
-          if (controller.signal.aborted) return
+        cause =>
           setSettled({
             files,
             options,
             matches: [],
             truncated: false,
             error: cause instanceof Error ? cause.message : 'Search failed.',
-          })
-        },
+          }),
       )
     }, 100)
     return () => {

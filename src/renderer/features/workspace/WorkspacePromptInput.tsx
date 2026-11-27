@@ -36,6 +36,7 @@ import { collectPromptInlineTokens } from './prompt-tokens.js'
 import { PromptAttachmentChip } from './PromptAttachmentChip.js'
 import { PromptMentionResult } from './PromptMentionResult.js'
 import { ReviewCommentChips } from './review/ReviewCommentChips.js'
+import { useDebouncedFileTrigger } from './use-debounced-file-trigger.js'
 import { type PromptInputHandle, WorkspacePromptEditor } from './WorkspacePromptEditor.js'
 
 type Props = {
@@ -407,14 +408,10 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
     if (trigger) document.getElementById(`${menuId}-${active}`)?.scrollIntoView({ block: 'nearest' })
   }, [active, menuId, trigger])
 
-  useEffect(() => {
-    if (!trigger || trigger.kind !== 'file') return
-    const timer = setTimeout(() => {
-      setQuery(trigger)
-      setActive(0)
-    }, 120)
-    return () => clearTimeout(timer)
-  }, [trigger])
+  useDebouncedFileTrigger(trigger, settled => {
+    setQuery(settled)
+    setActive(0)
+  })
 
   function closeMenu(): void {
     dismissedRef.current = null
@@ -1041,9 +1038,9 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
           </div>
         )}
       </div>
-      {props.contextStrip && (
+      {props.contextStrip ? (
         <div className="text-muted-foreground flex w-full items-center gap-2 px-2 pt-2">{props.contextStrip}</div>
-      )}
+      ) : null}
       {(working || props.hint) && (
         <p id={hintId} className="text-muted-foreground mt-2 px-0.5 text-[11px]">
           {working ? 'Preparing context…' : props.hint}

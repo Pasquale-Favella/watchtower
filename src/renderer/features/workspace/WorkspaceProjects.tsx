@@ -10,6 +10,7 @@ import { Kbd } from '@/renderer/components/ui/kbd'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { useTick } from '@/renderer/shared/hooks/use-tick'
 import { cn } from '@/renderer/shared/lib/utils'
 import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 import type { WorkspaceProjectReadPage } from '@/shared/schemas/workspace-store.js'
@@ -65,6 +66,15 @@ function taskSectionIsCollapsedByDefault(sectionId: TaskSectionId): boolean {
   return sectionId === 'completed' || sectionId === 'archived'
 }
 
+function withRequestedTaskCursor(
+  current: Readonly<Record<string, ReadonlyArray<string | null>>>,
+  projectId: ProjectId,
+  cursor: TaskId,
+): Readonly<Record<string, ReadonlyArray<string | null>>> {
+  const requested = current[projectId] ?? FIRST_TASK_CURSORS
+  return requested.includes(cursor) ? current : { ...current, [projectId]: [...requested, cursor] }
+}
+
 function projectLabel(project: WorkspaceProjectReadPage['items'][number] | undefined): string {
   return !project || project.isScratch === true ? NO_PROJECT_LABEL : project.name
 }
@@ -80,7 +90,11 @@ export function WorkspaceProjects({
   const [projectRequest, setProjectRequest] = useState(FIRST_PROJECT_PAGE)
   const projectsQuery = useWorkspaceProjects(projectRequest)
   const [projects, setProjects] = useState<WorkspaceProjectReadPage['items']>([])
+  const [mergedProjectPage, setMergedProjectPage] = useState<WorkspaceProjectReadPage | null>(null)
   const selectedProjectQuery = useWorkspaceProject(selectedProjectId ? { projectId: selectedProjectId } : null)
+  const [mergedRestoredProject, setMergedRestoredProject] = useState<
+    NonNullable<typeof selectedProjectQuery.data>['project'] | null
+  >(null)
   const [loadedTasks, setLoadedTasks] = useState<LoadedTasksByProject>({})
   const [taskCursors, setTaskCursors] = useState<Readonly<Record<string, ReadonlyArray<string | null>>>>({})
   const [taskErrors, setTaskErrors] = useState<
@@ -90,7 +104,11 @@ export function WorkspaceProjects({
     () =>
       new Set(TASK_SECTIONS.filter(section => taskSectionIsCollapsedByDefault(section.id)).map(section => section.id)),
   )
-  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [revealedFor, setRevealedFor] = useState<{
+    readonly section: TaskSectionId | undefined
+    readonly taskId: TaskId | null
+  }>(() => ({ section: undefined, taskId: selectedTaskId }))
+  const nowMs = useTick(60_000)
   const [search, setSearch] = useState('')
   const projectDialog = useWorkspaceProjectDialog()
   const addProjectShortcut = displayShortcutForAction('addProject')
@@ -113,31 +131,30 @@ export function WorkspaceProjects({
   }, [connectionsById, loadedTasks])
   const modelsByConnection = useSidebarModels(catalogConnectionIds)
 
-  useEffect(() => {
-    const page = projectsQuery.data
-    if (projectsQuery.status !== 'ready' || !page) return
-    setProjects(previous => appendUniquePage(previous, page.items))
-  }, [projectsQuery.data, projectsQuery.status])
-
-  useEffect(() => {
-    const restored = selectedProjectQuery.data?.project
-    if (restored)
+  // Project pages accumulate: each page that becomes ready (and each restored selection) is merged once, during
+  // render. Tracking the absent value too means a page that turns ready again, or a re-selected Project, merges again.
+  const readyProjectPage = projectsQuery.status === 'ready' ? (projectPage ?? null) : null
+  if (readyProjectPage !== mergedProjectPage) {
+    setMergedProjectPage(readyProjectPage)
+    if (readyProjectPage) setProjects(previous => appendUniquePage(previous, readyProjectPage.items))
+  }
+  const restoredProject = selectedProjectQuery.data?.project ?? null
+  if (restoredProject !== mergedRestoredProject) {
+    setMergedRestoredProject(restoredProject)
+    if (restoredProject)
       setProjects(previous => {
-        const existing = previous.find(project => project.id === restored.id)
+        const existing = previous.find(project => project.id === restoredProject.id)
         return appendUniquePage(previous, [
           {
-            ...restored,
+            ...restoredProject,
             runtime: existing?.runtime ?? { attentionCount: 0, workingCount: 0 },
           },
         ])
       })
-    if (selectedProjectId && selectedProjectQuery.error) onSelectProject(null)
-  }, [onSelectProject, selectedProjectId, selectedProjectQuery.data, selectedProjectQuery.error])
-
+  }
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000)
-    return () => window.clearInterval(timer)
-  }, [])
+    if (selectedProjectId && selectedProjectQuery.error) onSelectProject(null)
+  }, [onSelectProject, selectedProjectId, selectedProjectQuery.error])
 
   const rememberTasksPage = useCallback((projectId: ProjectId, afterId: string | null, page: SidebarTaskPage) => {
     setLoadedTasks(current => withTasksPage(current, projectId, afterId, page))
@@ -155,10 +172,7 @@ export function WorkspaceProjects({
   const projectsById = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects])
   const cursorsFor = useCallback((projectId: ProjectId) => taskCursors[projectId] ?? FIRST_TASK_CURSORS, [taskCursors])
   const requestTaskCursor = useCallback((projectId: ProjectId, cursor: TaskId) => {
-    setTaskCursors(current => {
-      const requested = current[projectId] ?? FIRST_TASK_CURSORS
-      return requested.includes(cursor) ? current : { ...current, [projectId]: [...requested, cursor] }
-    })
+    setTaskCursors(current => withRequestedTaskCursor(current, projectId, cursor))
   }, [])
 
   const showNoProjects = hasNoUserProjects(projects, Boolean(projectPage?.nextAfterId))
@@ -179,19 +193,21 @@ export function WorkspaceProjects({
       : null
 
   // A Delegated Task's parent row may sit on a later page: keep paging that Project until it is listed.
-  useEffect(() => {
-    if (selectedProjectId && delegatedParentCursor) requestTaskCursor(selectedProjectId, delegatedParentCursor)
-  }, [delegatedParentCursor, requestTaskCursor, selectedProjectId])
+  // Requesting the cursor makes nextTaskCursorToRequest return null, which ends the render-time update.
+  if (selectedProjectId && delegatedParentCursor)
+    setTaskCursors(current => withRequestedTaskCursor(current, selectedProjectId, delegatedParentCursor))
 
-  useEffect(() => {
-    if (!revealSection) return
-    setCollapsedSections(current => {
-      if (!current.has(revealSection)) return current
-      const next = new Set(current)
-      next.delete(revealSection)
-      return next
-    })
-  }, [revealSection, selectedTaskId])
+  // Selecting a Delegated Task expands the section that holds its parent row, once per selection.
+  if (revealedFor.section !== revealSection || revealedFor.taskId !== selectedTaskId) {
+    setRevealedFor({ section: revealSection, taskId: selectedTaskId })
+    if (revealSection)
+      setCollapsedSections(current => {
+        if (!current.has(revealSection)) return current
+        const next = new Set(current)
+        next.delete(revealSection)
+        return next
+      })
+  }
 
   const newChat = () => {
     onSelectProject(null)

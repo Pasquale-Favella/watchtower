@@ -12,7 +12,7 @@ import {
   SquarePen,
   Upload,
 } from 'lucide-react'
-import { type PointerEvent, useEffect, useRef, useState } from 'react'
+import { type PointerEvent, useRef, useState } from 'react'
 
 import {
   AlertDialog,
@@ -29,6 +29,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/u
 import type { WorkspaceDeviceAction, WorkspaceDeviceScreenshot } from '@/shared/schemas/workspace-devices.js'
 
 import { useErrorToast } from '../error-toast.js'
+import { useDeviceViewportSize, useReportedDeviceTitle } from './use-device-panel-sync.js'
 import { useWorkspaceDeviceFrame, useWorkspaceDevices } from './use-workspace-devices.js'
 
 export interface WorkspaceDevicePanelProps {
@@ -95,8 +96,6 @@ export function WorkspaceDevicePanel({
   const [powerOff, setPowerOff] = useState(false)
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait')
   const viewportRef = useRef<HTMLDivElement>(null)
-  const [viewport, setViewport] = useState({ width: 0, height: 0 })
-  const titleRef = useRef(onTitleChange)
   const gesture = useRef<{
     readonly x: number
     readonly y: number
@@ -112,23 +111,9 @@ export function WorkspaceDevicePanel({
   if (device?.state === 'unauthorized') statusMessage = 'Accept the USB debugging prompt on the device, then refresh.'
   else if (device?.state === 'starting') statusMessage = 'The device is starting. This can take a minute.'
   else if (canBoot) statusMessage = ''
+  const viewport = useDeviceViewportSize(viewportRef, device?.id, device?.state)
   const scale = frame ? Math.min(viewport.width / frame.width, viewport.height / frame.height) : 0
-  useEffect(() => {
-    const host = viewportRef.current
-    if (!host) return
-    const observer = new ResizeObserver(entries => {
-      const entry = entries[0]
-      if (entry) setViewport({ width: entry.contentRect.width, height: entry.contentRect.height })
-    })
-    observer.observe(host)
-    return () => observer.disconnect()
-  }, [device?.id, device?.state])
-  useEffect(() => {
-    titleRef.current = onTitleChange
-  })
-  useEffect(() => {
-    titleRef.current?.(device?.name ?? 'Devices')
-  }, [device?.name])
+  useReportedDeviceTitle(onTitleChange, device?.name ?? 'Devices')
   const act = (action: WorkspaceDeviceAction) => {
     void devices.action(action)
   }

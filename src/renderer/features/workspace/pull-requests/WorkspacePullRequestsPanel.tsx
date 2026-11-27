@@ -2,6 +2,7 @@ import { ArrowLeft, ExternalLink, GitPullRequest, Plus, RefreshCw } from 'lucide
 import { useState } from 'react'
 
 import { Markdown } from '@/renderer/components/Markdown'
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import { SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -42,8 +43,8 @@ export function WorkspacePullRequestsPanel(props: WorkspacePullRequestsPanelProp
   const open = (number: number) => (props.onOpenPullRequest ? props.onOpenPullRequest(number) : setSelected(number))
   return number ? (
     <PullRequestDetail
-      {...props}
       key={`${props.scope.projectId}:${props.scope.checkoutId ?? ''}:${number}`}
+      {...props}
       number={number}
       onBack={props.number ? undefined : () => setSelected(null)}
     />
@@ -404,23 +405,22 @@ function PullRequestDetail(
               </p>
             )}
             {checks.data?.items.length === 0 && <p className="text-muted-foreground text-xs">No checks reported.</p>}
-            {checks.data?.items.map((check, index) => (
-              <div
-                key={`${check.name}:${index}`}
-                className="flex items-center gap-2 rounded-md border px-2 py-2 text-xs"
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  {check.name}
-                  {check.workflow ? ` · ${check.workflow}` : ''}
-                </span>
-                <span>{check.bucket || check.state}</span>
-                {check.link && (
-                  <Button size="xs" variant="ghost" onClick={() => check.link && commands.openExternal(check.link)}>
-                    Open
-                  </Button>
-                )}
-              </div>
-            ))}
+            {withOccurrenceKeys(checks.data?.items ?? [], check => `${check.name}:${check.workflow ?? ''}`).map(
+              ({ key, item: check }) => (
+                <div key={key} className="flex items-center gap-2 rounded-md border px-2 py-2 text-xs">
+                  <span className="min-w-0 flex-1 truncate">
+                    {check.name}
+                    {check.workflow ? ` · ${check.workflow}` : ''}
+                  </span>
+                  <span>{check.bucket || check.state}</span>
+                  {check.link && (
+                    <Button size="xs" variant="ghost" onClick={() => check.link && commands.openExternal(check.link)}>
+                      Open
+                    </Button>
+                  )}
+                </div>
+              ),
+            )}
             {checks.data?.truncated && <p className="text-muted-foreground text-xs">Showing the first 200 checks.</p>}
           </div>
         )}

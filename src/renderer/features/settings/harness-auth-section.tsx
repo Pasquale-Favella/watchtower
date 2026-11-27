@@ -1,9 +1,10 @@
 import { Check, Copy } from 'lucide-react'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
+import { useCopyResultNotice } from '@/renderer/components/use-copy-result-notice'
 import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
 import type { HarnessAuthResponse } from '@/shared/schemas/harness-auth.js'
 import { type HarnessDriver, harnessDriverInfo } from '@/shared/schemas/harness-drivers.js'
@@ -48,15 +49,8 @@ export function HarnessAuthSection({
   const action = useAction()
   const [chosenMethodId, setChosenMethodId] = useState('')
   const [draft, setDraft] = useState<InteractionDraft>({ key: '', values: {} })
-  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const copyTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
   // The copy result is a passing notice: it returns to the idle label after a moment, whether it worked or not.
-  const showCopy = (result: 'copied' | 'failed') => {
-    setCopy(result)
-    window.clearTimeout(copyTimer.current)
-    copyTimer.current = window.setTimeout(() => setCopy('idle'), COPIED_MS)
-  }
+  const { state: copy, show: showCopy } = useCopyResultNotice(COPIED_MS)
 
   const auth = store.state.data
   const loadError = store.state.error

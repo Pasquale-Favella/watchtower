@@ -31,6 +31,8 @@ const components: Components = {
 
 const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkFileLinks]
 
+const NO_REMARK_PLUGINS: NonNullable<StreamdownProps['remarkPlugins']> = []
+
 export interface MarkdownProps {
   children: string
   streaming?: boolean
@@ -42,7 +44,7 @@ export interface MarkdownProps {
 export const Markdown = memo(function Markdown({
   children,
   streaming = false,
-  remarkPlugins: additionalRemarkPlugins = [],
+  remarkPlugins: additionalRemarkPlugins = NO_REMARK_PLUGINS,
   components: additionalComponents,
   singleDollarMath = true,
 }: MarkdownProps): React.JSX.Element {

@@ -1,6 +1,6 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 
 import type { DraftTerminalTarget } from '@/shared/schemas/terminal.js'
 import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
@@ -36,9 +36,13 @@ export function useDraftPanelContext(projectId: ProjectId | null, enabled = true
   const [saved] = useState(() => readMap(DRAFT_CONTEXTS))
   const [fallback] = useState(() => crypto.randomUUID())
   const draftId = saved[projectId ?? 'scratch'] ?? fallback
+  const persist = useEffectEvent((key: string, id: string) => {
+    if (enabled) writeMap(DRAFT_CONTEXTS, { ...readMap(DRAFT_CONTEXTS), [key]: id })
+  })
+  const storageKey = projectId ?? 'scratch'
   useEffect(() => {
-    if (enabled) writeMap(DRAFT_CONTEXTS, { ...readMap(DRAFT_CONTEXTS), [projectId ?? 'scratch']: draftId })
-  }, [enabled, projectId, draftId])
+    persist(storageKey, draftId)
+  }, [enabled, storageKey, draftId])
   return useMemo(
     () => ({ target: { kind: 'draft', draftId, projectId }, key: `draft:${projectId ?? 'scratch'}:${draftId}` }),
     [projectId, draftId],

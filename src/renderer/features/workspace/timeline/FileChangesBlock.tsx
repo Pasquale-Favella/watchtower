@@ -1,5 +1,6 @@
 import { ChevronRightIcon, FileMinusIcon, FilePenLineIcon, FilePlusIcon } from 'lucide-react'
 
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
@@ -33,10 +34,10 @@ export function FileChangesBlock({ changes }: { readonly changes: readonly ToolF
         </div>
       )}
       <ul className="space-y-1.5" aria-label="Changed files">
-        {changes.map((change, index) => {
+        {withOccurrenceKeys(changes, change => change.path).map(({ key, item: change }) => {
           const { Icon, label, className } = changeKinds[change.kind]
           return (
-            <li key={`${change.path}:${index}`}>
+            <li key={key}>
               <Collapsible className="overflow-hidden rounded-md border">
                 <CollapsibleTrigger
                   disabled={!change.diff}

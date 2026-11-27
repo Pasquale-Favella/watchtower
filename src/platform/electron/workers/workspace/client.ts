@@ -698,7 +698,7 @@ async function openWorkspaceWorker(options: WorkspaceWorkerStoreOptions): Promis
   )
 
   // Opening the worker protocol is the composition root for its scoped fiber.
-  // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+  // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- opening the worker protocol is the composition root for its scoped fiber.
   fiber = Effect.runFork(program)
   fiber.addObserver(exit => {
     worker.off('error', onError)
@@ -725,7 +725,7 @@ async function openWorkspaceWorker(options: WorkspaceWorkerStoreOptions): Promis
     stop.resolve(undefined)
     let protocolClosed = true
     if (fiber) {
-      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- the terminate path interrupts the protocol fiber from a Promise-based shutdown.
       const interruption = Effect.runPromise(Fiber.interrupt(fiber))
       const interrupted = await waitWithin(interruption, cleanupDeadline - Date.now())
       protocolClosed = interrupted.completed
@@ -758,7 +758,7 @@ async function openWorkspaceWorker(options: WorkspaceWorkerStoreOptions): Promis
             Effect.raceFirst(activeClient['workspace-worker:shutdown'](undefined), awaitFailure),
             deadline - Date.now(),
           )
-          // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+          // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- the shutdown request is raced against failure and awaited as a Promise under a deadline.
           shutdownCompletion = Effect.runPromise(shutdown).then(
             () => undefined,
             () => undefined,
@@ -780,7 +780,7 @@ async function openWorkspaceWorker(options: WorkspaceWorkerStoreOptions): Promis
         if (!generationFailure && activeRequests > 0) failGeneration(transportFailure())
         stop.resolve(undefined)
 
-        // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+        // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- the scope-close path joins the protocol fiber as a Promise so it can race the deadline.
         const protocolCompletion = fiber ? Effect.runPromise(Fiber.await(fiber)) : Promise.resolve(undefined)
         let needsForce = expiredBeforeScopeClose
         if (!needsForce && fiber) {
@@ -802,7 +802,7 @@ async function openWorkspaceWorker(options: WorkspaceWorkerStoreOptions): Promis
             if (!shutdownSettled.completed) throw cleanupFailure()
           }
           if (fiber) {
-            // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+            // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- the force-termination path interrupts the protocol fiber inside Promise-based cleanup.
             const interruption = Effect.runPromise(Fiber.interrupt(fiber))
             const interrupted = await waitWithin(interruption, terminationDeadline - Date.now())
             const joined = await waitWithin(protocolCompletion, terminationDeadline - Date.now())

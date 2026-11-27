@@ -46,7 +46,10 @@ function ownTaskSignal(runtime: WorkspaceTaskRuntimeSummary): TaskSignal | null 
       return attention('Waiting for input', 'question')
     case 'interruptRequested':
       return working('Stopping', 'stopping')
-    default:
+    case null:
+    case 'failed':
+    case 'completed':
+    case 'interrupted':
       return null
   }
 }

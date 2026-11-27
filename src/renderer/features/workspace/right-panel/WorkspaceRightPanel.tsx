@@ -9,9 +9,7 @@ import { cn } from '@/renderer/shared/lib/utils'
 import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
 import { showErrorToast } from '../error-toast.js'
-import { isMac } from '../platform-labels.js'
 import { ReviewCommentsProvider } from '../review/ReviewCommentsProvider.js'
-import { isTerminalFocusTarget } from '../terminal/terminal-keys.js'
 import type { WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
 import { closePanelSurfaces } from './close-panel-surfaces.js'
 import { DiffTab } from './DiffTab.js'
@@ -23,7 +21,6 @@ import {
   clampRightPanelWidth,
   readRightPanelWidth,
   RIGHT_PANEL_MIN_WIDTH,
-  RIGHT_PANEL_WIDE_BREAKPOINT,
   type RightPanelSurface,
   surfaceKind,
   surfaceResource,
@@ -32,8 +29,13 @@ import {
 import { PanelLauncher, RightPanelTabs } from './RightPanelTabs.js'
 import { useFlushFileEdits } from './use-file-edit-session.js'
 import { type RightPanelControls, useRightPanel } from './use-right-panel.js'
+import {
+  useInspectionRevision,
+  usePanelCloseShortcut,
+  usePanelReviewCommentReveal,
+  useWideViewport,
+} from './use-right-panel-sync.js'
 
-const REFRESH_DEBOUNCE_MS = 250
 const KEYBOARD_RESIZE_STEP = 16
 
 export interface WorkspaceRightPanelProps {
@@ -98,19 +100,13 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
   const [mountedSurfaces, setMountedSurfaces] = useState<ReadonlySet<RightPanelSurface>>(() => new Set())
   const activeSurface = controls.active
   const [reveal, setReveal] = useState<{ readonly path: string; readonly line: number } | null>(null)
-  useEffect(() => {
-    function revealComment(event: Event): void {
-      const detail = (event as CustomEvent<{ ownerKey: string; path: string; line: number; mode: string }>).detail
-      if (detail.ownerKey !== props.reviewOwnerKey) return
-      if (detail.mode === 'diff' && diffAvailable) controls.openSurface('diff')
-      else {
-        setReveal({ path: detail.path, line: detail.line })
-        controls.openFile(detail.path)
-      }
+  usePanelReviewCommentReveal(props.reviewOwnerKey, detail => {
+    if (detail.mode === 'diff' && diffAvailable) controls.openSurface('diff')
+    else {
+      setReveal({ path: detail.path, line: detail.line })
+      controls.openFile(detail.path)
     }
-    window.addEventListener('watchtower:reveal-review-comment', revealComment)
-    return () => window.removeEventListener('watchtower:reveal-review-comment', revealComment)
-  }, [controls, diffAvailable, props.reviewOwnerKey])
+  })
   const staleDiff = !diffAvailable && controls.surfaces.includes('diff')
   const closeStaleDiff = controls.closeSurface
   useEffect(() => {
@@ -155,33 +151,10 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
     [beforeCloseSurface, controls, onCloseSurface],
   )
 
-  useEffect(() => {
-    if (!controls.open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        !mod ||
-        event.altKey ||
-        event.shiftKey ||
-        event.code !== 'KeyW' ||
-        isTerminalFocusTarget(event.target)
-      )
-        return
-      if (
-        document.querySelector(
-          '[data-slot="dropdown-menu-content"]:not([data-closed]),[data-slot="alert-dialog-content"],[data-slot="dialog-content"]',
-        )
-      )
-        return
-      event.preventDefault()
-      if (controls.active) void closeSurfaces([controls.active])
-      else controls.setOpen(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [closeSurfaces, controls])
+  usePanelCloseShortcut(controls.open, () => {
+    if (controls.active) void closeSurfaces([controls.active])
+    else controls.setOpen(false)
+  })
 
   const launcher = {
     canInspect: scope !== null,
@@ -413,56 +386,4 @@ function InlinePanel({
       {children}
     </aside>
   )
-}
-
-/**
- * Bumps the revision once per refreshKey change and once per window focus, each debounced. Callers reload
- * their data when the revision changes, and the refresh button bumps it immediately.
- */
-function useInspectionRevision(open: boolean, refreshKey: number) {
-  const [revision, setRevision] = useState(0)
-  const bump = useCallback(() => setRevision(value => value + 1), [])
-  const lastRefreshKey = useRef(refreshKey)
-
-  useEffect(() => {
-    if (lastRefreshKey.current === refreshKey) return
-    lastRefreshKey.current = refreshKey
-    const timer = window.setTimeout(bump, REFRESH_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [refreshKey, bump])
-
-  useEffect(() => {
-    if (!open) return
-    let timer: number | undefined
-    const onFocus = () => {
-      window.clearTimeout(timer)
-      timer = window.setTimeout(bump, REFRESH_DEBOUNCE_MS)
-    }
-    window.addEventListener('focus', onFocus)
-    window.addEventListener('watchtower:checkout-files-changed', onFocus)
-    return () => {
-      window.removeEventListener('focus', onFocus)
-      window.removeEventListener('watchtower:checkout-files-changed', onFocus)
-      window.clearTimeout(timer)
-    }
-  }, [open, bump])
-
-  return { revision, refresh: bump }
-}
-
-/** Inline placement needs the wide layout; narrower windows use the sheet. */
-function useWideViewport(): boolean {
-  const query = `(min-width: ${RIGHT_PANEL_WIDE_BREAKPOINT}px)`
-  const [wide, setWide] = useState(() =>
-    typeof window === 'undefined' || typeof window.matchMedia !== 'function' ? true : window.matchMedia(query).matches,
-  )
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
-    const media = window.matchMedia(query)
-    const update = () => setWide(media.matches)
-    update()
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [query])
-  return wide
 }

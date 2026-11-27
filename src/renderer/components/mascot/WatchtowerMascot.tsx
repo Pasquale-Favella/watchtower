@@ -49,7 +49,12 @@ function MoodMark({ mood }: { mood: MascotMood }): React.JSX.Element | null {
       )
     case 'delegating':
       return <circle data-mascot-mark="" cx="1050" cy="180" r="52" />
-    default:
+    case 'idle':
+    case 'queued':
+    case 'starting':
+    case 'stopping':
+    case 'approval':
+    case 'done':
       return null
   }
 }

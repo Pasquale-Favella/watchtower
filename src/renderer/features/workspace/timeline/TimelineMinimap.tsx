@@ -1,6 +1,6 @@
 import type { LegendListRef } from '@legendapp/list/react'
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
@@ -17,6 +17,7 @@ import {
   TIMELINE_MINIMAP_MIN_ITEMS,
   type TimelineMinimapItem,
 } from './timeline-minimap.js'
+import { useMinimapDragRelease, useMinimapViewportSync } from './use-timeline-minimap-sync.js'
 
 const LINE_HEIGHT_PX = 16
 const STEP_BUTTON_CLASS =
@@ -98,41 +99,9 @@ export function TimelineMinimap({
     )
   }, [items, list])
 
-  useLayoutEffect(() => {
-    if (!enabled) return
-    const viewport = list()?.getScrollableNode()
-    if (!viewport) return
-    let frame = 0
-    const schedule = () => {
-      if (frame) return
-      frame = requestAnimationFrame(() => {
-        frame = 0
-        refresh()
-      })
-    }
-    schedule()
-    viewport.addEventListener('scroll', schedule, { passive: true })
-    const observer = new ResizeObserver(schedule)
-    observer.observe(viewport)
-    const content = viewport.firstElementChild
-    if (content) observer.observe(content)
-    return () => {
-      cancelAnimationFrame(frame)
-      viewport.removeEventListener('scroll', schedule)
-      observer.disconnect()
-    }
-  }, [enabled, list, refresh])
-
-  useEffect(() => {
-    if (!dragging) return
-    const release = () => setDragging(false)
-    window.addEventListener('pointerup', release)
-    window.addEventListener('blur', release)
-    return () => {
-      window.removeEventListener('pointerup', release)
-      window.removeEventListener('blur', release)
-    }
-  }, [dragging])
+  useMinimapViewportSync(enabled, list, refresh)
+  const releaseDrag = useCallback(() => setDragging(false), [])
+  useMinimapDragRelease(dragging, releaseDrag)
 
   if (!enabled) return null
 
@@ -221,7 +190,7 @@ export function TimelineMinimap({
         />
         <Tooltip disableHoverablePopup disabled={!interactive || dragging}>
           <TooltipTrigger
-            render={<button />}
+            render={<button type="button" />}
             closeOnClick={false}
             ref={rail}
             type="button"

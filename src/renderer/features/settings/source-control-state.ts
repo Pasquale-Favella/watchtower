@@ -27,7 +27,7 @@ export function githubSummary(cli: GitHubCliState | null): string {
       return 'Sign in with gh auth login on this computer, then rescan.'
     case 'unavailable':
       return 'Requires GitHub CLI (gh).'
-    default:
+    case null:
       return 'Checking GitHub CLI…'
   }
 }

@@ -1,6 +1,6 @@
 import { differenceInMinutes } from 'date-fns'
 import { Archive, ArchiveRestore, Pencil } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
@@ -83,7 +83,13 @@ export function SidebarTaskRow({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(task.title)
   const [error, setError] = useState<string | null>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  // The rename input exists only while editing, so it takes focus with its text selected as soon as it mounts.
+  const attachInput = useCallback((input: HTMLInputElement | null) => {
+    inputRef.current = input
+    input?.focus()
+    input?.select()
+  }, [])
   const rowRef = useRef<HTMLLIElement>(null)
   const committing = useRef(false)
   const settled = useRef(false)
@@ -109,12 +115,6 @@ export function SidebarTaskRow({
   const slim = section === 'completed' || section === 'archived'
   let tooltipState = `Task lifecycle · ${taskLifecycleLabel(task.status)}`
   if (label) tooltipState = sectionLabel === label ? label : `${sectionLabel} · ${label}`
-
-  useEffect(() => {
-    if (!editing) return
-    inputRef.current?.focus()
-    inputRef.current?.select()
-  }, [editing])
 
   useEffect(() => {
     if (revealForTaskId) rowRef.current?.scrollIntoView({ block: 'nearest' })
@@ -166,7 +166,7 @@ export function SidebarTaskRow({
       <div className="relative flex items-center">
         {editing ? (
           <Input
-            ref={inputRef}
+            ref={attachInput}
             aria-label={`Rename chat ${task.title}`}
             value={draft}
             aria-invalid={error ? true : undefined}

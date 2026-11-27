@@ -1,6 +1,8 @@
 import { useId } from 'react'
 import { Area, AreaChart, ResponsiveContainer, Tooltip } from 'recharts'
 
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
+
 /** A labeled sparkline point: `v` plots, `label` names the day in tooltips. */
 export type SparkPoint = { v: number; label: string }
 
@@ -48,8 +50,8 @@ export function Sparkline({
     return (
       <div className={className} style={{ height }} aria-hidden="true">
         <div className="flex h-full items-end gap-[3px]">
-          {data.slice(-24).map((_, i) => (
-            <div key={i} className="bg-muted h-[3px] w-full min-w-[2px] rounded-full" />
+          {withOccurrenceKeys(data.slice(-24), point => point.label).map(({ key }) => (
+            <div key={key} className="bg-muted h-[3px] w-full min-w-[2px] rounded-full" />
           ))}
         </div>
       </div>

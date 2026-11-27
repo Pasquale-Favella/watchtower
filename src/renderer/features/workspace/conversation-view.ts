@@ -298,7 +298,12 @@ function observeRun(
       return
     case 'driverEvent':
       break
-    default:
+    case 'contextHandoff':
+    case 'sideChatBringBack':
+    case 'requestResponseRecorded':
+    case 'requestResponseSettled':
+    case 'steerRecorded':
+    case 'steerSettled':
       return
   }
   if (!driver) return
@@ -337,7 +342,15 @@ function observeRun(
     case 'toolCompleted':
       run.lastOutput = 'tool'
       break
-    default:
+    case 'media':
+    case 'capabilitiesUpdated':
+    case 'goalUpdated':
+    case 'goalTurnStarted':
+    case 'goalTurnCompleted':
+    case 'planUpdated':
+    case 'sessionMetadataUpdated':
+    case 'usageReported':
+    case 'nativeNotice':
       break
   }
 }
@@ -824,7 +837,8 @@ export function eventSummary(event: WorkspaceExecutionEvent): string {
       return 'Follow-up delivery updated'
     case 'driverEvent':
       return 'Agent activity'
-    default:
+    case 'contextHandoff':
+    case 'sideChatBringBack':
       return 'Run activity'
   }
 }
@@ -863,7 +877,10 @@ export function driverEventSummary(event: AgentDriverEvent): string {
       return 'Usage reported'
     case 'nativeNotice':
       return 'Agent notice'
-    default:
+    case 'goalUpdated':
+    case 'goalTurnStarted':
+    case 'goalTurnCompleted':
+    case 'sessionMetadataUpdated':
       return 'Agent activity'
   }
 }

@@ -1,11 +1,11 @@
 import { Extension, type JSONContent, mergeAttributes, Node } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { Plugin as ProseMirrorPlugin } from '@tiptap/pm/state'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { EditorContent, type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { createContext, type Ref, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react'
+import { createContext, type Ref, useContext, useEffect, useImperativeHandle, useRef } from 'react'
 
 import {
   Popover,
@@ -22,6 +22,13 @@ import { type PromptInlineToken, type PromptSegment, splitPromptTokens } from '.
 import { PromptAnnotationChip } from './PromptAnnotationChip.js'
 import { PromptAttachmentChip } from './PromptAttachmentChip.js'
 import { PromptReferenceChip, promptReferenceChipClass } from './PromptReferenceChip.js'
+import {
+  editorAttributes,
+  markdownRichTextKey,
+  usePromptEditorAttributes,
+  usePromptEditorRefSync,
+  usePromptEditorRichText,
+} from './use-prompt-editor-sync.js'
 
 export type PromptInputSelection = {
   readonly start: number
@@ -83,8 +90,6 @@ type PromptDocument = {
 
 type PromptEditorInstance = NonNullable<ReturnType<typeof useEditor>>
 
-const PROMPT_EDITOR_CLASS =
-  'text-foreground max-h-60 min-h-24 w-full overflow-y-auto rounded-t-2xl bg-transparent p-3.5 text-[13px] leading-relaxed outline-none'
 const PROMPT_MENTION_CLASS = `${promptReferenceChipClass('file')} data-[selected=true]:bg-accent data-[selected=true]:ring-ring/50 data-[selected=true]:ring-1`
 
 function PromptMentionView({ node, selected }: NodeViewProps): React.JSX.Element {
@@ -319,8 +324,6 @@ const PROMPT_EXTENSIONS = [
   PromptAttachment,
   PromptSkill,
 ]
-
-const markdownRichTextKey = new PluginKey<boolean>('prompt-markdown-rich-text')
 
 function markdownDecorationPlugin(): ProseMirrorPlugin[] {
   return [
@@ -654,23 +657,6 @@ function selectionRange(document: PromptDocument, from: number, to: number): Pro
   }
 }
 
-function editorAttributes(
-  props: Pick<Props, 'placeholder' | 'describedBy' | 'controls' | 'expanded' | 'activeDescendant'>,
-): Record<string, string> {
-  return {
-    class: PROMPT_EDITOR_CLASS,
-    role: 'textbox',
-    'aria-label': 'Prompt',
-    'aria-multiline': 'true',
-    'aria-autocomplete': 'list',
-    'aria-placeholder': props.placeholder,
-    ...(props.describedBy ? { 'aria-describedby': props.describedBy } : {}),
-    ...(props.controls ? { 'aria-controls': props.controls } : {}),
-    'aria-expanded': String(props.expanded),
-    ...(props.activeDescendant ? { 'aria-activedescendant': props.activeDescendant } : {}),
-  }
-}
-
 export function WorkspacePromptEditor(props: Props): React.JSX.Element {
   const propsRef = useRef(props)
   const editorRef = useRef<PromptEditorInstance | null>(null)
@@ -727,9 +713,7 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
     [],
   )
 
-  useLayoutEffect(() => {
-    editorRef.current = editor
-  }, [editor])
+  usePromptEditorRefSync(editorRef, editor)
 
   useImperativeHandle(
     props.inputRef,
@@ -784,9 +768,7 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
     [],
   )
 
-  useLayoutEffect(() => {
-    propsRef.current = props
-  }, [props])
+  usePromptEditorRefSync(propsRef, props)
 
   const { skills, commands, attachments, hideFileMentions, value } = props
   useEffect(() => {
@@ -804,27 +786,19 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
     acceptedValueRef.current = value
   }, [editor, value, skills, commands, attachments, hideFileMentions])
 
-  useEffect(() => {
-    if (!editor) return
-    editor.view.setProps({
-      attributes: editorAttributes({
-        placeholder: props.placeholder,
-        describedBy: props.describedBy,
-        controls: props.controls,
-        expanded: props.expanded,
-        activeDescendant: props.activeDescendant,
-      }),
-    })
-  }, [editor, props.activeDescendant, props.controls, props.describedBy, props.expanded, props.placeholder])
+  usePromptEditorAttributes(editor, {
+    placeholder: props.placeholder,
+    describedBy: props.describedBy,
+    controls: props.controls,
+    expanded: props.expanded,
+    activeDescendant: props.activeDescendant,
+  })
 
   useEffect(() => {
     if (props.autoFocus) editor?.commands.focus('end')
   }, [editor, props.autoFocus])
 
-  useLayoutEffect(() => {
-    if (!editor) return
-    editor.view.dispatch(editor.state.tr.setMeta(markdownRichTextKey, props.richText !== false))
-  }, [editor, props.richText])
+  usePromptEditorRichText(editor, props.richText !== false)
 
   return (
     <div className="relative min-h-24">

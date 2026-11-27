@@ -1,7 +1,7 @@
 import { type CodeViewItem, type FileContents, type LineAnnotation, type SelectedLineRange } from '@pierre/diffs'
 import { Editor, type EditorFactory } from '@pierre/diffs/edit'
 import { CodeView, type CodeViewHandle, EditProvider } from '@pierre/diffs/react'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import {
   AnnotationComment,
@@ -13,6 +13,7 @@ import { REVIEW_CODE_CSS, reviewVersion, useCodeTheme } from '../review/use-code
 import { useReviewComments } from '../review/use-review-comments.js'
 import { CodeWorkerBoundary } from './CodeWorkerBoundary.js'
 import { useCodeWorkerFallback } from './use-code-worker-status.js'
+import { useOutsidePointerDown, useRevealLine, useRevealReviewComment } from './use-review-code-view-sync.js'
 
 const createEditor: EditorFactory<ReviewAnnotationGroup, undefined> = (type, options, key) =>
   new Editor(type, options, key)
@@ -119,36 +120,12 @@ function ReviewCodeSurfaceContent(props: ReviewCodeSurfaceProps): React.JSX.Elem
     setSelectedLines(null)
   }
 
-  useEffect(() => {
-    const line = props.revealLine
-    if (line == null) return
-    const frame = requestAnimationFrame(() =>
-      viewer.current?.scrollTo({ id, type: 'line', lineNumber: line, align: 'center' }),
-    )
-    return () => cancelAnimationFrame(frame)
-  }, [props.revealLine, id])
-
-  useEffect(() => {
-    function revealComment(event: Event): void {
-      const detail = (event as CustomEvent<{ ownerKey: string; path: string; line: number }>).detail
-      if (detail.ownerKey !== review.ownerKey || detail.path !== props.path) return
-      requestAnimationFrame(() =>
-        viewer.current?.scrollTo({ id, type: 'line', lineNumber: detail.line, align: 'center' }),
-      )
-    }
-    window.addEventListener('watchtower:reveal-review-comment', revealComment)
-    return () => window.removeEventListener('watchtower:reveal-review-comment', revealComment)
-  }, [id, props.path, review.ownerKey])
-
-  useEffect(() => {
-    function dismiss(event: PointerEvent): void {
-      if (draft || event.composedPath().some(node => node === root.current)) return
-      viewer.current?.clearSelectedLines()
-      setSelectedLines(null)
-    }
-    document.addEventListener('pointerdown', dismiss)
-    return () => document.removeEventListener('pointerdown', dismiss)
-  }, [draft])
+  useRevealLine(viewer, id, props.revealLine)
+  useRevealReviewComment(viewer, id, review.ownerKey, props.path)
+  useOutsidePointerDown(root, draft === null, () => {
+    viewer.current?.clearSelectedLines()
+    setSelectedLines(null)
+  })
 
   return (
     <EditProvider createEditor={createEditor}>

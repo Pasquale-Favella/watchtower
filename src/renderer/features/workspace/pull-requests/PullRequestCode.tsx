@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import { SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonCode } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -19,6 +20,13 @@ interface Props {
   readonly onPathChange: (path: string) => void
   readonly onReference: (text: string) => void
   readonly onAddReviewComment: (path: string, line: number, side: 'LEFT' | 'RIGHT') => void
+}
+
+type SplitRow = ReturnType<typeof splitDiffRows>[number]
+
+function splitRowKey(row: SplitRow): string {
+  if (row.kind !== 'lines') return `text:${row.text}`
+  return `${row.before?.oldNumber ?? ''}:${row.after?.newNumber ?? ''}`
 }
 
 export function PullRequestCode(props: Props): React.JSX.Element {
@@ -86,12 +94,15 @@ export function PullRequestCode(props: Props): React.JSX.Element {
         <div className="border-border overflow-auto rounded-md border" aria-label="Pull request diff">
           <div className={cn('min-w-full font-mono text-[11px] leading-5', !wrap && 'w-max')}>
             {layout === 'unified'
-              ? parsed.hunks.map((hunk, hunkIndex) => (
-                  <div key={hunkIndex}>
+              ? withOccurrenceKeys(parsed.hunks, hunk => hunk.header).map(({ key: hunkKey, item: hunk }) => (
+                  <div key={hunkKey}>
                     <div className="bg-muted text-muted-foreground px-2">{hunk.header}</div>
-                    {hunk.lines.slice(0, maxRows).map((line, index) => (
+                    {withOccurrenceKeys(
+                      hunk.lines.slice(0, maxRows),
+                      line => `${line.oldNumber ?? ''}:${line.newNumber ?? ''}`,
+                    ).map(({ key, item: line }) => (
                       <div
-                        key={index}
+                        key={key}
                         className={cn(
                           'flex',
                           line.kind === 'addition' && 'bg-success/15',
@@ -143,13 +154,13 @@ export function PullRequestCode(props: Props): React.JSX.Element {
                     ))}
                   </div>
                 ))
-              : split.slice(0, maxRows).map((row, index) =>
+              : withOccurrenceKeys(split.slice(0, maxRows), splitRowKey).map(({ key, item: row }) =>
                   row.kind !== 'lines' ? (
-                    <div key={index} className="bg-muted text-muted-foreground px-2">
+                    <div key={key} className="bg-muted text-muted-foreground px-2">
                       {row.text}
                     </div>
                   ) : (
-                    <div key={index} className="grid grid-cols-2">
+                    <div key={key} className="grid grid-cols-2">
                       {(['before', 'after'] as const).map(side => {
                         const line = row[side]
                         const number = side === 'before' ? line?.oldNumber : line?.newNumber

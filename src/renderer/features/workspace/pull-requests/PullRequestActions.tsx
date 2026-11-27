@@ -1,6 +1,7 @@
 import { MoreHorizontal } from 'lucide-react'
 import { useState } from 'react'
 
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -375,8 +376,11 @@ export function PullRequestReviewDialog(
           {comments.length > 0 && (
             <div className="space-y-1 text-xs">
               <p>{comments.length} pending review comments</p>
-              {comments.map((comment, index) => (
-                <div key={index} className="flex items-center gap-2 rounded border px-2 py-1">
+              {withOccurrenceKeys(
+                comments,
+                comment => `${comment.path}:${comment.line}:${comment.side}:${comment.body}`,
+              ).map(({ key, item: comment, index }) => (
+                <div key={key} className="flex items-center gap-2 rounded border px-2 py-1">
                   <span className="min-w-0 flex-1 truncate">
                     {comment.path}:{comment.line} · {comment.body}
                   </span>

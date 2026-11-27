@@ -364,11 +364,11 @@ export function CheckoutStrip({
             onSelect={onBranchSelect}
           />
         )}
-        {trailing && (
+        {trailing ? (
           <div className={cn('flex items-center', layout === 'details' ? 'min-w-0' : 'ms-auto shrink-0')}>
             {trailing}
           </div>
-        )}
+        ) : null}
       </div>
       {error && (
         <p

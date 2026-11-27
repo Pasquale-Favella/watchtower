@@ -1,6 +1,7 @@
 import { ChevronRightIcon, MessageCircleQuestionIcon, ShieldQuestionIcon } from 'lucide-react'
 
 import { Markdown } from '@/renderer/components/Markdown'
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { cn } from '@/renderer/shared/lib/utils'
 
@@ -98,14 +99,16 @@ export function RequestRow({
                     <dd className="mt-2">
                       {answers.length > 0 ? (
                         <ul aria-label="Submitted answers" className="flex flex-wrap gap-1.5">
-                          {answers.map((answer, index) => (
-                            <li
-                              key={`${question.id}:${index}`}
-                              className="bg-primary/10 rounded-md px-2 py-1 break-words whitespace-pre-wrap"
-                            >
-                              {answer}
-                            </li>
-                          ))}
+                          {withOccurrenceKeys(answers, answer => `${question.id}:${answer}`).map(
+                            ({ key, item: answer }) => (
+                              <li
+                                key={key}
+                                className="bg-primary/10 rounded-md px-2 py-1 break-words whitespace-pre-wrap"
+                              >
+                                {answer}
+                              </li>
+                            ),
+                          )}
                         </ul>
                       ) : question.options.length > 0 ? (
                         <ul className="text-muted-foreground space-y-1">

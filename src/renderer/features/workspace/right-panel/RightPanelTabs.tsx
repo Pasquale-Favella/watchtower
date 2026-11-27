@@ -12,7 +12,7 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react'
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
@@ -31,6 +31,7 @@ import { SideChatTabLabel } from '../side-chat/SideChatTabLabel.js'
 import { sideChatTabName } from '../side-chat/status.js'
 import { type RightPanelSurface, surfaceKind, surfaceLabel, surfaceResource } from './right-panel-state.js'
 import type { RightPanelControls } from './use-right-panel.js'
+import { useActiveTabInView, useTabStripOverflow } from './use-right-panel-tab-strip.js'
 
 export function SurfaceIcon({ surface }: { readonly surface: RightPanelSurface }): React.JSX.Element {
   const icons = {
@@ -146,36 +147,13 @@ export function RightPanelTabs(props: Props): React.JSX.Element {
   const viewport = useRef<HTMLDivElement>(null)
   const buttons = useRef(new Map<RightPanelSurface, HTMLButtonElement>())
   const dragged = useRef<RightPanelSurface | null>(null)
-  const [overflow, setOverflow] = useState({ left: false, right: false })
   const [menuOpen, setMenuOpen] = useState(false)
   const [dismissedRequest, setDismissedRequest] = useState(controls.addMenuRequest)
   const launcherOpen = menuOpen || controls.addMenuRequest !== dismissedRequest
   const sideChatTabs = useSideChatTabs()
 
-  const measure = () => {
-    const element = viewport.current
-    if (!element) return
-    const next = {
-      left: element.scrollLeft > 1,
-      right: element.scrollLeft + element.clientWidth < element.scrollWidth - 1,
-    }
-    setOverflow(previous => (previous.left === next.left && previous.right === next.right ? previous : next))
-  }
-  useEffect(() => {
-    const element = viewport.current
-    if (!element) return
-    const frame = requestAnimationFrame(measure)
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    for (const child of element.children) observer.observe(child)
-    return () => {
-      cancelAnimationFrame(frame)
-      observer.disconnect()
-    }
-  }, [controls.surfaces.length])
-  useEffect(() => {
-    if (controls.active) buttons.current.get(controls.active)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [controls.active])
+  const { overflow, measure } = useTabStripOverflow(viewport, controls.surfaces.length)
+  useActiveTabInView(buttons, controls.active)
 
   const keyDown = (event: KeyboardEvent<HTMLButtonElement>, surface: RightPanelSurface) => {
     const index = controls.surfaces.indexOf(surface)

@@ -62,15 +62,21 @@ function useWorkspaceLifetime() {
   }, [registry])
 }
 
+/** Holds the slot's query open while a request is active; an idle slot holds nothing. */
+function retainWorkspaceQueryWhenActive<Request, Value, Error>(
+  registry: Parameters<typeof retainWorkspaceQuery>[0],
+  slot: RpcQuerySlot<Request, Value, Error> | null,
+): (() => void) | undefined {
+  return slot === null ? undefined : retainWorkspaceQuery(registry, slot)
+}
+
 function useWorkspaceQuery<Request, Value, Error>(slot: RpcQuerySlot<Request, Value, Error>, request: Request | null) {
   useWorkspaceLifetime()
   const registry = useContext(RegistryContext)
   const overrides = useContext(WorkspaceQueryScopeContext)
   const selectedSlot = (overrides?.get(slot) as RpcQuerySlot<Request, Value, Error> | undefined) ?? slot
-  const active = request !== null
-  useEffect(() => {
-    if (active) return retainWorkspaceQuery(registry, selectedSlot)
-  }, [registry, selectedSlot, active])
+  const retained = request === null ? null : selectedSlot
+  useEffect(() => retainWorkspaceQueryWhenActive(registry, retained), [registry, retained])
   return useRemoteQuery(selectedSlot, request, workspaceQueryKey)
 }
 

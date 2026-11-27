@@ -129,7 +129,7 @@ export function WorkspaceConversationDetails({
                 {snapshot.error}
               </p>
             )}
-            {children && <DetailsSection label="Conversations">{children}</DetailsSection>}
+            {children ? <DetailsSection label="Conversations">{children}</DetailsSection> : null}
             {!taskId && !projectId && (
               <p className="text-muted-foreground px-4.5 py-3 text-xs">Select a project to see workspace actions.</p>
             )}

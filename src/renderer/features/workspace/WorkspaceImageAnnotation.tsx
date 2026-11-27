@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
 import type { PromptAnnotation } from '@/shared/schemas/prompt-context.js'
@@ -128,25 +129,26 @@ export function WorkspaceImageAnnotation({ image, onClose, onAdd, onPickAnother 
         </p>
         {previous.length > 0 && (
           <div aria-label="Previously picked elements" className="flex flex-wrap gap-3">
-            {(image.previous ?? []).map((target, index) =>
-              removedTargets.includes(index) ? null : (
-                <div key={index} className="relative rounded-md border p-2">
-                  <img
-                    src={target.dataUrl}
-                    alt={`Picked element ${index + 1}`}
-                    className="h-20 max-w-48 object-contain"
-                  />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={pending}
-                    aria-label={`Remove picked element ${index + 1}`}
-                    onClick={() => setRemovedTargets(current => [...current, index])}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              ),
+            {withOccurrenceKeys(image.previous ?? [], target => `${target.browser?.pageUrl ?? ''}:${target.text}`).map(
+              ({ key, item: target }, index) =>
+                removedTargets.includes(index) ? null : (
+                  <div key={key} className="relative rounded-md border p-2">
+                    <img
+                      src={target.dataUrl}
+                      alt={`Picked element ${index + 1}`}
+                      className="h-20 max-w-48 object-contain"
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={pending}
+                      aria-label={`Remove picked element ${index + 1}`}
+                      onClick={() => setRemovedTargets(current => [...current, index])}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                ),
             )}
           </div>
         )}
@@ -178,16 +180,19 @@ export function WorkspaceImageAnnotation({ image, onClose, onAdd, onPickAnother 
               draggable={false}
               className="max-h-[55vh] max-w-full rounded-md border object-contain"
             />
-            {(region || image.regions?.length) && (
+            {region !== null || (image.regions?.length ?? 0) > 0 ? (
               <svg
                 className="pointer-events-none absolute inset-0 size-full"
                 viewBox="0 0 100 100"
                 preserveAspectRatio="none"
                 aria-hidden="true"
               >
-                {image.regions?.map((selected, index) => (
+                {withOccurrenceKeys(
+                  image.regions ?? [],
+                  selected => `${selected.x}:${selected.y}:${selected.width}:${selected.height}`,
+                ).map(({ key, item: selected }) => (
                   <rect
-                    key={index}
+                    key={key}
                     x={selected.x * 100}
                     y={selected.y * 100}
                     width={selected.width * 100}
@@ -211,7 +216,7 @@ export function WorkspaceImageAnnotation({ image, onClose, onAdd, onPickAnother 
                   />
                 )}
               </svg>
-            )}
+            ) : null}
           </div>
         </div>
         <textarea

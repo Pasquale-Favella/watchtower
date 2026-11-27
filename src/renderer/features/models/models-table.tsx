@@ -11,6 +11,7 @@ import {
   type ModelTaskGroup,
 } from '@/renderer/shared/lib/models'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/renderer/components/ui/table'
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import type { ModelReportRow } from '@/shared/schemas/models.js'
 import {
   AddAliasButton,
@@ -85,10 +86,10 @@ export function ModelsTable({
         <MetricHeaders firstLabel="Model" />
       </TableHeader>
       <TableBody>
-        {rows.map((row, index) => {
+        {withOccurrenceKeys(rows, row => `${row.provider}-${row.model}`).map(({ key, item: row }) => {
           const unpriced = isUnpriced(row)
           return (
-            <TableRow key={`${row.provider}-${row.model}-${index}`}>
+            <TableRow key={key}>
               <TableCell className={cn('text-foreground text-[12px] font-medium', cellClass(row))}>
                 <span className="flex items-center gap-2">
                   <ModelDot model={row.modelDisplayName || row.model} />
@@ -192,8 +193,8 @@ function ModelsByTaskGroup({
           {unpriced ? '—' : total.savingsUSD > 0 ? formatUsd(total.savingsUSD) : formatUsd(0)}
         </TableCell>
       </TableRow>
-      {group.rows.map((row, index) => (
-        <TableRow key={`${row.category ?? 'all'}-${index}`}>
+      {withOccurrenceKeys(group.rows, row => row.category ?? 'all').map(({ key, item: row }) => (
+        <TableRow key={key}>
           <TableCell className={cn('text-muted-foreground text-[11.5px]', cellClass(row))}>
             {categoryLabel(row.category)}
           </TableCell>
