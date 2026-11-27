@@ -1,5 +1,6 @@
 import { FileTree, useFileTreeSelector } from '@pierre/trees/react'
 import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
+import { memo } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import type { CheckoutScope, DiffFile } from '@/shared/schemas/checkout-inspection.js'
@@ -17,7 +18,8 @@ interface Props {
   readonly onReferencePath?: ((path: string) => void) | undefined
 }
 
-export function DiffFileTree(props: Props): React.JSX.Element {
+/** Memoized: the parent passes stable callbacks, so it re-renders only when the files or the selection change. */
+export const DiffFileTree = memo(function DiffFileTree(props: Props): React.JSX.Element {
   const theme = useCodeTheme()
   const { model, presentation } = useDiffFileTree(props.files, props.selectedPath, props.onSelectFile)
   const allExpanded = useFileTreeSelector(model, current =>
@@ -76,7 +78,7 @@ export function DiffFileTree(props: Props): React.JSX.Element {
       />
     </div>
   )
-}
+})
 
 interface MenuProps extends Omit<Props, 'files' | 'selectedPath'> {
   readonly path: string

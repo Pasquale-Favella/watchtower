@@ -47,6 +47,42 @@ export function useCodeProcessingClient(): CodeProcessingClient {
   )
 }
 
+interface PendingMetadata {
+  readonly file: DiffFile
+  readonly patch: FilePatch
+}
+
+/** Prepares one batch in the worker; the files that succeed are kept even when another fails. */
+async function prepareMetadata(
+  client: CodeProcessingClient,
+  pending: readonly PendingMetadata[],
+  sectionId: string,
+  signal: AbortSignal,
+): Promise<{
+  readonly prepared: readonly (readonly [FilePatch, FileDiffMetadata])[]
+  readonly failure: string | null
+}> {
+  const results = await Promise.allSettled(
+    pending.map(async ({ file, patch }) => {
+      const result = await client.request(
+        { kind: 'metadata', file, patch, cacheKey: `${sectionId}:${diffFileKey(file)}` },
+        signal,
+      )
+      return result.kind === 'metadata' ? ([patch, result.metadata] as const) : null
+    }),
+  )
+  const failure = results.find(result => result.status === 'rejected')
+  return {
+    prepared: results.flatMap(result => (result.status === 'fulfilled' && result.value ? [result.value] : [])),
+    failure:
+      failure?.status === 'rejected'
+        ? failure.reason instanceof Error
+          ? failure.reason.message
+          : 'Could not prepare changes.'
+        : null,
+  }
+}
+
 export function useDiffMetadata(
   files: readonly DiffFile[],
   patches: ReadonlyMap<string, { readonly data?: FilePatch | undefined }>,
@@ -55,37 +91,32 @@ export function useDiffMetadata(
   const client = useCodeProcessingClient()
   const [cache, setCache] = useState<ReadonlyMap<FilePatch, FileDiffMetadata>>(() => new Map())
   const [error, setError] = useState<string | null>(null)
-  const pendingFile = files.find(candidate => {
-    const data = patches.get(diffFileKey(candidate))?.data
-    return data !== undefined && !cache.has(data)
-  })
-  const pendingPatch = pendingFile ? patches.get(diffFileKey(pendingFile))?.data : undefined
+  // Every loaded patch without metadata yet. Its identity feeds the Effect below, so it changes only with its inputs.
+  const pending = useMemo(
+    () =>
+      files.flatMap((file): PendingMetadata[] => {
+        const patch = patches.get(diffFileKey(file))?.data
+        return patch !== undefined && !cache.has(patch) ? [{ file, patch }] : []
+      }),
+    [files, patches, cache],
+  )
   useEffect(() => {
-    if (!pendingFile || !pendingPatch) return
+    if (pending.length === 0) return
     const controller = new AbortController()
+    // One batch, one commit: the code view re-lays out once per loaded batch, not once per file.
     settleWhileLive(
-      client.request(
-        {
-          kind: 'metadata',
-          file: pendingFile,
-          patch: pendingPatch,
-          cacheKey: `${sectionId}:${diffFileKey(pendingFile)}`,
-        },
-        controller.signal,
-      ),
+      prepareMetadata(client, pending, sectionId, controller.signal),
       () => !controller.signal.aborted,
-      result => {
-        if (result.kind !== 'metadata') return
+      ({ prepared, failure }) => {
         const activePatches = new Set([...patches.values()].flatMap(state => (state.data ? [state.data] : [])))
-        setCache(previous =>
-          new Map([...previous].filter(([patch]) => activePatches.has(patch))).set(pendingPatch, result.metadata),
-        )
-        setError(null)
+        if (prepared.length > 0)
+          setCache(previous => new Map([...[...previous].filter(([patch]) => activePatches.has(patch)), ...prepared]))
+        setError(failure)
       },
-      cause => setError(cause instanceof Error ? cause.message : 'Could not prepare changes.'),
+      () => undefined,
     )
     return () => controller.abort()
-  }, [client, pendingFile, pendingPatch, patches, sectionId])
+  }, [client, pending, patches, sectionId])
   const metadata = useMemo(
     () =>
       new Map(

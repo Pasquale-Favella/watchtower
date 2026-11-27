@@ -2,6 +2,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
 import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
 import type {
   CheckoutCommitList,
@@ -55,6 +56,8 @@ export interface DiffPatchState {
   readonly error?: InspectionFailure | undefined
 }
 
+const NO_PATCHES: ReadonlyMap<string, DiffPatchState> = new Map()
+
 /** Four initial requests, then batches or individual reveals. Every write is tied to its source generation. */
 export function useDiffReviewPatches(
   scope: CheckoutScope,
@@ -79,57 +82,56 @@ export function useDiffReviewPatches(
     }
   }, [])
 
+  /**
+   * Requests patches as one batch and commits every result in a single update, so a batch of four lands as one
+   * render of the code view instead of four. A cached patch is not read again unless `force`d, and a file already in
+   * flight joins that read.
+   */
   const request = useCallback(
-    (file: DiffFile, force = false): Promise<FilePatch> => {
+    (batch: readonly DiffFile[], force = false): void => {
       const context = current.current
-      const key = diffFileKey(file)
-      const requestKey = `${context.identity}:${context.generation}:${key}`
-      const underway = flight.current.get(requestKey)
-      if (underway) return underway
-      const cached = cache.current.get(`${context.identity}:${key}`)
-      if (cached && !force) return Promise.resolve(cached)
-      if (!context.source) return Promise.reject(new Error('No diff source'))
-      const promise = execute({
-        ...context.scope,
-        source: resolvedDiffSelector(context.source, context.ignoreWhitespace),
-        path: file.path,
-        ...(file.previousPath ? { previousPath: file.previousPath } : {}),
-        includeContents: true,
-      })
-      flight.current.set(requestKey, promise)
-      promise
-        .then(
-          data => {
-            if (
-              mounted.current &&
-              context.identity === current.current.identity &&
-              context.generation === current.current.generation
-            ) {
-              cache.current.set(`${context.identity}:${key}`, data)
-              setSettled(previous => ({
-                identity: context.identity,
-                files: new Map(previous.identity === context.identity ? previous.files : []).set(key, { data }),
-              }))
-            }
-          },
-          cause => {
-            if (
-              mounted.current &&
-              context.identity === current.current.identity &&
-              context.generation === current.current.generation
-            )
-              setSettled(previous => ({
-                identity: context.identity,
-                files: new Map(previous.identity === context.identity ? previous.files : []).set(key, {
-                  error: describeInspectionFailure(cause),
-                }),
-              }))
-          },
-        )
-        .finally(() => {
-          flight.current.delete(requestKey)
+      if (!context.source) return
+      const source = context.source
+      const reads = batch.flatMap(file => {
+        const key = diffFileKey(file)
+        const requestKey = `${context.identity}:${context.generation}:${key}`
+        const underway = flight.current.get(requestKey)
+        if (underway) return [{ key, read: underway }]
+        if (!force && cache.current.has(`${context.identity}:${key}`)) return []
+        const read = execute({
+          ...context.scope,
+          source: resolvedDiffSelector(source, context.ignoreWhitespace),
+          path: file.path,
+          ...(file.previousPath ? { previousPath: file.previousPath } : {}),
+          includeContents: true,
         })
-      return promise
+        flight.current.set(requestKey, read)
+        void read.finally(() => flight.current.delete(requestKey)).catch(() => undefined)
+        return [{ key, read }]
+      })
+      if (reads.length === 0) return
+      settleWhileLive(
+        Promise.allSettled(reads.map(({ read }) => read)),
+        () =>
+          mounted.current &&
+          context.identity === current.current.identity &&
+          context.generation === current.current.generation,
+        results => {
+          const settledReads = reads.map(({ key }, index): readonly [string, DiffPatchState] => {
+            const result = results[index]
+            if (result?.status === 'fulfilled') {
+              cache.current.set(`${context.identity}:${key}`, result.value)
+              return [key, { data: result.value }]
+            }
+            return [key, { error: describeInspectionFailure(result?.reason) }]
+          })
+          setSettled(previous => ({
+            identity: context.identity,
+            files: new Map([...(previous.identity === context.identity ? previous.files : []), ...settledReads]),
+          }))
+        },
+        () => undefined,
+      )
     },
     [execute],
   )
@@ -139,17 +141,17 @@ export function useDiffReviewPatches(
     current.current = { identity, generation: current.current.generation + 1, scope, source, ignoreWhitespace }
     const initial =
       source?.files.filter((file, index) => index < 4 || cache.current.has(`${identity}:${diffFileKey(file)}`)) ?? []
-    for (const file of initial) void request(file, true).catch(() => undefined)
+    request(initial, true)
   }, [identity, revision, request, scope, source, ignoreWhitespace])
 
-  const files = settled.identity === identity ? settled.files : new Map<string, DiffPatchState>()
+  const files = settled.identity === identity ? settled.files : NO_PATCHES
   const missing = source?.files.filter(file => !files.has(diffFileKey(file))) ?? []
-  function requestFile(path: string): void {
+  // Stable commands: the code view's lazy-load observers and header toggles keep their identity across renders.
+  const requestFile = useStableHandler((path: string): void => {
     const file = source?.files.find(item => item.path === path)
-    if (file) void request(file).catch(() => undefined)
-  }
-  function loadNext(): void {
-    for (const file of missing.slice(0, 4)) void request(file).catch(() => undefined)
-  }
-  return { files, missing, request, requestFile, loadNext }
+    if (file) request([file])
+  })
+  const loadNext = useStableHandler((): void => request(missing.slice(0, 4)))
+  const retryFile = useStableHandler((file: DiffFile): void => request([file], true))
+  return { files, missing, requestFile, loadNext, retryFile }
 }

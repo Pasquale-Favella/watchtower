@@ -1,5 +1,5 @@
-import type { CodeViewDiffItem, DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs'
-import { CodeView, type CodeViewHandle } from '@pierre/diffs/react'
+import type { CodeViewDiffItem, CodeViewItem, DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs'
+import { CodeView, type CodeViewAnnotationArgs, type CodeViewHandle, type CodeViewProps } from '@pierre/diffs/react'
 import {
   ArrowDown,
   ArrowUp,
@@ -11,12 +11,13 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
 import { DropdownMenuContent, DropdownMenuItem } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
 import type { CheckoutScope, DiffFile } from '@/shared/schemas/checkout-inspection.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
@@ -79,6 +80,13 @@ const DIFF_CSS = `${REVIEW_CODE_CSS}
 [data-file-info] { background:var(--background); }
 [data-separator='line-info'] { height:24px; margin-block:0; }
 `
+const CODE_THEMES = { light: 'github-light', dark: 'github-dark' } as const
+const ITEM_METRICS = { diffHeaderHeight: 32, hunkSeparatorHeight: 24, spacing: 0, paddingTop: 0, paddingBottom: 8 }
+const VIEW_LAYOUT = { paddingTop: 0, paddingBottom: 0, gap: 0 }
+/** The next batch of patches is requested while the end of the list is still this far below the view. */
+const LOAD_AHEAD_MARGIN = '600px'
+
+type DiffViewOptions = CodeViewProps<ReviewAnnotationGroup, undefined>['options']
 
 function appendAnnotation(
   annotations: DiffLineAnnotation<ReviewAnnotationGroup>[],
@@ -90,13 +98,18 @@ function appendAnnotation(
   else annotations.push({ side, lineNumber: entry.endLine, metadata: { entries: [entry] } })
 }
 
-export function DiffReviewCodeView(props: Props): React.JSX.Element {
+/**
+ * The continuous diff. The code view re-lays out whenever its items, options or slot renderers change identity, so
+ * those are memoized on what they show and every callback the parent passes must be stable: a parent render that
+ * changes nothing here (a keystroke in the composer, an agent event) then skips this whole subtree.
+ */
+export const DiffReviewCodeView = memo(function DiffReviewCodeView(props: Props): React.JSX.Element {
   return (
     <CodeWorkerBoundary>
       <DiffReviewContent {...props} />
     </CodeWorkerBoundary>
   )
-}
+})
 
 function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
   const theme = useCodeTheme()
@@ -147,34 +160,43 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
   }
   const byKey = useMemo(() => new Map(props.files.map(file => [diffFileKey(file), file])), [props.files])
   const pendingDraft = draft && byKey.has(draft.fileKey) ? draft : null
-  const comments = review.items.filter(comment => comment.sectionId === props.sectionId && comment.language === 'diff')
-  const items: CodeViewDiffItem<ReviewAnnotationGroup>[] = props.files.map(file => {
-    const key = diffFileKey(file)
-    const state = props.patches.get(key)
-    const data = state?.data
-    const metadata = processing.metadata.get(key)
-    if (!metadata) throw new Error('Diff metadata is unavailable')
-    const annotations: DiffLineAnnotation<ReviewAnnotationGroup>[] = []
-    const fileComments = comments.filter(comment => comment.path === file.path)
-    for (const comment of fileComments)
-      appendAnnotation(annotations, { ...comment, side: comment.endSide ?? comment.side, kind: 'comment' })
-    if (pendingDraft?.fileKey === key) appendAnnotation(annotations, pendingDraft.entry)
-    return {
-      id: key,
-      type: 'diff',
-      fileDiff: metadata,
-      annotations,
-      collapsed: props.collapsed.has(key) || !data || data.binary || metadata.cacheKey?.endsWith(':pending') === true,
-      version: reviewVersion(
-        `${metadata.cacheKey}:${props.collapsed.has(key)}:${fileComments.map(comment => `${comment.id}:${comment.text}`).join('|')}:${pendingDraft?.fileKey === key ? pendingDraft.entry.id : ''}`,
-      ),
-    }
-  })
+  const reviewItems = review.items
+  const comments = useMemo(
+    () => reviewItems.filter(comment => comment.sectionId === props.sectionId && comment.language === 'diff'),
+    [reviewItems, props.sectionId],
+  )
+  const items = useMemo(
+    () =>
+      props.files.map((file): CodeViewDiffItem<ReviewAnnotationGroup> => {
+        const key = diffFileKey(file)
+        const state = props.patches.get(key)
+        const data = state?.data
+        const metadata = processing.metadata.get(key)
+        if (!metadata) throw new Error('Diff metadata is unavailable')
+        const annotations: DiffLineAnnotation<ReviewAnnotationGroup>[] = []
+        const fileComments = comments.filter(comment => comment.path === file.path)
+        for (const comment of fileComments)
+          appendAnnotation(annotations, { ...comment, side: comment.endSide ?? comment.side, kind: 'comment' })
+        if (pendingDraft?.fileKey === key) appendAnnotation(annotations, pendingDraft.entry)
+        return {
+          id: key,
+          type: 'diff',
+          fileDiff: metadata,
+          annotations,
+          collapsed:
+            props.collapsed.has(key) || !data || data.binary || metadata.cacheKey?.endsWith(':pending') === true,
+          version: reviewVersion(
+            `${metadata.cacheKey}:${props.collapsed.has(key)}:${fileComments.map(comment => `${comment.id}:${comment.text}`).join('|')}:${pendingDraft?.fileKey === key ? pendingDraft.entry.id : ''}`,
+          ),
+        }
+      }),
+    [props.files, props.patches, props.collapsed, processing.metadata, comments, pendingDraft],
+  )
 
   // Search covers every file, so the open search panel keeps loading batches until none remain.
   const loadRemainingForSearch = useLoadWhenVisible(props.onLoadNext, props.remaining)
 
-  function beginComment(range: SelectedLineRange | null, fileKey: string): void {
+  const beginComment = useStableHandler((range: SelectedLineRange | null, fileKey: string): void => {
     const file = byKey.get(fileKey)
     if (!range || !file) return
     const startLine = Math.min(range.start, range.end)
@@ -193,15 +215,15 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
         side: range.endSide ?? range.side ?? 'additions',
       },
     })
-  }
+  })
 
-  function removeEntry(id: string): void {
+  const removeEntry = useStableHandler((id: string): void => {
     if (pendingDraft?.entry.id === id) setDraft(null)
     else review.remove(id)
     setSelection(null)
-  }
+  })
 
-  function submitEntry(entry: ReviewAnnotationEntry, text: string): void {
+  const submitEntry = useStableHandler((entry: ReviewAnnotationEntry, text: string): void => {
     if (pendingDraft?.entry.id === entry.id) {
       const patch = props.patches.get(pendingDraft.fileKey)?.data
       review.upsert(
@@ -221,7 +243,90 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
       if (previous) review.upsert({ ...previous, text })
     }
     setSelection(null)
-  }
+  })
+
+  const drafting = pendingDraft !== null
+  const tokenizeMaxLength = workerFallback ? 0 : 20000
+  const diffStyle = props.layout
+  const overflow = props.wrap ? 'wrap' : 'scroll'
+  const options = useMemo(
+    (): DiffViewOptions => ({
+      theme: CODE_THEMES,
+      themeType: theme,
+      diffStyle,
+      overflow,
+      lineDiffType: 'none',
+      useTokenTransformer: true,
+      tokenizeMaxLength,
+      tokenizeMaxLineLength: 2000,
+      stickyHeaders: true,
+      hunkSeparators: 'line-info',
+      enableGutterUtility: !drafting,
+      enableLineSelection: !drafting,
+      unsafeCSS: DIFF_CSS,
+      itemMetrics: ITEM_METRICS,
+      layout: VIEW_LAYOUT,
+      onGutterUtilityClick: (range, context) => beginComment(range, context.item.id),
+      onLineSelectionEnd: (range, context) => beginComment(range, context.item.id),
+      expandUnchanged,
+    }),
+    [theme, diffStyle, overflow, tokenizeMaxLength, drafting, expandUnchanged, beginComment],
+  )
+
+  const { collapsed, patches, onToggleFile, onRequestFile, onRetryFile, onReferencePath, remaining, onLoadNext } = props
+  const metadata = processing.metadata
+  const renderHeaderPrefix = useCallback(
+    (item: CodeViewItem<ReviewAnnotationGroup>) => {
+      const file = byKey.get(item.id)
+      if (!file) return null
+      return (
+        <DiffToggle
+          file={file}
+          collapsed={collapsed.has(item.id)}
+          pending={!patches.has(item.id) || metadata.get(item.id)?.cacheKey?.endsWith(':pending') === true}
+          onToggle={() => onToggleFile(item.id)}
+          onRequest={onRequestFile}
+        />
+      )
+    },
+    [byKey, collapsed, patches, metadata, onToggleFile, onRequestFile],
+  )
+  const renderHeaderFilenameSuffix = useCallback(
+    (item: CodeViewItem<ReviewAnnotationGroup>) => {
+      const file = byKey.get(item.id)
+      if (!file) return null
+      return <DiffFileNotes file={file} state={patches.get(item.id)} onRetry={onRetryFile} />
+    },
+    [byKey, patches, onRetryFile],
+  )
+  const renderHeaderMetadata = useCallback(
+    (item: CodeViewItem<ReviewAnnotationGroup>) => {
+      const file = byKey.get(item.id)
+      if (!file) return null
+      return <DiffFileActions file={file} onReferencePath={onReferencePath} />
+    },
+    [byKey, onReferencePath],
+  )
+  const renderAnnotation = useCallback(
+    (...[annotation]: CodeViewAnnotationArgs<ReviewAnnotationGroup>) => (
+      <div className="font-sans">
+        {annotation.metadata.entries.map(entry => (
+          <AnnotationComment
+            key={entry.id}
+            entry={entry}
+            onSubmit={text => submitEntry(entry, text)}
+            onDelete={() => removeEntry(entry.id)}
+            onCancel={() => removeEntry(entry.id)}
+          />
+        ))}
+      </div>
+    ),
+    [submitEntry, removeEntry],
+  )
+  const renderCodeViewFooter = useCallback(
+    () => (remaining > 0 ? <LoadMore remaining={remaining} onLoad={onLoadNext} /> : null),
+    [remaining, onLoadNext],
+  )
 
   return (
     <div ref={root} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
@@ -354,133 +459,12 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
               className="min-h-0 min-w-0 flex-1 overflow-auto outline-none"
               selectedLines={selection}
               onSelectedLinesChange={setSelection}
-              options={{
-                theme: { light: 'github-light', dark: 'github-dark' },
-                themeType: theme,
-                diffStyle: props.layout,
-                overflow: props.wrap ? 'wrap' : 'scroll',
-                lineDiffType: 'none',
-                useTokenTransformer: true,
-                tokenizeMaxLength: workerFallback ? 0 : 20000,
-                tokenizeMaxLineLength: 2000,
-                stickyHeaders: true,
-                hunkSeparators: 'line-info',
-                enableGutterUtility: pendingDraft === null,
-                enableLineSelection: pendingDraft === null,
-                unsafeCSS: DIFF_CSS,
-                itemMetrics: {
-                  diffHeaderHeight: 32,
-                  hunkSeparatorHeight: 24,
-                  spacing: 0,
-                  paddingTop: 0,
-                  paddingBottom: 8,
-                },
-                layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
-                onGutterUtilityClick: (range, context) => beginComment(range, context.item.id),
-                onLineSelectionEnd: (range, context) => beginComment(range, context.item.id),
-                expandUnchanged,
-              }}
-              renderHeaderPrefix={item => {
-                const file = byKey.get(item.id)
-                if (!file) return null
-                return (
-                  <DiffToggle
-                    file={file}
-                    collapsed={props.collapsed.has(item.id)}
-                    pending={
-                      !props.patches.has(item.id) ||
-                      processing.metadata.get(item.id)?.cacheKey?.endsWith(':pending') === true
-                    }
-                    onToggle={() => props.onToggleFile(item.id)}
-                    onRequest={props.onRequestFile}
-                  />
-                )
-              }}
-              renderHeaderFilenameSuffix={item => {
-                const file = byKey.get(item.id)
-                if (!file) return null
-                const state = props.patches.get(item.id)
-                return (
-                  <>
-                    {state?.error && (
-                      <TextTooltip
-                        label={state.error.message}
-                        trigger={
-                          <button
-                            type="button"
-                            onClick={() => props.onRetryFile(file)}
-                            className="text-destructive ml-1 text-[10px]"
-                          >
-                            Retry
-                          </button>
-                        }
-                      />
-                    )}
-                    {state?.data?.truncated && <span className="text-warning ml-1 text-[10px]">Truncated</span>}
-                    {state?.data &&
-                      !state.data.binary &&
-                      state.data.patch &&
-                      !state.data.truncated &&
-                      (state.data.oldContent === undefined || state.data.newContent === undefined) && (
-                        <TextTooltip
-                          label="Unchanged context exceeds the preview limit. Open the file in an editor to inspect it."
-                          trigger={<span className="text-muted-foreground ml-1 text-[10px]">Context limited</span>}
-                        />
-                      )}
-                    {(file.binary || state?.data?.binary) && (
-                      <span className="text-muted-foreground ml-1 text-[10px]">Binary</span>
-                    )}
-                    {state?.data && !state.data.binary && !state.data.patch.trim() && (
-                      <span className="text-muted-foreground ml-1 text-[10px]">No textual changes</span>
-                    )}
-                  </>
-                )
-              }}
-              renderHeaderMetadata={item => {
-                const file = byKey.get(item.id)
-                if (!file) return null
-                return (
-                  <div className="flex items-center gap-1">
-                    <ChangeStats additions={file.additions} deletions={file.deletions} />
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Copy path ${file.path}`}
-                      onClick={() => {
-                        void navigator.clipboard.writeText(file.path).catch(() => undefined)
-                      }}
-                    >
-                      <Copy />
-                    </Button>
-                    {props.onReferencePath && (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={`Reference ${file.path} in prompt`}
-                        onClick={() => props.onReferencePath?.(file.path)}
-                      >
-                        <MessageSquare />
-                      </Button>
-                    )}
-                  </div>
-                )
-              }}
-              renderAnnotation={(...[annotation]) => (
-                <div className="font-sans">
-                  {annotation.metadata.entries.map(entry => (
-                    <AnnotationComment
-                      key={entry.id}
-                      entry={entry}
-                      onSubmit={text => submitEntry(entry, text)}
-                      onDelete={() => removeEntry(entry.id)}
-                      onCancel={() => removeEntry(entry.id)}
-                    />
-                  ))}
-                </div>
-              )}
-              renderCodeViewFooter={() =>
-                props.remaining > 0 ? <LoadMore remaining={props.remaining} onLoad={props.onLoadNext} /> : null
-              }
+              options={options}
+              renderHeaderPrefix={renderHeaderPrefix}
+              renderHeaderFilenameSuffix={renderHeaderFilenameSuffix}
+              renderHeaderMetadata={renderHeaderMetadata}
+              renderAnnotation={renderAnnotation}
+              renderCodeViewFooter={renderCodeViewFooter}
             />
           </div>
         </ContextMenuTrigger>
@@ -529,6 +513,82 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
   )
 }
 
+/** Notes after a file name: a failed read to retry, truncation, limited context, binary or whitespace-only changes. */
+function DiffFileNotes({
+  file,
+  state,
+  onRetry,
+}: {
+  readonly file: DiffFile
+  readonly state: DiffPatchState | undefined
+  readonly onRetry: (file: DiffFile) => void
+}): React.JSX.Element {
+  return (
+    <>
+      {state?.error && (
+        <TextTooltip
+          label={state.error.message}
+          trigger={
+            <button type="button" onClick={() => onRetry(file)} className="text-destructive ml-1 text-[10px]">
+              Retry
+            </button>
+          }
+        />
+      )}
+      {state?.data?.truncated && <span className="text-warning ml-1 text-[10px]">Truncated</span>}
+      {state?.data &&
+        !state.data.binary &&
+        state.data.patch &&
+        !state.data.truncated &&
+        (state.data.oldContent === undefined || state.data.newContent === undefined) && (
+          <TextTooltip
+            label="Unchanged context exceeds the preview limit. Open the file in an editor to inspect it."
+            trigger={<span className="text-muted-foreground ml-1 text-[10px]">Context limited</span>}
+          />
+        )}
+      {(file.binary || state?.data?.binary) && <span className="text-muted-foreground ml-1 text-[10px]">Binary</span>}
+      {state?.data && !state.data.binary && !state.data.patch.trim() && (
+        <span className="text-muted-foreground ml-1 text-[10px]">No textual changes</span>
+      )}
+    </>
+  )
+}
+
+/** Change counts, copy path and reference-in-prompt for one file header. */
+function DiffFileActions({
+  file,
+  onReferencePath,
+}: {
+  readonly file: DiffFile
+  readonly onReferencePath: ((path: string) => void) | undefined
+}): React.JSX.Element {
+  return (
+    <div className="flex items-center gap-1">
+      <ChangeStats additions={file.additions} deletions={file.deletions} />
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label={`Copy path ${file.path}`}
+        onClick={() => {
+          void navigator.clipboard.writeText(file.path).catch(() => undefined)
+        }}
+      >
+        <Copy />
+      </Button>
+      {onReferencePath && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`Reference ${file.path} in prompt`}
+          onClick={() => onReferencePath(file.path)}
+        >
+          <MessageSquare />
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function DiffToggle({
   file,
   collapsed,
@@ -570,7 +630,7 @@ function LoadMore({
   readonly remaining: number
   readonly onLoad: () => void
 }): React.JSX.Element {
-  const sentinel = useLoadWhenVisible(onLoad, remaining)
+  const sentinel = useLoadWhenVisible(onLoad, remaining, LOAD_AHEAD_MARGIN)
   return (
     <div ref={sentinel} className="flex justify-center p-3">
       <Button variant="ghost" size="sm" onClick={onLoad}>

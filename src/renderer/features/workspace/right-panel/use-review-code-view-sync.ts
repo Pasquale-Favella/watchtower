@@ -85,29 +85,48 @@ export function useRevealSearchMatch(
   }, [viewer, match, onUnfoldFile])
 }
 
-/** Calls `onVisible` each time `element` comes into view, until the returned cleanup disconnects. */
-function observeVisibility(element: Element, onVisible: () => void): () => void {
-  const observer = new IntersectionObserver(entries => {
-    if (entries.some(entry => entry.isIntersecting)) onVisible()
-  })
+/** The nearest ancestor that scrolls vertically; a root margin only extends past what that container clips. */
+function scrollContainerOf(element: Element): Element | null {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node)
+    if (overflowY === 'auto' || overflowY === 'scroll') return node
+  }
+  return null
+}
+
+/**
+ * Calls `onVisible` each time `element` comes within `margin` of its scroll container's view, until the returned
+ * cleanup disconnects.
+ */
+function observeVisibility(element: Element, onVisible: () => void, margin: string): () => void {
+  const observer = new IntersectionObserver(
+    entries => {
+      if (entries.some(entry => entry.isIntersecting)) onVisible()
+    },
+    { root: scrollContainerOf(element), rootMargin: margin },
+  )
   observer.observe(element)
   return () => observer.disconnect()
 }
 
 /**
- * A callback ref that calls `onLoad` while its element is in view and files remain. It re-arms after
- * `remaining` changes, so a sentinel that stays in view keeps loading batch after batch.
+ * A callback ref that calls `onLoad` while its element is in or near the view (`margin`) and files remain. It
+ * re-arms after `remaining` changes, so a sentinel that stays in range keeps loading batch after batch. A fresh
+ * observer redelivers the current intersection, so `onLoad` must keep its identity across renders (a stable
+ * command); otherwise every render would ask for another batch.
  */
-export function useLoadWhenVisible(onLoad: () => void, remaining: number): RefCallback<HTMLElement> {
+export function useLoadWhenVisible(onLoad: () => void, remaining: number, margin = '0px'): RefCallback<HTMLElement> {
   return useCallback(
-    (element: HTMLElement | null) => (element && remaining > 0 ? observeVisibility(element, onLoad) : undefined),
-    [onLoad, remaining],
+    (element: HTMLElement | null) =>
+      element && remaining > 0 ? observeVisibility(element, onLoad, margin) : undefined,
+    [onLoad, remaining, margin],
   )
 }
 
 /**
  * A callback ref that requests the patch at `path` as soon as its element is rendered while `needed`, and again
- * whenever `path`, `needed` or `onRequest` change (the request deduplicates reads in flight).
+ * whenever `path`, `needed` or `onRequest` change (the request deduplicates reads in flight). `onRequest` should
+ * be a stable command, so the request is made once per change rather than on every render.
  */
 export function useRequestWhileNeeded(
   path: string,

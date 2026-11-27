@@ -5,6 +5,7 @@ import { useCallback, useId, useMemo, useRef, useState } from 'react'
 import { Button } from '@/renderer/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/renderer/components/ui/sheet'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
 import { cn } from '@/renderer/shared/lib/utils'
 import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
@@ -95,7 +96,15 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
   )
   const wide = useWideViewport()
   const { revision, refresh } = useInspectionRevision(controls.open, props.refreshKey)
-  const scope = props.projectId ? checkoutScope(props.projectId, props.checkoutId) : null
+  const scopeProjectId = props.projectId
+  const scopeCheckoutId = props.checkoutId
+  // Stable across panel renders, with the two handlers below, so the memoized Diff tab skips them.
+  const scope = useMemo(
+    () => (scopeProjectId ? checkoutScope(scopeProjectId, scopeCheckoutId) : null),
+    [scopeProjectId, scopeCheckoutId],
+  )
+  const openDiffFile = useStableHandler((path: string) => controls.openFile(path))
+  const referenceDiffPath = useStableHandler((path: string) => props.onReferencePath(path))
   const idPrefix = useId()
   const [mountedSurfaces, setMountedSurfaces] = useState<ReadonlySet<RightPanelSurface>>(() => new Set())
   const activeSurface = controls.active
@@ -226,8 +235,8 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
               <DiffTab
                 scope={scope}
                 revision={revision}
-                onOpenFile={path => controls.openFile(path)}
-                onReferencePath={props.onReferencePath}
+                onOpenFile={openDiffFile}
+                onReferencePath={referenceDiffPath}
               />
             )
           else if (kind === 'files')

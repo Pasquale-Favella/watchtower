@@ -15,7 +15,7 @@ import {
   Search,
   WrapText,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { memo, useMemo, useRef, useState } from 'react'
 
 import { LoadingRegion, SkeletonCode } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -23,6 +23,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -36,6 +37,7 @@ import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { Switch } from '@/renderer/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
 import type { CheckoutScope, DiffSourceSelector } from '@/shared/schemas/checkout-inspection.js'
 
 import type { ReviewAnnotationGroup } from '../review/AnnotationComment.js'
@@ -82,7 +84,11 @@ export interface DiffTabProps {
   readonly onReferencePath?: ((path: string) => void) | undefined
 }
 
-export function DiffTab(props: DiffTabProps): React.JSX.Element {
+/**
+ * Memoized with its heavy children: a panel or composer render that changes none of these props leaves the diff
+ * alone, and the callbacks it hands down keep their identity so the code view and tree do not re-lay out.
+ */
+export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Element {
   const scope = useMemo(
     () => ({
       projectId: props.scope.projectId,
@@ -140,16 +146,16 @@ export function DiffTab(props: DiffTabProps): React.JSX.Element {
   function updateExpanded(next: ReadonlySet<string>): void {
     setFolds({ key: collapseKey, values: next })
   }
-  function unfold(key: string): void {
+  const unfold = useStableHandler((key: string): void => {
     if (!collapsed.has(key)) return
     updateExpanded(new Set(expanded).add(key))
-  }
-  function toggle(key: string): void {
+  })
+  const toggle = useStableHandler((key: string): void => {
     const next = new Set(expanded)
     if (next.has(key)) next.delete(key)
     else next.add(key)
     updateExpanded(next)
-  }
+  })
   function toggleAll(): void {
     const next = new Set(expanded)
     for (const file of visibleFiles) {
@@ -159,14 +165,18 @@ export function DiffTab(props: DiffTabProps): React.JSX.Element {
     }
     updateExpanded(next)
   }
-  function reveal(path: string): void {
+  const reveal = useStableHandler((path: string): void => {
     const file = source?.files.find(candidate => candidate.path === path)
     if (!file) return
     setSelectedPath(path)
     unfold(diffFileKey(file))
     patches.requestFile(path)
     requestAnimationFrame(() => viewer.current?.scrollTo({ type: 'item', id: diffFileKey(file), align: 'start' }))
-  }
+  })
+  const openFile = useStableHandler((path: string) => props.onOpenFile?.(path))
+  const referencePath = useStableHandler((path: string) => props.onReferencePath?.(path))
+  const onOpenFile = props.onOpenFile ? openFile : undefined
+  const onReferencePath = props.onReferencePath ? referencePath : undefined
   useDiffRevealRequest(review.ownerKey, detail => {
     const target = readDiffReviewSection(detail.sectionId)
     if (!target || target.scope.projectId !== scope.projectId || target.scope.checkoutId !== scope.checkoutId) return
@@ -226,33 +236,35 @@ export function DiffTab(props: DiffTabProps): React.JSX.Element {
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>Commits</DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-80 w-80">
-                <DropdownMenuLabel>Recent commits</DropdownMenuLabel>
-                {commits?.data?.items.map(item => (
-                  <TextTooltip
-                    key={item.hash}
-                    label={item.subject}
-                    trigger={
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setScopeKind('commit')
-                          setCommit(item.hash)
-                          setSelectedPath(null)
-                        }}
-                      >
-                        <span className="min-w-0 flex-1 truncate">{item.subject}</span>
-                        <span className="text-muted-foreground font-mono text-[10px]">{item.hash.slice(0, 7)}</span>
-                      </DropdownMenuItem>
-                    }
-                  />
-                ))}
-                {commits?.error && <DropdownMenuItem disabled>{commits.error}</DropdownMenuItem>}
-                {!commits && <DropdownMenuItem disabled>Loading commits...</DropdownMenuItem>}
-                {commits?.data?.items.length === 0 && (
-                  <DropdownMenuItem disabled>No commits on this branch.</DropdownMenuItem>
-                )}
-                {commits?.data?.truncated && (
-                  <DropdownMenuItem disabled>Showing the latest 100 commits.</DropdownMenuItem>
-                )}
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Recent commits</DropdownMenuLabel>
+                  {commits?.data?.items.map(item => (
+                    <TextTooltip
+                      key={item.hash}
+                      label={item.subject}
+                      trigger={
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setScopeKind('commit')
+                            setCommit(item.hash)
+                            setSelectedPath(null)
+                          }}
+                        >
+                          <span className="min-w-0 flex-1 truncate">{item.subject}</span>
+                          <span className="text-muted-foreground font-mono text-[10px]">{item.hash.slice(0, 7)}</span>
+                        </DropdownMenuItem>
+                      }
+                    />
+                  ))}
+                  {commits?.error && <DropdownMenuItem disabled>{commits.error}</DropdownMenuItem>}
+                  {!commits && <DropdownMenuItem disabled>Loading commits...</DropdownMenuItem>}
+                  {commits?.data?.items.length === 0 && (
+                    <DropdownMenuItem disabled>No commits on this branch.</DropdownMenuItem>
+                  )}
+                  {commits?.data?.truncated && (
+                    <DropdownMenuItem disabled>Showing the latest 100 commits.</DropdownMenuItem>
+                  )}
+                </DropdownMenuGroup>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
           </DropdownMenuContent>
@@ -379,12 +391,10 @@ export function DiffTab(props: DiffTabProps): React.JSX.Element {
                 layout={preferences.layout}
                 onToggleFile={toggle}
                 onUnfoldFile={unfold}
-                onOpenFile={props.onOpenFile}
-                onReferencePath={props.onReferencePath}
+                onOpenFile={onOpenFile}
+                onReferencePath={onReferencePath}
                 onRequestFile={patches.requestFile}
-                onRetryFile={file => {
-                  void patches.request(file, true).catch(() => undefined)
-                }}
+                onRetryFile={patches.retryFile}
                 onLoadNext={patches.loadNext}
                 remaining={patches.missing.length}
                 viewerRef={viewer}
@@ -397,8 +407,8 @@ export function DiffTab(props: DiffTabProps): React.JSX.Element {
                   files={visibleFiles}
                   selectedPath={selectedPath}
                   onSelectFile={reveal}
-                  onOpenFile={props.onOpenFile}
-                  onReferencePath={props.onReferencePath}
+                  onOpenFile={onOpenFile}
+                  onReferencePath={onReferencePath}
                 />
               </ExplorerPane>
             )}
@@ -407,7 +417,7 @@ export function DiffTab(props: DiffTabProps): React.JSX.Element {
       )}
     </div>
   )
-}
+})
 
 function DiffAction({
   label,
