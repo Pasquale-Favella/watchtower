@@ -6,7 +6,7 @@
 
 ### Every coding agent, one desktop workspace.
 
-Run Claude Code, Codex, Gemini CLI and 11 more agents on your local projects, review what they change,\
+Run Claude Code, Codex, Gemini CLI and more agents on your local projects, review what they change,\
 and see what every session costs. All of it local, with no account and no telemetry.
 
 [![Latest release](https://img.shields.io/github/v/release/Pasquale-Favella/watchtower?style=flat-square&color=1e3a8a&label=release)](https://github.com/Pasquale-Favella/watchtower/releases/latest)
@@ -29,7 +29,7 @@ and see what every session costs. All of it local, with no account and no teleme
 
 Coding agents live in a dozen separate CLIs, each with its own login, its own session format and its own idea of what happened. Watchtower gives them one home:
 
-- **Run them.** Chat with any of 14 agents in your real projects. Every chat gets its own terminals, browser, file editor and, in Git projects, a full diff review.
+- **Run them.** Chat with any supported agent in your real projects, or add your own. Every chat gets its own terminals, browser, file editor and, in Git projects, a full diff review.
 - **Watch them.** Every session your tools write to disk goes into a local ledger, including sessions you ran outside Watchtower. Spend, tokens, retries and cost per pull request are broken down by tool, model and project.
 - **Improve them.** Ask a coaching agent about your own history, and turn the workflows you repeat into reusable `SKILL.md` files.
 
@@ -152,7 +152,9 @@ Updates are checked, downloaded and installed only when you ask, from Settings. 
 
 **Agents you can run** in Workspace and Coach & Skills, detected automatically once installed:
 
-> Claude Code · Codex · Gemini CLI · OpenCode · GitHub Copilot CLI · Cursor Agent · Cline · Kilo Code · Goose · Qwen Code · Kimi CLI · Grok Build · Droid · Pi
+> Claude Code · Codex · Gemini CLI · OpenCode · GitHub Copilot CLI · Cursor Agent · Cline · Kilo Code · Goose · Qwen Code · Kimi CLI · Grok Build · Droid · Pi · and more
+
+More can be added in Settings › Providers: agents from the public Agent Client Protocol registry, or any local ACP agent command.
 
 Claude Code runs on the Claude Agent SDK, Codex on its native App Server when available, and the rest on the [Agent Client Protocol](https://agentclientprotocol.com). Each agent signs in its own way, through its existing CLI login or its configured credentials. Model, mode and access controls appear when the agent supports them.
 
