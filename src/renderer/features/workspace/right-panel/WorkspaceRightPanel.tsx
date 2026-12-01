@@ -264,7 +264,6 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
               role="tabpanel"
               id={`${idPrefix}-panel-${encodeURIComponent(surface)}`}
               aria-labelledby={`${idPrefix}-tab-${encodeURIComponent(surface)}`}
-              aria-hidden={!visible}
               inert={!visible}
               style={{ display: visible ? 'flex' : 'none' }}
               className="min-h-0 min-w-0 flex-1 flex-col"

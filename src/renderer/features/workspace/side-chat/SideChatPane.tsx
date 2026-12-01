@@ -142,7 +142,6 @@ function SideChatContent({
     <section
       aria-label="Side chat"
       data-side-chat-pane={binding.taskId}
-      aria-hidden={!visible}
       inert={!visible}
       style={!visible ? { display: 'none' } : undefined}
       className="flex h-full min-h-0 flex-col"

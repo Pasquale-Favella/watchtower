@@ -226,7 +226,6 @@ function TerminalDrawer({
       ref={sectionRef}
       aria-label="Terminal"
       data-terminal-owner={placement}
-      aria-hidden={!open}
       inert={!open}
       onKeyDown={onSectionKeyDown}
       className="border-border/80 bg-card relative flex shrink-0 flex-col border-t"
