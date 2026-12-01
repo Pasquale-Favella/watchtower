@@ -9,8 +9,10 @@ function underTest(): boolean {
   return typeof process !== 'undefined' && Boolean(process.env?.VITEST)
 }
 
-/** Reads the user's reduced-motion preference. Safe when matchMedia is absent. */
+/** Reads the reduced-motion preference: the in-app switch (Settings › General) or the OS setting. Safe when matchMedia
+ * is absent. */
 export function reducedMotion(): boolean {
+  if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-reduce-motion')) return true
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
   try {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches

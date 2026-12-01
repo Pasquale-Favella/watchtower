@@ -18,6 +18,8 @@ export const preferencesAtom = Atom.keepAlive(
     Atom.withEquality<Preferences>(
       (current, next) =>
         current.theme === next.theme &&
+        current.accent === next.accent &&
+        current.reduceMotion === next.reduceMotion &&
         current.defaultPeriod === next.defaultPeriod &&
         current.onboarded === next.onboarded &&
         current.skillsFrequency === next.skillsFrequency &&
@@ -64,7 +66,7 @@ export function hydratePreferences(registry: AtomRegistry.AtomRegistry, storage:
   }
 }
 
-/** Updates and persists the five preferences while preserving other window state. */
+/** Updates and persists the preferences while preserving other window state. */
 export function updatePreferences(
   registry: AtomRegistry.AtomRegistry,
   storage: PreferenceStorage,

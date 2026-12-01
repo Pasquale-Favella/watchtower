@@ -193,6 +193,35 @@
   --app-scrollbar-thumb-hover: rgb(255 255 255 / 32%);
 }
 
+/* Accent colour (Settings › General). Teal is the default above and has no override.
+ * Keep these in step with ACCENT_OPTIONS in shared/lib/appearance.ts. */
+:root[data-accent='indigo'] { --accent-tint: #4f46e5; }
+:root.dark[data-accent='indigo'] { --accent-tint: #6366f1; }
+:root[data-accent='violet'] { --accent-tint: #7c3aed; }
+:root.dark[data-accent='violet'] { --accent-tint: #8b5cf6; }
+:root[data-accent='rose'] { --accent-tint: #e11d48; }
+:root.dark[data-accent='rose'] { --accent-tint: #f43f5e; }
+:root[data-accent='orange'] { --accent-tint: #ea580c; }
+:root.dark[data-accent='orange'] { --accent-tint: #f97316; }
+:root[data-accent='emerald'] { --accent-tint: #059669; }
+:root.dark[data-accent='emerald'] { --accent-tint: #10b981; }
+:root[data-accent] {
+  --primary: var(--accent-tint);
+  --ring: var(--accent-tint);
+  --sidebar-primary: var(--accent-tint);
+  --sidebar-ring: var(--accent-tint);
+}
+
+/* Reduce motion (Settings › General): the in-app switch does what the OS setting does. */
+:root[data-reduce-motion] *,
+:root[data-reduce-motion] *::before,
+:root[data-reduce-motion] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

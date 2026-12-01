@@ -1,5 +1,6 @@
 import * as Schema from 'effect/Schema'
 
+import { ACCENT_IDS } from '@/renderer/shared/lib/appearance'
 import { overviewPeriodSchema } from '@/shared/schemas/overview.js'
 import { DEFAULT_SKILLS_THRESHOLDS } from '@/shared/skills-defaults.js'
 
@@ -7,6 +8,8 @@ export const PREFERENCES_STORAGE_KEY = 'watchtower:settings'
 
 export const preferencesSchema = Schema.Struct({
   theme: Schema.Literals(['light', 'dark', 'system']),
+  accent: Schema.Literals(ACCENT_IDS),
+  reduceMotion: Schema.Boolean,
   defaultPeriod: overviewPeriodSchema,
   onboarded: Schema.Boolean,
   skillsFrequency: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
@@ -20,6 +23,8 @@ export type Preferences = Schema.Schema.Type<typeof preferencesSchema>
 const storedPreferencesSchema = Schema.Struct({
   state: Schema.Struct({
     theme: Schema.optional(preferencesSchema.fields.theme),
+    accent: Schema.optional(preferencesSchema.fields.accent),
+    reduceMotion: Schema.optional(preferencesSchema.fields.reduceMotion),
     defaultPeriod: Schema.optional(preferencesSchema.fields.defaultPeriod),
     onboarded: Schema.optional(preferencesSchema.fields.onboarded),
     skillsFrequency: Schema.optional(preferencesSchema.fields.skillsFrequency),
@@ -30,6 +35,8 @@ const storedPreferencesSchema = Schema.Struct({
 
 export const defaultPreferences: Preferences = Object.freeze({
   theme: 'system',
+  accent: 'teal',
+  reduceMotion: false,
   defaultPeriod: 'today',
   onboarded: false,
   skillsFrequency: DEFAULT_SKILLS_THRESHOLDS.frequency,
@@ -63,7 +70,7 @@ export function readPreferences(storage: PreferenceStorage): Preferences {
   }
 }
 
-/** Writes only the five persisted preferences in the current Zustand envelope. */
+/** Writes only the persisted preferences in the current Zustand envelope. */
 export function writePreferences(storage: PreferenceStorage, value: Preferences): void {
   try {
     const validated = Schema.decodeUnknownResult(preferencesSchema)(value)

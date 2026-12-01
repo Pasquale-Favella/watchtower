@@ -6,12 +6,12 @@ import { Toaster } from '@/renderer/components/ui/sonner'
 import { hydratePreferences, preferencesAtom } from '@/renderer/features/settings/preferences-atoms'
 import { hydrateWorkspaceDrafts } from '@/renderer/features/workspace/draft-atoms.js'
 import { hydrateNewChatDraft } from '@/renderer/features/workspace/new-chat-atoms.js'
+import { applyAppearance } from '@/renderer/shared/lib/appearance'
 import { browserPreferenceStorage } from '@/renderer/shared/lib/preferences-browser'
-import { themeIsDark } from '@/renderer/shared/lib/shell'
 import { hydrateAppVertical } from '@/renderer/stores/atoms/app-vertical.js'
 import { periodAtom } from '@/renderer/stores/atoms/scope.js'
 import { releaseWindowQueries } from '@/renderer/stores/hooks/use-remote-query.js'
-import { useThemeEffect } from '@/renderer/stores/hooks/use-theme-effect'
+import { useAppearanceEffect } from '@/renderer/stores/hooks/use-appearance-effect'
 
 if (import.meta.hot) import.meta.hot.dispose(() => window.location.reload())
 
@@ -31,9 +31,10 @@ export function initializeRendererWindow(
   hydrateWorkspaceDrafts(registry, drafts)
   const preferences = registry.get(preferencesAtom)
   registry.set(periodAtom, preferences.defaultPeriod)
-  browser.document.documentElement.classList.toggle(
-    'dark',
-    themeIsDark(preferences.theme, browser.matchMedia('(prefers-color-scheme: dark)').matches),
+  applyAppearance(
+    browser.document.documentElement,
+    preferences,
+    browser.matchMedia('(prefers-color-scheme: dark)').matches,
   )
   let disposed = false
   const dispose = (): void => {
@@ -69,7 +70,7 @@ export function RendererRoot({ children }: RendererRootProps) {
   return (
     <RegistryContext value={rendererRuntimeOwner.registry}>
       {children}
-      <ThemeSync />
+      <AppearanceSync />
       <AppToaster />
     </RegistryContext>
   )
@@ -80,7 +81,7 @@ function AppToaster() {
   return <Toaster theme={theme} position="bottom-right" closeButton />
 }
 
-function ThemeSync() {
-  useThemeEffect()
+function AppearanceSync() {
+  useAppearanceEffect()
   return null
 }

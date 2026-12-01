@@ -7,6 +7,8 @@ import { preferencesAtom } from '../src/renderer/features/settings/preferences-a
 
 class BrowserFacade {
   readonly darkClasses: boolean[] = []
+  readonly dataset: Record<string, string> = {}
+  readonly attributes = new Set<string>()
   readonly values = new Map<string, string>()
   readonly listeners = new Map<string, Set<EventListenerOrEventListenerObject>>()
   readonly localStorage: Storage = {
@@ -24,7 +26,14 @@ class BrowserFacade {
 
   readonly window = {
     document: {
-      documentElement: { classList: { toggle: (_name: string, dark: boolean) => this.darkClasses.push(dark) } },
+      documentElement: {
+        classList: { toggle: (_name: string, dark: boolean) => this.darkClasses.push(dark) },
+        dataset: this.dataset,
+        toggleAttribute: (name: string, force: boolean) => {
+          if (force) this.attributes.add(name)
+          else this.attributes.delete(name)
+        },
+      },
     },
     matchMedia: () => ({ matches: true }),
     localStorage: this.localStorage,
@@ -58,6 +67,30 @@ describe('renderer root hydration', () => {
     expect(owner.registry.get(preferencesAtom).defaultPeriod).toBe('month')
     expect(owner.registry.get(periodAtom)).toBe('month')
     expect(browser.darkClasses).toEqual([true])
+  })
+
+  it('applies the saved accent colour and reduce-motion flag before rendering', () => {
+    const browser = new BrowserFacade()
+    browser.values.set(
+      'watchtower:settings',
+      JSON.stringify({ state: { theme: 'light', accent: 'rose', reduceMotion: true }, version: 0 }),
+    )
+
+    initializeRendererWindow(browser.window, { owner: createRendererRuntimeOwner() })
+
+    expect(browser.darkClasses).toEqual([false])
+    expect(browser.dataset.accent).toBe('rose')
+    expect(browser.attributes.has('data-reduce-motion')).toBe(true)
+  })
+
+  it('leaves the default accent without a data-accent override', () => {
+    const browser = new BrowserFacade()
+    browser.dataset.accent = 'violet'
+
+    initializeRendererWindow(browser.window, { owner: createRendererRuntimeOwner() })
+
+    expect(browser.dataset.accent).toBeUndefined()
+    expect(browser.attributes.has('data-reduce-motion')).toBe(false)
   })
 
   it('does not reset active Scope when another window changes the default period', () => {
