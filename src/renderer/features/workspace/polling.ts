@@ -6,11 +6,19 @@ export interface WorkspaceQueryRefreshTarget {
   readonly refreshAtom: Atom.Writable<unknown, void>
 }
 
+type RefreshTargets = readonly WorkspaceQueryRefreshTarget[] | (() => readonly WorkspaceQueryRefreshTarget[])
+
 interface WorkspaceQueryPollingOptions<Requirements> {
-  readonly targets: readonly WorkspaceQueryRefreshTarget[] | (() => readonly WorkspaceQueryRefreshTarget[])
+  readonly targets: RefreshTargets
+  /** Queries that change outside the app but are too costly to poll: refreshed when the window comes back instead. */
+  readonly returnTargets?: RefreshTargets
   readonly beforeRefresh?: Effect.Effect<unknown, never, Requirements>
   readonly intervalMs?: number
+  readonly returnDebounceMs?: number
 }
+
+const resolveTargets = (targets: RefreshTargets | undefined): readonly WorkspaceQueryRefreshTarget[] =>
+  typeof targets === 'function' ? targets() : (targets ?? [])
 
 /** Retained query data outlives views; only mounted consumers own fallback polling. */
 export function createWorkspaceQueryPolling<Requirements, Error>(
@@ -35,8 +43,7 @@ export function createWorkspaceQueryPolling<Requirements, Error>(
   }
   const pollingAtom = runtime.atom(get => {
     const consumers = get(consumersAtom)
-    const available = typeof options.targets === 'function' ? options.targets() : options.targets
-    const targets = available.filter(target => (consumers.get(target) ?? 0) > 0)
+    const targets = resolveTargets(options.targets).filter(target => (consumers.get(target) ?? 0) > 0)
     if (targets.length === 0 || !get(visibleAtom)) return Effect.void
     return Effect.forever(
       Effect.sleep(options.intervalMs ?? 3000).pipe(
@@ -45,11 +52,37 @@ export function createWorkspaceQueryPolling<Requirements, Error>(
       ),
     )
   })
+  // Focus and a hidden window becoming visible both mean the user is back, and edits made in a terminal or
+  // another app may be waiting; one debounced refresh covers both.
+  const returnAtom = Atom.readable(get => {
+    const { document, window } = globalThis
+    if (!document || !window || options.returnTargets === undefined) return null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      clearTimeout(timer)
+      timer = setTimeout(
+        () => refresh(get.registry, resolveTargets(options.returnTargets)),
+        options.returnDebounceMs ?? 250,
+      )
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') schedule()
+    }
+    window.addEventListener('focus', schedule)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    get.addFinalizer(() => {
+      clearTimeout(timer)
+      window.removeEventListener('focus', schedule)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    })
+    return null
+  })
   const retain = (registry: AtomRegistry.AtomRegistry, target: WorkspaceQueryRefreshTarget): (() => void) => {
     const consumers = new Map(registry.get(consumersAtom))
     consumers.set(target, (consumers.get(target) ?? 0) + 1)
     registry.set(consumersAtom, consumers)
-    const unmount = registry.mount(pollingAtom)
+    const unmountPolling = registry.mount(pollingAtom)
+    const unmountReturn = registry.mount(returnAtom)
     let retained = true
     return () => {
       if (!retained) return
@@ -59,7 +92,8 @@ export function createWorkspaceQueryPolling<Requirements, Error>(
       if (count === 0) remaining.delete(target)
       else remaining.set(target, count)
       registry.set(consumersAtom, remaining)
-      unmount()
+      unmountPolling()
+      unmountReturn()
     }
   }
   return { retain, refresh }

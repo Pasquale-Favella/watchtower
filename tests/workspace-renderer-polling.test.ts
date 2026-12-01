@@ -145,3 +145,45 @@ it('refreshes event-driven queries only on events while a consumer remains mount
     registry.dispose()
   }
 })
+
+it('rereads return-only queries when the window comes back, never on the poll', async () => {
+  const window = new EventTarget()
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  vi.stubGlobal('window', window)
+  vi.stubGlobal('document', document)
+  const registry = AtomRegistry.make()
+  let reads = 0
+  const branches = createRpcQuerySlot({
+    key: (request: string) => request,
+    query: () => Atom.make(Effect.sync(() => ++reads)),
+  })
+  const polling = createWorkspaceQueryPolling(Atom.context()(Layer.empty), {
+    targets: [],
+    returnTargets: [branches],
+    intervalMs: 10,
+    returnDebounceMs: 10,
+  })
+  branches.pin(registry)
+  registry.set(branches.requestAtom, 'branches')
+  try {
+    const unmount = polling.retain(registry, branches)
+    await waitUntil(() => reads === 1)
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(reads).toBe(1)
+    window.dispatchEvent(new Event('focus'))
+    document.visibilityState = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    document.visibilityState = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitUntil(() => reads === 2)
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(reads).toBe(2)
+    unmount()
+    window.dispatchEvent(new Event('focus'))
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(reads).toBe(2)
+  } finally {
+    registry.dispose()
+    vi.unstubAllGlobals()
+  }
+})

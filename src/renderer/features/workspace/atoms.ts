@@ -168,16 +168,23 @@ export function createWorkspaceAtoms(
     workspaceFollowUps,
     workspaceRequestResponses,
     workspaceSteerIntents,
-    // Branches change outside the app too, so a mounted strip keeps them current.
-    workspaceBranches,
     // The new-chat draft reads its own project query, which commands such as Initialize Git must also refresh.
     newChatProject,
   ]
+  // Branches change outside the app too, but listing them runs several Git processes, so a mounted strip
+  // rereads them when the window comes back or a command runs rather than on every poll.
+  const returnTargets = [workspaceBranches]
   const scopedQueries = new Set<WorkspaceQueryRefreshTarget>()
-  const registerScopedWorkspaceQueries = (targets: readonly WorkspaceQueryRefreshTarget[]): (() => void) => {
+  const scopedReturnQueries = new Set<WorkspaceQueryRefreshTarget>()
+  const registerScopedWorkspaceQueries = (
+    targets: readonly WorkspaceQueryRefreshTarget[],
+    onReturn: readonly WorkspaceQueryRefreshTarget[] = [],
+  ): (() => void) => {
     for (const target of targets) scopedQueries.add(target)
+    for (const target of onReturn) scopedReturnQueries.add(target)
     return () => {
       for (const target of targets) scopedQueries.delete(target)
+      for (const target of onReturn) scopedReturnQueries.delete(target)
     }
   }
   const queryPolling = createWorkspaceQueryPolling(
@@ -188,6 +195,7 @@ export function createWorkspaceAtoms(
         ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
         ...scopedQueries,
       ],
+      returnTargets: () => [...returnTargets, ...scopedReturnQueries],
       beforeRefresh: waitForWorkspaceConnection,
     },
   )
@@ -206,6 +214,8 @@ export function createWorkspaceAtoms(
       source === 'command'
         ? [
             ...fallbackTargets,
+            ...returnTargets,
+            ...scopedReturnQueries,
             workspaceRequests,
             ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
           ]
