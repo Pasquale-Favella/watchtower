@@ -1,5 +1,3 @@
-import { useMemo } from 'react'
-
 import { compareValue } from '@/renderer/features/compare/lib'
 import { useCompareStore } from '@/renderer/features/compare/use-compare-store'
 import { Panel } from '@/renderer/components/Panel'
@@ -213,7 +211,7 @@ function ModelPicker({
 export function CompareView(): React.JSX.Element {
   const { payload, error, pair, selectPair, provider, setProvider, detectedProviders } = useCompareStore()
 
-  const providerOptions = useMemo(() => providerOptionsFromDetected(detectedProviders), [detectedProviders])
+  const providerOptions = providerOptionsFromDetected(detectedProviders)
 
   // Keep the two pickers distinct: picking a model already held by the other
   // side nudges that side to the next available model.

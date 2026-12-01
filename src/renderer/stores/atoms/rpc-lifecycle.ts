@@ -7,15 +7,17 @@ import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 
-import { coachStateAtom, replaceHarnessesAtom } from '@/renderer/features/coach-skills/atoms'
-import { activeCurrencyAtom, currencyChangedAtom } from '@/renderer/features/settings/atoms'
-import { updateStatusChangedAtom } from '@/renderer/features/settings/updates-atoms'
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc'
-
-import type { AppLifecycleFrame, LifecycleEvent } from '@/shared/rpc/lifecycle.js'
-import { RendererConnection } from '@/shared/rpc/reconnecting-protocol.js'
 import { runtime as sharedRuntime } from '@/renderer/app/renderer-runtime.js'
 import { resetLedgerQueries } from '@/renderer/app/reset-ledger.js'
+import { activeCurrencyAtom, currencyChangedAtom } from '@/renderer/features/settings/atoms'
+import { harnessAuthChangedAtom } from '@/renderer/features/settings/harness-auth-atoms'
+import { harnessInstallChangedAtom } from '@/renderer/features/settings/harness-install-atoms'
+import { harnessMaintenanceChangedAtom } from '@/renderer/features/settings/harness-maintenance-atoms'
+import { harnessRowsAtom } from '@/renderer/features/settings/harness-rows-atoms'
+import { harnessSettingsChangedAtom } from '@/renderer/features/settings/harness-settings-atoms'
+import { updateStatusChangedAtom } from '@/renderer/features/settings/updates-atoms'
+import { invalidateWorkspaceConnections } from '@/renderer/features/workspace/connection-atoms'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc'
 import { appliedLedgerGenerationAtom, configInvalidationRevisionAtom } from '@/renderer/stores/atoms/config-change.js'
 import {
   applyStoreMetadataAtom,
@@ -25,6 +27,8 @@ import {
   scanIdleAtom,
   scanProgressAtom,
 } from '@/renderer/stores/atoms/scan.js'
+import type { AppLifecycleFrame, LifecycleEvent } from '@/shared/rpc/lifecycle.js'
+import { RendererConnection } from '@/shared/rpc/reconnecting-protocol.js'
 
 export type AppLifecycleReadiness = {
   readonly state: 'inactive' | 'pending' | 'ready' | 'failed'
@@ -84,7 +88,21 @@ export function dispatchAppLifecycleEvent<R = never>(
       registry.set(updateStatusChangedAtom, event.status)
       return Effect.void
     case 'HarnessesChanged':
-      registry.set(replaceHarnessesAtom, event.rows)
+      registry.set(harnessRowsAtom, event.rows)
+      // Main invalidated its connection catalog: re-list connections and re-inspect the ones already inspected.
+      invalidateWorkspaceConnections(registry)
+      return Effect.void
+    case 'HarnessSettingsChanged':
+      registry.set(harnessSettingsChangedAtom, event.settings)
+      return Effect.void
+    case 'HarnessMaintenanceChanged':
+      registry.set(harnessMaintenanceChangedAtom, event.rows)
+      return Effect.void
+    case 'HarnessInstallChanged':
+      registry.set(harnessInstallChangedAtom, event.state)
+      return Effect.void
+    case 'HarnessAuthChanged':
+      registry.set(harnessAuthChangedAtom, event.state)
       return Effect.void
     case 'LedgerReset':
       registry.set(rehydrateScanAtom, undefined)
@@ -142,6 +160,7 @@ export function applyLifecycleFrame<R = never>(
             cursor.sequence = state.sequence
             registry.set(configInvalidationRevisionAtom, state.configRevision)
             registry.set(appliedLedgerGenerationAtom, state.ledgerGeneration)
+            if (state.harnesses !== undefined) registry.set(harnessRowsAtom, state.harnesses)
           }
           setReadiness(registry, readinessAtom, 'ready')
         }),
@@ -245,18 +264,14 @@ export function createRpcLifecycleAtom(options: RpcLifecycleOptions = {}) {
                 Effect.gen(function* () {
                   if (refreshScanMetadata) yield* get.setResult(rehydrateScanAtom, undefined).pipe(Effect.ignore)
                   const currencyAtStart = registry.get(activeCurrencyAtom)
-                  const harnessesAtStart = registry.get(coachStateAtom).harnesses
                   const client = yield* ApplicationClient
-                  const [currency, updater, harnesses] = yield* Effect.all([
+                  const [currency, updater] = yield* Effect.all([
                     Effect.result(client('currency:get', undefined)),
                     Effect.result(client('updates:status', undefined)),
-                    Effect.result(client('coach:harnesses', undefined)),
                   ])
                   if (currency._tag === 'Success' && registry.get(activeCurrencyAtom) === currencyAtStart)
                     registry.set(currencyChangedAtom, currency.success)
                   if (updater._tag === 'Success') registry.set(updateStatusChangedAtom, updater.success)
-                  if (harnesses._tag === 'Success' && registry.get(coachStateAtom).harnesses === harnessesAtStart)
-                    registry.set(replaceHarnessesAtom, harnesses.success)
                 }),
               )
             })

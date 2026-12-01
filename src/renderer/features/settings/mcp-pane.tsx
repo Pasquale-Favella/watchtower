@@ -1,12 +1,12 @@
 import { Check, Copy, KeyRound, RotateCcw, Server } from 'lucide-react'
-import { type JSX, useEffect, useRef, useState } from 'react'
+import { type JSX, useState } from 'react'
 
-import { PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { useSettingsMcpStore } from '@/renderer/features/settings/use-settings-store'
 import { Button } from '@/renderer/components/ui/button'
 import { Card } from '@/renderer/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
-
+import { PaneHeader } from '@/renderer/features/settings/pane-parts'
+import { useMcpCopyNotice } from '@/renderer/features/settings/use-mcp-copy-notice'
+import { useSettingsMcpStore } from '@/renderer/features/settings/use-settings-store'
 import type { LedgerMcpStartupMode } from '@/shared/schemas/ledger-mcp.js'
 
 const STARTUP_OPTIONS: Array<{ value: LedgerMcpStartupMode; label: string }> = [
@@ -18,7 +18,6 @@ const STARTUP_OPTIONS: Array<{ value: LedgerMcpStartupMode; label: string }> = [
  * and explicitly configured local MCP clients. The token is never persisted;
  * copying the config is the explicit action that reveals it to the user. */
 export function McpPane(): JSX.Element {
-  const copiedTimer = useRef<number | undefined>(undefined)
   const {
     status: statusQuery,
     setStartupMode: setStartupModeCommand,
@@ -28,14 +27,8 @@ export function McpPane(): JSX.Element {
   } = useSettingsMcpStore()
   const { data: status, error: statusError } = statusQuery
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    return () => {
-      if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current)
-      clearConnection()
-    }
-  }, [clearConnection])
+  const { copied, flash: flashCopied, clear: clearCopied } = useMcpCopyNotice(clearConnection)
 
   const setStartupMode = async (value: string): Promise<void> => {
     const mode = value as LedgerMcpStartupMode
@@ -51,19 +44,14 @@ export function McpPane(): JSX.Element {
 
   const copyConfig = async (): Promise<void> => {
     setBusy(true)
-    setCopied(false)
+    clearCopied()
     setError(null)
     try {
       const result = await getConnection(undefined)
       if (result.ok) {
         try {
           await navigator.clipboard.writeText(result.connection.config)
-          setCopied(true)
-          if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current)
-          copiedTimer.current = window.setTimeout(() => {
-            copiedTimer.current = undefined
-            setCopied(false)
-          }, 1800)
+          flashCopied()
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err))
         }
@@ -78,7 +66,7 @@ export function McpPane(): JSX.Element {
 
   const regenerateToken = async (): Promise<void> => {
     setBusy(true)
-    setCopied(false)
+    clearCopied()
     setError(null)
     try {
       const result = await regenerateTokenCommand(undefined)

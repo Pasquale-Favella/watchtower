@@ -1,5 +1,3 @@
-import { useMemo } from 'react'
-
 import { navigateToSection } from '@/renderer/app/navigation'
 import { type BarItem, BarList } from '@/renderer/features/overview/BarList'
 import { DailySpendChart } from '@/renderer/features/overview/DailySpendChart'
@@ -246,7 +244,7 @@ export function OverviewView() {
   const { currency } = useCurrencyFormatter()
   const { data: payload, error } = useOverviewStore()
 
-  const chartData = useMemo(() => payload?.daily ?? [], [payload])
+  const chartData = payload?.daily ?? []
   const topModel = payload?.models[0]
 
   return (

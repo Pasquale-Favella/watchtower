@@ -190,16 +190,6 @@ export function defaultHomeDirectory(): string {
   return homedir()
 }
 
-/** Promise bridge for legacy view builders; remove when their callers migrate. */
-export function loadOptimizeSetup(projectDirectories: readonly string[], homeDir?: string): Promise<OptimizeSetup> {
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      const setup = yield* AssistantSetup
-      return yield* setup.getOptimizeSetup(projectDirectories, homeDir)
-    }).pipe(Effect.provide(AssistantSetupLive)),
-  )
-}
-
 /** Synchronous compatibility discovery helpers retained for existing callers. */
 export function loadMcpConfigs(projectDirectories: Iterable<string>, home = homedir()): Map<string, McpConfigEntry> {
   const paths = configPaths([...projectDirectories], home)

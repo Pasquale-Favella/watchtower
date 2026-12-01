@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
+import { Effect } from 'effect'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import {
@@ -50,8 +51,8 @@ function platformBranch(localAppData: string | null, xdgDataHome: string | null)
 }
 
 async function probeRootPath(provider: Provider): Promise<string> {
-  if (!provider.probeRoots) throw new Error(`${provider.name} does not expose probe roots`)
-  const roots = await provider.probeRoots()
+  if (!provider.probeRootsEffect) throw new Error(`${provider.name} does not expose probe roots`)
+  const roots = await Effect.runPromise(provider.probeRootsEffect())
   expect(roots).toHaveLength(1)
   return roots[0]!.path
 }
@@ -115,7 +116,7 @@ describe('createOpenCodeProvider (OPENCODE_DATA_DIR / XDG_DATA_HOME seam)', () =
 })
 
 // ── OPENCODE_DB_PREFIX ──
-// `dbFilePrefix` is not visible through `probeRoots`, so these cases plant two
+// `dbFilePrefix` is not visible through `probeRootsEffect`, so these cases plant two
 // real SQLite DBs and read the prefix back out of what discovery selects. That
 // is the only way to observe the `|| 'opencode'` default: with `??`, an empty
 // prefix would match every `*.db` and sweep the fork's DB into the ledger

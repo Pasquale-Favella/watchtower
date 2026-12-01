@@ -2714,7 +2714,7 @@ function extractJetBrainsProjectName(raw: string): string | undefined {
     // UTF-8 (repo names can contain non-ASCII). Reject only if the decoded value
     // holds control chars — a sign we matched a non-value occurrence, not a name.
     const val = Buffer.from(raw.slice(start, start + len), 'latin1').toString('utf8')
-    // eslint-disable-next-line no-control-regex
+    // eslint-disable-next-line no-control-regex -- the control-character test is the purpose here: it rejects decoded values that hold control bytes, meaning a non-value match.
     if (val.length > 0 && !/[\x00-\x1f]/.test(val)) return val
   }
   return undefined

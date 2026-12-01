@@ -7,6 +7,10 @@ import { cn } from '@/renderer/shared/lib/utils'
 import { Button, buttonVariants } from '@/renderer/components/ui/button'
 import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon } from 'lucide-react'
 
+// Module constants: React Compiler cannot compile a String.raw template whose cooked and raw values differ.
+const RTL_NEXT_ICON = String.raw`rtl:**:[.rdp-button\_next>svg]:rotate-180`
+const RTL_PREVIOUS_ICON = String.raw`rtl:**:[.rdp-button\_previous>svg]:rotate-180`
+
 function Calendar({
   className,
   classNames,
@@ -27,8 +31,8 @@ function Calendar({
       showOutsideDays={showOutsideDays}
       className={cn(
         'group/calendar bg-background p-2 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(7)] in-data-[slot=card-content]:bg-transparent in-data-[slot=popover-content]:bg-transparent',
-        String.raw`rtl:**:[.rdp-button\_next>svg]:rotate-180`,
-        String.raw`rtl:**:[.rdp-button\_previous>svg]:rotate-180`,
+        RTL_NEXT_ICON,
+        RTL_PREVIOUS_ICON,
         className,
       )}
       captionLayout={captionLayout}
@@ -142,13 +146,16 @@ function CalendarDayButton({
 }: React.ComponentProps<typeof DayButton> & { locale?: Partial<Locale> }) {
   const defaultClassNames = getDefaultClassNames()
 
-  const ref = React.useRef<HTMLButtonElement>(null)
-  React.useEffect(() => {
-    if (modifiers.focused) ref.current?.focus()
-  }, [modifiers.focused])
+  const ref = React.useCallback(
+    (node: HTMLButtonElement | null) => {
+      if (modifiers.focused) node?.focus()
+    },
+    [modifiers.focused],
+  )
 
   return (
     <Button
+      ref={ref}
       variant="ghost"
       size="icon"
       data-day={day.date.toLocaleDateString(locale?.code)}

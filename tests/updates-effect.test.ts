@@ -6,6 +6,7 @@ import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import { describe, expect, it, vi } from 'vitest'
 
+import { harnessSettingsMemoryLayer } from '../src/platform/electron/main/harness-settings-store.js'
 import { AppUpdates, type UpdateDriver, UpdateError, updatesLayer } from '../src/platform/electron/main/updates.js'
 import type { UpdateStatus } from '../src/shared/schemas/updates.js'
 
@@ -33,7 +34,7 @@ function fixture(overrides: Partial<UpdateDriver> = {}) {
       source: Effect.succeed({ driver, unavailableReason: null }),
       onChange: status => changed.push(status),
       requestInstall,
-    }).pipe(Layer.provide(NodeFileSystem.layer)),
+    }).pipe(Layer.provide(Layer.merge(NodeFileSystem.layer, harnessSettingsMemoryLayer()))),
   )
   return {
     runtime,
@@ -135,6 +136,67 @@ describe('scoped app updates', () => {
     }
   })
 
+  it.each([true, false])('queues and coalesces downloads behind a check when availability is %s', async available => {
+    const finish = await Effect.runPromise(Deferred.make<undefined>())
+    const started = await Effect.runPromise(Deferred.make<undefined>())
+    const f = fixture({
+      check: Effect.gen(function* () {
+        yield* Deferred.succeed(started, undefined)
+        yield* Deferred.await(finish)
+        return { version: '0.3.0', available }
+      }),
+    })
+    try {
+      await f.runtime.runPromise(
+        Effect.gen(function* () {
+          const updates = yield* AppUpdates
+          const check = yield* Effect.forkChild(updates.check)
+          yield* Deferred.await(started)
+          const first = yield* Effect.forkChild(updates.download, { startImmediately: true })
+          const second = yield* Effect.forkChild(updates.download, { startImmediately: true })
+          expect(f.download).not.toHaveBeenCalled()
+          yield* Deferred.succeed(finish, undefined)
+          expect(yield* Fiber.join(check)).toMatchObject({ phase: available ? 'available' : 'current' })
+          const downloaded = yield* Fiber.join(first)
+          expect(downloaded.phase).toBe(available ? 'ready' : 'current')
+          expect(yield* Fiber.join(second)).toEqual(downloaded)
+        }),
+      )
+      expect(f.download).toHaveBeenCalledTimes(available ? 1 : 0)
+    } finally {
+      await f.runtime.dispose()
+    }
+  })
+
+  it('runs a requested check after an in-flight download', async () => {
+    const finish = await Effect.runPromise(Deferred.make<undefined>())
+    const started = await Effect.runPromise(Deferred.make<undefined>())
+    const f = fixture({
+      download: Effect.gen(function* () {
+        yield* Deferred.succeed(started, undefined)
+        yield* Deferred.await(finish)
+      }),
+    })
+    try {
+      await f.runtime.runPromise(
+        Effect.gen(function* () {
+          const updates = yield* AppUpdates
+          yield* updates.check
+          const download = yield* Effect.forkChild(updates.download)
+          yield* Deferred.await(started)
+          const check = yield* Effect.forkChild(updates.check, { startImmediately: true })
+          expect(f.check).toHaveBeenCalledTimes(1)
+          yield* Deferred.succeed(finish, undefined)
+          expect(yield* Fiber.join(download)).toMatchObject({ phase: 'ready' })
+          expect(yield* Fiber.join(check)).toMatchObject({ phase: 'ready' })
+        }),
+      )
+      expect(f.check).toHaveBeenCalledTimes(2)
+    } finally {
+      await f.runtime.dispose()
+    }
+  })
+
   it('clears an old successful check on failure and can retry', async () => {
     let checks = 0
     const f = fixture({
@@ -203,7 +265,7 @@ describe('scoped app updates', () => {
         source: Effect.succeed({ driver: null, unavailableReason: 'Use the release page.' }),
         onChange: vi.fn(),
         requestInstall,
-      }).pipe(Layer.provide(NodeFileSystem.layer)),
+      }).pipe(Layer.provide(Layer.merge(NodeFileSystem.layer, harnessSettingsMemoryLayer()))),
     )
     try {
       const values = await runtime.runPromise(

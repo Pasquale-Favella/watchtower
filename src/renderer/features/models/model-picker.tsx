@@ -96,10 +96,7 @@ export function ModelPickerCombobox({
   // are filtered out. Built from the caller's memoized groups to keep item
   // references stable for Base UI's selection comparison.
   const groupedOptions = useMemo(() => groups.filter(group => group.items.length > 0), [groups])
-  const selected = useMemo(
-    () => groupedOptions.flatMap(group => group.items).find(item => item.value === value) ?? null,
-    [groupedOptions, value],
-  )
+  const selected = groupedOptions.flatMap(group => group.items).find(item => item.value === value) ?? null
 
   return (
     <Combobox

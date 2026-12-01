@@ -895,12 +895,14 @@ export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provid
     // `<home>/sessions` (dated rollout files) and `<home>/archived_sessions`
     // are the two roots `discoverSessionsInDir` walks, where `home` is `dir()`
     // resolved at this call. Honors CODEX_HOME.
-    async probeRoots(): Promise<ProbeRoot[]> {
-      const home = dir()
-      return [
-        { path: join(home, 'sessions'), label: 'sessions' },
-        { path: join(home, 'archived_sessions'), label: 'archived' },
-      ]
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
+      return Effect.sync(() => {
+        const home = dir()
+        return [
+          { path: join(home, 'sessions'), label: 'sessions' },
+          { path: join(home, 'archived_sessions'), label: 'archived' },
+        ]
+      })
     },
 
     discoverSessionsEffect: discoverEffect,

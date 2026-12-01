@@ -1,0 +1,53 @@
+import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
+
+import { useWorkspaceHotkeys } from './use-workspace-hotkeys.js'
+import { useSelectedWorkspaceProject, useWorkspaceNavigation } from './use-workspace-navigation.js'
+import { WorkspaceChatColumn } from './WorkspaceChatColumn.js'
+import { WorkspaceNewChat } from './WorkspaceNewChat.js'
+import { WorkspaceProjectDialog } from './WorkspaceProjectDialog.js'
+
+export function WorkspaceView() {
+  const { navigation, selectProject, selectTask, selectConversation } = useWorkspaceNavigation()
+  useWorkspaceHotkeys()
+
+  return (
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Agent workspace">
+      <WorkspaceProjectDialog />
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Selected task">
+        {navigation.taskId ? (
+          <WorkspaceChatColumn
+            key={navigation.taskId}
+            taskId={navigation.taskId}
+            selectedConversationId={navigation.conversationId}
+            onSelectTask={selectTask}
+            onSelectConversation={selectConversation}
+          />
+        ) : (
+          <SelectedProjectNewChat
+            projectId={navigation.projectId}
+            onProjectChange={selectProject}
+            onStarted={(projectId, taskId, conversationId) => {
+              selectProject(projectId)
+              selectTask(taskId)
+              selectConversation(conversationId)
+            }}
+          />
+        )}
+      </section>
+    </main>
+  )
+}
+
+/** A new chat starts in the remembered Project only while that Project still loads; otherwise it starts without one. */
+function SelectedProjectNewChat({
+  projectId,
+  onProjectChange,
+  onStarted,
+}: {
+  readonly projectId: ProjectId | null
+  readonly onProjectChange: (projectId: ProjectId | null) => void
+  readonly onStarted: (projectId: ProjectId, taskId: TaskId, conversationId: ConversationId) => void
+}) {
+  const selected = useSelectedWorkspaceProject(projectId)
+  return <WorkspaceNewChat projectId={selected.projectId} onProjectChange={onProjectChange} onStarted={onStarted} />
+}

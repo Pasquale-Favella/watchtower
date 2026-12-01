@@ -15,6 +15,7 @@ const kiloCode: HarnessSpec = {
   commands: ['kilocode'],
   scrubEnv: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY'],
   preference: 11,
+  maintenance: { npmPackage: '@kilocode/cli' },
   adapter: {
     kind: 'acp',
     acpConfig: {

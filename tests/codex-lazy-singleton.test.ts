@@ -1,19 +1,20 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { Effect } from 'effect'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
 import { codex } from '../src/infrastructure/provider-adapters/codex.js'
 import type { Provider } from '../src/infrastructure/provider-adapters/types.js'
 
-async function probeRoots(provider: Pick<Provider, 'name' | 'probeRoots'>) {
-  if (!provider.probeRoots) throw new Error(`${provider.name} does not expose probe roots`)
-  return provider.probeRoots()
+async function probeRoots(provider: Pick<Provider, 'name' | 'probeRootsEffect'>) {
+  if (!provider.probeRootsEffect) throw new Error(`${provider.name} does not expose probe roots`)
+  return Effect.runPromise(provider.probeRootsEffect())
 }
 
 // The `codex` module singleton resolves its dir LAZILY, like every other seam
-// (`opencode`, `crush`, `claude`): `probeRoots()` reads `appPaths()` per call, so
+// (`opencode`, `crush`, `claude`): `probeRootsEffect()` reads `appPaths()` per call, so
 // a snapshot installed by `initAppPaths` AFTER this module was imported is
 // honoured. That ordering is the whole point — the provider registry
 // (`providers/index.ts`) imports the singleton, and module bodies evaluate

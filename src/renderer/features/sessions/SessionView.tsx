@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react'
 import { navigateToSection } from '@/renderer/app/navigation'
 import type { SessionDetail } from '@/renderer/features/sessions/drilldown'
 import { useSessionStore } from '@/renderer/features/sessions/use-session-store'
+import { slotKeys, withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/skeletons'
 import { Badge } from '@/renderer/components/ui/badge'
@@ -15,6 +16,8 @@ import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
 import { cn } from '@/renderer/shared/lib/utils'
+
+const METRIC_SKELETON_KEYS = slotKeys('metric', 8)
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -44,7 +47,11 @@ function CallCard({ call }: { call: SessionDetail['turns'][number]['assistantCal
   const [open, setOpen] = useState(false)
   return (
     <div className="bg-muted/30 rounded-md border">
-      <button className="flex w-full items-center gap-2 px-3 py-2 text-left" onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left"
+        onClick={() => setOpen(!open)}
+      >
         <ChevronDown className={cn('text-muted-foreground h-3.5 w-3.5 transition-transform', open && 'rotate-180')} />
         <span className="font-mono text-xs">{call.model}</span>
         <span className="text-muted-foreground text-xs">{call.provider}</span>
@@ -94,7 +101,11 @@ function Turn({ turn }: { turn: SessionDetail['turns'][number] }): React.JSX.Ele
   const [open, setOpen] = useState(false)
   return (
     <div className="bg-card rounded-md border">
-      <button className="flex w-full items-start gap-3 px-3 py-2.5 text-left" onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className="flex w-full items-start gap-3 px-3 py-2.5 text-left"
+        onClick={() => setOpen(!open)}
+      >
         <ChevronDown
           className={cn('text-muted-foreground mt-0.5 h-3.5 w-3.5 transition-transform', open && 'rotate-180')}
         />
@@ -145,9 +156,11 @@ function Turn({ turn }: { turn: SessionDetail['turns'][number] }): React.JSX.Ele
       </button>
       {open && (
         <div className="space-y-2 border-t px-3 py-2">
-          {turn.assistantCalls.map((call, i) => (
-            <CallCard key={i} call={call} />
-          ))}
+          {withOccurrenceKeys(turn.assistantCalls, call => `${call.provider}:${call.model}:${call.costUSD}`).map(
+            ({ key, item: call }) => (
+              <CallCard key={key} call={call} />
+            ),
+          )}
         </div>
       )}
     </div>
@@ -157,7 +170,7 @@ function Turn({ turn }: { turn: SessionDetail['turns'][number] }): React.JSX.Ele
 export function SessionView(): React.JSX.Element {
   const { formatUsd } = useCurrencyFormatter()
   const { sessionId } = useParams({ strict: false })
-  const { sourceId } = useSearch({ from: '/dashboard/sessions/$sessionId' })
+  const { sourceId } = useSearch({ from: '/analytics/dashboard/sessions/$sessionId' })
   const request = useMemo(() => (sessionId ? { sessionId, sourceId } : null), [sessionId, sourceId])
   const { data: session, error: queryError, status, openExternal } = useSessionStore(request)
   const error = queryError ?? (status === 'ready' && session === null ? 'Session not found.' : null)
@@ -179,8 +192,8 @@ export function SessionView(): React.JSX.Element {
             </div>
           </div>
           <div className="grid grid-cols-4 gap-3">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="bg-card rounded-lg border p-3">
+            {METRIC_SKELETON_KEYS.map(key => (
+              <div key={key} className="bg-card rounded-lg border p-3">
                 <Skeleton className="h-3 w-14" />
                 <Skeleton className="mt-1.5 h-4 w-20" />
               </div>
@@ -251,9 +264,11 @@ export function SessionView(): React.JSX.Element {
               <CardDescription>Tap a turn to expand its assistant calls</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
-              {session.turns.map((turn, i) => (
-                <Turn key={i} turn={turn} />
-              ))}
+              {withOccurrenceKeys(session.turns, turn => `${turn.timestamp}:${turn.category}`).map(
+                ({ key, item: turn }) => (
+                  <Turn key={key} turn={turn} />
+                ),
+              )}
             </CardContent>
           </Card>
         </>

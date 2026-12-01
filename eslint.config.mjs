@@ -18,6 +18,9 @@ import effectPlugin from '@effect/eslint-plugin'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import simpleImportSort from 'eslint-plugin-simple-import-sort'
+import reactYouMightNotNeedAnEffect from 'eslint-plugin-react-you-might-not-need-an-effect'
+import eslintReact from '@eslint-react/eslint-plugin'
+import eslintComments from '@eslint-community/eslint-plugin-eslint-comments'
 import prettierConfig from 'eslint-config-prettier'
 import { effectLintPlugin } from './scripts/lint/effect-rules.mjs'
 
@@ -34,13 +37,19 @@ const EFFECT_COMPOSITION_ROOTS = [
   'src/platform/electron/preload/rpc.ts',
   'src/platform/electron/main/main-runtime.ts',
   'src/infrastructure/runtime/engine-runtime.ts',
-  'src/infrastructure/agent-harnesses/runtime.ts',
+  'src/infrastructure/agent-harnesses/drivers/claude/driver.ts',
+  'src/infrastructure/agent-harnesses/drivers/acp/driver.ts',
   'src/platform/mcp/sidecar.ts',
   'src/platform/mcp/pool.ts',
   'src/infrastructure/agent-harnesses/auth-probe.ts',
   'src/infrastructure/agent-harnesses/process-tree.ts',
   'src/platform/electron/workers/context.ts',
   'src/platform/electron/workers/client.ts',
+  // db-worker thread entry point: it owns its runtime like the other worker roots.
+  'src/platform/electron/workers/entry.ts',
+  'src/renderer/features/workspace/right-panel/code-processing.worker.ts',
+  'src/renderer/features/workspace/right-panel/csv-preview.worker.ts',
+  'src/renderer/features/workspace/right-panel/file-previews/preview.worker.ts',
 ]
 const processBoundaryZones = [
   {
@@ -75,6 +84,54 @@ const processBoundaryZones = [
     message: 'Preload uses shared contracts rather than engine implementations (ADR 0038).',
   },
 ]
+
+// ── Renderer syntax bans (react skill, lint.md 4.7). Flat config replaces rule
+// options per block, so every block that sets no-restricted-syntax spreads
+// these shared arrays instead of restating (and silently dropping) a ban. ──
+const hookOrComponent =
+  ':matches(FunctionDeclaration[id.name=/^(use[A-Z]|[A-Z])/], VariableDeclarator[id.name=/^(use[A-Z]|[A-Z])/] > :function)'
+const BAN_FORWARD_REF = {
+  selector: "CallExpression[callee.name='forwardRef'], CallExpression[callee.property.name='forwardRef']",
+  message: 'React 19: ref is a prop. Destructure ref from props instead of forwardRef.',
+}
+const BAN_REACT_FC = {
+  selector:
+    'TSTypeReference[typeName.name=/^(FC|FunctionComponent)$/], TSTypeReference[typeName.right.name=/^(FC|FunctionComponent)$/]',
+  message: 'Type props on the parameter: function Row(props: RowProps).',
+}
+const BAN_ATOM_IN_RENDER = {
+  selector:
+    hookOrComponent +
+    " CallExpression[callee.object.name='Atom'][callee.property.name=/^(make|family|fn|readable|writable|map|keepAlive|runtime)$/]",
+  message: 'Define atoms at module level (*-atoms.ts). Per-key atoms use Atom.family.',
+}
+const BAN_REGISTRY_MAKE = {
+  selector: "CallExpression[callee.object.name='AtomRegistry'][callee.property.name='make']",
+  message: 'Only app/renderer-runtime.ts creates the Atom registry (ADR 0036).',
+}
+const BAN_CONTEXT_PROVIDER = {
+  selector: "JSXOpeningElement > JSXMemberExpression[property.name='Provider']",
+  message: 'React 19: render <Ctx value={...}> directly instead of <Ctx.Provider>.',
+}
+const RENDERER_SYNTAX_BANS = [
+  BAN_FORWARD_REF,
+  BAN_REACT_FC,
+  BAN_ATOM_IN_RENDER,
+  BAN_REGISTRY_MAKE,
+  BAN_CONTEXT_PROVIDER,
+]
+const COMPONENT_SYNTAX_BANS = [
+  ...RENDERER_SYNTAX_BANS,
+  {
+    selector: 'ImportDeclaration[source.value="@effect/atom-react"]',
+    message: 'React components consume store hooks; the renderer composition root owns RegistryContext.',
+  },
+  {
+    selector: 'ImportDeclaration[source.value=/^effect\\/reactivity/]',
+    message: 'React components consume store hooks; reactivity implementation belongs inside hooks.',
+  },
+]
+
 export default tseslint.config(
   {
     ignores: [
@@ -99,6 +156,9 @@ export default tseslint.config(
     ],
   },
 
+  // Stale disable directives fail the gate instead of piling up as warnings.
+  { linterOptions: { reportUnusedDisableDirectives: 'error' } },
+
   js.configs.recommended,
   ...tseslint.configs.strict,
   {
@@ -115,8 +175,20 @@ export default tseslint.config(
     rules: {
       'import-x/no-restricted-paths': ['error', { basePath: import.meta.dirname, zones: processBoundaryZones }],
       'effect/no-import-from-barrel-package': ['error', { packageNames: ['effect'] }],
-      'watchtower-effect/no-run-outside-composition-root': ['warn', EFFECT_COMPOSITION_ROOTS],
-      'watchtower-effect/no-bare-throw-in-sync': 'warn',
+      'watchtower-effect/no-run-outside-composition-root': ['error', EFFECT_COMPOSITION_ROOTS],
+      'watchtower-effect/no-bare-throw-in-sync': 'error',
+    },
+  },
+  {
+    // Disable-comment discipline (react skill, lint.md 2 and 4.6): every
+    // disable names its rule and says why; react-hooks rules are never
+    // disabled — restructure the code instead.
+    files: ['src/**/*.{ts,tsx,mts,cts}'],
+    plugins: { '@eslint-community/eslint-comments': eslintComments },
+    rules: {
+      '@eslint-community/eslint-comments/require-description': 'error',
+      '@eslint-community/eslint-comments/no-unlimited-disable': 'error',
+      '@eslint-community/eslint-comments/no-restricted-disable': ['error', 'react-hooks/*'],
     },
   },
   {
@@ -182,11 +254,18 @@ export default tseslint.config(
       'simple-import-sort': simpleImportSort,
     },
     rules: {
-      ...reactHooks.configs.flat.recommended.rules,
+      // Every new rule here is an error for new code. Existing sites of a new
+      // rule are baselined with `eslint --suppress-rule` and pruned in their own
+      // diffs (react skill, lint.md). Never downgrade a rule to warn.
+      ...reactHooks.configs.flat['recommended-latest'].rules,
+      'react-hooks/exhaustive-deps': 'error',
+      'react-hooks/no-deriving-state-in-effects': 'error',
+      'react-hooks/capitalized-calls': 'error',
+      // Not memo-dependencies: on this tree it reports deps read inside try
+      // blocks or nested callbacks as "unnecessary" (all 4 hits were real
+      // dependencies), contradicting exhaustive-deps.
+      'watchtower-effect/no-async-effect': 'error',
       'react-refresh/only-export-components': 'warn',
-      // `void load()` fetch-on-mount is the codebase idiom — flag new cases
-      // without failing the gate (promote with the scaffold set).
-      'react-hooks/set-state-in-effect': 'warn',
       // Warn-first with the rest of the scaffold set (241 unsorted blocks
       // in the baseline) — promote to error in the follow-up.
       'simple-import-sort/imports': 'warn',
@@ -210,7 +289,61 @@ export default tseslint.config(
           ],
         },
       ],
+      'no-restricted-syntax': ['error', ...RENDERER_SYNTAX_BANS],
     },
+  },
+  {
+    // Effects that should be derived state, event handlers or key resets
+    // (react.dev "You Might Not Need an Effect"); every rule is an error.
+    files: ['src/renderer/**/*.{ts,tsx}'],
+    ...reactYouMightNotNeedAnEffect.configs.recommended,
+    rules: Object.fromEntries(
+      Object.keys(reactYouMightNotNeedAnEffect.configs.recommended.rules).map(rule => [rule, 'error']),
+    ),
+  },
+  {
+    // @eslint-react, cherry-picked: only rules eslint-plugin-react-hooks lacks.
+    // Its presets reimplement rules-of-hooks, exhaustive-deps and the compiler
+    // rules and would double-report, so none is spread here.
+    files: ['src/renderer/**/*.{ts,tsx}'],
+    plugins: { '@eslint-react': eslintReact },
+    rules: {
+      '@eslint-react/no-missing-key': 'error',
+      '@eslint-react/jsx-no-key-after-spread': 'error',
+      '@eslint-react/no-array-index-key': 'error',
+      '@eslint-react/no-nested-lazy-component-declarations': 'error',
+      '@eslint-react/no-unstable-context-value': 'error',
+      '@eslint-react/no-unstable-default-props': 'error',
+      '@eslint-react/web-api-no-leaked-event-listener': 'error',
+      '@eslint-react/web-api-no-leaked-interval': 'error',
+      '@eslint-react/web-api-no-leaked-timeout': 'error',
+      '@eslint-react/web-api-no-leaked-resize-observer': 'error',
+      '@eslint-react/dom-no-missing-button-type': 'error',
+      '@eslint-react/dom-no-unsafe-target-blank': 'error',
+    },
+  },
+  {
+    // Type-aware rules, renderer only. The root tsconfig.json has `files: []`,
+    // so the parser is pointed at tsconfig.web.json (which includes
+    // src/renderer/**) rather than relying on project discovery. The virtual
+    // probes linted by tests/lint-boundaries.test.ts exist in no program.
+    files: ['src/renderer/**/*.{ts,tsx}'],
+    ignores: ['src/renderer/**/__boundary-probe.*'],
+    languageOptions: {
+      parserOptions: { project: ['./tsconfig.web.json'], tsconfigRootDir: import.meta.dirname },
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/switch-exhaustiveness-check': 'error',
+      '@eslint-react/no-leaked-conditional-rendering': 'error',
+    },
+  },
+  {
+    // Components do not own effects: every effect gets a name and a home in a
+    // use-*.ts hook (react skill). Own rule id, so suppressions stay per rule.
+    files: ['src/renderer/**/*.tsx'],
+    rules: { 'watchtower-effect/no-effect-in-component': 'error' },
   },
 
   {
@@ -240,18 +373,20 @@ export default tseslint.config(
           ],
         },
       ],
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: 'ImportDeclaration[source.value="@effect/atom-react"]',
-          message: 'React components consume store hooks; the renderer composition root owns RegistryContext.',
-        },
-        {
-          selector: 'ImportDeclaration[source.value=/^effect\\/reactivity/]',
-          message: 'React components consume store hooks; reactivity implementation belongs inside hooks.',
-        },
-      ],
+      'no-restricted-syntax': ['error', ...COMPONENT_SYNTAX_BANS],
     },
+  },
+  {
+    // Vendored shadcn primitives keep their upstream <Ctx.Provider> shape.
+    files: ['src/renderer/components/ui/**/*.tsx'],
+    rules: {
+      'no-restricted-syntax': ['error', ...COMPONENT_SYNTAX_BANS.filter(ban => ban !== BAN_CONTEXT_PROVIDER)],
+    },
+  },
+  {
+    // The renderer composition root is the one place that creates the registry.
+    files: ['src/renderer/app/renderer-runtime.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...RENDERER_SYNTAX_BANS.filter(ban => ban !== BAN_REGISTRY_MAKE)] },
   },
 
   // ── Main + preload + shared + scripts/tests (no React) ──────────────────

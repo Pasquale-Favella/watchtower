@@ -1,0 +1,389 @@
+import { Maximize2, Minimize2, RefreshCw, X } from 'lucide-react'
+import type React from 'react'
+import { useCallback, useId, useMemo, useRef, useState } from 'react'
+
+import { Button } from '@/renderer/components/ui/button'
+import { Sheet, SheetContent, SheetTitle } from '@/renderer/components/ui/sheet'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
+import { cn } from '@/renderer/shared/lib/utils'
+import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
+
+import { showErrorToast } from '../error-toast.js'
+import { ReviewCommentsProvider } from '../review/ReviewCommentsProvider.js'
+import type { WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import { closePanelSurfaces } from './close-panel-surfaces.js'
+import { DiffTab } from './DiffTab.js'
+import { FilePanel, FilesTab } from './FilesTab.js'
+import { InspectionNotice } from './inspection-ui.js'
+import {
+  browserStorage,
+  checkoutScope,
+  clampRightPanelWidth,
+  readRightPanelWidth,
+  RIGHT_PANEL_MIN_WIDTH,
+  type RightPanelSurface,
+  surfaceKind,
+  surfaceResource,
+  writeRightPanelWidth,
+} from './right-panel-state.js'
+import { PanelLauncher, RightPanelTabs } from './RightPanelTabs.js'
+import { useFlushFileEdits } from './use-file-edit-session.js'
+import { type RightPanelControls, useRightPanel } from './use-right-panel.js'
+import {
+  useInspectionRevision,
+  usePanelCloseShortcut,
+  usePanelReviewCommentReveal,
+  useWideViewport,
+} from './use-right-panel-sync.js'
+
+const KEYBOARD_RESIZE_STEP = 16
+
+export interface WorkspaceRightPanelProps {
+  readonly projectId?: ProjectId | undefined
+  readonly checkoutId?: WorkspaceCheckoutId | undefined
+  /** False hides every Diff entry, including a Diff tab left from before, for checkouts with no Git history. */
+  readonly diffAvailable?: boolean | undefined
+  readonly controls?: RightPanelControls | undefined
+  readonly open?: boolean | undefined
+  readonly onOpenChange?: ((open: boolean) => void) | undefined
+  readonly tab?: RightPanelSurface | undefined
+  readonly onTabChange?: ((tab: RightPanelSurface) => void) | undefined
+  readonly reviewOwnerKey?: string | undefined
+  readonly refreshKey: number
+  readonly onReferencePath: (path: string) => void
+  readonly onAddImage?: ((image: WorkspaceImageContext) => Promise<void>) | undefined
+  readonly renderSurface?: ((surface: RightPanelSurface, visible: boolean) => React.ReactNode) | undefined
+  readonly titleForSurface?: ((surface: RightPanelSurface) => string) | undefined
+  readonly onAddBrowser?: (() => void) | undefined
+  readonly onAddTerminal?: (() => void) | undefined
+  readonly onAddDevice?: (() => void) | undefined
+  readonly onAddPullRequests?: (() => void) | undefined
+  readonly onAddSideChat?: (() => void) | undefined
+  /** Resource owners may confirm and release a tab before it is removed. Hiding the panel never calls it. */
+  readonly beforeCloseSurface?: ((surface: RightPanelSurface) => boolean | Promise<boolean>) | undefined
+  /** Releases the resource after every requested close has been confirmed. */
+  readonly onCloseSurface?: ((surface: RightPanelSurface) => void | Promise<void>) | undefined
+}
+
+export function WorkspaceRightPanel(props: WorkspaceRightPanelProps): React.JSX.Element {
+  return (
+    <ReviewCommentsProvider ownerKey={props.reviewOwnerKey ?? `project:${props.projectId ?? 'none'}`}>
+      <WorkspaceRightPanelContent {...props} />
+    </ReviewCommentsProvider>
+  )
+}
+
+function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.Element {
+  const flushFileEdits = useFlushFileEdits()
+  const { controls: providedControls, tab, onTabChange, open, onOpenChange } = props
+  const diffAvailable = props.diffAvailable ?? true
+  const local = useRightPanel(providedControls ? null : `project:${props.projectId ?? 'none'}`, { diffAvailable })
+  const controls = useMemo(
+    () =>
+      providedControls ?? {
+        ...local,
+        open: open ?? local.open,
+        active: tab ?? local.active,
+        surfaces: tab && !local.surfaces.includes(tab) ? [...local.surfaces, tab] : local.surfaces,
+        setOpen: onOpenChange ?? local.setOpen,
+        activate: (surface: RightPanelSurface) => {
+          local.activate(surface)
+          onTabChange?.(surface)
+        },
+      },
+    [local, providedControls, onOpenChange, onTabChange, open, tab],
+  )
+  const wide = useWideViewport()
+  const { revision, refresh } = useInspectionRevision(controls.open, props.refreshKey)
+  const scopeProjectId = props.projectId
+  const scopeCheckoutId = props.checkoutId
+  // Stable across panel renders, with the two handlers below, so the memoized Diff tab skips them.
+  const scope = useMemo(
+    () => (scopeProjectId ? checkoutScope(scopeProjectId, scopeCheckoutId) : null),
+    [scopeProjectId, scopeCheckoutId],
+  )
+  const openDiffFile = useStableHandler((path: string) => controls.openFile(path))
+  const referenceDiffPath = useStableHandler((path: string) => props.onReferencePath(path))
+  const idPrefix = useId()
+  const [mountedSurfaces, setMountedSurfaces] = useState<ReadonlySet<RightPanelSurface>>(() => new Set())
+  const activeSurface = controls.active
+  const [reveal, setReveal] = useState<{ readonly path: string; readonly line: number } | null>(null)
+  usePanelReviewCommentReveal(props.reviewOwnerKey, detail => {
+    if (detail.mode === 'diff' && diffAvailable) controls.openSurface('diff')
+    else {
+      setReveal({ path: detail.path, line: detail.line })
+      controls.openFile(detail.path)
+    }
+  })
+  if (controls.open && activeSurface && !mountedSurfaces.has(activeSurface)) {
+    setMountedSurfaces(previous => new Set([...previous, activeSurface]))
+  }
+  const closing = useRef(false)
+  const closeProjectId = props.projectId
+  const closeCheckoutId = props.checkoutId
+  const confirmSurfaceClose = props.beforeCloseSurface
+  const beforeCloseSurface = useCallback(
+    async (surface: RightPanelSurface): Promise<boolean> => {
+      if (surfaceKind(surface) === 'file' && closeProjectId) {
+        if (!(await flushFileEdits(checkoutScope(closeProjectId, closeCheckoutId), surfaceResource(surface))))
+          return false
+      }
+      return (await confirmSurfaceClose?.(surface)) ?? true
+    },
+    [closeProjectId, closeCheckoutId, confirmSurfaceClose, flushFileEdits],
+  )
+  const onCloseSurface = props.onCloseSurface
+
+  const closeSurfaces = async (surfaces: readonly RightPanelSurface[], activate?: RightPanelSurface) => {
+    if (closing.current) return
+    closing.current = true
+    let closed = false
+    try {
+      closed = await closePanelSurfaces(surfaces, {
+        confirm: beforeCloseSurface,
+        release: onCloseSurface,
+        remove: controls.closeSurface,
+      })
+    } catch {
+      showErrorToast('workspace:panel:close', "Couldn't close tab", 'Could not close the panel tab. Try again.')
+    }
+    if (closed && activate) controls.activate(activate)
+    closing.current = false
+  }
+
+  usePanelCloseShortcut(controls.open, () => {
+    if (controls.active) void closeSurfaces([controls.active])
+    else controls.setOpen(false)
+  })
+
+  const launcher = {
+    canInspect: scope !== null,
+    canDiff: diffAvailable,
+    onOpenSurface: controls.openSurface,
+    onAddBrowser: props.onAddBrowser,
+    onAddTerminal: props.onAddTerminal,
+    onAddDevice: props.onAddDevice,
+    onAddPullRequests: props.onAddPullRequests,
+    onAddSideChat: props.onAddSideChat,
+  }
+  const content = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-slot="workspace-panel-content">
+      <header className="border-border flex h-11 shrink-0 items-center gap-1 border-b px-1.5">
+        <RightPanelTabs
+          {...launcher}
+          controls={controls}
+          idPrefix={idPrefix}
+          titleForSurface={props.titleForSurface}
+          onCloseSurface={surface => {
+            void closeSurfaces([surface])
+          }}
+          onCloseOthers={surface => {
+            void closeSurfaces(
+              controls.surfaces.filter(item => item !== surface),
+              surface,
+            )
+          }}
+          onCloseToRight={surface => {
+            void closeSurfaces(controls.surfaces.slice(controls.surfaces.indexOf(surface) + 1))
+          }}
+          onCloseAll={() => {
+            void closeSurfaces(controls.surfaces)
+          }}
+        />
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {scope && activeSurface && !['browser', 'terminal'].includes(surfaceKind(activeSurface)) && (
+            <PanelButton label="Refresh changes" onClick={refresh}>
+              <RefreshCw />
+            </PanelButton>
+          )}
+          {wide && (
+            <PanelButton
+              label={controls.maximized ? 'Restore panel size' : 'Maximize panel'}
+              onClick={controls.toggleMaximized}
+            >
+              {controls.maximized ? <Minimize2 /> : <Maximize2 />}
+            </PanelButton>
+          )}
+          <PanelButton label="Close right panel" onClick={() => controls.setOpen(false)}>
+            <X />
+          </PanelButton>
+        </div>
+      </header>
+      {controls.surfaces.length === 0 && <PanelLauncher {...launcher} />}
+      {controls.surfaces
+        .filter(surface => mountedSurfaces.has(surface))
+        .map(surface => {
+          const visible = controls.open && controls.active === surface
+          const kind = surfaceKind(surface)
+          let body: React.ReactNode
+          if (
+            kind === 'browser' ||
+            kind === 'terminal' ||
+            kind === 'device' ||
+            kind === 'pull-requests' ||
+            kind === 'pull-request' ||
+            kind === 'side-chat'
+          )
+            body = props.renderSurface?.(surface, visible)
+          else if (!scope) body = <InspectionNotice>Choose a project to inspect its checkout.</InspectionNotice>
+          else if (kind === 'diff')
+            body = !diffAvailable ? null : (
+              <DiffTab
+                scope={scope}
+                revision={revision}
+                onOpenFile={openDiffFile}
+                onReferencePath={referenceDiffPath}
+              />
+            )
+          else if (kind === 'files')
+            body = (
+              <FilesTab
+                scope={scope}
+                revision={revision}
+                onReferencePath={props.onReferencePath}
+                onAddImage={props.onAddImage}
+                onOpenFile={path => controls.openFile(path)}
+              />
+            )
+          else
+            body = (
+              <FilePanel
+                scope={scope}
+                revision={revision}
+                path={surfaceResource(surface)}
+                revealLine={reveal?.path === surfaceResource(surface) ? reveal.line : null}
+                onAddImage={props.onAddImage}
+                onOpenFile={path => controls.openFile(path)}
+                onReferencePath={props.onReferencePath}
+              />
+            )
+          return (
+            <div
+              key={surface}
+              role="tabpanel"
+              id={`${idPrefix}-panel-${encodeURIComponent(surface)}`}
+              aria-labelledby={`${idPrefix}-tab-${encodeURIComponent(surface)}`}
+              inert={!visible}
+              style={{ display: visible ? 'flex' : 'none' }}
+              className="min-h-0 min-w-0 flex-1 flex-col"
+            >
+              {body}
+            </div>
+          )
+        })}
+    </div>
+  )
+  if (!wide)
+    return (
+      <Sheet open={controls.open} onOpenChange={controls.setOpen}>
+        <SheetContent side="right" showCloseButton={false} className="w-[min(760px,95vw)] gap-0 p-0 sm:max-w-none">
+          <SheetTitle className="sr-only">Right panel</SheetTitle>
+          {content}
+        </SheetContent>
+      </Sheet>
+    )
+  return (
+    <InlinePanel open={controls.open} maximized={controls.maximized}>
+      {content}
+    </InlinePanel>
+  )
+}
+
+function PanelButton({
+  label,
+  onClick,
+  children,
+}: {
+  readonly label: string
+  readonly onClick: () => void
+  readonly children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label={label} onClick={onClick} />}>
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function InlinePanel({
+  children,
+  open,
+  maximized,
+}: {
+  readonly children: React.ReactNode
+  readonly open: boolean
+  readonly maximized: boolean
+}): React.JSX.Element {
+  const panelRef = useRef<HTMLElement | null>(null)
+  const [width, setWidth] = useState(() => readRightPanelWidth(browserStorage()))
+  const commit = (next: number) => {
+    const container = panelRef.current?.parentElement?.clientWidth ?? window.innerWidth
+    const clamped = clampRightPanelWidth(next, window.innerWidth, container)
+    setWidth(clamped)
+    writeRightPanelWidth(browserStorage(), clamped)
+  }
+  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    const panel = panelRef.current
+    if (event.button !== 0 || panel === null) return
+    event.preventDefault()
+    const handle = event.currentTarget
+    const startX = event.clientX
+    const startWidth = panel.getBoundingClientRect().width
+    const container = panel.parentElement?.clientWidth ?? window.innerWidth
+    let latest = startWidth
+    handle.setPointerCapture(event.pointerId)
+    const move = (moveEvent: PointerEvent) => {
+      latest = clampRightPanelWidth(startWidth + startX - moveEvent.clientX, window.innerWidth, container)
+      panel.style.width = `${latest}px`
+    }
+    const finish = () => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', finish)
+      handle.removeEventListener('pointercancel', finish)
+      commit(latest)
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', finish)
+    handle.addEventListener('pointercancel', finish)
+  }
+  return (
+    <aside
+      ref={panelRef}
+      aria-label="Right panel"
+      data-slot="workspace-right-panel"
+      data-maximized={maximized || undefined}
+      className={cn(
+        'border-border bg-background relative h-full min-h-0 flex-col border-l',
+        maximized ? 'min-w-0 flex-1' : 'shrink-0',
+      )}
+      style={{
+        display: open ? 'flex' : 'none',
+        ...(maximized ? {} : { width, minWidth: RIGHT_PANEL_MIN_WIDTH, maxWidth: 'min(70vw, calc(100% - 360px))' }),
+      }}
+    >
+      {!maximized && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label="Resize right panel"
+          aria-valuemin={RIGHT_PANEL_MIN_WIDTH}
+          aria-valuenow={width}
+          onPointerDown={startResize}
+          onKeyDown={event => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault()
+              commit(width + (event.key === 'ArrowLeft' ? KEYBOARD_RESIZE_STEP : -KEYBOARD_RESIZE_STEP))
+            }
+          }}
+          className="hover:bg-primary/30 focus-visible:bg-primary/40 absolute inset-y-0 -left-0.5 z-10 w-1 cursor-col-resize touch-none outline-none"
+        />
+      )}
+      {children}
+    </aside>
+  )
+}

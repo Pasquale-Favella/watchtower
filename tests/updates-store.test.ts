@@ -26,6 +26,10 @@ function status(phase: UpdateStatus['phase'] = 'idle', revision = 0): UpdateStat
     installSupported: phase !== 'unsupported',
     progress: phase === 'downloading' ? 30 : null,
     message: null,
+    releaseName: null,
+    releaseNotes: null,
+    releaseDate: null,
+    checkedAt: null,
   }
 }
 
@@ -190,6 +194,23 @@ describe('native updater atoms', () => {
       expect(installUpdate).not.toHaveBeenCalled()
     },
   )
+
+  it('carries release notes, date and last-checked time through status events', () => {
+    const { atoms, registry } = makeHarness()
+    const withNotes: UpdateStatus = {
+      ...status('available', 2),
+      releaseName: 'Spring release',
+      releaseNotes: '## Highlights\n- Faster scans',
+      releaseDate: '2026-11-20T10:00:00.000Z',
+      checkedAt: '2026-11-25T09:00:00.000Z',
+    }
+    registry.set(atoms.statusChangedAtom, withNotes)
+    expect(selectUpdateStatus(registry.get(atoms.machineAtom))).toEqual(withNotes)
+    // An older revision never replaces the notes the user can already read.
+    registry.set(atoms.statusChangedAtom, status('current', 1))
+    expect(selectUpdateStatus(registry.get(atoms.machineAtom))?.releaseNotes).toBe('## Highlights\n- Faster scans')
+    registry.dispose()
+  })
 
   it('uses one phase policy for activity and command visibility', () => {
     const { atoms, registry } = makeHarness()

@@ -2,6 +2,15 @@
 
 Status: accepted
 
+> **Amended by [ADR 0048](0048-harness-settings-and-maintenance.md):** live discovery stays authoritative, but users
+> may add custom model slugs and hide, favourite and order models per Harness.
+
+> **Superseded in part (ADR 0045):** the `coach:run` wire with `modelId`/`modeId`, the `runtime.ts` seam and its
+> typed provider boundary, and the coach-only renderer components are removed. Model and mode selection now follows the
+> Workspace agent picker and Harness Connections.
+
+The general workspace execution model in [ADR 0039](0039-agent-workspace-domain-and-execution.md) amends the ACP-only Harness definition and separates native session identity from each execution attempt. The implementation described below remains the Coach path until its migration; workspace driver conformance remains separately gated.
+
 ## Context
 
 ADR 0016 (revised) and ADR 0017 shipped the data-driven harness registry and the unified Coach & Skills section on the AI SDK (`ai` v6) + `@mcpc-tech/acp-ai-provider`. Two things did not survive contact with the REAL provider (v0.3.5 installed):

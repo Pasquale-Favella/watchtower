@@ -1,12 +1,14 @@
-import { PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { useSettingsProvidersStore } from '@/renderer/features/settings/use-settings-store'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Card } from '@/renderer/components/ui/card'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
+import { PaneHeader } from '@/renderer/features/settings/pane-parts'
+import { useSettingsProvidersStore } from '@/renderer/features/settings/use-settings-store'
 import { providerTitle } from '@/renderer/shared/lib/models'
 import { seriesColorForModel } from '@/renderer/shared/lib/modelSeries'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+
+const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3'] as const
 
 /** Settings › Providers: a read-only list of the providers detected on this
  * machine (auto-detected from local session files — no setup needed). */
@@ -18,14 +20,14 @@ export function ProvidersPane() {
   return (
     <div className="flex max-w-md flex-col gap-3">
       <PaneHeader
-        title="Providers"
+        title="Sources"
         subtitle="The app auto-detects coding tools from local session files. No setup needed — this list is read-only."
       />
       {providers === null && error && <QueryErrorNotice error={error} hasData={false} />}
       {providers === null && !error && (
         <LoadingRegion label="Loading detected providers…" className="flex flex-col gap-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Card key={i} className="px-4 py-3">
+          {SKELETON_ROW_IDS.map(id => (
+            <Card key={id} className="px-4 py-3">
               <div className="flex items-center gap-2.5">
                 <Skeleton className="size-[9px] rounded-full" />
                 <Skeleton className="h-3.5 w-28" />

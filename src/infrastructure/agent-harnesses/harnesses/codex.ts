@@ -24,6 +24,12 @@ const codex: HarnessSpec = {
   scrubEnv: ['OPENAI_API_KEY'],
   auth: { loginCommand: ['codex', 'login'] },
   preference: 2,
+  maintenance: {
+    binary: 'codex',
+    npmPackage: '@openai/codex',
+    nativeUpdate: ['update'],
+    nativePathMarkers: ['/.codex/packages/standalone/'],
+  },
   adapter: {
     kind: 'acp',
     acpConfig: {

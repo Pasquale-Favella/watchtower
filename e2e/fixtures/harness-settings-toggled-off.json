@@ -1,0 +1,57 @@
+{
+  "version": 2,
+  "automaticUpdateChecks": true,
+  "instances": {
+    "grok": {
+      "driver": "grok",
+      "enabled": false
+    },
+    "gemini": {
+      "driver": "gemini",
+      "enabled": false
+    },
+    "goose": {
+      "driver": "goose",
+      "enabled": false
+    },
+    "qwen": {
+      "driver": "qwen",
+      "enabled": false
+    },
+    "cline": {
+      "driver": "cline",
+      "enabled": false
+    },
+    "kimi": {
+      "driver": "kimi",
+      "enabled": false
+    },
+    "kilo-code": {
+      "driver": "kilo-code",
+      "enabled": false
+    },
+    "droid": {
+      "driver": "droid",
+      "enabled": false
+    },
+    "antigravity": {
+      "driver": "antigravity",
+      "enabled": true,
+      "config": {
+        "authMethod": "oauth-personal"
+      }
+    },
+    "codex": {
+      "driver": "codex",
+      "config": {
+        "favoriteModels": ["gpt-6-luna"]
+      }
+    },
+    "opencode": {
+      "driver": "opencode",
+      "config": {
+        "favoriteModels": ["opencode/hy4-flash-free"]
+      }
+    }
+  }
+}

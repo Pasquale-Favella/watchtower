@@ -31,6 +31,10 @@ const validUpdateStatus = {
   latestVersion: '1.2.4',
   updateAvailable: true,
   tag: 'v1.2.4',
+  releaseName: null,
+  releaseNotes: null,
+  releaseDate: null,
+  checkedAt: null,
 }
 
 describe('leaf wire schemas retain the prior decoded contract', () => {

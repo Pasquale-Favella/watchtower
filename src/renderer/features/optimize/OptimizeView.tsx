@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 
 import { DeliveryOutcomes } from '@/renderer/features/optimize/DeliveryOutcomes'
 import { OptimizeFindings } from '@/renderer/features/optimize/OptimizeFindings'
@@ -17,7 +17,7 @@ type OptimizeTab = 'waste' | 'outcomes' | 'reverts'
 export function OptimizeView(): React.JSX.Element {
   const { data: payload, error, scope, provider, setProvider, detectedProviders } = useOptimizeStore()
   const [tab, setTab] = useState<OptimizeTab>('waste')
-  const providerOptions = useMemo(() => providerOptionsFromDetected(detectedProviders), [detectedProviders])
+  const providerOptions = providerOptionsFromDetected(detectedProviders)
 
   function renderContent(): React.JSX.Element {
     if (tab === 'outcomes' || tab === 'reverts')

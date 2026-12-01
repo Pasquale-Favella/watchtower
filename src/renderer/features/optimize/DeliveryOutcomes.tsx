@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react'
 
 import { navigateToSession } from '@/renderer/app/navigation'
 import { useDeliveryOutcomesStore } from '@/renderer/features/optimize/use-delivery-outcomes-store'
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
@@ -96,9 +97,11 @@ function EvidenceRow({ row }: EvidenceRowProps): React.JSX.Element {
         )}
         {row.inspectionIssues.length > 0 && (
           <ul className="list-disc space-y-1 pl-4">
-            {row.inspectionIssues.map((issue, index) => (
-              <li key={`${issue.operation}:${index}`}>{issue.message}</li>
-            ))}
+            {withOccurrenceKeys(row.inspectionIssues, issue => `${issue.operation}:${issue.message}`).map(
+              ({ key, item: issue }) => (
+                <li key={key}>{issue.message}</li>
+              ),
+            )}
           </ul>
         )}
         {row.commits.length > 0 && (

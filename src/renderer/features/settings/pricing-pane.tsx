@@ -1,5 +1,11 @@
 import { useMemo, useState } from 'react'
 
+import { LoadingRegion } from '@/renderer/components/skeletons'
+import { Button } from '@/renderer/components/ui/button'
+import { Card } from '@/renderer/components/ui/card'
+import { Input } from '@/renderer/components/ui/input'
+import { Separator } from '@/renderer/components/ui/separator'
+import { Skeleton } from '@/renderer/components/ui/skeleton'
 import {
   dedupeGroups,
   ModelPickerCombobox,
@@ -10,13 +16,9 @@ import {
 import { useOverridePricingStore } from '@/renderer/features/models/use-pricing-store'
 import { validatePricing } from '@/renderer/features/settings/lib'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { LoadingRegion } from '@/renderer/components/skeletons'
-import { Button } from '@/renderer/components/ui/button'
-import { Card } from '@/renderer/components/ui/card'
-import { Input } from '@/renderer/components/ui/input'
-import { Separator } from '@/renderer/components/ui/separator'
-import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+
+const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
 
 /** Settings › Pricing: full CRUD against the store's price-override config
  * table — set/update an override or add a new model, and remove one to revert
@@ -111,8 +113,8 @@ export function PricingPane() {
       <Card className="px-4 py-3">
         {overrides === null ? (
           <LoadingRegion label="Loading price overrides…" className="flex flex-col gap-3">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="flex items-center gap-2">
+            {SKELETON_ROW_IDS.map(id => (
+              <div key={id} className="flex items-center gap-2">
                 <Skeleton className="h-3.5 w-44" />
                 <Skeleton className="ml-auto h-3 w-28" />
                 <Skeleton className="h-6 w-16 rounded-md" />

@@ -148,7 +148,7 @@ export async function openWorkerRpcTransport(
     }
     stop.resolve(undefined)
     // The native Worker callback is the imperative edge that interrupts this scoped generation.
-    // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+    // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- the native Worker callback is the imperative edge that interrupts the scoped generation.
     if (fiber) void Effect.runPromise(Fiber.interrupt(fiber)).catch(() => {})
   }
 
@@ -271,7 +271,7 @@ export async function openWorkerRpcTransport(
   )
 
   // Opening the native transport is its scoped Effect composition root.
-  // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+  // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- opening the native transport is its scoped Effect composition root.
   fiber = Effect.runFork(program)
   fiber.addObserver(exit => {
     worker.off('error', onError)
@@ -293,9 +293,9 @@ export async function openWorkerRpcTransport(
   } catch (cause) {
     if (fiber) {
       // Failed opens cannot return a handle, so drain this partial scope before surfacing the error.
-      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- a failed open returns no handle, so the partial scope is drained here before the error surfaces.
       await Effect.runPromise(Fiber.interrupt(fiber))
-      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- waits for the interrupted fiber's scoped cleanup to finish before rethrowing.
       await Effect.runPromise(Fiber.await(fiber))
     }
     worker.off('error', onError)
@@ -309,10 +309,10 @@ export async function openWorkerRpcTransport(
       closing = true
       stop.resolve(undefined)
       // `close()` is the Promise boundary exposed to the supervisor.
-      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- close() is the Promise boundary exposed to the supervisor.
       await Effect.runPromise(Fiber.interrupt(exposed.fiber))
       // Join scoped cleanup before allowing the supervisor to release this generation.
-      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root
+      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- joins scoped cleanup before the supervisor releases this generation.
       await Effect.runPromise(Fiber.await(exposed.fiber))
       worker.off('error', onError)
       worker.off('exit', onExit)

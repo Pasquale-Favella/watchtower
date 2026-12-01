@@ -74,14 +74,18 @@ function statusFromStdout(stdout: string): HarnessAuthStatus {
  *  port already bounds the run with the SAME constant; the second deadline is
  *  the belt-and-braces guarantee that the probe cannot hang even behind a
  *  runner that ignores `timeoutMs`, and it costs one `Option` check. */
-function captureStdout(command: string, args: readonly string[]): Effect.Effect<string, CommandError, CommandRunner> {
+function captureStdout(
+  command: string,
+  args: readonly string[],
+  env?: Record<string, string>,
+): Effect.Effect<string, CommandError, CommandRunner> {
   return Effect.gen(function* () {
     const runner = yield* CommandRunner
     // `timeoutOption` keeps the source's error channel, so a spawn failure
     // stays the port's own `CommandError` and only the outer deadline has to
     // be synthesized here.
     const outcome = yield* runner
-      .run(command, args, { timeoutMs: CLAUDE_AUTH_PROBE_TIMEOUT_MS })
+      .run(command, args, { timeoutMs: CLAUDE_AUTH_PROBE_TIMEOUT_MS, ...(env ? { env } : {}) })
       .pipe(Effect.timeoutOption(Duration.millis(CLAUDE_AUTH_PROBE_TIMEOUT_MS)))
     if (Option.isNone(outcome)) {
       return yield* new CommandError({
@@ -104,8 +108,9 @@ function captureStdout(command: string, args: readonly string[]): Effect.Effect<
 export function runClaudeAuthProbe(
   command: string,
   args: readonly string[],
+  env?: Record<string, string>,
 ): Effect.Effect<HarnessAuthStatus, never, CommandRunner> {
-  return captureStdout(command, args).pipe(
+  return captureStdout(command, args, env).pipe(
     Effect.map(statusFromStdout),
     Effect.catchTag('CommandError', (): Effect.Effect<HarnessAuthStatus> => Effect.succeed('unknown')),
   )

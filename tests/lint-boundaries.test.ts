@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 
 import { ESLint } from 'eslint'
@@ -22,6 +23,7 @@ async function errorRules(code: string, file: string): Promise<string[]> {
 }
 
 const rendererProbe = 'src/renderer/__boundary-probe.ts'
+const rendererRoot = 'src/renderer/app/renderer-root.tsx'
 const mainProbe = 'src/platform/electron/main/__boundary-probe.ts'
 const preloadProbe = 'src/platform/electron/preload/__boundary-probe.ts'
 const deeplyNestedRendererProbe = 'src/renderer/features/account/overview/__boundary-probe.ts'
@@ -148,16 +150,98 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
     expect(
       await errorRules(
         "import { useAtomValue } from '@effect/atom-react'\nexport const probe = useAtomValue\n",
-        'src/renderer/features/overview/use-overview-store.ts',
+        'src/renderer/features/overview/__boundary-probe.ts',
       ),
     ).not.toContain('no-restricted-syntax')
     expect(
-      await errorRules(
-        "import { RegistryContext } from '@effect/atom-react'\nexport const probe = RegistryContext\n",
-        'src/renderer/app/renderer-root.tsx',
-      ),
+      // A real file is linted with its own text: type-aware rules parse it from the
+      // program on disk, so a different in-memory text would not match the AST.
+      await errorRules(readFileSync(resolve(rendererRoot), 'utf8'), rendererRoot),
     ).not.toContain('no-restricted-syntax')
   })
+  it('rejects React 18 component APIs and render-time atom construction', async () => {
+    const component = 'src/renderer/features/overview/__boundary-probe.tsx'
+    const hook = 'src/renderer/features/overview/__boundary-probe.ts'
+    expect(
+      await errorRules(
+        "import { forwardRef } from 'react'\nexport const Probe = forwardRef<HTMLDivElement>((_props, ref) => <div ref={ref} />)\n",
+        component,
+      ),
+    ).toContain('no-restricted-syntax')
+    expect(
+      await errorRules(
+        "import type * as React from 'react'\nexport const Probe: React.FC = () => <div />\n",
+        component,
+      ),
+    ).toContain('no-restricted-syntax')
+    expect(
+      await errorRules(
+        "import * as Atom from 'effect/reactivity/Atom'\nexport function useProbe() {\n  return Atom.make(0)\n}\n",
+        hook,
+      ),
+    ).toContain('no-restricted-syntax')
+    expect(
+      await errorRules("import * as Atom from 'effect/reactivity/Atom'\nexport const probeAtom = Atom.make(0)\n", hook),
+    ).toEqual([])
+    expect(
+      await errorRules(
+        "import * as AtomRegistry from 'effect/reactivity/AtomRegistry'\nexport const registry = AtomRegistry.make()\n",
+        rendererProbe,
+      ),
+    ).toContain('no-restricted-syntax')
+  })
+
+  it('keeps effects out of components and async work out of effects', async () => {
+    const component = 'src/renderer/features/overview/__boundary-probe.tsx'
+    for (const code of [
+      "import { useEffect } from 'react'\nexport function Probe() {\n  useEffect(() => {}, [])\n  return null\n}\n",
+      "import * as React from 'react'\nexport function Probe() {\n  React.useLayoutEffect(() => {}, [])\n  return null\n}\n",
+    ]) {
+      expect(await errorRules(code, component)).toContain('watchtower-effect/no-effect-in-component')
+    }
+    expect(
+      await errorRules(
+        "import { useEffect } from 'react'\nexport function useProbe(id: string) {\n  useEffect(() => {\n    document.title = id\n  }, [id])\n}\n",
+        'src/renderer/features/overview/use-probe/__boundary-probe.ts',
+      ),
+    ).toEqual([])
+    expect(
+      await errorRules(
+        "import { useEffect } from 'react'\nexport function useProbe(load: () => Promise<string>) {\n  useEffect(() => {\n    void load().then(value => {\n      document.title = value\n    })\n  }, [load])\n}\n",
+        'src/renderer/features/overview/use-probe/__boundary-probe.ts',
+      ),
+    ).toContain('watchtower-effect/no-async-effect')
+  })
+
+  it('bans <Ctx.Provider> outside the vendored ui primitives', async () => {
+    const code =
+      "import { createContext } from 'react'\nconst Ctx = createContext(0)\nexport function Probe() {\n  return <Ctx.Provider value={1} />\n}\n"
+    expect(await errorRules(code, 'src/renderer/features/overview/__boundary-probe.tsx')).toContain(
+      'no-restricted-syntax',
+    )
+    expect(await errorRules(code, 'src/renderer/components/ui/__boundary-probe.tsx')).not.toContain(
+      'no-restricted-syntax',
+    )
+  })
+
+  it('rejects react-hooks disables and disables without a reason', async () => {
+    expect(
+      await errorRules(
+        "import { useEffect } from 'react'\nexport function useProbe(id: string) {\n  // eslint-disable-next-line react-hooks/exhaustive-deps -- run once\n  useEffect(() => {\n    document.title = id\n  }, [])\n}\n",
+        'src/renderer/features/overview/use-probe/__boundary-probe.ts',
+      ),
+    ).toContain('@eslint-community/eslint-comments/no-restricted-disable')
+    expect(
+      await errorRules('// eslint-disable-next-line no-control-regex\nexport const probe = /\\x00/\n', engineProbe),
+    ).toContain('@eslint-community/eslint-comments/require-description')
+    expect(
+      await errorRules(
+        '// eslint-disable-next-line no-control-regex -- matches the NUL byte in a sentinel\nexport const probe = /\\x00/\n',
+        engineProbe,
+      ),
+    ).toEqual([])
+  })
+
   it('rejects Electron imports in the renderer', async () => {
     const rules = await errorRules(
       `import { ipcRenderer } from 'electron'\nexport const probe = typeof ipcRenderer\n`,

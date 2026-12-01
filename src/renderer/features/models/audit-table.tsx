@@ -2,6 +2,7 @@ import { cn } from '@/renderer/shared/lib/utils'
 import { formatCompact, isAuditEstimated } from '@/renderer/shared/lib/models'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/renderer/components/ui/table'
+import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import type { AuditRow } from '@/shared/schemas/models.js'
 import { AliasLines, ModelDot, MUT_CELL, NUM_CELL, OverrideLine, TH } from '@/renderer/features/models/table-parts'
 import type { PricingRowActions } from '@/renderer/features/models/models-table'
@@ -38,10 +39,10 @@ export function AuditTable({ rows, actions }: { rows: AuditRow[]; actions: Prici
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map((row, index) => {
+        {withOccurrenceKeys(rows, row => `${row.provider}-${row.model}`).map(({ key, item: row }) => {
           const estimated = isAuditEstimated(row)
           return (
-            <TableRow key={`${row.provider}-${row.model}-${index}`}>
+            <TableRow key={key}>
               <TableCell className="text-foreground text-[12px] font-medium">
                 <span className="flex items-center gap-2">
                   <ModelDot model={row.modelDisplayName || row.model} />

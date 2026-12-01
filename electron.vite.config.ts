@@ -2,6 +2,7 @@ import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { reactCompilerBabelPlugin } from './react-compiler.config'
 
 const sourceAlias = { '@': resolve('src') }
 
@@ -13,15 +14,17 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin({ exclude: ['effect', '@effect/platform-node', '@effect/sql-sqlite-node'] })],
     build: {
       lib: {
-        // Three main entries: the app (`index`), the electron-free
-        // `watchtower-ledger` MCP server the harness agent spawns as plain node
-        // (ELECTRON_RUN_AS_NODE=1) — emitted as out/main/ledger-mcp.js — and
-        // the db-worker thread that owns the ledger, the scan pipeline, and
-        // every query-time view builder (ADR 0023) — out/main/db-worker.js.
+        // Stdio proxies run as plain Node (ELECTRON_RUN_AS_NODE=1).
+        // The DB worker owns the ledger, scan pipeline, and analytics queries (ADR 0023).
+        // The Workspace worker owns operational execution storage.
         entry: {
           index: resolve('src/platform/electron/main/index.ts'),
-          'ledger-mcp': resolve('src/platform/mcp/entry.ts'),
-          'db-worker': resolve('src/platform/electron/workers/entry.ts')
+          'ledger-mcp-proxy': resolve('src/platform/mcp/ledger-proxy-entry.ts'),
+          'browser-mcp-proxy': resolve('src/platform/mcp/browser-proxy-entry.ts'),
+          'orchestrator-mcp-proxy': resolve('src/platform/mcp/orchestrator-proxy-entry.ts'),
+          'db-worker': resolve('src/platform/electron/workers/entry.ts'),
+          'workspace-worker': resolve('src/platform/electron/workers/workspace/entry.ts'),
+          'checkout-worker': resolve('src/platform/electron/workers/checkout/entry.ts')
         }
       }
     }
@@ -42,9 +45,25 @@ export default defineConfig({
     resolve: {
       alias: sourceAlias
     },
-    plugins: [react(), tailwindcss()],
+    // React Compiler memoizes renderer components and hooks at build time.
+    plugins: [react({ babel: { plugins: [reactCompilerBabelPlugin] } }), tailwindcss()],
+    worker: { format: 'es' },
+    optimizeDeps: {
+      // The dev dependency scan starts from the pages only, and a worker module is not reachable from them. A package
+      // first imported inside a worker (the diff highlighter imports @pierre/diffs/worker) was then optimized when
+      // that worker started, and Vite reloaded the whole window: a blank screen on the first Diff open after the
+      // dependency cache was rebuilt. Scanning the workers too optimizes their packages before the window loads.
+      entries: ['index.html', 'orb.html', 'orb-panel.html', '**/*.worker.ts'],
+    },
     build: {
+      assetsInlineLimit: 0,
       rollupOptions: {
+        output: {
+          // PDF.js loads decoder modules and ICC data beside the configured WASM URL.
+          assetFileNames: asset => asset.originalFileNames.some(path => /[/\\]pdfjs-dist[/\\]wasm[/\\]/.test(path))
+            ? 'assets/pdfjs/[name][extname]'
+            : 'assets/[name]-[hash][extname]'
+        },
         // Three pages: the full app, the floating background orb, and the
         // orb's spend panel (its own window, so the orb never resizes).
         input: {

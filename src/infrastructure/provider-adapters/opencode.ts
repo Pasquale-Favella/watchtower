@@ -120,8 +120,8 @@ export function createOpenCodeProvider(dataDir?: string, paths?: AppPaths): Prov
     // Both the legacy JSON store (storage/session/*.json) and the SQLite DB
     // (opencode*.db) live under this one data dir, resolved via OPENCODE_DATA_DIR
     // or XDG_DATA_HOME the same way discoverSessions does.
-    async probeRoots(): Promise<ProbeRoot[]> {
-      return [{ path: resolvedDataDir, label: 'data' }]
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
+      return Effect.succeed([{ path: resolvedDataDir, label: 'data' }])
     },
 
     discoverSessionsEffect(context?: ProviderScanContext) {

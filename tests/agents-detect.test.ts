@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { detectHarnesses, pickPreferredHarness } from '../src/infrastructure/agent-harnesses/detect.js'
+import { detectHarnesses } from '../src/infrastructure/agent-harnesses/detect.js'
 import { harnessSpecs } from '../src/infrastructure/agent-harnesses/harnesses/index.js'
 
 /** A commandExists lookup seeded with installed binaries. */
@@ -10,6 +10,44 @@ function lookup(installed: string[]): (cmd: string) => string | null {
 }
 
 describe('detectHarnesses — registry detection (seam: pure logic)', () => {
+  it('reports disabled and invalid overrides without probing them', async () => {
+    const lookedUp: string[] = []
+    const harnesses = await detectHarnesses({
+      specs: harnessSpecs.filter(spec => spec.kind === 'claude' || spec.kind === 'codex'),
+      settings: {
+        claude: { driver: 'claude', enabled: false },
+        codex: { driver: 'codex', config: { binaryPath: '~/missing-codex' } },
+      },
+      resolveOverride: () => undefined,
+      commandExists: name => {
+        lookedUp.push(name)
+        return null
+      },
+    })
+    // The disabled default is only looked up, so the Providers list can tell it is not on this machine.
+    expect(lookedUp).toEqual(['claude-agent-acp'])
+    expect(harnesses).toMatchObject([
+      { kind: 'claude', bin: '', unavailable: { status: 'disabled', message: 'This Harness is disabled.' } },
+      { kind: 'codex', unavailable: { status: 'error', message: 'The configured binary path is not executable.' } },
+    ])
+  })
+
+  it('names the executable a disabled instance would run when its harness is installed', async () => {
+    const harnesses = await detectHarnesses({
+      specs: harnessSpecs.filter(spec => spec.kind === 'claude' || spec.kind === 'codex'),
+      settings: {
+        claude: { driver: 'claude', enabled: false },
+        codex: { driver: 'codex', enabled: false, config: { binaryPath: '~/codex' } },
+      },
+      resolveOverride: path => (path === '~/codex' ? 'C:\\tools\\codex.exe' : undefined),
+      commandExists: lookup(['claude-agent-acp']),
+    })
+    expect(harnesses).toMatchObject([
+      { kind: 'claude', bin: 'C:\\bin\\claude-agent-acp.exe', unavailable: { status: 'disabled' } },
+      { kind: 'codex', bin: 'C:\\tools\\codex.exe', unavailable: { status: 'disabled' } },
+    ])
+  })
+
   it('returns an empty list when no coding-agent CLI is installed', async () => {
     const harnesses = await detectHarnesses({ commandExists: lookup([]) })
     expect(harnesses).toEqual([])
@@ -209,20 +247,5 @@ describe('harness spec invariants — registry shape (ADR 0016)', () => {
         expect(token, `${spec.kind}: ${token}`).toMatch(/^[A-Za-z0-9._:/-]+$/u)
       }
     }
-  })
-})
-
-describe('pickPreferredHarness — most-compatible selection', () => {
-  it('follows the per-spec preference order (data-driven): claude, then codex, then opencode', async () => {
-    const commandExists = lookup(['claude-agent-acp', 'opencode', 'codex-acp'])
-    const all = await detectHarnesses({ commandExists })
-    expect(pickPreferredHarness(all)?.name).toBe('claude')
-    expect(pickPreferredHarness(all.filter(h => h.name !== 'claude'))?.name).toBe('codex')
-    expect(pickPreferredHarness(all.filter(h => !['claude', 'codex'].includes(h.name)))?.name).toBe('opencode')
-  })
-
-  it('returns undefined when nothing is installed', async () => {
-    const all = await detectHarnesses({ commandExists: lookup([]) })
-    expect(pickPreferredHarness(all)).toBeUndefined()
   })
 })

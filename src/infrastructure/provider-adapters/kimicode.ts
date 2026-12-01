@@ -484,8 +484,8 @@ export function createKimicodeProvider(homeOverride?: string, paths?: AppPaths):
       return toolNameMap[rawTool] ?? rawTool
     },
 
-    async probeRoots(): Promise<ProbeRoot[]> {
-      return kimicodeHomes(homeOverride, paths).map(path => ({ path, label: 'Kimi Code home' }))
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
+      return Effect.sync(() => kimicodeHomes(homeOverride, paths).map(path => ({ path, label: 'Kimi Code home' })))
     },
 
     discoverSessionsEffect(context?: ProviderScanContext): Effect.Effect<SessionSource[], Error, Env> {

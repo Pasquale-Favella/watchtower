@@ -1,4 +1,5 @@
-import { CommandRunnerLive } from '../src/infrastructure/process/command-runner.js'
+import { join } from 'node:path'
+
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as PlatformError from 'effect/PlatformError'
@@ -8,6 +9,8 @@ import * as Stream from 'effect/Stream'
 import { describe, expect, it } from 'vitest'
 
 import { CommandError, CommandRunner } from '../src/core/ports/process.js'
+import { CommandRunnerLive } from '../src/infrastructure/process/command-runner.js'
+import { which } from '../src/infrastructure/process/executable.js'
 
 function spawnerLayer(
   stdout: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
@@ -33,6 +36,13 @@ function spawnerLayer(
 const bytes = (value: string) => new TextEncoder().encode(value)
 
 describe('CommandRunner official spawner adapter', () => {
+  it('does not search PATH again for an explicitly selected executable path', () => {
+    const root = process.cwd()
+    const dir = join(root, 'src', 'infrastructure', 'process')
+    expect(which('executable.ts', dir)).toBe(join(dir, 'executable.ts'))
+    expect(which('src/infrastructure/process/executable.ts', root)).toBeNull()
+  })
+
   it('fans stdout and stderr into independent streams and their merged stream', async () => {
     const layer = spawnerLayer(
       Stream.fromIterable([bytes('out-1'), bytes('out-2')]),

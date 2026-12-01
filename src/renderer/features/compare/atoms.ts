@@ -4,9 +4,9 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
 
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
 import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
-
+import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
+import { overviewScopeAtom } from '@/renderer/stores/atoms/scope'
 import type { AnalyticsRpcError } from '@/shared/rpc/errors.js'
 import type { ComparePair, ComparePayload } from '@/shared/schemas/compare.js'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
@@ -22,7 +22,22 @@ export function pairFromPayload(payload: ComparePayload | null): ComparePair | u
 }
 
 export const compareRequestKey = ({ scope, pair }: CompareRequest): string => JSON.stringify([scope, pair ?? null])
-export const compareSelectionAtom = Atom.keepAlive(Atom.make<ComparePair | undefined>(undefined))
+
+/** The pair to select when the shown one is missing or not among the loaded models; null while the shown pair stands. */
+export function pairToSelect(
+  models: ReadonlyArray<{ readonly model: string }> | undefined,
+  pair: ComparePair | undefined,
+): ComparePair | null {
+  if (!models) return null
+  const available = new Set(models.map(model => model.model))
+  const nextA = pair?.modelA && available.has(pair.modelA) ? pair.modelA : (models[0]?.model ?? null)
+  const nextB = pair?.modelB && available.has(pair.modelB) ? pair.modelB : (models[1]?.model ?? null)
+  if (nextA && nextB && (nextA !== pair?.modelA || nextB !== pair?.modelB)) return { modelA: nextA, modelB: nextB }
+  return null
+}
+
+const samePair = (a: ComparePair | undefined, b: ComparePair | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.modelA === b.modelA && a.modelB === b.modelB)
 
 export type CompareQuery = (
   request: CompareRequest,
@@ -56,12 +71,30 @@ const applicationCompareQuery = createCompareQuery(ApplicationClient.runtime, (s
 )
 
 export function createCompareAtoms(query: CompareQuery = applicationCompareQuery) {
-  return {
-    compareQuery: createRpcQuerySlot({
-      key: compareRequestKey,
-      query,
-    }),
-  }
+  const compareQuery = createRpcQuerySlot({
+    key: compareRequestKey,
+    query,
+  })
+  /** What the user picked; undefined until they pick one. */
+  const compareSelectionAtom = Atom.keepAlive(Atom.make<ComparePair | undefined>(undefined))
+  /** The user's pick, corrected against the models the loaded payload offers. Nothing is written back to the pick. */
+  const effectiveCompareSelectionAtom = Atom.readable(get => {
+    const selection = get(compareSelectionAtom)
+    const payload = Option.getOrNull(AsyncResult.value(get(compareQuery.resultAtom)))
+    return pairToSelect(payload?.models, selection ?? pairFromPayload(payload)) ?? selection
+  }).pipe(Atom.withEquality(samePair))
+  /**
+   * The request for the slot. The previous payload only seeds the pair when the scope changes or the pick does, so it
+   * is read without subscribing: a payload arriving for the same scope and pick never re-requests it.
+   */
+  const compareRequestAtom = Atom.readable((get): CompareRequest => {
+    const scope = get(overviewScopeAtom)
+    const pair =
+      get(effectiveCompareSelectionAtom) ??
+      pairFromPayload(Option.getOrNull(AsyncResult.value(get.once(compareQuery.resultAtom))))
+    return pair === undefined ? { scope } : { scope, pair }
+  }).pipe(Atom.withEquality<CompareRequest>((a, b) => compareRequestKey(a) === compareRequestKey(b)))
+  return { compareQuery, compareSelectionAtom, compareRequestAtom }
 }
 
-export const { compareQuery } = createCompareAtoms()
+export const { compareQuery, compareSelectionAtom, compareRequestAtom } = createCompareAtoms()

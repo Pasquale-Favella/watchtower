@@ -727,13 +727,10 @@ export function createQuickdeskProvider(quickworkHomeOverride?: string, paths?: 
       return toolNameMap[rawTool] ?? rawTool
     },
 
-    async probeRoots(): Promise<ProbeRoot[]> {
-      // Remove after Provider exposes an Effect-native probe-root hook.
-      // eslint-disable-next-line no-restricted-syntax
-      return (await Effect.runPromise(resolveProfileBases(quickworkHomeOverride, undefined, paths))).map(base => ({
-        path: base.path,
-        label: base.profile,
-      }))
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
+      return resolveProfileBases(quickworkHomeOverride, undefined, paths).pipe(
+        Effect.map(bases => bases.map(base => ({ path: base.path, label: base.profile }))),
+      )
     },
 
     discoverSessionsEffect: discoverEffect,

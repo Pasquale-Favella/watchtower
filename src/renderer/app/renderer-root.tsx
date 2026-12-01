@@ -1,14 +1,17 @@
-import { RegistryContext } from '@effect/atom-react'
+import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import type { ReactNode } from 'react'
 
-import { useThemeEffect } from '@/renderer/stores/hooks/use-theme-effect'
+import { type RendererRuntimeOwner, rendererRuntimeOwner } from '@/renderer/app/renderer-runtime.js'
+import { Toaster } from '@/renderer/components/ui/sonner'
 import { hydratePreferences, preferencesAtom } from '@/renderer/features/settings/preferences-atoms'
+import { hydrateWorkspaceDrafts } from '@/renderer/features/workspace/draft-atoms.js'
+import { hydrateNewChatDraft } from '@/renderer/features/workspace/new-chat-atoms.js'
 import { browserPreferenceStorage } from '@/renderer/shared/lib/preferences-browser'
 import { themeIsDark } from '@/renderer/shared/lib/shell'
-
+import { hydrateAppVertical } from '@/renderer/stores/atoms/app-vertical.js'
 import { periodAtom } from '@/renderer/stores/atoms/scope.js'
 import { releaseWindowQueries } from '@/renderer/stores/hooks/use-remote-query.js'
-import { type RendererRuntimeOwner, rendererRuntimeOwner } from '@/renderer/app/renderer-runtime.js'
+import { useThemeEffect } from '@/renderer/stores/hooks/use-theme-effect'
 
 if (import.meta.hot) import.meta.hot.dispose(() => window.location.reload())
 
@@ -21,6 +24,11 @@ export function initializeRendererWindow(
   const owner = options.owner ?? rendererRuntimeOwner
   const { registry } = owner
   const unsubscribe = hydratePreferences(registry, storage)
+  hydrateAppVertical(registry, storage)
+  // Drafts are read once per window, before any composer renders them.
+  const drafts = browserDraftStorage(browser)
+  hydrateNewChatDraft(registry, drafts)
+  hydrateWorkspaceDrafts(registry, drafts)
   const preferences = registry.get(preferencesAtom)
   registry.set(periodAtom, preferences.defaultPeriod)
   browser.document.documentElement.classList.toggle(
@@ -44,17 +52,32 @@ export function initializeRendererWindow(
   return dispose
 }
 
+/** The window's local storage, or null where the browser refuses access to it. */
+function browserDraftStorage(browser: Window): Storage | null {
+  try {
+    return browser.localStorage
+  } catch {
+    return null
+  }
+}
+
 export interface RendererRootProps {
   readonly children: ReactNode
 }
 
 export function RendererRoot({ children }: RendererRootProps) {
   return (
-    <RegistryContext.Provider value={rendererRuntimeOwner.registry}>
+    <RegistryContext value={rendererRuntimeOwner.registry}>
       {children}
       <ThemeSync />
-    </RegistryContext.Provider>
+      <AppToaster />
+    </RegistryContext>
   )
+}
+
+function AppToaster() {
+  const theme = useAtomValue(preferencesAtom).theme
+  return <Toaster theme={theme} position="bottom-right" closeButton />
 }
 
 function ThemeSync() {

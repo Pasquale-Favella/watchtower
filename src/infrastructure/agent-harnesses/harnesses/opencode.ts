@@ -12,6 +12,11 @@ const opencode: HarnessSpec = {
   scrubEnv: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'],
   auth: { loginCommand: ['opencode', 'auth', 'login'] },
   preference: 3,
+  maintenance: {
+    npmPackage: 'opencode-ai',
+    nativeUpdate: ['upgrade', '--method', 'curl'],
+    nativePathMarkers: ['/.opencode/bin/'],
+  },
   adapter: {
     kind: 'acp',
     acpConfig: {
