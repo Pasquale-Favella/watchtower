@@ -212,7 +212,10 @@ async function installRendererRpcProbe(window) {
           if (frame.exit._tag !== 'Failure' || !Array.isArray(frame.exit.cause) || frame.exit.cause.length === 0)
             return finish(new Error('Malformed packaged RPC failure'))
           const failure = frame.exit.cause.find(item => item && item._tag === 'Fail' && item.error)
-          if (!failure) return finish(new Error('Packaged RPC operation failed'))
+          if (!failure)
+            return finish(
+              new Error(`Packaged RPC ${tag} failed: ${frame.exit.cause.map(item => item && item._tag).join(', ')}`),
+            )
           if (
             typeof failure.error !== 'object' ||
             typeof failure.error._tag !== 'string' ||
@@ -220,7 +223,9 @@ async function installRendererRpcProbe(window) {
             typeof failure.error.message !== 'string'
           )
             return finish(new Error('Malformed packaged RPC error'))
-          const error = new Error('Packaged RPC operation failed')
+          const error = new Error(
+            `Packaged RPC ${tag} failed: ${failure.error._tag} ${failure.error.code}: ${failure.error.message}`,
+          )
           error.rpcError = failure.error
           finish(error)
         }, connection.generation)
