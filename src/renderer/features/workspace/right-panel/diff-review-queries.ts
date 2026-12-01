@@ -17,6 +17,7 @@ import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import { checkoutFilePatchAtom } from './checkout-inspection-atoms.js'
 import { resolvedDiffSelector } from './diff-review-state.js'
 import { diffFileKey } from './diff-tree.js'
+import { createReadQueue } from './patch-read-queue.js'
 import { describeInspectionFailure, type InspectionFailure } from './use-checkout-inspection.js'
 
 const runtime = ApplicationClient.runtime.factory(get =>
@@ -57,6 +58,8 @@ export interface DiffPatchState {
 }
 
 const NO_PATCHES: ReadonlyMap<string, DiffPatchState> = new Map()
+/** Patch reads one diff view keeps in flight; the checkout worker serves four requests at a time. */
+const PATCH_READ_CONCURRENCY = 4
 
 /** Four initial requests, then batches or individual reveals. Every write is tied to its source generation. */
 export function useDiffReviewPatches(
@@ -75,6 +78,7 @@ export function useDiffReviewPatches(
   const cache = useRef(new Map<string, FilePatch>())
   const current = useRef({ identity, generation: 0, scope, source, ignoreWhitespace })
   const mounted = useRef(true)
+  const [enqueue] = useState(() => createReadQueue(PATCH_READ_CONCURRENCY))
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -98,13 +102,20 @@ export function useDiffReviewPatches(
         const underway = flight.current.get(requestKey)
         if (underway) return [{ key, read: underway }]
         if (!force && cache.current.has(`${context.identity}:${key}`)) return []
-        const read = execute({
-          ...context.scope,
-          source: resolvedDiffSelector(source, context.ignoreWhitespace),
-          path: file.path,
-          ...(file.previousPath ? { previousPath: file.previousPath } : {}),
-          includeContents: true,
-        })
+        const read = enqueue(
+          () =>
+            execute({
+              ...context.scope,
+              source: resolvedDiffSelector(source, context.ignoreWhitespace),
+              path: file.path,
+              ...(file.previousPath ? { previousPath: file.previousPath } : {}),
+              includeContents: true,
+            }),
+          () =>
+            mounted.current &&
+            context.identity === current.current.identity &&
+            context.generation === current.current.generation,
+        )
         flight.current.set(requestKey, read)
         void read.finally(() => flight.current.delete(requestKey)).catch(() => undefined)
         return [{ key, read }]
@@ -133,7 +144,7 @@ export function useDiffReviewPatches(
         () => undefined,
       )
     },
-    [execute],
+    [execute, enqueue],
   )
 
   useLayoutEffect(() => {
