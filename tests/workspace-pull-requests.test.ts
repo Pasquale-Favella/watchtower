@@ -2,13 +2,16 @@ import { existsSync, readFileSync } from 'node:fs'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Effect from 'effect/Effect'
+import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it } from 'vitest'
 
 import { CommandRunner, type CommandStartOptions } from '@/core/ports/process.js'
 import { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
+import { ForgePullRequestAdaptersLive } from '@/infrastructure/workspace/forges/index.js'
 import { WorkspacePullRequestsLive } from '@/infrastructure/workspace/pull-requests.js'
+import { sourceControlSettingsMemoryLayer } from '@/platform/electron/main/source-control-settings-store.js'
 import {
   parsePullRequestNumber,
   pullRequestReference,
@@ -17,13 +20,19 @@ import type { ProjectId } from '@/shared/schemas/workspace.js'
 
 const root = '/canonical/checkout'
 const projectId = 'project-test' as ProjectId
-const expectedRepository = { host: 'github.com', nameWithOwner: 'owner/repository' }
+const expectedRepository = { kind: 'github', host: 'github.com', nameWithOwner: 'owner/repository' } as const
 const head = 'a'.repeat(40)
 const repository = {
   nameWithOwner: 'owner/repository',
   url: 'https://github.com/owner/repository',
   defaultBranchRef: { name: 'main' },
 }
+const REMOTE_CONFIG_ARGS = ['config', '--get-regexp', '^remote\\..*\\.url$']
+/** A GitHub Enterprise host the user routed to GitHub in Settings › Source control. */
+const enterpriseSettings = JSON.stringify({
+  version: 1,
+  forges: { github: { hosts: { 'enterprise.example': { enabled: true } } } },
+})
 const summary = {
   number: 7,
   title: 'Fix the reader',
@@ -64,7 +73,11 @@ interface Answer {
   readonly chunks?: readonly Uint8Array[]
 }
 
-function harness(respond: (call: Call) => Answer = () => ({ stdout: '' }), resolvedRepository = repository) {
+function harness(
+  respond: (call: Call) => Answer = () => ({ stdout: '' }),
+  remoteUrl = repository.url,
+  settings = enterpriseSettings,
+) {
   const calls: Call[] = []
   let finalized = 0
   const layer = CommandRunner.layerWithRunner(
@@ -76,11 +89,13 @@ function harness(respond: (call: Call) => Answer = () => ({ stdout: '' }), resol
         const call: Call = { command, args, options, ...(file ? { body: readFileSync(file, 'utf8') } : {}) }
         calls.push(call)
         const answer =
-          command === 'gh' && args[0] === 'repo'
-            ? { stdout: JSON.stringify(resolvedRepository) }
-            : command === 'git'
+          command === 'git' && args[0] === 'config'
+            ? { stdout: `remote.origin.url ${remoteUrl}\n` }
+            : command === 'git' && args[0] === 'symbolic-ref'
               ? { stdout: 'fix/reader\n' }
-              : respond(call)
+              : command === 'gh' && args[0] === 'repo'
+                ? { stdout: JSON.stringify(repository) }
+                : respond(call)
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             finalized += 1
@@ -98,7 +113,24 @@ function harness(respond: (call: Call) => Answer = () => ({ stdout: '' }), resol
         }
       }),
   )
-  const serviceLayer = WorkspacePullRequestsLive.pipe(Layer.provide(Layer.merge(layer, NodeFileSystem.layer)))
+  // Only the gh CLI may reach GitHub: any HTTP request from another forge adapter fails the test.
+  const http = FetchHttpClient.layer.pipe(
+    Layer.provide(
+      Layer.succeed(FetchHttpClient.Fetch, (() => {
+        throw new Error('Unexpected HTTP request')
+      }) as typeof fetch),
+    ),
+  )
+  const platform = Layer.mergeAll(layer, NodeFileSystem.layer, http)
+  const serviceLayer = WorkspacePullRequestsLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layer,
+        sourceControlSettingsMemoryLayer(settings),
+        ForgePullRequestAdaptersLive.pipe(Layer.provide(platform)),
+      ),
+    ),
+  )
   return {
     calls,
     get finalized() {
@@ -138,7 +170,13 @@ describe('workspace pull request services', () => {
   })
 
   it('normalizes details without inventing deleted authors and reports incomplete file lists', async () => {
-    const rig = harness(() => ({ stdout: JSON.stringify({ ...detail, author: null, changedFiles: 2 }) }))
+    const rig = harness(call => ({
+      stdout: JSON.stringify(
+        call.args[0] === 'api'
+          ? [{ filename: 'src/reader.ts', status: 'modified', additions: 2, deletions: 1 }]
+          : { ...detail, author: null, changedFiles: 2 },
+      ),
+    }))
     const result = await rig.run(service => service.detail(root, 7))
     expect(result).toMatchObject({
       author: null,
@@ -148,6 +186,10 @@ describe('workspace pull request services', () => {
       reviewers: ['reviewer'],
       assignees: ['maintainer'],
     })
+    // gh lists at most 100 files; the REST listing is read for the rest and still reports what is missing.
+    expect(rig.calls.find(call => call.args[0] === 'api')?.args).toEqual(
+      expect.arrayContaining(['--hostname', 'github.com', 'repos/owner/repository/pulls/7/files?per_page=100&page=1']),
+    )
   })
 
   it.each([1, 8])('keeps real check results when gh exits with failure/pending status %s', async exitCode => {
@@ -319,14 +361,12 @@ describe('workspace pull request services', () => {
     expect(rig.calls.find(call => call.args[1] === 'create')?.args).toEqual(
       expect.arrayContaining(['--title', 'New PR', '--base', 'main', '--head', 'feature', '--draft', '--body-file']),
     )
-    expect(rig.calls.some(call => call.command === 'git')).toBe(false)
+    // The only git command is the read-only remote lookup: nothing is pushed or checked out.
+    expect(rig.calls.filter(call => call.command === 'git').map(call => call.args)).toEqual([REMOTE_CONFIG_ARGS])
   })
 
-  it.each([
-    { ...repository, nameWithOwner: 'other/repository', url: 'https://github.com/other/repository' },
-    { ...repository, url: 'https://enterprise.example/owner/repository' },
-  ])(
-    'rejects every mutation when checkout discovery no longer matches the displayed repository: $url',
+  it.each(['https://github.com/other/repository', 'https://enterprise.example/owner/repository'])(
+    'rejects every mutation when checkout discovery no longer matches the displayed repository: %s',
     async changed => {
       const mutations = [
         (service: WorkspacePullRequests['Service']) =>
@@ -361,7 +401,7 @@ describe('workspace pull request services', () => {
         const rig = harness(() => ({ stdout: JSON.stringify(detail) }), changed)
         expect(await rig.run(service => Effect.flip(mutation(service)))).toMatchObject({ code: 'conflict' })
         expect(rig.calls).toHaveLength(1)
-        expect(rig.calls[0].args).toEqual(['repo', 'view', '--json', 'nameWithOwner,url,defaultBranchRef'])
+        expect(rig.calls[0]).toMatchObject({ command: 'git', args: REMOTE_CONFIG_ARGS })
       }
     },
   )
@@ -378,9 +418,24 @@ describe('workspace pull request services', () => {
         headRevision: head,
       }),
     )
-    expect(rig.calls.filter(call => call.args[0] === 'repo')).toHaveLength(1)
+    expect(rig.calls.filter(call => call.command === 'git' && call.args[0] === 'config')).toHaveLength(1)
+    expect(rig.calls.find(call => call.args[1] === 'view')?.args).toEqual(
+      expect.arrayContaining(['--repo', 'github.com/owner/repository']),
+    )
     expect(rig.calls.at(-1)?.args).toContain('repos/owner/repository/pulls/7/reviews')
     expect(rig.calls.at(-1)?.args).toEqual(expect.arrayContaining(['--hostname', 'github.com']))
+  })
+
+  it('refuses hosts turned off in Settings and remotes on no known forge before running gh', async () => {
+    const disabled = harness(
+      () => ({ stdout: JSON.stringify(detail) }),
+      repository.url,
+      JSON.stringify({ version: 1, forges: { github: { hosts: { 'github.com': { enabled: false } } } } }),
+    )
+    expect(await disabled.run(service => Effect.flip(service.detail(root, 7)))).toMatchObject({ code: 'disabled' })
+    const unknown = harness(() => ({ stdout: JSON.stringify(detail) }), 'https://unknown.example/owner/repository')
+    expect(await unknown.run(service => Effect.flip(service.detail(root, 7)))).toMatchObject({ code: 'unsupported' })
+    expect([...disabled.calls, ...unknown.calls].some(call => call.command === 'gh')).toBe(false)
   })
 
   it('rejects malformed native responses through the typed failure channel', async () => {
@@ -391,10 +446,11 @@ describe('workspace pull request services', () => {
 
 describe('pull request references', () => {
   it('accepts current-repository numbers/URLs and rejects unrelated URLs', () => {
-    expect(parsePullRequestNumber('#7', repository.url)).toBe(7)
-    expect(parsePullRequestNumber(summary.url, repository.url)).toBe(7)
-    expect(parsePullRequestNumber('https://other.invalid/owner/repository/pull/7', repository.url)).toBeNull()
-    expect(parsePullRequestNumber('https://github.com/other/repository/pull/7', repository.url)).toBeNull()
+    const current = { kind: 'github', webUrl: repository.url } as const
+    expect(parsePullRequestNumber('#7', current)).toBe(7)
+    expect(parsePullRequestNumber(summary.url, current)).toBe(7)
+    expect(parsePullRequestNumber('https://other.invalid/owner/repository/pull/7', current)).toBeNull()
+    expect(parsePullRequestNumber('https://github.com/other/repository/pull/7', current)).toBeNull()
     expect(parsePullRequestNumber('0')).toBeNull()
     expect(parsePullRequestNumber('999999999999999999999')).toBeNull()
     expect(pullRequestReference(7, 'Fix', summary.url, ' selected text ')).toBe(

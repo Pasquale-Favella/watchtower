@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest'
+
+import { patchForPath } from '@/infrastructure/workspace/forges/unified-diff.js'
+import { parseRemoteConfig } from '@/infrastructure/workspace/pull-requests.js'
+import {
+  builtInForgeForHost,
+  forgePullRequestUrl,
+  normalizeForgeHost,
+  parseForgePullRequestUrl,
+  parseGitRemote,
+  recognizeForgeRemote,
+} from '@/shared/schemas/forges.js'
+
+describe('forge remotes', () => {
+  it.each([
+    ['git@github.com:owner/repo.git', 'github', 'github.com', 'owner/repo', 'https://github.com/owner/repo'],
+    ['https://github.com/owner/repo', 'github', 'github.com', 'owner/repo', 'https://github.com/owner/repo'],
+    [
+      'ssh://git@gitlab.com/group/sub/project.git',
+      'gitlab',
+      'gitlab.com',
+      'group/sub/project',
+      'https://gitlab.com/group/sub/project',
+    ],
+    [
+      'git@altssh.gitlab.com:group/project.git',
+      'gitlab',
+      'gitlab.com',
+      'group/project',
+      'https://gitlab.com/group/project',
+    ],
+    [
+      'git@bitbucket.org:workspace/repo.git',
+      'bitbucket',
+      'bitbucket.org',
+      'workspace/repo',
+      'https://bitbucket.org/workspace/repo',
+    ],
+    ['https://codeberg.org/owner/repo.git', 'forgejo', 'codeberg.org', 'owner/repo', 'https://codeberg.org/owner/repo'],
+    [
+      'git@ssh.dev.azure.com:v3/org/My%20Project/repo',
+      'azure-devops',
+      'dev.azure.com',
+      'org/My%20Project/_git/repo',
+      'https://dev.azure.com/org/My%2520Project/_git/repo',
+    ],
+    [
+      'https://org@dev.azure.com/org/project/_git/repo',
+      'azure-devops',
+      'dev.azure.com',
+      'org/project/_git/repo',
+      'https://dev.azure.com/org/project/_git/repo',
+    ],
+    [
+      'https://org.visualstudio.com/DefaultCollection/project/_git/repo',
+      'azure-devops',
+      'dev.azure.com',
+      'org/project/_git/repo',
+      'https://dev.azure.com/org/project/_git/repo',
+    ],
+  ])('recognizes %s', (remote, kind, host, repository, webUrl) => {
+    expect(recognizeForgeRemote(remote)).toEqual({ kind, host, repository, webUrl })
+  })
+
+  it('routes a self-hosted host through the forge configured in Settings, overriding built-in recognition', () => {
+    expect(recognizeForgeRemote('git@git.corp.example:team/app.git')).toBeNull()
+    expect(recognizeForgeRemote('git@git.corp.example:team/app.git', { 'git.corp.example': 'github' })).toMatchObject({
+      kind: 'github',
+      host: 'git.corp.example',
+      repository: 'team/app',
+    })
+    expect(recognizeForgeRemote('https://gitlab.corp.example/a/b', { 'gitlab.corp.example': 'forgejo' })?.kind).toBe(
+      'forgejo',
+    )
+  })
+
+  it('keeps a web port of an HTTP remote and drops an SSH port', () => {
+    expect(parseGitRemote('https://git.example:8443/o/r.git')?.host).toBe('git.example:8443')
+    expect(parseGitRemote('ssh://git@git.example:2222/o/r.git')?.host).toBe('git.example')
+  })
+
+  it('rejects remotes that are local paths, traversal or not a repository', () => {
+    expect(parseGitRemote('C:/repos/app')).toBeNull()
+    expect(parseGitRemote('../other')).toBeNull()
+    // The URL parser resolves the dot segment, which leaves no owner.
+    expect(recognizeForgeRemote('https://github.com/owner/../repo')).toBeNull()
+    expect(recognizeForgeRemote('https://github.com/owner')).toBeNull()
+    expect(recognizeForgeRemote('https://github.com/a/b/c')).toBeNull()
+  })
+
+  it('normalizes hosts and recognizes built-in hosts by name', () => {
+    expect(normalizeForgeHost(' HTTPS://Git.Example.com/path ')).toBe('git.example.com')
+    expect(normalizeForgeHost('not a host')).toBeNull()
+    expect(builtInForgeForHost('tenant.ghe.com')).toBe('github')
+    expect(builtInForgeForHost('gitea.example.org')).toBe('forgejo')
+    expect(builtInForgeForHost('example.org')).toBeNull()
+  })
+
+  it('builds and parses pull request URLs per forge, only on the same repository', () => {
+    const gitlab = recognizeForgeRemote('https://gitlab.com/group/sub/project')
+    if (!gitlab) throw new Error('unrecognized')
+    expect(forgePullRequestUrl(gitlab, 4)).toBe('https://gitlab.com/group/sub/project/-/merge_requests/4')
+    expect(parseForgePullRequestUrl(gitlab, 'https://gitlab.com/group/sub/project/-/merge_requests/4/diffs')).toBe(4)
+    expect(parseForgePullRequestUrl(gitlab, 'https://gitlab.com/group/other/-/merge_requests/4')).toBeNull()
+    const github = { kind: 'github' as const, webUrl: 'https://github.com/owner/repo' }
+    expect(parseForgePullRequestUrl(github, 'https://github.com/OWNER/repo/pull/7')).toBe(7)
+    expect(parseForgePullRequestUrl(github, 'https://evil.example/owner/repo/pull/7')).toBeNull()
+  })
+})
+
+describe('checkout remotes and patches', () => {
+  it('lists origin first', () => {
+    expect(
+      parseRemoteConfig('remote.upstream.url git@github.com:a/b.git\nremote.origin.url https://gitlab.com/c/d\n'),
+    ).toEqual([
+      { name: 'origin', url: 'https://gitlab.com/c/d' },
+      { name: 'upstream', url: 'git@github.com:a/b.git' },
+    ])
+  })
+
+  it('cuts one file out of a multi-file diff, by new or old path', () => {
+    const diff = [
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+      'diff --git a/old.ts b/new.ts',
+      'rename from old.ts',
+      'rename to new.ts',
+      '',
+    ].join('\n')
+    expect(patchForPath(diff, 'a.ts')).toContain('+new')
+    expect(patchForPath(diff, 'new.ts')).toContain('rename to new.ts')
+    expect(patchForPath(diff, 'old.ts')).toContain('rename from old.ts')
+    expect(patchForPath(diff, 'missing.ts')).toBeNull()
+  })
+})

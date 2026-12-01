@@ -9,8 +9,7 @@ import {
 import { SETTINGS_PANES } from '@/renderer/features/settings/dialog-navigation.js'
 import {
   effectiveMergeMethod,
-  githubSummary,
-  githubTone,
+  forgeStatus,
   gitSummary,
   gitTone,
   isAccountRevealed,
@@ -20,6 +19,8 @@ import {
   decodeSourceControlPreferences,
   DEFAULT_SOURCE_CONTROL_PREFERENCES,
 } from '@/renderer/features/workspace/source-control-preferences.js'
+import type { ForgeCliState } from '@/shared/rpc/source-control.js'
+import { forgeDefinition } from '@/shared/schemas/forges.js'
 
 describe('source control preferences', () => {
   it('defaults to offering GitHub and squash merges', () => {
@@ -65,16 +66,38 @@ describe('source control status copy', () => {
     ])
   })
 
-  it('describes GitHub without revealing the account', () => {
-    expect(githubSummary('ready')).toBe('Authenticated')
-    expect(githubSummary('unauthenticated')).toContain('gh auth login')
-    expect(githubSummary('unavailable')).toBe('Requires GitHub CLI (gh).')
-    expect([githubTone('ready'), githubTone('unauthenticated'), githubTone('unavailable'), githubTone(null)]).toEqual([
-      'available',
-      'unavailable',
-      'unavailable',
-      'checking',
-    ])
+  it('describes how each forge is reached without revealing the account', () => {
+    const github = forgeDefinition('github')
+    const host = { host: 'github.com', enabled: true, account: null, hasToken: false, builtIn: true }
+    const settings = { kind: 'github' as const, email: null, hosts: [host] }
+    const discovery = (cli: ForgeCliState) => ({ kind: 'github' as const, cli, version: '2.0', account: 'octocat' })
+    expect(forgeStatus(github, null, settings).tone).toBe('checking')
+    expect(forgeStatus(github, discovery('ready'), settings)).toEqual({
+      tone: 'available',
+      summary: 'Signed in with GitHub CLI.',
+      badge: null,
+    })
+    expect(forgeStatus(github, discovery('unauthenticated'), settings).summary).toContain('gh auth login')
+    expect(forgeStatus(github, discovery('unavailable'), settings).badge).toBe('Not configured')
+    expect(JSON.stringify(forgeStatus(github, discovery('ready'), settings))).not.toContain('octocat')
+    expect(
+      forgeStatus(github, discovery('unavailable'), { ...settings, hosts: [{ ...host, hasToken: true }] }).tone,
+    ).toBe('available')
+    expect(forgeStatus(github, discovery('ready'), { ...settings, hosts: [{ ...host, enabled: false }] }).badge).toBe(
+      'Off',
+    )
+    const forgejo = forgeDefinition('forgejo')
+    expect(
+      forgeStatus(
+        forgejo,
+        { kind: 'forgejo', cli: 'not-required', version: null, account: null },
+        {
+          ...settings,
+          kind: 'forgejo',
+          hosts: [{ ...host, host: 'codeberg.org' }],
+        },
+      ).badge,
+    ).toBe('Needs a token')
   })
 })
 

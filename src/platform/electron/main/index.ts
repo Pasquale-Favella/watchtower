@@ -8,6 +8,7 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
 import * as RpcServer from 'effect/rpc/RpcServer'
 import * as Schema from 'effect/Schema'
@@ -32,6 +33,7 @@ import { CheckoutInspection, CheckoutInspectionError } from '@/core/ports/checko
 import { type CheckoutResolver, CheckoutResolverError } from '@/core/ports/checkout-resolver.js'
 import { HarnessInstallationGate } from '@/core/ports/harness-maintenance.js'
 import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
+import type { SourceControlSettingsStore } from '@/core/ports/source-control-settings.js'
 import type { TerminalHost } from '@/core/ports/terminal-host.js'
 import type { WorkspaceDevices } from '@/core/ports/workspace-devices.js'
 import type { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
@@ -56,6 +58,7 @@ import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
 import { TerminalHostLive } from '@/infrastructure/terminal/terminal-host.js'
 import { CheckoutActionsLive } from '@/infrastructure/workspace/checkout-actions.js'
 import { WorkspaceDevicesLive } from '@/infrastructure/workspace/devices.js'
+import { ForgePullRequestAdaptersLive } from '@/infrastructure/workspace/forges/index.js'
 import { createPromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
 import { WorkspacePullRequestsLive } from '@/infrastructure/workspace/pull-requests.js'
 import { sideChatPersistenceLayer } from '@/infrastructure/workspace/side-chat-store.js'
@@ -107,6 +110,10 @@ import { workspaceHandlers } from '@/platform/electron/main/rpc/workspace-handle
 import { workspacePreviewHandlers } from '@/platform/electron/main/rpc/workspace-preview-handlers.js'
 import { workspacePullRequestHandlers } from '@/platform/electron/main/rpc/workspace-pull-request-handlers.js'
 import { workspaceSideChatHandlers } from '@/platform/electron/main/rpc/workspace-side-chat-handlers.js'
+import {
+  sourceControlSettingsFilePersistence,
+  sourceControlSettingsStoreLayer,
+} from '@/platform/electron/main/source-control-settings-store.js'
 import { AppUpdates, updatesLayer } from '@/platform/electron/main/updates.js'
 import {
   type CheckoutPathFailure,
@@ -477,12 +484,19 @@ const workspaceLayer = WorkspaceProjectSetupLive.pipe(
       checkoutInspectionWorkerLayer(join(__dirname, 'checkout-worker.js')),
       CheckoutActionsLive,
       WorkspaceDevicesLive,
-      WorkspacePullRequestsLive,
+      WorkspacePullRequestsLive.pipe(
+        Layer.provide(ForgePullRequestAdaptersLive.pipe(Layer.provide(FetchHttpClient.layer))),
+      ),
       ProjectProvisionerLive,
       workspaceStoreLayer,
     ),
   ),
   Layer.provideMerge(workspaceHostLayer),
+  Layer.provideMerge(
+    sourceControlSettingsStoreLayer({
+      persistence: sourceControlSettingsFilePersistence(join(app.getPath('userData'), 'source-control-settings.json')),
+    }).pipe(Layer.provide(electronSecretCipherLayer())),
+  ),
 )
 
 const mainRuntime = makeMainRuntime(
@@ -720,6 +734,7 @@ app.whenReady().then(async () => {
         | WorkspaceDevices
         | WorkspacePullRequests
         | WorkspaceSideChats
+        | SourceControlSettingsStore
       >
       switch (role) {
         case 'app':

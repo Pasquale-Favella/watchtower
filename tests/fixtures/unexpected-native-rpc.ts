@@ -43,6 +43,8 @@ export const unexpectedCheckoutInspectionHandlers = CheckoutInspectionRpcGroup.t
 
 export const unexpectedSourceControlHandlers = SourceControlRpcGroup.toLayer({
   'sourceControl:discover': unexpected,
+  'sourceControl:settings': unexpected,
+  'sourceControl:updateSettings': unexpected,
 })
 
 export const unexpectedHarnessHandlers = Layer.mergeAll(

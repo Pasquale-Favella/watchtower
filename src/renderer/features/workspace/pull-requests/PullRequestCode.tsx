@@ -9,7 +9,9 @@ import { cn } from '@/renderer/shared/lib/utils'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { WorkspacePullRequestDetail } from '@/shared/schemas/workspace-pull-requests.js'
 
+import { InspectionNotice } from '../right-panel/inspection-ui.js'
 import { parseUnifiedDiff, splitDiffRows } from '../right-panel/unified-diff.js'
+import { forgeWording } from './pull-request-presentation.js'
 import { usePullRequestDiff } from './use-pull-requests.js'
 
 interface Props {
@@ -31,6 +33,7 @@ function splitRowKey(row: SplitRow): string {
 
 export function PullRequestCode(props: Props): React.JSX.Element {
   const { detail } = props
+  const forge = forgeWording(detail.repositoryIdentity.kind)
   const [layout, setLayout] = useState<'unified' | 'split'>('unified')
   const [wrap, setWrap] = useState(false)
   const path = props.path ?? detail.files[0]?.path ?? null
@@ -71,14 +74,10 @@ export function PullRequestCode(props: Props): React.JSX.Element {
       </div>
       {detail.filesTruncated && (
         <p className="text-muted-foreground text-xs">
-          Showing {detail.files.length} of {detail.changedFiles} files returned by GitHub.
+          Showing {detail.files.length} of {detail.changedFiles} files returned by {forge.label}.
         </p>
       )}
-      {diff.error && (
-        <p role="alert" className="text-destructive text-xs">
-          {diff.error}
-        </p>
-      )}
+      {diff.error && <InspectionNotice tone="error">{diff.error}</InspectionNotice>}
       {diff.loading && (
         <LoadingRegion
           label="Loading pull request diff…"
@@ -88,7 +87,9 @@ export function PullRequestCode(props: Props): React.JSX.Element {
         </LoadingRegion>
       )}
       {diff.data && !diff.data.available && (
-        <p className="text-muted-foreground text-xs">GitHub did not return a textual patch for this file.</p>
+        <InspectionNotice>
+          {forge.label} has no text diff for this file, for example because it is binary or too large.
+        </InspectionNotice>
       )}
       {diff.data?.available && (
         <div className="border-border overflow-auto rounded-md border" aria-label="Pull request diff">
@@ -216,7 +217,8 @@ export function PullRequestCode(props: Props): React.JSX.Element {
       )}
       {diff.data?.truncated && (
         <p className="text-muted-foreground text-xs">
-          This patch is incomplete. Open the pull request on GitHub to inspect the remaining changes.
+          This patch is incomplete. Open the {forge.terminology.singular} on {forge.label} to inspect the remaining
+          changes.
         </p>
       )}
       <Button

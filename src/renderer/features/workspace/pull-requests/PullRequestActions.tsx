@@ -28,7 +28,8 @@ import type {
   WorkspacePullRequestReviewRequest,
 } from '@/shared/schemas/workspace-pull-requests.js'
 
-import { type MergeMethod, useSourceControlPreferences } from '../source-control-preferences.js'
+import { MERGE_METHOD_OPTIONS, type MergeMethod, useSourceControlPreferences } from '../source-control-preferences.js'
+import { capitalize, forgeWording } from './pull-request-presentation.js'
 import { usePullRequestReviewDraft } from './use-pull-request-preferences.js'
 import { usePullRequestCommands } from './use-pull-requests.js'
 
@@ -43,6 +44,9 @@ export function PullRequestActions(props: Props): React.JSX.Element {
   const commands = usePullRequestCommands()
   const [mergeOpen, setMergeOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
+  const { capabilities, label, terminology } = forgeWording(props.detail.repositoryIdentity.kind)
+  const can = (value: 'close' | 'reopen' | 'ready' | 'draft' | 'merge' | 'update-branch') =>
+    capabilities.actions.has(value)
   const action = (value: 'close' | 'reopen' | 'ready' | 'draft' | 'update-branch') => {
     void commands
       .execute({
@@ -61,21 +65,23 @@ export function PullRequestActions(props: Props): React.JSX.Element {
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Pull request actions" />}>
+        <DropdownMenuTrigger
+          render={<Button variant="ghost" size="icon-xs" aria-label={`${capitalize(terminology.singular)} actions`} />}
+        >
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
           <DropdownMenuItem onClick={() => setEditOpen(true)}>Edit title and description</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => commands.openExternal(props.detail.url)}>Open on GitHub</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => commands.openExternal(props.detail.url)}>Open on {label}</DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => {
               void navigator.clipboard.writeText(props.detail.url).catch(() => undefined)
             }}
           >
-            Copy pull request URL
+            Copy {terminology.singular} URL
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          {props.detail.state === 'open' && (
+          {props.detail.state === 'open' && can(props.detail.isDraft ? 'ready' : 'draft') && (
             <DropdownMenuItem
               disabled={commands.pending}
               onClick={() => action(props.detail.isDraft ? 'ready' : 'draft')}
@@ -83,25 +89,27 @@ export function PullRequestActions(props: Props): React.JSX.Element {
               {props.detail.isDraft ? 'Mark ready for review' : 'Convert to draft'}
             </DropdownMenuItem>
           )}
-          {props.detail.state === 'open' && (
+          {props.detail.state === 'open' && can('update-branch') && (
             <DropdownMenuItem disabled={commands.pending} onClick={() => action('update-branch')}>
               Update branch
             </DropdownMenuItem>
           )}
-          {props.detail.state !== 'merged' && (
+          {props.detail.state !== 'merged' && can(props.detail.state === 'open' ? 'close' : 'reopen') && (
             <DropdownMenuItem
               disabled={commands.pending}
               onClick={() => action(props.detail.state === 'open' ? 'close' : 'reopen')}
             >
-              {props.detail.state === 'open' ? 'Close pull request' : 'Reopen pull request'}
+              {props.detail.state === 'open' ? `Close ${terminology.singular}` : `Reopen ${terminology.singular}`}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            disabled={commands.pending || props.detail.state !== 'open' || props.detail.isDraft}
-            onClick={() => setMergeOpen(true)}
-          >
-            Merge pull request…
-          </DropdownMenuItem>
+          {can('merge') && (
+            <DropdownMenuItem
+              disabled={commands.pending || props.detail.state !== 'open' || props.detail.isDraft}
+              onClick={() => setMergeOpen(true)}
+            >
+              Merge {terminology.singular}…
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {editOpen && <EditPullRequest {...props} onClose={() => setEditOpen(false)} />}
@@ -115,7 +123,12 @@ function MergePullRequest(props: Props & { readonly onClose: () => void }): Reac
   const commands = usePullRequestCommands()
   const preferences = useSourceControlPreferences()
   const [chosenMergeMethod, setMergeMethod] = useState<MergeMethod | null>(null)
-  const mergeMethod = effectiveMergeMethod(chosenMergeMethod, preferences.mergeMethod)
+  const { capabilities, terminology } = forgeWording(props.detail.repositoryIdentity.kind)
+  const methods = MERGE_METHOD_OPTIONS.filter(option => capabilities.mergeMethods.has(option.value))
+  const configured = capabilities.mergeMethods.has(preferences.mergeMethod)
+    ? preferences.mergeMethod
+    : (methods[0]?.value ?? 'merge')
+  const mergeMethod = effectiveMergeMethod(chosenMergeMethod, configured)
   return (
     <AlertDialog
       open
@@ -137,9 +150,11 @@ function MergePullRequest(props: Props & { readonly onClose: () => void }): Reac
           onChange={event => setMergeMethod(event.target.value as typeof mergeMethod)}
           className={FIELD}
         >
-          <option value="squash">Squash and merge</option>
-          <option value="merge">Create a merge commit</option>
-          <option value="rebase">Rebase and merge</option>
+          {methods.map(option => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
         </select>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={commands.pending}>Cancel</AlertDialogCancel>
@@ -163,7 +178,7 @@ function MergePullRequest(props: Props & { readonly onClose: () => void }): Reac
                 })
             }}
           >
-            Merge pull request
+            Merge {terminology.singular}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -179,6 +194,7 @@ function EditPullRequest(props: Props & { readonly onClose: () => void }): React
   const [removeLabels, setRemoveLabels] = useState('')
   const [addReviewers, setAddReviewers] = useState('')
   const [removeReviewers, setRemoveReviewers] = useState('')
+  const { capabilities, terminology } = forgeWording(props.detail.repositoryIdentity.kind)
   const entries = (value: string) =>
     value
       .split(',')
@@ -193,7 +209,7 @@ function EditPullRequest(props: Props & { readonly onClose: () => void }): React
     >
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Edit pull request</DialogTitle>
+          <DialogTitle>Edit {terminology.singular}</DialogTitle>
         </DialogHeader>
         <form
           className="space-y-3"
@@ -208,10 +224,12 @@ function EditPullRequest(props: Props & { readonly onClose: () => void }): React
                   number: props.detail.number,
                   title,
                   body,
-                  addLabels: entries(addLabels),
-                  removeLabels: entries(removeLabels),
-                  addReviewers: entries(addReviewers),
-                  removeReviewers: entries(removeReviewers),
+                  ...(capabilities.labels
+                    ? { addLabels: entries(addLabels), removeLabels: entries(removeLabels) }
+                    : {}),
+                  ...(capabilities.reviewers
+                    ? { addReviewers: entries(addReviewers), removeReviewers: entries(removeReviewers) }
+                    : {}),
                 },
               })
               .then(changed => {
@@ -246,10 +264,18 @@ function EditPullRequest(props: Props & { readonly onClose: () => void }): React
           </label>
           <div className="grid grid-cols-2 gap-2">
             {[
-              { label: 'Add labels', value: addLabels, change: setAddLabels },
-              { label: 'Remove labels', value: removeLabels, change: setRemoveLabels },
-              { label: 'Request reviewers', value: addReviewers, change: setAddReviewers },
-              { label: 'Remove reviewers', value: removeReviewers, change: setRemoveReviewers },
+              ...(capabilities.labels
+                ? [
+                    { label: 'Add labels', value: addLabels, change: setAddLabels },
+                    { label: 'Remove labels', value: removeLabels, change: setRemoveLabels },
+                  ]
+                : []),
+              ...(capabilities.reviewers
+                ? [
+                    { label: 'Request reviewers', value: addReviewers, change: setAddReviewers },
+                    { label: 'Remove reviewers', value: removeReviewers, change: setRemoveReviewers },
+                  ]
+                : []),
             ].map(field => (
               <label key={field.label} className="block space-y-1 text-xs">
                 {field.label}
@@ -304,8 +330,10 @@ export function PullRequestReviewDialog(
       comments: typeof change === 'function' ? change(previous.comments) : change,
     }))
   const [lineBody, setLineBody] = useState('')
+  const { capabilities, terminology } = forgeWording(props.detail.repositoryIdentity.kind)
+  const line = capabilities.inlineReviewComments ? props.line : null
   const submit = () => {
-    const included = props.line && lineBody.trim() ? [...comments, { ...props.line, body: lineBody.trim() }] : comments
+    const included = line && lineBody.trim() ? [...comments, { ...line, body: lineBody.trim() }] : comments
     if (verdict !== 'approve' && !body.trim() && included.length === 0) return
     void commands
       .execute({
@@ -339,12 +367,14 @@ export function PullRequestReviewDialog(
     >
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Review pull request #{props.detail.number}</DialogTitle>
+          <DialogTitle>
+            Review {terminology.singular} #{props.detail.number}
+          </DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
-          {props.line && (
+          {line && (
             <label className="block space-y-1 text-xs">
-              {props.line.path}:{props.line.line} · {props.line.side === 'RIGHT' ? 'New' : 'Old'}
+              {line.path}:{line.line} · {line.side === 'RIGHT' ? 'New' : 'Old'}
               <textarea
                 aria-label="Inline review comment"
                 rows={3}
@@ -356,13 +386,13 @@ export function PullRequestReviewDialog(
               />
             </label>
           )}
-          {props.line && (
+          {line && (
             <Button
               size="xs"
               variant="outline"
               disabled={!lineBody.trim() || commands.pending || comments.length >= 99}
               onClick={() => {
-                const selectedLine = props.line
+                const selectedLine = line
                 if (selectedLine && lineBody.trim()) {
                   setComments(previous => [...previous, { ...selectedLine, body: lineBody.trim() }])
                   setLineBody('')
@@ -414,8 +444,8 @@ export function PullRequestReviewDialog(
             disabled={commands.pending}
           >
             <option value="comment">Comment</option>
-            <option value="approve">Approve</option>
-            <option value="request-changes">Request changes</option>
+            {capabilities.approve && <option value="approve">Approve</option>}
+            {capabilities.requestChanges && <option value="request-changes">Request changes</option>}
           </select>
           <Button
             size="sm"
@@ -448,6 +478,7 @@ export function CreatePullRequestDialog(props: {
   const [base, setBase] = useState(props.base)
   const [head, setHead] = useState(props.head)
   const [draft, setDraft] = useState(false)
+  const { terminology } = forgeWording(props.repositoryIdentity.kind)
   return (
     <Dialog
       open
@@ -457,7 +488,7 @@ export function CreatePullRequestDialog(props: {
     >
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Create pull request</DialogTitle>
+          <DialogTitle>Create {terminology.singular}</DialogTitle>
         </DialogHeader>
         <form
           className="space-y-3"
@@ -535,7 +566,7 @@ export function CreatePullRequestDialog(props: {
             Create as draft
           </label>
           <Button type="submit" size="sm" disabled={commands.pending || !title.trim() || !base.trim() || !head.trim()}>
-            Create pull request
+            Create {terminology.singular}
           </Button>
         </form>
       </DialogContent>

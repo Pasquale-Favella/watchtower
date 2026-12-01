@@ -1,6 +1,11 @@
 import { useAtomSet } from '@effect/atom-react'
 import { useEffect, useRef, useState } from 'react'
 
+import {
+  selectSettingsGroupAtom,
+  selectSettingsPaneAtom,
+  setSettingsOpenAtom,
+} from '@/renderer/features/settings/dialog-atoms.js'
 import { openExternalAtom } from '@/renderer/shared/lib/native-capabilities.js'
 
 import { showErrorToast } from '../error-toast.js'
@@ -127,4 +132,16 @@ export function usePullRequestRefresh(visible: boolean) {
     }
   }, [visible])
   return { revision, refresh: () => setRevision(value => value + 1) }
+}
+
+/** Opens Settings › Workspace › Source control, where forge hosts and credentials are configured. */
+export function useOpenSourceControlSettings() {
+  const setOpen = useAtomSet(setSettingsOpenAtom)
+  const selectGroup = useAtomSet(selectSettingsGroupAtom)
+  const selectPane = useAtomSet(selectSettingsPaneAtom)
+  return () => {
+    selectGroup('workspace')
+    selectPane('source-control')
+    setOpen(true)
+  }
 }

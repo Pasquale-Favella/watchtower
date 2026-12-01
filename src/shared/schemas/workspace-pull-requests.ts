@@ -1,6 +1,7 @@
 import * as Schema from 'effect/Schema'
 
 import { checkoutFilePathSchema, checkoutScopeSchema, gitRefSchema } from './checkout-inspection.js'
+import { forgeHostSchema, forgeKindSchema } from './forges.js'
 
 export const PULL_REQUEST_LIST_LIMIT = 100
 export const PULL_REQUEST_DIFF_MAX_BYTES = 2 * 1024 * 1024
@@ -11,13 +12,19 @@ const id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512), S
 export const pullRequestNumberSchema = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 const count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
 const url = Schema.String.check(Schema.isMaxLength(8192), Schema.isPattern(/^https?:\/\//))
-const revision = Schema.String.check(Schema.isPattern(/^[a-fA-F0-9]{40,64}$/))
+const revision = Schema.String.check(Schema.isPattern(/^[a-fA-F0-9]{7,64}$/))
+/**
+ * The forge repository a checkout resolves to. `nameWithOwner` is the forge's own path: `owner/name`,
+ * `group/sub/project` on GitLab, `organization/project/_git/repository` on Azure DevOps.
+ */
 export const pullRequestRepositorySchema = Schema.Struct({
-  host: Schema.String.check(
-    Schema.isMaxLength(253),
-    Schema.isPattern(/^[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?(?::[0-9]{1,5})?$/),
+  kind: forgeKindSchema,
+  host: forgeHostSchema,
+  nameWithOwner: Schema.String.check(
+    Schema.isMaxLength(512),
+    Schema.isPattern(/^[^/\s\0](?:[^\0]*[^/\s\0])?$/),
+    Schema.makeFilter((value: string) => value.includes('/') || 'Must name an owner and a repository.'),
   ),
-  nameWithOwner: Schema.String.check(Schema.isMaxLength(512), Schema.isPattern(/^[\w.-]+\/[\w.-]+$/)),
 })
 export type WorkspacePullRequestRepository = Schema.Schema.Type<typeof pullRequestRepositorySchema>
 export const pullRequestRefSchema = Schema.Struct({ ...checkoutScopeSchema.fields, number: pullRequestNumberSchema })

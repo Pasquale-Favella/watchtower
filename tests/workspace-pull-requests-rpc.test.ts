@@ -10,7 +10,7 @@ import { WorkspacePullRequestRpcError, WorkspacePullRequestRpcGroup } from '@/sh
 import type { ProjectId } from '@/shared/schemas/workspace.js'
 import * as PullRequestSchemas from '@/shared/schemas/workspace-pull-requests.js'
 
-const expectedRepository = { host: 'github.com', nameWithOwner: 'owner/repository' }
+const expectedRepository = { kind: 'github', host: 'github.com', nameWithOwner: 'owner/repository' } as const
 const projectId = 'p' as ProjectId
 const makeClient = RpcTest.makeClient(WorkspacePullRequestRpcGroup)
 type Client = Effect.Success<typeof makeClient>

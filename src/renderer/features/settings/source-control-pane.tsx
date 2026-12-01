@@ -1,8 +1,7 @@
 import { RotateCcw, ScanSearch } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import type { ReactNode } from 'react'
 
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Switch } from '@/renderer/components/ui/switch'
@@ -13,16 +12,12 @@ import {
   type MergeMethod,
   useSourceControlPreferences,
 } from '@/renderer/features/workspace/source-control-preferences'
+import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
+import { FORGE_KINDS, forgeDefinition } from '@/shared/schemas/forges.js'
 
-import { useSourceControlDiscovery } from './source-control-hooks'
-import {
-  githubSummary,
-  githubTone,
-  gitSummary,
-  gitTone,
-  isAccountRevealed,
-  type SourceControlTone,
-} from './source-control-state'
+import { ForgeRow } from './source-control-forge-row'
+import { useSourceControlDiscovery, useSourceControlSettings } from './source-control-hooks'
+import { gitSummary, gitTone, type SourceControlTone } from './source-control-state'
 
 const TONE_CLASSES: Record<SourceControlTone, string> = {
   available: 'bg-emerald-500',
@@ -131,36 +126,14 @@ function SettingSwitch({
   )
 }
 
-/** The account stays out of view until asked for: it is personal and rarely needed. */
-function AccountReveal({ account }: { readonly account: string | null }) {
-  const [revealedAccount, setRevealedAccount] = useState<string | null>(null)
-  if (account === null) return <span>Authenticated</span>
-  const revealed = isAccountRevealed(revealedAccount, account)
-  return (
-    <span>
-      Authenticated as{' '}
-      {revealed ? (
-        <span className="text-foreground font-medium">{account}</span>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setRevealedAccount(account)}
-          className="text-foreground focus-visible:ring-ring/50 rounded underline underline-offset-2 outline-none focus-visible:ring-3"
-        >
-          Click to reveal account
-        </button>
-      )}
-    </span>
-  )
-}
-
-/** Settings › Workspace › Source control: Git and GitHub detection and the preferences built on them. */
+/** Settings › Workspace › Source control: Git, every forge's hosts and credentials, and pull request preferences. */
 export function SourceControlPane(): React.JSX.Element {
   const discovery = useSourceControlDiscovery()
+  const settings = useSourceControlSettings()
   const preferences = useSourceControlPreferences()
+  const { openExternal } = useNativeStore()
   const found = discovery.data
   const git = found?.git ?? null
-  const github = found?.github ?? null
 
   return (
     <div className="flex max-w-lg flex-col gap-5">
@@ -170,7 +143,7 @@ export function SourceControlPane(): React.JSX.Element {
         title="Version control"
         action={
           <TextTooltip
-            label="Rescan Git and hosting integrations"
+            label="Rescan Git and forge command-line tools"
             trigger={
               <Button
                 type="button"
@@ -198,48 +171,34 @@ export function SourceControlPane(): React.JSX.Element {
       </Section>
 
       <Section title="Source control providers">
-        <SettingRow
-          id="settings-source-control-github"
-          label="GitHub"
-          resetLabel="Reset GitHub offering"
-          onReset={
-            preferences.githubOffered === DEFAULT_SOURCE_CONTROL_PREFERENCES.githubOffered
-              ? undefined
-              : preferences.resetGithubOffered
-          }
-          description={
-            <span className="flex items-start gap-2">
-              <StatusDot tone={githubTone(github?.cli ?? null)} />
-              <span className="flex flex-col gap-1">
-                {github?.version && (
-                  <code className="bg-muted w-fit rounded px-1 py-0.5 text-[10.5px]">{github.version}</code>
-                )}
-                {github?.cli === 'ready' ? (
-                  <AccountReveal account={github.account} />
-                ) : github?.cli === 'unauthenticated' ? (
-                  <span className="flex flex-col items-start gap-1">
-                    <Badge variant="outline">Not authenticated</Badge>
-                    <span>
-                      Sign in with <code className="bg-muted rounded px-1 py-0.5">gh auth login</code> on this computer,
-                      then rescan.
-                    </span>
-                  </span>
-                ) : (
-                  <span>{githubSummary(github?.cli ?? null)}</span>
-                )}
-              </span>
-            </span>
-          }
-          control={
-            <SettingSwitch
-              id="settings-source-control-github"
-              checked={preferences.githubOffered}
-              label="Offer GitHub"
-              tooltip="Offer when adding or publishing a project"
-              onChange={preferences.setGithubOffered}
-            />
-          }
-        />
+        <QueryErrorNotice error={settings.error} hasData={settings.data !== null} />
+        {FORGE_KINDS.map(kind => (
+          <ForgeRow
+            key={kind}
+            definition={forgeDefinition(kind)}
+            discovery={found?.forges.find(entry => entry.kind === kind) ?? null}
+            settings={settings.data?.forges.find(entry => entry.kind === kind) ?? null}
+            encryptionAvailable={settings.data?.encryptionAvailable ?? false}
+            onUpdate={settings.update}
+            onOpenUrl={openExternal}
+            action={
+              kind === 'github' ? (
+                <>
+                  {preferences.githubOffered !== DEFAULT_SOURCE_CONTROL_PREFERENCES.githubOffered && (
+                    <ResetButton label="Reset GitHub offering" onReset={preferences.resetGithubOffered} />
+                  )}
+                  <SettingSwitch
+                    id="settings-source-control-github"
+                    checked={preferences.githubOffered}
+                    label="Offer GitHub"
+                    tooltip="Offer when adding or publishing a project"
+                    onChange={preferences.setGithubOffered}
+                  />
+                </>
+              ) : undefined
+            }
+          />
+        ))}
       </Section>
 
       <Section title="Pull requests">

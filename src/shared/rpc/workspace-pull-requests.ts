@@ -4,11 +4,15 @@ import * as Schema from 'effect/Schema'
 import * as Requests from '@/shared/schemas/workspace-pull-requests.js'
 
 export const pullRequestRpcMessages = {
-  unavailable: 'GitHub CLI could not access this repository. Check its GitHub remote and authentication.',
+  unavailable: 'The forge could not be reached for this repository. Check its remote and Settings › Source control.',
+  unauthenticated:
+    'Not signed in to this forge. Sign in with its command-line tool or save a token in Settings › Source control.',
+  unsupported: 'This repository is not on a supported forge, or its forge does not offer this action.',
+  disabled: 'This forge host is turned off in Settings › Source control.',
   'not-found': 'The pull request or checkout was not found.',
   'invalid-request': 'Pull request request is invalid.',
   'output-limit': 'The pull request response exceeded its display limit.',
-  timeout: 'GitHub did not respond in time. Try again.',
+  timeout: 'The forge did not respond in time. Try again.',
   conflict: 'The pull request changed. Refresh it before retrying.',
   failed: 'The pull request operation failed.',
 } as const

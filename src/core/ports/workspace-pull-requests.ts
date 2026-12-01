@@ -9,6 +9,12 @@ export class WorkspacePullRequestError extends Schema.TaggedError<WorkspacePullR
   {
     code: Schema.Literals([
       'unavailable',
+      /** No CLI login or token reaches this forge host. */
+      'unauthenticated',
+      /** The checkout has no remote on a supported forge, or the forge does not offer the operation. */
+      'unsupported',
+      /** The forge host is turned off in Settings › Source control. */
+      'disabled',
       'not-found',
       'invalid-request',
       'output-limit',

@@ -9,6 +9,8 @@ import type {
   WorkspacePullRequestThreads,
 } from '@/shared/schemas/workspace-pull-requests.js'
 
+import { InspectionNotice } from '../right-panel/inspection-ui.js'
+import { forgeWording } from './pull-request-presentation.js'
 import { usePullRequestCommands, usePullRequestThreads } from './use-pull-requests.js'
 
 interface Props {
@@ -21,8 +23,9 @@ interface Props {
 
 export function PullRequestDiscussion(props: Props): React.JSX.Element {
   const [cursor, setCursor] = useState<string | undefined>()
+  const { capabilities } = forgeWording(props.detail.repositoryIdentity.kind)
   const threads = usePullRequestThreads(
-    { ...props.scope, number: props.detail.number, ...(cursor ? { cursor } : {}) },
+    capabilities.threads ? { ...props.scope, number: props.detail.number, ...(cursor ? { cursor } : {}) } : null,
     props.revision,
   )
   const commands = usePullRequestCommands()
@@ -86,7 +89,7 @@ export function PullRequestDiscussion(props: Props): React.JSX.Element {
           Post comment
         </Button>
       </form>
-      <h3 className="text-sm font-medium">Review threads</h3>
+      {capabilities.threads && <h3 className="text-sm font-medium">Review threads</h3>}
       {threads.loading && (
         <LoadingRegion label="Loading review threads…" className="flex flex-col gap-2">
           {[0, 1].map(index => (
@@ -96,11 +99,7 @@ export function PullRequestDiscussion(props: Props): React.JSX.Element {
           ))}
         </LoadingRegion>
       )}
-      {threads.error && (
-        <p role="alert" className="text-destructive text-xs">
-          {threads.error}
-        </p>
-      )}
+      {threads.error && <InspectionNotice tone="error">{threads.error}</InspectionNotice>}
       {threads.data?.items.length === 0 && <p className="text-muted-foreground text-xs">No review threads.</p>}
       {threads.data?.items.map(thread => (
         <ReviewThread key={thread.id} {...props} thread={thread} />
@@ -127,6 +126,7 @@ function ReviewThread({
 }: Props & { readonly thread: WorkspacePullRequestThreads['items'][number] }): React.JSX.Element {
   const commands = usePullRequestCommands()
   const [reply, setReply] = useState('')
+  const { capabilities } = forgeWording(props.detail.repositoryIdentity.kind)
   return (
     <details className="space-y-2 rounded-md border p-3" open={!thread.resolved}>
       <summary className="cursor-pointer text-xs font-medium">
@@ -140,70 +140,80 @@ function ReviewThread({
         </article>
       ))}
       {thread.commentsTruncated && (
-        <p className="text-muted-foreground text-xs">This thread has more comments on GitHub.</p>
+        <p className="text-muted-foreground text-xs">
+          This thread has more comments on {forgeWording(props.detail.repositoryIdentity.kind).label}.
+        </p>
       )}
-      <form
-        className="mt-2 space-y-2"
-        onSubmit={event => {
-          event.preventDefault()
-          if (!reply.trim()) return
-          void commands
-            .execute({
-              tag: 'pull-requests:reply',
-              request: {
-                ...props.scope,
-                expectedRepository: props.detail.repositoryIdentity,
-                number: props.detail.number,
-                threadId: thread.id,
-                body: reply,
-              },
-            })
-            .then(sent => {
-              if (sent) {
-                setReply('')
-                props.onChanged()
-              }
-            })
-        }}
-      >
-        <textarea
-          aria-label={`Reply to ${thread.path}`}
-          value={reply}
-          onChange={event => setReply(event.target.value)}
-          maxLength={65_536}
-          placeholder="Reply…"
-          rows={2}
-          className="border-input bg-background w-full rounded-md border px-2 py-1 text-xs"
-        />
-        <div className="flex gap-2">
-          <Button type="submit" size="xs" disabled={commands.pending || !reply.trim()}>
-            Reply
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={commands.pending}
-            onClick={() => {
-              void commands
-                .execute({
-                  tag: 'pull-requests:resolveThread',
-                  request: {
-                    ...props.scope,
-                    expectedRepository: props.detail.repositoryIdentity,
-                    number: props.detail.number,
-                    threadId: thread.id,
-                    resolved: !thread.resolved,
-                  },
-                })
-                .then(changed => {
-                  if (changed) props.onChanged()
-                })
-            }}
-          >
-            {thread.resolved ? 'Reopen thread' : 'Resolve thread'}
-          </Button>
-        </div>
-      </form>
+      {(capabilities.replyToThreads || capabilities.resolveThreads) && (
+        <form
+          className="mt-2 space-y-2"
+          onSubmit={event => {
+            event.preventDefault()
+            if (!reply.trim()) return
+            void commands
+              .execute({
+                tag: 'pull-requests:reply',
+                request: {
+                  ...props.scope,
+                  expectedRepository: props.detail.repositoryIdentity,
+                  number: props.detail.number,
+                  threadId: thread.id,
+                  body: reply,
+                },
+              })
+              .then(sent => {
+                if (sent) {
+                  setReply('')
+                  props.onChanged()
+                }
+              })
+          }}
+        >
+          {capabilities.replyToThreads && (
+            <textarea
+              aria-label={`Reply to ${thread.path}`}
+              value={reply}
+              onChange={event => setReply(event.target.value)}
+              maxLength={65_536}
+              placeholder="Reply…"
+              rows={2}
+              className="border-input bg-background w-full rounded-md border px-2 py-1 text-xs"
+            />
+          )}
+          <div className="flex gap-2">
+            {capabilities.replyToThreads && (
+              <Button type="submit" size="xs" disabled={commands.pending || !reply.trim()}>
+                Reply
+              </Button>
+            )}
+            {capabilities.resolveThreads && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={commands.pending}
+                onClick={() => {
+                  void commands
+                    .execute({
+                      tag: 'pull-requests:resolveThread',
+                      request: {
+                        ...props.scope,
+                        expectedRepository: props.detail.repositoryIdentity,
+                        number: props.detail.number,
+                        threadId: thread.id,
+                        resolved: !thread.resolved,
+                      },
+                    })
+                    .then(changed => {
+                      if (changed) props.onChanged()
+                    })
+                }}
+              >
+                {thread.resolved ? 'Reopen thread' : 'Resolve thread'}
+              </Button>
+            )}
+          </div>
+        </form>
+      )}
     </details>
   )
 }

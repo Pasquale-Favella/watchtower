@@ -10,7 +10,8 @@ import { Skeleton } from '@/renderer/components/ui/skeleton'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { WorkspacePullRequestDetail } from '@/shared/schemas/workspace-pull-requests.js'
 
-import { parsePullRequestNumber, pullRequestReference } from './pull-request-presentation.js'
+import { InspectionNotice } from '../right-panel/inspection-ui.js'
+import { capitalize, forgeWording, parsePullRequestNumber, pullRequestReference } from './pull-request-presentation.js'
 import {
   CreatePullRequestDialog,
   PullRequestActions,
@@ -19,6 +20,7 @@ import {
 } from './PullRequestActions.js'
 import { PullRequestCode } from './PullRequestCode.js'
 import { PullRequestDiscussion } from './PullRequestDiscussion.js'
+import { PullRequestFailure } from './PullRequestFailure.js'
 import { usePullRequestViewedFiles } from './use-pull-request-preferences.js'
 import {
   usePullRequestChecks,
@@ -65,19 +67,21 @@ function PullRequestList(
   const [reference, setReference] = useState('')
   const [referenceError, setReferenceError] = useState<string | null>(null)
   const list = usePullRequestList({ ...props.scope, state, query, currentBranchOnly }, revision)
+  const wording = forgeWording(list.data?.repositoryIdentity.kind)
+  const { singular, plural } = wording.terminology
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Pull requests">
       <div className="border-border space-y-2 border-b p-3">
         <div className="flex items-center gap-2">
           <GitPullRequest className="size-4" />
-          <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{list.data?.repository ?? 'Pull requests'}</h2>
-          <Button variant="ghost" size="icon-xs" aria-label="Refresh pull requests" onClick={refresh}>
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{list.data?.repository ?? capitalize(plural)}</h2>
+          <Button variant="ghost" size="icon-xs" aria-label={`Refresh ${plural}`} onClick={refresh}>
             <RefreshCw />
           </Button>
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label="Create pull request"
+            aria-label={`Create ${singular}`}
             disabled={!list.data}
             onClick={() => setCreateOpen(true)}
           >
@@ -86,7 +90,7 @@ function PullRequestList(
         </div>
         <div className="flex gap-2">
           <select
-            aria-label="Pull request state"
+            aria-label={`${capitalize(singular)} state`}
             value={state}
             onChange={event => setState(event.target.value as typeof state)}
             className="border-input bg-background h-7 rounded-md border px-2 text-xs"
@@ -104,10 +108,10 @@ function PullRequestList(
             }}
           >
             <input
-              aria-label="Search pull requests"
+              aria-label={`Search ${plural}`}
               value={search}
               onChange={event => setSearch(event.target.value)}
-              placeholder="Search pull requests…"
+              placeholder={`Search ${plural}…`}
               maxLength={512}
               className="border-input bg-background h-7 min-w-0 flex-1 rounded-md border px-2 text-xs"
             />
@@ -128,9 +132,12 @@ function PullRequestList(
           className="flex gap-1"
           onSubmit={event => {
             event.preventDefault()
-            const number = parsePullRequestNumber(reference, list.data?.repositoryUrl)
+            const number = parsePullRequestNumber(
+              reference,
+              list.data ? { kind: list.data.repositoryIdentity.kind, webUrl: list.data.repositoryUrl } : undefined,
+            )
             if (!number) {
-              setReferenceError('Enter a pull request number or a URL from this repository.')
+              setReferenceError(`Enter a ${singular} number or a URL from this repository.`)
               return
             }
             setReferenceError(null)
@@ -138,10 +145,10 @@ function PullRequestList(
           }}
         >
           <input
-            aria-label="Pull request reference"
+            aria-label={`${capitalize(singular)} reference`}
             value={reference}
             onChange={event => setReference(event.target.value)}
-            placeholder="#123 or pull request URL"
+            placeholder={`#123 or ${singular} URL`}
             maxLength={8192}
             className="border-input bg-background h-7 min-w-0 flex-1 rounded-md border px-2 text-xs"
           />
@@ -170,13 +177,9 @@ function PullRequestList(
             ))}
           </LoadingRegion>
         )}
-        {list.error && (
-          <p role="alert" className="text-destructive p-2 text-sm">
-            {list.error}
-          </p>
-        )}
+        {list.error && <PullRequestFailure message={list.error} subject={singular} onRetry={refresh} />}
         {list.data?.items.length === 0 && (
-          <p className="text-muted-foreground p-2 text-sm">No pull requests match these filters.</p>
+          <p className="text-muted-foreground p-2 text-sm">No {plural} match these filters.</p>
         )}
         {list.data?.items.map(item => (
           <button
@@ -207,7 +210,7 @@ function PullRequestList(
         ))}
         {list.data?.truncated && (
           <p className="text-muted-foreground p-2 text-xs">
-            Showing the first 100 pull requests. Refine the search to find another pull request.
+            Showing the first 100 {plural}. Refine the search to find another {singular}.
           </p>
         )}
       </div>
@@ -240,6 +243,8 @@ function PullRequestDetail(
   const [line, setLine] = useState<ReviewLine | null>(null)
   const checks = usePullRequestChecks(detail.data ? { ...props.scope, number: props.number } : null, revision)
   const data = detail.data
+  const wording = forgeWording(data?.repositoryIdentity.kind)
+  const { capabilities } = wording
   const reference = (selection?: string) => {
     if (data) props.onReferenceText?.(pullRequestReference(data.number, data.title, data.url, selection))
   }
@@ -253,9 +258,14 @@ function PullRequestDetail(
             </Button>
           )}
           <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">
-            {data?.repository ?? 'Pull request'} #{props.number}
+            {data?.repository ?? capitalize(wording.terminology.singular)} #{props.number}
           </span>
-          <Button variant="ghost" size="icon-xs" aria-label="Refresh pull request" onClick={refresh}>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={`Refresh ${wording.terminology.singular}`}
+            onClick={refresh}
+          >
             <RefreshCw />
           </Button>
           {data && (
@@ -263,7 +273,7 @@ function PullRequestDetail(
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label="Open pull request on GitHub"
+                aria-label={`Open ${wording.terminology.singular} on ${wording.label}`}
                 onClick={() => commands.openExternal(data.url)}
               >
                 <ExternalLink />
@@ -304,7 +314,7 @@ function PullRequestDetail(
             { value: 'guide', label: 'Guide' },
             { value: 'timeline', label: 'Timeline' },
             { value: 'code', label: 'Code' },
-            { value: 'checks', label: 'Checks' },
+            ...(capabilities.checks ? [{ value: 'checks', label: 'Checks' }] : []),
           ]}
           onChange={setTab}
         />
@@ -320,9 +330,18 @@ function PullRequestDetail(
           </LoadingRegion>
         )}
         {detail.error && (
-          <p role="alert" className="text-destructive text-sm">
-            {detail.error}
-          </p>
+          <PullRequestFailure
+            message={detail.error}
+            subject={wording.terminology.singular}
+            onRetry={refresh}
+            action={
+              props.onBack && (
+                <Button type="button" size="xs" variant="ghost" onClick={props.onBack}>
+                  <ArrowLeft /> Back to {wording.terminology.plural}
+                </Button>
+              )
+            }
+          />
         )}
         {data && tab === 'summary' && (
           <div className="space-y-4 text-sm">
@@ -387,7 +406,7 @@ function PullRequestDetail(
             }}
           />
         )}
-        {data && tab === 'checks' && (
+        {data && tab === 'checks' && capabilities.checks && (
           <div className="space-y-2" aria-label="Pull request checks">
             {checks.loading && (
               <LoadingRegion label="Loading checks…" className="flex flex-col gap-2">
@@ -399,11 +418,7 @@ function PullRequestDetail(
                 ))}
               </LoadingRegion>
             )}
-            {checks.error && (
-              <p role="alert" className="text-destructive text-xs">
-                {checks.error}
-              </p>
-            )}
+            {checks.error && <InspectionNotice tone="error">{checks.error}</InspectionNotice>}
             {checks.data?.items.length === 0 && <p className="text-muted-foreground text-xs">No checks reported.</p>}
             {withOccurrenceKeys(checks.data?.items ?? [], check => `${check.name}:${check.workflow ?? ''}`).map(
               ({ key, item: check }) => (

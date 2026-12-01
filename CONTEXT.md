@@ -116,6 +116,13 @@ Prior Conversation context supplied when the next Run changes Harness
 Connection and starts a new Agent Session in that same Conversation.
 _Avoid_: session resume
 
+**Forge**:
+A hosting service whose pull requests Watchtower reads and changes: GitHub, GitLab, Bitbucket, Azure DevOps or
+Forgejo/Gitea. A checkout's remote decides its forge; Settings › Source control can assign a self-hosted host to a
+forge and hold its credentials (ADR 0050). A forge's own word for a pull request (GitLab's "merge request") is used
+in the UI.
+_Avoid_: provider, git provider (a provider is a telemetry source; a Harness is a coding agent)
+
 **Harness**:
 A coding-agent tool the app drives through a supported integration. A Harness
 may expose multiple models and interaction modes; its integration protocol is
