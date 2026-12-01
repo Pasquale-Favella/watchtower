@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 
 import { ESLint } from 'eslint'
@@ -22,6 +23,7 @@ async function errorRules(code: string, file: string): Promise<string[]> {
 }
 
 const rendererProbe = 'src/renderer/__boundary-probe.ts'
+const rendererRoot = 'src/renderer/app/renderer-root.tsx'
 const mainProbe = 'src/platform/electron/main/__boundary-probe.ts'
 const preloadProbe = 'src/platform/electron/preload/__boundary-probe.ts'
 const deeplyNestedRendererProbe = 'src/renderer/features/account/overview/__boundary-probe.ts'
@@ -148,14 +150,13 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
     expect(
       await errorRules(
         "import { useAtomValue } from '@effect/atom-react'\nexport const probe = useAtomValue\n",
-        'src/renderer/features/overview/use-overview-store.ts',
+        'src/renderer/features/overview/__boundary-probe.ts',
       ),
     ).not.toContain('no-restricted-syntax')
     expect(
-      await errorRules(
-        "import { RegistryContext } from '@effect/atom-react'\nexport const probe = RegistryContext\n",
-        'src/renderer/app/renderer-root.tsx',
-      ),
+      // A real file is linted with its own text: type-aware rules parse it from the
+      // program on disk, so a different in-memory text would not match the AST.
+      await errorRules(readFileSync(resolve(rendererRoot), 'utf8'), rendererRoot),
     ).not.toContain('no-restricted-syntax')
   })
   it('rejects React 18 component APIs and render-time atom construction', async () => {
