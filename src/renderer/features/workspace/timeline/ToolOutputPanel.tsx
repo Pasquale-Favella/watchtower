@@ -31,7 +31,7 @@ export function ToolOutputPanel({
   const [wrapped, setWrapped] = useState(false)
   const formatted = useMemo(() => (terminal ? text : formatToolValue(text)), [terminal, text])
   const spans = useMemo(() => terminalOutputSpans(formatted), [formatted])
-  const copyText = useMemo(() => spans.map(span => span.text).join(''), [spans])
+  const copyText = spans.map(span => span.text).join('')
   // Output only grows at its end, so a span's offset in the whole text identifies it across updates.
   const keyedSpans = useMemo(() => {
     const keyed: KeyedItem<(typeof spans)[number]>[] = []

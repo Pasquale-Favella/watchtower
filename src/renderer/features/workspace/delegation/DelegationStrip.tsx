@@ -276,13 +276,9 @@ export function DelegationStrip({
   const openTask = useOpenDelegatedTask()
   const cancel = useCancelDelegation()
   const connections = useWorkspaceConnections()
-  const connectionLabels = useMemo(
-    () => new Map(connections.data?.items.map(item => [item.connectionId, item.label] as const) ?? []),
-    [connections.data?.items],
-  )
-  const harnessKinds = useMemo(
-    () => new Map(connections.data?.items.map(item => [item.connectionId, item.harnessKind] as const) ?? []),
-    [connections.data?.items],
+  const connectionLabels = new Map(connections.data?.items.map(item => [item.connectionId, item.label] as const) ?? [])
+  const harnessKinds = new Map(
+    connections.data?.items.map(item => [item.connectionId, item.harnessKind] as const) ?? [],
   )
   useErrorToast(`workspace:delegation:${taskId}:stop`, "Couldn't stop delegated task", cancel.error)
   const records = stripDelegations(delegations.items, parentRunActive)

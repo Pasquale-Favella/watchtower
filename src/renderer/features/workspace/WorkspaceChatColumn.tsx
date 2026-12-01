@@ -85,13 +85,9 @@ export function WorkspaceChatColumn({
   })
   const delegations = useDelegations(coach ? null : taskId)
   const nativeSessions = useWorkspaceNativeAgentSessions({ taskId, options: { limit: 50 } })
-  const sessionIdsByRunId = useMemo(
-    () => new Map(snapshot.data?.runs.map(run => [run.id, run.sessionId ?? null] as const) ?? []),
-    [snapshot.data?.runs],
-  )
-  const runContextsByRunId = useMemo(
-    () => new Map(snapshot.data?.runContexts?.map(context => [context.runId, context] as const) ?? []),
-    [snapshot.data?.runContexts],
+  const sessionIdsByRunId = new Map(snapshot.data?.runs.map(run => [run.id, run.sessionId ?? null] as const) ?? [])
+  const runContextsByRunId = new Map(
+    snapshot.data?.runContexts?.map(context => [context.runId, context] as const) ?? [],
   )
   const conversations = detail.data?.conversations ?? []
   // The shown Conversation is derived: a selection that is not listed (none yet, or gone) falls back to the first one

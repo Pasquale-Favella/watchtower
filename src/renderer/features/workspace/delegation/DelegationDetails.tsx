@@ -1,5 +1,5 @@
 import { ChevronRight, CircleStopIcon, CornerLeftUp, NetworkIcon } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -114,14 +114,8 @@ export function DelegationDetailsView({
   onStop,
 }: DelegationDetailsViewProps): React.JSX.Element | null {
   const [showPrevious, setShowPrevious] = useState(false)
-  const connectionLabels = useMemo(
-    () => new Map(connections?.map(connection => [connection.connectionId, connection.label])),
-    [connections],
-  )
-  const harnessKinds = useMemo(
-    () => new Map(connections?.map(connection => [connection.connectionId, connection.harnessKind])),
-    [connections],
-  )
+  const connectionLabels = new Map(connections?.map(connection => [connection.connectionId, connection.label]))
+  const harnessKinds = new Map(connections?.map(connection => [connection.connectionId, connection.harnessKind]))
   if (!parent && records.length === 0) return null
 
   const { active, pending, previous } = groupDelegationDetails(records)

@@ -7,7 +7,7 @@ import {
   LoaderCircle,
   MessageSquare,
 } from 'lucide-react'
-import { type ReactNode, useCallback, useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 
 import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -73,16 +73,16 @@ export function WorkspaceConversationDetailsActions(props: Props): React.JSX.Ele
   // The Initialize Git row unmounts once the project refreshes, so focus moves to the section heading, which stays.
   // The heading can lag the refresh by a render, so the focus waits for it to mount, then gives up after a moment.
   const [versionControlHeading, focusVersionControl] = useDeferredFocus(!initializeGit)
-  const onGitInitialized = useCallback(() => {
+  const onGitInitialized = () => {
     announce(INITIALIZE_GIT_SUCCESS_MESSAGE)
     focusVersionControl()
-  }, [announce, focusVersionControl])
+  }
   const sideChats = useSideChats(props.visible.sideChats ? (props.taskId ?? null) : null)
   const sideChatItems = sideChats.items.filter(
     item => !props.conversationId || item.parentConversationId === props.conversationId,
   )
   const [runningSideChats, setRunningSideChats] = useState<ReadonlySet<string>>(() => new Set())
-  const setSideChatRunning = useCallback((id: string, running: boolean) => {
+  const setSideChatRunning = (id: string, running: boolean) => {
     setRunningSideChats(previous => {
       if (previous.has(id) === running) return previous
       const next = new Set(previous)
@@ -90,7 +90,7 @@ export function WorkspaceConversationDetailsActions(props: Props): React.JSX.Ele
       else next.delete(id)
       return next
     })
-  }, [])
+  }
   const workspacePath = props.workspacePath
   const workspaceName = workspacePath?.split(/[\\/]/).filter(Boolean).at(-1) ?? workspacePath
 

@@ -1,5 +1,5 @@
 import { ArrowUpRight, BotIcon } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { Markdown } from '@/renderer/components/Markdown'
 import { MarkdownNavigationContext } from '@/renderer/components/markdown/MarkdownNavigation'
@@ -159,10 +159,10 @@ function WorkspaceConversationView({
   const [expandedFolds, setExpandedFolds] = useState<ReadonlySet<string>>(() => readExpandedFolds(conversationId))
   const [disclosureChoices, setDisclosureChoices] = useState<Readonly<Record<string, boolean>>>({})
   const [preservedWorkTurns, setPreservedWorkTurns] = useState<ReadonlySet<string>>(() => new Set())
-  const onDisclosureChange = useCallback((key: string, open: boolean, turnId: string, withinFold: boolean) => {
+  const onDisclosureChange = (key: string, open: boolean, turnId: string, withinFold: boolean) => {
     setDisclosureChoices(current => ({ ...current, [key]: open }))
     if (!withinFold) setPreservedWorkTurns(current => new Set(current).add(turnId))
-  }, [])
+  }
   const {
     active: activePayload,
     results: payloadResults,
@@ -246,18 +246,15 @@ function WorkspaceConversationView({
   ])
   const minimapItems = useMemo(() => buildTimelineMinimapItems(rows), [rows])
 
-  const toggleFold = useCallback(
-    (key: string, open: boolean) => {
-      setExpandedFolds(current => {
-        const next = new Set(current)
-        if (open) next.add(key)
-        else next.delete(key)
-        return next
-      })
-      setFoldExpanded(conversationId, key, open)
-    },
-    [conversationId],
-  )
+  const toggleFold = (key: string, open: boolean) => {
+    setExpandedFolds(current => {
+      const next = new Set(current)
+      if (open) next.add(key)
+      else next.delete(key)
+      return next
+    })
+    setFoldExpanded(conversationId, key, open)
+  }
 
   const getPayloadResult = (owner: string, reference: WorkspacePayloadReference): PayloadResult | null =>
     readPayload(payloadResults, payloadCacheKey(owner, payloadReferenceKey(reference)))

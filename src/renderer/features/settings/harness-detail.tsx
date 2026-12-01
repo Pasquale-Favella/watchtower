@@ -156,7 +156,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
                 void removeAction
                   .run(() => onRemove(instanceId))
                   .then(ok => {
-                    focusAfterReset.current &&= ok
+                    focusAfterReset.current = focusAfterReset.current && ok
                   })
               }}
             />

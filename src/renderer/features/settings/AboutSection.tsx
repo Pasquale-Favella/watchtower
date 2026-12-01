@@ -27,9 +27,8 @@ function AutomaticChecksSwitch(): React.JSX.Element {
       if (!result.ok) setError(result.message)
     } catch {
       setError('The change could not be saved.')
-    } finally {
-      setPending(false)
     }
+    setPending(false)
   }
 
   return (

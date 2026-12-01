@@ -21,7 +21,7 @@ Baseline is **zero**: no suppression file, no `eslint-disable` for a react-hooks
 
 ### 1.1 react-hooks 7.1.1 `flat['recommended-latest']` plus three opt-ins (files `src/renderer/**/*.{ts,tsx}`)
 
-The compiler-derived rules run without React Compiler installed (it is not). A hit means the compiler would skip that function; treat it as a real Rules-of-React bug.
+React Compiler is on for the renderer build (react-19.md). A hit from a compiler-derived rule means the compiler skips that function; treat it as a real Rules-of-React bug. The reverse does not hold: the compiler also skips functions for syntax it does not support yet (`try`/`finally`, `throw` or conditionals inside `try`, `??=`), which lint does not report (section 3).
 
 | Rule | Sev | Catches | Fix |
 |---|---|---|---|
@@ -40,7 +40,7 @@ The compiler-derived rules run without React Compiler installed (it is not). A h
 | `error-boundaries` | error | try/catch around JSX or `use()` | `<ErrorBoundary>` / `<Suspense>` |
 | `purity` | error | `Date.now()`, `Math.random()`, `new Date()`, `crypto.randomUUID()`, `performance.now()` in render | lazy `useState(() => ...)`, `useId`, `useSyncExternalStore` clock |
 | `incompatible-library`, `unsupported-syntax` | warn (preset) | APIs with interior mutability the compiler cannot memoize; `eval`, `with` | use the library's reactive API; remove |
-| `config`, `gating` | error | invalid compiler options | relevant only once the compiler is configured |
+| `config`, `gating` | error | invalid compiler options in a source-level config | the compiler options live in `electron.vite.config.ts`, which ESLint ignores, so these rules do not see them; check option changes with a build |
 
 `component-hook-factories` is deprecated and in no preset; `static-components` covers it.
 
@@ -110,6 +110,8 @@ Not caught by the config. Check each on every renderer diff.
 6. **Leaks the leak rules do not cover.** `IntersectionObserver`, `MutationObserver`, `requestAnimationFrame` and IPC subscriptions have no leak rule, and neither does a callback ref that registers something without returning its cleanup.
 7. **Timer workarounds.** `setTimeout(fn, 0)` / `requestAnimationFrame` to "wait for the render" is a symptom of an imperative/declarative clash; fix the ordering instead (a callback ref runs when the node attaches).
 8. **Suspending on store values.** Store updates cannot be Transitions; `use`/`lazy` over atom data is not linted.
+
+9. **Functions the compiler skips.** Unsupported syntax makes the compiler leave a whole component or hook uncompiled with no lint hit. On a hot component, list skips with the compiler `logger` and fix them (react-19.md, "Write code the compiler can compile").
 
 Not a gap: an effect callback that returns a non-function (`useEffect(() => el.scrollTop = 5)`, `useEffect(async () => ...)`) is a type error (`TS2322`) as well as a `no-async-effect` hit.
 

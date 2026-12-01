@@ -167,7 +167,7 @@ function DailyStackedChart({
 
 function SankeyFlow({ flow }: { flow: SpendFlow }) {
   const { formatUsd } = useCurrencyFormatter()
-  const data = useMemo(() => sankeyData(flow), [flow])
+  const data = sankeyData(flow)
   const merged = useMemo(() => flow.models.filter(node => node.sourceModels?.length), [flow])
 
   if (flow.links.length === 0) {
@@ -205,7 +205,7 @@ function SankeyFlow({ flow }: { flow: SpendFlow }) {
 export function SpendView(): React.JSX.Element {
   const { data: payload, error, provider, setProvider, detectedProviders } = useSpendStore()
 
-  const providerOptions = useMemo(() => providerOptionsFromDetected(detectedProviders), [detectedProviders])
+  const providerOptions = providerOptionsFromDetected(detectedProviders)
   const modelProvenance = useMemo(() => {
     const map = new Map<string, string[]>()
     if (!payload) return map

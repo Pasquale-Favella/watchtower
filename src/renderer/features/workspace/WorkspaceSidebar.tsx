@@ -1,5 +1,4 @@
 import { FolderKanban } from 'lucide-react'
-import { useCallback } from 'react'
 
 import {
   SidebarGroup,
@@ -18,13 +17,10 @@ import { WorkspaceProjects } from './WorkspaceProjects.js'
 export function WorkspaceSidebar({ onNewChat }: { readonly onNewChat?: (projectId: ProjectId | null) => void }) {
   const { navigation, selectProject, selectTask } = useWorkspaceNavigation()
   const { setOpen, setOpenMobile } = useSidebar()
-  const selectTaskFromSidebar = useCallback(
-    (taskId: TaskId | null) => {
-      selectTask(taskId)
-      setOpenMobile(false)
-    },
-    [selectTask, setOpenMobile],
-  )
+  const selectTaskFromSidebar = (taskId: TaskId | null) => {
+    selectTask(taskId)
+    setOpenMobile(false)
+  }
 
   return (
     <SidebarGroup className="min-h-0 flex-1">

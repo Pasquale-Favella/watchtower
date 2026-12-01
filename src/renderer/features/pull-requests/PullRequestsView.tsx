@@ -303,7 +303,7 @@ export function PullRequestsView(): React.JSX.Element {
   const { data: payload, error, provider, setProvider, detectedProviders } = usePullRequestsStore()
   const [expandedUrl, setExpandedUrl] = useState<string | null>(null)
 
-  const providerOptions = useMemo(() => providerOptionsFromDetected(detectedProviders), [detectedProviders])
+  const providerOptions = providerOptionsFromDetected(detectedProviders)
 
   return (
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>

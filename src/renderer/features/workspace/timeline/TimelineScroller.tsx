@@ -131,8 +131,8 @@ export function TimelineScroller<Row extends { readonly id: string }>({
   }, [conversationId, historyExhausted, onEarlierHistoryNeeded, remembered, rows])
   useRunOnLayout(restoreAnchor)
 
-  const getList = useCallback(() => listRef.current, [])
-  const jumpTo = useCallback(async (item: TimelineMinimapItem): Promise<void> => {
+  const getList = () => listRef.current
+  const jumpTo = async (item: TimelineMinimapItem): Promise<void> => {
     const list = listRef.current
     const viewport = list?.getScrollableNode()
     if (!list || !viewport) return
@@ -160,7 +160,7 @@ export function TimelineScroller<Row extends { readonly id: string }>({
       const delta = position.offset - inset
       if (Math.abs(delta) > 0.5) position.viewport.scrollTop += delta
     }
-  }, [])
+  }
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/skeletons.js'
 import {
@@ -31,14 +31,11 @@ export function CoachSkillsView(): React.JSX.Element {
   const [confirmingNewChat, setConfirmingNewChat] = useState(false)
   const activeChat = chat.data
 
-  const composer = useMemo(
-    () => ({
-      assistantAction: renderAssistantAction,
-      onStartingChange: setStarting,
-      Welcome: CoachWelcome,
-    }),
-    [setStarting],
-  )
+  const composer = {
+    assistantAction: renderAssistantAction,
+    onStartingChange: setStarting,
+    Welcome: CoachWelcome,
+  }
 
   return (
     <section className="flex min-h-0 w-full flex-1 flex-col overflow-hidden" aria-label="Coach & Skills">

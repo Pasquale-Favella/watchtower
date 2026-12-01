@@ -50,10 +50,8 @@ export function FavoritesList({
   const listId = useId()
   const rows = searchFavoriteModels(entries, query)
   const blankQuery = query.trim() === ''
-  const highlightIndex = Math.max(
-    0,
-    rows.findIndex(row => row.key === (highlightedKey ?? checkedKey)),
-  )
+  const highlightedRow = rows.findIndex(row => row.key === (highlightedKey ?? checkedKey))
+  const highlightIndex = highlightedRow < 0 ? 0 : highlightedRow
   const activeRow = rows[highlightIndex]
   const optionId = (index: number) => `${listId}-option-${index}`
 

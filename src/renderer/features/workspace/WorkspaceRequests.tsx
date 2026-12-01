@@ -146,9 +146,8 @@ function WorkspaceRequestsView({
       setLocalDelivery(current => ({ ...current, [key]: 'pending' }))
     } catch {
       setLocalDelivery(current => ({ ...current, [key]: 'uncertain' }))
-    } finally {
-      responding.current.delete(key)
     }
+    responding.current.delete(key)
   }
 
   const showOlderRequests = () => {

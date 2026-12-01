@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Markdown } from '@/renderer/components/Markdown'
 import { Badge } from '@/renderer/components/ui/badge'
@@ -61,15 +61,11 @@ export function QuestionForm({ request, disabled, delivery, onRespond }: Questio
   const progress = questionProgress(request.questions, answers, index)
   const question = progress.question
   const decision = questionDecision(request, answers)
-  const items = useMemo(
-    () =>
-      request.questions.map(item => ({
-        name: item.id,
-        required: true,
-        choices: item.options.map(option => ({ value: option.id })),
-      })),
-    [request.questions],
-  )
+  const items = request.questions.map(item => ({
+    name: item.id,
+    required: true,
+    choices: item.options.map(option => ({ value: option.id })),
+  }))
 
   const clearAdvance = autoAdvance.cancel
   useQuestionDraftMemory(request, draft, delivery)

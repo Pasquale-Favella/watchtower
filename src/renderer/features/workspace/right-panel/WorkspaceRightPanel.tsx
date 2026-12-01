@@ -135,25 +135,22 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
   )
   const onCloseSurface = props.onCloseSurface
 
-  const closeSurfaces = useCallback(
-    async (surfaces: readonly RightPanelSurface[], activate?: RightPanelSurface) => {
-      if (closing.current) return
-      closing.current = true
-      try {
-        const closed = await closePanelSurfaces(surfaces, {
-          confirm: beforeCloseSurface,
-          release: onCloseSurface,
-          remove: controls.closeSurface,
-        })
-        if (closed && activate) controls.activate(activate)
-      } catch {
-        showErrorToast('workspace:panel:close', "Couldn't close tab", 'Could not close the panel tab. Try again.')
-      } finally {
-        closing.current = false
-      }
-    },
-    [beforeCloseSurface, controls, onCloseSurface],
-  )
+  const closeSurfaces = async (surfaces: readonly RightPanelSurface[], activate?: RightPanelSurface) => {
+    if (closing.current) return
+    closing.current = true
+    let closed = false
+    try {
+      closed = await closePanelSurfaces(surfaces, {
+        confirm: beforeCloseSurface,
+        release: onCloseSurface,
+        remove: controls.closeSurface,
+      })
+    } catch {
+      showErrorToast('workspace:panel:close', "Couldn't close tab", 'Could not close the panel tab. Try again.')
+    }
+    if (closed && activate) controls.activate(activate)
+    closing.current = false
+  }
 
   usePanelCloseShortcut(controls.open, () => {
     if (controls.active) void closeSurfaces([controls.active])
@@ -324,12 +321,12 @@ function InlinePanel({
 }): React.JSX.Element {
   const panelRef = useRef<HTMLElement | null>(null)
   const [width, setWidth] = useState(() => readRightPanelWidth(browserStorage()))
-  const commit = useCallback((next: number) => {
+  const commit = (next: number) => {
     const container = panelRef.current?.parentElement?.clientWidth ?? window.innerWidth
     const clamped = clampRightPanelWidth(next, window.innerWidth, container)
     setWidth(clamped)
     writeRightPanelWidth(browserStorage(), clamped)
-  }, [])
+  }
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
     const panel = panelRef.current
     if (event.button !== 0 || panel === null) return

@@ -112,10 +112,12 @@ export function useToggleFavoriteModel(): {
   const [pending, setPending] = useState(false)
   const toggle = useCallback(
     (instanceId: string, slug: string) => {
-      togglerRef.current ??= createFavoriteToggler({
-        write: patch => updateHarnessSettings(registry, patch),
-        readView: () => viewRef.current,
-      })
+      if (togglerRef.current === null) {
+        togglerRef.current = createFavoriteToggler({
+          write: patch => updateHarnessSettings(registry, patch),
+          readView: () => viewRef.current,
+        })
+      }
       setPending(true)
       void togglerRef
         .current(instanceId, slug)

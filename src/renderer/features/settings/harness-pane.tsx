@@ -208,7 +208,7 @@ export function HarnessesPane(): React.JSX.Element {
       ),
     [view, rows, maintenanceRows, focusId, runtimeInstalled],
   )
-  const shownIds = useMemo(() => new Set<string>(items.map(item => item.instanceId)), [items])
+  const shownIds = new Set<string>(items.map(item => item.instanceId))
   // Detection arrives after the settings: until it does, only configured instances can be listed, and the list says
   // it is still looking. The items re-filter as soon as the lifecycle rows arrive.
   const detecting = rows === null

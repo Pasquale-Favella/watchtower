@@ -3,7 +3,7 @@
 Rules for what goes in React state and how it is shaped, how React decides an instance is "the same", what render may and may not do, when a ref is right, and when context is right.
 Read this before adding a `useState`/`useReducer`, a `key`, a `useRef`, a `createContext`, or when a value "goes stale", an input loses its text, or state shows up on the wrong row.
 Effects are in [effects.md](effects.md); shared/remote state (atoms, store hooks, query slots) is in [effect-atoms.md](effect-atoms.md); lint setup is in [lint.md](lint.md).
-Repo baseline: React 19.2, no React Compiler, but the compiler-derived lints (`refs`, `purity`, `immutability`, `globals`, `static-components`, `set-state-in-render`) run at error and the renderer has zero hits. Keep it that way.
+Repo baseline: React 19.2 with React Compiler 1.0 on the renderer (react-19.md, "Memoization and React Compiler"); the compiler-derived lints (`refs`, `purity`, `immutability`, `globals`, `static-components`, `set-state-in-render`) run at error and the renderer has zero hits. Keep it that way.
 
 ## 1. Where state lives
 
@@ -24,7 +24,7 @@ Lint: none, check by hand.
 ## 2. State structure
 
 **Derive, don't store.**
-If a value can be computed from props, state or store-hook values, compute it in render. `useMemo` only when the computation is measurably expensive.
+If a value can be computed from props, state or store-hook values, compute it in render. The compiler memoizes it; add `useMemo` only when its identity feeds an external system (react-19.md).
 **Why:** a stored derived value needs updating in every handler; one missed path shows stale counts.
 ```tsx
 // BAD
@@ -263,7 +263,7 @@ Lint: none, check by hand.
 Lint: `no-restricted-syntax` (`<X.Provider>`).
 
 **Context values must be stable.**
-An inline object or arrow in `value` is new every render, so every consumer re-renders. Memoize (`useMemo` for the object, `useCallback` for functions; manual, there is no compiler) or split into separate contexts. Good: `WorkspaceConversation.tsx` memoizes `navigation` before `<MarkdownNavigationContext value={navigation}>`; `side-chat/SideChatPane.tsx` memoizes `timelineRoutes` before `<TimelineRoutesContext value={timelineRoutes}>`. Bad: `value={{ openDiff, runShellCommand }}` inline.
+An inline object or arrow in `value` is new every render, so every consumer re-renders. Memoize (`useMemo` for the object, `useCallback` for functions; keep them manual even in compiled components, since `no-unstable-context-value` does not know about the compiler and every consumer depends on the identity) or split into separate contexts. Good: `WorkspaceConversation.tsx` memoizes `navigation` before `<MarkdownNavigationContext value={navigation}>`; `side-chat/SideChatPane.tsx` memoizes `timelineRoutes` before `<TimelineRoutesContext value={timelineRoutes}>`. Bad: `value={{ openDiff, runShellCommand }}` inline.
 **Why:** the whole timeline under the provider re-renders on every parent render even when nothing changed.
 ```tsx
 // BAD

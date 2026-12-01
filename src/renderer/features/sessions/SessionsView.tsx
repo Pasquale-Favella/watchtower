@@ -119,7 +119,7 @@ export function SessionsView(): React.JSX.Element {
   const summary = useMemo(() => summarizeSessions(filtered), [filtered])
   const groups = useMemo(() => (grouped ? groupSessionsByProvider(filtered, sort) : []), [filtered, sort, grouped])
   const flat = useMemo(() => (grouped ? [] : sortSessions(filtered, sort)), [filtered, sort, grouped])
-  const providerOptions = useMemo(() => providerOptionsFromDetected(detectedProviders), [detectedProviders])
+  const providerOptions = providerOptionsFromDetected(detectedProviders)
 
   return (
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>

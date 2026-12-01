@@ -100,13 +100,9 @@ function SideChatContent({
   const detail = useWorkspaceTask({ taskId: binding.taskId, options: { limit: 30 } })
   const snapshot = useWorkspaceTaskSnapshot({ taskId: binding.taskId, runLimit: 100 })
   const nativeSessions = useWorkspaceNativeAgentSessions({ taskId: binding.taskId, options: { limit: 50 } })
-  const sessionIdsByRunId = useMemo(
-    () => new Map(snapshot.data?.runs.map(run => [run.id, run.sessionId ?? null] as const) ?? []),
-    [snapshot.data?.runs],
-  )
-  const runContextsByRunId = useMemo(
-    () => new Map(snapshot.data?.runContexts?.map(context => [context.runId, context] as const) ?? []),
-    [snapshot.data?.runContexts],
+  const sessionIdsByRunId = new Map(snapshot.data?.runs.map(run => [run.id, run.sessionId ?? null] as const) ?? [])
+  const runContextsByRunId = new Map(
+    snapshot.data?.runContexts?.map(context => [context.runId, context] as const) ?? [],
   )
   const sideBusy = snapshot.data?.runs.some(isRunActive) ?? false
   const completed = snapshot.data?.runs.some(run => run.status === 'completed') ?? false
@@ -116,13 +112,10 @@ function SideChatContent({
   useErrorToast(`workspace:side-chat:${binding.id}:delete`, "Couldn't delete side chat", remove.error)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const runContext = snapshot.data?.runContexts?.find(context => context.conversationId === binding.conversationId)
-  const promptCommands = useMemo(
-    () =>
-      nativeSessions.data?.items
-        .filter(session => session.conversationId === binding.conversationId)
-        .flatMap(session => session.capabilities?.commands?.map(command => command.name) ?? []) ?? [],
-    [nativeSessions.data?.items, binding.conversationId],
-  )
+  const promptCommands =
+    nativeSessions.data?.items
+      .filter(session => session.conversationId === binding.conversationId)
+      .flatMap(session => session.capabilities?.commands?.map(command => command.name) ?? []) ?? []
   const bringBackReason = parentBusy
     ? 'Available when the main chat is idle.'
     : !completed || sideBusy

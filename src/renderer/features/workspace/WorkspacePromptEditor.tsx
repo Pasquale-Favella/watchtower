@@ -747,7 +747,9 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
         const last = current.view.coordsAtPos(Math.max(1, current.state.doc.content.size - 1))
         return Math.abs(caret.top - last.top) <= 1
       },
-      setValue: (value, cursor = value.length, selectionEnd = cursor) => {
+      setValue: (value, cursorInput, selectionEndInput) => {
+        const cursor = cursorInput ?? value.length
+        const selectionEnd = selectionEndInput ?? cursor
         const current = editorRef.current
         if (!current) {
           propsRef.current.onChange(value, cursor, cursor)

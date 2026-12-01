@@ -92,9 +92,9 @@ export function WorkspaceProjects({
   >(null)
   const [taskCursors, setTaskCursors] = useState<Readonly<Record<string, ReadonlyArray<string | null>>>>({})
   const cursorsFor = useCallback((projectId: ProjectId) => taskCursors[projectId] ?? FIRST_TASK_CURSORS, [taskCursors])
-  const requestTaskCursor = useCallback((projectId: ProjectId, cursor: TaskId) => {
+  const requestTaskCursor = (projectId: ProjectId, cursor: TaskId) => {
     setTaskCursors(current => withRequestedTaskCursor(current, projectId, cursor))
-  }, [])
+  }
   const taskPages = useMemo(
     () => projects.flatMap(project => cursorsFor(project.id).map(afterId => ({ projectId: project.id, afterId }))),
     [cursorsFor, projects],

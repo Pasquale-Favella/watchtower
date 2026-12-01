@@ -202,8 +202,8 @@ const stale = filter !== deferredFilter
 Lint: none — check by hand.
 
 **The slow child must be `memo`ized.**
-During the urgent render it receives the old deferred value; it only skips work if it bails out on equal props. Without the compiler that means `memo(...)`.
-**Why:** without `memo` the child re-renders on every keystroke and the deferral does nothing.
+During the urgent render it receives the old deferred value; it only skips work if it bails out on equal props. A compiled parent caches the child element, which is enough; under a skipped parent (see "Write code the compiler can compile") wrap the child in `memo(...)`.
+**Why:** without a bail-out the child re-renders on every keystroke and the deferral does nothing.
 Lint: none — check by hand.
 
 **Pass primitives to `useDeferredValue`.**
@@ -266,39 +266,42 @@ Lint: none.
 
 ## Memoization and React Compiler
 
-**Current state.** No compiler: `electron.vite.config.ts` renderer plugins are `[react(), tailwindcss()]` with `@vitejs/plugin-react` ^5 and no `babel-plugin-react-compiler`. The react-hooks 7.1.1 `flat['recommended-latest']` preset is on, so every compiler-derived rule (`refs`, `purity`, `immutability`, `static-components`, `set-state-in-render`, `set-state-in-effect`, `globals`, `use-memo`, `preserve-manual-memoization`) runs at error and has zero hits (lint.md). Manual memoization: about 265 sites (125 `useMemo`, 140 `useCallback`, 1 `memo` in non-test renderer code, 2026-11-27).
+**Current state.** React Compiler is on for the renderer: `babel-plugin-react-compiler` 1.0.0, configured only in the renderer block of `electron.vite.config.ts` as `react({ babel: { plugins: [['babel-plugin-react-compiler', { target: '19' }]] } })` (first Babel plugin; React 19 needs no runtime package). Defaults stay: `compilationMode: 'infer'` (PascalCase components and `useX` hooks) and the default `panicThreshold`, so a function the compiler cannot handle is left as written, never a build failure. Vitest does not use `@vitejs/plugin-react`, so unit tests run uncompiled code. On 2026-11-27 about 890 renderer functions compiled and 31 were skipped. Manual memoization still in the tree: about 250 `useMemo`/`useCallback` sites, kept where identity matters or the compiler skips the function.
 
 **Code must be correct without memoization.**
-`useMemo`/`useCallback`/`memo` are performance hints; React may drop caches (dev edits, suspend on mount). If removing one changes behaviour, fix the bug: move the object into the Effect, use a functional updater, use `useEffectEvent`, or hold the value in state/a lazily initialised ref.
-**Why:** "memo for correctness" is the first thing that breaks under the compiler or a dropped cache: effects re-fire, subscriptions loop.
+`useMemo`/`useCallback`/`memo` and the compiler's cache are performance hints; React may drop caches (dev edits, suspend on mount). If removing one changes behaviour, fix the bug: move the object into the Effect, use a functional updater, use `useEffectEvent`, or hold the value in state/a lazily initialised ref.
+**Why:** "memo for correctness" breaks when a cache is dropped: effects re-fire, subscriptions loop.
 Lint: none — check by hand.
 
-**Without the compiler, memoize for one of these reasons only.**
-(a) A measured slow calculation (~1 ms+ in a production build) with rarely changing inputs. (b) A prop to a `memo` child, including a `useDeferredValue` consumer. (c) A dependency of an Effect, another memo, or an atom family key / store hook argument whose identity matters. (d) A function returned from a custom hook (feature store hooks return commands consumers put in deps). Otherwise write plain code.
-**Why:** one always-new prop defeats the memo below it; unmotivated memo is noise that hides missing deps.
+**New code: no manual memoization, except identity for an external system.**
+Write plain values and functions; the compiler memoizes them with the dependencies it infers. Write `useMemo`/`useCallback` only when the identity itself feeds something outside React's render: an Effect or subscription dependency, an atom family key or store hook argument, a function a custom hook returns for consumers' deps, a callback ref, or an input a third-party widget compares by identity (the diff `CodeView` items/options/renderers, `LegendList` `extraData`, `Markdown` plugin arrays). `useStableHandler` (`shared/hooks/use-stable-handler.ts`) stays for a handler whose identity must never change; the compiler cannot express that.
+**Why:** the compiler's cache is an optimisation it may regroup; a value whose identity drives an external system should say so in code.
 ```tsx
-// BAD: identity irrelevant, cheap
+// BAD: compiled component, identity only reaches render
 const label = useMemo(() => provider.toUpperCase(), [provider])
-// GOOD: identity feeds an effect / slot request
+// GOOD: plain code, the compiler memoizes it
+const label = provider.toUpperCase()
+// GOOD: identity feeds a slot request
 const request = useMemo(() => (scope ? { ...scope, number } : null), [scope, number])
 const query = useRemoteQuery(pullRequestQuery, request, key)
 ```
-Lint: `react-hooks/use-memo` (no return value), `exhaustive-deps` (error).
+Lint: `react-hooks/use-memo`, `exhaustive-deps`, `preserve-manual-memoization` (error).
 
-**Remove the need first.**
-Move objects and functions inside the Effect or outside the component; use `setX(x => ...)` to shrink deps; pass JSX as `children`; keep transient state local (see state-and-purity.md). Never call `useMemo` in a loop: extract a child.
+**Leave existing memo unless you can prove the compiler covers it, and test.**
+Removing one is safe only when the function compiles and the compiler memoizes the value with the same or narrower dependencies; check the compiled output (`_c(` cache scopes) rather than guess, and run the tests. `memo()` on a child is redundant when its parent compiles (the parent caches the JSX element); keep it under a skipped parent.
+**Why:** removing memo changes which scope the compiler builds; under a skipped component it removes the only memoization there is.
 Lint: none — check by hand.
 
 **Keep existing memo deps complete.**
 `preserve-manual-memoization` (error) fails when a manual memo's deps are narrower than what it reads, because the compiler could not preserve it.
-**Why:** an incomplete dep list is a stale-value bug today and a skipped component tomorrow.
+**Why:** an incomplete dep list is a stale-value bug and a skipped component.
 Lint: `react-hooks/preserve-manual-memoization`.
 
-**If the compiler is adopted.**
-Setup (plugin-react 5.x): `npm i -D babel-plugin-react-compiler`, then in `electron.vite.config.ts` renderer only: `react({ babel: { plugins: ['babel-plugin-react-compiler'] } })`. It must run first in the Babel pipeline. With plugin-react 6+ the inline `babel` option is gone: use `@rolldown/plugin-babel` with `reactCompilerPreset()`. Keep defaults: `compilationMode: 'infer'`, `panicThreshold: 'none'`, target 19. Verify with the "Memo" badge in DevTools or `react/compiler-runtime` imports in the output.
-Then: do not add manual memo in new code (keep `useMemo` only when an Effect must not re-fire); leave existing memo in place and remove it only with tests; `memo()` becomes unnecessary for most children. Only PascalCase components and `useX` hooks are compiled, so fix naming instead of adding `'use memo'`.
-**Why:** removing memo can change compiled output; badly named functions get no optimisation.
-Lint: `react-hooks/config`, `react-hooks/gating` validate compiler options once configured.
+**Write code the compiler can compile.**
+Compiler 1.0 skips the whole component or hook (silently; lint does not report it) when any function inside it, including an async event handler, uses: `try` with `finally` or without `catch`; `throw` inside `try`; a conditional, `&&`/`||`/`??` or `?.` inside `try`/`catch`; `&&=`/`??=`; `yield`; a `String.raw` template with escapes; a default parameter that reads a member (`(v, c = v.length) =>`). Fix: keep `try` blocks to the awaited call and do the rest after (`let closed = false; try { closed = await close() } catch { toast() } if (closed) activate()`), move the async work to a module-level function, spell `x ??= y` as an `if`, hoist raw strings to module constants, default inside the body (`const c = cursor ?? v.length`). Only PascalCase components and `useX` hooks compile, so fix naming instead of adding `'use memo'`.
+**Why:** one `finally` in a submit handler turns off memoization for the whole composer.
+Lint: none. To list skipped functions, run Babel with the plugin's `logger` option (`logEvent(filename, event)`; `CompileError` events carry the reason and line).
+Still skipped (2026-11-27), mostly `try`/`finally` in async handlers: `WorkspaceComposerContent`, `WorkspacePromptInput`, `WorkspaceNewChat`, `WorkspaceImageAnnotation`, `WorkspaceBrowserPreview`, `PromptAnnotationChip`, `QuickAddModal`, the settings panes (aliases, MCP, pricing, privacy, harness add), `PdfPreview`, `MarkdownImage`, `AddProjectPalette`, `WorkspaceDevicePanel`, `SaveSkillButton` and command hooks (`useCheckoutActions`, `useCheckoutNavigation`, side-chat and delegation commands, `usePullRequestCommands`, `useWorkspaceDevices`, `useCreateWorktree`, `useFileExplorerTree`, `useSidebarUpdatesStore`, `useTerminalAdoption`, `usePreviewSource`, `useAction`). Keep their manual memo.
 
 **`'use no memo'` is a temporary, documented escape hatch.**
 First statement of the function, plain quotes, with a reason and an issue number; remove after the fix. Use it to bisect: bug disappears with it means a Rules-of-React violation in that component.
@@ -309,9 +312,12 @@ function TerminalPane(props: TerminalPaneProps) {
 ```
 Lint: none — check by hand.
 
-**Design hooks for the compiler now.**
+**Design hooks for the compiler.**
 Store hooks return immutable snapshots whose reference changes on update, plus command functions. Test: would `useMemo(() => hook().value, [hook])` freeze the UI? If yes, the API uses interior mutability and the compiler will skip or break its callers.
 Lint: `react-hooks/incompatible-library` (warn) for known third-party offenders only.
+
+**Verify the compiler is active.**
+After `npx electron-vite build`, `out/renderer/assets/*.js` contains about 650 `react.memo_cache_sentinel` markers (none without the compiler); DevTools shows a "Memo" badge on compiled components.
 
 ## Sources
 
@@ -331,7 +337,7 @@ Lint: `react-hooks/incompatible-library` (warn) for known third-party offenders 
 - https://react.dev/reference/react-dom/createPortal
 - https://react.dev/reference/react/useSyncExternalStore
 - https://react.dev/reference/react/useMemo , https://react.dev/reference/react/useCallback , https://react.dev/reference/react/memo
-- https://react.dev/learn/react-compiler/introduction , https://react.dev/learn/react-compiler/installation , https://react.dev/reference/react-compiler/directives/use-no-memo
+- https://react.dev/learn/react-compiler/introduction , https://react.dev/learn/react-compiler/installation , https://react.dev/reference/react-compiler/configuration , https://react.dev/reference/react-compiler/logger , https://react.dev/reference/react-compiler/directives/use-no-memo
 - https://react.dev/reference/eslint-plugin-react-hooks
 - https://react.dev/blog/2025/10/01/react-19-2
 - docs/adr/0014-tanstack-router-navigation.md, docs/adr/0036-effect-renderer-composition.md

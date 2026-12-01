@@ -5,6 +5,11 @@ import tailwindcss from '@tailwindcss/vite'
 
 const sourceAlias = { '@': resolve('src') }
 
+// React Compiler memoizes renderer components and hooks at build time. It must be the first Babel plugin. The
+// defaults stay: 'infer' compiles PascalCase components and use* hooks, and a function it cannot compile is left
+// as written instead of failing the build.
+const reactCompiler = ['babel-plugin-react-compiler', { target: '19' }] as const
+
 export default defineConfig({
   main: {
     resolve: { alias: sourceAlias },
@@ -44,7 +49,7 @@ export default defineConfig({
     resolve: {
       alias: sourceAlias
     },
-    plugins: [react(), tailwindcss()],
+    plugins: [react({ babel: { plugins: [reactCompiler] } }), tailwindcss()],
     worker: { format: 'es' },
     build: {
       assetsInlineLimit: 0,

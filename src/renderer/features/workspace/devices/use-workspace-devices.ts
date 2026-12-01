@@ -175,10 +175,11 @@ export function useWorkspaceDeviceFrame(device: WorkspaceDevice | null, visible:
       const frame = await screenshotRef.current(ref)
       setSettled({ identity, frame, error: null })
     } catch (cause) {
+      const error = workspaceDeviceErrorMessage(cause)
       setSettled(current => ({
         identity,
         frame: current?.identity === identity ? current.frame : null,
-        error: workspaceDeviceErrorMessage(cause),
+        error,
       }))
     }
   }, [identity, ref])

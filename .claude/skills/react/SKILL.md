@@ -25,7 +25,7 @@ Before writing an Effect, answer **why does this code run?**
 Because the user did something (click, submit, key, drag)?
   → event handler. Notify parents in the same handler.
 Because a value can be computed from props, state or atoms?
-  → compute it during render. Expensive (>~1ms measured)? useMemo, or a derived atom.
+  → compute it during render; React Compiler memoizes it. Only a slow value shared across components needs a derived atom.
 Because an identity changed and local state must start over?
   → key={identity} on the subtree. Never a reset effect.
 Because the app or window started?

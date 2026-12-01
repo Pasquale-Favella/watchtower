@@ -1,5 +1,5 @@
 import { ChevronRightIcon, CircleStopIcon } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
@@ -53,7 +53,7 @@ export function DelegationRow({
   const readRecord = useReadDelegation()
   const delegationId = delegation?.id
   // Copy never takes the preview: when the whole result is not loaded yet, it is read now.
-  const loadFullResult = useCallback(async () => {
+  const loadFullResult = async () => {
     if (!delegationId) throw new Error('The delegated task is not loaded.')
     try {
       return await readFullResult(() => readRecord(delegationId))
@@ -65,7 +65,7 @@ export function DelegationRow({
       )
       throw cause
     }
-  }, [delegationId, readRecord])
+  }
   return (
     <DelegationRowView
       tool={tool}

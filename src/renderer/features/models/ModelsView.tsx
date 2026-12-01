@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 
 import { useModelsStore } from '@/renderer/features/models/use-models-store'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
@@ -35,7 +35,7 @@ export function ModelsView(): React.JSX.Element {
   const [lens, setLens] = useState<ModelsLens>('model')
   const [quickAdd, setQuickAdd] = useState<QuickAddTarget | null>(null)
 
-  const providerOptions = useMemo(() => providerOptionsFromDetected(detectedProviders), [detectedProviders])
+  const providerOptions = providerOptionsFromDetected(detectedProviders)
 
   const byModel = payload?.byModel ?? []
   const byTask = payload?.byTask ?? []
