@@ -2,13 +2,9 @@ import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { reactCompilerBabelPlugin } from './react-compiler.config'
 
 const sourceAlias = { '@': resolve('src') }
-
-// React Compiler memoizes renderer components and hooks at build time. It must be the first Babel plugin. The
-// defaults stay: 'infer' compiles PascalCase components and use* hooks, and a function it cannot compile is left
-// as written instead of failing the build.
-const reactCompiler = ['babel-plugin-react-compiler', { target: '19' }] as const
 
 export default defineConfig({
   main: {
@@ -49,8 +45,16 @@ export default defineConfig({
     resolve: {
       alias: sourceAlias
     },
-    plugins: [react({ babel: { plugins: [reactCompiler] } }), tailwindcss()],
+    // React Compiler memoizes renderer components and hooks at build time.
+    plugins: [react({ babel: { plugins: [reactCompilerBabelPlugin] } }), tailwindcss()],
     worker: { format: 'es' },
+    optimizeDeps: {
+      // The dev dependency scan starts from the pages only, and a worker module is not reachable from them. A package
+      // first imported inside a worker (the diff highlighter imports @pierre/diffs/worker) was then optimized when
+      // that worker started, and Vite reloaded the whole window: a blank screen on the first Diff open after the
+      // dependency cache was rebuilt. Scanning the workers too optimizes their packages before the window loads.
+      entries: ['index.html', 'orb.html', 'orb-panel.html', '**/*.worker.ts'],
+    },
     build: {
       assetsInlineLimit: 0,
       rollupOptions: {
