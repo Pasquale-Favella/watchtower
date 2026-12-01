@@ -675,7 +675,9 @@ async function main() {
         timeout: 30000,
       })
       await window.getByRole('button', { name: 'Coach & Skills', exact: true }).click()
-      await expect(window.getByPlaceholder('Ask anything or say “craft a skill for …”')).toBeVisible({ timeout: 30000 })
+      await expect(
+        window.getByRole('region', { name: 'Coach & Skills' }).getByRole('textbox', { name: 'Prompt' }),
+      ).toBeVisible({ timeout: 30000 })
       const migratedPayloads = await window.evaluate(async () => {
         const scope = { period: 'lifetime' }
         return {
