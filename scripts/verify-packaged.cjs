@@ -298,7 +298,9 @@ async function checkDefaultWorkspace(window, profile) {
   await expect(workspace).toBeVisible({ timeout: 30000 })
   await expect(workspace.getByRole('heading', { name: 'What should we work on?', exact: true })).toBeVisible()
   await expect(workspace.getByRole('combobox', { name: 'Project', exact: true })).toHaveText('No project')
-  await expect(workspace.locator('header').getByText('Workspace', { exact: true })).toBeVisible()
+  await expect(
+    workspace.getByRole('region', { name: 'Selected task' }).getByRole('heading', { name: 'New chat', level: 1 }),
+  ).toBeVisible()
   await expect(window.getByRole('button', { name: 'Switch application, Workspace' })).toBeVisible()
 
   await expect

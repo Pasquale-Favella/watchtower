@@ -57,7 +57,7 @@ jobs:
         include:
           - os: ubuntu-latest
             platform: linux
-          - os: macos-14
+          - os: macos-latest
             platform: mac
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
