@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
+const os = require('node:os')
 const path = require('node:path')
 const { prepareProviderFixture } = require('./fixtures/provider.cjs')
 const { createRequire } = require('node:module')
@@ -580,7 +581,9 @@ async function main() {
   }
   const executablePath = resolveExecutablePath(options)
   const profilePrefix = 'watchtower-packaged-'
-  const fixtureRoot = fs.mkdtempSync(path.join(process.cwd(), '.watchtower-packaged-'))
+  // Outside the checkout: a profile inside a Git repository turns off chats without a project (ADR 0047).
+  // The real path keeps profile comparisons stable across /var symlinks and 8.3 short names.
+  const fixtureRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), '.watchtower-packaged-'))
   const profile = path.join(fixtureRoot, `${profilePrefix}profile`)
   const repository = path.join(fixtureRoot, 'repository')
   fs.mkdirSync(profile)
