@@ -20,6 +20,8 @@ import type {
   WorkspacePreviewState,
 } from '@/shared/schemas/workspace-preview.js'
 
+import { createPreviewEventHub, type WorkspacePreviewListener } from './preview-events.js'
+
 const runtime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
 )
@@ -142,32 +144,21 @@ export function workspacePreviewTabsSessionAtom(ownerKey: string) {
   return session
 }
 
-export type WorkspacePreviewEvent = WorkspacePreviewState | { readonly _tag: 'failed'; readonly message: string }
-type Listener = (state: WorkspacePreviewEvent) => void
-const listeners = new Map<string, Set<Listener>>()
+export type { WorkspacePreviewEvent } from './preview-events.js'
+const previewEvents = createPreviewEventHub()
+const publish = previewEvents.publish
 const sessions = new Map<string, ReturnType<typeof makeSession>>()
 
 function key(ref: WorkspacePreviewRef): string {
   return JSON.stringify([ref.ownerKey, ref.tabId])
 }
 
-function publish(ref: WorkspacePreviewRef, event: WorkspacePreviewEvent): void {
-  for (const listener of [...(listeners.get(key(ref)) ?? [])]) listener(event)
-}
-
 export function describeWorkspacePreviewError(error: unknown): string {
   return Schema.is(WorkspacePreviewRpcError)(error) ? error.message : 'Browser connection interrupted. Reconnecting.'
 }
 
-export function subscribeWorkspacePreview(ref: WorkspacePreviewRef, listener: Listener): () => void {
-  const identity = key(ref)
-  const group = listeners.get(identity) ?? new Set<Listener>()
-  group.add(listener)
-  listeners.set(identity, group)
-  return () => {
-    group.delete(listener)
-    if (group.size === 0) listeners.delete(identity)
-  }
+export function subscribeWorkspacePreview(ref: WorkspacePreviewRef, listener: WorkspacePreviewListener): () => void {
+  return previewEvents.subscribe(ref, listener)
 }
 
 function makeSession(ref: WorkspacePreviewOpen) {
