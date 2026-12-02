@@ -9,7 +9,8 @@ app
     const htmlPath = process.argv.find(argument => argument.endsWith('workspace-timeline.html'))
     if (!htmlPath) throw new Error('Timeline fixture HTML argument missing')
     const window = new BrowserWindow({
-      show: false,
+      // Shown: a never-shown page gets no steady animation frames, and the minimap glides run on them.
+      show: true,
       width: 1000,
       height: 800,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
