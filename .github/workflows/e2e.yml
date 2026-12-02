@@ -61,6 +61,8 @@ jobs:
             platform: mac
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # electron-vite build passes Node's default ~2 GB heap and aborts on the macOS runners.
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -99,6 +101,8 @@ jobs:
             platform: linux
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # electron-vite build passes Node's default ~2 GB heap and aborts on the macOS runners.
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
