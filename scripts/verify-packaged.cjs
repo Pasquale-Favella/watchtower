@@ -285,6 +285,34 @@ function isolatedLaunchEnvironment(env) {
   return isolated
 }
 
+/** A launch that never finishes leaves nothing to inspect afterwards, so read the stuck process while it still runs. */
+function reportStalledMacLaunch(executablePath, profile) {
+  const read = (command, args) => {
+    try {
+      return execFileSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 30_000 })
+    } catch (error) {
+      return `${command} failed: ${error.message}`
+    }
+  }
+  const processes = read('ps', ['-axo', 'pid,ppid,stat,etime,command'])
+    .split('\n')
+    .filter(line => line.includes(path.basename(executablePath)) || line.includes('Helper'))
+  console.error(`Stalled launch processes:\n${processes.join('\n')}`)
+  const pid = read('pgrep', ['-n', '-f', executablePath]).trim().split('\n')[0]
+  if (/^\d+$/.test(pid)) console.error(`Main process sample:\n${read('sample', [pid, '2']).slice(0, 40_000)}`)
+  reportOperationalLog(profile)
+}
+
+function reportOperationalLog(profile) {
+  try {
+    const logDirectory = path.join(profile, 'logs')
+    for (const name of fs.readdirSync(logDirectory))
+      console.error(`${name}:\n${fs.readFileSync(path.join(logDirectory, name), 'utf8').slice(-20_000)}`)
+  } catch (error) {
+    console.error(`No operational log: ${error.message}`)
+  }
+}
+
 function readOperationalRecords(profile) {
   const logDirectory = path.join(profile, 'logs')
   return fs
@@ -610,12 +638,22 @@ async function main() {
     const args = [`--user-data-dir=${profile}`]
     if (process.platform === 'linux') args.unshift('--no-sandbox')
     const bootStarted = performance.now()
-    const app = await electron.launch({
-      executablePath,
-      args,
-      env: isolatedLaunchEnvironment(providerFixture.env),
-      timeout: 60000,
-    })
+    const stallReport =
+      process.platform === 'darwin'
+        ? setTimeout(() => reportStalledMacLaunch(executablePath, profile), 45_000)
+        : undefined
+    const app = await electron
+      .launch({
+        executablePath,
+        args,
+        env: isolatedLaunchEnvironment(providerFixture.env),
+        timeout: 60000,
+      })
+      .catch(error => {
+        reportOperationalLog(profile)
+        throw error
+      })
+      .finally(() => clearTimeout(stallReport))
     let workspaceChecked = false
     try {
       const pageErrors = []

@@ -123,3 +123,6 @@ jobs:
           APPLE_TEAM_ID: ''
       - name: Verify installer artifacts
         run: node scripts/verify-installer-artifacts.cjs --platform ${{ matrix.platform }}
+        env:
+          # The macOS launch stalls before Playwright attaches; keep Electron's own output in the log.
+          DEBUG: ${{ matrix.platform == 'mac' && 'pw:browser' || '' }}
