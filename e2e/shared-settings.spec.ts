@@ -56,9 +56,9 @@ test('shared compact settings preserve the active vertical and saved preferences
     await window.getByPlaceholder('Go to a section or run an action...').press('Enter')
     await expect(dialog).toBeVisible()
     await window.setViewportSize({ width: 900, height: 650 })
-    const bounds = await dialog.boundingBox()
-    expect(bounds?.width).toBeLessThan(900)
-    expect(bounds?.height).toBeLessThan(650)
+    // The dialog re-lays out after the viewport change; measure it once it has.
+    await expect.poll(async () => (await dialog.boundingBox())?.width ?? Infinity).toBeLessThan(900)
+    await expect.poll(async () => (await dialog.boundingBox())?.height ?? Infinity).toBeLessThan(650)
     await expect(dialog.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
     await window.screenshot({ path: test.info().outputPath('settings-compact.png') })
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()

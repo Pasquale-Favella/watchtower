@@ -203,7 +203,18 @@ for (const transport of ['http', 'stdio'] as const) {
       ).toBe(0)
 
       await browserActions.click()
-      await window.getByRole('menuitem', { name: 'Pause agent', exact: true }).click()
+      const pauseAgent = window.getByRole('menuitem', { name: 'Pause agent', exact: true })
+      // Windows CI sometimes finds Pause disabled here; record which preview state the menu reflects.
+      if (
+        !(await expect(pauseAgent)
+          .toBeEnabled({ timeout: 5_000 })
+          .then(
+            () => true,
+            () => false,
+          ))
+      )
+        console.log(`Browser actions menu before Pause:\n${await window.getByRole('menu').ariaSnapshot()}`)
+      await pauseAgent.click()
       await browserActions.click()
       await expect(window.getByRole('menuitem', { name: 'Resume agent', exact: true })).toBeEnabled()
       await window.getByRole('menuitem', { name: 'Resume agent', exact: true }).click()
