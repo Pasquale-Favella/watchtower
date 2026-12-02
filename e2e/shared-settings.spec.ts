@@ -26,7 +26,7 @@ test('shared compact settings preserve the active vertical and saved preferences
     await window.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,')
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'General', exact: true }).click()
-    await dialog.getByRole('tab', { name: 'Dark', exact: true }).click()
+    await dialog.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name: 'Dark', exact: true }).click()
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()
     await window.reload()
     await expect(trigger).toBeVisible()
