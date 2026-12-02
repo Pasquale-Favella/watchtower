@@ -299,8 +299,52 @@ function reportStalledMacLaunch(executablePath, profile) {
     .filter(line => line.includes(path.basename(executablePath)) || line.includes('Helper'))
   console.error(`Stalled launch processes:\n${processes.join('\n')}`)
   const pid = read('pgrep', ['-n', '-f', executablePath]).trim().split('\n')[0]
-  if (/^\d+$/.test(pid)) console.error(`Main process sample:\n${read('sample', [pid, '2']).slice(0, 40_000)}`)
+  if (/^\d+$/.test(pid)) {
+    console.error(`Main process sample:\n${read('sample', [pid, '2']).slice(0, 12_000)}`)
+    void reportMainScriptStack(read('lsof', ['-a', '-p', pid, '-iTCP', '-sTCP:LISTEN', '-nP']))
+  }
   reportOperationalLog(profile)
+}
+
+/** Pauses the stuck main script through its inspector and prints where it is running. */
+async function reportMainScriptStack(listening) {
+  const ports = [...listening.matchAll(/127\.0\.0\.1:(\d+)/g)].map(match => match[1])
+  for (const port of ports) {
+    try {
+      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+      const target = targets.find(candidate => candidate.type === 'node') ?? targets[0]
+      if (!target?.webSocketDebuggerUrl || !/^ws:\/\/127\.0\.0\.1:\d+\/[\w-]+$/.test(target.webSocketDebuggerUrl))
+        continue
+      const socket = new WebSocket(target.webSocketDebuggerUrl)
+      const frames = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('no pause within 10s')), 10_000)
+        socket.addEventListener('open', () => {
+          socket.send(JSON.stringify({ id: 1, method: 'Debugger.enable' }))
+          socket.send(JSON.stringify({ id: 2, method: 'Debugger.pause' }))
+        })
+        socket.addEventListener('message', event => {
+          const message = JSON.parse(String(event.data))
+          if (message.method !== 'Debugger.paused') return
+          clearTimeout(timer)
+          resolve(message.params.callFrames)
+        })
+        socket.addEventListener('error', () => reject(new Error('inspector socket error')))
+      })
+      console.error(
+        `Main script stack (inspector ${port}):\n${frames
+          .slice(0, 40)
+          .map(
+            frame =>
+              `  at ${frame.functionName || '<anonymous>'} (${frame.url}:${frame.location.lineNumber + 1}:${frame.location.columnNumber + 1})`,
+          )
+          .join('\n')}`,
+      )
+      socket.close()
+      return
+    } catch (error) {
+      console.error(`Inspector ${port} unavailable: ${error.message}`)
+    }
+  }
 }
 
 function reportOperationalLog(profile) {
