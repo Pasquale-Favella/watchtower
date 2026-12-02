@@ -53,7 +53,9 @@ async function inspectBrowser(frame) {
   await client.connect(transport)
   try {
     async function call(name, args) {
-      const result = await client.callTool({ name, arguments: args })
+      const result = await client.callTool({ name, arguments: args }).catch(error => {
+        throw new Error(`${name}: ${error.message}`)
+      })
       if (result.isError) throw new Error(`${name}: ${JSON.stringify(result.content)}`)
       return result
     }

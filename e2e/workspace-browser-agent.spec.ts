@@ -79,22 +79,29 @@ for (const transport of ['http', 'stdio'] as const) {
               .filter(Boolean)
               .map(line => JSON.parse(line))
           : []
-      await expect
-        .poll(
-          () =>
-            entries().find(entry => entry.kind === 'browser-complete') ??
-            entries().find(entry => entry.kind === 'browser-error'),
-          { timeout: 60_000 },
-        )
-        .toMatchObject({
-          kind: 'browser-complete',
-          screenshot: true,
-          snapshot: {
-            visibleText: expect.stringContaining('Hello Browser agent'),
-            viewport: { width: 390, height: 844 },
-          },
-          evaluated: { value: { width: 390, dark: true } },
+      // The fixture stops at its first failing tool call; keep its message in the failure.
+      try {
+        await expect
+          .poll(
+            () =>
+              entries().find(entry => entry.kind === 'browser-complete') ??
+              entries().find(entry => entry.kind === 'browser-error'),
+            { timeout: 60_000 },
+          )
+          .toMatchObject({
+            kind: 'browser-complete',
+            screenshot: true,
+            snapshot: {
+              visibleText: expect.stringContaining('Hello Browser agent'),
+              viewport: { width: 390, height: 844 },
+            },
+            evaluated: { value: { width: 390, dark: true } },
+          })
+      } catch (error) {
+        throw new Error(`${(error as Error).message}\nBrowser agent log: ${JSON.stringify(entries())}`, {
+          cause: error,
         })
+      }
       const panel = window.getByRole('complementary', { name: 'Right panel', exact: true })
       await expect(panel).toBeVisible()
       await expect(panel.getByRole('tab', { name: 'Agent browser fixture', exact: true })).toBeVisible()
