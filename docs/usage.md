@@ -54,6 +54,13 @@ an answer, delegating, or done. Search covers the loaded chats and Project names
 - **The composer** sends a message, queues a follow-up while the agent works,
   or steers the running turn when the agent supports it. Its tooltip lists the
   keys.
+- **References in the composer**: `@` lists files, and once you type part of
+  a title or name it also lists your other chats and the models of your
+  connected harnesses. `#` lists the checkout's pull requests, at the start of
+  a word or after an opening bracket such as `(#12`. A chat or pull request
+  becomes a chip linked to a read-only snapshot that the agent reads when it
+  needs it. A model becomes a chip whose text, `model:<connection>/<model>`,
+  names a delegation target. It never switches the chat's own model.
 - **Delegates** started by the agent appear in a strip above the composer with
   their live status (queued, running, waiting). Each starts immediately in its
   own conversation, never gets more access than its parent, and cannot

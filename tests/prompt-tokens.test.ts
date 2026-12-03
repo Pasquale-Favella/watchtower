@@ -153,4 +153,61 @@ describe('prompt inline tokens', () => {
       { type: 'text', text: ' ' },
     ])
   })
+
+  it('shows chat and pull request snapshots by their source, including links written before typed labels', () => {
+    const hash = 'f'.repeat(64)
+    const chat = `C:/Users/me/AppData/watchtower/workspace/prompt-references/${hash}/chat-Fix-login.md`
+    const pullRequest = `/home/me/.config/watchtower/workspace/prompt-references/${hash}/pull-request-12.md`
+    const legacy = `/data/prompt-references/${hash}/PR-7.md`
+    const prompt = `Compare [Fix login](${chat}) with [#12 Speed up scans](${pullRequest}) and [PR-7.md](${legacy}) now`
+    expect(splitPromptTokens(prompt)).toEqual([
+      { type: 'text', text: 'Compare ' },
+      { type: 'reference', path: chat, kind: 'conversation', label: 'Fix login', source: `[Fix login](${chat})` },
+      { type: 'text', text: ' with ' },
+      {
+        type: 'reference',
+        path: pullRequest,
+        kind: 'pullRequest',
+        label: '#12 Speed up scans',
+        source: `[#12 Speed up scans](${pullRequest})`,
+      },
+      { type: 'text', text: ' and ' },
+      { type: 'reference', path: legacy, kind: 'pullRequest', label: '#7', source: `[PR-7.md](${legacy})` },
+      { type: 'text', text: ' now' },
+    ])
+    expect(splitPromptTokens('[Fix login](src/prompt-references/chat-Fix-login.md) ')).toEqual([
+      { type: 'text', text: '[Fix login](src/prompt-references/chat-Fix-login.md) ' },
+    ])
+  })
+
+  it('turns model mentions of known connections into tokens and leaves the rest as text', () => {
+    const resolveModel = (connectionId: string) => connectionId === 'codex'
+    expect(splitPromptTokens('ask model:codex/gpt-5.1-codex to review', undefined, { resolveModel })).toEqual([
+      { type: 'text', text: 'ask ' },
+      { type: 'model', connectionId: 'codex', modelId: 'gpt-5.1-codex', source: 'model:codex/gpt-5.1-codex' },
+      { type: 'text', text: ' to review' },
+    ])
+    expect(splitPromptTokens('ask model:other/gpt-5 now', undefined, { resolveModel })).toEqual([
+      { type: 'text', text: 'ask model:other/gpt-5 now' },
+    ])
+    expect(splitPromptTokens('typing model:codex/gpt-5', undefined, { resolveModel })).toEqual([
+      { type: 'text', text: 'typing model:codex/gpt-5' },
+    ])
+    expect(
+      collectPromptInlineTokens('Use (model:codex/openrouter/claude-x). Done', {
+        resolveModel,
+        allowTrailingEnd: true,
+      }),
+    ).toEqual([
+      {
+        type: 'model',
+        value: 'codex/openrouter/claude-x',
+        source: 'model:codex/openrouter/claude-x',
+        start: 5,
+        end: 36,
+      },
+    ])
+    expect(collectPromptInlineTokens('ask model:codex/gpt-5', { resolveModel, allowTrailingEnd: true })).toHaveLength(1)
+    expect(collectPromptInlineTokens('premodel:codex/gpt-5 ', { resolveModel })).toEqual([])
+  })
 })

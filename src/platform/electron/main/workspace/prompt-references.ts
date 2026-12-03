@@ -7,7 +7,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import type { WorkspaceStore } from '@/core/ports/workspace-store.js'
-import { filePromptToken } from '@/shared/prompt-links.js'
+import { promptReferenceFileName, type PromptReferenceKind, promptReferenceToken } from '@/shared/prompt-links.js'
 import { agentDriverEventSchema } from '@/shared/schemas/execution.js'
 import type { PromptContextSearchResult } from '@/shared/schemas/prompt-context.js'
 import { type ConversationId, conversationIdSchema, type Task, taskIdSchema } from '@/shared/schemas/workspace.js'
@@ -18,7 +18,7 @@ import {
   workspaceExecutionEventSchema,
   type WorkspacePayloadReference,
 } from '@/shared/schemas/workspace-store.js'
-import { normalizeSearchQuery, scorePromptCommandMatch } from '@/shared/search-ranking.js'
+import { normalizeSearchQuery, scorePromptCommandMatch, scoreQueryMatch } from '@/shared/search-ranking.js'
 
 type Item = PromptContextSearchResult['items'][number]
 const MAX_REFERENCE_BYTES = 2 * 1024 * 1024
@@ -28,26 +28,89 @@ export interface MentionModel {
   readonly label: string
 }
 
-/** Model mentions use literal word starts so short fuzzy queries leave room for files. */
+const MENTION_MODEL_LIMIT = 8
+const EXACT_NAME_SCORE = -1000
+
+function normalizedWords(value: string): string {
+  return normalizeSearchQuery(value).replace(/\s+/g, ' ')
+}
+
+/** Lower is better. Each word scores its best field; earlier fields (the model's own name) weigh more. */
+function scoreMentionModel(model: MentionModel, words: string): number | null {
+  const tokens = words.split(' ').filter(Boolean)
+  if (words === normalizedWords(model.label)) return EXACT_NAME_SCORE
+  const fields = [
+    model.label,
+    model.connection.harnessKind,
+    model.connection.label,
+    `${model.label} ${model.connection.harnessKind} ${model.connection.label}`,
+    model.id,
+  ].map(normalizedWords)
+  let score = 0
+  for (const token of tokens) {
+    let best: number | null = null
+    for (const [index, field] of fields.entries()) {
+      const base = index * 10
+      const fieldScore = scoreQueryMatch({
+        value: field,
+        query: token,
+        exactBase: base,
+        prefixBase: base + 2,
+        boundaryBase: base + 4,
+        includesBase: base + 6,
+        ...(token.length >= 3 ? { fuzzyBase: base + 100 } : {}),
+        boundaryMarkers: [' ', '-', '_', '/', '.', ':'],
+        ignorePosition: true,
+      })
+      if (fieldScore !== null && (best === null || fieldScore < best)) best = fieldScore
+    }
+    if (best === null) return null
+    score += best
+  }
+  return score
+}
+
+/**
+ * Model mentions use literal word starts so short fuzzy queries leave room for files. Matches are ranked before the
+ * cap, and every connection keeps its best match, so one large catalog cannot hide another Harness's models.
+ */
 export function searchMentionModels(models: readonly MentionModel[], query: string): Item[] {
   const spaced = query.replace(/[:/]+/g, ' ').trim().toLowerCase()
   const unhyphenated = spaced.replace(/-+/g, ' ')
   if (unhyphenated.replace(/\s/g, '').length < 2) return []
   for (const words of new Set([spaced, unhyphenated])) {
     const tokens = words.split(/\s+/)
-    const matches = models.filter(model => {
-      const haystack = `${model.label} ${model.id} ${model.connection.label} ${model.connection.harnessKind}`
-        .toLowerCase()
-        .split(/[^\p{L}\p{N}]+/u)
-      return tokens.every(token => haystack.some(word => word.startsWith(token)))
-    })
-    if (!matches.length) continue
-    return matches.slice(0, 8).map(model => ({
-      kind: 'model',
-      path: `model:${model.connection.connectionId}/${model.id}`,
-      label: model.label,
-      description: model.connection.label,
-    }))
+    const ranked = models
+      .flatMap((model, order) => {
+        const haystack = `${model.label} ${model.id} ${model.connection.label} ${model.connection.harnessKind}`
+          .toLowerCase()
+          .split(/[^\p{L}\p{N}]+/u)
+        if (!tokens.every(token => haystack.some(word => word.startsWith(token)))) return []
+        const score = scoreMentionModel(model, normalizedWords(words))
+        return score === null ? [] : [{ model, score, order }]
+      })
+      .sort((a, b) => a.score - b.score || a.model.label.length - b.model.label.length || a.order - b.order)
+    if (!ranked.length) continue
+    const picked = new Set<(typeof ranked)[number]>()
+    const seenConnections = new Set<string>()
+    for (const entry of ranked) {
+      if (picked.size >= MENTION_MODEL_LIMIT) break
+      if (seenConnections.has(entry.model.connection.connectionId)) continue
+      seenConnections.add(entry.model.connection.connectionId)
+      picked.add(entry)
+    }
+    for (const entry of ranked) {
+      if (picked.size >= MENTION_MODEL_LIMIT) break
+      picked.add(entry)
+    }
+    return ranked
+      .filter(entry => picked.has(entry))
+      .map(({ model }) => ({
+        kind: 'model' as const,
+        path: `model:${model.connection.connectionId}/${model.id}`,
+        label: model.label,
+        description: model.connection.label,
+      }))
   }
   return []
 }
@@ -137,18 +200,26 @@ function transcriptEntry(item: WorkspaceConversationPageItem): string {
   return lines.join('\n\n')
 }
 
-/** Immutable snapshots are named by content; the agent reads the referenced file on demand. */
+/**
+ * Immutable snapshots are named by content; the agent reads the referenced file on demand. The prompt token is a
+ * Markdown link labelled with the source (the chat title or `#<number> <title>`), and the file name's prefix tells
+ * the composer which chip to draw.
+ */
 export function createPromptReferenceFiles(directory: string) {
-  async function save(title: string, content: string): Promise<{ readonly text: string }> {
+  async function save(
+    kind: PromptReferenceKind,
+    name: string,
+    label: string,
+    content: string,
+  ): Promise<{ readonly text: string }> {
     if (Buffer.byteLength(content) > MAX_REFERENCE_BYTES) throw new Error('The context snapshot exceeds 2 MiB.')
     const hash = createHash('sha256').update(content).digest('hex')
-    const basename = title.replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 60) || 'context'
-    const path = join(directory, hash, `${basename}.md`)
+    const path = join(directory, hash, promptReferenceFileName(kind, name))
     await mkdir(join(directory, hash), { recursive: true })
     await writeFile(path, content, { flag: 'wx', mode: 0o600 }).catch(cause => {
       if (!(cause instanceof Error && 'code' in cause && cause.code === 'EEXIST')) throw cause
     })
-    return { text: filePromptToken(path.replaceAll('\\', '/')) }
+    return { text: promptReferenceToken(label, path.replaceAll('\\', '/')) }
   }
   const conversation = Effect.fn('PromptReferences.conversation')(function* (
     store: WorkspaceStore['Service'],
@@ -168,8 +239,10 @@ export function createPromptReferenceFiles(directory: string) {
       if (!detail.conversations.some(item => item.id === selectedId))
         return yield* Effect.fail(new Error('The referenced Conversation no longer belongs to this Task.'))
     }
+    const chatLabel =
+      (selectedId ? detail.conversations.find(item => item.id === selectedId)?.title : undefined) || detail.task.title
     const chunks = [
-      `# Chat: ${detail.task.title}`,
+      `# Chat: ${chatLabel}`,
       `Task: ${taskId}`,
       'This is a read-only snapshot. It does not authorize sending messages to the source chat.',
     ]
@@ -224,7 +297,9 @@ export function createPromptReferenceFiles(directory: string) {
           const text = transcriptEntry(item)
           if (!append(text)) {
             chunks.push(truncated)
-            return yield* Effect.tryPromise(() => save(`chat-${detail.task.title}`, chunks.join('\n\n')))
+            return yield* Effect.tryPromise(() =>
+              save('conversation', detail.task.title, chatLabel, chunks.join('\n\n')),
+            )
           }
         }
         if (page.hasMore && page.nextAfterSequence !== null && page.nextAfterSequence <= cursor)
@@ -234,7 +309,7 @@ export function createPromptReferenceFiles(directory: string) {
       } while (true)
     }
     if (!selectedId && detail.nextAfterConversationId) append('[Additional conversations were not captured.]')
-    return yield* Effect.tryPromise(() => save(`chat-${detail.task.title}`, chunks.join('\n\n')))
+    return yield* Effect.tryPromise(() => save('conversation', detail.task.title, chatLabel, chunks.join('\n\n')))
   })
   return { save, conversation }
 }

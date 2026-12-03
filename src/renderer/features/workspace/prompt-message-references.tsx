@@ -11,13 +11,15 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/renderer/components/ui/popover.js'
+import { promptReferenceKind } from '@/shared/prompt-links.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
 
 import { commandPromptToken } from './prompt-editor.js'
 import { PromptMessageAttachmentsContext } from './prompt-message-context.js'
-import { basenameOfPath, splitPromptTokens } from './prompt-tokens.js'
+import { basenameOfPath, modelMentionParts, referenceLabel, splitPromptTokens } from './prompt-tokens.js'
 import { PromptAnnotationChip } from './PromptAnnotationChip.js'
 import { PromptAttachmentChip } from './PromptAttachmentChip.js'
+import { PromptModelChip } from './PromptModelChip.js'
 import { PromptReferenceChip, type PromptReferenceKind } from './PromptReferenceChip.js'
 
 interface MarkdownNode {
@@ -39,15 +41,27 @@ function linkLabel(node: MarkdownNode): string {
   return (node.children ?? []).map(child => child.value ?? linkLabel(child)).join('')
 }
 
-function fileLinkPath(node: MarkdownNode): string | null {
-  if (node.type !== 'link' || !node.url || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(node.url)) return null
-  let path = node.url
+function decodedLinkPath(node: MarkdownNode): string | null {
+  if (node.type !== 'link' || !node.url) return null
   try {
-    path = decodeURIComponent(path)
+    return decodeURIComponent(node.url) || null
   } catch {
     return null
   }
+}
+
+function fileLinkPath(node: MarkdownNode): string | null {
+  if (!node.url || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(node.url)) return null
+  const path = decodedLinkPath(node)
   return path && linkLabel(node) === basenameOfPath(path) ? path : null
+}
+
+/** A chat or pull request snapshot link keeps its typed label; the snapshot path stays in the token for the agent. */
+function referenceLinkUrl(node: MarkdownNode): string | null {
+  const path = decodedLinkPath(node)
+  const kind = path ? promptReferenceKind(path) : null
+  if (!path || !kind) return null
+  return tokenUrl(kind, JSON.stringify([referenceLabel(kind, linkLabel(node), path), path]))
 }
 
 function promptTextNodes(
@@ -67,8 +81,10 @@ function promptTextNodes(
         rewritten.push(child)
         continue
       }
-      const path = fileLinkPath(child)
-      if (path) child.url = tokenUrl('file', path)
+      const reference = referenceLinkUrl(child)
+      const path = reference ? null : fileLinkPath(child)
+      if (reference) child.url = reference
+      else if (path) child.url = tokenUrl('file', path)
       rewritten.push(child)
       continue
     }
@@ -84,6 +100,8 @@ function promptTextNodes(
     const segments = splitPromptTokens(child.value, name => ({ label: name }), {
       allowTrailingEnd: true,
       resolveCommand: name => (commands.has(name) ? { label: name } : null),
+      // The chip checks the connection; an unknown one shows the mention as written.
+      resolveModel: () => true,
     })
     for (const segment of segments) {
       if (segment.type === 'text') {
@@ -105,6 +123,12 @@ function promptTextNodes(
           type: 'link',
           url: tokenUrl('command', segment.name),
           children: [{ type: 'text', value: segment.label }],
+        })
+      } else if (segment.type === 'model') {
+        rewritten.push({
+          type: 'link',
+          url: tokenUrl('model', `${segment.connectionId}/${segment.modelId}`),
+          children: [{ type: 'text', value: segment.source }],
         })
       } else {
         rewritten.push({ type: 'text', value: segment.source })
@@ -136,7 +160,9 @@ export function remarkPromptMessageReferences({
 
 function parseTokenUrl(href: string): { readonly kind: PromptMessageReferenceKind; readonly value: string } | null {
   if (!href.startsWith(TOKEN_LINK_PREFIX)) return null
-  const match = /^(file|skill|command|annotation|attachment)-([0-9a-f]*)$/.exec(href.slice(TOKEN_LINK_PREFIX.length))
+  const match = /^(file|skill|command|conversation|pullRequest|model|annotation|attachment)-([0-9a-f]*)$/.exec(
+    href.slice(TOKEN_LINK_PREFIX.length),
+  )
   if (!match) return null
   try {
     const hex = match[2] ?? ''
@@ -146,6 +172,17 @@ function parseTokenUrl(href: string): { readonly kind: PromptMessageReferenceKin
   } catch {
     return null
   }
+}
+
+function referenceParts(value: string): readonly [label: string, path: string] {
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (Array.isArray(parsed) && typeof parsed[0] === 'string' && typeof parsed[1] === 'string')
+      return [parsed[0], parsed[1]]
+  } catch {
+    /* A malformed value shows as written. */
+  }
+  return [value, value]
 }
 
 function PromptMessageLink({
@@ -173,6 +210,14 @@ function PromptMessageLink({
       item => item.id === reference.value && item.source === 'file' && !item.annotation,
     )
     return attachment ? <PromptAttachmentChip attachment={attachment} /> : <span>{children}</span>
+  }
+  if (reference.kind === 'model') {
+    const { connectionId, modelId } = modelMentionParts(reference.value)
+    return <PromptModelChip connectionId={connectionId} modelId={modelId} source={`model:${reference.value}`} />
+  }
+  if (reference.kind === 'conversation' || reference.kind === 'pullRequest') {
+    const [label, path] = referenceParts(reference.value)
+    return <PromptReferenceChip kind={reference.kind} label={label} path={path} />
   }
   const label = reference.kind === 'file' ? basenameOfPath(reference.value) : reference.value
   const chip = <PromptReferenceChip kind={reference.kind} path={reference.value} label={label} />

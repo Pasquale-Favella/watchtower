@@ -48,6 +48,7 @@ export type PromptEditorValueInput<Skill, Attachment> = {
   readonly commands: readonly string[]
   readonly attachments: readonly Attachment[]
   readonly hideFileMentions?: boolean | undefined
+  readonly connectionIds?: readonly string[] | undefined
 }
 
 /**
@@ -60,11 +61,11 @@ export function usePromptEditorValueSync<Skill, Attachment>(
   input: PromptEditorValueInput<Skill, Attachment>,
   write: (editor: Editor | null, input: PromptEditorValueInput<Skill, Attachment>) => void,
 ): void {
-  const { value, skills, commands, attachments, hideFileMentions } = input
+  const { value, skills, commands, attachments, hideFileMentions, connectionIds } = input
   const writeValue = useEffectEvent(write)
   useEffect(() => {
-    writeValue(editor, { value, skills, commands, attachments, hideFileMentions })
-  }, [editor, value, skills, commands, attachments, hideFileMentions])
+    writeValue(editor, { value, skills, commands, attachments, hideFileMentions, connectionIds })
+  }, [editor, value, skills, commands, attachments, hideFileMentions, connectionIds])
 }
 
 /** Keeps the editable element's ARIA attributes in step with the props that describe it. */

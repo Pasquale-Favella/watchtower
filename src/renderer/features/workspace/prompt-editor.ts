@@ -116,8 +116,12 @@ export function promptTrigger(value: string, caret: number): PromptTrigger | nul
   const start = index + 1
   const token = value.slice(start, end)
   if (token.startsWith('@')) return { kind: 'file', query: token.slice(1), start, end }
-  if (/^#[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(token) || token === '#')
-    return { kind: 'pullRequest', query: token.slice(1), start, end }
+  // `#` starts the word or follows opening punctuation, as in `(#12`; the replaced range begins at the `#`.
+  const pullRequest = /^\p{Sc}/u.test(token) ? null : /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token)
+  if (pullRequest) {
+    const query = pullRequest[1] ?? ''
+    return { kind: 'pullRequest', query, start: end - query.length - 1, end }
+  }
   if (token.startsWith('/')) {
     if (isPathWord(value, start, end)) return null
     return { kind: 'command', query: token.slice(1), start, end }
