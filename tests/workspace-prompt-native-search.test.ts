@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { FileFinder } from '@ff-labs/fff-node'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { createNativePromptPathSearch } from '@/infrastructure/workspace/prompt-native-search.js'
 
@@ -43,6 +43,27 @@ it('uses the same typo-resistant ranked paths as the reference FFF engine and up
   } finally {
     reference?.destroy()
     await search.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('shares one disposal between the quit sequence and the connection finalizer, destroying each index once', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'watchtower-fff-dispose-'))
+  const search = createNativePromptPathSearch()
+  const destroy = vi.spyOn(FileFinder.prototype, 'destroy')
+  try {
+    await writeFile(join(root, 'README.md'), '')
+    await search.search(root, 'README')
+    destroy.mockClear()
+
+    const first = search.dispose()
+    const second = search.dispose()
+
+    expect(second).toBe(first)
+    await second
+    expect(destroy).toHaveBeenCalledTimes(1)
+  } finally {
+    destroy.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
 })

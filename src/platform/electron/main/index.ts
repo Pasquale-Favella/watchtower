@@ -60,6 +60,7 @@ import { CheckoutActionsLive } from '@/infrastructure/workspace/checkout-actions
 import { WorkspaceDevicesLive } from '@/infrastructure/workspace/devices.js'
 import { ForgePullRequestAdaptersLive } from '@/infrastructure/workspace/forges/index.js'
 import { createPromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
+import { nativePromptPathSearch } from '@/infrastructure/workspace/prompt-native-search.js'
 import { WorkspacePullRequestsLive } from '@/infrastructure/workspace/pull-requests.js'
 import { sideChatPersistenceLayer } from '@/infrastructure/workspace/side-chat-store.js'
 import { createNativeApplicationCapabilities } from '@/platform/electron/main/application/native-capabilities.js'
@@ -913,6 +914,8 @@ function showUpdateInstallError(): void {
 
 /** Renderer RPC requests in flight get this long to unwind before the data plane closes under them. */
 const RENDERER_RPC_DRAIN_MS = 1_500
+/** The native file search runs indexer and watcher threads; the process must not exit while they run. */
+const NATIVE_SEARCH_DISPOSE_MS = 3_000
 
 const quitCoordinator = createQuitCoordinator({
   markQuitting: () => backgroundShell?.markQuitting(),
@@ -923,6 +926,7 @@ const quitCoordinator = createQuitCoordinator({
       Promise.all(Array.from(rendererRpcFibers, fiber => mainRuntime.runPromise(Fiber.interrupt(fiber)))),
       RENDERER_RPC_DRAIN_MS,
     )
+    await settleWithin(nativePromptPathSearch.dispose(), NATIVE_SEARCH_DISPOSE_MS)
     try {
       await closeMainResources({
         stopCoach: () =>
