@@ -1118,6 +1118,10 @@ async function main() {
       console.log(
         `Packaged ${process.platform} boot, RPC/SQL/MCP/export/FX/clear flows, and one reused app/beacon/panel with sandboxed renderers passed.`,
       )
+    } catch (error) {
+      // What the app was doing when a check failed (a queued worker operation, a stalled scan) is only in its log.
+      reportOperationalLog(profile)
+      throw error
     } finally {
       for (const page of app.windows()) {
         await page.evaluate(() => globalThis.rpcProbe?.dispose()).catch(() => {})

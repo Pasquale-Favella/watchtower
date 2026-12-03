@@ -209,15 +209,19 @@ for (const transport of ['http', 'stdio'] as const) {
         ),
       ).toBe(0)
 
+      // Each pick closes the menu; wait for it to finish closing before reopening it, as a person would.
+      const browserMenu = window.locator('[data-slot="dropdown-menu-content"]')
       await browserActions.click()
       await window.getByRole('menuitem', { name: 'Pause agent', exact: true }).click()
+      await expect(browserMenu).toHaveCount(0)
       await browserActions.click()
       await expect(window.getByRole('menuitem', { name: 'Resume agent', exact: true })).toBeEnabled()
       await window.getByRole('menuitem', { name: 'Resume agent', exact: true }).click()
+      await expect(browserMenu).toHaveCount(0)
       await browserActions.click()
       await expect(window.getByRole('menuitem', { name: 'Pause agent', exact: true })).toBeEnabled()
       await window.getByRole('menu').press('Escape')
-      await expect(window.locator('[data-slot="dropdown-menu-content"]')).toHaveCount(0)
+      await expect(browserMenu).toHaveCount(0)
 
       await prompt.press('Enter')
       await expect
