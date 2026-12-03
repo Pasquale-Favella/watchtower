@@ -1,8 +1,9 @@
-import type { FileFinder } from '@ff-labs/fff-node'
 import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+
+import type { FileFinder } from '@ff-labs/fff-node'
 
 import { searchPromptPaths } from './prompt-path-search.js'
 
@@ -20,6 +21,7 @@ type Entry = {
 /** Uses the reference composer's FFF engine, including its typo matching and filesystem watcher. */
 export function createNativePromptPathSearch() {
   const indexes = new Map<string, Entry>()
+  let disposing: Promise<void> | undefined
   let nativeModule: Promise<typeof import('@ff-labs/fff-node') | null> | undefined
 
   async function create(root: string): Promise<Finder | null> {
@@ -102,8 +104,10 @@ export function createNativePromptPathSearch() {
     }
   }
 
-  async function dispose(): Promise<void> {
-    await Promise.all([...indexes].map(([root, entry]) => retire(root, entry)))
+  /** Destroys every index once. The quit sequence and the connection finalizer may both ask; each waits for it. */
+  function dispose(): Promise<void> {
+    disposing ??= Promise.all([...indexes].map(([root, entry]) => retire(root, entry))).then(() => undefined)
+    return disposing
   }
   return { search, dispose }
 }

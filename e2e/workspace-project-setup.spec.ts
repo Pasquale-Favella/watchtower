@@ -96,6 +96,7 @@ test('add project registers folders without Git, creates new repositories and cl
     await url.press('Enter')
     // made-here is an empty folder since projects no longer start with Git, so a non-empty destination is needed.
     await destination.fill(join(directory, 'fresh-app'))
+    await expect(addProject.getByRole('button', { name: 'Clone (Enter)', exact: true })).toBeEnabled()
     await destination.press('Enter')
     await expect(addProject.getByRole('alert')).toHaveText('The destination folder is not empty.')
     expect(launched.pageErrors).toEqual([])

@@ -277,8 +277,11 @@ test('composer drives an isolated protocol peer, restores drafts and approval st
     await newPrompt.fill('/mdl')
     await expect(newChat.getByRole('option', { name: /^\/model\b/ })).toBeVisible()
     await newPrompt.press('Escape')
-    await newPrompt.fill('')
-    await newPrompt.fill('/mod')
+    // Clear and retype the way a person does: a synthetic fill does not always reach the editor right after Escape.
+    await newPrompt.press('ControlOrMeta+a')
+    await newPrompt.press('Backspace')
+    await expect(newPrompt).toHaveText('')
+    await newPrompt.pressSequentially('/mod')
     await expect(newChat.getByRole('option', { name: /^\/model\b/ })).toBeVisible()
     await newPrompt.press('Enter')
     await window.getByRole('button', { name: 'Gemini CLI', exact: true }).click()

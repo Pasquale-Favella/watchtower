@@ -79,22 +79,29 @@ for (const transport of ['http', 'stdio'] as const) {
               .filter(Boolean)
               .map(line => JSON.parse(line))
           : []
-      await expect
-        .poll(
-          () =>
-            entries().find(entry => entry.kind === 'browser-complete') ??
-            entries().find(entry => entry.kind === 'browser-error'),
-          { timeout: 60_000 },
-        )
-        .toMatchObject({
-          kind: 'browser-complete',
-          screenshot: true,
-          snapshot: {
-            visibleText: expect.stringContaining('Hello Browser agent'),
-            viewport: { width: 390, height: 844 },
-          },
-          evaluated: { value: { width: 390, dark: true } },
+      // The fixture stops at its first failing tool call; keep its message in the failure.
+      try {
+        await expect
+          .poll(
+            () =>
+              entries().find(entry => entry.kind === 'browser-complete') ??
+              entries().find(entry => entry.kind === 'browser-error'),
+            { timeout: 60_000 },
+          )
+          .toMatchObject({
+            kind: 'browser-complete',
+            screenshot: true,
+            snapshot: {
+              visibleText: expect.stringContaining('Hello Browser agent'),
+              viewport: { width: 390, height: 844 },
+            },
+            evaluated: { value: { width: 390, dark: true } },
+          })
+      } catch (error) {
+        throw new Error(`${(error as Error).message}\nBrowser agent log: ${JSON.stringify(entries())}`, {
+          cause: error,
         })
+      }
       const panel = window.getByRole('complementary', { name: 'Right panel', exact: true })
       await expect(panel).toBeVisible()
       await expect(panel.getByRole('tab', { name: 'Agent browser fixture', exact: true })).toBeVisible()
@@ -202,15 +209,19 @@ for (const transport of ['http', 'stdio'] as const) {
         ),
       ).toBe(0)
 
+      // Each pick closes the menu; wait for it to finish closing before reopening it, as a person would.
+      const browserMenu = window.locator('[data-slot="dropdown-menu-content"]')
       await browserActions.click()
       await window.getByRole('menuitem', { name: 'Pause agent', exact: true }).click()
+      await expect(browserMenu).toHaveCount(0)
       await browserActions.click()
       await expect(window.getByRole('menuitem', { name: 'Resume agent', exact: true })).toBeEnabled()
       await window.getByRole('menuitem', { name: 'Resume agent', exact: true }).click()
+      await expect(browserMenu).toHaveCount(0)
       await browserActions.click()
       await expect(window.getByRole('menuitem', { name: 'Pause agent', exact: true })).toBeEnabled()
       await window.getByRole('menu').press('Escape')
-      await expect(window.locator('[data-slot="dropdown-menu-content"]')).toHaveCount(0)
+      await expect(browserMenu).toHaveCount(0)
 
       await prompt.press('Enter')
       await expect

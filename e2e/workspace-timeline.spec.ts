@@ -126,70 +126,30 @@ test('chat virtualizes variable heights and holds the reader through streaming, 
       expect(pressed).toEqual(before)
       expect(await positions()).toEqual(before)
     }
-    await page.evaluate(() => {
-      const w = window as unknown as { dbg: string[] }
-      w.dbg = []
-      document.addEventListener(
-        'pointerup',
-        event => {
-          const b = document.querySelector<HTMLElement>('[aria-label="Previous message"]')
-          const s = b && getComputedStyle(b)
-          w.dbg.push(
-            'UP pe=' +
-              s?.pointerEvents +
-              ' disp=' +
-              s?.display +
-              ' vis=' +
-              s?.visibility +
-              ' tf=' +
-              s?.transform +
-              ' stack=' +
-              document
-                .elementsFromPoint(event.clientX, event.clientY)
-                .slice(0, 4)
-                .map(e => e.tagName + '.' + (e.getAttribute('data-slot') ?? e.getAttribute('aria-label') ?? ''))
-                .join('|') +
-              ' cap=' +
-              String((event.target as Element).hasPointerCapture?.(event.pointerId)),
-          )
-        },
-        true,
-      )
-      for (const type of ['pointerover', 'pointerdown', 'mousedown', 'pointerup', 'click'])
-        document.addEventListener(
-          type,
-          event =>
-            w.dbg.push(
-              type +
-                ':' +
-                ((event.target as HTMLElement).getAttribute?.('aria-label') ??
-                  (event.target as HTMLElement).tagName +
-                    '.' +
-                    String((event.target as HTMLElement).className).slice(0, 60) +
-                    '#' +
-                    ((event.target as HTMLElement).dataset?.slot ?? '')) +
-                ':' +
-                (event as MouseEvent).clientX +
-                ',' +
-                (event as MouseEvent).clientY,
-            ),
-          true,
+    // Mid-glide, whichever row crosses the inset reads as aligned; wait for the glide to settle before reading it.
+    const settled = async (): Promise<number> => {
+      let previousTop: number | null = null
+      await expect
+        .poll(
+          async () => {
+            const top = await messages.evaluate(viewport => viewport.scrollTop)
+            const still = top === previousTop
+            previousTop = top
+            return still && (await aligned()) !== null
+          },
+          { intervals: [300] },
         )
-    })
+        .toBe(true)
+      return Number(await aligned())
+    }
     await pressWithoutShifting(previous)
-    console.log(
-      'DBG4',
-      JSON.stringify(await page.evaluate(() => (window as unknown as { dbg: string[] }).dbg)),
-      JSON.stringify(await previous.boundingBox()),
-    )
-    await expect.poll(aligned).not.toBeNull()
-    const first = Number(await aligned())
+    const first = await settled()
     // Rapid presses keep stepping from the destination instead of re-targeting mid-glide.
     await press(previous)
     await press(previous)
-    await expect.poll(aligned).toBe(first - 50)
+    expect(await settled()).toBe(first - 50)
     await pressWithoutShifting(next)
-    await expect.poll(aligned).toBe(first - 25)
+    expect(await settled()).toBe(first - 25)
     await rail.hover()
     const preview = page.getByRole('tooltip', { name: /A reply preview\./ })
     await expect(preview).toBeVisible()

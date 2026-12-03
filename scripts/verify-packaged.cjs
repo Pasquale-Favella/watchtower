@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
+const os = require('node:os')
 const path = require('node:path')
 const { prepareProviderFixture } = require('./fixtures/provider.cjs')
 const { createRequire } = require('node:module')
@@ -212,7 +213,10 @@ async function installRendererRpcProbe(window) {
           if (frame.exit._tag !== 'Failure' || !Array.isArray(frame.exit.cause) || frame.exit.cause.length === 0)
             return finish(new Error('Malformed packaged RPC failure'))
           const failure = frame.exit.cause.find(item => item && item._tag === 'Fail' && item.error)
-          if (!failure) return finish(new Error('Packaged RPC operation failed'))
+          if (!failure)
+            return finish(
+              new Error(`Packaged RPC ${tag} failed: ${frame.exit.cause.map(item => item && item._tag).join(', ')}`),
+            )
           if (
             typeof failure.error !== 'object' ||
             typeof failure.error._tag !== 'string' ||
@@ -220,7 +224,9 @@ async function installRendererRpcProbe(window) {
             typeof failure.error.message !== 'string'
           )
             return finish(new Error('Malformed packaged RPC error'))
-          const error = new Error('Packaged RPC operation failed')
+          const error = new Error(
+            `Packaged RPC ${tag} failed: ${failure.error._tag} ${failure.error.code}: ${failure.error.message}`,
+          )
           error.rpcError = failure.error
           finish(error)
         }, connection.generation)
@@ -279,6 +285,78 @@ function isolatedLaunchEnvironment(env) {
   return isolated
 }
 
+/** A launch that never finishes leaves nothing to inspect afterwards, so read the stuck process while it still runs. */
+function reportStalledMacLaunch(executablePath, profile) {
+  const read = (command, args) => {
+    try {
+      return execFileSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 30_000 })
+    } catch (error) {
+      return `${command} failed: ${error.message}`
+    }
+  }
+  const processes = read('ps', ['-axo', 'pid,ppid,stat,etime,command'])
+    .split('\n')
+    .filter(line => line.includes(path.basename(executablePath)) || line.includes('Helper'))
+  console.error(`Stalled launch processes:\n${processes.join('\n')}`)
+  const pid = read('pgrep', ['-n', '-f', executablePath]).trim().split('\n')[0]
+  if (/^\d+$/.test(pid)) {
+    console.error(`Main process sample:\n${read('sample', [pid, '2']).slice(0, 12_000)}`)
+    void reportMainScriptStack(read('lsof', ['-a', '-p', pid, '-iTCP', '-sTCP:LISTEN', '-nP']))
+  }
+  reportOperationalLog(profile)
+}
+
+/** Pauses the stuck main script through its inspector and prints where it is running. */
+async function reportMainScriptStack(listening) {
+  const ports = [...listening.matchAll(/127\.0\.0\.1:(\d+)/g)].map(match => match[1])
+  for (const port of ports) {
+    try {
+      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+      const target = targets.find(candidate => candidate.type === 'node') ?? targets[0]
+      if (!target?.webSocketDebuggerUrl || !/^ws:\/\/127\.0\.0\.1:\d+\/[\w-]+$/.test(target.webSocketDebuggerUrl))
+        continue
+      const socket = new WebSocket(target.webSocketDebuggerUrl)
+      const frames = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('no pause within 10s')), 10_000)
+        socket.addEventListener('open', () => {
+          socket.send(JSON.stringify({ id: 1, method: 'Debugger.enable' }))
+          socket.send(JSON.stringify({ id: 2, method: 'Debugger.pause' }))
+        })
+        socket.addEventListener('message', event => {
+          const message = JSON.parse(String(event.data))
+          if (message.method !== 'Debugger.paused') return
+          clearTimeout(timer)
+          resolve(message.params.callFrames)
+        })
+        socket.addEventListener('error', () => reject(new Error('inspector socket error')))
+      })
+      console.error(
+        `Main script stack (inspector ${port}):\n${frames
+          .slice(0, 40)
+          .map(
+            frame =>
+              `  at ${frame.functionName || '<anonymous>'} (${frame.url}:${frame.location.lineNumber + 1}:${frame.location.columnNumber + 1})`,
+          )
+          .join('\n')}`,
+      )
+      socket.close()
+      return
+    } catch (error) {
+      console.error(`Inspector ${port} unavailable: ${error.message}`)
+    }
+  }
+}
+
+function reportOperationalLog(profile) {
+  try {
+    const logDirectory = path.join(profile, 'logs')
+    for (const name of fs.readdirSync(logDirectory))
+      console.error(`${name}:\n${fs.readFileSync(path.join(logDirectory, name), 'utf8').slice(-20_000)}`)
+  } catch (error) {
+    console.error(`No operational log: ${error.message}`)
+  }
+}
+
 function readOperationalRecords(profile) {
   const logDirectory = path.join(profile, 'logs')
   return fs
@@ -298,7 +376,9 @@ async function checkDefaultWorkspace(window, profile) {
   await expect(workspace).toBeVisible({ timeout: 30000 })
   await expect(workspace.getByRole('heading', { name: 'What should we work on?', exact: true })).toBeVisible()
   await expect(workspace.getByRole('combobox', { name: 'Project', exact: true })).toHaveText('No project')
-  await expect(workspace.locator('header').getByText('Workspace', { exact: true })).toBeVisible()
+  await expect(
+    workspace.getByRole('region', { name: 'Selected task' }).getByRole('heading', { name: 'New chat', level: 1 }),
+  ).toBeVisible()
   await expect(window.getByRole('button', { name: 'Switch application, Workspace' })).toBeVisible()
 
   await expect
@@ -573,7 +653,9 @@ async function main() {
   }
   const executablePath = resolveExecutablePath(options)
   const profilePrefix = 'watchtower-packaged-'
-  const fixtureRoot = fs.mkdtempSync(path.join(process.cwd(), '.watchtower-packaged-'))
+  // Outside the checkout: a profile inside a Git repository turns off chats without a project (ADR 0047).
+  // The real path keeps profile comparisons stable across /var symlinks and 8.3 short names.
+  const fixtureRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), '.watchtower-packaged-'))
   const profile = path.join(fixtureRoot, `${profilePrefix}profile`)
   const repository = path.join(fixtureRoot, 'repository')
   fs.mkdirSync(profile)
@@ -600,12 +682,22 @@ async function main() {
     const args = [`--user-data-dir=${profile}`]
     if (process.platform === 'linux') args.unshift('--no-sandbox')
     const bootStarted = performance.now()
-    const app = await electron.launch({
-      executablePath,
-      args,
-      env: isolatedLaunchEnvironment(providerFixture.env),
-      timeout: 60000,
-    })
+    const stallReport =
+      process.platform === 'darwin'
+        ? setTimeout(() => reportStalledMacLaunch(executablePath, profile), 45_000)
+        : undefined
+    const app = await electron
+      .launch({
+        executablePath,
+        args,
+        env: isolatedLaunchEnvironment(providerFixture.env),
+        timeout: 60000,
+      })
+      .catch(error => {
+        reportOperationalLog(profile)
+        throw error
+      })
+      .finally(() => clearTimeout(stallReport))
     let workspaceChecked = false
     try {
       const pageErrors = []
@@ -673,7 +765,9 @@ async function main() {
         timeout: 30000,
       })
       await window.getByRole('button', { name: 'Coach & Skills', exact: true }).click()
-      await expect(window.getByPlaceholder('Ask anything or say “craft a skill for …”')).toBeVisible({ timeout: 30000 })
+      await expect(
+        window.getByRole('region', { name: 'Coach & Skills' }).getByRole('textbox', { name: 'Prompt' }),
+      ).toBeVisible({ timeout: 30000 })
       const migratedPayloads = await window.evaluate(async () => {
         const scope = { period: 'lifetime' }
         return {
@@ -1024,6 +1118,10 @@ async function main() {
       console.log(
         `Packaged ${process.platform} boot, RPC/SQL/MCP/export/FX/clear flows, and one reused app/beacon/panel with sandboxed renderers passed.`,
       )
+    } catch (error) {
+      // What the app was doing when a check failed (a queued worker operation, a stalled scan) is only in its log.
+      reportOperationalLog(profile)
+      throw error
     } finally {
       for (const page of app.windows()) {
         await page.evaluate(() => globalThis.rpcProbe?.dispose()).catch(() => {})

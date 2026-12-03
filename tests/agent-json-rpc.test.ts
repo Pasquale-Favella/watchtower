@@ -7,6 +7,7 @@ import {
   JsonRpcFailure,
   jsonRpcLimits,
   type JsonRpcTransport,
+  spawnJsonRpcStdio,
 } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
 
 const encoder = new TextEncoder()
@@ -76,6 +77,23 @@ describe('JSON-RPC client', () => {
     )
     expect(closes).toBe(1)
     expect(results).toEqual(['Failure', 'Failure'])
+  })
+
+  it('confirms cleanup of a real peer that the close signals to exit', async () => {
+    // POSIX closes SIGTERM the peer's group, so it exits by signal rather than with a code.
+    const { NodeServices } = await import('@effect/platform-node')
+    const result = await Effect.runPromise(
+      Effect.exit(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const peer = yield* spawnJsonRpcStdio(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+            yield* peer.close(5000)
+          }),
+        ).pipe(Effect.provide(NodeServices.layer)),
+      ),
+    )
+
+    expect(result._tag).toBe('Success')
   })
 
   it('reports unconfirmed child-process cleanup when the peer does not exit by the deadline', async () => {

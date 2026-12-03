@@ -67,7 +67,8 @@ const fixture = (
   const runtime = ManagedRuntime.make(
     Layer.merge(
       WorkspaceHostLive({
-        closeDeadlineMs: 180,
+        // Generous for loaded CI runners; tests about expiry set their own tight deadline.
+        closeDeadlineMs: 2_000,
         initializationTimeoutMs: 5_000,
         filename: join(directory, `${name}.db`),
         workerPath,

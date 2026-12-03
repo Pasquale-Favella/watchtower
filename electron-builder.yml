@@ -60,7 +60,7 @@ mac:
   # and the merge hard-fails unless those files are declared arch-neutral.
   # NOTE: the schema wants ONE minimatch string (not a list) — a list fails
   # config validation for every target.
-  x64ArchFiles: "**/node_modules/{@openai/codex-darwin-*,@anthropic-ai/claude-agent-sdk-darwin-*,@ff-labs/fff-bin-darwin-*,@yuuang/ffi-rs-darwin-*}/**"
+  x64ArchFiles: "**/node_modules/{@openai/codex-darwin-*,@anthropic-ai/claude-agent-sdk-darwin-*,@ff-labs/fff-bin-darwin-*,@yuuang/ffi-rs-darwin-*,@napi-rs/canvas-darwin-*,node-pty/prebuilds/darwin-*}/**"
   category: public.app-category.developer-tools
   # electron-builder.config.cjs selects Developer ID signing + notarization
   # when credentials exist, and ad-hoc signing otherwise.

@@ -49,6 +49,8 @@ test('document workers load previews while the workspace remains interactive', a
     await dialog.getByRole('option', { name: /^Local folder/ }).click()
     await dialog.getByRole('combobox', { name: 'Project folder', exact: true }).fill(repository)
     await dialog.getByRole('button', { name: /^Add \(/ }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(window.getByRole('combobox', { name: 'Project', exact: true })).toHaveText('repository')
     await window
       .locator('header[aria-label="Chat header"]')
       .getByRole('button', { name: 'Right panel', exact: true })

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 import { invokeRpc } from './rpc-probe'
-import { openSideChatFromPanel, withSideChatWorkspace } from './side-chat-fixture'
+import { openSideChatFromPanel, showConversationDetails, withSideChatWorkspace } from './side-chat-fixture'
 
 test('a side chat takes its title from its first message in the tab, the header, and the side chats list', async () => {
   await withSideChatWorkspace(async window => {
@@ -38,9 +38,7 @@ test('closing a side chat that never ran removes it from the side chats list', a
     const { header, side } = await openSideChatFromPanel(window)
     await side.getByRole('button', { name: 'Close side chat', exact: true }).click()
     await expect(side).toBeHidden()
-    const detailsTrigger = header.getByRole('button', { name: 'Conversation details', exact: true })
-    if ((await detailsTrigger.getAttribute('aria-pressed')) !== 'true') await detailsTrigger.click()
-    await expect(window.locator('#conversation-details-panel')).toBeVisible()
+    await showConversationDetails(window, header)
     await expect(window.getByRole('region', { name: 'Side chats', exact: true })).toHaveCount(0)
   })
 })
@@ -72,9 +70,7 @@ test('deleting a side chat asks first: cancel keeps it, and confirming removes i
       .click()
     await expect(side).toHaveCount(0)
     await expect(panel.getByRole('tab', { name: title, exact: true })).toHaveCount(0)
-    const detailsTrigger = header.getByRole('button', { name: 'Conversation details', exact: true })
-    if ((await detailsTrigger.getAttribute('aria-pressed')) !== 'true') await detailsTrigger.click()
-    await expect(window.locator('#conversation-details-panel')).toBeVisible()
+    await showConversationDetails(window, header)
     await expect(window.getByRole('region', { name: 'Side chats', exact: true })).toHaveCount(0)
   })
 })

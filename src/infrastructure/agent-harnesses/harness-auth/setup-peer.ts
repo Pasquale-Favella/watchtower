@@ -14,6 +14,7 @@ import {
   browserMarker,
 } from '@/infrastructure/agent-harnesses/antigravity/oauth.js'
 import {
+  childExited,
   closeChildProcess,
   JsonRpcClient,
   spawnJsonRpcStdio,
@@ -116,7 +117,7 @@ const spawnSetupProcess = Effect.fn('HarnessAuth.spawnSetupProcess')(function* (
             else yield* Effect.promise(() => terminateProcessGroup(child.pid, 500))
             yield* child.kill()
           }),
-        () => child.exitCode,
+        () => childExited(child),
         1000,
       )
     })

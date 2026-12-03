@@ -23,9 +23,14 @@ test('closing the window backgrounds the app into the orb, which reopens it', as
   await withApp(async ({ app, window }) => {
     await dismissOnboarding(window)
     await switchVertical(window, 'Analytics')
-    // Leave the app on Settings, so the panel's "See overview" has to navigate.
-    await window.getByRole('button', { name: 'Settings', exact: true }).click()
-    await expect(window.getByRole('navigation', { name: 'Settings sections' })).toBeVisible()
+    // Leave the app on Sessions, so the panel's "See overview" has to navigate.
+    await window.getByRole('button', { name: 'Sessions', exact: true }).click()
+    await expect(
+      window
+        .getByRole('textbox', { name: 'Search sessions' })
+        .or(window.getByText('No sessions in this range yet.', { exact: true }))
+        .first(),
+    ).toBeVisible()
 
     // Window-level state: a hidden window's DOM still reads as CSS-visible.
     const surface = (which: Surface) =>

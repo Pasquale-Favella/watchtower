@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 import { dismissOnboarding, launchApp, type LaunchedApp } from './app'
 
@@ -74,6 +74,8 @@ export async function addProjectAndSelectAgent(window: Page, repository: string)
   await dialog.getByRole('option', { name: /^Local folder/ }).click()
   await dialog.getByRole('combobox', { name: 'Project folder', exact: true }).fill(repository)
   await dialog.getByRole('button', { name: /^Add \(/ }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(window.getByRole('combobox', { name: 'Project', exact: true })).toHaveText(basename(repository))
   const newChat = window.getByRole('region', { name: 'New chat', exact: true })
   await newChat.getByRole('button', { name: 'Agent and model', exact: true }).click()
   await window.getByRole('button', { name: 'Gemini CLI', exact: true }).click()
@@ -122,4 +124,15 @@ export async function openSideChatFromPanel(window: Page) {
   const side = panel.getByRole('region', { name: 'Side chat', exact: true })
   await expect(side).toBeVisible()
   return { header, panel, side }
+}
+
+/** Closing the last side chat closes the right panel, which moves the details from a popover to the inline lane.
+ *  A popover opened just before that switch is transient and closes with it, so retry until the details show. */
+export async function showConversationDetails(window: Page, header: Locator): Promise<void> {
+  const trigger = header.getByRole('button', { name: 'Conversation details', exact: true })
+  const details = window.locator('#conversation-details-panel')
+  await expect(async () => {
+    if (!(await details.isVisible()) && (await trigger.getAttribute('aria-pressed')) !== 'true') await trigger.click()
+    await expect(details).toBeVisible({ timeout: 1_000 })
+  }).toPass()
 }

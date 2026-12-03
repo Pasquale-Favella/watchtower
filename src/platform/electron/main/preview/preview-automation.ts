@@ -10,6 +10,8 @@ const MAX_RECORDING_BYTES = 32 * 1024 * 1024
 const MAX_RECORDING_FRAMES = 900
 const DEFAULT_TIMEOUT_MS = 15_000
 const MAX_TIMEOUT_MS = 60_000
+/** A wait check that has not answered by then (an evaluation issued mid-navigation) counts as not matched yet. */
+const WAIT_CHECK_MS = 2_000
 
 type CdpResult = Record<string, unknown>
 type RecordingFrame = { readonly timestamp: number; readonly data: string }
@@ -122,6 +124,10 @@ function keyDefinition(key: string): { key: string; code: string; keyCode: numbe
     }
   }
   throw error('The requested browser key is not supported.')
+}
+
+function delay<T>(ms: number, value: T): Promise<T> {
+  return new Promise(resolve => setTimeout(() => resolve(value), ms))
 }
 
 function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -376,7 +382,11 @@ export function createPreviewAutomation(contents: WebContents): PreviewAutomatio
       const text = input.text ? `document.body?.innerText?.includes(${escapeForExpression(input.text)})` : 'true'
       const url = input.url ? `location.href.includes(${escapeForExpression(input.url)})` : 'true'
       const expression = input.expression ? `!!(${input.expression})` : 'true'
-      const matched = await evaluate(`(${selector}) && (${text}) && (${url}) && (${expression})`, signal)
+      const check = evaluate(`(${selector}) && (${text}) && (${url}) && (${expression})`, signal)
+      // Navigation can destroy the page's context under a check, or leave it unanswered; check again next round.
+      check.catch(() => undefined)
+      const matched = await Promise.race([check.catch(() => false), delay(WAIT_CHECK_MS, false)])
+      if (signal?.aborted) throw error('Browser operation was cancelled.')
       if (matched) return { matched: true }
       await new Promise<void>((resolve, reject) => {
         const done = () => {
@@ -392,7 +402,9 @@ export function createPreviewAutomation(contents: WebContents): PreviewAutomatio
         signal?.addEventListener('abort', abort, { once: true })
       })
     }
-    throw error('The browser page did not reach the requested condition before the timeout.')
+    const seen = evaluate('document.readyState + " " + location.href', signal).catch(() => 'unknown')
+    const page = await Promise.race([seen, delay(WAIT_CHECK_MS, 'unresponsive')])
+    throw error(`The browser page did not reach the requested condition before the timeout (page: ${String(page)}).`)
   }
 
   async function executeOne(

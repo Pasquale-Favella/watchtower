@@ -77,6 +77,27 @@ describe('browser preferences', () => {
     })
   })
 
+  it('defaults the appearance fields for profiles written before they existed, and round-trips them', () => {
+    const storage = new MemoryStorage()
+    storage.value = profile({ theme: 'dark' })
+    const registry = AtomRegistry.make()
+
+    hydratePreferences(registry, storage)
+    expect(registry.get(preferencesAtom)).toMatchObject({ theme: 'dark', accent: 'teal', reduceMotion: false })
+
+    updatePreferences(registry, storage, { accent: 'violet', reduceMotion: true })
+    expect(JSON.parse(storage.value).state).toMatchObject({ theme: 'dark', accent: 'violet', reduceMotion: true })
+  })
+
+  it('rejects an unknown accent colour', () => {
+    const registry = AtomRegistry.make()
+    const storage = new MemoryStorage()
+    updatePreferences(registry, storage, { accent: 'neon' as Preferences['accent'] })
+
+    expect(registry.get(preferencesAtom).accent).toBe('teal')
+    expect(storage.writes).toEqual([])
+  })
+
   it('accepts every persisted OverviewPeriod, including month', () => {
     const storage = new MemoryStorage()
     storage.value = profile({ defaultPeriod: 'month' })
@@ -120,7 +141,7 @@ describe('browser preferences', () => {
     expect(registry.get(preferencesAtom).theme).toBe('dark')
   })
 
-  it('persists exactly the five fields in the existing version zero envelope', () => {
+  it('persists exactly the preference fields in the existing version zero envelope', () => {
     const registry = AtomRegistry.make()
     const storage = new MemoryStorage()
     updatePreferences(registry, storage, { theme: 'dark', onboarded: true })

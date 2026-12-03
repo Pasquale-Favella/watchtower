@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs'
 import { expect, type Locator, test } from '@playwright/test'
 
 import { dismissOnboarding, launchApp, type LaunchedApp } from './app'
-import { addProjectAndSelectAgent, createSideChatFixture, removeSideChatFixture } from './side-chat-fixture'
+import {
+  addProjectAndSelectAgent,
+  createSideChatFixture,
+  removeSideChatFixture,
+  showConversationDetails,
+} from './side-chat-fixture'
 
 async function expectPromptValue(prompt: Locator, expected: string | RegExp): Promise<void> {
   const value = () =>
@@ -87,7 +92,7 @@ test('side chats use the parent snapshot, share its checkout, and bring replies 
     await expect(side).toBeHidden()
     // A side chat that already ran is kept, and reopens from the details panel.
     // Closing the last panel tab hides the panel, so the details open inline rather than as a dialog.
-    if ((await detailsTrigger.getAttribute('aria-pressed')) !== 'true') await detailsTrigger.click()
+    await showConversationDetails(window, header)
     await window
       .getByRole('region', { name: 'Side chats', exact: true })
       .getByRole('button', { name: 'Ask independently in the side chat', exact: true })

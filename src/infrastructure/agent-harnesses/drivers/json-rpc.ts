@@ -80,6 +80,11 @@ export const closeChildProcess = Effect.fn('closeChildProcess')(function* (
     return yield* new JsonRpcFailure({ reason: 'cleanup-unconfirmed' })
 })
 
+/** Resolves once the child has exited. Effect fails `exitCode` for a signal exit, the normal outcome of the POSIX group
+ *  SIGTERM in a close, but that exit is still an observed exit. Only a deadline leaves cleanup unconfirmed. */
+export const childExited = (handle: Pick<ChildProcessHandle, 'exitCode'>): Effect.Effect<void> =>
+  Effect.asVoid(Effect.exit(handle.exitCode))
+
 /** SIGTERM grace before the POSIX group is force-killed. Shorter than the close deadline so the escalation fits in it. */
 const HARNESS_GROUP_GRACE_MS = 500
 
@@ -135,7 +140,7 @@ export const spawnJsonRpcStdio = Effect.fn('spawnJsonRpcStdio')(function* (
         yield* Queue.shutdown(input)
         yield* closeChildProcess(
           () => killHarnessProcess(handle),
-          () => handle.exitCode,
+          () => childExited(handle),
           deadlineMs,
         )
       }),
