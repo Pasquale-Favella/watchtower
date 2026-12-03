@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 
 import { expect, type Locator, type Page } from '@playwright/test'
 
@@ -74,6 +74,8 @@ export async function addProjectAndSelectAgent(window: Page, repository: string)
   await dialog.getByRole('option', { name: /^Local folder/ }).click()
   await dialog.getByRole('combobox', { name: 'Project folder', exact: true }).fill(repository)
   await dialog.getByRole('button', { name: /^Add \(/ }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(window.getByRole('combobox', { name: 'Project', exact: true })).toHaveText(basename(repository))
   const newChat = window.getByRole('region', { name: 'New chat', exact: true })
   await newChat.getByRole('button', { name: 'Agent and model', exact: true }).click()
   await window.getByRole('button', { name: 'Gemini CLI', exact: true }).click()
