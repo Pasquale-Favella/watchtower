@@ -278,6 +278,8 @@ test('composer drives an isolated protocol peer, restores drafts and approval st
     await expect(newChat.getByRole('option', { name: /^\/model\b/ })).toBeVisible()
     await newPrompt.press('Escape')
     await newPrompt.fill('')
+    // The dismissed menu reopens once the editor has seen the prompt empty; a person cannot retype faster than that.
+    await expect(newPrompt).toHaveText('')
     await newPrompt.fill('/mod')
     await expect(newChat.getByRole('option', { name: /^\/model\b/ })).toBeVisible()
     await newPrompt.press('Enter')

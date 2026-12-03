@@ -1,18 +1,7 @@
-import { expect, type Locator, type Page, test } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
 import { invokeRpc } from './rpc-probe'
-import { openSideChatFromPanel, withSideChatWorkspace } from './side-chat-fixture'
-
-/** Closing the last side chat closes the right panel, which moves the details from a popover to the inline lane.
- *  A popover opened just before that switch is transient and closes with it, so retry until the details show. */
-async function showConversationDetails(window: Page, header: Locator): Promise<void> {
-  const trigger = header.getByRole('button', { name: 'Conversation details', exact: true })
-  const details = window.locator('#conversation-details-panel')
-  await expect(async () => {
-    if (!(await details.isVisible()) && (await trigger.getAttribute('aria-pressed')) !== 'true') await trigger.click()
-    await expect(details).toBeVisible({ timeout: 1_000 })
-  }).toPass()
-}
+import { openSideChatFromPanel, showConversationDetails, withSideChatWorkspace } from './side-chat-fixture'
 
 test('a side chat takes its title from its first message in the tab, the header, and the side chats list', async () => {
   await withSideChatWorkspace(async window => {
