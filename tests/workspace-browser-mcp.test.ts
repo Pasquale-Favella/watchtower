@@ -66,6 +66,12 @@ class FakeBrowserView implements WorkspacePreviewView {
     input: WorkspaceBrowserInput,
     signal?: AbortSignal,
   ): Promise<unknown> {
+    if (operation === 'waitFor' && input.text === 'own-timeout') {
+      // Like the page automation: the wait fails with its own reason once its own limit passes.
+      await new Promise(resolve => setTimeout(resolve, input.timeoutMs ?? 0))
+      if (signal?.aborted) throw new Error('Browser operation was cancelled.')
+      throw new Error('The browser page did not reach the requested condition before the timeout (page: loading).')
+    }
     if (operation === 'waitFor' && input.text === 'block') {
       this.automationStarted = true
       return new Promise((_, reject) => {
@@ -335,6 +341,31 @@ describe('task-scoped browser MCP endpoint', () => {
       void blocked.catch(() => undefined)
     } finally {
       await transport.close().catch(() => undefined)
+      manager.dispose()
+    }
+  })
+
+  it('lets an operation report its own timeout instead of being cut off at the same moment', async () => {
+    const { manager, host } = makeHarness()
+    const { scope, browserMcp } = await openMcpEndpoint(manager, host)
+    const { client, transport } = mcpClient(browserMcp.url, browserMcp.token)
+    await client.connect(transport)
+    try {
+      const opened = await client.callTool(
+        { name: 'preview_open', arguments: { url: 'https://example.com/' } },
+        CallToolResultSchema,
+      )
+      const tab = JSON.parse(textContent(opened)) as { tabId: string }
+      const waited = await client.callTool(
+        { name: 'preview_wait_for', arguments: { tabId: tab.tabId, text: 'own-timeout', timeoutMs: 200 } },
+        CallToolResultSchema,
+      )
+
+      expect(waited.isError).toBe(true)
+      expect(textContent(waited)).toContain('did not reach the requested condition')
+    } finally {
+      await client.close()
+      await Effect.runPromise(Scope.close(scope, Exit.void))
       manager.dispose()
     }
   })

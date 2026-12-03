@@ -96,6 +96,14 @@ export interface BrowserMcpScope {
   readonly control?: { busy: boolean }
 }
 
+/** Operations enforce their own time limit (the page automation caps it at 60 s) and fail with a specific reason; the
+ *  endpoint's deadline only backs that up, so it runs a little longer instead of cutting the operation off at the same
+ *  moment with a generic cancellation. */
+const TOOL_DEADLINE_GRACE_MS = 5_000
+function toolDeadlineMs(timeoutMs: number | undefined): number {
+  return Math.min(timeoutMs ?? 15_000, 60_000) + TOOL_DEADLINE_GRACE_MS
+}
+
 export function createBrowserMcpServer(scope: BrowserMcpScope): Server {
   const server = new Server({ name: 'watchtower-browser', version: '1.0.0' }, { capabilities: { tools: {} } })
   const control = scope.control ?? { busy: false }
@@ -113,7 +121,11 @@ export function createBrowserMcpServer(scope: BrowserMcpScope): Server {
       const input: WorkspaceBrowserInput = decoded.success
       control.busy = true
       try {
-        const signal = AbortSignal.any([scope.signal, extra.signal, AbortSignal.timeout(input.timeoutMs ?? 15_000)])
+        const signal = AbortSignal.any([
+          scope.signal,
+          extra.signal,
+          AbortSignal.timeout(toolDeadlineMs(input.timeoutMs)),
+        ])
         const result = await runBrowserTool(scope, request.params.name, input, signal)
         if (signal.aborted) throw browserError('Browser operation was interrupted or exceeded its time limit.')
         if (request.params.name === 'preview_snapshot') {

@@ -342,4 +342,40 @@ describe('Electron preview automation', () => {
     expect(calls.some(call => call.method === 'Overlay.setInspectMode' && call.params.mode === 'none')).toBe(true)
     automation.dispose()
   })
+
+  it('keeps waiting past a page evaluation that never answers, such as one issued mid-navigation', async () => {
+    let checks = 0
+    const { contents } = makeContents({
+      sendCommand: async (method, params) => {
+        if (method !== 'Runtime.evaluate') return {}
+        const expression = String(params.expression ?? '')
+        if (!expression.includes('#name')) return { result: { value: true } }
+        checks += 1
+        if (checks === 1) return new Promise(() => undefined)
+        return { result: { value: checks >= 3 } }
+      },
+    })
+    const automation = createPreviewAutomation(contents)
+
+    await expect(automation.execute('waitFor', { selector: '#name', timeoutMs: 10_000 })).resolves.toEqual({
+      matched: true,
+    })
+    expect(checks).toBeGreaterThanOrEqual(3)
+  }, 15_000)
+
+  it('names the page state it last saw when the wait times out', async () => {
+    const { contents } = makeContents({
+      sendCommand: async (method, params) => {
+        if (method !== 'Runtime.evaluate') return {}
+        const expression = String(params.expression ?? '')
+        if (expression.includes('readyState')) return { result: { value: 'loading https://slow.test/' } }
+        return { result: { value: false } }
+      },
+    })
+    const automation = createPreviewAutomation(contents)
+
+    await expect(automation.execute('waitFor', { selector: '#name', timeoutMs: 300 })).rejects.toThrow(
+      /before the timeout.*loading https:\/\/slow\.test\//,
+    )
+  })
 })
