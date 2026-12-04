@@ -244,7 +244,8 @@ describe('Cursor native Effect stream', () => {
   it('closes its database and preserves the SQLite busy cause on failure', async () => {
     hooks.failRead = true
     await expect(Effect.runPromise(Stream.runCollect(nativeStream()))).rejects.toMatchObject({
-      _tag: 'CursorDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'cursor',
       cause: hooks.busyError,
     })
     expect(hooks.closeCount).toBe(1)

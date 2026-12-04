@@ -21,9 +21,9 @@ import {
   blobToText,
   isSqliteAvailable,
   isSqliteBusyError,
-  openDatabase,
   type SqliteDatabase,
 } from '@/infrastructure/ingestion/sqlite.js'
+import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
@@ -46,26 +46,16 @@ export function getCursorTimeFloor(dateRange?: DateRange, now = new Date()): str
 
 const CURSOR_COST_MODEL = 'claude-sonnet-4-5'
 
-class CursorDatabaseError extends Schema.TaggedError<CursorDatabaseError>()('CursorDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
-function databaseError(operation: CursorDatabaseError['operation'], cause: unknown): CursorDatabaseError {
-  const error = cause instanceof Error ? cause : new Error(String(cause), { cause })
-  return new CursorDatabaseError({ operation, cause: error, message: error.message })
-}
+const sqlite = makeProviderSqlite('cursor')
+const openCursorDatabase = sqlite.openOwned
+const closeCursorDatabase = sqlite.closeOwned
 
 function queryCursorRows(
   db: SqliteDatabase,
   sql: string,
   params?: ReadonlyArray<unknown>,
-): Effect.Effect<unknown[], CursorDatabaseError> {
-  return Effect.try({
-    try: () => db.query<Record<string, unknown>>(sql, params ? [...params] : undefined),
-    catch: cause => databaseError('read', cause),
-  })
+): Effect.Effect<unknown[], ProviderDatabaseError> {
+  return sqlite.query(db, sql, params)
 }
 
 const modelDisplayNames: Record<string, string> = {
@@ -295,7 +285,7 @@ const loadWorkspaceMapEffect = Effect.fnUntraced(function* (
 
     const rows = yield* Effect.acquireUseRelease(
       openCursorDatabase(wsDbPath).pipe(
-        Effect.catchTag('CursorDatabaseError', error =>
+        Effect.catchTag('ProviderDatabaseError', error =>
           isSqliteBusyError(error) ? Effect.fail(error) : Effect.succeed(null),
         ),
       ),
@@ -305,7 +295,7 @@ const loadWorkspaceMapEffect = Effect.fnUntraced(function* (
               owned.db,
               "SELECT value FROM ItemTable WHERE key IN ('composer.composerData', 'composer.composerHeaders')",
             ).pipe(
-              Effect.catchTag('CursorDatabaseError', error =>
+              Effect.catchTag('ProviderDatabaseError', error =>
                 isSqliteBusyError(error) ? Effect.fail(error) : Effect.succeed([]),
               ),
             )
@@ -554,7 +544,7 @@ const scanBubblesPagedEffect = Effect.fnUntraced(function* (
   db: SqliteDatabase,
   timeFloor: string,
   budget: number,
-): Effect.fn.Return<{ rows: BubbleRow[]; truncated: boolean; skipped: number }, CursorDatabaseError> {
+): Effect.fn.Return<{ rows: BubbleRow[]; truncated: boolean; skipped: number }, ProviderDatabaseError> {
   const BATCH = 25_000
   const collected: BubbleRow[] = []
   let beforeRowId = Number.MAX_SAFE_INTEGER
@@ -822,7 +812,7 @@ const decodeBubbleCountRow = Schema.decodeUnknownResult(bubbleCountRowSchema)
 
 const validateCursorSchema = Effect.fnUntraced(function* (
   db: SqliteDatabase,
-): Effect.fn.Return<boolean, CursorDatabaseError> {
+): Effect.fn.Return<boolean, ProviderDatabaseError> {
   const result = yield* Effect.result(queryCursorRows(db, 'SELECT 1 FROM cursorDiskKV LIMIT 0'))
   if (Result.isFailure(result)) {
     if (isSqliteBusyError(result.failure)) return yield* Effect.fail(result.failure)
@@ -834,7 +824,7 @@ const validateCursorSchema = Effect.fnUntraced(function* (
 const readCursorFacts = Effect.fnUntraced(function* (
   db: SqliteDatabase,
   timeFloor: string,
-): Effect.fn.Return<CursorFacts, CursorDatabaseError> {
+): Effect.fn.Return<CursorFacts, ProviderDatabaseError> {
   const countResult = yield* Effect.result(
     queryCursorRows(db, "SELECT COUNT(*) as cnt FROM cursorDiskKV WHERE key LIKE 'bubbleId:%'"),
   )
@@ -870,7 +860,7 @@ const readCursorFacts = Effect.fnUntraced(function* (
 
   const readOptionalRows = (sql: string, params?: ReadonlyArray<unknown>) =>
     queryCursorRows(db, sql, params).pipe(
-      Effect.catchTag('CursorDatabaseError', error =>
+      Effect.catchTag('ProviderDatabaseError', error =>
         isSqliteBusyError(error) ? Effect.fail(error) : Effect.succeed([]),
       ),
     )
@@ -1146,26 +1136,6 @@ function parseBubbles(
   return { calls: results }
 }
 
-type OwnedDatabase = { readonly db: SqliteDatabase; closed: boolean }
-
-function openCursorDatabase(path: string): Effect.Effect<OwnedDatabase, CursorDatabaseError> {
-  return Effect.try({
-    try: () => ({ db: openDatabase(path), closed: false }),
-    catch: cause => databaseError('open', cause),
-  })
-}
-
-function closeCursorDatabase(owned: OwnedDatabase): Effect.Effect<void, CursorDatabaseError> {
-  return Effect.suspend(() => {
-    if (owned.closed) return Effect.void
-    owned.closed = true
-    return Effect.try({
-      try: () => owned.db.close(),
-      catch: cause => databaseError('close', cause),
-    })
-  })
-}
-
 const decodeCachedCalls = Schema.decodeUnknownResult(Schema.Array(parsedProviderCallSchema))
 
 function matchesWorkspaceFilter(
@@ -1244,15 +1214,12 @@ function createParser(
             )
           }
 
-          const acquired = yield* Effect.acquireRelease(
-            openCursorDatabase(dbPath).pipe(
-              Effect.catchTag('CursorDatabaseError', error => {
-                if (isSqliteBusyError(error)) return Effect.fail(error)
-                reportProviderIssue('cursor', fileErrorCode(error.cause, 'db-open-failed'))
-                return Effect.succeed(null)
-              }),
-            ),
-            owned => (owned ? closeCursorDatabase(owned).pipe(Effect.orDie) : Effect.void),
+          const acquired = yield* sqlite.acquire(dbPath).pipe(
+            Effect.catchTag('ProviderDatabaseError', error => {
+              if (isSqliteBusyError(error)) return Effect.fail(error)
+              reportProviderIssue('cursor', fileErrorCode(error.cause, 'db-open-failed'))
+              return Effect.succeed(null)
+            }),
           )
           if (!acquired) return Stream.empty
 
@@ -1272,7 +1239,7 @@ function createParser(
                 return new Date().toISOString()
               }
             },
-            catch: cause => databaseError('read', cause),
+            catch: cause => sqlite.error('read', cause),
           })
           const facts = yield* readCursorFacts(acquired.db, timeFloor)
           const extracted = parseBubbles(

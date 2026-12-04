@@ -15,7 +15,11 @@ import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
-import { openDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import {
+  isProviderDatabaseError,
+  makeProviderSqlite,
+  toError,
+} from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
@@ -97,11 +101,7 @@ const decodeString = Schema.decodeUnknownResult(Schema.String)
 const decodeOptionalSummaryField = Schema.decodeUnknownResult(Schema.NullOr(Schema.String))
 const decodeSummaryTimestamp = Schema.decodeUnknownResult(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite])))
 
-class CursorAgentDatabaseError extends Schema.TaggedError<CursorAgentDatabaseError>()('CursorAgentDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
+const sqlite = makeProviderSqlite('cursor-agent')
 
 const CONVERSATION_SUMMARY_QUERY = `
   SELECT model, updatedAt
@@ -209,15 +209,6 @@ function toConversationId(transcriptPath: string): string {
   const filename = transcriptStem(transcriptPath)
   if (filename.length === 36 && UUID_LIKE.test(filename)) return filename
   return createHash('sha1').update(transcriptPath).digest('hex').slice(0, 16)
-}
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function databaseError(operation: CursorAgentDatabaseError['operation'], cause: unknown): CursorAgentDatabaseError {
-  const error = toError(cause)
-  return new CursorAgentDatabaseError({ operation, cause: error, message: error.message })
 }
 
 function isScanAborted(error: Error): boolean {
@@ -495,18 +486,17 @@ const readSummary = Effect.fnUntraced(
     yield* checkScanAbort(signal)
     const result = yield* Effect.result(
       Effect.acquireUseRelease(
-        Effect.try({ try: () => openDatabase(dbPath), catch: cause => databaseError('open', cause) }),
+        sqlite.open(dbPath),
         db =>
-          Effect.try({
-            try: () => db.query(CONVERSATION_SUMMARY_QUERY, [conversationId]),
-            catch: cause => databaseError('read', cause),
-          }).pipe(Effect.catchTag('CursorAgentDatabaseError', () => Effect.succeed([]))),
-        db => Effect.try({ try: () => db.close(), catch: cause => databaseError('close', cause) }),
+          sqlite
+            .query(db, CONVERSATION_SUMMARY_QUERY, [conversationId])
+            .pipe(Effect.catchTag('ProviderDatabaseError', () => Effect.succeed([]))),
+        sqlite.close,
       ),
     )
     yield* checkScanAbort(signal)
     if (Result.isFailure(result)) {
-      if (result.failure instanceof CursorAgentDatabaseError && result.failure.operation === 'close') {
+      if (isProviderDatabaseError(result.failure, 'close')) {
         return yield* Effect.fail(result.failure)
       }
       return { invalidModel: false }
@@ -537,7 +527,7 @@ const readSummary = Effect.fnUntraced(
     return { summary, invalidModel: false }
   },
   Effect.catch(error =>
-    isScanAborted(error) || (error instanceof CursorAgentDatabaseError && error.operation === 'close')
+    isScanAborted(error) || isProviderDatabaseError(error, 'close')
       ? Effect.fail(error)
       : Effect.succeed(noSummaryRead()),
   ),

@@ -15,9 +15,9 @@ import {
   blobToText,
   isSqliteAvailable,
   isSqliteBusyError,
-  openDatabase,
   type SqliteDatabase,
 } from '@/infrastructure/ingestion/sqlite.js'
+import { makeProviderSqlite, tableIsReadable, toError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import {
   buildAssistantCallResult,
   decodeMessageRole,
@@ -300,55 +300,6 @@ export type SqliteProviderConfig = {
   generations: readonly SqliteGeneration[]
 }
 
-class SqliteFamilyError extends Schema.TaggedError<SqliteFamilyError>()('SqliteFamilyError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-  code: Schema.optional(Schema.String),
-  errcode: Schema.optional(Schema.Number),
-}) {}
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function databaseError(operation: SqliteFamilyError['operation'], cause: unknown): SqliteFamilyError {
-  const error = toError(cause) as Error & { code?: unknown; errcode?: unknown }
-  return new SqliteFamilyError({
-    operation,
-    cause: error,
-    message: error.message,
-    ...(typeof error.code === 'string' ? { code: error.code } : {}),
-    ...(typeof error.errcode === 'number' ? { errcode: error.errcode } : {}),
-  })
-}
-
-const sourceRows = Effect.fnUntraced(function* <A>(
-  path: string,
-  read: (db: SqliteDatabase) => A,
-): Effect.fn.Return<A, SqliteFamilyError> {
-  const readResult = yield* Effect.acquireUseRelease(
-    Effect.try({
-      try: () => openDatabase(path),
-      catch: cause => databaseError('open', cause),
-    }),
-    db => Effect.result(Effect.try({ try: () => read(db), catch: cause => databaseError('read', cause) })),
-    db => Effect.try({ try: () => db.close(), catch: cause => databaseError('close', cause) }),
-  )
-  if (Result.isFailure(readResult)) return yield* Effect.fail(readResult.failure)
-  return readResult.success
-})
-
-type SourceDatabase = { db: SqliteDatabase; closed: boolean }
-
-function closeSourceDatabase(source: SourceDatabase): Effect.Effect<void, SqliteFamilyError> {
-  return Effect.suspend(() => {
-    if (source.closed) return Effect.void
-    source.closed = true
-    return Effect.try({ try: () => source.db.close(), catch: cause => databaseError('close', cause) })
-  })
-}
-
 const LEGACY_MESSAGES_SQL = `WITH RECURSIVE session_tree(id) AS (
             SELECT id FROM session WHERE id = ?
             UNION
@@ -437,30 +388,6 @@ const V2_SESSION_DIR_SQL = `SELECT CAST(directory AS BLOB) AS directory FROM ses
 const V2_HAS_SESSION_SQL = `SELECT id FROM session_v2 WHERE id = ?`
 
 const V2_PROJECTION_SQL = `SELECT id, CAST(directory AS BLOB) AS directory, CAST(title AS BLOB) AS title, time_created FROM session_v2 WHERE time_archived IS NULL AND parent_id IS NULL ORDER BY time_created DESC`
-
-/// Whether a table exists AND can be read, from a COMPLETE statement the
-/// generation supplied. It takes a finished statement rather than a table name
-/// precisely so this helper cannot grow the habit the old shared probe had: the
-/// name is nowhere in scope to be concatenated into a query.
-///
-/// A `SELECT 1 … LIMIT 1` rather than a bare `sqlite_master` lookup, for two
-/// reasons: a table can be listed while its btree is corrupt, and a generation
-/// owning it would then be selected and throw out of the unguarded parse loop;
-/// and one row costs the same on an empty table and a multi-million-row one,
-/// which `SELECT COUNT(*)` does not.
-///
-/// A locked DB is not an empty one. Swallowing the busy error here would mark a
-/// live-but-busy schema as absent, so the whole scan for this file would be
-/// recorded as an empty (fully scanned) period — hence the re-throw.
-function tableIsReadable(db: SqliteDatabase, statement: string): boolean {
-  try {
-    db.query<{ one: number }>(statement)
-    return true
-  } catch (err) {
-    if (isSqliteBusyError(err)) throw err
-    return false
-  }
-}
 
 function decodeRecord(value: unknown): Record<string, unknown> | null {
   const decoded = decodeObject(value)
@@ -813,6 +740,7 @@ export function createSqliteSessionParser(
   const segments = source.path.split(':')
   const sessionId = segments[segments.length - 1]!
   const dbPath = segments.slice(0, -1).join(':')
+  const sqlite = makeProviderSqlite(config.providerName)
 
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
     Stream.scoped(
@@ -824,18 +752,14 @@ export function createSqliteSessionParser(
             return Stream.empty
           }
 
-          const acquired = yield* Effect.acquireRelease(
-            Effect.try({ try: () => openDatabase(dbPath), catch: cause => databaseError('open', cause) }).pipe(
-              Effect.catchTag('SqliteFamilyError', error => {
-                if (error.operation === 'open') {
-                  reportProviderIssue(config.displayName, fileErrorCode(error.cause, 'db-open-failed'))
-                  return Effect.succeed(null)
-                }
-                return Effect.fail(error)
-              }),
-              Effect.map(db => (db ? { db, closed: false } : null)),
-            ),
-            source => (source ? closeSourceDatabase(source).pipe(Effect.orDie) : Effect.void),
+          const acquired = yield* sqlite.acquire(dbPath).pipe(
+            Effect.catchTag('ProviderDatabaseError', error => {
+              if (error.operation === 'open') {
+                reportProviderIssue(config.displayName, fileErrorCode(error.cause, 'db-open-failed'))
+                return Effect.succeed(null)
+              }
+              return Effect.fail(error)
+            }),
           )
           if (!acquired) return Stream.empty
           const db = acquired.db
@@ -854,12 +778,12 @@ export function createSqliteSessionParser(
                   const normalized = generation.normalizeMessages(db, sessionId)
                   return { generation, sessionDir, ...normalized }
                 },
-                catch: cause => databaseError('read', cause),
+                catch: cause => sqlite.error('read', cause),
               }),
             ),
-            Effect.catch(error => closeSourceDatabase(acquired).pipe(Effect.andThen(Effect.fail(error)))),
+            Effect.catch(error => sqlite.closeOwned(acquired).pipe(Effect.andThen(Effect.fail(error)))),
           )
-          if (!initialized) return Stream.fromEffectDrain(closeSourceDatabase(acquired))
+          if (!initialized) return Stream.fromEffectDrain(sqlite.closeOwned(acquired))
 
           const currentUserMessageBySession = new Map<string, string>()
           let yieldCount = 0
@@ -966,7 +890,7 @@ export function createSqliteSessionParser(
               if (yieldCount === 0 && initialized.messages.length > 0) {
                 const sessionTokens = yield* Effect.try({
                   try: () => initialized.generation.readSessionTotals(db, sessionId),
-                  catch: cause => databaseError('read', cause),
+                  catch: cause => sqlite.error('read', cause),
                 })
                 yield* checkScanAbort(signal)
                 if (sessionTokens && (sessionTokens.cost > 0 || sessionTokens.input > 0 || sessionTokens.output > 0)) {
@@ -1033,10 +957,10 @@ export function createSqliteSessionParser(
           // scope finalizer is the fallback for early stop or interruption.
           return Stream.concat(
             Stream.concat(messageStream, fallbackStream),
-            Stream.fromEffectDrain(closeSourceDatabase(acquired)),
+            Stream.fromEffectDrain(sqlite.closeOwned(acquired)),
           ).pipe(
             Stream.catch(error =>
-              Stream.fromEffect(closeSourceDatabase(acquired).pipe(Effect.andThen(Effect.fail(error)))),
+              Stream.fromEffect(sqlite.closeOwned(acquired).pipe(Effect.andThen(Effect.fail(error)))),
             ),
           )
         }),
@@ -1085,17 +1009,20 @@ export const discoverSqliteSessionsEffect = Effect.fnUntraced(function* (
     .filter(file => file.startsWith(config.dbFilePrefix) && file.endsWith('.db'))
     .map(file => join(config.dbDir, file))
   const sessions: SessionSource[] = []
+  const sqlite = makeProviderSqlite(config.providerName)
 
   for (const dbPath of dbPaths) {
     yield* checkScanAbort(context?.signal)
-    const rows = yield* sourceRows(dbPath, db => {
-      const available = availableGenerations(db, config.generations)
-      return available.length === 0 ? [] : projectAvailableGenerations(db, available)
-    }).pipe(
-      Effect.catchTag('SqliteFamilyError', error =>
-        error.operation === 'close' ? Effect.fail(toError(error.cause)) : Effect.succeed([]),
-      ),
-    )
+    const rows = yield* sqlite
+      .withDatabase(dbPath, db => {
+        const available = availableGenerations(db, config.generations)
+        return available.length === 0 ? [] : projectAvailableGenerations(db, available)
+      })
+      .pipe(
+        Effect.catchTag('ProviderDatabaseError', error =>
+          error.operation === 'close' ? Effect.fail(toError(error.cause)) : Effect.succeed([]),
+        ),
+      )
     yield* checkScanAbort(context?.signal)
     for (const row of rows) {
       const dir = blobToText(row.directory)

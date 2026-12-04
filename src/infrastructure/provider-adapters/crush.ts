@@ -12,7 +12,12 @@ import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/f
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import { blobToText, isSqliteAvailable, openDatabase, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import {
+  isProviderDatabaseError,
+  makeProviderSqlite,
+  toError,
+} from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -55,13 +60,7 @@ const decodeRegistryJson = Schema.decodeUnknownResult(Schema.fromJsonString(Sche
 type ProjectEntry = Schema.Schema.Type<typeof registryEntrySchema>
 type SessionRow = Schema.Schema.Type<typeof sessionRowSchema>
 
-class CrushDatabaseError extends Schema.TaggedError<CrushDatabaseError>()('CrushDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
-type OwnedDatabase = { db: SqliteDatabase; closed: boolean }
+const sqlite = makeProviderSqlite('crush')
 
 export function getRegistryPath(paths?: AppPaths): string {
   const explicit = overrideFor(paths, 'CRUSH_GLOBAL_DATA')
@@ -113,30 +112,10 @@ function sanitizeProject(path: string): string {
   return path.replace(/^\//, '').replace(/\//g, '-')
 }
 
-function databaseError(operation: CrushDatabaseError['operation'], cause: unknown): CrushDatabaseError {
-  const error = cause instanceof Error ? cause : new Error(String(cause), { cause })
-  return new CrushDatabaseError({ operation, cause: error, message: error.message })
-}
-
-function closeDatabase(source: OwnedDatabase): Effect.Effect<void, CrushDatabaseError> {
-  return Effect.suspend(() => {
-    if (source.closed) return Effect.void
-    source.closed = true
-    return Effect.try({ try: () => source.db.close(), catch: cause => databaseError('close', cause) })
-  })
-}
+const closeDatabase = sqlite.closeOwned
 
 function validateSchema(db: SqliteDatabase): Effect.Effect<boolean> {
-  return Effect.try({
-    try: () => {
-      db.query('SELECT 1 FROM sessions WHERE 0')
-      db.query('SELECT 1 FROM messages WHERE 0')
-    },
-    catch: cause => databaseError('read', cause),
-  }).pipe(
-    Effect.as(true),
-    Effect.catch(() => Effect.succeed(false)),
-  )
+  return sqlite.hasTables(db, ['SELECT 1 FROM sessions WHERE 0', 'SELECT 1 FROM messages WHERE 0'])
 }
 
 function epochSecondsToIso(value: unknown): string {
@@ -145,38 +124,30 @@ function epochSecondsToIso(value: unknown): string {
   return new Date(decoded.success * 1000).toISOString()
 }
 
-function dominantModel(db: SqliteDatabase, sessionId: string): Effect.Effect<string, CrushDatabaseError> {
-  return Effect.try({
-    try: () =>
-      db.query(
-        `SELECT CAST(model AS BLOB) AS model FROM messages
+function dominantModel(db: SqliteDatabase, sessionId: string): Effect.Effect<string> {
+  return sqlite
+    .query(
+      db,
+      `SELECT CAST(model AS BLOB) AS model FROM messages
          WHERE session_id = ? AND model IS NOT NULL AND model <> ''
          GROUP BY model
          ORDER BY COUNT(*) DESC
          LIMIT 1`,
-        [sessionId],
-      ),
-    catch: cause => databaseError('read', cause),
-  }).pipe(
-    Effect.map(rows => {
-      const decoded = decodeModelRow(rows[0])
-      return Result.isSuccess(decoded) && decoded.success.model ? blobToText(decoded.success.model) : 'unknown'
-    }),
-    Effect.catch(() => Effect.succeed('unknown')),
-  )
+      [sessionId],
+    )
+    .pipe(
+      Effect.map(rows => {
+        const decoded = decodeModelRow(rows[0])
+        return Result.isSuccess(decoded) && decoded.success.model ? blobToText(decoded.success.model) : 'unknown'
+      }),
+      Effect.catch(() => Effect.succeed('unknown')),
+    )
 }
 
 function splitSourcePath(path: string): { dbPath: string; sessionId: string } {
   const segments = path.split(':')
   const sessionId = segments.pop() ?? ''
   return { dbPath: segments.join(':'), sessionId }
-}
-
-function openDatabaseEffect(path: string): Effect.Effect<OwnedDatabase, CrushDatabaseError> {
-  return Effect.try({
-    try: () => ({ db: openDatabase(path), closed: false }),
-    catch: cause => databaseError('open', cause),
-  })
 }
 
 function discoveryRows(db: SqliteDatabase): Record<string, unknown>[] {
@@ -208,15 +179,12 @@ const discoverFromDb = Effect.fnUntraced(function* (
 
   const acquired = yield* Effect.result(
     Effect.acquireUseRelease(
-      openDatabaseEffect(dbPath),
+      sqlite.openOwned(dbPath),
       source =>
         Effect.result(
           Effect.gen(function* () {
             if (!(yield* validateSchema(source.db))) return []
-            const rows = yield* Effect.try({
-              try: () => discoveryRows(source.db),
-              catch: cause => databaseError('read', cause),
-            })
+            const rows = yield* sqlite.read(() => discoveryRows(source.db))
             return rows.flatMap(raw => {
               const decoded = decodeDiscoveredSessionRow(raw)
               if (Result.isFailure(decoded)) return []
@@ -231,7 +199,7 @@ const discoverFromDb = Effect.fnUntraced(function* (
 
   yield* checkScanAbort(signal)
   if (Result.isFailure(acquired)) {
-    if (acquired.failure instanceof CrushDatabaseError && acquired.failure.operation === 'close') {
+    if (isProviderDatabaseError(acquired.failure, 'close')) {
       return yield* Effect.fail(acquired.failure)
     }
     return []
@@ -274,37 +242,31 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
             return Stream.empty
           }
 
-          const acquired = yield* Effect.acquireRelease(
-            openDatabaseEffect(split.dbPath).pipe(
-              Effect.catchTag('CrushDatabaseError', error => {
-                if (error.operation === 'open') {
-                  reportProviderIssue('crush', fileErrorCode(error.cause, 'db-open-failed'))
-                  return Effect.succeed(null)
-                }
-                return Effect.fail(error)
-              }),
-            ),
-            database => (database ? closeDatabase(database).pipe(Effect.orDie) : Effect.void),
+          const acquired = yield* sqlite.acquire(split.dbPath).pipe(
+            Effect.catchTag('ProviderDatabaseError', error => {
+              if (error.operation === 'open') {
+                reportProviderIssue('crush', fileErrorCode(error.cause, 'db-open-failed'))
+                return Effect.succeed(null)
+              }
+              return Effect.fail(error)
+            }),
           )
           if (!acquired) return Stream.empty
           const db = acquired.db
           if (!(yield* validateSchema(db))) return Stream.fromEffectDrain(closeDatabase(acquired))
           yield* checkScanAbort(signal)
 
-          const rows = yield* Effect.try({
-            try: () =>
-              db.query(
-                `SELECT ${sqliteValueProjection('prompt_tokens')},
+          const rows = yield* sqlite.query(
+            db,
+            `SELECT ${sqliteValueProjection('prompt_tokens')},
                         ${sqliteValueProjection('completion_tokens')},
                         ${sqliteValueProjection('cost')},
                         ${sqliteValueProjection('created_at')},
                         ${sqliteValueProjection('updated_at')}
                  FROM sessions
                  WHERE id = ? AND parent_session_id IS NULL`,
-                [split.sessionId],
-              ),
-            catch: cause => databaseError('read', cause),
-          })
+            [split.sessionId],
+          )
           yield* checkScanAbort(signal)
           const decoded = decodeSessionRow(rows[0])
           if (Result.isFailure(decoded)) return Stream.fromEffectDrain(closeDatabase(acquired))
@@ -343,7 +305,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
           const costUSD = yield* Effect.try({
             try: () =>
               recordedCost > 0 ? recordedCost : pricing.calculateCost(model, inputTokens, outputTokens, 0, 0, 0),
-            catch: cause => (cause instanceof Error ? cause : new Error(String(cause), { cause })),
+            catch: toError,
           })
           const call: ParsedProviderCall = {
             provider: 'crush',

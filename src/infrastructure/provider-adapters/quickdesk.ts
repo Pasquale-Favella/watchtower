@@ -16,7 +16,12 @@ import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control
 import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
-import { blobToText, isSqliteAvailable, openDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { blobToText, isSqliteAvailable } from '@/infrastructure/ingestion/sqlite.js'
+import {
+  isProviderDatabaseError,
+  makeProviderSqlite,
+  toError,
+} from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
@@ -89,11 +94,7 @@ export class QuickdeskScanReads extends Context.Service<QuickdeskScanReads, Quic
 
 type SqlRow = Record<string, unknown>
 
-class QuickdeskDatabaseError extends Schema.TaggedError<QuickdeskDatabaseError>()('QuickdeskDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
+const sqlite = makeProviderSqlite('quickdesk')
 
 const objectSchema = Schema.Record(Schema.String, Schema.Unknown)
 const profileManifestSchema = Schema.Struct({ entries: Schema.optional(Schema.Array(Schema.Unknown)) })
@@ -127,15 +128,6 @@ const decodeSqlNameRow = Schema.decodeUnknownResult(sqlNameRowSchema)
 const decodeSessionRow = Schema.decodeUnknownResult(sessionRowSchema)
 const decodeMessageRow = Schema.decodeUnknownResult(messageRowSchema)
 const decodeToolNameArray = Schema.decodeUnknownResult(Schema.fromJsonString(toolNameArraySchema))
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function databaseError(operation: QuickdeskDatabaseError['operation'], cause: unknown): QuickdeskDatabaseError {
-  const error = toError(cause)
-  return new QuickdeskDatabaseError({ operation, cause: error, message: error.message })
-}
 
 function quickworkHome(override?: string, paths?: AppPaths): string {
   return resolve(override || overrideFor(paths, 'QUICKWORK_HOME') || join(homedir(), '.quickwork'))
@@ -394,20 +386,14 @@ const loadDatabaseSnapshot = Effect.fnUntraced(function* (
 
   const result = yield* Effect.result(
     Effect.acquireUseRelease(
-      Effect.try({
-        try: () => openDatabase(join(basePath, 'sessions', 'sessions.db')),
-        catch: cause => databaseError('open', cause),
-      }),
-      db =>
-        Effect.result(
-          Effect.try({ try: () => readDatabaseSnapshot(db), catch: cause => databaseError('read', cause) }),
-        ),
-      db => Effect.try({ try: () => db.close(), catch: cause => databaseError('close', cause) }),
+      sqlite.open(join(basePath, 'sessions', 'sessions.db')),
+      db => Effect.result(sqlite.read(() => readDatabaseSnapshot(db))),
+      sqlite.close,
     ),
   )
   yield* checkScanAbort(signal)
   if (Result.isFailure(result)) {
-    if (result.failure instanceof QuickdeskDatabaseError && result.failure.operation === 'close') {
+    if (isProviderDatabaseError(result.failure, 'close')) {
       return yield* Effect.fail(toError(result.failure.cause))
     }
     return empty

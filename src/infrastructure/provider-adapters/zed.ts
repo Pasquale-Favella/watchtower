@@ -11,7 +11,8 @@ import { fileErrorCode, queueLogRecord, reportProviderIssue } from '@/infrastruc
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { checkScanAbort } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
-import { isSqliteAvailable, openDatabase, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { makeProviderSqlite, type OwnedDatabase } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -340,29 +341,8 @@ function threadStream(
   )
 }
 
-class ZedDatabaseError extends Schema.TaggedError<ZedDatabaseError>()('ZedDatabaseError', {
-  operation: Schema.Literals(['open', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
-function databaseError(operation: ZedDatabaseError['operation'], cause: unknown): ZedDatabaseError {
-  const error = cause instanceof Error ? cause : new Error(String(cause), { cause })
-  return new ZedDatabaseError({ operation, cause: error, message: error.message })
-}
-
-type OwnedDatabase = { readonly db: SqliteDatabase; closed: boolean }
-
-function closeDatabase(owned: OwnedDatabase): Effect.Effect<void, ZedDatabaseError> {
-  return Effect.suspend(() => {
-    if (owned.closed) return Effect.void
-    owned.closed = true
-    return Effect.try({
-      try: () => owned.db.close(),
-      catch: cause => databaseError('close', cause),
-    })
-  })
-}
+const sqlite = makeProviderSqlite('zed')
+const closeDatabase = sqlite.closeOwned
 
 type ParserState = { skipped: number }
 
@@ -395,11 +375,9 @@ function createParser(
           const decompress = zstdDecompress
 
           const acquired = yield* Effect.acquireRelease(
-            Effect.try({
-              try: () => ({ db: openDatabase(source.path), closed: false, skipped: 0 }),
-              catch: cause => databaseError('open', cause),
-            }).pipe(
-              Effect.catchTag('ZedDatabaseError', error => {
+            sqlite.openOwned(source.path).pipe(
+              Effect.map(owned => ({ ...owned, skipped: 0 })),
+              Effect.catchTag('ProviderDatabaseError', error => {
                 reportProviderIssue('zed', fileErrorCode(error.cause, 'db-open-failed'))
                 return Effect.succeed(null)
               }),
