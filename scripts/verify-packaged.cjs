@@ -998,10 +998,9 @@ async function main() {
           outputPricePerMillion: 2,
         })
         // Clear also reclaims SQLite storage and recursively measures the profile.
-        // SQLite may wait five seconds per busy maintenance statement, and the
-        // macOS runners' disks have pushed a vacuum past 30 s. The elapsed time is logged below.
+        // SQLite may wait five seconds per busy maintenance statement.
         const clearStarted = performance.now()
-        const info = await call('settings:clear', null, 90000)
+        const info = await call('settings:clear', null, 30000)
         const clearElapsedMs = Math.round(performance.now() - clearStarted)
         return {
           selected,
