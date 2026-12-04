@@ -2,6 +2,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
 import { HarnessMaintenance, type HarnessMaintenanceError } from '@/core/ports/harness-maintenance.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import {
   HarnessMaintenanceRpcError,
   HarnessMaintenanceRpcGroup,
@@ -12,6 +13,12 @@ const rpcError = (code: HarnessMaintenanceRpcError['code']) =>
   new HarnessMaintenanceRpcError({ code, message: harnessMaintenanceRpcMessages[code] })
 
 const toRpcError = (error: HarnessMaintenanceError) => rpcError(error.code)
+
+/** Expected failures keep their code; a defect is logged and reported as the operation's own failure code. */
+const guard = (unexpected: 'check-failed' | 'update-failed') =>
+  rpcBoundary({ op: 'rpc.harness-maintenance', expected: toRpcError, unexpected: () => rpcError(unexpected) }).effect
+const guardCheck = guard('check-failed')
+const guardUpdate = guard('update-failed')
 
 /** Thin transport over the main-owned Harness Maintenance service (ADR 0048). Defects surface as fixed
  *  codes, never as tool output. */
@@ -31,16 +38,8 @@ export function harnessMaintenanceHandlers() {
       const maintenance = service.value
       return HarnessMaintenanceRpcGroup.toLayer({
         'harnessMaintenance:list': () => maintenance.list,
-        'harnessMaintenance:check': ({ instanceId }) =>
-          maintenance.check(instanceId).pipe(
-            Effect.mapError(toRpcError),
-            Effect.catchDefect(() => Effect.fail(rpcError('check-failed'))),
-          ),
-        'harnessMaintenance:update': ({ instanceId }) =>
-          maintenance.update(instanceId).pipe(
-            Effect.mapError(toRpcError),
-            Effect.catchDefect(() => Effect.fail(rpcError('update-failed'))),
-          ),
+        'harnessMaintenance:check': ({ instanceId }) => guardCheck(maintenance.check(instanceId)),
+        'harnessMaintenance:update': ({ instanceId }) => guardUpdate(maintenance.update(instanceId)),
       })
     }),
   )

@@ -3,6 +3,7 @@ import * as Layer from 'effect/Layer'
 
 import { type HarnessSettingsError, HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { HarnessSnapshot } from '@/infrastructure/agent-harnesses/snapshot.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import {
   HarnessSettingsRpcError,
   HarnessSettingsRpcGroup,
@@ -24,6 +25,18 @@ const rpcCode: Record<HarnessSettingsError['code'], RpcCode> = {
 
 const rpcError = (code: RpcCode) => new HarnessSettingsRpcError({ code, message: harnessSettingsRpcMessages[code] })
 
+const guardUpdate = rpcBoundary({
+  op: 'rpc.harness-settings',
+  expected: (error: HarnessSettingsError) => rpcError(rpcCode[error.code]),
+  unexpected: () => rpcError('unavailable'),
+}).effect
+/** Refresh failures carry no contract of their own: every one is logged and reported as `unavailable`. */
+const guardRefresh = rpcBoundary({
+  op: 'rpc.harness-settings.refresh',
+  expected: () => undefined,
+  unexpected: () => rpcError('unavailable'),
+}).effect
+
 /** Thin transport over the main-owned store and the composed Harness refresh. */
 export function harnessSettingsHandlers(options: { readonly refresh?: Effect.Effect<void, unknown> } = {}) {
   return Layer.unwrap(
@@ -33,9 +46,8 @@ export function harnessSettingsHandlers(options: { readonly refresh?: Effect.Eff
       const refresh = options.refresh ?? snapshot.refresh().pipe(Effect.asVoid)
       return HarnessSettingsRpcGroup.toLayer({
         'harnessSettings:get': () => store.view,
-        'harnessSettings:update': mutation =>
-          store.apply(mutation).pipe(Effect.mapError(error => rpcError(rpcCode[error.code]))),
-        'harnessSettings:refresh': () => refresh.pipe(Effect.mapError(() => rpcError('unavailable'))),
+        'harnessSettings:update': mutation => guardUpdate(store.apply(mutation)),
+        'harnessSettings:refresh': () => guardRefresh(refresh),
       })
     }),
   )
