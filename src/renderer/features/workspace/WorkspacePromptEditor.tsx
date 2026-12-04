@@ -21,6 +21,7 @@ import { commandPromptToken, limitPromptEdit } from './prompt-editor.js'
 import { type PromptInlineToken, type PromptSegment, splitPromptTokens } from './prompt-tokens.js'
 import { PromptAnnotationChip } from './PromptAnnotationChip.js'
 import { PromptAttachmentChip } from './PromptAttachmentChip.js'
+import { PromptModelChip } from './PromptModelChip.js'
 import { PromptReferenceChip, promptReferenceChipClass } from './PromptReferenceChip.js'
 import {
   editorAttributes,
@@ -64,6 +65,8 @@ type Props = {
   readonly maxLength: number
   readonly richText?: boolean
   readonly hideFileMentions?: boolean
+  /** Detected Harness Connections; a model mention of another connection stays plain text. */
+  readonly connectionIds?: readonly string[]
   readonly onOpenFile?: ((path: string) => void) | undefined
 }
 
@@ -301,6 +304,119 @@ const PromptSkill = Node.create({
   },
 })
 
+const chipWrapperClass =
+  'data-[selected=true]:bg-accent data-[selected=true]:ring-ring/50 relative inline-flex max-w-full items-baseline rounded-sm select-none data-[selected=true]:ring-1'
+
+function PromptReferenceView({ node, selected }: NodeViewProps): React.JSX.Element {
+  const kind = node.attrs.kind === 'pullRequest' ? 'pullRequest' : 'conversation'
+  const label = String(node.attrs.label ?? '')
+  return (
+    <NodeViewWrapper
+      as="span"
+      data-composer-reference=""
+      data-selected={selected || undefined}
+      contentEditable={false}
+      spellCheck={false}
+      aria-label={`${kind === 'pullRequest' ? 'Pull request' : 'Chat'} reference ${label}`}
+      className={chipWrapperClass}
+    >
+      <PromptReferenceChip kind={kind} label={label} path={String(node.attrs.path ?? '')} />
+    </NodeViewWrapper>
+  )
+}
+
+/** A chat or pull request snapshot reference, shown by its source rather than by the snapshot file. */
+const PromptReference = Node.create({
+  name: 'composer-reference',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      path: { default: '' },
+      kind: { default: 'conversation' },
+      label: { default: '' },
+      source: { default: '' },
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-composer-reference]' }]
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    const kind = node.attrs.kind === 'pullRequest' ? 'pullRequest' : 'conversation'
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, {
+        'data-composer-reference': '',
+        contenteditable: 'false',
+        class: promptReferenceChipClass(kind),
+        title: node.attrs.label,
+        'aria-label': `${kind === 'pullRequest' ? 'Pull request' : 'Chat'} reference ${node.attrs.label}`,
+      }),
+      node.attrs.label,
+    ]
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(PromptReferenceView)
+  },
+})
+
+function PromptModelView({ node, selected }: NodeViewProps): React.JSX.Element {
+  return (
+    <NodeViewWrapper
+      as="span"
+      data-composer-model=""
+      data-selected={selected || undefined}
+      contentEditable={false}
+      spellCheck={false}
+      aria-label={`Model ${String(node.attrs.modelId ?? '')}`}
+      className={chipWrapperClass}
+    >
+      <PromptModelChip
+        connectionId={String(node.attrs.connectionId ?? '')}
+        modelId={String(node.attrs.modelId ?? '')}
+        source={String(node.attrs.source ?? '')}
+      />
+    </NodeViewWrapper>
+  )
+}
+
+/** A `model:<connectionId>/<modelId>` mention. The text is what the agent reads; the chip only presents it. */
+const PromptModel = Node.create({
+  name: 'composer-model',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      connectionId: { default: '' },
+      modelId: { default: '' },
+      source: { default: '' },
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-composer-model]' }]
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, {
+        'data-composer-model': '',
+        contenteditable: 'false',
+        class: promptReferenceChipClass('model'),
+        title: node.attrs.source,
+        'aria-label': `Model ${node.attrs.modelId}`,
+      }),
+      node.attrs.modelId,
+    ]
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(PromptModelView)
+  },
+})
+
 const PROMPT_EXTENSIONS = [
   StarterKit.configure({
     blockquote: false,
@@ -324,6 +440,8 @@ const PROMPT_EXTENSIONS = [
   PromptMention,
   PromptAttachment,
   PromptSkill,
+  PromptReference,
+  PromptModel,
 ]
 
 function markdownDecorationPlugin(): ProseMirrorPlugin[] {
@@ -453,11 +571,11 @@ function promptMarkdownDecorations(
   return DecorationSet.create(doc, decorations)
 }
 
-type PromptTokenCatalog = Pick<Props, 'skills' | 'commands' | 'attachments' | 'hideFileMentions'>
+type PromptTokenCatalog = Pick<Props, 'skills' | 'commands' | 'attachments' | 'hideFileMentions' | 'connectionIds'>
 
 function documentContent(
   value: string,
-  { skills, commands, attachments, hideFileMentions }: PromptTokenCatalog,
+  { skills, commands, attachments, hideFileMentions, connectionIds }: PromptTokenCatalog,
   preserveTrailingFrom: readonly PromptInlineToken[] = [],
 ): JSONContent {
   const paragraphs: JSONContent[][] = [[]]
@@ -483,11 +601,12 @@ function documentContent(
     resolveAttachment: id => attachments.find(attachment => attachment.id === id) ?? null,
     resolveReference: path =>
       attachments.find(attachment => attachment.source === 'reference' && attachment.name === path) ?? null,
+    resolveModel: connectionId => connectionIds?.includes(connectionId) ?? false,
   })
   for (const segment of segments) {
     if (segment.type === 'text') {
       appendText(segment.text)
-    } else if (hideFileMentions && segment.type === 'mention') {
+    } else if (hideFileMentions && (segment.type === 'mention' || segment.type === 'reference')) {
       appendText(segment.source)
     } else {
       paragraphs[paragraphs.length - 1]?.push(promptTokenNode(segment, skills))
@@ -514,6 +633,16 @@ function promptTokenNode(
       type: 'composer-attachment',
       attrs: { record: segment.attachment, source: segment.source },
     }
+  if (segment.type === 'reference')
+    return {
+      type: 'composer-reference',
+      attrs: { path: segment.path, kind: segment.kind, label: segment.label, source: segment.source },
+    }
+  if (segment.type === 'model')
+    return {
+      type: 'composer-model',
+      attrs: { connectionId: segment.connectionId, modelId: segment.modelId, source: segment.source },
+    }
   return {
     type: 'composer-skill',
     attrs: {
@@ -525,6 +654,14 @@ function promptTokenNode(
     },
   }
 }
+
+const PROMPT_ATOM_NODES: ReadonlySet<string> = new Set([
+  'composer-mention',
+  'composer-skill',
+  'composer-attachment',
+  'composer-reference',
+  'composer-model',
+])
 
 function tokenSource(node: ProseMirrorNode): string {
   return typeof node.attrs.source === 'string' ? node.attrs.source : ''
@@ -542,16 +679,31 @@ function readDocument(doc: ProseMirrorNode): PromptDocument {
     let pmPosition = pmStart
     block.forEach(node => {
       const markdownStart = value.length
-      const atom =
-        node.type.name === 'composer-mention' ||
-        node.type.name === 'composer-skill' ||
-        node.type.name === 'composer-attachment'
+      const atom = PROMPT_ATOM_NODES.has(node.type.name)
       const source = atom ? tokenSource(node) : node.type.name === 'hardBreak' ? '\n' : (node.text ?? node.textContent)
       value += source
       if (atom) {
-        let type: PromptInlineToken['type']
+        let token: PromptInlineToken | null = null
+        let type: Exclude<PromptInlineToken['type'], 'reference'>
         let tokenValue: string
-        if (node.type.name === 'composer-mention') {
+        const position = { source, start: markdownStart, end: markdownStart + source.length }
+        if (node.type.name === 'composer-reference') {
+          const path = typeof node.attrs.path === 'string' ? node.attrs.path : ''
+          token = path
+            ? {
+                type: 'reference',
+                value: path,
+                kind: node.attrs.kind === 'pullRequest' ? 'pullRequest' : 'conversation',
+                label: String(node.attrs.label ?? ''),
+                ...position,
+              }
+            : null
+          type = 'mention'
+          tokenValue = ''
+        } else if (node.type.name === 'composer-model') {
+          type = 'model'
+          tokenValue = `${String(node.attrs.connectionId ?? '')}/${String(node.attrs.modelId ?? '')}`
+        } else if (node.type.name === 'composer-mention') {
           type = 'mention'
           tokenValue = typeof node.attrs.path === 'string' ? node.attrs.path : ''
         } else if (node.type.name === 'composer-attachment') {
@@ -562,15 +714,8 @@ function readDocument(doc: ProseMirrorNode): PromptDocument {
           type = node.attrs.prefix === '/' ? 'command' : 'skill'
           tokenValue = typeof node.attrs.skillName === 'string' ? node.attrs.skillName : ''
         }
-        if (tokenValue) {
-          inlineTokens.push({
-            type,
-            value: tokenValue,
-            source,
-            start: markdownStart,
-            end: markdownStart + source.length,
-          })
-        }
+        if (token) inlineTokens.push(token)
+        else if (tokenValue) inlineTokens.push({ type, value: tokenValue, ...position })
       }
       runs.push({
         markdownStart,
@@ -783,10 +928,17 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
       commands: props.commands,
       attachments: props.attachments,
       hideFileMentions: props.hideFileMentions,
+      connectionIds: props.connectionIds,
     },
-    (current, { value, skills, commands, attachments, hideFileMentions }) => {
+    (current, { value, skills, commands, attachments, hideFileMentions, connectionIds }) => {
       if (!current) return
-      const catalog = { skills, commands, attachments, ...(hideFileMentions ? { hideFileMentions } : {}) }
+      const catalog = {
+        skills,
+        commands,
+        attachments,
+        ...(hideFileMentions ? { hideFileMentions } : {}),
+        ...(connectionIds ? { connectionIds } : {}),
+      }
       const snapshot = readDocument(current.state.doc)
       const cursor =
         snapshot.value === value ? positionToMarkdown(snapshot, current.state.selection.from) : value.length

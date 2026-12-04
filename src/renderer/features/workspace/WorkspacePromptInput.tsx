@@ -1,5 +1,5 @@
 import * as Schema from 'effect/Schema'
-import { Archive, File, Folder, LoaderCircle, Paperclip, Slash } from 'lucide-react'
+import { Archive, File, Folder, GitPullRequest, LoaderCircle, Paperclip, Slash } from 'lucide-react'
 import { type ReactNode, type RefObject, useCallback, useId, useMemo, useRef, useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
@@ -15,6 +15,7 @@ import {
 } from '@/shared/schemas/prompt-context.js'
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
+import { useWorkspaceConnections } from './connection-hooks.js'
 import { useErrorToast } from './error-toast.js'
 import { usePromptAttachments, usePromptContextSearch, useResolvePromptReference } from './prompt-context-hooks.js'
 import {
@@ -181,6 +182,8 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
   const [stashOpen, setStashOpen] = useState(false)
   const menuId = useId()
   const hintId = useId()
+  const connections = useWorkspaceConnections().data?.items
+  const connectionIds = useMemo(() => connections?.map(item => item.connectionId) ?? [], [connections])
   const openTrigger = useCallback(
     (candidate: PromptTrigger | null): void => {
       const dismissed = dismissedRef.current
@@ -916,9 +919,9 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
                           ) : (
                             <File className="text-muted-foreground size-4 shrink-0" />
                           )
-                        ) : item.view.category === 'model' ||
-                          item.view.category === 'conversation' ||
-                          item.view.category === 'pullRequest' ? (
+                        ) : item.view.category === 'pullRequest' ? (
+                          <GitPullRequest className="text-muted-foreground size-4 shrink-0" />
+                        ) : item.view.category === 'model' || item.view.category === 'conversation' ? (
                           <File className="text-muted-foreground size-4 shrink-0" />
                         ) : (
                           <Slash className="text-muted-foreground size-4 shrink-0" />
@@ -930,7 +933,7 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
                             ) : item.view.category === 'model' || item.view.category === 'conversation' ? (
                               `@${item.view.label}`
                             ) : item.view.category === 'pullRequest' ? (
-                              `#${item.view.label}`
+                              item.view.label
                             ) : trigger.kind === 'skill' ? (
                               `$${item.view.label}`
                             ) : item.view.category === 'skill' ? (
@@ -982,6 +985,7 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
           skills={promptSkills}
           commands={promptCommands}
           hideFileMentions={Boolean(hideFileMentions)}
+          connectionIds={connectionIds}
           attachments={props.attachments.items}
           onChange={update}
           onSelectionChange={updateTriggerFromInput}

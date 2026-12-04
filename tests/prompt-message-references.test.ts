@@ -145,4 +145,20 @@ describe('sent prompt references', () => {
       { type: 'link', url: 'https://example.com', children: [{ type: 'text', value: '$linked' }] },
     ])
   })
+
+  it('renders chat and pull request snapshots as typed chips and keeps unknown model mentions as written', () => {
+    const hash = 'e'.repeat(64)
+    const markup = renderToStaticMarkup(
+      createElement(Markdown, {
+        children: `See [Fix login](C:/data/prompt-references/${hash}/chat-Fix-login.md) and [#12 Speed up](C:/data/prompt-references/${hash}/pull-request-12.md), then ask model:missing/gpt-5.`,
+        remarkPlugins: [[remarkPromptMessageReferences, { commands: [] }]],
+        components: PROMPT_MESSAGE_MARKDOWN_COMPONENTS,
+        singleDollarMath: false,
+      }),
+    )
+    expect(markup).toContain('>Fix login</span>')
+    expect(markup).toContain('>#12 Speed up</span>')
+    expect(markup).not.toContain('chat-Fix-login.md')
+    expect(markup).toContain('model:missing/gpt-5')
+  })
 })

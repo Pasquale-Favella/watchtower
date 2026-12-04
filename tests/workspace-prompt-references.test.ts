@@ -9,6 +9,7 @@ import type { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import {
   createPromptReferenceFiles,
   createPromptReferenceIndex,
+  type MentionModel,
   searchMentionModels,
   searchMentionTasks,
 } from '@/platform/electron/main/workspace/prompt-references.js'
@@ -58,6 +59,37 @@ describe('workspace prompt references', () => {
     expect(searchMentionModels(models, 'opt')).toEqual([])
   })
 
+  it('ranks model mentions before the cap so a large catalog cannot hide another Harness', () => {
+    const opencode = { connectionId: 'opencode', label: 'OpenCode', harnessKind: 'opencode' }
+    const crowded: MentionModel[] = [
+      ...Array.from({ length: 30 }, (_, index) => ({
+        connection: opencode,
+        id: `openai/gpt-luna-${index}`,
+        label: `OpenAI / GPT-${index} Luna`,
+      })),
+      ...Array.from({ length: 30 }, (_, index) => ({
+        connection: opencode,
+        id: `anthropic/opus-${index}`,
+        label: `Anthropic / Claude Opus ${index}`,
+      })),
+      {
+        connection: { connectionId: 'codex', label: 'Codex', harnessKind: 'codex' },
+        id: 'gpt-6-luna',
+        label: 'GPT-6 Luna',
+      },
+      {
+        connection: { connectionId: 'claude', label: 'Claude Code', harnessKind: 'claude' },
+        id: 'opus',
+        label: 'Opus',
+      },
+    ]
+    const luna = searchMentionModels(crowded, 'luna')
+    expect(luna).toHaveLength(8)
+    expect(luna[0]?.path).toBe('model:codex/gpt-6-luna')
+    expect(searchMentionModels(crowded, 'opus')[0]?.path).toBe('model:claude/opus')
+    expect(searchMentionModels(crowded, 'opus').map(item => item.path)).not.toContain('model:codex/gpt-6-luna')
+  })
+
   it('searches titles with fuzzy fallback, excludes the current chat and favors recent matches', () => {
     expect(
       searchMentionTasks(
@@ -98,7 +130,7 @@ describe('workspace prompt references', () => {
   it('stores immutable chat context as a file link and pins later pages to the original watermark', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'watchtower-references-'))
     directories.push(directory)
-    const files = createPromptReferenceFiles(directory)
+    const files = createPromptReferenceFiles(join(directory, 'prompt-references'))
     const watermarks: Array<number | undefined> = []
     const sourceTask = task('source', 'Review old changes')
     const conversationId = conversationIdSchema.make('conversation')
@@ -131,7 +163,8 @@ describe('workspace prompt references', () => {
     } as unknown as WorkspaceStore['Service']
     const result = await Effect.runPromise(files.conversation(store, sourceTask.id))
     const [token] = collectPromptInlineTokens(result.text)
-    expect(token.type).toBe('mention')
+    expect(token).toMatchObject({ type: 'reference', kind: 'conversation', label: 'Review old changes' })
+    expect(result.text.startsWith('[Review old changes](')).toBe(true)
     expect(result.text).not.toContain('Original question')
     const snapshot = await readFile(token.value, 'utf8')
     expect(snapshot).toContain('Original question')

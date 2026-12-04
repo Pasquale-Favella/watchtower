@@ -5,6 +5,12 @@
  */
 
 import { promptAnnotationLabel } from '@/shared/prompt-annotations.js'
+import {
+  MODEL_MENTION_SOURCE,
+  type PromptReferenceKind,
+  promptReferenceKind,
+  trimModelMentionId,
+} from '@/shared/prompt-links.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
 
 export type PromptInlineToken =
@@ -36,6 +42,24 @@ export type PromptInlineToken =
       readonly start: number
       readonly end: number
     }
+  | {
+      /** A chat or pull request snapshot; `value` is the snapshot path. */
+      readonly type: 'reference'
+      readonly value: string
+      readonly kind: PromptReferenceKind
+      readonly label: string
+      readonly source: string
+      readonly start: number
+      readonly end: number
+    }
+  | {
+      /** A model mention; `value` is `<connectionId>/<modelId>`. */
+      readonly type: 'model'
+      readonly value: string
+      readonly source: string
+      readonly start: number
+      readonly end: number
+    }
 
 export interface PromptInlineTokensOptions {
   readonly preserveTrailingFrom?: readonly PromptInlineToken[]
@@ -43,6 +67,8 @@ export interface PromptInlineTokensOptions {
   readonly allowTrailingEnd?: boolean
   readonly resolveAttachment?: (id: string) => PromptAttachment | null
   readonly resolveReference?: (path: string) => PromptAttachment | null
+  /** Whether a model mention names a known connection; unknown mentions stay plain text. */
+  readonly resolveModel?: (connectionId: string, modelId: string) => boolean
 }
 
 export type PromptSegment =
@@ -64,6 +90,14 @@ export type PromptSegment =
       readonly mediaType: string
       readonly attachment: PromptAttachment
     }
+  | {
+      readonly type: 'reference'
+      readonly path: string
+      readonly kind: PromptReferenceKind
+      readonly source: string
+      readonly label: string
+    }
+  | { readonly type: 'model'; readonly connectionId: string; readonly modelId: string; readonly source: string }
 
 const SKILL_MENTION_SOURCE =
   /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)/u
@@ -84,6 +118,40 @@ export function basenameOfPath(path: string): string {
   if (path.endsWith('\\')) return `${basename}\\`
   if (path.endsWith('/')) return `${basename}/`
   return basename
+}
+
+/** The chip label of a snapshot reference. Links written before typed labels carried the snapshot file name. */
+export function referenceLabel(kind: PromptReferenceKind, label: string, path: string): string {
+  const basename = basenameOfPath(path)
+  if (label !== basename) return label
+  const name = basename.replace(/\.md$/i, '')
+  if (kind === 'pullRequest') return `#${/(\d+)$/.exec(name)?.[1] ?? name}`
+  return name.replace(/^chat-/, '').replaceAll('-', ' ') || label
+}
+
+/** Splits a model mention value into its connection and model ids at the first slash. */
+export function modelMentionParts(value: string): { readonly connectionId: string; readonly modelId: string } {
+  const slash = value.indexOf('/')
+  return { connectionId: value.slice(0, slash), modelId: value.slice(slash + 1) }
+}
+
+function collectModelTokens(text: string, options: PromptInlineTokensOptions): PromptInlineToken[] {
+  const matches: PromptInlineToken[] = []
+  if (!options.resolveModel) return matches
+  for (const match of text.matchAll(new RegExp(MODEL_MENTION_SOURCE, 'gu'))) {
+    const prefix = match[1] ?? ''
+    const connectionId = match[2] ?? ''
+    const modelId = trimModelMentionId(match[3] ?? '')
+    const rawEnd = (match.index ?? 0) + match[0].length
+    const after = text[rawEnd]
+    // Editor text needs a delimiter after the token, as every other chip does; a sent message may end with it.
+    if (after === undefined ? !options.allowTrailingEnd : !/\s/.test(after)) continue
+    if (!modelId || !options.resolveModel(connectionId, modelId)) continue
+    const start = (match.index ?? 0) + prefix.length
+    const end = start + 'model:'.length + connectionId.length + 1 + modelId.length
+    matches.push({ type: 'model', value: `${connectionId}/${modelId}`, source: text.slice(start, end), start, end })
+  }
+  return matches
 }
 
 function collectMentionTokens(text: string, allowTrailingEnd: boolean): PromptInlineToken[] {
@@ -115,10 +183,23 @@ function collectMentionTokens(text: string, allowTrailingEnd: boolean): PromptIn
       /* Keep the raw destination when it is not valid percent encoding. */
     }
     const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path)
-    if (!path || hasExternalScheme || label !== basenameOfPath(path)) continue
+    if (!path || hasExternalScheme) continue
+    const kind = promptReferenceKind(path)
+    if (!kind && label !== basenameOfPath(path)) continue
     const start = (match.index ?? 0) + prefix.length
     const end = start + fullMatch.length - prefix.length
-    matches.push({ type: 'mention', value: path, source: text.slice(start, end), start, end })
+    const source = text.slice(start, end)
+    if (kind)
+      matches.push({
+        type: 'reference',
+        value: path,
+        kind,
+        label: referenceLabel(kind, label, path),
+        source,
+        start,
+        end,
+      })
+    else matches.push({ type: 'mention', value: path, source, start, end })
   }
 
   for (const match of text.matchAll(mentionTokenRegex)) {
@@ -145,7 +226,10 @@ export function collectPromptInlineTokens(
   text: string,
   options: PromptInlineTokensOptions = {},
 ): readonly PromptInlineToken[] {
-  const matches = collectMentionTokens(text, options.allowTrailingEnd ?? false)
+  const matches = [
+    ...collectMentionTokens(text, options.allowTrailingEnd ?? false),
+    ...collectModelTokens(text, options),
+  ]
   const skillTokenRegex = new RegExp(`${SKILL_MENTION_SOURCE}(?=${options.allowTrailingEnd ? '\\s|$' : '\\s'})`, 'gu')
 
   for (const match of text.matchAll(skillTokenRegex)) {
@@ -223,6 +307,20 @@ export function splitPromptTokens(
         mediaType: attachment.mediaType,
         attachment,
       })
+      continue
+    }
+    if (match.type === 'reference') {
+      segments.push({
+        type: 'reference',
+        path: match.value,
+        kind: match.kind,
+        source: match.source,
+        label: match.label,
+      })
+      continue
+    }
+    if (match.type === 'model') {
+      segments.push({ type: 'model', ...modelMentionParts(match.value), source: match.source })
       continue
     }
     if (match.type === 'mention') {

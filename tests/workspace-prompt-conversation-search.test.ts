@@ -46,6 +46,22 @@ it('searches older Conversation identities in the worker, independently of loade
         }),
       )
     }
+    await runtime.runPromise(
+      store.createTask({
+        task: {
+          id: taskIdSchema.make('side-chat'),
+          projectId,
+          title: 'Older side question',
+          description: '',
+          createdAt,
+          sideChat: {
+            parentTaskId: taskIdSchema.make('task-0'),
+            parentConversationId: conversationIdSchema.make('conversation-0'),
+          },
+        },
+        conversation: { id: conversationIdSchema.make('side-conversation'), title: 'Older side question', createdAt },
+      }),
+    )
     const search = store.searchPromptConversations
     if (!search) throw new Error('Conversation search was not installed')
     expect(await runtime.runPromise(search({ query: 'older' }))).toEqual([

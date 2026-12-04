@@ -1,10 +1,22 @@
-import { Cpu, MessagesSquare } from 'lucide-react'
+import { MessagesSquare } from 'lucide-react'
 
+import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
+
+import { useWorkspaceConnections } from './connection-hooks.js'
 import type { PromptMenuItem } from './prompt-search.js'
 import { WorkspaceFileIcon } from './WorkspaceFileIcon.js'
 
 type Props = {
   readonly item: PromptMenuItem
+}
+
+/** The Harness of a `model:<connectionId>/<modelId>` row, read from the detected connections. */
+function ModelRowIcon({ path }: { readonly path: string | undefined }): React.JSX.Element {
+  const connectionId = /^model:([^/]+)\//.exec(path ?? '')?.[1]
+  const harnessKind = useWorkspaceConnections().data?.items.find(
+    item => item.connectionId === connectionId,
+  )?.harnessKind
+  return <HarnessIcon kind={harnessKind ?? ''} className="text-muted-foreground size-4 shrink-0" />
 }
 
 export function PromptMentionResult({ item }: Props): React.JSX.Element {
@@ -15,7 +27,7 @@ export function PromptMentionResult({ item }: Props): React.JSX.Element {
       ) : item.category === 'conversation' ? (
         <MessagesSquare aria-hidden="true" className="text-muted-foreground size-4 shrink-0" />
       ) : (
-        <Cpu aria-hidden="true" className="text-muted-foreground size-4 shrink-0" />
+        <ModelRowIcon path={item.path} />
       )}
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <span className="max-w-[45%] min-w-0 shrink-0 truncate font-sans text-xs font-medium">{item.label}</span>

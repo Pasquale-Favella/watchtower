@@ -206,6 +206,9 @@ describe('prompt editing', () => {
       modelQuery: 'opus',
     })
     expect(promptTrigger('Review #42 now', 10)).toEqual({ kind: 'pullRequest', query: '42', start: 7, end: 10 })
+    expect(promptTrigger('Fixed in (#4', 12)).toEqual({ kind: 'pullRequest', query: '4', start: 10, end: 12 })
+    expect(promptTrigger('see (#', 6)).toEqual({ kind: 'pullRequest', query: '', start: 5, end: 6 })
+    expect(promptTrigger('issue#4', 7)).toBeNull()
     expect(promptTrigger('try $review now', 11)).toEqual({ kind: 'skill', query: 'review', start: 4, end: 11 })
     expect(promptTrigger('$', 1)).toEqual({ kind: 'skill', query: '', start: 0, end: 1 })
     expect(promptTrigger('try €review now', 'try €review'.length)).toEqual({

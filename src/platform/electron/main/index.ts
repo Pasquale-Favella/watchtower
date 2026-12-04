@@ -132,6 +132,7 @@ import { DbWorkerClient } from '@/platform/electron/workers/client.js'
 import { acquireLedgerMcp, ledgerMcpWithStdio } from '@/platform/mcp/ledger-endpoint.js'
 import { LocalLedgerMcp } from '@/platform/mcp/local-ledger-mcp.js'
 import { createLedgerMcpQueries } from '@/platform/mcp/query-api.js'
+import { PROMPT_REFERENCE_DIRECTORY } from '@/shared/prompt-links.js'
 import { ApplicationRpcGroup, BeaconRpcGroup, PanelRpcGroup } from '@/shared/rpc/application.js'
 import { CheckoutInspectionRpcError } from '@/shared/rpc/checkout-inspection.js'
 import { serverProtocolLayer } from '@/shared/rpc/port-protocol.js'
@@ -746,7 +747,7 @@ app.whenReady().then(async () => {
                   {
                     attachments: createPromptAttachmentStore(join(app.getPath('userData'), 'workspace', 'attachments')),
                     promptReferences: createPromptReferenceFiles(
-                      join(app.getPath('userData'), 'workspace', 'prompt-references'),
+                      join(app.getPath('userData'), 'workspace', PROMPT_REFERENCE_DIRECTORY),
                     ),
                     chooseProjectDirectory: () =>
                       Effect.tryPromise({
