@@ -1,6 +1,6 @@
 import { MessagesSquare } from 'lucide-react'
 
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon.js'
 
 import { useWorkspaceConnections } from './connection-hooks.js'
 import type { PromptMenuItem } from './prompt-search.js'

@@ -8,8 +8,18 @@ import { harnessConfigFormFields } from '@/shared/schemas/harness-driver-config.
 import type { HarnessDriver, HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { DraftInput, DraftTextarea, InlineError, Section, SettingRow } from './harness-pane-parts'
+import { DraftInput, DraftTextarea, InlineError } from './harness-pane-parts'
 import { configFieldSwitch, configFieldText, configSecretStored } from './harness-state'
+import {
+  SettingsRow,
+  SettingsRowContent,
+  SettingsRowControl,
+  SettingsRowDescription,
+  SettingsRowHeader,
+  SettingsRowLabel,
+  SettingsRowReset,
+  SettingsSection,
+} from './settings-row'
 
 const DEFAULT_CHOICE = '__default__'
 const SECURE_STORAGE_UNAVAILABLE = 'Secure storage is unavailable on this system, so this value cannot be saved.'
@@ -163,15 +173,18 @@ function RuntimeFieldRow({
     .join(' ')
   return (
     <>
-      <SettingRow
-        id={id}
-        label={field.label}
-        description={description || undefined}
-        stacked
-        onReset={onReset}
-        resetLabel={secret ? `Remove ${field.label}` : `Reset ${field.label}`}
-        control={control}
-      />
+      <SettingsRow layout="stacked">
+        <SettingsRowHeader>
+          <SettingsRowContent>
+            <SettingsRowLabel htmlFor={id}>{field.label}</SettingsRowLabel>
+            {description ? <SettingsRowDescription>{description}</SettingsRowDescription> : null}
+          </SettingsRowContent>
+          {onReset && (
+            <SettingsRowReset label={secret ? `Remove ${field.label}` : `Reset ${field.label}`} onReset={onReset} />
+          )}
+        </SettingsRowHeader>
+        <SettingsRowControl>{control}</SettingsRowControl>
+      </SettingsRow>
       <InlineError message={action.error} />
     </>
   )
@@ -186,10 +199,10 @@ export function HarnessRuntimeForm({ driver, ...rest }: HarnessRuntimeFormProps)
   const fields = harnessConfigFormFields(driver).filter(field => !field.hidden)
   if (fields.length === 0) return null
   return (
-    <Section title="Runtime">
+    <SettingsSection title="Runtime">
       {fields.map(field => (
         <RuntimeFieldRow key={field.key} field={field} {...rest} />
       ))}
-    </Section>
+    </SettingsSection>
   )
 }

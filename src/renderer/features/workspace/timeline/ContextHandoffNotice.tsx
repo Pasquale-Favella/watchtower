@@ -1,7 +1,7 @@
 import { ArrowRightIcon, ArrowRightLeftIcon } from 'lucide-react'
 
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon.js'
 
 import type { HandoffEndpoint } from '../conversation-view.js'
 

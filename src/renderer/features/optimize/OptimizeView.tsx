@@ -1,13 +1,13 @@
 import { useState } from 'react'
 
-import { DeliveryOutcomes } from '@/renderer/features/optimize/DeliveryOutcomes'
-import { OptimizeFindings } from '@/renderer/features/optimize/OptimizeFindings'
-import { OptimizeSummary } from '@/renderer/features/optimize/OptimizeSummary'
-import { useOptimizeStore } from '@/renderer/features/optimize/use-optimize-store'
 import { Panel } from '@/renderer/components/Panel'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
+import { DeliveryOutcomes } from '@/renderer/features/optimize/DeliveryOutcomes'
+import { OptimizeFindings } from '@/renderer/features/optimize/OptimizeFindings'
+import { OptimizeSummary } from '@/renderer/features/optimize/OptimizeSummary'
+import { useOptimizeStore } from '@/renderer/features/optimize/use-optimize-store'
 import { motionClass } from '@/renderer/shared/lib/motion'
 import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
 import { cn } from '@/renderer/shared/lib/utils'
@@ -43,11 +43,12 @@ export function OptimizeView(): React.JSX.Element {
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
-          <SegTabs options={providerOptions} value={provider} onChange={setProvider} />
+          <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         </div>
       )}
       <div className="flex justify-center">
         <SegTabs
+          aria-label="Optimize view"
           options={[
             { value: 'waste', label: 'Waste' },
             { value: 'outcomes', label: 'Outcomes' },

@@ -2,6 +2,10 @@ import { useMemo } from 'react'
 import type { SankeyLinkProps, SankeyNodeProps } from 'recharts'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from 'recharts'
 
+import { Panel } from '@/renderer/components/Panel'
+import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
+import { SegTabs } from '@/renderer/components/SegTabs'
+import { LoadingRegion, SkeletonBars, SkeletonCard } from '@/renderer/components/skeletons'
 import {
   formatDayLabel,
   providerLabel,
@@ -11,16 +15,11 @@ import {
   stackedRows,
 } from '@/renderer/features/spend/lib'
 import { useSpendStore } from '@/renderer/features/spend/use-spend-store'
-import { Panel } from '@/renderer/components/Panel'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { SegTabs } from '@/renderer/components/SegTabs'
-import { LoadingRegion, SkeletonBars, SkeletonCard } from '@/renderer/components/skeletons'
 import { isOtherNode, seriesColorForModel } from '@/renderer/shared/lib/modelSeries'
 import { motionClass } from '@/renderer/shared/lib/motion'
 import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
 import { cn } from '@/renderer/shared/lib/utils'
-
 import type { SpendDayEntry, SpendFlow } from '@/shared/schemas/spend.js'
 
 /** Projects have no model-series color, so segments cycle the theme's series
@@ -224,7 +223,7 @@ export function SpendView(): React.JSX.Element {
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
-          <SegTabs options={providerOptions} value={provider} onChange={setProvider} />
+          <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         </div>
       )}
 

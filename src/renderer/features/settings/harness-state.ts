@@ -1,6 +1,6 @@
 import * as Schema from 'effect/Schema'
 
-import { acpRegistryIconUrlForAgent } from '@/renderer/features/coach-skills/acp-registry-icon-url'
+import { acpRegistryIconUrlForAgent } from '@/renderer/features/harnesses/acp-registry-icon-url'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
 import {
   type HarnessConfigFormField,

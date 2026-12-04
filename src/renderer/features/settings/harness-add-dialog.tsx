@@ -10,7 +10,7 @@ import { Input } from '@/renderer/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/renderer/components/ui/radio-group'
 import { Textarea } from '@/renderer/components/ui/textarea'
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from '@/renderer/components/ui/wizard'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon'
 import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
 import type { AcpRegistryAgent } from '@/shared/schemas/acp-registry.js'
 import {

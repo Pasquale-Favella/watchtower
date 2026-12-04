@@ -1,18 +1,17 @@
-import { compareValue } from '@/renderer/features/compare/lib'
-import { useCompareStore } from '@/renderer/features/compare/use-compare-store'
 import { Panel } from '@/renderer/components/Panel'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/skeletons'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
+import { compareValue } from '@/renderer/features/compare/lib'
+import { useCompareStore } from '@/renderer/features/compare/use-compare-store'
 import { categoryLabel } from '@/renderer/shared/lib/models'
 import { seriesColorForModel } from '@/renderer/shared/lib/modelSeries'
 import { motionClass } from '@/renderer/shared/lib/motion'
 import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
 import { cn } from '@/renderer/shared/lib/utils'
-
 import type {
   CategoryComparison,
   CompareModelStat,
@@ -231,7 +230,7 @@ export function CompareView(): React.JSX.Element {
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
-          <SegTabs options={providerOptions} value={provider} onChange={setProvider} />
+          <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         </div>
       )}
 

@@ -3,7 +3,7 @@ import { type KeyboardEvent, type Ref, useId } from 'react'
 
 import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon.js'
 import { cn } from '@/renderer/shared/lib/utils'
 
 import { type FavoriteModel, searchFavoriteModels } from './favorites.js'

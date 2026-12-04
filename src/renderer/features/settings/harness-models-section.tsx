@@ -9,7 +9,7 @@ import { cn } from '@/renderer/shared/lib/utils'
 import type { HarnessCustomModel } from '@/shared/schemas/harness-settings.js'
 
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InlineError, Section } from './harness-pane-parts'
+import { InlineError } from './harness-pane-parts'
 import {
   buildModelList,
   checkCustomModel,
@@ -26,6 +26,7 @@ import {
   toggleSlug,
   upsertCustomModel,
 } from './harness-state'
+import { SettingsSection } from './settings-row'
 import type { HarnessDiscoveredModels } from './use-settings-store'
 
 /** What the section says for each discovery state; `custom` is the sentence about custom models, if they apply. */
@@ -111,7 +112,7 @@ export function HarnessModelsSection({
         : (stateMessage(discovered.state, customNote) ?? `Models ${harnessName} offers in the model picker.`)
 
   return (
-    <Section
+    <SettingsSection
       title="Models"
       action={
         <div className="flex items-center gap-1">
@@ -211,7 +212,7 @@ export function HarnessModelsSection({
         ))}
       </ul>
       <InlineError message={action.error} />
-    </Section>
+    </SettingsSection>
   )
 }
 

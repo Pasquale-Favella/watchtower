@@ -1,7 +1,7 @@
 import { GitBranch } from 'lucide-react'
 
 import { WatchtowerMascot } from '@/renderer/components/mascot/WatchtowerMascot.js'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon.js'
 import { cn } from '@/renderer/shared/lib/utils'
 
 import type { SidebarTaskMood } from '../delegation/sidebar-delegation.js'

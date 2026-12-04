@@ -12,12 +12,11 @@ import {
   DialogTitle,
 } from '@/renderer/components/ui/dialog'
 import { Input } from '@/renderer/components/ui/input'
-import { providerTitle } from '@/renderer/shared/lib/models'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-
-import type { ModelReportRow } from '@/shared/schemas/models.js'
 import { ModelPickerCombobox, type ModelPickerGroup } from '@/renderer/features/models/model-picker'
 import { useQuickAddPricingStore } from '@/renderer/features/models/use-pricing-store'
+import { providerTitle } from '@/renderer/shared/lib/models'
+import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+import type { ModelReportRow } from '@/shared/schemas/models.js'
 
 export type QuickAddTarget = {
   provider: string
@@ -168,6 +167,7 @@ export function QuickAddModal({
         </DialogHeader>
 
         <SegTabs
+          aria-label="Pricing mode"
           options={[
             { value: 'price', label: 'Manual price' },
             { value: 'alias', label: 'Map to model' },

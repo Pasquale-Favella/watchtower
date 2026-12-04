@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { CheckoutGitStatus } from '@/shared/schemas/workspace-checkout-actions.js'
 
-import { showErrorToast } from '../error-toast.js'
 import { settleWhileLive } from '../settle-while-live.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import { checkoutCommitAtom, checkoutStageAtom, checkoutStatusAtom, checkoutUnstageAtom } from './atoms.js'

@@ -1,18 +1,17 @@
 import { useState } from 'react'
 
-import { useModelsStore } from '@/renderer/features/models/use-models-store'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { type SegOption, SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { motionClass } from '@/renderer/shared/lib/motion'
-import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
-import { cn } from '@/renderer/shared/lib/utils'
-
-import type { ModelReportRow } from '@/shared/schemas/models.js'
 import { AuditTable } from '@/renderer/features/models/audit-table'
 import { ModelsByTaskTable, ModelsTable, type PricingRowActions } from '@/renderer/features/models/models-table'
 import { QuickAddModal, type QuickAddTarget } from '@/renderer/features/models/quick-add-modal'
+import { useModelsStore } from '@/renderer/features/models/use-models-store'
+import { motionClass } from '@/renderer/shared/lib/motion'
+import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
+import { cn } from '@/renderer/shared/lib/utils'
+import type { ModelReportRow } from '@/shared/schemas/models.js'
 
 type ModelsLens = 'model' | 'task' | 'audit'
 
@@ -89,12 +88,12 @@ export function ModelsView(): React.JSX.Element {
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
-          <SegTabs options={providerOptions} value={provider} onChange={setProvider} />
+          <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         </div>
       )}
 
       <div className="flex justify-center">
-        <SegTabs options={LENSES} value={lens} onChange={value => setLens(value as ModelsLens)} />
+        <SegTabs aria-label="Lens" options={LENSES} value={lens} onChange={value => setLens(value as ModelsLens)} />
       </div>
 
       {payload === null ? (

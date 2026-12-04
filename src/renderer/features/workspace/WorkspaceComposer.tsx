@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
+import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { ConversationId, Task, WorkspaceCheckout } from '@/shared/schemas/workspace.js'
 import type { SideChatBinding } from '@/shared/schemas/workspace-side-chats.js'
@@ -39,7 +40,6 @@ import {
 import { visibleQueuedFollowUps } from './delegation/delegation-status.js'
 import { DelegationStrip } from './delegation/DelegationStrip.js'
 import { WORKSPACE_DRAFT_MAX_LENGTH } from './draft-storage.js'
-import { useErrorToast } from './error-toast.js'
 import {
   useCancelQueuedFollowUp,
   useCreateWorktree,

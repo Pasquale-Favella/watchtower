@@ -13,11 +13,11 @@ import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { showErrorToast, useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
 import { DelegationDetails } from './delegation/DelegationDetails.js'
-import { showErrorToast, useErrorToast } from './error-toast.js'
 import {
   useInitializeProjectGit,
   useSwitchBranch,

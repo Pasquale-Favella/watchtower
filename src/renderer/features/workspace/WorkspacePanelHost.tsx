@@ -10,13 +10,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/renderer/components/ui/alert-dialog'
+import { showErrorToast, useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import type { DraftTerminalTarget, TerminalTarget } from '@/shared/schemas/terminal.js'
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 import type { WorkspacePreviewShortcut } from '@/shared/schemas/workspace-preview.js'
 
 import { WorkspaceBrowserPreview } from './browser-preview/WorkspaceBrowserPreview.js'
 import { WorkspaceDevicePanel } from './devices/WorkspaceDevicePanel.js'
-import { showErrorToast, useErrorToast } from './error-toast.js'
 import { WorkspacePullRequestsPanel } from './pull-requests/WorkspacePullRequestsPanel.js'
 import { type RightPanelSurface, surfaceKind, surfaceLabel, surfaceResource } from './right-panel/right-panel-state.js'
 import type { RightPanelControls } from './right-panel/use-right-panel.js'

@@ -16,7 +16,7 @@ import {
 import CodexLogo from '@/renderer/assets/images/harness-codex.json'
 import DroidLogo from '@/renderer/assets/images/harness-droid.json'
 import PiLogo from '@/renderer/assets/images/harness-pi.json'
-import { resolveAcpRegistryIconUrl } from '@/renderer/features/coach-skills/acp-registry-icon-url'
+import { resolveAcpRegistryIconUrl } from '@/renderer/features/harnesses/acp-registry-icon-url'
 
 /** Vendored brand marks, rendered through react-icons' `GenIcon` from raw
  *  icon-tree JSONs in `assets/images` — the same pattern as the Watchtower

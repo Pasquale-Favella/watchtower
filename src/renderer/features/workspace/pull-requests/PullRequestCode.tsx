@@ -61,6 +61,7 @@ export function PullRequestCode(props: Props): React.JSX.Element {
           ))}
         </select>
         <SegTabs
+          aria-label="Diff layout"
           value={layout}
           options={[
             { value: 'unified', label: 'Unified' },

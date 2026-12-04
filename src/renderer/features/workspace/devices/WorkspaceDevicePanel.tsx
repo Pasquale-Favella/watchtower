@@ -26,9 +26,9 @@ import {
 } from '@/renderer/components/ui/alert-dialog'
 import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import type { WorkspaceDeviceAction, WorkspaceDeviceScreenshot } from '@/shared/schemas/workspace-devices.js'
 
-import { useErrorToast } from '../error-toast.js'
 import { useDeviceViewportSize, useReportedDeviceTitle } from './use-device-panel-sync.js'
 import { useWorkspaceDeviceFrame, useWorkspaceDevices } from './use-workspace-devices.js'
 

@@ -2,6 +2,7 @@ import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import * as Schema from 'effect/Schema'
 import { useCallback, useContext, useEffect, useEffectEvent, useState } from 'react'
 
+import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import { TerminalRpcError } from '@/shared/rpc/terminal.js'
 import {
   type TerminalId,
@@ -10,7 +11,6 @@ import {
   terminalTargetPayload,
 } from '@/shared/schemas/terminal.js'
 
-import { showErrorToast } from '../error-toast.js'
 import { closeTerminalAtom, sendTerminalCommand } from './terminal-atoms.js'
 import { takeTerminalCommand, useQueuedTerminalCommands } from './terminal-command-queue.js'
 import {

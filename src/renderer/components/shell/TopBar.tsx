@@ -1,18 +1,17 @@
 import { useRouterState } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 
-import { CustomRangePicker } from '@/renderer/components/shell/CustomRangePicker'
-import { useScopeStore } from '@/renderer/stores/hooks/use-scope-store'
 import { sectionForPath } from '@/renderer/app/navigation'
 import { shortcutForAction } from '@/renderer/app/shortcuts'
 import { SegTabs } from '@/renderer/components/SegTabs'
+import { CustomRangePicker } from '@/renderer/components/shell/CustomRangePicker'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Separator } from '@/renderer/components/ui/separator'
 import { SidebarTrigger } from '@/renderer/components/ui/sidebar'
 import { DEFAULT_PERIOD_OPTIONS, PERIOD_LABELS } from '@/renderer/shared/lib/settings-constants'
 import { buildScopeCaption, providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
 import { cn } from '@/renderer/shared/lib/utils'
-
+import { useScopeStore } from '@/renderer/stores/hooks/use-scope-store'
 import type { OverviewPeriod } from '@/shared/schemas/overview.js'
 
 /** TopBarShell — presentational top bar: title, scope caption, period SegTabs,
@@ -46,7 +45,7 @@ export function TopBarShell({
       <div className="text-sm font-semibold tracking-tight">{title}</div>
       {scope !== undefined && <span className="text-muted-foreground text-[11px]">{scope}</span>}
       <div className="flex-1" />
-      <SegTabs options={DEFAULT_PERIOD_OPTIONS} value={period} onChange={onPeriodChange} />
+      <SegTabs aria-label="Period" options={DEFAULT_PERIOD_OPTIONS} value={period} onChange={onPeriodChange} />
       <Select
         value={provider}
         onValueChange={value => {

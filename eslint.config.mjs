@@ -384,6 +384,36 @@ export default tseslint.config(
     },
   },
   {
+    // Renderer layering, warn-first: components, stores and shared helpers sit
+    // below features and the app shell, so they must not import from them.
+    // The import-x plugin is registered again under its own namespace because a
+    // rule has one severity per file: reusing import-x/no-restricted-paths at
+    // "warn" would replace the process-boundary and atom zones above for these
+    // files. Promote to "error" once the existing imports have moved.
+    files: [
+      'src/renderer/components/**/*.{ts,tsx}',
+      'src/renderer/stores/**/*.{ts,tsx}',
+      'src/renderer/shared/**/*.{ts,tsx}',
+    ],
+    plugins: { 'renderer-boundaries': importX },
+    rules: {
+      'renderer-boundaries/no-restricted-paths': [
+        'warn',
+        {
+          basePath: import.meta.dirname,
+          zones: [
+            {
+              target: ['src/renderer/components/**', 'src/renderer/stores/**', 'src/renderer/shared/**'],
+              from: ['src/renderer/features/**', 'src/renderer/app/**'],
+              message:
+                'Components, stores and shared helpers sit below features and the app shell: move the shared piece down instead.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // The renderer composition root is the one place that creates the registry.
     files: ['src/renderer/app/renderer-runtime.ts'],
     rules: { 'no-restricted-syntax': ['error', ...RENDERER_SYNTAX_BANS.filter(ban => ban !== BAN_REGISTRY_MAKE)] },

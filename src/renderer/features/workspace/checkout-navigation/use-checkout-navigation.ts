@@ -2,10 +2,10 @@ import { useAtomSet } from '@effect/atom-react'
 import * as Schema from 'effect/Schema'
 import { useEffect, useRef, useState } from 'react'
 
+import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import { type CheckoutEditor, checkoutEditorSchema } from '@/shared/rpc/checkout-navigation.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
-import { showErrorToast } from '../error-toast.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import { downloadCheckoutFileAtom, openCheckoutFileAtom, revealCheckoutFileAtom } from './atoms.js'
 

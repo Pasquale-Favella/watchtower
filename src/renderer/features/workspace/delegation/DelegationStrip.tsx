@@ -3,13 +3,13 @@ import { useId, useMemo, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon.js'
+import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import { cn } from '@/renderer/shared/lib/utils'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
 import { useWorkspaceConnections } from '../connection-hooks.js'
-import { useErrorToast } from '../error-toast.js'
 import { useElapsedMs } from '../timeline/use-elapsed.js'
 import {
   delegateWaitingLabel,

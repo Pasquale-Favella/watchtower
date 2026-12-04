@@ -15,10 +15,10 @@ import {
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import type { SideChatBinding } from '@/shared/schemas/workspace-side-chats.js'
 
 import { isRunActive } from '../composer-state.js'
-import { useErrorToast } from '../error-toast.js'
 import {
   useWorkspaceNativeAgentSessions,
   useWorkspacePendingRequests,

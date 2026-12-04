@@ -27,7 +27,7 @@ import {
   updateEverythingRunAtom,
 } from '@/renderer/features/updates/update-everything-atoms'
 import { useOpenProvidersSettings } from '@/renderer/features/updates/use-providers-navigation'
-import { showErrorToast } from '@/renderer/features/workspace/error-toast'
+import { showErrorToast } from '@/renderer/shared/lib/error-toast'
 import { pinWindowAtom } from '@/renderer/stores/hooks/use-remote-query'
 import type { HarnessKind } from '@/shared/schemas/harness-settings.js'
 
