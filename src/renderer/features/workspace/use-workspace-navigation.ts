@@ -1,32 +1,15 @@
-import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { useCallback, useContext, useEffect, useMemo } from 'react'
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useCallback, useMemo } from 'react'
 
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
 import { useWorkspaceProject } from './hooks.js'
-import {
-  hydrateWorkspaceNavigation,
-  updateWorkspaceNavigationAtom,
-  workspaceNavigationAtom,
-} from './navigation-atoms.js'
-
-function browserStorage(): Storage | null {
-  try {
-    return typeof window === 'undefined' ? null : window.localStorage
-  } catch {
-    return null
-  }
-}
+import { updateWorkspaceNavigationAtom, workspaceNavigationAtom } from './navigation-atoms.js'
 
 /** Shared selection state used by the global sidebar and Workspace view. */
 export function useWorkspaceNavigation() {
-  const registry = useContext(RegistryContext)
   const navigation = useAtomValue(workspaceNavigationAtom)
   const update = useAtomSet(updateWorkspaceNavigationAtom)
-
-  useEffect(() => {
-    hydrateWorkspaceNavigation(registry, browserStorage())
-  }, [registry])
 
   const selectProject = useCallback(
     (projectId: ProjectId | null) => update({ projectId, taskId: null, conversationId: null }),

@@ -159,7 +159,9 @@ function WorkspaceConversationView({
   const submission = submissions[conversationId] ?? null
   // Rendering follows the loaded pages. Older pages prepend, and the timeline keeps the reader's anchor.
   const transcript = useConversationTranscript(conversationId)
-  const { items, hasOlderHistory } = transcript
+  const { items, read, older } = transcript
+  const hasOlderHistory = older === 'available' || older === 'loading'
+  const readError = read._tag === 'Failed' ? read.error.message : null
   const taskId = items[0]?.event.taskId ?? null
   const parentTask = useParentTaskLink(projectId ?? null, leading == null ? taskId : null, onOpenParentTask)
   const hasLeading = leading != null || parentTask !== null
@@ -270,7 +272,7 @@ function WorkspaceConversationView({
   const wasPayloadPreviouslyReleased = (owner: string, reference: WorkspacePayloadReference): boolean =>
     wasPayloadReleased(payloadResults, payloadCacheKey(owner, payloadReferenceKey(reference)))
 
-  if (transcript.loading && rows.length === 0) {
+  if (read._tag === 'Loading' && rows.length === 0) {
     return (
       <div className="px-4 py-5">
         <LoadingRegion label="Loading conversation…" className="max-w-chat mx-auto flex flex-col gap-5">
@@ -282,10 +284,10 @@ function WorkspaceConversationView({
       </div>
     )
   }
-  if (transcript.error && rows.length === 0) {
+  if (readError !== null && rows.length === 0) {
     return (
       <div className="text-destructive p-5 text-sm" role="alert">
-        {transcript.error}
+        {readError}
       </div>
     )
   }
@@ -297,9 +299,9 @@ function WorkspaceConversationView({
       aria-busy={transcript.busy}
       data-history-start={items[0]?.event.sequence}
     >
-      {transcript.error && (
+      {readError !== null && (
         <p className="text-destructive p-3 text-sm" role="alert">
-          {transcript.error}
+          {readError}
         </p>
       )}
       {stream.status === 'reconnecting' && (
@@ -307,7 +309,7 @@ function WorkspaceConversationView({
           Reconnecting to new conversation activity…
         </p>
       )}
-      {rows.length === 0 && transcript.settled ? (
+      {rows.length === 0 && read._tag === 'Settled' ? (
         <p className="text-muted-foreground p-5 text-sm">Send a message to start the conversation.</p>
       ) : (
         <TimelineScroller
@@ -315,13 +317,13 @@ function WorkspaceConversationView({
           rows={rows}
           getRowType={timelineRowType}
           extraData={timelineExtraData}
-          historyExhausted={transcript.historyExhausted}
+          historyExhausted={older === 'exhausted'}
           onEarlierHistoryNeeded={transcript.loadOlder}
           minimapItems={minimapItems}
           header={
             <TimelineHistoryControl
               hasMore={hasOlderHistory}
-              loading={transcript.loadingOlder}
+              loading={older === 'loading'}
               onLoadEarlier={transcript.loadOlder}
             />
           }

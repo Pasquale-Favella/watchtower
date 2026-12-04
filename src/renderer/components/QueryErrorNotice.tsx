@@ -1,6 +1,10 @@
 import { ErrorPanel } from '@/renderer/components/ErrorPanel'
+import { RefreshFailedNotice } from '@/renderer/components/RemoteBoundary'
 
-/** Shows a blocking error before the first payload and a small notice when stale data remains visible. */
+/**
+ * Shows a blocking error before the first payload and a small notice when stale data remains visible. For a
+ * `QuerySnapshot` caller; a `Remote` renders through `RemoteBoundary`, which shows the same two states.
+ */
 export function QueryErrorNotice({
   error,
   hasData,
@@ -10,10 +14,5 @@ export function QueryErrorNotice({
 }): React.JSX.Element | null {
   if (!error) return null
   if (!hasData) return <ErrorPanel message={error} />
-
-  return (
-    <p role="status" className="text-destructive text-[11px]">
-      Refresh failed: {error}
-    </p>
-  )
+  return <RefreshFailedNotice message={error} />
 }

@@ -33,7 +33,6 @@ const KNOWN_SKIPS: ReadonlyArray<string> = [
   'src/renderer/features/workspace/delegation/hooks.ts#useCancelDelegation',
   'src/renderer/features/workspace/devices/WorkspaceDevicePanel.tsx#WorkspaceDevicePanel',
   'src/renderer/features/workspace/devices/use-workspace-devices.ts#useWorkspaceDevices',
-  'src/renderer/features/workspace/hooks.ts#useCreateWorktree',
   'src/renderer/features/workspace/pull-requests/use-pull-requests.ts#usePullRequestCommands',
   'src/renderer/features/workspace/right-panel/file-previews/PdfPreview.tsx#PdfPreview',
   'src/renderer/features/workspace/right-panel/file-previews/use-preview-source.ts#usePreviewSource',
