@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   acpRegistryIconUrlForAgent,
   resolveAcpRegistryIconUrl,
-} from '@/renderer/features/coach-skills/acp-registry-icon-url.js'
+} from '@/renderer/features/harnesses/acp-registry-icon-url.js'
 import { SETTINGS_PANES } from '@/renderer/features/settings/dialog-navigation.js'
 import {
   advisoryPresentation,

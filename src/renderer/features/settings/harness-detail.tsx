@@ -27,8 +27,6 @@ import {
   InlineError,
   InstanceIcon,
   MaskedEmailText,
-  Section,
-  SettingRow,
   ToneDot,
 } from './harness-pane-parts'
 import { HarnessRuntimeForm } from './harness-runtime-form'
@@ -43,6 +41,16 @@ import {
   withInstanceConfig,
 } from './harness-state'
 import { HarnessUpdatesSection } from './harness-updates-section'
+import {
+  SettingsRow,
+  SettingsRowContent,
+  SettingsRowControl,
+  SettingsRowDescription,
+  SettingsRowHeader,
+  SettingsRowLabel,
+  SettingsRowReset,
+  SettingsSection,
+} from './settings-row'
 import { useHarnessDiscoveredModelsStore } from './use-settings-store'
 
 export interface HarnessDetailProps {
@@ -175,7 +183,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
       </header>
       <InlineError message={removeAction.error} />
 
-      <Section title="Status">
+      <SettingsSection title="Status">
         <InfoRow label="Status">
           {item.headline}
           {item.detail && <span className="block">{item.detail}</span>}
@@ -198,16 +206,22 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
             'Not found on this computer'
           )}
         </InfoRow>
-      </Section>
+      </SettingsSection>
 
-      <Section title="Identity">
-        <SettingRow
-          id={`${idPrefix}-display-name`}
-          label="Display name"
-          description="How this provider is named in the model picker and sidebar."
-          stacked
-          onReset={settings?.displayName === undefined ? undefined : () => saveIdentity({ displayName: null })}
-          control={
+      <SettingsSection title="Identity">
+        <SettingsRow layout="stacked">
+          <SettingsRowHeader>
+            <SettingsRowContent>
+              <SettingsRowLabel htmlFor={`${idPrefix}-display-name`}>Display name</SettingsRowLabel>
+              <SettingsRowDescription>
+                How this provider is named in the model picker and sidebar.
+              </SettingsRowDescription>
+            </SettingsRowContent>
+            {settings?.displayName !== undefined && (
+              <SettingsRowReset label="Reset Display name" onReset={() => saveIdentity({ displayName: null })} />
+            )}
+          </SettingsRowHeader>
+          <SettingsRowControl>
             <DraftInput
               id={`${idPrefix}-display-name`}
               value={settings?.displayName ?? ''}
@@ -215,24 +229,27 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
               invalid={nameIssue !== null}
               onCommit={commitName}
             />
-          }
-        />
-        <SettingRow
-          id={`${idPrefix}-accent`}
-          label="Accent colour"
-          description="Marks this provider's icon in the picker and in the list."
-          onReset={settings?.accentColor === undefined ? undefined : () => saveIdentity({ accentColor: null })}
-          control={
+          </SettingsRowControl>
+        </SettingsRow>
+        <SettingsRow>
+          <SettingsRowContent>
+            <SettingsRowLabel htmlFor={`${idPrefix}-accent`}>Accent colour</SettingsRowLabel>
+            <SettingsRowDescription>Marks this provider's icon in the picker and in the list.</SettingsRowDescription>
+          </SettingsRowContent>
+          <SettingsRowControl>
+            {settings?.accentColor !== undefined && (
+              <SettingsRowReset label="Reset Accent colour" onReset={() => saveIdentity({ accentColor: null })} />
+            )}
             <AccentColorPicker
               name={item.displayName}
               value={item.accentColor}
               disabled={identityAction.pending}
               onCommit={accentColor => saveIdentity({ accentColor })}
             />
-          }
-        />
+          </SettingsRowControl>
+        </SettingsRow>
         <InlineError message={nameIssue ?? identityAction.error} />
-      </Section>
+      </SettingsSection>
 
       <HarnessSetupSection instanceId={instanceId} driver={driver} />
 

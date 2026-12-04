@@ -11,6 +11,7 @@ import {
   useWorkspaceBranches,
 } from '@/renderer/features/workspace/hooks.js'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
+import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
@@ -26,7 +27,6 @@ import { ComposerActionTooltip } from './ComposerActionHint.js'
 import { configOptionsForModel, configValuesForOptions } from './config-values.js'
 import { useSelectedConnectionInspection, useWorkspaceConnections } from './connection-hooks.js'
 import { isDiffAvailable } from './diff-availability.js'
-import { useErrorToast } from './error-toast.js'
 import { resolveAccessMode } from './model-picker/access-mode.js'
 import { PermissionsChip } from './model-picker/permissions.js'
 import {

@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'react'
 
 import { navigateToSession } from '@/renderer/app/navigation'
+import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
+import { type SegOption, SegTabs } from '@/renderer/components/SegTabs'
+import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
+import { Skeleton } from '@/renderer/components/ui/skeleton'
 import type { SessionRow } from '@/renderer/features/sessions/drilldown'
 import {
   filterSessions,
@@ -10,10 +14,6 @@ import {
   summarizeSessions,
 } from '@/renderer/features/sessions/sessions-lib'
 import { useSessionsStore } from '@/renderer/features/sessions/use-sessions-store'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { type SegOption, SegTabs } from '@/renderer/components/SegTabs'
-import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
-import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { motionClass } from '@/renderer/shared/lib/motion'
 import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
@@ -125,7 +125,7 @@ export function SessionsView(): React.JSX.Element {
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
-          <SegTabs options={providerOptions} value={provider} onChange={setProvider} />
+          <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         </div>
       )}
 
@@ -160,7 +160,12 @@ export function SessionsView(): React.JSX.Element {
               onChange={e => setQuery(e.target.value)}
               className="border-border bg-card text-foreground placeholder:text-muted-foreground focus:border-brand h-[25px] w-full max-w-xs rounded-md border px-2 text-[11px] outline-none"
             />
-            <SegTabs options={SORT_OPTIONS} value={sort} onChange={value => setSort(value as SessionSort)} />
+            <SegTabs
+              aria-label="Sort"
+              options={SORT_OPTIONS}
+              value={sort}
+              onChange={value => setSort(value as SessionSort)}
+            />
             <button
               type="button"
               aria-pressed={grouped}

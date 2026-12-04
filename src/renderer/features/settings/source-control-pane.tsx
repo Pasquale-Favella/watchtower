@@ -1,5 +1,4 @@
-import { RotateCcw, ScanSearch } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { ScanSearch } from 'lucide-react'
 
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { Button } from '@/renderer/components/ui/button'
@@ -15,6 +14,15 @@ import {
 import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
 import { FORGE_KINDS, forgeDefinition } from '@/shared/schemas/forges.js'
 
+import {
+  SettingsRow,
+  SettingsRowContent,
+  SettingsRowControl,
+  SettingsRowDescription,
+  SettingsRowLabel,
+  SettingsRowReset,
+  SettingsSection,
+} from './settings-row'
 import { ForgeRow } from './source-control-forge-row'
 import { useSourceControlDiscovery, useSourceControlSettings } from './source-control-hooks'
 import { gitSummary, gitTone, type SourceControlTone } from './source-control-state'
@@ -37,71 +45,6 @@ function StatusDot({ tone }: { readonly tone: SourceControlTone }) {
       aria-label={TONE_LABELS[tone]}
       className={`mt-1 inline-block size-2 shrink-0 rounded-full ${TONE_CLASSES[tone]}`}
     />
-  )
-}
-
-function Section({
-  title,
-  action,
-  children,
-}: {
-  readonly title: string
-  readonly action?: ReactNode
-  readonly children: ReactNode
-}) {
-  return (
-    <section className="flex flex-col gap-2">
-      <div className="flex min-h-6 items-center justify-between gap-2">
-        <h3 className="text-muted-foreground text-[10.5px] font-semibold tracking-[0.05em] uppercase">{title}</h3>
-        {action}
-      </div>
-      <div className="border-border divide-border flex flex-col divide-y rounded-lg border">{children}</div>
-    </section>
-  )
-}
-
-function ResetButton({ label, onReset }: { readonly label: string; readonly onReset: () => void }) {
-  return (
-    <TextTooltip
-      label="Reset to default"
-      trigger={
-        <Button type="button" variant="ghost" size="icon-xs" aria-label={label} onClick={onReset}>
-          <RotateCcw />
-        </Button>
-      }
-    />
-  )
-}
-
-/** A label with a muted description on the left and its control on the right. */
-function SettingRow({
-  id,
-  label,
-  description,
-  control,
-  onReset,
-  resetLabel,
-}: {
-  readonly id: string
-  readonly label: string
-  readonly description: ReactNode
-  readonly control: ReactNode
-  readonly onReset?: (() => void) | undefined
-  readonly resetLabel?: string
-}) {
-  return (
-    <div className="flex items-start justify-between gap-4 px-3 py-2.5">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <label htmlFor={id} className="text-foreground text-[12.5px] font-medium">
-          {label}
-        </label>
-        <div className="text-muted-foreground text-[11px]">{description}</div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {onReset && <ResetButton label={resetLabel ?? `Reset ${label}`} onReset={onReset} />}
-        {control}
-      </div>
-    </div>
   )
 }
 
@@ -139,7 +82,7 @@ export function SourceControlPane(): React.JSX.Element {
     <div className="flex max-w-lg flex-col gap-5">
       <QueryErrorNotice error={discovery.error} hasData={discovery.data !== null} />
 
-      <Section
+      <SettingsSection
         title="Version control"
         action={
           <TextTooltip
@@ -168,9 +111,9 @@ export function SourceControlPane(): React.JSX.Element {
             <p className="text-muted-foreground text-[11px]">{gitSummary(git)}</p>
           </div>
         </div>
-      </Section>
+      </SettingsSection>
 
-      <Section title="Source control providers">
+      <SettingsSection title="Source control providers">
         <QueryErrorNotice error={settings.error} hasData={settings.data !== null} />
         {FORGE_KINDS.map(kind => (
           <ForgeRow
@@ -185,7 +128,7 @@ export function SourceControlPane(): React.JSX.Element {
               kind === 'github' ? (
                 <>
                   {preferences.githubOffered !== DEFAULT_SOURCE_CONTROL_PREFERENCES.githubOffered && (
-                    <ResetButton label="Reset GitHub offering" onReset={preferences.resetGithubOffered} />
+                    <SettingsRowReset label="Reset GitHub offering" onReset={preferences.resetGithubOffered} />
                   )}
                   <SettingSwitch
                     id="settings-source-control-github"
@@ -199,19 +142,20 @@ export function SourceControlPane(): React.JSX.Element {
             }
           />
         ))}
-      </Section>
+      </SettingsSection>
 
-      <Section title="Pull requests">
-        <SettingRow
-          id="settings-source-control-merge-method"
-          label="Default merge method"
-          description="The method a pull request merge starts with. You can still change it for each merge."
-          onReset={
-            preferences.mergeMethod === DEFAULT_SOURCE_CONTROL_PREFERENCES.mergeMethod
-              ? undefined
-              : preferences.resetMergeMethod
-          }
-          control={
+      <SettingsSection title="Pull requests">
+        <SettingsRow>
+          <SettingsRowContent>
+            <SettingsRowLabel htmlFor="settings-source-control-merge-method">Default merge method</SettingsRowLabel>
+            <SettingsRowDescription>
+              The method a pull request merge starts with. You can still change it for each merge.
+            </SettingsRowDescription>
+          </SettingsRowContent>
+          <SettingsRowControl>
+            {preferences.mergeMethod !== DEFAULT_SOURCE_CONTROL_PREFERENCES.mergeMethod && (
+              <SettingsRowReset label="Reset Default merge method" onReset={preferences.resetMergeMethod} />
+            )}
             <Select
               value={preferences.mergeMethod}
               onValueChange={value => {
@@ -231,9 +175,9 @@ export function SourceControlPane(): React.JSX.Element {
                 ))}
               </SelectContent>
             </Select>
-          }
-        />
-      </Section>
+          </SettingsRowControl>
+        </SettingsRow>
+      </SettingsSection>
     </div>
   )
 }

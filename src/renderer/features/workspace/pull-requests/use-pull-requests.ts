@@ -6,9 +6,9 @@ import {
   selectSettingsPaneAtom,
   setSettingsOpenAtom,
 } from '@/renderer/features/settings/dialog-atoms.js'
+import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import { openExternalAtom } from '@/renderer/shared/lib/native-capabilities.js'
 
-import { showErrorToast } from '../error-toast.js'
 import { settleWhileLive } from '../settle-while-live.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import type { WorkspaceOperation } from '../workspace-operation.js'

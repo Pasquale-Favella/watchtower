@@ -6,7 +6,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { ScrollArea } from '@/renderer/components/ui/scroll-area'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon'
 import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
 import { ACP_REGISTRY_LIMITS, type AcpRegistryAgent } from '@/shared/schemas/acp-registry.js'
 

@@ -1,4 +1,4 @@
-import { Eye, EyeOff, RotateCcw } from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
 
 import {
@@ -15,7 +15,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Textarea } from '@/renderer/components/ui/textarea'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon'
 import { cn } from '@/renderer/shared/lib/utils'
 import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 
@@ -156,83 +156,12 @@ export function ConfirmIconButton({
   )
 }
 
-export function Section({
-  title,
-  action,
-  children,
-}: {
-  readonly title: string
-  readonly action?: ReactNode
-  readonly children: ReactNode
-}) {
-  return (
-    <section className="flex flex-col gap-2" aria-label={title}>
-      <div className="flex min-h-6 items-center justify-between gap-2">
-        <h3 className="text-muted-foreground text-[10.5px] font-semibold tracking-[0.05em] uppercase">{title}</h3>
-        {action}
-      </div>
-      <div className="border-border divide-border flex flex-col divide-y rounded-lg border">{children}</div>
-    </section>
-  )
-}
-
 /** A read-only label and value row of a settings card. */
 export function InfoRow({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-4 px-3 py-2">
       <span className="text-foreground text-[12.5px] font-medium">{label}</span>
       <span className="text-muted-foreground min-w-0 text-right text-[11.5px] break-words">{children}</span>
-    </div>
-  )
-}
-
-export function ResetButton({ label, onReset }: { readonly label: string; readonly onReset: () => void }) {
-  return (
-    <TextTooltip
-      label="Reset to default"
-      trigger={
-        <Button type="button" variant="ghost" size="icon-xs" aria-label={label} onClick={onReset}>
-          <RotateCcw />
-        </Button>
-      }
-    />
-  )
-}
-
-/** A label with a muted description on the left and its control on the right. */
-export function SettingRow({
-  id,
-  label,
-  description,
-  control,
-  onReset,
-  resetLabel,
-  stacked = false,
-}: {
-  readonly id: string
-  readonly label: string
-  readonly description?: ReactNode
-  readonly control: ReactNode
-  readonly onReset?: (() => void) | undefined
-  readonly resetLabel?: string
-  /** Control below the text instead of beside it, for wide inputs. */
-  readonly stacked?: boolean
-}) {
-  return (
-    <div className={cn('flex gap-3 px-3 py-2.5', stacked ? 'flex-col' : 'items-start justify-between gap-4')}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <label htmlFor={id} className="text-foreground text-[12.5px] font-medium">
-            {label}
-          </label>
-          {description ? <div className="text-muted-foreground text-[11px]">{description}</div> : null}
-        </div>
-        {stacked && onReset && <ResetButton label={resetLabel ?? `Reset ${label}`} onReset={onReset} />}
-      </div>
-      <div className={cn('flex items-center gap-1.5', stacked ? 'w-full' : 'shrink-0')}>
-        {!stacked && onReset && <ResetButton label={resetLabel ?? `Reset ${label}`} onReset={onReset} />}
-        {control}
-      </div>
     </div>
   )
 }

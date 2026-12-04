@@ -7,6 +7,7 @@ import {
   harnessSettingsQuery,
   updateHarnessSettings,
 } from '@/renderer/features/settings/harness-settings-atoms'
+import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import { useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
 import {
   type HarnessCustomModel,
@@ -15,7 +16,6 @@ import {
   type HarnessSettingsView,
 } from '@/shared/schemas/harness-settings.js'
 
-import { showErrorToast } from './error-toast.js'
 import { toggleFavoriteModel } from './model-picker/model-preferences.js'
 
 export interface HarnessModelPreferences {

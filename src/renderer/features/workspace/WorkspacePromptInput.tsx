@@ -6,6 +6,7 @@ import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import { CHAT_DRAG_TYPE, chatLinkToken, chatMentionTarget, readChatDragData } from '@/shared/chat-links.js'
 import {
   PROMPT_ATTACHMENT_MAX_BYTES,
@@ -17,7 +18,6 @@ import {
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
 import { useWorkspaceConnections } from './connection-hooks.js'
-import { useErrorToast } from './error-toast.js'
 import { usePromptAttachments, usePromptContextSearch, useResolvePromptReference } from './prompt-context-hooks.js'
 import {
   attachmentPromptToken,

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button.js'
-import { useErrorToast } from '@/renderer/features/workspace/error-toast.js'
+import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 
 import { useSaveSkill } from './coach-chat-hooks.js'
 

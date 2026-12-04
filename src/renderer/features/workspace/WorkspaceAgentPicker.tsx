@@ -3,7 +3,7 @@ import { type Ref, useImperativeHandle, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon.js'
 import { cn } from '@/renderer/shared/lib/utils'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { WorkspaceConnection, WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'

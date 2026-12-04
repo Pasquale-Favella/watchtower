@@ -308,6 +308,7 @@ function PullRequestDetail(
           </>
         )}
         <SegTabs
+          aria-label="Pull request view"
           value={tab}
           options={[
             { value: 'summary', label: 'Summary' },

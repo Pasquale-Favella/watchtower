@@ -1,49 +1,39 @@
+import { Tabs, TabsList, TabsTrigger } from '@/renderer/components/ui/tabs'
 import { cn } from '@/renderer/shared/lib/utils'
 
 export type SegOption = { value: string; label: string }
 
-/** SegTabs — a segmented control. On our stack this maps to a
- * `Tabs`/`SegmentedControl`-style primitive; hand-rolled here so the prototype
- * is self-contained (a `Tabs` shadcn add could supersede it later). */
+/** SegTabs — a compact segmented control over the `Tabs` primitive (`segmented` list variant) for switching a view
+ * in place. Arrow keys move focus between segments (roving tab index) and Enter or Space selects one. */
 export function SegTabs({
   options,
   value,
   onChange,
   className,
+  'aria-label': ariaLabel,
 }: {
   options: ReadonlyArray<SegOption>
   value: string
   onChange: (value: string) => void
   className?: string
+  'aria-label'?: string
 }) {
   return (
-    <div
-      role="tablist"
-      className={cn('border-border bg-background inline-flex gap-px rounded-md border p-0.5', className)}
+    <Tabs
+      value={value}
+      onValueChange={next => {
+        const option = options.find(candidate => candidate.value === next)
+        if (option) onChange(option.value)
+      }}
+      className={cn('inline-flex', className)}
     >
-      {options.map(opt => (
-        <span
-          key={opt.value}
-          role="tab"
-          aria-selected={opt.value === value}
-          tabIndex={0}
-          onClick={() => onChange(opt.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              onChange(opt.value)
-            }
-          }}
-          className={cn(
-            'cursor-pointer rounded-[5px] px-2.5 py-[3px] text-[11px] whitespace-nowrap',
-            opt.value === value
-              ? 'bg-card text-foreground font-medium shadow-[inset_0_-2px_0_var(--primary)]'
-              : 'text-muted-foreground',
-          )}
-        >
-          {opt.label}
-        </span>
-      ))}
-    </div>
+      <TabsList variant="segmented" aria-label={ariaLabel}>
+        {options.map(option => (
+          <TabsTrigger key={option.value} value={option.value}>
+            {option.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   )
 }

@@ -6,8 +6,9 @@ import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 
 import { HarnessAuthSection } from './harness-auth-section'
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { ConfirmIconButton, Section } from './harness-pane-parts'
+import { ConfirmIconButton } from './harness-pane-parts'
 import { installActionLabel, installProgress, installStatusText, isInstallActive } from './harness-setup-logic'
+import { SettingsSection } from './settings-row'
 import { useHarnessInstallStore, useHarnessInstancesStore, useHarnessSettingsStore } from './use-settings-store'
 
 /**
@@ -24,9 +25,9 @@ export function HarnessSetupSection({
   if (driver === 'antigravity') return <AntigravitySetup instanceId={instanceId} />
   if (driver === 'acp-registry')
     return (
-      <Section title="Sign in">
+      <SettingsSection title="Sign in">
         <HarnessAuthSection instanceId={instanceId} driver={driver} />
-      </Section>
+      </SettingsSection>
     )
   return null
 }
@@ -96,7 +97,7 @@ function AntigravitySetup({ instanceId }: { readonly instanceId: string }) {
         : undefined
 
   return (
-    <Section title="Setup">
+    <SettingsSection title="Setup">
       <SetupRow
         title="Environment"
         description="Antigravity runs on this computer."
@@ -206,6 +207,6 @@ function AntigravitySetup({ instanceId }: { readonly instanceId: string }) {
           )}
         </div>
       )}
-    </Section>
+    </SettingsSection>
   )
 }

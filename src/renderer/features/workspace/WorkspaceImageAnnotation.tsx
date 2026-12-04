@@ -3,9 +3,8 @@ import { useRef, useState } from 'react'
 import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
+import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import type { PromptAnnotation } from '@/shared/schemas/prompt-context.js'
-
-import { useErrorToast } from './error-toast.js'
 
 export interface WorkspaceImageRegion {
   readonly x: number

@@ -2,9 +2,6 @@ import { ChevronRight, GitPullRequest } from 'lucide-react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { useMemo, useState } from 'react'
 
-import { MetricCard } from '@/renderer/features/overview/MetricCard'
-import { payloadSpan, sessionWord, spanLabel, summarizePullRequests } from '@/renderer/features/pull-requests/lib'
-import { usePullRequestsStore } from '@/renderer/features/pull-requests/use-pull-requests-store'
 import { InfoTip } from '@/renderer/components/InfoTip'
 import { Panel } from '@/renderer/components/Panel'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
@@ -12,12 +9,14 @@ import { SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonCard, SkeletonMetricCard, SkeletonRows } from '@/renderer/components/skeletons'
 import { Card } from '@/renderer/components/ui/card'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
+import { MetricCard } from '@/renderer/features/overview/MetricCard'
+import { payloadSpan, sessionWord, spanLabel, summarizePullRequests } from '@/renderer/features/pull-requests/lib'
+import { usePullRequestsStore } from '@/renderer/features/pull-requests/use-pull-requests-store'
 import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
 import { motionClass } from '@/renderer/shared/lib/motion'
 import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
 import { cn } from '@/renderer/shared/lib/utils'
-
 import type { PullRequestRow, PullRequestsPayload } from '@/shared/schemas/pull-requests.js'
 
 function openPr(event: MouseEvent<HTMLAnchorElement>, url: string, open: (url: string) => void): void {
@@ -309,7 +308,7 @@ export function PullRequestsView(): React.JSX.Element {
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
-          <SegTabs options={providerOptions} value={provider} onChange={setProvider} />
+          <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         </div>
       )}
 

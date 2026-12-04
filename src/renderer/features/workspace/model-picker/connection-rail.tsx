@@ -3,9 +3,9 @@ import type { KeyboardEvent, Ref } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
-import { HarnessStatusDot } from '@/renderer/features/coach-skills/harness-status.js'
-import { statusLabel } from '@/renderer/features/coach-skills/lib.js'
+import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon.js'
+import { HarnessStatusDot } from '@/renderer/features/harnesses/harness-status.js'
+import { statusLabel } from '@/renderer/features/harnesses/harness-status-label.js'
 import { cn } from '@/renderer/shared/lib/utils'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
