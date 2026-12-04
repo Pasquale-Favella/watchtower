@@ -13,12 +13,15 @@ export type WorkerRpcFallbackCode = Extract<
   'query-failed' | 'command-failed' | 'initialization-failed' | 'unavailable'
 >
 
-const safeValidationMessages = new Set([
-  'model and alias target must be non-empty strings',
-  'model must be a non-empty string',
-  'prices must be non-negative numbers',
-  'invalid ISO 4217 currency code',
-])
+/** A request reached a db-worker context that has already started closing. */
+export class DbWorkerShuttingDownError extends Schema.TaggedError<DbWorkerShuttingDownError>()(
+  'DbWorkerShuttingDownError',
+  { message: Schema.Literal('db-worker is shutting down') },
+) {
+  static make(): DbWorkerShuttingDownError {
+    return new DbWorkerShuttingDownError({ message: 'db-worker is shutting down' })
+  }
+}
 
 function classifyFailure(error: unknown): WorkerRpcError['code'] | undefined {
   if (error instanceof UnsupportedLedgerSchemaVersion) return 'unsupported-schema-version'
@@ -27,6 +30,7 @@ function classifyFailure(error: unknown): WorkerRpcError['code'] | undefined {
     return 'invalid-request'
   }
   if (error instanceof ScanAbortedError) return 'cancelled'
+  if (error instanceof DbWorkerShuttingDownError) return 'shutting-down'
 
   if (SqlError.isSqlError(error)) {
     switch (error.reason._tag) {
@@ -40,12 +44,6 @@ function classifyFailure(error: unknown): WorkerRpcError['code'] | undefined {
       default:
         return 'database-operation-failed'
     }
-  }
-
-  if (error instanceof Error) {
-    if (safeValidationMessages.has(error.message)) return 'invalid-request'
-    if (error.message === 'scan aborted' || error.message === 'All fibers interrupted without error') return 'cancelled'
-    if (error.message === 'db-worker is shutting down') return 'shutting-down'
   }
   return undefined
 }

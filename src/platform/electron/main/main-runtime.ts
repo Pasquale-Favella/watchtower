@@ -52,6 +52,7 @@ import { NodePlatformLive, type NodePlatformServices } from '@/infrastructure/pl
 import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
 import { harnessLaunchersLayer } from '@/platform/electron/main/harness-launchers.js'
 import { harnessSettingsMemoryLayer } from '@/platform/electron/main/harness-settings-store.js'
+import { OperationalLogErrorReporterLayer } from '@/platform/electron/main/rpc/error-reporter.js'
 import { LocalLedgerMcp, localLedgerMcpLayer } from '@/platform/mcp/local-ledger-mcp.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
 import type { HarnessAuthState } from '@/shared/schemas/harness-auth.js'
@@ -132,6 +133,8 @@ function mainLive(
     OperationalLogLoggerLayer,
     OperationalLogMetricLayer,
     OperationalLogTracerLayer('main'),
+    // Defects that reach a reporting boundary (an RpcServer request outside a handler's own boundary).
+    OperationalLogErrorReporterLayer,
   )
 }
 

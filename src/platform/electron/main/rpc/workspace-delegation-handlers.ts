@@ -1,22 +1,21 @@
-import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { WorkspaceHost } from '@/platform/electron/main/workspace/host.js'
 import { WorkspaceDelegationRpcGroup } from '@/shared/rpc/workspace-delegations.js'
 import { DelegationError } from '@/shared/schemas/delegation.js'
 
+const unavailable = () => new DelegationError({ code: 'unavailable', message: 'Delegation is unavailable.' })
+
 /** Any failure outside the delegation contract is reported as unavailable, with no internal detail. */
-function safe<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, DelegationError, R> {
-  return effect.pipe(
-    Effect.catchCause(cause => {
-      const error = Cause.findError(cause)
-      if (error._tag === 'Success' && Schema.is(DelegationError)(error.success)) return Effect.fail(error.success)
-      return Effect.fail(new DelegationError({ code: 'unavailable', message: 'Delegation is unavailable.' }))
-    }),
-  )
-}
+const safe = rpcBoundary({
+  op: 'rpc.delegations',
+  expected: (error: unknown) => (Schema.is(DelegationError)(error) ? error : undefined),
+  unexpected: unavailable,
+  interrupted: unavailable,
+}).effect
 
 export const workspaceDelegationHandlers = Layer.unwrap(
   Effect.gen(function* () {

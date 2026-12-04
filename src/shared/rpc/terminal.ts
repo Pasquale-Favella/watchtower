@@ -45,7 +45,12 @@ export class TerminalRpcError extends Schema.TaggedError<TerminalRpcError>()('Te
     'failed',
   ]),
   message: Schema.Literals(Object.values(terminalRpcMessages)),
-}) {}
+}) {
+  /** The error for a code, with its fixed message. */
+  static of(code: TerminalRpcError['code']): TerminalRpcError {
+    return new TerminalRpcError({ code, message: terminalRpcMessages[code] })
+  }
+}
 
 const error = TerminalRpcError
 

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 
-import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -11,10 +10,7 @@ import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 
 import { ExecutionServiceError } from '@/core/application/commands/execution-service.js'
-import {
-  SCRATCH_INSIDE_GIT_MESSAGE,
-  ScratchProjectInsideGitError,
-} from '@/core/application/commands/scratch-checkouts.js'
+import { ScratchProjectInsideGitError } from '@/core/application/commands/scratch-checkouts.js'
 import { WorkspaceCheckouts } from '@/core/application/commands/workspace-checkouts.js'
 import { WorkspaceProjectSetup } from '@/core/application/commands/workspace-project-setup.js'
 import { WorkspaceProjects } from '@/core/application/commands/workspace-projects.js'
@@ -24,6 +20,7 @@ import { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
 import { mergePromptContextSearch } from '@/infrastructure/agent-harnesses/prompt-catalog.js'
 import type { PromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
 import { nativePromptPathSearch } from '@/infrastructure/workspace/prompt-native-search.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { ConnectionInspectionError } from '@/platform/electron/main/workspace/connection-inspection.js'
 import { browseDirectories } from '@/platform/electron/main/workspace/directory-browse.js'
 import { WorkspaceHost, WorkspaceHostError } from '@/platform/electron/main/workspace/host.js'
@@ -36,6 +33,7 @@ import {
   WORKSPACE_RPC_PROTOCOL_VERSION,
   type WorkspaceEventFrame,
   WorkspaceRpcError,
+  type WorkspaceRpcFixedMessageCode,
   WorkspaceRpcGroup,
   workspaceStartRunRequestSchema,
 } from '@/shared/rpc/workspace.js'
@@ -47,114 +45,116 @@ import {
   taskIdSchema,
   workspaceCheckoutIdSchema,
 } from '@/shared/schemas/workspace.js'
-import {
-  CHOOSE_LOCAL_PROJECT_FOLDER,
-  MANAGED_PROJECT_FOLDER,
-  ProjectSetupError,
-} from '@/shared/schemas/workspace-projects.js'
+import { MANAGED_PROJECT_FOLDER, ProjectSetupError } from '@/shared/schemas/workspace-projects.js'
 import * as Store from '@/shared/schemas/workspace-store.js'
 
-const messages = {
-  unavailable: 'Workspace is unavailable.',
-  'not-found': 'Workspace record was not found.',
-  conflict: 'Workspace command conflicts with existing state.',
-  stale: 'Workspace command is stale.',
-  'invalid-request': 'Workspace request is invalid.',
-  failed: 'Workspace operation failed.',
-  'stream-overflow': 'Workspace stream exceeded its limit. Resume from the last received sequence.',
-  'cleanup-unconfirmed': 'Native connection cleanup could not be confirmed.',
-  'unsupported-access-mode': 'The selected access mode is not available for this agent connection.',
-  'checkout-busy':
-    'Git refused the change. Commit or stash conflicting changes, or pick a branch no other worktree uses.',
-  'conversation-in-use': 'This conversation already has an active agent turn. Wait for it to finish or stop it.',
-  'path-missing': 'This folder does not exist.',
-  'not-a-directory': 'This path is not a folder.',
-  'not-a-repository': 'This folder is not a Git repository.',
-  'not-local-folder': CHOOSE_LOCAL_PROJECT_FOLDER,
-  'managed-folder': MANAGED_PROJECT_FOLDER,
-  'scratch-inside-git': SCRATCH_INSIDE_GIT_MESSAGE,
-} as const
-function failure(code: keyof typeof messages): WorkspaceRpcError {
-  return new WorkspaceRpcError({ code, message: messages[code] })
+type WorkspaceCode = WorkspaceRpcFixedMessageCode
+const failure = (code: WorkspaceCode) => WorkspaceRpcError.of(code)
+
+const storeCodes = {
+  'not-found': 'not-found',
+  'membership-conflict': 'conflict',
+  'command-conflict': 'conflict',
+  'admission-conflict': 'conversation-in-use',
+  'stale-epoch': 'stale',
+  'stale-request': 'stale',
+  'invalid-transition': 'conflict',
+  'invalid-data': 'invalid-request',
+  'database-unavailable': 'unavailable',
+  'worker-overloaded': 'unavailable',
+} as const satisfies Record<Store.WorkspaceStoreErrorCode, WorkspaceCode>
+
+const connectionInspectionCodes = {
+  'Connection inspection failed.': 'failed',
+  'Connection inspection timed out.': 'failed',
+  'Prompt catalog discovery timed out.': 'failed',
+  'Connection identity did not match the selected installation.': 'failed',
+  'Connection cleanup could not be confirmed.': 'cleanup-unconfirmed',
+} as const satisfies Record<ConnectionInspectionError['message'], WorkspaceCode>
+
+const executionCodes = {
+  'invalid-options': 'invalid-request',
+  'service-stopped': 'unavailable',
+  'background-failure': 'unavailable',
+  'unsupported-access-mode': 'unsupported-access-mode',
+  'access-not-applied': 'unavailable',
+  'scratch-inside-git': 'scratch-inside-git',
+} as const satisfies Record<ExecutionServiceError['reason'], WorkspaceCode>
+
+const connectionResolutionCodes = {
+  'duplicate-id': 'invalid-request',
+  'invalid-definition': 'invalid-request',
+  'not-found': 'not-found',
+  'driver-mismatch': 'invalid-request',
+  'unsupported-secret-reference': 'invalid-request',
+} as const satisfies Record<HarnessConnectionResolutionError['code'], WorkspaceCode>
+
+const agentDriverCodes = {
+  'driver-unavailable': 'unavailable',
+  'authentication-required': 'unavailable',
+  'protocol-error': 'failed',
+  disconnected: 'unavailable',
+  'invalid-state': 'failed',
+  timeout: 'failed',
+  'outcome-uncertain': 'failed',
+} as const satisfies Record<AgentDriverError['code'], WorkspaceCode>
+
+const checkoutResolverCodes = {
+  'path-missing': 'path-missing',
+  'not-a-directory': 'not-a-directory',
+  'not-a-repository': 'not-a-repository',
+  'not-local-folder': 'not-local-folder',
+  'git-unavailable': 'unavailable',
+  'filesystem-unavailable': 'unavailable',
+  'dirty-checkout': 'checkout-busy',
+  'worktree-conflict': 'checkout-busy',
+  'invalid-input': 'invalid-request',
+  'git-failed': 'invalid-request',
+} as const satisfies Record<CheckoutResolverError['code'], WorkspaceCode>
+
+const isGitInitializationConflict = Schema.is(Schema.Literals(Store.gitInitializationConflictMessages))
+
+/** The store error vocabulary is the workspace worker's wire contract, so two codes keep their fixed message as the
+ *  discriminant: an admission conflict names which Git initialization rule applies, and a membership conflict names a
+ *  managed folder. */
+function storeFailure(error: Store.WorkspaceStoreError): WorkspaceRpcError {
+  if (error.code === 'admission-conflict' && isGitInitializationConflict(error.message))
+    return WorkspaceRpcError.gitInitializationConflict(error.message)
+  if (error.code === 'membership-conflict' && error.message === MANAGED_PROJECT_FOLDER) return failure('managed-folder')
+  return failure(storeCodes[error.code])
 }
-function sanitize(error: unknown): WorkspaceRpcError {
+
+/** Expected workspace failures and their wire codes. Anything else is unexpected: the boundary logs it. */
+function expectedFailure(error: unknown): WorkspaceRpcError | undefined {
   if (Schema.is(WorkspaceRpcError)(error)) return error
   if (Schema.is(ScratchProjectInsideGitError)(error)) return failure('scratch-inside-git')
-  if (Schema.is(Store.WorkspaceStoreError)(error)) {
-    switch (error.code) {
-      case 'admission-conflict': {
-        const message = Store.gitInitializationConflictMessages.find(message => message === error.message)
-        if (message) return new WorkspaceRpcError({ code: 'git-initialization-conflict', message })
-        return failure('conversation-in-use')
-      }
-      case 'not-found':
-        return failure('not-found')
-      case 'database-unavailable':
-      case 'worker-overloaded':
-        return failure('unavailable')
-      case 'stale-epoch':
-      case 'stale-request':
-        return failure('stale')
-      case 'invalid-data':
-        return failure('invalid-request')
-      case 'membership-conflict':
-        return failure(error.message === MANAGED_PROJECT_FOLDER ? 'managed-folder' : 'conflict')
-      default:
-        return failure('conflict')
-    }
-  }
+  if (Schema.is(Store.WorkspaceStoreError)(error)) return storeFailure(error)
   if (Schema.is(WorkspaceHostError)(error)) return failure('unavailable')
-  if (Schema.is(ConnectionInspectionError)(error))
-    return failure(error.message === 'Connection cleanup could not be confirmed.' ? 'cleanup-unconfirmed' : 'failed')
-  if (Schema.is(ExecutionServiceError)(error)) {
-    if (error.reason === 'unsupported-access-mode') return failure('unsupported-access-mode')
-    if (error.reason === 'scratch-inside-git') return failure('scratch-inside-git')
-    return failure(error.reason === 'invalid-options' ? 'invalid-request' : 'unavailable')
-  }
-  if (Schema.is(HarnessConnectionResolutionError)(error))
-    return failure(error.code === 'not-found' ? 'not-found' : 'invalid-request')
-  if (Schema.is(AgentDriverError)(error))
-    return failure(
-      error.code === 'driver-unavailable' || error.code === 'disconnected' || error.code === 'authentication-required'
-        ? 'unavailable'
-        : 'failed',
-    )
+  if (Schema.is(ConnectionInspectionError)(error)) return failure(connectionInspectionCodes[error.message])
+  if (Schema.is(ExecutionServiceError)(error)) return failure(executionCodes[error.reason])
+  if (Schema.is(HarnessConnectionResolutionError)(error)) return failure(connectionResolutionCodes[error.code])
+  if (Schema.is(AgentDriverError)(error)) return failure(agentDriverCodes[error.code])
   if (Schema.is(UnsupportedAgentOperation)(error)) return failure('invalid-request')
-  if (Schema.is(CheckoutResolverError)(error)) {
-    if (
-      error.code === 'path-missing' ||
-      error.code === 'not-a-directory' ||
-      error.code === 'not-a-repository' ||
-      error.code === 'not-local-folder'
-    )
-      return failure(error.code)
-    if (error.code === 'filesystem-unavailable' || error.code === 'git-unavailable') return failure('unavailable')
-    if (error.code === 'dirty-checkout' || error.code === 'worktree-conflict') return failure('checkout-busy')
-    return failure('invalid-request')
-  }
-  return failure('failed')
+  if (Schema.is(CheckoutResolverError)(error)) return failure(checkoutResolverCodes[error.code])
+  return undefined
 }
-function safe<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, WorkspaceRpcError, R> {
-  return effect.pipe(
-    Effect.catchCause(cause => {
-      const found = Cause.findError(cause)
-      return Effect.fail(found._tag === 'Success' ? sanitize(found.success) : failure('failed'))
-    }),
-  )
-}
+
+const boundary = rpcBoundary({
+  op: 'rpc.workspace',
+  expected: expectedFailure,
+  unexpected: () => failure('failed'),
+  interrupted: () => failure('failed'),
+})
+const safe = boundary.effect
+
 /** Like `safe`, but keeps the setup step's own fixed-message failure. */
-function setupSafe<A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, WorkspaceRpcError | ProjectSetupError, R> {
-  return effect.pipe(
-    Effect.catchCause((cause): Effect.Effect<never, WorkspaceRpcError | ProjectSetupError> => {
-      const found = Cause.findError(cause)
-      if (found._tag === 'Success' && Schema.is(ProjectSetupError)(found.success))
-        return Effect.fail(ProjectSetupError.of(found.success.code))
-      return Effect.fail(found._tag === 'Success' ? sanitize(found.success) : failure('failed'))
-    }),
-  )
-}
+const setupBoundary = rpcBoundary<unknown, WorkspaceRpcError | ProjectSetupError>({
+  op: 'rpc.workspace.setup',
+  expected: error => (Schema.is(ProjectSetupError)(error) ? ProjectSetupError.of(error.code) : expectedFailure(error)),
+  unexpected: () => failure('failed'),
+  interrupted: () => failure('failed'),
+})
+const setupSafe = setupBoundary.effect
 const timestamp = Effect.map(DateTime.now, DateTime.formatIso)
 function entityId(kind: string, commandId: string): string {
   // JSON escapes lone surrogates, which UTF-8 encoding would collapse into one replacement character.
@@ -625,7 +625,11 @@ export function workspaceHandlers<R = never>(
                   yield* Stream.runForEach(Stream.fromQueue(watermarks), high =>
                     high > cursor ? drain('Events', high) : Effect.void,
                   )
-                }).pipe(Effect.catchCause(cause => Queue.fail(queue, sanitize(Cause.squash(cause))))),
+                }).pipe(
+                  Effect.catchCause(cause =>
+                    Effect.catch(boundary.fromCause(cause), error => Queue.fail(queue, error)),
+                  ),
+                ),
               )
               return Stream.fromEffectRepeat(Queue.take(queue)).pipe(
                 Stream.map(({ frame, bytes }) => {

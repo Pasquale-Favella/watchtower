@@ -1,30 +1,24 @@
-import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 
 import { WorkspacePullRequestError, WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
-import {
-  pullRequestRpcMessages,
-  WorkspacePullRequestRpcError,
-  WorkspacePullRequestRpcGroup,
-} from '@/shared/rpc/workspace-pull-requests.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
+import { WorkspacePullRequestRpcError, WorkspacePullRequestRpcGroup } from '@/shared/rpc/workspace-pull-requests.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
-function sanitize(error: unknown): WorkspacePullRequestRpcError {
-  if (Schema.is(WorkspacePullRequestRpcError)(error)) return error
-  const code = Schema.is(WorkspacePullRequestError)(error) ? error.code : 'failed'
-  return new WorkspacePullRequestRpcError({ code, message: pullRequestRpcMessages[code] })
-}
+const failure = (code: WorkspacePullRequestRpcError['code']) => WorkspacePullRequestRpcError.of(code)
 
-function safe<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, WorkspacePullRequestRpcError, R> {
-  return effect.pipe(
-    Effect.catchCause(cause => {
-      const error = Cause.findError(cause)
-      return Effect.fail(sanitize(error._tag === 'Success' ? error.success : undefined))
-    }),
-  )
-}
+const safe = rpcBoundary({
+  op: 'rpc.pull-requests',
+  expected: (error: unknown) => {
+    if (Schema.is(WorkspacePullRequestRpcError)(error)) return error
+    if (Schema.is(WorkspacePullRequestError)(error)) return failure(error.code)
+    return undefined
+  },
+  unexpected: () => failure('failed'),
+  interrupted: () => failure('failed'),
+}).effect
 
 export interface WorkspacePullRequestHandlerOptions<R = never> {
   readonly resolveCheckoutPath: (scope: CheckoutScope) => Effect.Effect<string, WorkspacePullRequestRpcError, R>

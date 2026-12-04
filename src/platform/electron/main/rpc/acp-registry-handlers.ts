@@ -6,6 +6,7 @@ import {
   type AcpRegistryError,
   type AcpRegistryErrorReason,
 } from '@/infrastructure/agent-harnesses/acp-registry/index.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { AcpRegistryRpcError, AcpRegistryRpcGroup, acpRegistryRpcMessages } from '@/shared/rpc/acp-registry.js'
 
 type RpcCode = AcpRegistryRpcError['code']
@@ -41,19 +42,11 @@ const rpcError = (reason: AcpRegistryErrorReason) => {
 export function acpRegistryHandlers() {
   return Layer.unwrap(
     Effect.map(AcpRegistry, registry => {
-      const guard = <A, R>(effect: Effect.Effect<A, AcpRegistryError, R>) =>
-        effect.pipe(
-          Effect.mapError(error => rpcError(error.reason)),
-          Effect.catchDefect(defect =>
-            Effect.logError('ACP Registry request failed', defect).pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new AcpRegistryRpcError({ code: 'unavailable', message: acpRegistryRpcMessages.unavailable }),
-                ),
-              ),
-            ),
-          ),
-        )
+      const guard = rpcBoundary({
+        op: 'rpc.acp-registry',
+        expected: (error: AcpRegistryError) => rpcError(error.reason),
+        unexpected: () => new AcpRegistryRpcError({ code: 'unavailable', message: acpRegistryRpcMessages.unavailable }),
+      }).effect
       return AcpRegistryRpcGroup.toLayer({
         'acpRegistry:search': input => guard(registry.search(input)),
         'acpRegistry:prepare': input => guard(registry.prepare(input)),

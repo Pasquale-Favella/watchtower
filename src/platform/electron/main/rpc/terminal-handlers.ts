@@ -1,11 +1,10 @@
-import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
 
 import { TerminalHost, TerminalHostError } from '@/core/ports/terminal-host.js'
-import { TerminalRpcError, TerminalRpcGroup, terminalRpcMessages } from '@/shared/rpc/terminal.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
+import { TerminalRpcError, TerminalRpcGroup } from '@/shared/rpc/terminal.js'
 import {
   type DraftTerminalTarget,
   TERMINAL_DEFAULT_COLS,
@@ -17,25 +16,21 @@ import {
 } from '@/shared/schemas/terminal.js'
 import type { TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
-function failure(code: TerminalRpcError['code']): TerminalRpcError {
-  return new TerminalRpcError({ code, message: terminalRpcMessages[code] })
-}
+const failure = (code: TerminalRpcError['code']) => TerminalRpcError.of(code)
 
 /** Maps host and resolver failures onto fixed messages; raw causes stay in the operational log, not the wire. */
-function sanitize(error: unknown): TerminalRpcError {
-  if (Schema.is(TerminalRpcError)(error)) return error
-  if (Schema.is(TerminalHostError)(error)) return failure(error.reason)
-  return failure('failed')
+const boundary = {
+  op: 'rpc.terminal',
+  expected: (error: unknown) => {
+    if (Schema.is(TerminalRpcError)(error)) return error
+    if (Schema.is(TerminalHostError)(error)) return failure(error.reason)
+    return undefined
+  },
+  unexpected: () => failure('failed'),
 }
-
-function safe<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, TerminalRpcError, R> {
-  return effect.pipe(
-    Effect.catchCause(cause => {
-      const found = Cause.findError(cause)
-      return Effect.fail(found._tag === 'Success' ? sanitize(found.success) : failure('failed'))
-    }),
-  )
-}
+const safe = rpcBoundary({ ...boundary, interrupted: () => failure('failed') }).effect
+/** An attach stream ends by interruption when its caller detaches, so interruption propagates. */
+const safeStream = rpcBoundary(boundary).stream
 
 export interface TerminalHandlerOptions<R = never> {
   /** Resolves the Task's checkout on the server. The renderer never supplies a working directory. */
@@ -74,8 +69,7 @@ export function terminalHandlers<R = never>(options: TerminalHandlerOptions<R>) 
       return TerminalRpcGroup.toLayer({
         'terminal:open': request => safe(Effect.flatMap(spawnRequest(request), host.open)),
         'terminal:restart': request => safe(Effect.flatMap(spawnRequest(request), host.restart)),
-        'terminal:attach': request =>
-          host.attach(terminalRequestTarget(request), request.terminalId).pipe(Stream.mapError(sanitize)),
+        'terminal:attach': request => safeStream(host.attach(terminalRequestTarget(request), request.terminalId)),
         'terminal:write': request => safe(host.write(terminalRequestTarget(request), request.terminalId, request.data)),
         'terminal:resize': request =>
           safe(host.resize(terminalRequestTarget(request), request.terminalId, request.cols, request.rows)),

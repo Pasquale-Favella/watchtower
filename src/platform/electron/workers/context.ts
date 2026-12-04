@@ -36,6 +36,7 @@ import type { EngineRuntime, EngineServices } from '@/infrastructure/runtime/eng
 import { ledgerConfigRequest } from '@/platform/electron/workers/config-dispatch.js'
 import type { DbWorkerData, DbWorkerEvent } from '@/platform/electron/workers/protocol.js'
 import { ledgerQueryRequest } from '@/platform/electron/workers/query-dispatch.js'
+import { DbWorkerShuttingDownError } from '@/platform/electron/workers/rpc-errors.js'
 
 export type DbWorkerEmit = (event: DbWorkerEvent) => void
 
@@ -412,7 +413,7 @@ export class DbWorkerContext {
 
   /** Native application operation entry for the fixed worker RPC handlers. */
   dispatchEffect(op: string, args: unknown[]): Effect.Effect<unknown, unknown> {
-    if (this.closed && op !== 'shutdown') return Effect.fail(new Error('db-worker is shutting down'))
+    if (this.closed && op !== 'shutdown') return Effect.fail(DbWorkerShuttingDownError.make())
 
     const query = ledgerQueryRequest(op, args)
     if (query) {
