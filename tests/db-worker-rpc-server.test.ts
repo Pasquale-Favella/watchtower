@@ -9,22 +9,23 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { DbWorkerContext, DbWorkerEmit } from '../src/platform/electron/workers/context.js'
 import type { DbWorkerEvent } from '../src/platform/electron/workers/protocol.js'
+import type { DbWorkerCall } from '../src/platform/electron/workers/rpc-operations.js'
 import { dbWorkerRpcServerLayer } from '../src/platform/electron/workers/rpc-server.js'
 import { WorkerEventSchema, WorkerRpcError, WorkerRpcGroup } from '../src/shared/rpc/worker.js'
 
 function fakeContext(emit: DbWorkerEmit) {
   return {
-    dispatchEffect: vi.fn((operation: string, args: unknown[]) =>
+    dispatchEffect: vi.fn((call: DbWorkerCall) =>
       Effect.sync(() => {
-        if (operation === 'store:session') {
-          expect(args).toEqual(['session-1'])
+        if (call.tag === 'store:session') {
+          expect(call.payload).toEqual({ sessionId: 'session-1' })
           return null
         }
-        if (operation === 'models:addAlias') {
+        if (call.tag === 'models:addAlias') {
           emit({ event: 'config:changed' })
           return { ok: true }
         }
-        if (operation === 'shutdown') return null
+        if (call.tag === 'worker:shutdown') return null
         return []
       }),
     ),
@@ -73,7 +74,10 @@ describe('db-worker RPC server', () => {
       { sequence: 1, event: { event: 'config:changed' } },
       { sequence: 2, event: { event: 'config:changed' } },
     ])
-    expect(context?.dispatchEffect).toHaveBeenCalledWith('models:addAlias', ['unknown-model', 'known-model'])
+    expect(context?.dispatchEffect).toHaveBeenCalledWith({
+      tag: 'models:addAlias',
+      payload: { model: 'unknown-model', aliasOf: 'known-model' },
+    })
   })
 
   it('accepts and sequences a synchronous 1024-event startup burst before the ready ACK', async () => {
@@ -148,7 +152,7 @@ describe('db-worker RPC server', () => {
 
     const result = await runServer(layer, program)
     expect(result).toMatchObject({ value: null })
-    expect(context?.dispatchEffect).toHaveBeenCalledWith('store:session', ['session-1'])
+    expect(context?.dispatchEffect).toHaveBeenCalledWith({ tag: 'store:session', payload: { sessionId: 'session-1' } })
   })
 
   it('returns a fixed initialization error and reports fatal startup only once', async () => {

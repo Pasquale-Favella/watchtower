@@ -6,6 +6,21 @@ import {
   type DbWorkerTransportFactory,
 } from '../src/platform/electron/workers/client.js'
 import type { DbWorkerData } from '../src/platform/electron/workers/protocol.js'
+import type { DbWorkerCall, DbWorkerTag } from '../src/platform/electron/workers/rpc-operations.js'
+import type { OverviewPeriod, OverviewScope } from '../src/shared/schemas/overview.js'
+
+/** Typed calls the supervisor tests send. */
+export const overviewCall = (period: OverviewPeriod | OverviewScope = 'today'): DbWorkerCall<'overview:query'> => ({
+  tag: 'overview:query',
+  payload: { scope: typeof period === 'string' ? { period } : period },
+})
+export const addAliasCall = (model: string): DbWorkerCall<'models:addAlias'> => ({
+  tag: 'models:addAlias',
+  payload: { model, aliasOf: 'target' },
+})
+export const currencyGetCall: DbWorkerCall<'currency:get'> = { tag: 'currency:get', payload: undefined }
+export const scanStartCall: DbWorkerCall<'scan:start'> = { tag: 'scan:start', payload: {} }
+export const scanAbortCall: DbWorkerCall<'scan:abort'> = { tag: 'scan:abort', payload: undefined }
 
 export interface ControlledWorker extends DbWorkerPort {
   readonly listeners: Map<string, Array<(...args: unknown[]) => void>>
@@ -15,8 +30,8 @@ export interface ControlledWorker extends DbWorkerPort {
 }
 
 export interface ControlledCall {
-  readonly operation: string
-  readonly args: unknown[]
+  readonly tag: DbWorkerTag
+  readonly payload: unknown
   readonly resolve: (value: unknown) => void
   readonly reject: (error: Error) => void
 }
@@ -98,7 +113,7 @@ class ControlledTransportImpl implements ControlledTransport {
     return this.closeCount
   }
 
-  request(operation: string, args: unknown[]): Promise<unknown> {
+  request(request: DbWorkerCall): Promise<unknown> {
     return this.ready.then(() => {
       if (this.closed) throw new Error('worker transport closed')
       const pending = deferred<unknown>()
@@ -108,8 +123,8 @@ class ControlledTransportImpl implements ControlledTransport {
         settle()
       }
       const call: ControlledCall = {
-        operation,
-        args,
+        tag: request.tag,
+        payload: request.payload,
         resolve: value => finish(() => pending.resolve(value)),
         reject: error => finish(() => pending.reject(error)),
       }

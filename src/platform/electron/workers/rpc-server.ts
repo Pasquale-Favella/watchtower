@@ -18,6 +18,7 @@ import {
 import type { DbWorkerContext, DbWorkerEmit } from '@/platform/electron/workers/context.js'
 import type { DbWorkerEvent } from '@/platform/electron/workers/protocol.js'
 import { workerRpcError } from '@/platform/electron/workers/rpc-errors.js'
+import type { DbWorkerCall, DbWorkerPayload, DbWorkerTag } from '@/platform/electron/workers/rpc-operations.js'
 
 const EVENT_CAPACITY = 4096
 const EVENT_BYTE_CAPACITY = 2 * 1024 * 1024
@@ -39,10 +40,9 @@ type WorkerUnarySuccess<Tag extends WorkerUnaryTag> = Rpc.Success<Extract<Worker
 
 interface WorkerRpcServerStateService {
   readonly ready: () => Effect.Effect<WorkerRpcSuccess<true>, WorkerRpcError>
-  readonly dispatch: <Tag extends WorkerUnaryTag>(
+  readonly dispatch: <Tag extends DbWorkerTag>(
     tag: Tag,
-    operation: string,
-    args: unknown[],
+    payload: DbWorkerPayload<Tag>,
     failureCode: 'query-failed' | 'command-failed',
   ) => Effect.Effect<WorkerUnarySuccess<Tag>, WorkerRpcError>
   readonly events: () => Stream.Stream<SequencedWorkerEvent, WorkerRpcError>
@@ -94,10 +94,9 @@ class WorkerRpcServerStateImpl implements WorkerRpcServerStateService {
       catch: error => (error instanceof WorkerRpcError ? error : workerRpcError(error, 'initialization-failed')),
     })
 
-  readonly dispatch = <Tag extends WorkerUnaryTag>(
+  readonly dispatch = <Tag extends DbWorkerTag>(
     tag: Tag,
-    operation: string,
-    args: unknown[],
+    payload: DbWorkerPayload<Tag>,
     failureCode: 'query-failed' | 'command-failed',
   ): Effect.Effect<WorkerUnarySuccess<Tag>, WorkerRpcError> =>
     Effect.tryPromise({
@@ -105,9 +104,10 @@ class WorkerRpcServerStateImpl implements WorkerRpcServerStateService {
       catch: error => (error instanceof WorkerRpcError ? error : this.operationError(error, failureCode)),
     }).pipe(
       Effect.flatMap(context =>
-        context.dispatchEffect(operation, args).pipe(
+        // A tag and its payload come from the same generated handler signature.
+        context.dispatchEffect({ tag, payload } as DbWorkerCall).pipe(
           Effect.map(value => {
-            if (operation === 'shutdown') this.contextClosePromise ??= Promise.resolve()
+            if (tag === 'worker:shutdown') this.contextClosePromise ??= Promise.resolve()
             return { value, eventSequence: this.eventSequence }
           }),
           Effect.catchCause(cause => Effect.fail(this.operationError(cause, failureCode))),
@@ -273,60 +273,55 @@ export function dbWorkerRpcServerLayer(options: DbWorkerRpcServerOptions) {
     }),
   )
 
-  const query = <Tag extends WorkerUnaryTag>(tag: Tag, operation: string, args: unknown[] = []) =>
-    Effect.flatMap(WorkerRpcServerState, state => state.dispatch(tag, operation, args, 'query-failed'))
-  const command = <Tag extends WorkerUnaryTag>(tag: Tag, operation: string, args: unknown[] = []) =>
-    Effect.flatMap(WorkerRpcServerState, state => state.dispatch(tag, operation, args, 'command-failed'))
+  const query = <Tag extends DbWorkerTag>(tag: Tag, payload: DbWorkerPayload<Tag>) =>
+    Effect.flatMap(WorkerRpcServerState, state => state.dispatch(tag, payload, 'query-failed'))
+  const command = <Tag extends DbWorkerTag>(tag: Tag, payload: DbWorkerPayload<Tag>) =>
+    Effect.flatMap(WorkerRpcServerState, state => state.dispatch(tag, payload, 'command-failed'))
 
   const handlers = WorkerRpcGroup.toLayer({
     'worker:ready': () => Effect.flatMap(WorkerRpcServerState, state => state.ready()),
     'worker:events': () => Stream.unwrap(Effect.map(WorkerRpcServerState, state => state.events())),
-    'store:views': () => query('store:views', 'store:views'),
-    'store:projects': () => query('store:projects', 'store:projects'),
-    'store:sessions': ({ filter }) => query('store:sessions', 'store:sessions', filter === undefined ? [] : [filter]),
-    'store:session': ({ sessionId, sourceId }) =>
-      query('store:session', 'store:session', sourceId === undefined ? [sessionId] : [sessionId, sourceId]),
-    'store:analytics': () => query('store:analytics', 'store:analytics'),
-    'overview:query': ({ scope }) => query('overview:query', 'overview:query', [scope]),
-    'sessions:view': ({ scope }) => query('sessions:view', 'sessions:view', [scope]),
-    'pullRequests:view': ({ scope }) => query('pullRequests:view', 'pullRequests:view', [scope]),
-    'spend:view': ({ scope }) => query('spend:view', 'spend:view', [scope]),
-    'models:view': ({ scope }) => query('models:view', 'models:view', [scope]),
-    'compare:view': ({ scope, pair }) =>
-      query('compare:view', 'compare:view', pair === undefined ? [scope] : [scope, pair]),
-    'optimize:view': ({ scope }) => query('optimize:view', 'optimize:view', [scope]),
-    'optimize:yield': ({ scope }) => query('optimize:yield', 'optimize:yield', [scope]),
-    'skills:view': ({ scope, thresholds }) =>
-      query('skills:view', 'skills:view', thresholds === undefined ? [scope] : [scope, thresholds]),
-    'store:search': ({ query: search }) => query('store:search', 'store:search', [search]),
-    'export:csv': ({ outputPath }) => command('export:csv', 'export:csv', [outputPath]),
-    'export:json': ({ outputPath }) => command('export:json', 'export:json', [outputPath]),
-    'skills:dismiss': request => command('skills:dismiss', 'skills:dismiss', [request]),
-    'models:addAlias': ({ model, aliasOf }) => command('models:addAlias', 'models:addAlias', [model, aliasOf]),
-    'models:getAliases': () => query('models:getAliases', 'models:getAliases'),
-    'models:removeAlias': ({ model }) => command('models:removeAlias', 'models:removeAlias', [model]),
-    'models:getPriceOverrides': () => query('models:getPriceOverrides', 'models:getPriceOverrides'),
-    'models:removePriceOverride': ({ model }) =>
-      command('models:removePriceOverride', 'models:removePriceOverride', [model]),
-    'models:setPrice': ({ model, inputPricePerMillion, outputPricePerMillion }) =>
-      command('models:setPrice', 'models:setPrice', [model, inputPricePerMillion, outputPricePerMillion]),
-    'ledger-mcp:startup:get': () => query('ledger-mcp:startup:get', 'ledger-mcp:startup:get'),
-    'ledger-mcp:startup:set': ({ mode }) => command('ledger-mcp:startup:set', 'ledger-mcp:startup:set', [mode]),
-    'ledger-mcp:scope': ({ scope }) => query('ledger-mcp:scope', 'ledger-mcp:scope', [scope]),
-    'ledger-mcp:calls': input => query('ledger-mcp:calls', 'ledger-mcp:calls', [input]),
-    'scan:start': ({ provider }) => command('scan:start', 'scan:start', provider === undefined ? [] : [{ provider }]),
-    'scan:active': () => query('scan:active', 'scan:active'),
-    'scan:abort': () => command('scan:abort', 'scan:abort'),
-    'worker:shutdown': () => command('worker:shutdown', 'shutdown'),
-    'cadence:get': () => query('cadence:get', 'cadence:get'),
-    'cadence:set': ({ value }) => command('cadence:set', 'cadence:set', [value]),
-    'store:status': () => query('store:status', 'store:status'),
-    'settings:info': () => query('settings:info', 'settings:info'),
-    'settings:clear': () => command('settings:clear', 'settings:clear'),
-    'pricing:refresh': () => command('pricing:refresh', 'pricing:refresh'),
-    'currency:get': () => query('currency:get', 'currency:get'),
-    'currency:set': ({ code }) => command('currency:set', 'currency:set', [code]),
-    'currency:list': () => query('currency:list', 'currency:list'),
+    'store:views': payload => query('store:views', payload),
+    'store:projects': payload => query('store:projects', payload),
+    'store:sessions': payload => query('store:sessions', payload),
+    'store:session': payload => query('store:session', payload),
+    'store:analytics': payload => query('store:analytics', payload),
+    'overview:query': payload => query('overview:query', payload),
+    'sessions:view': payload => query('sessions:view', payload),
+    'pullRequests:view': payload => query('pullRequests:view', payload),
+    'spend:view': payload => query('spend:view', payload),
+    'models:view': payload => query('models:view', payload),
+    'compare:view': payload => query('compare:view', payload),
+    'optimize:view': payload => query('optimize:view', payload),
+    'optimize:yield': payload => query('optimize:yield', payload),
+    'skills:view': payload => query('skills:view', payload),
+    'store:search': payload => query('store:search', payload),
+    'export:csv': payload => command('export:csv', payload),
+    'export:json': payload => command('export:json', payload),
+    'skills:dismiss': payload => command('skills:dismiss', payload),
+    'models:addAlias': payload => command('models:addAlias', payload),
+    'models:getAliases': payload => query('models:getAliases', payload),
+    'models:removeAlias': payload => command('models:removeAlias', payload),
+    'models:getPriceOverrides': payload => query('models:getPriceOverrides', payload),
+    'models:removePriceOverride': payload => command('models:removePriceOverride', payload),
+    'models:setPrice': payload => command('models:setPrice', payload),
+    'ledger-mcp:startup:get': payload => query('ledger-mcp:startup:get', payload),
+    'ledger-mcp:startup:set': payload => command('ledger-mcp:startup:set', payload),
+    'ledger-mcp:scope': payload => query('ledger-mcp:scope', payload),
+    'ledger-mcp:calls': payload => query('ledger-mcp:calls', payload),
+    'scan:start': payload => command('scan:start', payload),
+    'scan:active': payload => query('scan:active', payload),
+    'scan:abort': payload => command('scan:abort', payload),
+    'worker:shutdown': payload => command('worker:shutdown', payload),
+    'cadence:get': payload => query('cadence:get', payload),
+    'cadence:set': payload => command('cadence:set', payload),
+    'store:status': payload => query('store:status', payload),
+    'settings:info': payload => query('settings:info', payload),
+    'settings:clear': payload => command('settings:clear', payload),
+    'pricing:refresh': payload => command('pricing:refresh', payload),
+    'currency:get': payload => query('currency:get', payload),
+    'currency:set': payload => command('currency:set', payload),
+    'currency:list': payload => query('currency:list', payload),
   })
 
   return handlers.pipe(Layer.provide(stateLayer))

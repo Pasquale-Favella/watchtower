@@ -2,15 +2,12 @@ import type * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import type { ComparePair } from '@/shared/schemas/compare.js'
-import type { OverviewScope } from '@/shared/schemas/overview.js'
-import { DEFAULT_SKILLS_THRESHOLDS, type SkillsThresholds, skillsThresholdsSchema } from '@/shared/schemas/skills.js'
+import { DEFAULT_SKILLS_THRESHOLDS, skillsThresholdsSchema } from '@/shared/schemas/skills.js'
 import type { AssistantSetup } from '@/core/ports/assistant-setup.js'
 import { queryCompareView } from '@/core/application/queries/compare-query.js'
 import type { ExportFiles } from '@/core/ports/export-files.js'
 import { queryExport } from '@/core/application/queries/export-query.js'
 import { queryLedgerMcpCalls, queryLedgerMcpScope } from '@/core/application/queries/ledger-mcp-query.js'
-import type { LedgerMcpCallsInput } from '@/core/analytics/projections/ledger-mcp-calculation.js'
 import { queryModelsView } from '@/core/application/queries/models-query.js'
 import { queryOptimizeView } from '@/core/application/queries/optimize-query.js'
 import { queryOverview } from '@/core/application/queries/overview-query.js'
@@ -34,6 +31,7 @@ import type { LedgerExportReads } from '@/core/ports/ledger-export-reads.js'
 import type { LedgerConfig, LedgerQueries } from '@/core/ports/repository.js'
 import type { LedgerSessionReads } from '@/core/ports/ledger-session-reads.js'
 import type { LedgerViewReads } from '@/core/ports/ledger-view-reads.js'
+import type { DbWorkerCall, DbWorkerTag } from '@/platform/electron/workers/rpc-operations.js'
 
 type QueryServices =
   | LedgerQueries
@@ -46,22 +44,69 @@ type QueryServices =
   | RepositoryInspection
   | ExportFiles
 
-/** Transport chooses a query; the application Effect runs in the worker's existing runtime. */
+/** The worker operations answered by an application query. */
+export type LedgerQueryTag =
+  | 'ledger-mcp:scope'
+  | 'ledger-mcp:calls'
+  | 'store:views'
+  | 'store:projects'
+  | 'store:sessions'
+  | 'sessions:view'
+  | 'pullRequests:view'
+  | 'spend:view'
+  | 'models:view'
+  | 'compare:view'
+  | 'optimize:view'
+  | 'skills:view'
+  | 'optimize:yield'
+  | 'store:session'
+  | 'store:analytics'
+  | 'overview:query'
+  | 'store:search'
+  | 'export:csv'
+  | 'export:json'
+
+const LEDGER_QUERY_TAGS: ReadonlySet<DbWorkerTag> = new Set<LedgerQueryTag>([
+  'ledger-mcp:scope',
+  'ledger-mcp:calls',
+  'store:views',
+  'store:projects',
+  'store:sessions',
+  'sessions:view',
+  'pullRequests:view',
+  'spend:view',
+  'models:view',
+  'compare:view',
+  'optimize:view',
+  'skills:view',
+  'optimize:yield',
+  'store:session',
+  'store:analytics',
+  'overview:query',
+  'store:search',
+  'export:csv',
+  'export:json',
+])
+
+export function isLedgerQueryCall(call: DbWorkerCall): call is DbWorkerCall<LedgerQueryTag> {
+  return LEDGER_QUERY_TAGS.has(call.tag)
+}
+
+/** The transport chose a query; the application Effect runs in the worker's existing runtime. */
 export function ledgerQueryRequest(
-  op: string,
-  args: unknown[],
-): Effect.Effect<unknown, SqlError | Schema.SchemaError, QueryServices> | undefined {
-  switch (op) {
+  call: DbWorkerCall<LedgerQueryTag>,
+): Effect.Effect<unknown, SqlError | Schema.SchemaError, QueryServices> {
+  switch (call.tag) {
     case 'ledger-mcp:scope':
       return queryLedgerMcpScope({
-        scope: args[0] as OverviewScope,
+        scope: call.payload.scope,
         catalogue: captureModelPricingCatalogue(),
         proxyPaths: captureProxyPaths(),
       })
 
     case 'ledger-mcp:calls':
       return queryLedgerMcpCalls({
-        ...(args[0] as LedgerMcpCallsInput),
+        ...call.payload,
         catalogue: captureModelPricingCatalogue(),
         proxyPaths: captureProxyPaths(),
       })
@@ -73,17 +118,17 @@ export function ledgerQueryRequest(
       return queryProjectRows({ catalogue: captureModelPricingCatalogue() })
 
     case 'store:sessions': {
-      const filter = (args[0] ?? {}) as { project?: string; since?: string; until?: string }
+      const filter = call.payload.filter ?? {}
       return querySessionRows({ catalogue: captureModelPricingCatalogue(), filter })
     }
 
     case 'sessions:view': {
-      const scope = args[0] as OverviewScope
+      const { scope } = call.payload
       return querySessionsView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
     }
 
     case 'pullRequests:view': {
-      const scope = args[0] as OverviewScope
+      const { scope } = call.payload
       return queryPullRequestsView({
         scope,
         catalogue: captureModelPricingCatalogue(),
@@ -92,18 +137,17 @@ export function ledgerQueryRequest(
     }
 
     case 'spend:view': {
-      const scope = args[0] as OverviewScope
+      const { scope } = call.payload
       return querySpendView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
     }
 
     case 'models:view': {
-      const scope = args[0] as OverviewScope
+      const { scope } = call.payload
       return queryModelsView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
     }
 
     case 'compare:view': {
-      const scope = args[0] as OverviewScope
-      const pair = args[1] as ComparePair | undefined
+      const { scope, pair } = call.payload
       return queryCompareView({
         scope,
         pair,
@@ -113,13 +157,12 @@ export function ledgerQueryRequest(
     }
 
     case 'optimize:view': {
-      const scope = args[0] as OverviewScope
+      const { scope } = call.payload
       return queryOptimizeView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
     }
 
     case 'skills:view': {
-      const scope = args[0] as OverviewScope
-      const thresholds = args[1] as SkillsThresholds | undefined
+      const { scope, thresholds } = call.payload
       // Schema decoding requires positive integer thresholds and applies
       // defaults. Invalid IPC values use the default pair (ADR 0005).
       const parsed = Schema.decodeUnknownResult(skillsThresholdsSchema)(thresholds)
@@ -134,15 +177,15 @@ export function ledgerQueryRequest(
     }
 
     case 'optimize:yield': {
-      const scope = args[0] as OverviewScope
+      const { scope } = call.payload
       return queryYieldView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
     }
 
     case 'store:session': {
-      const sessionId = args[0] as string
+      const { sessionId, sourceId } = call.payload
       return querySessionDetail({
         sessionId,
-        sourceId: args[1] as number | undefined,
+        sourceId,
         catalogue: captureModelPricingCatalogue(),
         proxyPaths: captureProxyPaths(),
       })
@@ -152,7 +195,7 @@ export function ledgerQueryRequest(
       return queryAnalyticalViews({ catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
 
     case 'overview:query': {
-      const scope = args[0] as OverviewScope
+      const { scope } = call.payload
       return queryOverview({
         scope,
         catalogue: captureModelPricingCatalogue(),
@@ -162,14 +205,14 @@ export function ledgerQueryRequest(
     }
 
     case 'store:search': {
-      const query = args[0] as string
+      const { query } = call.payload
       return querySessionSearch({ query, catalogue: captureModelPricingCatalogue() })
     }
 
     case 'export:csv': {
       return queryExport({
         kind: 'csv',
-        outputPath: args[0] as string,
+        outputPath: call.payload.outputPath,
         catalogue: captureModelPricingCatalogue(),
         proxyPaths: captureProxyPaths(),
       })
@@ -178,12 +221,10 @@ export function ledgerQueryRequest(
     case 'export:json': {
       return queryExport({
         kind: 'json',
-        outputPath: args[0] as string,
+        outputPath: call.payload.outputPath,
         catalogue: captureModelPricingCatalogue(),
         proxyPaths: captureProxyPaths(),
       })
     }
-    default:
-      return undefined
   }
 }

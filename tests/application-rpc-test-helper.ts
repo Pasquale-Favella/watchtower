@@ -4,18 +4,19 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRpc from 'effect/reactivity/AtomRpc'
 import * as RpcTest from 'effect/rpc/RpcTest'
 
-import { analyticsHandlers, configHandlers, type RpcDataWorker } from '../src/platform/electron/main/rpc/handlers.js'
+import { analyticsHandlers, configHandlers } from '../src/platform/electron/main/rpc/handlers.js'
 import { lifecycleHandlers, lifecycleLayer } from '../src/platform/electron/main/rpc/lifecycle.js'
 import { nativeHandlers, type NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
 import { ApplicationClient } from '../src/renderer/shared/lib/application-rpc.js'
 import { ApplicationRpcGroup } from '../src/shared/rpc/application.js'
 import type { OverviewScope } from '../src/shared/schemas/overview.js'
 import type { SkillsThresholds } from '../src/shared/schemas/skills.js'
+import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
 import {
   unexpectedCheckoutInspectionHandlers,
   unexpectedHarnessHandlers,
-  unexpectedSourceControlHandlers,
   unexpectedShellHandlers,
+  unexpectedSourceControlHandlers,
   unexpectedTerminalHandlers,
   unexpectedWorkspaceHandlers,
   unexpectedWorkspacePanelHandlers,
@@ -23,7 +24,7 @@ import {
 
 export interface ApplicationRpcTestOverrides {
   readonly skills?: (scope: OverviewScope, thresholds?: SkillsThresholds) => Promise<unknown>
-  readonly workerRequest?: RpcDataWorker['request']
+  readonly workerRequest?: FakeDbWorkerRequest
 }
 
 /** Uses the generated application group and real RPC handlers for renderer tests. */
@@ -47,11 +48,13 @@ export function makeApplicationRpcTestClient(
     dismissSkill: () => Effect.die(new Error('Unexpected skill request')),
     saveSkill: () => Effect.die(new Error('Unexpected skill request')),
   }
-  const workerRequest: RpcDataWorker['request'] =
+  const workerRequest: FakeDbWorkerRequest =
     overrides.workerRequest ??
-    (async (operation: string, scope?: unknown, thresholds?: unknown) => {
-      if (operation === 'skills:view')
-        return overrides.skills?.(scope as OverviewScope, thresholds as SkillsThresholds | undefined) ?? null
+    (async (operation: string, payload: unknown) => {
+      if (operation === 'skills:view') {
+        const { scope, thresholds } = payload as { scope: OverviewScope; thresholds?: SkillsThresholds }
+        return overrides.skills?.(scope, thresholds) ?? null
+      }
       if (operation === 'settings:info') return { dataDir: '', dbSize: 0, dataDirSize: 0, cacheDir: '', cacheSize: 0 }
       if (operation === 'settings:clear') return { dataDir: '', dbSize: 0, dataDirSize: 0, cacheDir: '', cacheSize: 0 }
       if (operation === 'store:status') return { scanned: false }
@@ -79,8 +82,9 @@ export function makeApplicationRpcTestClient(
     unexpectedSourceControlHandlers,
     unexpectedTerminalHandlers,
     unexpectedHarnessHandlers,
-    analyticsHandlers({ request: workerRequest }),
-    configHandlers({ request: workerRequest }, Effect.succeed(0)),
+    Layer.merge(analyticsHandlers(), configHandlers(Effect.succeed(0))).pipe(
+      Layer.provide(fakeDbWorker(workerRequest)),
+    ),
     nativeHandlers(nativeCapabilities),
     lifecycleHandlers.pipe(Layer.provide(lifecycle)),
   )
