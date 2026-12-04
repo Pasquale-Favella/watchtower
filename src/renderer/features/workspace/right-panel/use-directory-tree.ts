@@ -7,6 +7,7 @@ import type { CheckoutScope, DirectoryListing } from '@/shared/schemas/checkout-
 
 import { runWorkspaceOperation } from '../workspace-operation.js'
 import { checkoutListEntriesAtom } from './checkout-inspection-atoms.js'
+import { useCheckoutRevision } from './use-checkout-refresh.js'
 
 interface QueuedDirectoryLoad {
   readonly run: () => Promise<void>
@@ -286,8 +287,9 @@ const revisionRefreshAtom = Atom.family((request: { readonly target: DirectoryTa
 const noRefreshAtom = Atom.make(null)
 
 /** Lazy listings retain loaded folders and refresh them without blanking the explorer. */
-export function useDirectoryTree(scope: CheckoutScope, root: string, revision: number) {
+export function useDirectoryTree(scope: CheckoutScope, root: string) {
   const registry = useContext(RegistryContext)
+  const revision = useCheckoutRevision(scope)
   const target: DirectoryTarget = { projectId: scope.projectId, checkoutId: scope.checkoutId ?? null, root }
   const cacheState = useAtomValue(directoryTreeStateAtom(directoryScopeKey(scope)))
   const status = useAtomValue(directoryStatusAtom(target))

@@ -17,7 +17,6 @@ import { usePullRequestDiff } from './use-pull-requests.js'
 interface Props {
   readonly scope: CheckoutScope
   readonly detail: WorkspacePullRequestDetail
-  readonly revision: number
   readonly path: string | null
   readonly onPathChange: (path: string) => void
   readonly onReference: (text: string) => void
@@ -37,7 +36,7 @@ export function PullRequestCode(props: Props): React.JSX.Element {
   const [layout, setLayout] = useState<'unified' | 'split'>('unified')
   const [wrap, setWrap] = useState(false)
   const path = props.path ?? detail.files[0]?.path ?? null
-  const diff = usePullRequestDiff(path ? { ...props.scope, number: detail.number, path } : null, props.revision)
+  const diff = usePullRequestDiff(path ? { ...props.scope, number: detail.number, path } : null)
   const parsed = useMemo(() => parseUnifiedDiff(diff.data?.patch ?? ''), [diff.data])
   const split = useMemo(() => splitDiffRows(parsed), [parsed])
   const [showAll, setShowAll] = useState(false)

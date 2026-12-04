@@ -16,7 +16,6 @@ import { usePullRequestCommands, usePullRequestThreads } from './use-pull-reques
 interface Props {
   readonly scope: CheckoutScope
   readonly detail: WorkspacePullRequestDetail
-  readonly revision: number
   readonly onChanged: () => void
   readonly onReference: (text: string) => void
 }
@@ -26,7 +25,6 @@ export function PullRequestDiscussion(props: Props): React.JSX.Element {
   const { capabilities } = forgeWording(props.detail.repositoryIdentity.kind)
   const threads = usePullRequestThreads(
     capabilities.threads ? { ...props.scope, number: props.detail.number, ...(cursor ? { cursor } : {}) } : null,
-    props.revision,
   )
   const commands = usePullRequestCommands()
   const [body, setBody] = useState('')

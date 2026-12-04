@@ -732,7 +732,6 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
             onToggleTerminal={terminal.toggle}
             onAddImage={addImage}
             onReferenceText={appendToDraft}
-            refreshKey={0}
             onReferencePath={referencePath}
             onAddToChat={addTerminalExcerpt}
           />

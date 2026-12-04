@@ -33,6 +33,7 @@ import {
   checkoutFilePatchAtom,
   checkoutListEntriesAtom,
 } from './checkout-inspection-atoms.js'
+import { useCheckoutRevision } from './use-checkout-refresh.js'
 
 export interface InspectionFailure {
   /** The RPC failure code, or null for transport and unexpected failures. */
@@ -61,7 +62,7 @@ interface Settled<Value> {
 }
 
 /**
- * Loads one request identity. `revision` changes re-run the load for the same identity while the
+ * Loads one request identity. A new checkout revision re-runs the load for the same identity while the
  * previous result stays on screen, so a focus refresh does not blank the panel.
  */
 function useInspectionQuery<Value>(
@@ -89,11 +90,8 @@ function useInspectionQuery<Value>(
   return { data: settled.data, error: settled.error, loading: false }
 }
 
-export function useCheckoutDiffPreview(
-  scope: CheckoutScope,
-  source: DiffSourceSelector,
-  revision: number,
-): InspectionState<DiffSource> {
+export function useCheckoutDiffPreview(scope: CheckoutScope, source: DiffSourceSelector): InspectionState<DiffSource> {
+  const revision = useCheckoutRevision(scope)
   const execute = useWorkspaceOperation(checkoutDiffPreviewAtom)
   const identity = JSON.stringify(['diff', scope, source])
   return useInspectionQuery(identity, revision, () => execute({ ...scope, source }))
@@ -107,11 +105,8 @@ export interface FilePatchTarget {
   readonly contextLines?: number | undefined
 }
 
-export function useCheckoutFilePatch(
-  scope: CheckoutScope,
-  target: FilePatchTarget | null,
-  revision: number,
-): InspectionState<FilePatch> {
+export function useCheckoutFilePatch(scope: CheckoutScope, target: FilePatchTarget | null): InspectionState<FilePatch> {
+  const revision = useCheckoutRevision(scope)
   const execute = useWorkspaceOperation(checkoutFilePatchAtom)
   const identity = target === null ? null : JSON.stringify(['patch', scope, target])
   return useInspectionQuery(identity, revision, () => {
@@ -120,21 +115,15 @@ export function useCheckoutFilePatch(
   })
 }
 
-export function useCheckoutBranches(
-  scope: CheckoutScope,
-  enabled: boolean,
-  revision: number,
-): InspectionState<CheckoutBranchList> {
+export function useCheckoutBranches(scope: CheckoutScope, enabled: boolean): InspectionState<CheckoutBranchList> {
+  const revision = useCheckoutRevision(scope)
   const execute = useWorkspaceOperation(checkoutBranchesAtom)
   const identity = enabled ? JSON.stringify(['branches', scope]) : null
   return useInspectionQuery(identity, revision, () => execute(scope))
 }
 
-export function useCheckoutDirectory(
-  scope: CheckoutScope,
-  path: string,
-  revision: number,
-): InspectionState<DirectoryListing> {
+export function useCheckoutDirectory(scope: CheckoutScope, path: string): InspectionState<DirectoryListing> {
+  const revision = useCheckoutRevision(scope)
   const execute = useWorkspaceOperation(checkoutListEntriesAtom)
   const identity = JSON.stringify(['directory', scope, path])
   return useInspectionQuery(identity, revision, () => execute({ ...scope, path, includeIgnored: true }))
@@ -152,14 +141,11 @@ function settledFileRead(read: CheckoutFileRead): InspectionState<FileContent> {
 }
 
 /**
- * Reads one file for the current revision. A new revision keeps the file's last read on screen until its own
+ * Reads one file for the checkout's current revision. A new revision keeps the file's last read on screen until its own
  * read settles, so a focus refresh does not blank the panel; a new file starts loading.
  */
-export function useCheckoutFileContent(
-  scope: CheckoutScope,
-  path: string | null,
-  revision: number,
-): InspectionState<FileContent> {
+export function useCheckoutFileContent(scope: CheckoutScope, path: string | null): InspectionState<FileContent> {
+  const revision = useCheckoutRevision(scope)
   const readAtom: FileReadAtom =
     path === null ? idleFileReadAtom : checkoutFileReadAtom(checkoutFileReadKey(scope, path, revision))
   const read = useAtomValue(readAtom)
