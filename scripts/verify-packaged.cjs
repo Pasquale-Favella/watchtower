@@ -691,7 +691,8 @@ async function main() {
         executablePath,
         args,
         env: isolatedLaunchEnvironment(providerFixture.env),
-        timeout: 60000,
+        // The first launch of a freshly copied, ad-hoc signed universal app waits on the macOS code scan.
+        timeout: process.platform === 'darwin' ? 180000 : 60000,
       })
       .catch(error => {
         reportOperationalLog(profile)

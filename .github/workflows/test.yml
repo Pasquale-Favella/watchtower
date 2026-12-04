@@ -1,14 +1,18 @@
 name: test
 
-# One PR workflow owns core checks and selects the relevant application checks.
-# Protected main requires PR checks, so merging does not repeat them.
-# Releases still call this workflow to verify the exact tagged commit.
+# One PR workflow: static checks, unit tests and, when the app can change, the
+# application checks. Releases call it to verify the exact tagged commit.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      skip-packaging:
+        description: The caller packages and verifies installers itself
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,7 +30,7 @@ jobs:
     outputs:
       checks: ${{ steps.changes.outputs.checks }}
       runtime: ${{ steps.changes.outputs.runtime }}
-      installers: ${{ steps.changes.outputs.installers }}
+      packaging: ${{ steps.changes.outputs.packaging }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,6 +41,7 @@ jobs:
         run: node scripts/ci-changes.cjs
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_SKIP_PACKAGING: ${{ inputs.skip-packaging }}
 
   lint:
     name: Lint
@@ -45,16 +50,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
+      - run: npm run format:check
       - run: npm run lint
         if: needs.changes.outputs.checks == 'true'
       - run: npm run lint:effect
         if: needs.changes.outputs.checks == 'true'
-      - run: npm run format:check
 
   test:
     name: Typecheck + tests
@@ -64,13 +65,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run typecheck:test
+      - uses: ./.github/actions/setup
+      - run: npm run typecheck && npm run typecheck:test
       - run: npm test -- --run
 
   windows-process-regression:
@@ -81,23 +77,18 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       # The inventory is derived from conditional tests, so new win32-only
       # cases join this run automatically. Baseline process suites are preserved.
       - name: Discover, exercise and verify Windows-only test branches
         run: node scripts/ci-verify-win32-tests.cjs
 
+  # Runs beside the static checks rather than after them: they rarely fail
+  # alone, and waiting for them added their whole duration to every run.
   application:
     name: Application checks
-    needs: [changes, lint, test, windows-process-regression]
-    if: >-
-      needs.changes.outputs.runtime == 'true' &&
-      github.event_name != 'push' &&
-      github.event.pull_request.draft != true
+    needs: changes
+    if: needs.changes.outputs.runtime == 'true' && github.event.pull_request.draft != true
     uses: ./.github/workflows/e2e.yml
     with:
-      installers: ${{ needs.changes.outputs.installers == 'true' }}
+      packaging: ${{ needs.changes.outputs.packaging }}
