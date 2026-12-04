@@ -25,6 +25,7 @@ import {
 } from '@/core/ports/harness-launchers.js'
 import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { CommandRunner } from '@/core/ports/process.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { executablePathEnv, which } from '@/infrastructure/process/executable.js'
 import {
   ACP_REGISTRY_LIMITS,
@@ -202,16 +203,8 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false))
   const runnerAvailable = (kind: 'npx' | 'uvx') => resolveCommand(kind === 'npx' ? 'npm' : 'uv') !== null
 
-  const writeAtomic = (file: string, text: string) => {
-    const temporary = file + '.' + randomUUID() + '.tmp'
-    return fs
-      .makeDirectory(path.dirname(file), { recursive: true })
-      .pipe(
-        Effect.andThen(fs.writeFileString(temporary, text)),
-        Effect.andThen(fs.rename(temporary, file)),
-        Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
-      )
-  }
+  const writeAtomic = (file: string, text: string) =>
+    writeFileAtomic(file, text, { makeDirectory: true }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
   // ── Network ──────────────────────────────────────────────────────────────
 

@@ -688,7 +688,11 @@ describe('Codex scan cancellation', () => {
       expect(exit.cause.reasons).toHaveLength(2)
       expect(exit.cause.reasons.filter(Cause.isFailReason).map(reason => reason.error)).toContainEqual(
         expect.objectContaining({
-          reason: expect.objectContaining({ cause: expect.objectContaining({ message: 'write failed' }) }),
+          _tag: 'AtomicWriteError',
+          operation: 'write',
+          cause: expect.objectContaining({
+            reason: expect.objectContaining({ cause: expect.objectContaining({ message: 'write failed' }) }),
+          }),
         }),
       )
       expect(
