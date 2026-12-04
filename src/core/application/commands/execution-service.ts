@@ -6,11 +6,12 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as FiberSet from 'effect/FiberSet'
 import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Path from 'effect/Path'
-import * as Queue from 'effect/Queue'
+import * as Ref from 'effect/Ref'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import * as Semaphore from 'effect/Semaphore'
@@ -26,12 +27,35 @@ import {
 } from '@/core/application/commands/scratch-checkouts.js'
 import { sideChatBringBackPrompt } from '@/core/application/commands/workspace-side-chats.js'
 import { consumeCoalescedAgentEvents } from '@/core/application/execution/coalesced-event-consumer.js'
-import { captureConversationContext, handoffBudget } from '@/core/application/execution/conversation-context.js'
-import { classifyConversationTransition } from '@/core/application/execution/conversation-transition.js'
+import { prepareConversationPrompt } from '@/core/application/execution/conversation-handoff.js'
+import {
+  canPumpFollowUps,
+  type ExecutionLifecycle,
+  ExecutionPhase,
+  initialExecutionLifecycle,
+  isAdmissionExpired,
+  isStopping,
+  type StoppingPhase,
+} from '@/core/application/execution/execution-phase.js'
+import { ExecutionServiceError } from '@/core/application/execution/execution-service-error.js'
+import { makeKeyedRunCoordinator } from '@/core/application/execution/keyed-run-coordinator.js'
+import { commandForQueuedHead, isActiveQueueRun } from '@/core/application/execution/queued-follow-up.js'
+import {
+  classifyRunOutcome,
+  type DispatchFence,
+  dispatchFenceFor,
+  RunOutcome,
+} from '@/core/application/execution/run-outcome.js'
+import {
+  isSettledDispatchRefusal,
+  SHUTDOWN_CONCURRENCY,
+  shutdownBudget,
+} from '@/core/application/execution/shutdown-budget.js'
 import type {
   AgentDriverError,
   AgentDriverSession,
   AgentSessionContext,
+  DeliveryOutcome,
   UnsupportedAgentOperation,
 } from '@/core/ports/agent-driver.js'
 import { agentDriverAccessModes, AgentDriverError as PromptContentError } from '@/core/ports/agent-driver.js'
@@ -56,11 +80,9 @@ import {
   type BeginRunCommand,
   type CommandReceipt,
   type DispatchClaim,
-  type DispatchFailureCommand,
   type EnqueueFollowUpCommand,
   type FollowUpReceipt,
   type PromotedFollowUp,
-  type QueuedFollowUpHead,
   type RecordRequestResponseCommand,
   type RecordSteerCommand,
   type SettleDeliveryCommand,
@@ -69,9 +91,11 @@ import {
 } from '@/shared/schemas/workspace-store.js'
 import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
+export { ExecutionServiceError } from '@/core/application/execution/execution-service-error.js'
+
 const positiveInteger = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
-/** Shutdown writes one interrupt or fence per Run; this bounds how many are in flight at once. */
-const SHUTDOWN_CONCURRENCY = 8
+/** The only key of the follow-up pump: one scan covers every Conversation. */
+const FOLLOW_UP_PUMP = 'queued-follow-ups'
 
 const executionOptionsSchema = Schema.Struct({
   ownerEpoch: workerEpochSchema,
@@ -82,21 +106,6 @@ const nativeTurnAcceptanceSchema = Schema.Struct({
   nativeTurnId: Schema.optional(Schema.String),
   generation: workerEpochSchema,
 })
-
-export class ExecutionServiceError extends Schema.TaggedError<ExecutionServiceError>()('ExecutionServiceError', {
-  reason: Schema.Literals([
-    'invalid-options',
-    'service-stopped',
-    'background-failure',
-    'unsupported-access-mode',
-    'access-not-applied',
-    'scratch-inside-git',
-  ]),
-  message: Schema.String,
-  cause: Schema.optional(Schema.Defect()),
-  /** Every stopAll failure distinguishes native cleanup from durable settlement. */
-  nativeCleanup: Schema.optional(Schema.Literals(['confirmed', 'unconfirmed'])),
-}) {}
 
 export interface ExecutionServiceOptions {
   /** Reads the kind of the catalog connection before resolving its launch options under the permit. */
@@ -179,12 +188,6 @@ const contextFor = (claim: DispatchClaim): AgentSessionContext => ({
 const isTerminalEvent = (event: AgentDriverEvent): boolean =>
   event.kind === 'turnCompleted' || event.kind === 'turnInterrupted' || event.kind === 'turnFailed'
 
-/** A Run whose dispatch already settled has nothing left to interrupt, so the store's refusal is not a stop failure. */
-const isSettledDispatchRefusal = (cause: Cause.Cause<unknown>): boolean => {
-  const error = cause.reasons.find(Cause.isFailReason)?.error
-  return error instanceof WorkspaceStoreError && error.code === 'invalid-transition'
-}
-
 export class ExecutionService extends Context.Service<
   ExecutionService,
   {
@@ -246,19 +249,30 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
     const ids = yield* IdGenerator
     const appScope = yield* Scope.Scope
     const workerScope = yield* Scope.make()
+    /**
+     * Owns the cleanup that shutdown stopped waiting for. It is never closed: closing it would wait for an
+     * uninterruptible step that already overran its deadline, which is the wait that handing it off avoids.
+     */
+    const overrunScope = yield* Scope.make()
     const admission = yield* Semaphore.make(1)
     const workers = new Map<AgentRunId, ManagedRun>()
-    const controlFibers = new Set<Fiber.Fiber<unknown, unknown>>()
+    const controlFibers = yield* FiberSet.make<unknown, unknown>().pipe(Scope.provide(workerScope))
     const backgroundFailures: Array<Cause.Cause<unknown>> = []
-    const queuePumpWake = yield* Queue.bounded<undefined>(1)
-    let holdAllQueuedFollowUps: Effect.Effect<void, WorkspaceStoreError> = Effect.void
-    let pumpQueuedFollowUps: Effect.Effect<void, WorkspaceStoreError | ExecutionServiceError> = Effect.void
-    let stopping = false
-    let admissionExpired = false
-    let workerScopeClosed = false
-    let nativeCleanupUnconfirmed = false
+    const lifecycle = yield* Ref.make<ExecutionLifecycle>(initialExecutionLifecycle)
     const shutdownGate = yield* Semaphore.make(1)
-    let shutdownResult: Exit.Exit<void, ExecutionServiceError> | undefined
+
+    const stoppingNow = Effect.map(Ref.get(lifecycle), isStopping)
+
+    /** A native resource that could not be confirmed closed holds queued follow-ups for the rest of this owner. */
+    const recordUnconfirmedCleanup = (state: ManagedRun, cause: Cause.Cause<unknown>) =>
+      Ref.update(lifecycle, current => ({ ...current, nativeCleanupUnconfirmed: true })).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            state.cleanupConfirmed = false
+            backgroundFailures.push(cause)
+          }),
+        ),
+      )
 
     function resolveAttachments(
       references?: readonly PromptAttachment[],
@@ -287,27 +301,24 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
     })
 
     /**
-     * Waits at most `budgetMs` for an effect. On expiry the effect keeps running detached, so an uninterruptible step
-     * inside it, such as an admitted promotion stalled on storage, cannot hold shutdown past its deadline.
+     * Waits at most `budgetMs` for an effect. On expiry the effect keeps running in the overrun scope, so an
+     * uninterruptible step inside it, such as an admitted promotion stalled on storage, cannot hold shutdown past its
+     * deadline.
      */
     const awaitWithin = <A, E>(effect: Effect.Effect<A, E>, budgetMs: number) =>
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkDetach(effect, { startImmediately: true })
+        const fiber = yield* Effect.forkIn(effect, overrunScope, { startImmediately: true })
         return yield* Fiber.await(fiber).pipe(Effect.timeoutOption(budgetMs))
       })
 
-    const failUnresolved = (
-      state: ManagedRun,
-      reason: DispatchFailureCommand['reason'],
-      outcome: DispatchFailureCommand['outcome'],
-    ) =>
+    const failUnresolved = (state: ManagedRun, fence: DispatchFence) =>
       Effect.gen(function* () {
         if (state.terminal || state.settled) return
         yield* store.failDispatch(state.claim.runId, {
           ownerEpoch: state.claim.ownerEpoch,
           occurredAt: yield* timestamp,
-          outcome,
-          reason,
+          outcome: fence.outcome,
+          reason: fence.reason,
         })
         state.settled = true
         yield* store.holdQueuedFollowUps(state.claim.conversationId, state.claim.ownerEpoch)
@@ -429,111 +440,21 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
 
     const dispatch = (state: ManagedRun) =>
       Effect.gen(function* () {
-        if (stopping) {
+        if (yield* stoppingNow) {
           state.shuttingDown = true
           return
         }
         // A failed verification settles this Run as a launch failure in supervise; it is not a shutdown failure.
         yield* revalidateCheckout(state.claim)
         const resolvedAttachments = yield* resolveAttachments(state.claim.attachments)
-        let prompt = input.enrichPrompt ? yield* input.enrichPrompt(state.claim, store) : state.claim.prompt
-        const snapshot = yield* store.readTaskSnapshot(state.claim.taskId, 500).pipe(
-          Effect.mapError(
-            error =>
-              new ExecutionServiceError({
-                reason: 'background-failure',
-                message: 'Conversation context handoff could not be prepared.',
-                cause: error,
-              }),
-          ),
+        const enriched = input.enrichPrompt ? yield* input.enrichPrompt(state.claim, store) : state.claim.prompt
+        const prepared = yield* prepareConversationPrompt(
+          { store, connections, modelContextWindowTokens: input.modelContextWindowTokens },
+          state.claim,
+          enriched,
         )
-        const contexts = new Map((snapshot.runContexts ?? []).map(context => [context.runId, context]))
-        const sourceRun = snapshot.runs
-          .filter(run => run.id !== state.claim.runId)
-          .filter(run => run.sessionId != null)
-          .filter(run => contexts.get(run.id)?.conversationId === state.claim.conversationId)
-          .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))[0]
-        const sourceContext = sourceRun ? contexts.get(sourceRun.id) : undefined
-        const transition = classifyConversationTransition({
-          source: sourceContext
-            ? {
-                connectionId: sourceContext.connectionId,
-                modelId: sourceContext.modelId,
-                accessMode: sourceContext.accessMode,
-              }
-            : null,
-          target: {
-            connectionId: state.claim.connectionId,
-            modelId: state.claim.modelId,
-            accessMode: state.claim.accessMode ?? DEFAULT_AGENT_ACCESS_MODE,
-          },
-          resumesNativeSession: !!state.claim.nativeSessionId,
-        })
-        const nativeAccessChanged =
-          transition.kind === 'native-session' && sourceContext !== undefined && transition.accessChanged
-        if (sourceRun && sourceContext && transition.kind === 'handoff') {
-          const sourceAvailable = yield* connections.resolve(sourceContext.connectionId, sourceContext.driverId).pipe(
-            Effect.as(true),
-            Effect.catch(() => Effect.succeed(false)),
-          )
-          const contextWindowTokens = state.claim.modelId
-            ? input.modelContextWindowTokens?.(state.claim.connectionId, state.claim.modelId)
-            : undefined
-          const budget = handoffBudget(contextWindowTokens)
-          const handoff = yield* captureConversationContext(
-            store,
-            state.claim.conversationId,
-            state.claim.runId,
-            budget.chars,
-          ).pipe(
-            Effect.mapError(
-              error =>
-                new ExecutionServiceError({
-                  reason: 'background-failure',
-                  message: 'Conversation context handoff could not be prepared.',
-                  cause: error,
-                }),
-            ),
-          )
-          if (handoff.context.trim()) {
-            yield* store
-              .recordConversationHandoff(state.claim.runId, {
-                ownerEpoch: state.claim.ownerEpoch,
-                occurredAt: yield* timestamp,
-                handoff: {
-                  sourceRunId: sourceRun.id,
-                  sourceConnectionId: sourceContext.connectionId,
-                  sourceConnectionStatus: sourceAvailable ? 'available' : 'unavailable',
-                  ...(sourceContext.modelId !== undefined ? { sourceModelId: sourceContext.modelId } : {}),
-                  targetConnectionId: state.claim.connectionId,
-                  ...(state.claim.modelId !== undefined ? { targetModelId: state.claim.modelId } : {}),
-                  highWatermark: handoff.highWatermark,
-                  truncated: handoff.truncated,
-                  budgetChars: budget.chars,
-                  budgetSource: budget.source,
-                },
-              })
-              .pipe(
-                Effect.mapError(
-                  error =>
-                    new ExecutionServiceError({
-                      reason: 'background-failure',
-                      message: 'Conversation context handoff could not be recorded.',
-                      cause: error,
-                    }),
-                ),
-              )
-            prompt = [
-              'Conversation context handoff from earlier messages. Continue the discussion using this snapshot as context.',
-              handoff.context,
-              handoff.truncated ? '[Earlier conversation context was truncated.]' : '',
-              '---',
-              `Current request: ${prompt}`,
-            ]
-              .filter(Boolean)
-              .join('\n\n')
-          }
-        }
+        let prompt = prepared.prompt
+        const nativeAccessChanged = prepared.nativeAccessChanged
         // Side chat bring-back: consumed once by this Run; a retry of the same dispatch returns the same record.
         const bringBack = yield* store
           .consumeSideChatBringBack(state.claim.runId, {
@@ -559,7 +480,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           })
         }
         const runSession = Effect.gen(function* () {
-          if (stopping) {
+          if (yield* stoppingNow) {
             state.shuttingDown = true
             return
           }
@@ -569,13 +490,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           yield* Scope.addFinalizer(
             scope,
             Scope.close(connectionScope, Exit.void).pipe(
-              Effect.catchCause(cause =>
-                Effect.sync(() => {
-                  nativeCleanupUnconfirmed = true
-                  state.cleanupConfirmed = false
-                  backgroundFailures.push(cause)
-                }),
-              ),
+              Effect.catchCause(cause => recordUnconfirmedCleanup(state, cause)),
             ),
           )
           const connection = yield* driver
@@ -583,15 +498,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
             .pipe(Effect.provideService(Scope.Scope, connectionScope))
           yield* Scope.addFinalizer(
             scope,
-            connection.close(closeDeadlineMs).pipe(
-              Effect.catchCause(cause =>
-                Effect.sync(() => {
-                  nativeCleanupUnconfirmed = true
-                  state.cleanupConfirmed = false
-                  backgroundFailures.push(cause)
-                }),
-              ),
-            ),
+            connection.close(closeDeadlineMs).pipe(Effect.catchCause(cause => recordUnconfirmedCleanup(state, cause))),
           )
           const connectionIdentity = yield* Schema.decodeUnknownEffect(agentConnectionIdentitySchema)(
             connection.identity,
@@ -605,7 +512,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
               message: 'Driver connection identity did not match the immutable dispatch claim',
             })
           }
-          if (stopping) {
+          if (yield* stoppingNow) {
             state.shuttingDown = true
             return
           }
@@ -635,7 +542,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
               message: 'Driver session identity did not match the immutable dispatch claim',
             })
           }
-          if (stopping) {
+          if (yield* stoppingNow) {
             state.shuttingDown = true
             return
           }
@@ -747,27 +654,12 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       Effect.uninterruptibleMask(restore =>
         Effect.gen(function* () {
           const result = yield* Effect.exit(restore(dispatch(state)))
-          if (state.terminal) {
+          const outcome = classifyRunOutcome(state, Exit.isFailure(result))
+          if (outcome._tag === 'Terminal') {
             if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause)
             return
           }
-          if (state.shuttingDown) {
-            yield* failUnresolved(state, 'shutdown', 'uncertain')
-            return
-          }
-          if (state.submitEntered && !state.acknowledged) {
-            yield* failUnresolved(state, 'dispatch-uncertain', 'uncertain')
-            return
-          }
-          if (!state.submitEntered) {
-            yield* failUnresolved(state, 'launch-failed', 'failed')
-            return
-          }
-          if (Exit.isFailure(result)) {
-            yield* failUnresolved(state, 'event-stream-failed', 'uncertain')
-            return
-          }
-          yield* failUnresolved(state, 'event-stream-ended', 'uncertain')
+          yield* failUnresolved(state, dispatchFenceFor(outcome))
         }),
       )
 
@@ -787,9 +679,10 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         }
         // Delegation settlement runs before queued follow-ups are pumped, so a settled child's wake is promoted in turn.
         yield* finishedHook(state.claim)
-        if ((state.terminal || state.settled) && !stopping) {
+        const current = yield* Ref.get(lifecycle)
+        if ((state.terminal || state.settled) && !isStopping(current)) {
           workers.delete(state.claim.runId)
-          if (!state.cleanupConfirmed || nativeCleanupUnconfirmed) {
+          if (!state.cleanupConfirmed || current.nativeCleanupUnconfirmed) {
             yield* holdAllQueuedFollowUps.pipe(
               Effect.catchCause(cause => Effect.sync(() => backgroundFailures.push(cause))),
             )
@@ -818,7 +711,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           cleanupConfirmed: true,
           eventCounter: 0,
         }
-        if (admissionExpired) {
+        if (isAdmissionExpired(yield* Ref.get(lifecycle))) {
           yield* store.failDispatch(claim.runId, {
             ownerEpoch: claim.ownerEpoch,
             occurredAt: yield* timestamp,
@@ -838,27 +731,10 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         return state
       })
 
+    /** Forks a native control into the set shutdown drains, so stopAll waits for it or interrupts it. */
     const forkOwnedControl = <A, E>(effect: Effect.Effect<A, E>) =>
       Effect.uninterruptibleMask(() =>
-        Effect.gen(function* () {
-          const ready = yield* Deferred.make<undefined>()
-          const childRef: { current?: Fiber.Fiber<A, E> } = {}
-          const tracked = Effect.gen(function* () {
-            yield* Deferred.await(ready)
-            return yield* effect
-          }).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (childRef.current) controlFibers.delete(childRef.current as Fiber.Fiber<unknown, unknown>)
-              }),
-            ),
-          )
-          const child = yield* Effect.forkIn(Effect.interruptible(tracked), workerScope, { startImmediately: true })
-          childRef.current = child
-          controlFibers.add(child as Fiber.Fiber<unknown, unknown>)
-          yield* Deferred.succeed(ready, undefined)
-          return child
-        }),
+        FiberSet.run(controlFibers, Effect.interruptible(effect), { startImmediately: false }),
       )
 
     const runOwnedControl = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E | WorkspaceStoreError> =>
@@ -866,7 +742,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         Effect.gen(function* () {
           const fiber = yield* admission.withPermit(
             Effect.gen(function* () {
-              if (stopping)
+              if (yield* stoppingNow)
                 return yield* new WorkspaceStoreError({
                   code: 'invalid-transition',
                   message: 'Execution service is stopping and cannot admit a native control',
@@ -930,7 +806,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         Effect.gen(function* () {
           return yield* admission.withPermit(
             Effect.gen(function* () {
-              if (stopping) {
+              if (yield* stoppingNow) {
                 return yield* new ExecutionServiceError({
                   reason: 'service-stopped',
                   message: 'Execution service is stopping and cannot accept a new run',
@@ -967,44 +843,41 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       )
     })
 
-    const respond = Effect.fn('ExecutionService.respond')(function* (
-      command: RecordRequestResponseCommand,
-    ): Effect.fn.Return<CommandReceipt, WorkspaceStoreError | AgentDriverError | UnsupportedAgentOperation> {
-      if (command.ownerEpoch !== parsedOptions.ownerEpoch)
-        return yield* new WorkspaceStoreError({ code: 'stale-epoch', message: 'Response owner epoch is stale' })
-      const state = workers.get(command.runId)
-      if (state && state.claim.generation !== command.generation)
-        return yield* new WorkspaceStoreError({
-          code: 'membership-conflict',
-          message: 'Response generation is stale',
-        })
-      return yield* runOwnedControl(
+    /**
+     * Records a control command, delivers it to the Run's native session and settles its delivery. Controls of one Run
+     * are delivered in order; a Run with no worker here falls back to the admission lock.
+     */
+    const deliverNativeControl = <E>(
+      state: ManagedRun | undefined,
+      control: {
+        readonly record: Effect.Effect<CommandReceipt, WorkspaceStoreError>
+        readonly settle: (outcome: SettleDeliveryCommand) => Effect.Effect<void, WorkspaceStoreError>
+        readonly send: (session: AgentDriverSession) => Effect.Effect<DeliveryOutcome, E>
+        readonly noSessionMessage: string
+      },
+    ): Effect.Effect<CommandReceipt, E | WorkspaceStoreError> =>
+      runOwnedControl(
         Effect.interruptible(
           (state?.controlOrder ?? admission).withPermit(
             Effect.uninterruptibleMask(restoreNative =>
               Effect.gen(function* () {
-                const receipt = yield* store.recordRequestResponse(command)
+                const receipt = yield* control.record
                 if (receipt.replayed) return receipt
                 if (!state?.session) {
-                  const outcome: SettleDeliveryCommand = {
+                  yield* control.settle({
                     ownerEpoch: parsedOptions.ownerEpoch,
                     occurredAt: yield* timestamp,
                     outcome: 'uncertain',
-                  }
-                  yield* store.settleRequestResponse(command.runId, command.requestId, outcome)
+                  })
                   return yield* new WorkspaceStoreError({
                     code: 'invalid-transition',
-                    message: 'The Run has no active native session for request delivery',
+                    message: control.noSessionMessage,
                   })
                 }
-                const sent = yield* Effect.exit(
-                  restoreNative(
-                    state.session.respond(command.runId, command.requestId, command.generation, command.decision),
-                  ),
-                )
+                const sent = yield* Effect.exit(restoreNative(control.send(state.session)))
                 const delivery = Exit.isSuccess(sent) ? sent.value : { outcome: 'uncertain' as const }
                 const settled = yield* Effect.exit(
-                  store.settleRequestResponse(command.runId, command.requestId, {
+                  control.settle({
                     ...delivery,
                     ownerEpoch: parsedOptions.ownerEpoch,
                     occurredAt: yield* timestamp,
@@ -1022,6 +895,24 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           ),
         ),
       )
+
+    const respond = Effect.fn('ExecutionService.respond')(function* (
+      command: RecordRequestResponseCommand,
+    ): Effect.fn.Return<CommandReceipt, WorkspaceStoreError | AgentDriverError | UnsupportedAgentOperation> {
+      if (command.ownerEpoch !== parsedOptions.ownerEpoch)
+        return yield* new WorkspaceStoreError({ code: 'stale-epoch', message: 'Response owner epoch is stale' })
+      const state = workers.get(command.runId)
+      if (state && state.claim.generation !== command.generation)
+        return yield* new WorkspaceStoreError({
+          code: 'membership-conflict',
+          message: 'Response generation is stale',
+        })
+      return yield* deliverNativeControl(state, {
+        record: store.recordRequestResponse(command),
+        settle: outcome => store.settleRequestResponse(command.runId, command.requestId, outcome),
+        send: session => session.respond(command.runId, command.requestId, command.generation, command.decision),
+        noSessionMessage: 'The Run has no active native session for request delivery',
+      })
     })
 
     const steer = Effect.fn('ExecutionService.steer')(function* (
@@ -1035,58 +926,21 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           code: 'membership-conflict',
           message: 'Steering generation is stale',
         })
-      return yield* runOwnedControl(
-        Effect.interruptible(
-          (state?.controlOrder ?? admission).withPermit(
-            Effect.uninterruptibleMask(restoreNative =>
-              Effect.gen(function* () {
-                const receipt = yield* store.recordSteer(command)
-                if (receipt.replayed) return receipt
-                if (!state?.session) {
-                  yield* store.settleSteer(command.runId, command.commandId, {
-                    ownerEpoch: parsedOptions.ownerEpoch,
-                    occurredAt: yield* timestamp,
-                    outcome: 'uncertain',
-                  })
-                  return yield* new WorkspaceStoreError({
-                    code: 'invalid-transition',
-                    message: 'The Run has no active native session for steering',
-                  })
-                }
-                const session = state.session
-                const sent = yield* Effect.exit(
-                  restoreNative(
-                    Effect.gen(function* () {
-                      const attachments = yield* resolveAttachments(command.attachments)
-                      return yield* session.steer(
-                        command.runId,
-                        command.expectedNativeTurnId,
-                        promptWithAnnotationContext(command.message, attachments),
-                        attachments,
-                      )
-                    }),
-                  ),
-                )
-                const delivery = Exit.isSuccess(sent) ? sent.value : { outcome: 'uncertain' as const }
-                const settled = yield* Effect.exit(
-                  store.settleSteer(command.runId, command.commandId, {
-                    ...delivery,
-                    ownerEpoch: parsedOptions.ownerEpoch,
-                    occurredAt: yield* timestamp,
-                  }),
-                )
-                if (Exit.isFailure(settled)) {
-                  return yield* Effect.failCause(
-                    Exit.isFailure(sent) ? Cause.combine(sent.cause, settled.cause) : settled.cause,
-                  )
-                }
-                if (Exit.isFailure(sent)) return yield* Effect.failCause(sent.cause)
-                return receipt
-              }),
-            ),
-          ),
-        ),
-      )
+      return yield* deliverNativeControl(state, {
+        record: store.recordSteer(command),
+        settle: outcome => store.settleSteer(command.runId, command.commandId, outcome),
+        send: session =>
+          Effect.gen(function* () {
+            const attachments = yield* resolveAttachments(command.attachments)
+            return yield* session.steer(
+              command.runId,
+              command.expectedNativeTurnId,
+              promptWithAnnotationContext(command.message, attachments),
+              attachments,
+            )
+          }),
+        noSessionMessage: 'The Run has no active native session for steering',
+      })
     })
 
     const enqueueFollowUp = Effect.fn('ExecutionService.enqueueFollowUp')(function* (command: EnqueueFollowUpCommand) {
@@ -1112,7 +966,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       return yield* Effect.uninterruptibleMask(() =>
         admission.withPermit(
           Effect.gen(function* () {
-            if (stopping)
+            if (yield* stoppingNow)
               return yield* new ExecutionServiceError({
                 reason: 'service-stopped',
                 message: 'Execution service is stopping and cannot promote a queued run',
@@ -1156,60 +1010,14 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       )
     })
 
-    const isActiveQueueRun = (status: string): boolean =>
-      status === 'queued' ||
-      status === 'starting' ||
-      status === 'running' ||
-      status === 'awaitingInput' ||
-      status === 'interruptRequested'
-
-    const commandForQueuedHead = (head: QueuedFollowUpHead): BeginRunCommand | null => {
-      const context = head.context
-      if (!context) return null
-      const driverId = head.driverId ?? context.driverId
-      const connectionId = head.connectionId ?? context.connectionId
-      const checkoutId = head.checkoutId ?? context.checkoutId
-      const sameSession =
-        checkoutId === context.checkoutId && driverId === context.driverId && connectionId === context.connectionId
-      if (head.nativeSessionId && head.nativeSessionId !== context.nativeSessionId) return null
-      const nativeSessionId =
-        sameSession &&
-        (context.sessionStatus === 'active' || context.sessionStatus === 'suspended') &&
-        (head.nativeSessionId === undefined ||
-          head.nativeSessionId === null ||
-          head.nativeSessionId === context.nativeSessionId)
-          ? context.nativeSessionId
-          : null
-      return {
-        commandId: `promote:${head.commandId}`,
-        issuedAt: head.issuedAt,
-        runId: `queued-run:${head.commandId}` as AgentRunId,
-        taskId: head.taskId,
-        conversationId: head.conversationId,
-        checkoutId,
-        provisionalAgentSessionId: `queued-session:${head.commandId}`,
-        generation: nativeSessionId ? (head.generation ?? context.generation) : 1,
-        driverId,
-        connectionId,
-        prompt: head.prompt,
-        attachments: head.attachments ?? [],
-        modelId: head.modelId,
-        modeId: head.modeId,
-        configValues: head.configValues,
-        accessMode: head.accessMode ?? DEFAULT_AGENT_ACCESS_MODE,
-        nativeSessionId,
-        retryOfRunId: null,
-      }
-    }
-
     const scanQueuedFollowUps = Effect.gen(function* () {
       let afterPosition = 0
-      while (!stopping && !nativeCleanupUnconfirmed) {
+      while (canPumpFollowUps(yield* Ref.get(lifecycle))) {
         const page = yield* store.listQueuedFollowUpHeads({ afterPosition, limit: 50 })
         if (page.items.length === 0) return
         for (const head of page.items) {
           afterPosition = head.position
-          if (head.held || stopping || nativeCleanupUnconfirmed) continue
+          if (head.held || !canPumpFollowUps(yield* Ref.get(lifecycle))) continue
           if (Array.from(workers.values()).some(state => state.claim.conversationId === head.conversationId)) continue
           const runStatus = head.context?.runStatus
           // Enqueue can precede the first Run while its folder is being claimed.
@@ -1233,26 +1041,22 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         if (!page.nextAfterPosition) return
       }
     })
-    pumpQueuedFollowUps = Effect.suspend(() =>
-      stopping || nativeCleanupUnconfirmed
-        ? Effect.void
-        : Effect.sync(() => Queue.offerUnsafe(queuePumpWake, undefined)).pipe(Effect.asVoid),
-    )
-    yield* Effect.forkIn(
-      Effect.forever(
-        Queue.take(queuePumpWake).pipe(
-          Effect.andThen(
-            scanQueuedFollowUps.pipe(
-              Effect.catchCause(cause => (stopping ? Effect.void : Effect.sync(() => backgroundFailures.push(cause)))),
+    // A wake during a scan runs one more scan after it, so a follow-up queued mid-scan is never missed.
+    const followUpPump = yield* makeKeyedRunCoordinator({
+      drain: () =>
+        scanQueuedFollowUps.pipe(
+          Effect.catchCause(cause =>
+            Effect.flatMap(stoppingNow, stopping =>
+              stopping ? Effect.void : Effect.sync(() => backgroundFailures.push(cause)),
             ),
           ),
         ),
-      ),
-      workerScope,
-      { startImmediately: true },
+    }).pipe(Scope.provide(workerScope))
+    const pumpQueuedFollowUps: Effect.Effect<void> = Effect.flatMap(Ref.get(lifecycle), current =>
+      canPumpFollowUps(current) ? followUpPump.wake(FOLLOW_UP_PUMP) : Effect.void,
     )
 
-    holdAllQueuedFollowUps = Effect.gen(function* () {
+    const holdAllQueuedFollowUps = Effect.gen(function* () {
       let afterPosition = 0
       while (true) {
         const page = yield* store.listQueuedFollowUpHeads({ afterPosition, limit: 50 })
@@ -1305,18 +1109,34 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       )
     })
 
+    const shutdownFence = dispatchFenceFor(RunOutcome.Shutdown())
+
+    const updateStopping = (patch: Partial<Pick<StoppingPhase, 'admissionExpired' | 'workerScopeClosed'>>) =>
+      Ref.update(lifecycle, current =>
+        current.phase._tag === 'Stopping'
+          ? {
+              ...current,
+              phase: ExecutionPhase.Stopping({
+                admissionExpired: patch.admissionExpired ?? current.phase.admissionExpired,
+                workerScopeClosed: patch.workerScopeClosed ?? current.phase.workerScopeClosed,
+              }),
+            }
+          : current,
+      )
+
     const performStopAll = Effect.fn('ExecutionService.performStopAll')(function* (): Effect.fn.Return<
       void,
       ExecutionServiceError
     > {
-      stopping = true
-      const forcedCleanupBudgetMs = Math.max(1, Math.ceil(closeDeadlineMs / 3))
-      const forcedFiberBudgetMs = Math.max(1, Math.floor(forcedCleanupBudgetMs / 2))
-      const forcedScopeBudgetMs = Math.max(1, forcedCleanupBudgetMs - forcedFiberBudgetMs)
-      const drainBudgetMs = Math.max(1, closeDeadlineMs - forcedCleanupBudgetMs)
-      const drainDeadline = (yield* Clock.currentTimeMillis) + drainBudgetMs
-      const admitted = yield* admission.withPermit(Effect.void).pipe(Effect.timeoutOption(drainBudgetMs))
-      admissionExpired = Option.isNone(admitted)
+      yield* Ref.update(lifecycle, current => ({
+        ...current,
+        phase: ExecutionPhase.Stopping({ admissionExpired: false, workerScopeClosed: false }),
+      }))
+      const budget = shutdownBudget(closeDeadlineMs)
+      const drainDeadline = (yield* Clock.currentTimeMillis) + budget.drainMs
+      const admitted = yield* admission.withPermit(Effect.void).pipe(Effect.timeoutOption(budget.drainMs))
+      const admissionExpired = Option.isNone(admitted)
+      yield* updateStopping({ admissionExpired })
       const states = Array.from(workers.values())
       // Each Run's interrupt is isolated, so one refusal does not stop the others, and the writes are bounded.
       const interruption = yield* forkOwnedControl(
@@ -1354,11 +1174,13 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       })
       const closeOwnedResources = (budgetMs: number) =>
         Effect.gen(function* () {
-          if (workerScopeClosed) return !nativeCleanupUnconfirmed
+          const current = yield* Ref.get(lifecycle)
+          if (current.phase._tag === 'Stopping' && current.phase.workerScopeClosed)
+            return !current.nativeCleanupUnconfirmed
           const closed = yield* awaitWithin(Scope.close(workerScope, Exit.void), budgetMs)
           if (Option.isNone(closed)) return false
-          workerScopeClosed = true
-          return !nativeCleanupUnconfirmed
+          yield* updateStopping({ workerScopeClosed: true })
+          return !(yield* Ref.get(lifecycle)).nativeCleanupUnconfirmed
         })
       const remainingDrainMs = drainDeadline - (yield* Clock.currentTimeMillis)
       const completed =
@@ -1371,7 +1193,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           Effect.all(
             [
               // Every Run is fenced even when another Run's write fails; the failures are reported together.
-              Effect.forEach(states, state => Effect.exit(failUnresolved(state, 'shutdown', 'uncertain')), {
+              Effect.forEach(states, state => Effect.exit(failUnresolved(state, shutdownFence)), {
                 concurrency: SHUTDOWN_CONCURRENCY,
               }).pipe(
                 Effect.flatMap(exits => {
@@ -1384,7 +1206,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
             ],
             { concurrency: 'unbounded' },
           ),
-          forcedFiberBudgetMs,
+          budget.forcedFiberMs,
         )
         if (Option.isNone(forced) || Exit.isFailure(forced.value)) {
           return yield* new ExecutionServiceError({
@@ -1394,7 +1216,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           })
         }
         const [settlement] = forced.value.value
-        const resourcesClosed = yield* Effect.exit(closeOwnedResources(forcedScopeBudgetMs))
+        const resourcesClosed = yield* Effect.exit(closeOwnedResources(budget.forcedScopeMs))
         if (Exit.isFailure(resourcesClosed) || !resourcesClosed.value) {
           return yield* new ExecutionServiceError({
             reason: 'background-failure',
@@ -1419,7 +1241,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           nativeCleanup: admissionExpired ? 'unconfirmed' : 'confirmed',
         })
       }
-      const resourcesClosed = yield* Effect.exit(closeOwnedResources(forcedCleanupBudgetMs))
+      const resourcesClosed = yield* Effect.exit(closeOwnedResources(budget.forcedCleanupMs))
       if (Exit.isFailure(resourcesClosed) || !resourcesClosed.value) {
         return yield* new ExecutionServiceError({
           reason: 'background-failure',
@@ -1444,26 +1266,30 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       return yield* Effect.uninterruptible(
         shutdownGate.withPermit(
           Effect.gen(function* () {
-            if (!shutdownResult) {
-              shutdownResult = yield* Effect.exit(
-                performStopAll().pipe(
-                  Effect.catchCause(cause => {
-                    const failure = cause.reasons.find(Cause.isFailReason)?.error
-                    return Effect.fail(
-                      failure instanceof ExecutionServiceError
-                        ? failure
-                        : new ExecutionServiceError({
-                            reason: 'background-failure',
-                            message: 'Execution shutdown could not confirm resource cleanup',
-                            cause,
-                            nativeCleanup: 'unconfirmed',
-                          }),
-                    )
-                  }),
-                ),
-              )
-            }
-            return yield* shutdownResult
+            const before = (yield* Ref.get(lifecycle)).phase
+            if (before._tag === 'Stopped') return yield* before.result
+            const result = yield* Effect.exit(
+              performStopAll().pipe(
+                Effect.catchCause(cause => {
+                  const failure = cause.reasons.find(Cause.isFailReason)?.error
+                  return Effect.fail(
+                    failure instanceof ExecutionServiceError
+                      ? failure
+                      : new ExecutionServiceError({
+                          reason: 'background-failure',
+                          message: 'Execution shutdown could not confirm resource cleanup',
+                          cause,
+                          nativeCleanup: 'unconfirmed',
+                        }),
+                  )
+                }),
+              ),
+            )
+            yield* Ref.update(lifecycle, current => ({
+              ...current,
+              phase: ExecutionPhase.Stopped({ admissionExpired: isAdmissionExpired(current), result }),
+            }))
+            return yield* result
           }),
         ),
       )
@@ -1471,7 +1297,9 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
 
     yield* Scope.addFinalizer(
       appScope,
-      Effect.suspend(() => (shutdownResult ? Effect.void : stopAll().pipe(Effect.orDie))),
+      Effect.flatMap(Ref.get(lifecycle), current =>
+        current.phase._tag === 'Stopped' ? Effect.void : stopAll().pipe(Effect.orDie),
+      ),
     )
     return ExecutionService.of({
       start,

@@ -5,10 +5,10 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 
 import { ExecutionService, type ExecutionServiceError } from '@/core/application/commands/execution-service.js'
+import { makeKeyedMutex } from '@/core/application/execution/keyed-mutex.js'
 import { captureRunResult } from '@/core/application/execution/run-result.js'
 import { delegationStatusFromRun, isSettledDelegationStatus } from '@/core/domain/delegation/status.js'
 import { delegationWakePrompt } from '@/core/domain/delegation/wake.js'
@@ -43,32 +43,6 @@ const RECOVERY_BATCH = 200
 const now = Effect.map(DateTime.now, DateTime.formatIso)
 
 const notFound = () => new DelegationError({ code: 'not-found', message: 'Delegation was not found.' })
-
-/** One lock per key. A key's lock is dropped when its last holder or waiter leaves, so settled keys do not pile up. */
-export function makeKeyedLock<K>() {
-  const entries = new Map<K, { readonly semaphore: Semaphore.Semaphore; users: number }>()
-  const withLock = <A, E, R>(key: K, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.uninterruptibleMask(restore =>
-      Effect.suspend(() => {
-        let entry = entries.get(key)
-        if (!entry) {
-          entry = { semaphore: Semaphore.makeUnsafe(1), users: 0 }
-          entries.set(key, entry)
-        }
-        const held = entry
-        held.users += 1
-        return restore(held.semaphore.withPermit(effect)).pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              held.users -= 1
-              if (held.users === 0) entries.delete(key)
-            }),
-          ),
-        )
-      }),
-    )
-  return { withLock, size: () => entries.size }
-}
 
 /**
  * The first child Run keeps the original wake id, so a wake queued before resume existed is not queued twice. A resumed
@@ -158,7 +132,7 @@ export class DelegationCoordinator extends Context.Service<
       const store = yield* WorkspaceStore
       const execution = yield* ExecutionService
       const waiters = new Map<DelegationId, Deferred.Deferred<DelegationRecord>>()
-      const { withLock } = makeKeyedLock<DelegationId>()
+      const { withLock } = makeKeyedMutex<DelegationId>()
 
       /**
        * Queues the wake in the parent's follow-up queue. The wake stays `pending` while it waits there, held or not;
