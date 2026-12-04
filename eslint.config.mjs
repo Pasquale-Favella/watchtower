@@ -23,6 +23,7 @@ import eslintReact from '@eslint-react/eslint-plugin'
 import eslintComments from '@eslint-community/eslint-plugin-eslint-comments'
 import prettierConfig from 'eslint-config-prettier'
 import { effectLintPlugin } from './scripts/lint/effect-rules.mjs'
+import { testRatchetPlugin, testRatchetRules } from './scripts/lint/test-ratchet-rules.mjs'
 
 // Every Node builtin, bare and `node:`-prefixed, derived from the running
 // runtime — no hand-kept denylist that silently omits `assert`/`buffer`/`url`
@@ -410,6 +411,15 @@ export default tseslint.config(
       // probes, best-effort parses) — not an accidentally empty block.
       'no-empty': ['error', { allowEmptyCatch: true }],
     },
+  },
+  {
+    // Test ratchets (docs/agents/effect-services.md): manual Effect.run* calls,
+    // polling loops and real-time timers in tests only go down. Each file's
+    // budget lives in scripts/lint/test-ratchets.json; lower it with
+    // `node scripts/lint/test-ratchets.mjs --write` after a migration.
+    files: ['tests/**/*.ts'],
+    plugins: { 'watchtower-tests': testRatchetPlugin },
+    rules: testRatchetRules(),
   },
   {
     // Main must not reach back into the renderer (ADR 0023: the data plane has
