@@ -80,6 +80,11 @@ const processBoundaryZones = [
     message: 'Core declares domain policy and ports; implementations depend on core (ADR 0038).',
   },
   {
+    target: 'src/infrastructure/**',
+    from: ['src/core/application/**'],
+    message: 'Infrastructure implements core ports; it cannot depend on application services (ADR 0038).',
+  },
+  {
     target: 'src/platform/electron/preload/**',
     from: ['src/core/**', 'src/infrastructure/**'],
     message: 'Preload uses shared contracts rather than engine implementations (ADR 0038).',

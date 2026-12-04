@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { Effect } from 'effect'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll } from 'vitest'
 
 import { openDatabase } from '../src/infrastructure/ingestion/sqlite.js'
 import {
@@ -16,6 +16,7 @@ import {
 } from '../src/infrastructure/provider-adapters/opencode-family-sqlite.js'
 import type { ParsedProviderCall } from '../src/infrastructure/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { describe, expect, it } from './support/effect.js'
 
 // OpenCode 2.x migration `20261029002625_session_part` moved assistant content
 // out of `session_message.data`: the projector writes `content: []` on the
@@ -128,64 +129,66 @@ function normalize(dbPath: string, sessionId: string): ReturnType<typeof OPENCOD
 }
 
 describe('OpenCode 2.x session_part', () => {
-  it('reads assistant content from session_part when the message row holds content: []', async () => {
-    const { dbDir, dbPath, db } = fixtureDb('oc-part-e2e-')
-    createSessionPartSchema(db)
-    insertSession(db, 'ses-1')
-    insertMessage(db, {
-      sessionId: 'ses-1',
-      id: 'msg-user',
-      type: 'user',
-      seq: 0,
-      timeCreated: 1750000000000,
-      data: { text: 'please run the tests' },
-    })
-    insertMessage(db, {
-      sessionId: 'ses-1',
-      id: 'msg-a',
-      type: 'assistant',
-      seq: 1,
-      timeCreated: 1750000001000,
-      data: ASSISTANT_ENVELOPE,
-    })
-    insertPart(db, {
-      sessionId: 'ses-1',
-      messageId: 'msg-a',
-      ordinal: 0,
-      type: 'text',
-      data: { type: 'text', text: 'running' },
-    })
-    insertPart(db, {
-      sessionId: 'ses-1',
-      messageId: 'msg-a',
-      ordinal: 1,
-      type: 'tool',
-      callId: 'call-1',
-      data: {
+  it.effect('reads assistant content from session_part when the message row holds content: []', () =>
+    Effect.gen(function* () {
+      const { dbDir, dbPath, db } = fixtureDb('oc-part-e2e-')
+      createSessionPartSchema(db)
+      insertSession(db, 'ses-1')
+      insertMessage(db, {
+        sessionId: 'ses-1',
+        id: 'msg-user',
+        type: 'user',
+        seq: 0,
+        timeCreated: 1750000000000,
+        data: { text: 'please run the tests' },
+      })
+      insertMessage(db, {
+        sessionId: 'ses-1',
+        id: 'msg-a',
+        type: 'assistant',
+        seq: 1,
+        timeCreated: 1750000001000,
+        data: ASSISTANT_ENVELOPE,
+      })
+      insertPart(db, {
+        sessionId: 'ses-1',
+        messageId: 'msg-a',
+        ordinal: 0,
+        type: 'text',
+        data: { type: 'text', text: 'running' },
+      })
+      insertPart(db, {
+        sessionId: 'ses-1',
+        messageId: 'msg-a',
+        ordinal: 1,
         type: 'tool',
-        id: 'call-1',
-        name: 'bash',
-        state: { status: 'completed', input: { command: 'npm test' } },
-      },
-    })
-    db.close()
+        callId: 'call-1',
+        data: {
+          type: 'tool',
+          id: 'call-1',
+          name: 'bash',
+          state: { status: 'completed', input: { command: 'npm test' } },
+        },
+      })
+      db.close()
 
-    const sources = await Effect.runPromise(discoverSqliteSessionsEffect(CONFIG(dbDir)))
-    expect(sources.map(s => s.path)).toEqual([`${dbPath}:ses-1`])
+      const sources = yield* discoverSqliteSessionsEffect(CONFIG(dbDir))
+      expect(sources.map(s => s.path)).toEqual([`${dbPath}:ses-1`])
 
-    const calls = await parseSession(dbDir, dbPath, 'ses-1')
-    expect(calls).toEqual([
-      expect.objectContaining({
-        deduplicationKey: 'opencode:ses-1:msg-a',
-        inputTokens: 1200,
-        model: 'openai/gpt-5',
-        tools: ['Bash'],
-        bashCommands: ['npm'],
-        userMessage: 'please run the tests',
-        workingDirectory: DIR,
-      }),
-    ])
-  })
+      const calls = yield* Effect.promise(() => parseSession(dbDir, dbPath, 'ses-1'))
+      expect(calls).toEqual([
+        expect.objectContaining({
+          deduplicationKey: 'opencode:ses-1:msg-a',
+          inputTokens: 1200,
+          model: 'openai/gpt-5',
+          tools: ['Bash'],
+          bashCommands: ['npm'],
+          userMessage: 'please run the tests',
+          workingDirectory: DIR,
+        }),
+      ])
+    }),
+  )
 
   it('orders parts by ordinal within each message, whatever the insertion order', () => {
     const { dbPath, db } = fixtureDb('oc-part-order-')

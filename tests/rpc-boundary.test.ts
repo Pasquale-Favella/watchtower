@@ -8,7 +8,7 @@ import type * as RpcGroup from 'effect/rpc/RpcGroup'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
-import { describe, expect, it, vi } from 'vitest'
+import { vi } from 'vitest'
 
 import { WorkspaceProjects } from '@/core/application/commands/workspace-projects.js'
 import { WorkspaceSideChats } from '@/core/application/commands/workspace-side-chats.js'
@@ -47,6 +47,8 @@ import { WorkspaceDeviceError, workspaceDeviceMessages } from '@/shared/schemas/
 import { SideChatError } from '@/shared/schemas/workspace-side-chats.js'
 import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
+import { describe, expect, it } from './support/effect.js'
+
 vi.mock('electron', () => ({ dialog: {} }))
 
 const secret = 'C:\\private\\secret stack'
@@ -81,19 +83,23 @@ const outcome =
   }
 
 /** Calls one RPC of a group through its real handler layer and returns the exit with the captured log records. */
-async function call<Rpcs extends Rpc.Any, A, E>(
+function call<Rpcs extends Rpc.Any, A, E>(
   group: RpcGroup.RpcGroup<Rpcs>,
   handlers: Layer.Layer<Rpc.ToHandler<Rpcs>>,
   use: (client: Effect.Success<ReturnType<typeof RpcTest.makeClient<Rpcs>>>) => Effect.Effect<A, E>,
 ) {
-  const { records, layer } = capture()
-  const exit = await Effect.runPromise(
-    Effect.gen(function* () {
+  return Effect.suspend(() => {
+    const { records, layer } = capture()
+    return Effect.gen(function* () {
       const client = yield* RpcTest.makeClient(group)
       return yield* Effect.exit(use(client))
-    }).pipe(Effect.scoped, Effect.provide(handlers), Effect.provide(layer)),
-  )
-  return { exit, records }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(handlers),
+      Effect.provide(layer),
+      Effect.map(exit => ({ exit, records })),
+    )
+  })
 }
 
 function typedError(exit: Exit.Exit<unknown, unknown>): unknown {
@@ -104,7 +110,7 @@ function typedError(exit: Exit.Exit<unknown, unknown>): unknown {
 
 /** Shared assertions: domain error maps silently, a defect is logged and generic, interruption as the group says. */
 function expectBoundary(
-  results: Record<Mode, Awaited<ReturnType<typeof call>>>,
+  results: Record<Mode, Effect.Success<ReturnType<typeof call>>>,
   expected: { readonly domain: object; readonly generic: object; readonly interrupted: object | 'propagates' },
   op: string,
 ) {
@@ -126,8 +132,8 @@ function expectBoundary(
   for (const result of Object.values(results)) expect(JSON.stringify(result)).not.toContain('private')
 }
 
-async function eachMode(run: (mode: Mode) => ReturnType<typeof call>) {
-  return { domain: await run('domain'), defect: await run('defect'), interrupt: await run('interrupt') }
+function eachMode(run: (mode: Mode) => ReturnType<typeof call>) {
+  return Effect.all({ domain: run('domain'), defect: run('defect'), interrupt: run('interrupt') })
 }
 
 const projectId = projectIdSchema.make('project-1')
@@ -166,106 +172,121 @@ describe('rpcBoundary', () => {
     unexpected: () => 'generic',
     interrupted: () => 'cancelled',
   })
-  const run = async <A>(effect: Effect.Effect<A, string>) => {
-    const { records, layer } = capture()
-    const exit = await Effect.runPromise(Effect.exit(boundary.effect(effect)).pipe(Effect.provide(layer)))
-    return { exit, records: boundaryRecords(records) }
-  }
-
-  it('maps an expected failure without a log record', async () => {
-    const { exit, records } = await run(Effect.fail('known'))
-    expect(exit).toEqual(Exit.fail('mapped'))
-    expect(records).toEqual([])
-  })
-
-  it('logs an unexpected failure with its code and maps it to the generic error', async () => {
-    const { exit, records } = await run(Effect.fail('unknown'))
-    expect(exit).toEqual(Exit.fail('generic'))
-    expect(records).toEqual([
-      {
-        level: 'error',
-        event: 'rpc.boundary',
-        fields: expect.objectContaining({ op: 'rpc.test', kind: 'unexpected-failure' }),
-      },
-    ])
-  })
-
-  it('logs a defect with its code, never its message, and maps it to the generic error', async () => {
-    const { exit, records } = await run(Effect.die(new RangeError(secret)))
-    expect(exit).toEqual(Exit.fail('generic'))
-    expect(records).toEqual([
-      {
-        level: 'error',
-        event: 'rpc.boundary',
-        fields: expect.objectContaining({ op: 'rpc.test', kind: 'defect', code: 'range' }),
-      },
-    ])
-    expect(JSON.stringify(records)).not.toContain('private')
-  })
-
-  it('logs a defect that accompanies an expected failure but keeps the expected code', async () => {
-    const { exit, records } = await run(
-      Effect.failCause(Cause.combine(Cause.fail('known'), Cause.die(new Error(secret)))),
-    )
-    expect(exit).toEqual(Exit.fail('mapped'))
-    expect(records).toHaveLength(1)
-  })
-
-  it('maps interruption to its code, or lets it propagate when the contract has none', async () => {
-    expect((await run(Effect.interrupt)).exit).toEqual(Exit.fail('cancelled'))
-    const propagating = rpcBoundary({ op: 'rpc.test', expected: () => undefined, unexpected: () => 'generic' })
-    const exit = await Effect.runPromise(Effect.exit(propagating.effect(Effect.interrupt)))
-    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
-  })
-
-  it('applies the same mapping to a stream failure', async () => {
-    const { layer } = capture()
-    const exit = await Effect.runPromise(
-      Effect.exit(Stream.runCollect(boundary.stream(Stream.concat(Stream.make(1), Stream.fail('known'))))).pipe(
+  const run = <A>(effect: Effect.Effect<A, string>) =>
+    Effect.suspend(() => {
+      const { records, layer } = capture()
+      return Effect.exit(boundary.effect(effect)).pipe(
         Effect.provide(layer),
-      ),
-    )
-    expect(exit).toEqual(Exit.fail('mapped'))
-  })
+        Effect.map(exit => ({ exit, records: boundaryRecords(records) })),
+      )
+    })
+
+  it.effect('maps an expected failure without a log record', () =>
+    Effect.gen(function* () {
+      const { exit, records } = yield* run(Effect.fail('known'))
+      expect(exit).toEqual(Exit.fail('mapped'))
+      expect(records).toEqual([])
+    }),
+  )
+
+  it.effect('logs an unexpected failure with its code and maps it to the generic error', () =>
+    Effect.gen(function* () {
+      const { exit, records } = yield* run(Effect.fail('unknown'))
+      expect(exit).toEqual(Exit.fail('generic'))
+      expect(records).toEqual([
+        {
+          level: 'error',
+          event: 'rpc.boundary',
+          fields: expect.objectContaining({ op: 'rpc.test', kind: 'unexpected-failure' }),
+        },
+      ])
+    }),
+  )
+
+  it.effect('logs a defect with its code, never its message, and maps it to the generic error', () =>
+    Effect.gen(function* () {
+      const { exit, records } = yield* run(Effect.die(new RangeError(secret)))
+      expect(exit).toEqual(Exit.fail('generic'))
+      expect(records).toEqual([
+        {
+          level: 'error',
+          event: 'rpc.boundary',
+          fields: expect.objectContaining({ op: 'rpc.test', kind: 'defect', code: 'range' }),
+        },
+      ])
+      expect(JSON.stringify(records)).not.toContain('private')
+    }),
+  )
+
+  it.effect('logs a defect that accompanies an expected failure but keeps the expected code', () =>
+    Effect.gen(function* () {
+      const { exit, records } = yield* run(
+        Effect.failCause(Cause.combine(Cause.fail('known'), Cause.die(new Error(secret)))),
+      )
+      expect(exit).toEqual(Exit.fail('mapped'))
+      expect(records).toHaveLength(1)
+    }),
+  )
+
+  it.effect('maps interruption to its code, or lets it propagate when the contract has none', () =>
+    Effect.gen(function* () {
+      expect((yield* run(Effect.interrupt)).exit).toEqual(Exit.fail('cancelled'))
+      const propagating = rpcBoundary({ op: 'rpc.test', expected: () => undefined, unexpected: () => 'generic' })
+      const exit = yield* Effect.exit(propagating.effect(Effect.interrupt))
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+    }),
+  )
+
+  it.effect('applies the same mapping to a stream failure', () =>
+    Effect.gen(function* () {
+      const { layer } = capture()
+      const exit = yield* Effect.exit(
+        Stream.runCollect(boundary.stream(Stream.concat(Stream.make(1), Stream.fail('known')))),
+      ).pipe(Effect.provide(layer))
+      expect(exit).toEqual(Exit.fail('mapped'))
+    }),
+  )
 })
 
 describe('RPC handler boundaries', () => {
-  it('workspace: maps a cleanup inspection failure by its typed message, logs defects, maps interruption', async () => {
-    const results = await eachMode(mode =>
-      call(
-        WorkspaceRpcGroup,
-        workspaceHandlers().pipe(
-          Layer.provide(
-            hostWith(
-              {},
-              {
-                inspectConnection: () =>
-                  outcome(
-                    () => new ConnectionInspectionError({ message: 'Connection cleanup could not be confirmed.' }),
-                  )(mode),
-              },
+  it.effect('workspace: maps a cleanup inspection failure by its typed message, logs defects, maps interruption', () =>
+    Effect.gen(function* () {
+      const results = yield* eachMode(mode =>
+        call(
+          WorkspaceRpcGroup,
+          workspaceHandlers().pipe(
+            Layer.provide(
+              hostWith(
+                {},
+                {
+                  inspectConnection: () =>
+                    outcome(
+                      () => new ConnectionInspectionError({ message: 'Connection cleanup could not be confirmed.' }),
+                    )(mode),
+                },
+              ),
             ),
+            Layer.provide(unusedWorkspaceServices),
+            Layer.provide(NodeServices.layer),
           ),
-          Layer.provide(unusedWorkspaceServices),
-          Layer.provide(NodeServices.layer),
+          client => client['workspace:inspectConnection']({ connectionId: 'connection-1' }),
         ),
-        client => client['workspace:inspectConnection']({ connectionId: 'connection-1' }),
-      ),
-    )
-    expectBoundary(
-      results,
-      {
-        domain: {
-          _tag: 'WorkspaceRpcError',
-          code: 'cleanup-unconfirmed',
-          message: workspaceRpcMessages['cleanup-unconfirmed'],
+      )
+      expectBoundary(
+        results,
+        {
+          domain: {
+            _tag: 'WorkspaceRpcError',
+            code: 'cleanup-unconfirmed',
+            message: workspaceRpcMessages['cleanup-unconfirmed'],
+          },
+          generic: { _tag: 'WorkspaceRpcError', code: 'failed', message: workspaceRpcMessages.failed },
+          interrupted: { _tag: 'WorkspaceRpcError', code: 'failed' },
         },
-        generic: { _tag: 'WorkspaceRpcError', code: 'failed', message: workspaceRpcMessages.failed },
-        interrupted: { _tag: 'WorkspaceRpcError', code: 'failed' },
-      },
-      'rpc.workspace',
-    )
-  })
+        'rpc.workspace',
+      )
+    }),
+  )
 
   it('workspace: derives every fixed message from its code', () => {
     for (const [code, message] of Object.entries(workspaceRpcMessages)) {
@@ -273,211 +294,227 @@ describe('RPC handler boundaries', () => {
     }
   })
 
-  it('terminal: maps a host reason to its code', async () => {
-    const results = await eachMode(mode =>
-      call(
-        TerminalRpcGroup,
-        terminalHandlers({ resolveTaskCwd: () => Effect.succeed('C:/checkout') }).pipe(
-          Layer.provide(
-            Layer.succeed(TerminalHost, {
-              list: () => outcome(() => new TerminalHostError({ reason: 'limit-reached' }))(mode),
-            } as unknown as TerminalHost['Service']),
+  it.effect('terminal: maps a host reason to its code', () =>
+    Effect.gen(function* () {
+      const results = yield* eachMode(mode =>
+        call(
+          TerminalRpcGroup,
+          terminalHandlers({ resolveTaskCwd: () => Effect.succeed('C:/checkout') }).pipe(
+            Layer.provide(
+              Layer.succeed(TerminalHost, {
+                list: () => outcome(() => new TerminalHostError({ reason: 'limit-reached' }))(mode),
+              } as unknown as TerminalHost['Service']),
+            ),
           ),
+          client => client['terminal:list']({ taskId }),
         ),
-        client => client['terminal:list']({ taskId }),
-      ),
-    )
-    expectBoundary(
-      results,
-      {
-        domain: { _tag: 'TerminalRpcError', code: 'limit-reached', message: 'Terminal limit reached.' },
-        generic: { _tag: 'TerminalRpcError', code: 'failed' },
-        interrupted: { _tag: 'TerminalRpcError', code: 'failed' },
-      },
-      'rpc.terminal',
-    )
-  })
+      )
+      expectBoundary(
+        results,
+        {
+          domain: { _tag: 'TerminalRpcError', code: 'limit-reached', message: 'Terminal limit reached.' },
+          generic: { _tag: 'TerminalRpcError', code: 'failed' },
+          interrupted: { _tag: 'TerminalRpcError', code: 'failed' },
+        },
+        'rpc.terminal',
+      )
+    }),
+  )
 
-  it('checkout inspection: maps a core code to its code', async () => {
-    const results = await eachMode(mode =>
-      call(
-        CheckoutInspectionRpcGroup,
-        checkoutInspectionHandlers({
-          resolveCheckoutPath: () => Effect.succeed({ path: 'C:/checkout', directory: false }),
-        }).pipe(
-          Layer.provide(
-            Layer.succeed(CheckoutInspection, {
-              branches: () =>
-                outcome(() => new CheckoutInspectionError({ code: 'not-repository', message: secret }))(mode),
-            } as unknown as CheckoutInspection['Service']),
+  it.effect('checkout inspection: maps a core code to its code', () =>
+    Effect.gen(function* () {
+      const results = yield* eachMode(mode =>
+        call(
+          CheckoutInspectionRpcGroup,
+          checkoutInspectionHandlers({
+            resolveCheckoutPath: () => Effect.succeed({ path: 'C:/checkout', directory: false }),
+          }).pipe(
+            Layer.provide(
+              Layer.succeed(CheckoutInspection, {
+                branches: () =>
+                  outcome(() => new CheckoutInspectionError({ code: 'not-repository', message: secret }))(mode),
+              } as unknown as CheckoutInspection['Service']),
+            ),
           ),
+          client => client['checkout:branches']({ projectId }),
         ),
-        client => client['checkout:branches']({ projectId }),
-      ),
-    )
-    expectBoundary(
-      results,
-      {
-        domain: { _tag: 'CheckoutInspectionRpcError', code: 'not-repository', message: 'Not a Git repository.' },
-        generic: { _tag: 'CheckoutInspectionRpcError', code: 'failed' },
-        interrupted: { _tag: 'CheckoutInspectionRpcError', code: 'failed' },
-      },
-      'rpc.checkout-inspection',
-    )
-  })
+      )
+      expectBoundary(
+        results,
+        {
+          domain: { _tag: 'CheckoutInspectionRpcError', code: 'not-repository', message: 'Not a Git repository.' },
+          generic: { _tag: 'CheckoutInspectionRpcError', code: 'failed' },
+          interrupted: { _tag: 'CheckoutInspectionRpcError', code: 'failed' },
+        },
+        'rpc.checkout-inspection',
+      )
+    }),
+  )
 
-  it('pull requests: maps a forge code to its code', async () => {
-    const results = await eachMode(mode =>
-      call(
-        WorkspacePullRequestRpcGroup,
-        workspacePullRequestHandlers({ resolveCheckoutPath: () => Effect.succeed('C:/checkout') }).pipe(
-          Layer.provide(
-            Layer.succeed(WorkspacePullRequests, {
-              list: () => outcome(() => new WorkspacePullRequestError({ code: 'timeout', message: secret }))(mode),
-            } as unknown as WorkspacePullRequests['Service']),
+  it.effect('pull requests: maps a forge code to its code', () =>
+    Effect.gen(function* () {
+      const results = yield* eachMode(mode =>
+        call(
+          WorkspacePullRequestRpcGroup,
+          workspacePullRequestHandlers({ resolveCheckoutPath: () => Effect.succeed('C:/checkout') }).pipe(
+            Layer.provide(
+              Layer.succeed(WorkspacePullRequests, {
+                list: () => outcome(() => new WorkspacePullRequestError({ code: 'timeout', message: secret }))(mode),
+              } as unknown as WorkspacePullRequests['Service']),
+            ),
           ),
+          client => client['pull-requests:list']({ projectId }),
         ),
-        client => client['pull-requests:list']({ projectId }),
-      ),
-    )
-    expectBoundary(
-      results,
-      {
-        domain: { _tag: 'WorkspacePullRequestRpcError', code: 'timeout' },
-        generic: { _tag: 'WorkspacePullRequestRpcError', code: 'failed' },
-        interrupted: { _tag: 'WorkspacePullRequestRpcError', code: 'failed' },
-      },
-      'rpc.pull-requests',
-    )
-  })
+      )
+      expectBoundary(
+        results,
+        {
+          domain: { _tag: 'WorkspacePullRequestRpcError', code: 'timeout' },
+          generic: { _tag: 'WorkspacePullRequestRpcError', code: 'failed' },
+          interrupted: { _tag: 'WorkspacePullRequestRpcError', code: 'failed' },
+        },
+        'rpc.pull-requests',
+      )
+    }),
+  )
 
-  it('side chats: keeps a side chat error, reports everything else as unavailable', async () => {
-    const results = await eachMode(mode =>
-      call(
-        WorkspaceSideChatRpcGroup,
-        workspaceSideChatHandlers.pipe(
-          Layer.provide(
-            Layer.succeed(WorkspaceSideChats, {
-              get: () =>
-                outcome(() => new SideChatError({ code: 'not-found', message: 'Side chat was not found.' }))(mode),
-            } as unknown as WorkspaceSideChats['Service']),
+  it.effect('side chats: keeps a side chat error, reports everything else as unavailable', () =>
+    Effect.gen(function* () {
+      const results = yield* eachMode(mode =>
+        call(
+          WorkspaceSideChatRpcGroup,
+          workspaceSideChatHandlers.pipe(
+            Layer.provide(
+              Layer.succeed(WorkspaceSideChats, {
+                get: () =>
+                  outcome(() => new SideChatError({ code: 'not-found', message: 'Side chat was not found.' }))(mode),
+              } as unknown as WorkspaceSideChats['Service']),
+            ),
+            Layer.provide(hostWith({})),
+            Layer.provide(NodeServices.layer),
           ),
-          Layer.provide(hostWith({})),
-          Layer.provide(NodeServices.layer),
+          client => client['sideChat:get']({ id: 'side-chat-1' }),
         ),
-        client => client['sideChat:get']({ id: 'side-chat-1' }),
-      ),
-    )
-    expectBoundary(
-      results,
-      {
-        domain: { _tag: 'SideChatError', code: 'not-found' },
-        generic: { _tag: 'SideChatError', code: 'unavailable', message: 'Side chats are unavailable.' },
-        interrupted: { _tag: 'SideChatError', code: 'unavailable' },
-      },
-      'rpc.side-chats',
-    )
-  })
+      )
+      expectBoundary(
+        results,
+        {
+          domain: { _tag: 'SideChatError', code: 'not-found' },
+          generic: { _tag: 'SideChatError', code: 'unavailable', message: 'Side chats are unavailable.' },
+          interrupted: { _tag: 'SideChatError', code: 'unavailable' },
+        },
+        'rpc.side-chats',
+      )
+    }),
+  )
 
-  it('delegations: reports unknown failures as unavailable', async () => {
-    const results = await eachMode(mode =>
-      call(
-        WorkspaceDelegationRpcGroup,
-        workspaceDelegationHandlers.pipe(
-          Layer.provide(
-            hostWith({
-              getDelegation: () =>
-                outcome(() => new WorkspaceStoreError({ code: 'database-unavailable', message: secret }))(mode),
-            }),
+  it.effect('delegations: reports unknown failures as unavailable', () =>
+    Effect.gen(function* () {
+      const results = yield* eachMode(mode =>
+        call(
+          WorkspaceDelegationRpcGroup,
+          workspaceDelegationHandlers.pipe(
+            Layer.provide(
+              hostWith({
+                getDelegation: () =>
+                  outcome(() => new WorkspaceStoreError({ code: 'database-unavailable', message: secret }))(mode),
+              }),
+            ),
+            Layer.provide(NodeServices.layer),
           ),
-          Layer.provide(NodeServices.layer),
+          client => client['delegation:get']({ delegationId: delegationIdSchema.make('delegation-1') }),
         ),
-        client => client['delegation:get']({ delegationId: delegationIdSchema.make('delegation-1') }),
-      ),
-    )
-    // A store error is not part of the delegation contract, so even the "domain" case is unexpected and logged.
-    expect(typedError(results.domain.exit)).toMatchObject({ _tag: 'DelegationError', code: 'unavailable' })
-    expect(boundaryRecords(results.domain.records)).toMatchObject([{ fields: { kind: 'unexpected-failure' } }])
-    expect(typedError(results.defect.exit)).toMatchObject({ _tag: 'DelegationError', code: 'unavailable' })
-    expect(boundaryRecords(results.defect.records)).toMatchObject([{ fields: { kind: 'defect' } }])
-    expect(typedError(results.interrupt.exit)).toMatchObject({ _tag: 'DelegationError', code: 'unavailable' })
-  })
+      )
+      // A store error is not part of the delegation contract, so even the "domain" case is unexpected and logged.
+      expect(typedError(results.domain.exit)).toMatchObject({ _tag: 'DelegationError', code: 'unavailable' })
+      expect(boundaryRecords(results.domain.records)).toMatchObject([{ fields: { kind: 'unexpected-failure' } }])
+      expect(typedError(results.defect.exit)).toMatchObject({ _tag: 'DelegationError', code: 'unavailable' })
+      expect(boundaryRecords(results.defect.records)).toMatchObject([{ fields: { kind: 'defect' } }])
+      expect(typedError(results.interrupt.exit)).toMatchObject({ _tag: 'DelegationError', code: 'unavailable' })
+    }),
+  )
 
-  it('devices: keeps a device error, reports everything else as command-failed', async () => {
-    const results = await eachMode(mode =>
-      call(
-        WorkspaceDeviceRpcGroup,
-        workspaceDeviceHandlers().pipe(
-          Layer.provide(
-            Layer.succeed(WorkspaceDevices, {
-              list: outcome(
-                () => new WorkspaceDeviceError({ code: 'timeout', message: workspaceDeviceMessages.timeout }),
-              )(mode),
-            } as unknown as WorkspaceDevices['Service']),
+  it.effect('devices: keeps a device error, reports everything else as command-failed', () =>
+    Effect.gen(function* () {
+      const results = yield* eachMode(mode =>
+        call(
+          WorkspaceDeviceRpcGroup,
+          workspaceDeviceHandlers().pipe(
+            Layer.provide(
+              Layer.succeed(WorkspaceDevices, {
+                list: outcome(
+                  () => new WorkspaceDeviceError({ code: 'timeout', message: workspaceDeviceMessages.timeout }),
+                )(mode),
+              } as unknown as WorkspaceDevices['Service']),
+            ),
           ),
+          client => client['devices:list']({}),
         ),
-        client => client['devices:list']({}),
-      ),
-    )
-    expectBoundary(
-      results,
-      {
-        domain: { _tag: 'WorkspaceDeviceError', code: 'timeout' },
-        generic: { _tag: 'WorkspaceDeviceError', code: 'command-failed' },
-        interrupted: { _tag: 'WorkspaceDeviceError', code: 'command-failed' },
-      },
-      'rpc.devices',
-    )
-  })
+      )
+      expectBoundary(
+        results,
+        {
+          domain: { _tag: 'WorkspaceDeviceError', code: 'timeout' },
+          generic: { _tag: 'WorkspaceDeviceError', code: 'command-failed' },
+          interrupted: { _tag: 'WorkspaceDeviceError', code: 'command-failed' },
+        },
+        'rpc.devices',
+      )
+    }),
+  )
 
-  it('ACP registry: maps a reason to its code, logs defects, lets interruption cancel', async () => {
-    const results = await eachMode(mode =>
-      call(
-        AcpRegistryRpcGroup,
-        acpRegistryHandlers().pipe(
-          Layer.provide(
-            Layer.succeed(AcpRegistry, {
-              search: () => outcome(() => new AcpRegistryError({ reason: 'download-failed', detail: secret }))(mode),
-            } as unknown as AcpRegistry['Service']),
+  it.effect('ACP registry: maps a reason to its code, logs defects, lets interruption cancel', () =>
+    Effect.gen(function* () {
+      const results = yield* eachMode(mode =>
+        call(
+          AcpRegistryRpcGroup,
+          acpRegistryHandlers().pipe(
+            Layer.provide(
+              Layer.succeed(AcpRegistry, {
+                search: () => outcome(() => new AcpRegistryError({ reason: 'download-failed', detail: secret }))(mode),
+              } as unknown as AcpRegistry['Service']),
+            ),
           ),
+          client => client['acpRegistry:search']({ query: 'agent' }),
         ),
-        client => client['acpRegistry:search']({ query: 'agent' }),
-      ),
-    )
-    expectBoundary(
-      results,
-      {
-        domain: { _tag: 'AcpRegistryRpcError', code: 'install-failed' },
-        generic: { _tag: 'AcpRegistryRpcError', code: 'unavailable' },
-        interrupted: 'propagates',
-      },
-      'rpc.acp-registry',
-    )
-  })
+      )
+      expectBoundary(
+        results,
+        {
+          domain: { _tag: 'AcpRegistryRpcError', code: 'install-failed' },
+          generic: { _tag: 'AcpRegistryRpcError', code: 'unavailable' },
+          interrupted: 'propagates',
+        },
+        'rpc.acp-registry',
+      )
+    }),
+  )
 
-  it('harness maintenance: maps a maintenance code, reports a defect as check-failed', async () => {
-    const results = await eachMode(mode =>
-      call(
-        HarnessMaintenanceRpcGroup,
-        harnessMaintenanceHandlers().pipe(
-          Layer.provide(
-            Layer.succeed(HarnessMaintenance, {
-              list: Effect.succeed([]),
-              check: () => outcome(() => new HarnessMaintenanceError({ code: 'busy' }))(mode),
-            } as unknown as HarnessMaintenance['Service']),
+  it.effect('harness maintenance: maps a maintenance code, reports a defect as check-failed', () =>
+    Effect.gen(function* () {
+      const results = yield* eachMode(mode =>
+        call(
+          HarnessMaintenanceRpcGroup,
+          harnessMaintenanceHandlers().pipe(
+            Layer.provide(
+              Layer.succeed(HarnessMaintenance, {
+                list: Effect.succeed([]),
+                check: () => outcome(() => new HarnessMaintenanceError({ code: 'busy' }))(mode),
+              } as unknown as HarnessMaintenance['Service']),
+            ),
           ),
+          client => client['harnessMaintenance:check']({}),
         ),
-        client => client['harnessMaintenance:check']({}),
-      ),
-    )
-    expectBoundary(
-      results,
-      {
-        domain: { _tag: 'HarnessMaintenanceRpcError', code: 'busy' },
-        generic: { _tag: 'HarnessMaintenanceRpcError', code: 'check-failed' },
-        interrupted: 'propagates',
-      },
-      'rpc.harness-maintenance',
-    )
-  })
+      )
+      expectBoundary(
+        results,
+        {
+          domain: { _tag: 'HarnessMaintenanceRpcError', code: 'busy' },
+          generic: { _tag: 'HarnessMaintenanceRpcError', code: 'check-failed' },
+          interrupted: 'propagates',
+        },
+        'rpc.harness-maintenance',
+      )
+    }),
+  )
 })

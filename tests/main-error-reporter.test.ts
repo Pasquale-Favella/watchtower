@@ -1,17 +1,17 @@
 import * as Effect from 'effect/Effect'
 import * as ErrorReporter from 'effect/ErrorReporter'
 import * as Layer from 'effect/Layer'
-import * as ManagedRuntime from 'effect/ManagedRuntime'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Schema from 'effect/Schema'
-import { describe, expect, it } from 'vitest'
 
 import {
   operationalLogErrorReporter,
   OperationalLogErrorReporterLayer,
   RPC_DEFECT_EVENT,
 } from '@/platform/electron/main/rpc/error-reporter.js'
+
+import { describe, expect, it } from './support/effect.js'
 
 const secret = 'C:\\private\\secret stack'
 
@@ -29,7 +29,7 @@ function recorder() {
 }
 
 const report = <A, E>(effect: Effect.Effect<A, E>, layer: Layer.Layer<never>) =>
-  Effect.runPromise(Effect.exit(Effect.withErrorReporting(effect)).pipe(Effect.provide(layer)))
+  Effect.exit(Effect.withErrorReporting(effect)).pipe(Effect.provide(layer))
 
 const Group = RpcGroup.make(
   Rpc.make('dies', { success: Schema.Void, error: ExpectedError }),
@@ -37,40 +37,46 @@ const Group = RpcGroup.make(
 )
 
 describe('Operational log error reporter', () => {
-  it('reports a defect by code only', async () => {
-    const { records, layer } = recorder()
-    await report(Effect.die(new TypeError(secret)), layer)
-    expect(records).toEqual([{ level: 'error', event: RPC_DEFECT_EVENT, fields: { code: 'type' } }])
-  })
+  it.effect('reports a defect by code only', () =>
+    Effect.gen(function* () {
+      const { records, layer } = recorder()
+      yield* report(Effect.die(new TypeError(secret)), layer)
+      expect(records).toEqual([{ level: 'error', event: RPC_DEFECT_EVENT, fields: { code: 'type' } }])
+    }),
+  )
 
-  it('skips typed failures, interruptions and ignored defects', async () => {
-    const { records, layer } = recorder()
-    await report(Effect.fail(new ExpectedError()), layer)
-    await report(Effect.interrupt, layer)
-    await report(Effect.die(new IgnoredDefect(secret)), layer)
-    expect(records).toEqual([])
-  })
+  it.effect('skips typed failures, interruptions and ignored defects', () =>
+    Effect.gen(function* () {
+      const { records, layer } = recorder()
+      yield* report(Effect.fail(new ExpectedError()), layer)
+      yield* report(Effect.interrupt, layer)
+      yield* report(Effect.die(new IgnoredDefect(secret)), layer)
+      expect(records).toEqual([])
+    }),
+  )
 
-  it('reports a handler defect that reaches the RPC server, but not its typed failures', async () => {
-    const { records, layer } = recorder()
-    const handlers = Group.toLayer({ dies: () => Effect.die(new RangeError(secret)), fails: () => new ExpectedError() })
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect('reports a handler defect that reaches the RPC server, but not its typed failures', () =>
+    Effect.gen(function* () {
+      const { records, layer } = recorder()
+      const handlers = Group.toLayer({
+        dies: () => Effect.die(new RangeError(secret)),
+        fails: () => new ExpectedError(),
+      })
+      yield* Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(Group)
         yield* Effect.exit(client.fails())
         yield* Effect.exit(client.dies())
-      }).pipe(Effect.scoped, Effect.provide(handlers), Effect.provide(layer)),
-    )
-    expect(records).toEqual([{ level: 'error', event: RPC_DEFECT_EVENT, fields: { code: 'range' } }])
-  })
+      }).pipe(Effect.scoped, Effect.provide(handlers), Effect.provide(layer))
+      expect(records).toEqual([{ level: 'error', event: RPC_DEFECT_EVENT, fields: { code: 'range' } }])
+    }),
+  )
 
-  it('installs the live reporter as a runtime reference', async () => {
-    const runtime = ManagedRuntime.make(OperationalLogErrorReporterLayer)
-    try {
-      const reporters = await runtime.runPromise(Effect.service(ErrorReporter.CurrentErrorReporters))
+  it.effect('installs the live reporter as a runtime reference', () =>
+    Effect.gen(function* () {
+      const reporters = yield* Effect.service(ErrorReporter.CurrentErrorReporters).pipe(
+        Effect.provide(OperationalLogErrorReporterLayer),
+      )
       expect(reporters.size).toBe(1)
-    } finally {
-      await runtime.dispose()
-    }
-  })
+    }),
+  )
 })
