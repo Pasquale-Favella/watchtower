@@ -139,6 +139,10 @@ const readNative = async (tag, request, generation) => {
     case 'updates:status':
       value = updateStatus
       break
+    case 'harnessMaintenance:list':
+      // The sidebar Updates button reads Harness maintenance rows on its first render.
+      value = []
+      break
     case 'harnessSettings:get':
       value = { automaticUpdateChecks: true, encryptionAvailable: true, instances: {} }
       break
