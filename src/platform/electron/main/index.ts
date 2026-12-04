@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 
-import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -44,7 +43,8 @@ import { loadHarnessConnectionCatalog } from '@/infrastructure/agent-harnesses/c
 import { HarnessSetupActivity } from '@/infrastructure/agent-harnesses/harness-auth/activity.js'
 import { refreshHarnessPath } from '@/infrastructure/agent-harnesses/refresh-path.js'
 import { HarnessSnapshot } from '@/infrastructure/agent-harnesses/snapshot.js'
-import { initAppPaths, readAppPathsEffect } from '@/infrastructure/config/environment.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { initAppPaths } from '@/infrastructure/config/environment.js'
 import { CheckoutBranchesLive } from '@/infrastructure/filesystem/checkout-branches.js'
 import { CheckoutResolverLive } from '@/infrastructure/filesystem/checkout-resolver.js'
 import { ProjectProvisionerLive } from '@/infrastructure/filesystem/project-provisioner.js'
@@ -78,7 +78,7 @@ import {
   harnessSettingsFilePersistence,
   harnessSettingsStoreLayer,
 } from '@/platform/electron/main/harness-settings-store.js'
-import { type MainServices, makeMainRuntime } from '@/platform/electron/main/main-runtime.js'
+import { loadDesktopConfig, type MainServices, makeMainRuntime } from '@/platform/electron/main/main-runtime.js'
 import { acquireBrowserMcp } from '@/platform/electron/main/preview/browser-mcp.js'
 import {
   createElectronWorkspacePreviewManager,
@@ -165,6 +165,8 @@ const rendererRoles = new WeakMap<Electron.WebContents, RpcWindowRole>()
 const rendererRpcFibers = new Set<Fiber.Fiber<never>>()
 let disposeRendererRpc: (() => void) | undefined
 let lifecycleHub: LifecycleHubService | undefined
+/** The shell's launch settings (dev renderer URL, AppImage path), read once through the main ConfigProvider. */
+const desktop = loadDesktopConfig()
 const appUpdatesLayer = updatesLayer({
   currentVersion: app.getVersion(),
   source: acquireElectronUpdates({
@@ -172,7 +174,7 @@ const appUpdatesLayer = updatesLayer({
     platform: process.platform,
     appPath: app.getAppPath(),
     executablePath: process.execPath,
-    appImage: process.env['APPIMAGE'],
+    appImage: desktop.appImage,
     onInstallError: showUpdateInstallError,
   }),
   onChange: status => {
@@ -514,6 +516,7 @@ const mainRuntime = makeMainRuntime(
   {
     clientVersion: app.getVersion(),
     appPath: app.getAppPath(),
+    cacheDir: join(app.getPath('userData'), 'cache'),
     onHarnessChange: rows => {
       publishLifecycle({ _tag: 'HarnessesChanged', rows })
     },
@@ -545,7 +548,7 @@ const mainRuntime = makeMainRuntime(
     backgroundShellLayer({
       onRendererWindow: (window, role) => rendererRoles.set(window.webContents, role),
       preloadPath: join(__dirname, '../preload/index.js'),
-      rendererUrl: process.env['ELECTRON_RENDERER_URL'],
+      rendererUrl: desktop.rendererUrl,
       rendererDir: join(__dirname, '../renderer'),
       iconPath: app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png'),
       createMainWindow: createWindow,
@@ -648,8 +651,8 @@ function createWindow(): BrowserWindow {
   })
   backgroundShell?.attachMainWindow(mainWindow)
 
-  if (process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  if (desktop.rendererUrl) {
+    mainWindow.loadURL(desktop.rendererUrl)
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
@@ -670,16 +673,13 @@ app.whenReady().then(async () => {
   }
   // The data plane boots first: the worker owns the ledger from here on —
   // requests simply queue on its port until its synchronous init finishes.
-  const cacheDir = join(dataDir, 'cache')
-  // Capture the full sync-path snapshot once through this isolate's existing
-  // application runtime. Pass its resolved cache directory to the worker so
-  // both isolates use the same cache root.
-  const appPathSnapshot = await mainRuntime.runPromise(
-    readAppPathsEffect(cacheDir).pipe(
-      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })),
-    ),
-  )
-  initAppPaths(appPathSnapshot)
+  // AppConfig read the environment once through the main runtime's
+  // ConfigProvider. Its paths become the sync snapshot the provider seams read,
+  // and its resolved cache directory goes to the worker so both isolates use
+  // the same cache root.
+  const appConfig = await mainRuntime.runPromise(AppConfig)
+  initAppPaths(appConfig.paths)
+  const appPathSnapshot = appConfig.paths
   lifecycleHub = await mainRuntime.runPromise(LifecycleHub)
   const db = new DbWorkerClient(
     { dbPath: join(dataDir, 'ledger.db'), dataDir, cacheDir: appPathSnapshot.cacheDir },
@@ -706,7 +706,7 @@ app.whenReady().then(async () => {
       const role = rendererRoles.get(webContents)
       if (!role) return undefined
       const filename = { app: 'index.html', panel: 'orb-panel.html', beacon: 'orb.html' }[role]
-      const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+      const rendererUrl = desktop.rendererUrl
       const expected = rendererUrl
         ? role === 'app'
           ? new URL(rendererUrl).href

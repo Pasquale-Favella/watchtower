@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
+import * as Redacted from 'effect/Redacted'
 import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -654,21 +655,21 @@ describe('Env layer carries exactly its two Effect-reachable fields', () => {
   }
 
   it('layerWithValues threads the gateway key + TTL, and nothing else', async () => {
-    await expect(
-      readEnv(
-        Env.layerWithValues({
-          vercelGatewayApiKey: 'test-key',
-          pricingCacheTtlMs: 1234,
-        }),
-      ),
-    ).resolves.toEqual({ vercelGatewayApiKey: 'test-key', pricingCacheTtlMs: 1234 })
+    const env = await readEnv(
+      Env.layerWithValues({
+        vercelGatewayApiKey: Redacted.make('test-key'),
+        pricingCacheTtlMs: 1234,
+      }),
+    )
+    expect(env.vercelGatewayApiKey === null ? null : Redacted.value(env.vercelGatewayApiKey)).toBe('test-key')
+    expect(env.pricingCacheTtlMs).toBe(1234)
   })
 
-  it('layerWithGatewayKey defaults the TTL to Infinity', async () => {
-    await expect(readEnv(Env.layerWithGatewayKey('test-key'))).resolves.toEqual({
-      vercelGatewayApiKey: 'test-key',
-      pricingCacheTtlMs: Infinity,
-    })
+  it('layerWithGatewayKey redacts the key and defaults the TTL to Infinity', async () => {
+    const env = await readEnv(Env.layerWithGatewayKey('test-key'))
+    expect(String(env.vercelGatewayApiKey)).not.toContain('test-key')
+    expect(env.vercelGatewayApiKey === null ? null : Redacted.value(env.vercelGatewayApiKey)).toBe('test-key')
+    expect(env.pricingCacheTtlMs).toBe(Infinity)
   })
 
   it('the removed fields are gone from the service shape', async () => {

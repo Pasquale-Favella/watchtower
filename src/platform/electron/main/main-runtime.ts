@@ -42,7 +42,8 @@ import {
 import type { ProbeResult } from '@/infrastructure/agent-harnesses/probe.js'
 import { prepareHarnessInventory } from '@/infrastructure/agent-harnesses/runtime-inventory.js'
 import { HarnessProbe, HarnessSnapshot, harnessSnapshotLayer } from '@/infrastructure/agent-harnesses/snapshot.js'
-import { Env } from '@/infrastructure/config/environment.js'
+import { AppConfig, EnvFromAppConfig } from '@/infrastructure/config/app-config.js'
+import { defaultCacheDir, Env } from '@/infrastructure/config/environment.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import {
   OperationalLog,
@@ -52,6 +53,7 @@ import {
 } from '@/infrastructure/logging/operational-log.js'
 import { NodePlatformLive, type NodePlatformServices } from '@/infrastructure/platform/platform-live.js'
 import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
+import { type DesktopConfig, desktopConfig } from '@/platform/electron/main/desktop-config.js'
 import { harnessLaunchersLayer } from '@/platform/electron/main/harness-launchers.js'
 import { harnessSettingsMemoryLayer } from '@/platform/electron/main/harness-settings-store.js'
 import { OperationalLogErrorReporterLayer } from '@/platform/electron/main/rpc/error-reporter.js'
@@ -66,6 +68,7 @@ export type MainServices =
   | NodePlatformServices
   | HttpFetch
   | Env
+  | AppConfig
   | OperationalLog
   | CommandRunner
   | HarnessProbe
@@ -86,6 +89,9 @@ export type MainRuntime<Additional = never> = ManagedRuntime.ManagedRuntime<Main
 export interface MainRuntimeOptions {
   readonly clientVersion: string
   readonly appPath: string
+  /** The cache directory unless `WATCHTOWER_CACHE_DIR` overrides it (`AppConfig.paths.cacheDir`). Production passes
+   *  `<userData>/cache`; the default is `~/.cache/watchtower`. */
+  readonly cacheDir?: string
   readonly onHarnessChange: (rows: CoachHarnessRow[]) => void
   /** Main-owned Harness Settings (ADR 0048). Production passes the userData file store with safeStorage;
    *  the default is an in-memory store without encryption. */
@@ -119,16 +125,21 @@ export interface MainRuntimeOverrides {
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>
 }
 
+type MainBaseServices = NodePlatformServices | HttpFetch | Env | AppConfig | OperationalLog
+
 /** Shared main-process dependencies with no Electron or harness state. */
 function mainLive(
   configProvider: ConfigProvider.ConfigProvider,
   platform: Layer.Layer<NodePlatformServices> = NodePlatformLive,
-): Layer.Layer<NodePlatformServices | HttpFetch | Env | OperationalLog> {
+  cacheDir: string = defaultCacheDir(),
+): Layer.Layer<MainBaseServices> {
   const config = Layer.succeed(ConfigProvider.ConfigProvider, configProvider)
+  // The environment is read once, into AppConfig; Env is a view of it.
+  const appConfig = AppConfig.layer(cacheDir).pipe(Layer.provide(config))
   return Layer.mergeAll(
     platform,
     HttpFetch.layer.pipe(Layer.provide(FetchHttpClient.layer)),
-    Env.layer.pipe(Layer.provide(config)),
+    EnvFromAppConfig.pipe(Layer.provideMerge(appConfig)),
     OperationalLog.layer,
     config,
     // The main isolate owns these references; child work inherits this context.
@@ -140,13 +151,21 @@ function mainLive(
   )
 }
 
-// Preserve Node's case-insensitive environment lookup on Windows, including Path/PATH.
-const processConfigProvider = ConfigProvider.fromEnvRecord(process.env, {
+/**
+ * The main isolate's one ConfigProvider. It reads the live `process.env` object, which keeps Node's case-insensitive
+ * lookup on Windows (`Path`/`PATH`, `ProgramData`/`PROGRAMDATA`); `ConfigProvider.fromEnv()` copies the
+ * environment into a plain object and loses it. Empty strings stay values, as a bare `process.env` read saw them.
+ */
+export const mainConfigProvider: ConfigProvider.ConfigProvider = ConfigProvider.fromEnvRecord(process.env, {
   preserveEmptyStrings: true,
 })
 
-export const MainLive: Layer.Layer<NodePlatformServices | HttpFetch | Env | OperationalLog> =
-  mainLive(processConfigProvider)
+export const MainLive: Layer.Layer<MainBaseServices> = mainLive(mainConfigProvider)
+
+/** The Electron shell's launch settings, read synchronously for module-level wiring in the main entry. */
+export function loadDesktopConfig(configProvider: ConfigProvider.ConfigProvider = mainConfigProvider): DesktopConfig {
+  return Effect.runSync(desktopConfig.parse(configProvider))
+}
 
 /** Compose the main process's actual app-version-aware, scoped harness snapshot. */
 export function makeMainLive(
@@ -154,8 +173,8 @@ export function makeMainLive(
   overrides: MainRuntimeOverrides = {},
 ): Layer.Layer<MainServices> {
   const mainServices =
-    overrides.configProvider || overrides.platform
-      ? mainLive(overrides.configProvider ?? processConfigProvider, overrides.platform)
+    overrides.configProvider || overrides.platform || options.cacheDir !== undefined
+      ? mainLive(overrides.configProvider ?? mainConfigProvider, overrides.platform, options.cacheDir)
       : MainLive
   const commandRunner = CommandRunnerLive.pipe(Layer.provide(mainServices))
   const probeImpl = overrides.probe
