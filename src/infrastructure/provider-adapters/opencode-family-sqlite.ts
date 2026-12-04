@@ -80,15 +80,27 @@ type MessageRow = {
   decodedFailure?: boolean
 }
 
-/// One OpenCode 2.x row of `session_message`. v2 has no `part` table: the
-/// message content is inline in the `data` JSON blob, so `type` + `seq` are the
-/// only structural columns the legacy shape has no equivalent for.
+/// One OpenCode 2.x row of `session_message`. Before the `session_part`
+/// migration the message content is inline in the `data` JSON blob; after it an
+/// assistant row keeps `content: []` and its parts arrive as `V2PartRow`s.
+/// `type` + `seq` are the only structural columns the legacy shape has no
+/// equivalent for.
 export type V2MessageRow = {
   session_id: string
   id: string
   type: string
   seq: number
   time_created: number
+  data: Uint8Array | string
+}
+
+/// One OpenCode 2.x row of `session_part` (migration
+/// `20261029002625_session_part`): one assistant content element, keyed by
+/// (`message_id`, `ordinal`). `data` is the same encoded element the inline
+/// `content` array held; `type` is the authoritative part type.
+export type V2PartRow = {
+  message_id: string
+  type: string
   data: Uint8Array | string
 }
 
@@ -127,6 +139,7 @@ const legacyMessageRowSchema = Schema.Struct({
   data: sqliteTextSchema,
 })
 const partRowSchema = Schema.Struct({ message_id: Schema.String, data: sqliteTextSchema })
+const v2PartRowSchema = Schema.Struct({ message_id: Schema.String, type: Schema.String, data: sqliteTextSchema })
 const v2MessageRowSchema = Schema.Struct({
   session_id: Schema.String,
   id: Schema.String,
@@ -140,6 +153,7 @@ const decodeSessionRow = Schema.decodeUnknownResult(sessionRowSchema)
 const decodeLegacyMessageRow = Schema.decodeUnknownResult(legacyMessageRowSchema)
 const decodePartRow = Schema.decodeUnknownResult(partRowSchema)
 const decodeV2MessageRow = Schema.decodeUnknownResult(v2MessageRowSchema)
+const decodeV2PartRow = Schema.decodeUnknownResult(v2PartRowSchema)
 const decodeObject = Schema.decodeUnknownResult(objectSchema)
 const decodeNumericCost = Schema.decodeUnknownResult(Schema.Number)
 
@@ -181,8 +195,9 @@ export type SqliteGeneration = {
   sessionTable: string
   /// Where the messages live.
   messageTable: string
-  /// Where the parts live, or `null` for a generation whose message content is
-  /// inline in the message blob (2.x has no part table).
+  /// Where the parts live, or `null` for a generation that can be read without
+  /// one — 2.x, whose `session_part` table only exists from a later migration
+  /// on, so it is read when present and never required.
   partTable: string | null
   /// Read this generation's messages for one session and shape them into what
   /// the shared parse loop already consumes — including the parts query for a
@@ -371,8 +386,9 @@ const LEGACY_HAS_SESSION_SQL = `SELECT id FROM session WHERE id = ?`
 
 const LEGACY_PROJECTION_SQL = `SELECT id, CAST(directory AS BLOB) AS directory, CAST(title AS BLOB) AS title, time_created FROM session WHERE time_archived IS NULL AND parent_id IS NULL ORDER BY time_created DESC`
 
-/// v2 has no part table — the walk returns whole rows, and content arrives
-/// inline inside each row's `data` blob. The ORDER BY is the tie-break chain:
+/// The walk returns whole rows; content arrives inline inside each row's `data`
+/// blob, or in `session_part` (below) on a DB past that migration. The ORDER
+/// BY is the tie-break chain:
 /// `time_created` alone is not unique across a forked session tree, and
 /// `session_id` + `seq` make the order total and stable across runs.
 ///
@@ -393,6 +409,24 @@ const V2_MESSAGES_SQL = `WITH RECURSIVE session_tree(id) AS (
           FROM session_message
           WHERE session_id IN (SELECT id FROM session_tree)
           ORDER BY time_created ASC, session_id ASC, seq ASC`
+
+/// The parts of the same walked tree, from the optional `session_part` table
+/// (OpenCode migration `20261029002625_session_part`). Ordered by message, then
+/// by `ordinal` — the order OpenCode itself rebuilds a message's content in.
+const V2_PARTS_SQL = `WITH RECURSIVE session_tree(id) AS (
+            SELECT id FROM session_v2 WHERE id = ?
+            UNION
+            SELECT child.id
+            FROM session_v2 child
+            JOIN session_tree parent ON child.parent_id = parent.id
+            WHERE child.time_archived IS NULL
+          )
+          SELECT message_id, type, CAST(data AS BLOB) AS data
+          FROM session_part
+          WHERE session_id IN (SELECT id FROM session_tree)
+          ORDER BY message_id ASC, ordinal ASC`
+
+const V2_PART_TABLE_PROBE_SQL = 'SELECT 1 AS one FROM session_part LIMIT 1'
 
 /// The 2.x generation's remaining statements, over the `session_v2` table.
 /// Same discipline as the 1.x block above: every table is named in the literal.
@@ -443,12 +477,23 @@ function decodeRecord(value: unknown): Record<string, unknown> | null {
 /// so skipping it would undercount every compacted 2.x session. A compaction
 /// still `running` has no cost and no tokens, so the shared builder drops it on
 /// its own `allZero && !hasActivity` rule.
-export function v2RowsToLegacyShape(rows: readonly V2MessageRow[]): {
+///
+/// `partRows` are the `session_part` rows of the same walk, already in
+/// (`message_id`, `ordinal`) order. An assistant row that has part rows reads
+/// as those parts FOLLOWED BY whatever inline content it still holds — the order
+/// OpenCode itself rebuilds it in, so a message an older build wrote inline
+/// after the split loses nothing. A row with no part rows keeps its inline
+/// content, which is how every pre-migration message reads.
+export function v2RowsToLegacyShape(
+  rows: readonly V2MessageRow[],
+  partRows: readonly V2PartRow[] = [],
+): {
   messages: MessageRow[]
   partsByMsg: Map<string, PartData[]>
 } {
   const messages: MessageRow[] = []
   const partsByMsg = new Map<string, PartData[]>()
+  const storedContent = groupPartRowContent(partRows)
 
   for (const row of rows) {
     const decodedPayload = decodeOpenCodeJson(blobToText(row.data))
@@ -505,41 +550,64 @@ export function v2RowsToLegacyShape(rows: readonly V2MessageRow[]): {
       ...(Result.isFailure(decodedData) ? { decodedFailure: true } : {}),
     })
 
-    const parts: PartData[] = []
-    const content = payload['content']
-    if (Array.isArray(content)) {
-      for (const element of content) {
-        const contentRecord = decodeRecord(element)
-        if (!contentRecord) continue
-        const type = contentRecord['type']
-        const candidate =
-          type === 'tool'
-            ? { type, tool: contentRecord['name'], state: contentRecord['state'] }
-            : { type, text: contentRecord['text'] }
-        const decodedPart = decodePartValue(candidate)
-        if (
-          Result.isSuccess(decodedPart) &&
-          (decodedPart.success.type === 'text' ||
-            decodedPart.success.type === 'reasoning' ||
-            decodedPart.success.type === 'tool')
-        ) {
-          if (
-            decodedPart.success.type === 'tool' ||
-            (decodedPart.success.text && decodedPart.success.text.length > 0)
-          ) {
-            parts.push(
-              decodedPart.success.type === 'tool'
-                ? { ...decodedPart.success, state: { input: decodedPart.success.state?.input ?? {} } }
-                : decodedPart.success,
-            )
-          }
-        }
-      }
-    }
+    const inline = payload['content']
+    const inlineContent: readonly unknown[] = Array.isArray(inline) ? inline : []
+    const stored = row.type === 'assistant' ? storedContent.get(row.id) : undefined
+    const parts = contentToParts(stored ? [...stored, ...inlineContent] : inlineContent)
     if (parts.length > 0) partsByMsg.set(row.id, parts)
   }
 
   return { messages, partsByMsg }
+}
+
+/// Each `session_part` row's encoded content element, grouped by message in row
+/// order. The row's `type` column wins over any `type` inside `data`, as it
+/// does in OpenCode's own part decoding. Unreadable data is skipped, never
+/// thrown: one corrupt part costs that part, not the session.
+function groupPartRowContent(partRows: readonly V2PartRow[]): Map<string, unknown[]> {
+  const grouped = new Map<string, unknown[]>()
+  for (const partRow of partRows) {
+    const decodedData = decodeOpenCodeJson(blobToText(partRow.data))
+    if (Result.isFailure(decodedData)) continue
+    const record = decodeRecord(decodedData.success)
+    if (record === null) continue
+    const list = grouped.get(partRow.message_id) ?? []
+    list.push({ ...record, type: partRow.type })
+    grouped.set(partRow.message_id, list)
+  }
+  return grouped
+}
+
+/// 2.x assistant content elements, inline or from `session_part`, in the 1.x
+/// `PartData` shape the shared builder consumes: text, reasoning and tool only,
+/// empty text dropped, a tool's `state` narrowed to its `input`.
+function contentToParts(content: readonly unknown[]): PartData[] {
+  const parts: PartData[] = []
+  for (const element of content) {
+    const contentRecord = decodeRecord(element)
+    if (!contentRecord) continue
+    const type = contentRecord['type']
+    const candidate =
+      type === 'tool'
+        ? { type, tool: contentRecord['name'], state: contentRecord['state'] }
+        : { type, text: contentRecord['text'] }
+    const decodedPart = decodePartValue(candidate)
+    if (
+      Result.isSuccess(decodedPart) &&
+      (decodedPart.success.type === 'text' ||
+        decodedPart.success.type === 'reasoning' ||
+        decodedPart.success.type === 'tool')
+    ) {
+      if (decodedPart.success.type === 'tool' || (decodedPart.success.text && decodedPart.success.text.length > 0)) {
+        parts.push(
+          decodedPart.success.type === 'tool'
+            ? { ...decodedPart.success, state: { input: decodedPart.success.state?.input ?? {} } }
+            : decodedPart.success,
+        )
+      }
+    }
+  }
+  return parts
 }
 
 /// The family's 1.x generation: `session` / `message` / `part`, messages already
@@ -640,8 +708,12 @@ export const OPENCODE_FAMILY_1X: SqliteGeneration = {
   },
 }
 
-/// The family's 2.x generation: `session_v2` / `session_message`, no part table
-/// (content is inline), and rows shaped by `v2RowsToLegacyShape`. OpenCode 2.x
+/// The family's 2.x generation: `session_v2` / `session_message`, plus the
+/// OPTIONAL `session_part` table (OpenCode migration
+/// `20261029002625_session_part`), rows shaped by `v2RowsToLegacyShape`. The
+/// part table is read when it is readable and never required, so a 2.x DB that
+/// predates that migration stays available and reads its inline content. `partTable`
+/// stays `null` because it names a REQUIRED table. OpenCode 2.x
 /// freezes the 1.x tables at the upgrade, so a DB carries both generations at
 /// once — which is why the reader resolves per session, not per DB.
 export const OPENCODE_FAMILY_2X: SqliteGeneration = {
@@ -654,8 +726,16 @@ export const OPENCODE_FAMILY_2X: SqliteGeneration = {
       const decoded = decodeV2MessageRow(raw)
       return Result.isSuccess(decoded) ? [decoded.success] : []
     })
-    const shape = v2RowsToLegacyShape(rows)
-    return { ...shape, partRowCount: 0 }
+    // Probed per read rather than per DB: a DB past the migration that is still
+    // empty, or one that never ran it, reads inline content either way. A busy
+    // probe re-throws inside `tableIsReadable`, same as the availability probe.
+    const rawParts = tableIsReadable(db, V2_PART_TABLE_PROBE_SQL) ? db.query(V2_PARTS_SQL, [sessionId]) : []
+    const partRows = rawParts.flatMap(raw => {
+      const decoded = decodeV2PartRow(raw)
+      return Result.isSuccess(decoded) ? [decoded.success] : []
+    })
+    const shape = v2RowsToLegacyShape(rows, partRows)
+    return { ...shape, partRowCount: rawParts.length }
   },
   /// 2.x writes the same rollup columns on `session_v2`, so the fallback reads
   /// the same totals by the same field mapping. Same tolerance, same re-throw
@@ -699,8 +779,8 @@ export const OPENCODE_FAMILY_2X: SqliteGeneration = {
   projectSessions(db) {
     return db.query<SessionRow>(V2_PROJECTION_SQL)
   },
-  /// No part table to probe — content is inline in the message blob — so an
-  /// available 2.x generation reports nothing missing.
+  /// `session_part` is optional, so it is never reported missing: a 2.x DB that
+  /// predates that migration is still a fully readable generation.
   missingTables(db) {
     const missing: string[] = []
     if (!tableIsReadable(db, 'SELECT 1 AS one FROM session_v2 LIMIT 1')) missing.push('session_v2')
