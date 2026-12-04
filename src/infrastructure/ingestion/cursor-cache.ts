@@ -6,11 +6,11 @@ import { stat } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 
-import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
-import { resolveCursorCacheSuppressWrites } from '@/infrastructure/config/environment.js'
+import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { appPaths } from '@/infrastructure/config/environment.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-file-write.js'
-import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 
 // Bumped to 3 for the workspace-aware breakdown change: the cursor parser
 // now derives `sessionId` from the bubble row key (the real composer id)
@@ -100,7 +100,7 @@ export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(fu
   signal?: AbortSignal,
 ): Effect.fn.Return<void, Error, FileSystem.FileSystem> {
   yield* abortCheck(signal)
-  if (suppressWrites ?? resolveCursorCacheSuppressWrites(process.env['WATCHTOWER_SUPPRESS_CACHE_WRITES'])) return
+  if (suppressWrites ?? appPaths().suppressCacheWrites) return
   const fs = yield* FileSystem.FileSystem
   const fingerprint = yield* getDbFingerprint(dbPath)
   if (!fingerprint) return

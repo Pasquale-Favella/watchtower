@@ -10,7 +10,20 @@
  *  5. §4.3: snapshot Scope + FiberHandle (probe batch ownership, Deferred
  *     flight coalescing) and MainLive flat composition (no second runtime).
  */
-import { Deferred, Effect, Exit, Fiber, FiberHandle, Layer, Option, Ref, Schedule, Scope, Stream } from 'effect'
+import {
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FiberHandle,
+  Layer,
+  Option,
+  Redacted,
+  Ref,
+  Schedule,
+  Scope,
+  Stream,
+} from 'effect'
 import * as TestClock from 'effect/testing/TestClock'
 import { describe, expect, it } from 'vitest'
 
@@ -343,7 +356,7 @@ describe('effect: MainLive flat composition (§4.3 — one runtime, test fakes)'
         Effect.succeed({ status: 'ready' as const, auth: { status: 'unknown' as const } }),
       ),
       Env.layerWithValues({
-        vercelGatewayApiKey: 'test-gateway-key',
+        vercelGatewayApiKey: Redacted.make('test-gateway-key'),
         pricingCacheTtlMs: Infinity,
       }),
     )
@@ -355,7 +368,7 @@ describe('effect: MainLive flat composition (§4.3 — one runtime, test fakes)'
         const response = yield* http.fetch('https://example.invalid/fx', {}, 1000)
         const result = yield* probe.probe(codexProbeRequest)
         return {
-          gatewayKey: env.vercelGatewayApiKey,
+          gatewayKey: env.vercelGatewayApiKey === null ? null : Redacted.value(env.vercelGatewayApiKey),
           ttlMs: env.pricingCacheTtlMs,
           ok: response.ok,
           status: result.status,

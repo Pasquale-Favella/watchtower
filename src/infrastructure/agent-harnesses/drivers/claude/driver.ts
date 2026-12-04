@@ -15,6 +15,7 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Queue from 'effect/Queue'
+import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
@@ -47,9 +48,11 @@ import {
 } from '@/infrastructure/agent-harnesses/orchestration.js'
 import { hasOrchestratorEndpoint } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
 import {
+  claudeCatalogEnvironmentConfig,
   discoverClaudePromptCatalog,
   normalizeAgentPromptCatalog,
 } from '@/infrastructure/agent-harnesses/prompt-catalog.js'
+import { optionalEnvSecret } from '@/infrastructure/config/environment.js'
 import { executablePathEnv } from '@/infrastructure/process/executable.js'
 import type {
   AgentAccessMode,
@@ -1573,7 +1576,14 @@ const makeSession = (
 
 export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {}) => {
   const sdk = dependencies.sdk ?? defaultSdk
-  const apiKey = dependencies.apiKey ?? (() => process.env.ANTHROPIC_API_KEY)
+  // The host's ANTHROPIC_API_KEY, read through Config when a connection opens; it is unwrapped only to pass it on
+  // to the Claude process.
+  const apiKey: Effect.Effect<string | undefined> = dependencies.apiKey
+    ? Effect.sync(dependencies.apiKey)
+    : optionalEnvSecret('ANTHROPIC_API_KEY').pipe(
+        Effect.map(key => (key === undefined ? undefined : Redacted.value(key))),
+        Effect.orDie,
+      )
   const id: () => string = dependencies.makeId ?? randomUUID
   const resolveExecutable = dependencies.executablePath ?? resolveInstalledClaudeExecutable
 
@@ -1595,7 +1605,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
           const launch: ClaudeLaunchOptions = {
             env: runtime
               ? harnessSpawnEnvironment(runtime.scrubEnv, runtime.environment, claudeProcessEnvironment(undefined))
-              : claudeProcessEnvironment(apiKey() || undefined),
+              : claudeProcessEnvironment((yield* apiKey) || undefined),
             ...(executablePath ? { pathToClaudeCodeExecutable: executablePath } : {}),
             ...(extraArgs ? { extraArgs } : {}),
           }
@@ -1613,8 +1623,9 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
             discover: () => Effect.succeed(capabilities),
             discoverPromptCatalog: workspacePath =>
               Effect.gen(function* () {
+                const environment = yield* claudeCatalogEnvironmentConfig.pipe(Effect.orDie)
                 const catalog = yield* Effect.tryPromise({
-                  try: () => discoverClaudePromptCatalog(workspacePath),
+                  try: () => discoverClaudePromptCatalog(workspacePath, environment),
                   catch: () => makeError('protocol-error', 'Claude skill catalog could not be read.'),
                 })
                 const commands = yield* probeClaudePromptCommands(sdk, workspacePath, launch)

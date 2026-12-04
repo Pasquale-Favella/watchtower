@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
+import * as Redacted from 'effect/Redacted'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
@@ -141,7 +142,7 @@ describe('Env layer reads WATCHTOWER_PRICING_TTL_HOURS through Config', () => {
     // key resolves in the same layer and keeps its `??` precedence.
     const env = await readLiveEnv({ AI_GATEWAY_API_KEY: 'primary-key', VERCEL_OIDC_TOKEN: 'fallback-key' })
     expect(Object.keys(env).sort()).toEqual(['pricingCacheTtlMs', 'vercelGatewayApiKey'])
-    expect(env.vercelGatewayApiKey).toBe('primary-key')
+    expect(env.vercelGatewayApiKey === null ? null : Redacted.value(env.vercelGatewayApiKey)).toBe('primary-key')
     expect(env.pricingCacheTtlMs).toBe(86_400_000)
   })
 

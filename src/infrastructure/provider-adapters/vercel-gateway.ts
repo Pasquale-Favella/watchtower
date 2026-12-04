@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
@@ -74,7 +75,7 @@ export const fetchVercelGatewayReportEffect = Effect.fn('fetchVercelGatewayRepor
         // and the warn code it logs is byte-identical to today's.
         const res = yield* fetchJsonWithRetry(`${REPORT_URL}?${params}`, {
           headers: {
-            Authorization: `Bearer ${key}`,
+            Authorization: `Bearer ${Redacted.value(key)}`,
             Accept: 'application/json',
           },
           signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,

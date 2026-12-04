@@ -36,26 +36,27 @@ import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner'
+import * as Redacted from 'effect/Redacted'
 import type { SqlError } from 'effect/sql/SqlError'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { CommandRunner } from '../src/core/ports/process.js'
 import { ExportFiles } from '../src/core/ports/export-files.js'
 import { GatewayReports } from '../src/core/ports/gateway-reports.js'
-import { DbWorkerContext } from '../src/platform/electron/workers/context.js'
+import { CommandRunner } from '../src/core/ports/process.js'
 import { Env } from '../src/infrastructure/config/environment.js'
-import { FxRates } from '../src/infrastructure/pricing/fx.js'
-import { OperationalLog, type OperationalLogSink } from '../src/infrastructure/logging/operational-log.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
+import { OperationalLog, type OperationalLogSink } from '../src/infrastructure/logging/operational-log.js'
 import { NodePlatformLive } from '../src/infrastructure/platform/platform-live.js'
-import { LedgerConfig, LedgerIngest, LedgerQueries } from '../src/infrastructure/sqlite/ledger-repository.js'
+import { FxRates } from '../src/infrastructure/pricing/fx.js'
 import {
-  makeEngineLive,
-  openEngineRuntime,
   type EngineOverrides,
   type EngineRuntime,
   type EngineServices,
+  makeEngineLive,
+  openEngineRuntime,
 } from '../src/infrastructure/runtime/engine-runtime.js'
+import { LedgerConfig, LedgerIngest, LedgerQueries } from '../src/infrastructure/sqlite/ledger-repository.js'
+import { DbWorkerContext } from '../src/platform/electron/workers/context.js'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -155,7 +156,7 @@ describe('WorkerLive: Env is constructed once per worker lifetime', () => {
         Env,
         Effect.sync(() => {
           builds.push('env')
-          return Env.of({ vercelGatewayApiKey: 'root-test-key', pricingCacheTtlMs: Infinity })
+          return Env.of({ vercelGatewayApiKey: Redacted.make('root-test-key'), pricingCacheTtlMs: Infinity })
         }),
       ),
       HttpFetch.layerWithFetch((async (_input, init) => {
@@ -247,7 +248,7 @@ describe('WorkerLive: Env is constructed once per worker lifetime', () => {
     // real parser default rather than a value this test cannot control without
     // mutating `process.env` (which no test here may do).
     expect(typeof resolved.ttl).toBe('number')
-    expect(resolved.gateway === null || typeof resolved.gateway === 'string').toBe(true)
+    expect(resolved.gateway === null || Redacted.isRedacted(resolved.gateway)).toBe(true)
     expect(resolved.services).toBe(3)
   })
 })

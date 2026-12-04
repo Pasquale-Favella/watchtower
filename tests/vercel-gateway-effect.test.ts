@@ -1,9 +1,12 @@
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
+import * as Redacted from 'effect/Redacted'
 import * as Stream from 'effect/Stream'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import type { DateRange } from '../src/core/domain/observations/types.js'
+import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { Env, resolveGatewayKey } from '../src/infrastructure/config/environment.js'
 import { HttpFetch, worstCaseRetryWindowMs } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
@@ -13,8 +16,6 @@ import {
   type ReportRow,
   vercelGateway,
 } from '../src/infrastructure/provider-adapters/vercel-gateway.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { DateRange } from '../src/core/domain/observations/types.js'
 import { deferred } from './helpers/deferred.js'
 import { runEffectTest, runWithTestClockWindow } from './helpers/run-effect-test.js'
 
@@ -101,7 +102,7 @@ describe('fetchVercelGatewayReportEffect (Effect-native gateway boundary)', () =
         Effect.provide(HttpFetch.layerWithFetch(fakeJsonFetch(200, { results }))),
         Effect.provide(
           Env.layerWithValues({
-            vercelGatewayApiKey: 'test-key',
+            vercelGatewayApiKey: Redacted.make('test-key'),
             pricingCacheTtlMs: Infinity,
           }),
         ),
