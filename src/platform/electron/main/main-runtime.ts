@@ -2,12 +2,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as ConfigProvider from 'effect/ConfigProvider'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import type * as HttpClient from 'effect/http/HttpClient'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner'
+import * as Scope from 'effect/Scope'
 
 import { HarnessLaunchers } from '@/core/ports/harness-launchers.js'
 import { HarnessInstallationGate, HarnessMaintenance } from '@/core/ports/harness-maintenance.js'
@@ -200,7 +202,9 @@ export function makeMainLive(
   ).pipe(Layer.provideMerge(Layer.mergeAll(mainServices, probeAndRunner, harnessSettings, harnessLaunchers)))
 
   const localLedgerMcp = Layer.unwrap(
-    Effect.context<never>().pipe(Effect.map(context => localLedgerMcpLayer(Effect.runPromiseWith(context)))),
+    Effect.context<Layer.Success<typeof mainServices>>().pipe(
+      Effect.map(context => localLedgerMcpLayer(Effect.runPromiseWith(Context.omit(Scope.Scope)(context)))),
+    ),
   ).pipe(Layer.provide(mainServices))
 
   const maintenanceEvents = options.onHarnessMaintenanceChange

@@ -31,6 +31,7 @@ import {
   originMatches,
   ProjectProvisionerLive,
 } from '@/infrastructure/filesystem/project-provisioner.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { NodePlatformLive } from '@/infrastructure/platform/platform-live.js'
 import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
@@ -276,7 +277,7 @@ describe('WorkspaceProjectSetup', () => {
             CheckoutResolverLive.pipe(Layer.provide(CommandRunnerLive), Layer.provide(NodePlatformLive)),
           ),
         ),
-        Layer.provide(NodePlatformLive),
+        Layer.provide(Layer.merge(NodePlatformLive, IdGeneratorLive)),
       ),
     )
   const ids = (suffix: string) => ({

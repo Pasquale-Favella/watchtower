@@ -6,7 +6,7 @@ import * as Layer from 'effect/Layer'
 import * as Path from 'effect/Path'
 import * as Schema from 'effect/Schema'
 
-import { SideChatPersistence } from '@/core/application/commands/workspace-side-chats.js'
+import { SideChatPersistence } from '@/core/ports/side-chat-persistence.js'
 import {
   SIDE_CHAT_CONTEXT_MAX_CHARS,
   SideChatError,

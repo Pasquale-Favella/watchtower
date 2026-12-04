@@ -29,6 +29,7 @@ import { HarnessInstallationGate } from '@/core/ports/harness-maintenance.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import type { HarnessConnectionCatalog } from '@/infrastructure/agent-harnesses/connection-catalog.js'
 import { logCodeFor, safeLogOperationalEvent } from '@/infrastructure/logging/operational-log.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import {
   acquireOrchestratorMcp,
   type OrchestrationRunner,
@@ -550,6 +551,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         if (!isCurrent(ownerEpoch)) return yield* closedExecution()
         yield* initialCatalog.resolveContext
         const layers = Layer.mergeAll(
+          IdGeneratorLive,
           Layer.succeed(WorkspaceStore, withEventWatermark(owner.store, advanceEventWatermark(owner.store))),
           Layer.succeed(CheckoutResolver, checkoutResolver),
           Layer.succeed(AgentDriverRegistry, driverRegistry),

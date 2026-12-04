@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 
 import { SCRATCH_PROJECT_ID, SCRATCH_ROOT_CHECKOUT_ID } from '@/core/application/commands/scratch-checkouts.js'
+import { SideChatPersistence } from '@/core/ports/side-chat-persistence.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 import { agentDriverEventSchema, type AgentRun } from '@/shared/schemas/execution.js'
@@ -33,15 +34,6 @@ import {
   type WorkspacePayloadReference,
 } from '@/shared/schemas/workspace-store.js'
 
-export class SideChatPersistence extends Context.Service<
-  SideChatPersistence,
-  {
-    readonly get: (id: string) => Effect.Effect<SideChatRecord | null, SideChatError>
-    readonly put: (record: SideChatRecord) => Effect.Effect<void, SideChatError>
-    readonly list: () => Effect.Effect<readonly SideChatRecord[], SideChatError>
-    readonly remove: (id: string) => Effect.Effect<void, SideChatError>
-  }
->()('watchtower/core/SideChatPersistence') {}
 export class WorkspaceSideChats extends Context.Service<
   WorkspaceSideChats,
   {

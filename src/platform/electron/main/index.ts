@@ -18,12 +18,11 @@ import { existsSync } from 'fs'
 import { isAbsolute, join, relative, sep } from 'path'
 
 import { findProjectCheckout, SCRATCH_PROJECT_ID } from '@/core/application/commands/scratch-checkouts.js'
-import { WorkspaceCheckouts, WorkspaceCheckoutsLive } from '@/core/application/commands/workspace-checkouts.js'
+import { WorkspaceCheckoutsLive } from '@/core/application/commands/workspace-checkouts.js'
 import { WorkspaceProjectSetupLive } from '@/core/application/commands/workspace-project-setup.js'
 import { WorkspaceProjects, WorkspaceProjectsLive } from '@/core/application/commands/workspace-projects.js'
 import {
   enrichSideChatPrompt,
-  SideChatPersistence,
   WorkspaceSideChats,
   WorkspaceSideChatsLive,
 } from '@/core/application/commands/workspace-side-chats.js'
@@ -33,8 +32,10 @@ import { CheckoutInspection, CheckoutInspectionError } from '@/core/ports/checko
 import { type CheckoutResolver, CheckoutResolverError } from '@/core/ports/checkout-resolver.js'
 import { HarnessInstallationGate } from '@/core/ports/harness-maintenance.js'
 import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
+import { SideChatPersistence } from '@/core/ports/side-chat-persistence.js'
 import type { SourceControlSettingsStore } from '@/core/ports/source-control-settings.js'
 import type { TerminalHost } from '@/core/ports/terminal-host.js'
+import { WorkspaceCheckouts } from '@/core/ports/workspace-checkouts.js'
 import type { WorkspaceDevices } from '@/core/ports/workspace-devices.js'
 import type { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
@@ -53,6 +54,7 @@ import {
   logCodeFor,
   safeLogOperationalEvent,
 } from '@/infrastructure/logging/operational-log.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { NodePlatformLive } from '@/infrastructure/platform/platform-live.js'
 import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
 import { TerminalHostLive } from '@/infrastructure/terminal/terminal-host.js'
@@ -496,6 +498,7 @@ const workspaceLayer = WorkspaceProjectSetupLive.pipe(
         Layer.provide(ForgePullRequestAdaptersLive.pipe(Layer.provide(FetchHttpClient.layer))),
       ),
       ProjectProvisionerLive,
+      IdGeneratorLive,
       workspaceStoreLayer,
     ),
   ),

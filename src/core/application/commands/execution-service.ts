@@ -39,6 +39,7 @@ import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
 import { type HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
 import { HarnessInstallationGate, type HarnessSessionAdmission } from '@/core/ports/harness-maintenance.js'
+import { IdGenerator } from '@/core/ports/id-generator.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { promptWithAnnotationContext } from '@/shared/prompt-annotations.js'
 import type { AgentAccessMode, AgentDriverEvent } from '@/shared/schemas/execution.js'
@@ -242,6 +243,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
     const checkouts = yield* CheckoutResolver
     const filesystem = yield* FileSystem.FileSystem
     const path = yield* Path.Path
+    const ids = yield* IdGenerator
     const appScope = yield* Scope.Scope
     const workerScope = yield* Scope.make()
     const admission = yield* Semaphore.make(1)
@@ -917,6 +919,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       },
       Effect.provideService(FileSystem.FileSystem, filesystem),
       Effect.provideService(Path.Path, path),
+      Effect.provideService(IdGenerator, ids),
     )
 
     const start = Effect.fn('ExecutionService.start')(function* (

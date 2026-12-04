@@ -30,9 +30,11 @@ import {
   scratchCheckoutId,
 } from '@/core/application/commands/scratch-checkouts.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
+import { IdGenerator } from '@/core/ports/id-generator.js'
 import { CommandRunner } from '@/core/ports/process.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { CheckoutResolverLive } from '@/infrastructure/filesystem/checkout-resolver.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { ensureScratchProject } from '@/platform/electron/main/workspace/scratch-project.js'
 import {
@@ -43,6 +45,8 @@ import {
   workspaceCheckoutIdSchema,
 } from '@/shared/schemas/workspace.js'
 import type { BeginRunCommand } from '@/shared/schemas/workspace-store.js'
+
+import { IdGeneratorTest } from './fixtures/id-generator.js'
 
 const at = '2026-11-23T08:00:00Z'
 const filesystem = Layer.merge(NodeFileSystem.layer, NodePath.layer)
@@ -55,13 +59,18 @@ const resolverLayer = CheckoutResolverLive.pipe(
   ),
 )
 
-function makeRuntime() {
-  return ManagedRuntime.make(Layer.mergeAll(WorkspaceStoreLive({ filename: ':memory:' }), resolverLayer, filesystem))
+function makeRuntime(ids: Layer.Layer<IdGenerator> = IdGeneratorLive) {
+  return ManagedRuntime.make(
+    Layer.mergeAll(WorkspaceStoreLive({ filename: ':memory:' }), resolverLayer, filesystem, ids),
+  )
 }
 
-async function withScratch(use: (fixture: Awaited<ReturnType<typeof scratchFixture>>) => Promise<void>) {
+async function withScratch(
+  use: (fixture: Awaited<ReturnType<typeof scratchFixture>>) => Promise<void>,
+  ids?: Layer.Layer<IdGenerator>,
+) {
   const profile = mkdtempSync(join(tmpdir(), 'watchtower-scratch-'))
-  const runtime = makeRuntime()
+  const runtime = makeRuntime(ids)
   try {
     await use(await scratchFixture(profile, runtime))
   } finally {
@@ -179,6 +188,18 @@ describe('No project', () => {
       expect(readdirSync(checkout.path)).toEqual([])
       expect(readFileSync(join(root, '2026-11-23-11112222'), 'utf8')).toBe('existing user file')
     }))
+
+  it('takes the collision suffix from the IdGenerator', () =>
+    withScratch(async ({ run, root, store, resolver, ensure, createChat }) => {
+      await run(ensure)
+      mkdirSync(join(root, '2026-11-23-11112222'))
+      mkdirSync(join(root, '2026-11-23-chat-11112222'))
+      const detail = await run(store.getProject(SCRATCH_PROJECT_ID))
+      const checkout = await run(
+        prepareScratchCheckout(store, resolver, detail, await run(createChat('chat-11112222')), '?! 💬', at),
+      )
+      expect(basename(checkout.path)).toBe('2026-11-23-chat-11112222-00000001')
+    }, IdGeneratorTest()))
 
   it('falls back when a deleted folder still belongs to another chat', () =>
     withScratch(async ({ run, root, store, resolver, ensure, createChat }) => {

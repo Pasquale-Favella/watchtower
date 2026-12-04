@@ -9,10 +9,10 @@ import {
   latestCompletedRun,
   sideChatBringBackPrompt,
   sideChatDigest,
-  SideChatPersistence,
   WorkspaceSideChats,
   WorkspaceSideChatsLive,
 } from '../src/core/application/commands/workspace-side-chats.js'
+import { SideChatPersistence } from '../src/core/ports/side-chat-persistence.js'
 import { WorkspaceStore } from '../src/core/ports/workspace-store.js'
 import {
   agentRunIdSchema,
