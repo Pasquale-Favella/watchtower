@@ -33,6 +33,7 @@ import {
 import { openProjectRequest } from './project-request.js'
 import { ChangeStats } from './right-panel/inspection-ui.js'
 import { useCheckoutDiffPreview } from './right-panel/use-checkout-inspection.js'
+import { useCheckoutFocusRefresh } from './right-panel/use-checkout-refresh.js'
 import { useSideChats } from './side-chat/hooks.js'
 import { WorkspaceQueryScopeContext } from './side-chat/scope-context.js'
 import { sideChatStatus, sideChatStatusLabel, sideChatTabState } from './side-chat/status.js'
@@ -42,7 +43,6 @@ import {
   useDeferredFocus,
   useReportSideChatRunning,
   useTransientAnnouncement,
-  useWindowFocusRevision,
 } from './use-conversation-details-sync.js'
 import { CheckoutStrip } from './WorkspaceCheckoutStrip.js'
 
@@ -147,7 +147,7 @@ export function WorkspaceConversationDetailsActions(props: Props): React.JSX.Ele
                   />
                 )}
                 {!props.taskId && props.visible.changes && props.onOpenDiff && (
-                  <ConversationDiffRow scope={scope} activeRun={false} onOpen={props.onOpenDiff} />
+                  <ConversationDiffRow scope={scope} onOpen={props.onOpenDiff} />
                 )}
                 {!props.taskId && props.visible.pullRequests && props.onOpenPullRequests && (
                   <ActionRow
@@ -331,17 +331,16 @@ function InitializeGitRow({
   )
 }
 
+/** The checkout's uncommitted totals; they follow window focus and refresh when the Task's Runs settle. */
 function ConversationDiffRow({
   scope,
-  activeRun,
   onOpen,
 }: {
   readonly scope: CheckoutScope
-  readonly activeRun: boolean
   readonly onOpen: () => void
 }): React.JSX.Element {
-  const focusRevision = useWindowFocusRevision()
-  const preview = useCheckoutDiffPreview(scope, { kind: 'working-tree' }, focusRevision * 2 + Number(activeRun))
+  useCheckoutFocusRefresh(true)
+  const preview = useCheckoutDiffPreview(scope, { kind: 'working-tree' })
   const totals = preview.data?.files.reduce(
     (total, file) => ({ additions: total.additions + file.additions, deletions: total.deletions + file.deletions }),
     { additions: 0, deletions: 0 },
@@ -447,7 +446,7 @@ function TaskGitControls({
           />
         </div>
       )}
-      {onOpenDiff && <ConversationDiffRow scope={{ projectId, checkoutId }} activeRun={disabled} onOpen={onOpenDiff} />}
+      {onOpenDiff && <ConversationDiffRow scope={{ projectId, checkoutId }} onOpen={onOpenDiff} />}
       {onOpenPullRequests && (
         <ActionRow icon={<GitPullRequest aria-hidden="true" />} label="Pull requests" onClick={onOpenPullRequests} />
       )}

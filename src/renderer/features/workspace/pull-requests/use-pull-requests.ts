@@ -1,5 +1,8 @@
-import { useAtomSet } from '@effect/atom-react'
-import { useEffect, useRef, useState } from 'react'
+import { useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react'
+import * as Cause from 'effect/Cause'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Atom from 'effect/reactivity/Atom'
+import { useRef, useState } from 'react'
 
 import {
   selectSettingsGroupAtom,
@@ -8,72 +11,54 @@ import {
 } from '@/renderer/features/settings/dialog-atoms.js'
 import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import { openExternalAtom } from '@/renderer/shared/lib/native-capabilities.js'
+import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
-import { settleWhileLive } from '../settle-while-live.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
-import type { WorkspaceOperation } from '../workspace-operation.js'
 import {
-  pullRequestChecksAtom,
+  pullRequestChecksQueryAtom,
   pullRequestCommandAtom,
   pullRequestCreateAtom,
-  pullRequestDetailAtom,
-  pullRequestDiffAtom,
-  pullRequestListAtom,
-  pullRequestThreadsAtom,
+  pullRequestDetailQueryAtom,
+  pullRequestDiffQueryAtom,
+  pullRequestListQueryAtom,
+  type PullRequestReadAtom,
+  pullRequestThreadsQueryAtom,
 } from './atoms.js'
 import type { PullRequestCommand, PullRequestInput } from './lib.js'
+import { pullRequestPollAtom, pullRequestsKey, refreshPullRequestsAtom } from './pull-request-refresh-atoms.js'
 
-interface QueryState<A> {
-  readonly key: string
+interface ReadState<A> {
   readonly data: A | null
   readonly error: string | null
+  /** True until the first result for this request arrives; a refresh keeps the previous data. */
+  readonly loading: boolean
 }
 
-function usePullRequestQuery<Input, Value, Error>(
-  atom: WorkspaceOperation<Input, Value, Error>,
-  request: Input | null,
-  revision: number,
-) {
-  const execute = useWorkspaceOperation(atom)
-  const latest = useRef({ execute, request })
-  useEffect(() => {
-    latest.current = { execute, request }
-  })
-  const [settled, setSettled] = useState<QueryState<Value> | null>(null)
-  const key = request === null ? null : JSON.stringify(request)
-  useEffect(() => {
-    const { execute: read, request: current } = latest.current
-    if (key === null || current === null) return
-    let active = true
-    settleWhileLive(
-      read(current),
-      () => active,
-      data => setSettled({ key, data, error: null }),
-      cause =>
-        setSettled({
-          key,
-          data: null,
-          error: cause instanceof Error ? cause.message : 'Could not read pull requests.',
-        }),
-    )
-    return () => {
-      active = false
-    }
-  }, [key, revision])
-  if (key === null || settled?.key !== key) return { data: null, error: null, loading: key !== null }
-  return { data: settled.data, error: settled.error, loading: false }
+const idleReadAtom = Atom.make(AsyncResult.initial<never, never>())
+
+function readState<A>(result: AsyncResult.AsyncResult<A, unknown>): ReadState<A> {
+  if (AsyncResult.isSuccess(result)) return { data: result.value, error: null, loading: false }
+  if (AsyncResult.isInitial(result)) return { data: null, error: null, loading: true }
+  const cause = Cause.squash(result.cause)
+  return { data: null, error: cause instanceof Error ? cause.message : 'Could not read pull requests.', loading: false }
 }
 
-export const usePullRequestList = (request: PullRequestInput<'pull-requests:list'> | null, revision: number) =>
-  usePullRequestQuery(pullRequestListAtom, request, revision)
-export const usePullRequestDetail = (request: PullRequestInput<'pull-requests:detail'> | null, revision: number) =>
-  usePullRequestQuery(pullRequestDetailAtom, request, revision)
-export const usePullRequestChecks = (request: PullRequestInput<'pull-requests:checks'> | null, revision: number) =>
-  usePullRequestQuery(pullRequestChecksAtom, request, revision)
-export const usePullRequestDiff = (request: PullRequestInput<'pull-requests:diff'> | null, revision: number) =>
-  usePullRequestQuery(pullRequestDiffAtom, request, revision)
-export const usePullRequestThreads = (request: PullRequestInput<'pull-requests:threads'> | null, revision: number) =>
-  usePullRequestQuery(pullRequestThreadsAtom, request, revision)
+function usePullRequestRead<Request, A>(family: (key: string) => PullRequestReadAtom<A>, request: Request | null) {
+  const atom: PullRequestReadAtom<A> = request === null ? idleReadAtom : family(JSON.stringify(request))
+  const result = useAtomValue(atom)
+  return request === null ? { data: null, error: null, loading: false } : readState(result)
+}
+
+export const usePullRequestList = (request: PullRequestInput<'pull-requests:list'> | null) =>
+  usePullRequestRead(pullRequestListQueryAtom, request)
+export const usePullRequestDetail = (request: PullRequestInput<'pull-requests:detail'> | null) =>
+  usePullRequestRead(pullRequestDetailQueryAtom, request)
+export const usePullRequestChecks = (request: PullRequestInput<'pull-requests:checks'> | null) =>
+  usePullRequestRead(pullRequestChecksQueryAtom, request)
+export const usePullRequestDiff = (request: PullRequestInput<'pull-requests:diff'> | null) =>
+  usePullRequestRead(pullRequestDiffQueryAtom, request)
+export const usePullRequestThreads = (request: PullRequestInput<'pull-requests:threads'> | null) =>
+  usePullRequestRead(pullRequestThreadsQueryAtom, request)
 
 /** One toast slot for pull request commands, so a repeated failure updates the visible toast. */
 const PULL_REQUEST_COMMAND_TOAST_ID = 'workspace:pull-request:command'
@@ -117,21 +102,17 @@ export function usePullRequestCommands() {
   }
 }
 
-export function usePullRequestRefresh(visible: boolean) {
-  const [revision, setRevision] = useState(0)
-  useEffect(() => {
-    if (!visible) return
-    const refresh = () => {
-      if (document.visibilityState !== 'hidden') setRevision(value => value + 1)
-    }
-    const interval = window.setInterval(refresh, 30_000)
-    window.addEventListener('focus', refresh)
-    return () => {
-      window.clearInterval(interval)
-      window.removeEventListener('focus', refresh)
-    }
-  }, [visible])
-  return { revision, refresh: () => setRevision(value => value + 1) }
+const idlePollAtom = Atom.make(null)
+
+/**
+ * Refreshes the checkout's pull request reads: the returned command refreshes them now, and while `visible` they
+ * refresh every 30 seconds and on window focus.
+ */
+export function usePullRequestRefresh(scope: Pick<CheckoutScope, 'projectId' | 'checkoutId'>, visible: boolean) {
+  const key = pullRequestsKey(scope)
+  useAtomMount(visible ? pullRequestPollAtom(key) : idlePollAtom)
+  const refresh = useAtomSet(refreshPullRequestsAtom)
+  return () => refresh(key)
 }
 
 /** Opens Settings › Workspace › Source control, where forge hosts and credentials are configured. */

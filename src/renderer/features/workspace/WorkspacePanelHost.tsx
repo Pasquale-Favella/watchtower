@@ -41,7 +41,6 @@ interface Props {
   readonly reviewOwnerKey?: string | undefined
   readonly terminalTarget: TerminalTarget
   readonly retainedTerminalTarget?: DraftTerminalTarget | undefined
-  readonly refreshKey: number
   readonly onReferencePath: (path: string) => void
   readonly onAddToChat?: ((excerpt: TerminalExcerpt & { readonly label: string }) => void) | undefined
   readonly onToggleTerminal: () => void
@@ -213,7 +212,6 @@ export function WorkspacePanelHost(props: Props): React.JSX.Element {
         checkoutId={props.checkoutId}
         diffAvailable={props.diffAvailable}
         controls={props.panel}
-        refreshKey={props.refreshKey}
         onReferencePath={props.onReferencePath}
         onAddImage={props.onAddImage}
         onAddBrowser={() => props.resources.openBrowser()}

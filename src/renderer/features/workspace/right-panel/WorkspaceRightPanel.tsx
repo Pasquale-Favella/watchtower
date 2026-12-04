@@ -28,14 +28,11 @@ import {
   writeRightPanelWidth,
 } from './right-panel-state.js'
 import { PanelLauncher, RightPanelTabs } from './RightPanelTabs.js'
+import { useCheckoutFocusRefresh, useRefreshCheckout } from './use-checkout-refresh.js'
 import { useFlushFileEdits } from './use-file-edit-session.js'
+import { useReviewCommentReveal } from './use-review-comment-reveal.js'
 import { type RightPanelControls, useRightPanel } from './use-right-panel.js'
-import {
-  useInspectionRevision,
-  usePanelCloseShortcut,
-  usePanelReviewCommentReveal,
-  useWideViewport,
-} from './use-right-panel-sync.js'
+import { usePanelCloseShortcut, useWideViewport } from './use-right-panel-sync.js'
 
 const KEYBOARD_RESIZE_STEP = 16
 
@@ -50,7 +47,6 @@ export interface WorkspaceRightPanelProps {
   readonly tab?: RightPanelSurface | undefined
   readonly onTabChange?: ((tab: RightPanelSurface) => void) | undefined
   readonly reviewOwnerKey?: string | undefined
-  readonly refreshKey: number
   readonly onReferencePath: (path: string) => void
   readonly onAddImage?: ((image: WorkspaceImageContext) => Promise<void>) | undefined
   readonly renderSurface?: ((surface: RightPanelSurface, visible: boolean) => React.ReactNode) | undefined
@@ -95,7 +91,6 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
     [local, providedControls, onOpenChange, onTabChange, open, tab],
   )
   const wide = useWideViewport()
-  const { revision, refresh } = useInspectionRevision(controls.open, props.refreshKey)
   const scopeProjectId = props.projectId
   const scopeCheckoutId = props.checkoutId
   // Stable across panel renders, with the two handlers below, so the memoized Diff tab skips them.
@@ -103,13 +98,16 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
     () => (scopeProjectId ? checkoutScope(scopeProjectId, scopeCheckoutId) : null),
     [scopeProjectId, scopeCheckoutId],
   )
+  const refreshCheckout = useRefreshCheckout()
+  // An open panel shows what changed outside the app when the window comes back.
+  useCheckoutFocusRefresh(controls.open && scope !== null)
   const openDiffFile = useStableHandler((path: string) => controls.openFile(path))
   const referenceDiffPath = useStableHandler((path: string) => props.onReferencePath(path))
   const idPrefix = useId()
   const [mountedSurfaces, setMountedSurfaces] = useState<ReadonlySet<RightPanelSurface>>(() => new Set())
   const activeSurface = controls.active
   const [reveal, setReveal] = useState<{ readonly path: string; readonly line: number } | null>(null)
-  usePanelReviewCommentReveal(props.reviewOwnerKey, detail => {
+  useReviewCommentReveal(props.reviewOwnerKey, detail => {
     if (detail.mode === 'diff' && diffAvailable) controls.openSurface('diff')
     else {
       setReveal({ path: detail.path, line: detail.line })
@@ -193,7 +191,7 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
         />
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {scope && activeSurface && !['browser', 'terminal'].includes(surfaceKind(activeSurface)) && (
-            <PanelButton label="Refresh changes" onClick={refresh}>
+            <PanelButton label="Refresh changes" onClick={() => refreshCheckout(scope)}>
               <RefreshCw />
             </PanelButton>
           )}
@@ -229,18 +227,12 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
           else if (!scope) body = <InspectionNotice>Choose a project to inspect its checkout.</InspectionNotice>
           else if (kind === 'diff')
             body = !diffAvailable ? null : (
-              <DiffTab
-                scope={scope}
-                revision={revision}
-                onOpenFile={openDiffFile}
-                onReferencePath={referenceDiffPath}
-              />
+              <DiffTab scope={scope} onOpenFile={openDiffFile} onReferencePath={referenceDiffPath} />
             )
           else if (kind === 'files')
             body = (
               <FilesTab
                 scope={scope}
-                revision={revision}
                 onReferencePath={props.onReferencePath}
                 onAddImage={props.onAddImage}
                 onOpenFile={path => controls.openFile(path)}
@@ -250,7 +242,6 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
             body = (
               <FilePanel
                 scope={scope}
-                revision={revision}
                 path={surfaceResource(surface)}
                 revealLine={reveal?.path === surfaceResource(surface) ? reveal.line : null}
                 onAddImage={props.onAddImage}

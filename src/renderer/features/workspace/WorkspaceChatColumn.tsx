@@ -19,7 +19,8 @@ import {
 } from './hooks.js'
 import { usePromptAttachments } from './prompt-context-hooks.js'
 import { attachmentPromptToken } from './prompt-editor.js'
-import { surfaceKind, surfaceResource } from './right-panel/right-panel-state.js'
+import { checkoutScope, surfaceKind, surfaceResource } from './right-panel/right-panel-state.js'
+import { useCheckoutRunRefresh } from './right-panel/use-checkout-refresh.js'
 import { type RightPanelControls, useRightPanel } from './right-panel/use-right-panel.js'
 import { useSideChatTabs } from './side-chat/hooks.js'
 import { queueTerminalCommand } from './terminal/terminal-command-queue.js'
@@ -312,9 +313,9 @@ export function WorkspaceChatColumn({
         </div>
         {!coach && (
           <TaskRightPanel
+            taskId={task.id}
             projectId={task.projectId}
             conversationId={conversation?.id ?? null}
-            taskStatus={task.status}
             checkoutId={checkoutId}
             diffAvailable={diffAvailable}
             panel={panel}
@@ -343,16 +344,16 @@ export function WorkspaceChatColumn({
   )
 }
 
-/** Refreshes after each Task status change, so finished Runs show their changes without a manual reload. */
+/** The Task's panel: its checkout refreshes after each Run settles, so finished Runs show their changes. */
 function TaskRightPanel({
+  taskId,
   projectId,
   conversationId,
-  taskStatus,
   ...panel
 }: {
+  readonly taskId: TaskId
   readonly projectId: ProjectId
   readonly conversationId: ConversationId | null
-  readonly taskStatus: string
   readonly checkoutId?: WorkspaceCheckoutId | undefined
   readonly diffAvailable?: boolean | undefined
   readonly panel: RightPanelControls
@@ -367,9 +368,7 @@ function TaskRightPanel({
   readonly parentBusy?: boolean | undefined
   readonly onRunShellCommand?: ((command: string) => void) | undefined
 }) {
-  const [statusRefresh, setStatusRefresh] = useState({ taskStatus, refreshKey: 0 })
-  if (statusRefresh.taskStatus !== taskStatus)
-    setStatusRefresh({ taskStatus, refreshKey: statusRefresh.refreshKey + 1 })
+  useCheckoutRunRefresh(taskId, checkoutScope(projectId, panel.checkoutId))
   const referenceInDraft = useDraftReference()
   const appendDraft = useDraftAppend()
   const attachments = usePromptAttachments(conversationId ?? 'new-chat')
@@ -377,7 +376,6 @@ function TaskRightPanel({
     <WorkspacePanelHost
       {...panel}
       projectId={projectId}
-      refreshKey={statusRefresh.refreshKey}
       reviewOwnerKey={conversationId ?? panel.ownerKey}
       onReferencePath={path => conversationId && referenceInDraft(conversationId, path)}
       onReferenceText={text => conversationId && appendDraft(conversationId, text)}

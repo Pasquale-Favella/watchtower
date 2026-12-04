@@ -12,6 +12,7 @@ import type { CheckoutScope, FileContent, WriteFileRequest } from '@/shared/sche
 
 import { runWorkspaceOperation } from '../workspace-operation.js'
 import { checkoutFileKey, lastCheckoutFileReadAtom, parseCheckoutFileKey } from './checkout-file-atoms.js'
+import { refreshCheckout } from './checkout-refresh-atoms.js'
 import { FileEditSession, type FileEditState } from './file-edit-session.js'
 
 const runtime = ApplicationClient.runtime.factory(get =>
@@ -110,7 +111,7 @@ function openFileEditSession(source: SessionSource, draft: Partial<FileEditState
         }, 150)
       }
     },
-    confirmed: () => window.dispatchEvent(new Event('watchtower:checkout-files-changed')),
+    confirmed: () => refreshCheckout(registry, scope),
   })
 }
 

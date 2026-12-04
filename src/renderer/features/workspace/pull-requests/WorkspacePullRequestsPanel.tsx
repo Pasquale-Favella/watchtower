@@ -58,7 +58,7 @@ export function WorkspacePullRequestsPanel(props: WorkspacePullRequestsPanelProp
 function PullRequestList(
   props: WorkspacePullRequestsPanelProps & { readonly onOpenPullRequest: (number: number) => void },
 ): React.JSX.Element {
-  const { revision, refresh } = usePullRequestRefresh(props.visible ?? true)
+  const refresh = usePullRequestRefresh(props.scope, props.visible ?? true)
   const [state, setState] = useState<'open' | 'closed' | 'merged' | 'all'>('open')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
@@ -66,7 +66,7 @@ function PullRequestList(
   const [createOpen, setCreateOpen] = useState(false)
   const [reference, setReference] = useState('')
   const [referenceError, setReferenceError] = useState<string | null>(null)
-  const list = usePullRequestList({ ...props.scope, state, query, currentBranchOnly }, revision)
+  const list = usePullRequestList({ ...props.scope, state, query, currentBranchOnly })
   const wording = forgeWording(list.data?.repositoryIdentity.kind)
   const { singular, plural } = wording.terminology
   return (
@@ -234,14 +234,14 @@ function PullRequestList(
 function PullRequestDetail(
   props: WorkspacePullRequestsPanelProps & { readonly number: number; readonly onBack?: (() => void) | undefined },
 ): React.JSX.Element {
-  const { revision, refresh } = usePullRequestRefresh(props.visible ?? true)
-  const detail = usePullRequestDetail({ ...props.scope, number: props.number }, revision)
+  const refresh = usePullRequestRefresh(props.scope, props.visible ?? true)
+  const detail = usePullRequestDetail({ ...props.scope, number: props.number })
   const commands = usePullRequestCommands()
   const [tab, setTab] = useState('summary')
   const [path, setPath] = useState<string | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [line, setLine] = useState<ReviewLine | null>(null)
-  const checks = usePullRequestChecks(detail.data ? { ...props.scope, number: props.number } : null, revision)
+  const checks = usePullRequestChecks(detail.data ? { ...props.scope, number: props.number } : null)
   const data = detail.data
   const wording = forgeWording(data?.repositoryIdentity.kind)
   const { capabilities } = wording
@@ -385,19 +385,12 @@ function PullRequestDetail(
           />
         )}
         {data && tab === 'timeline' && (
-          <PullRequestDiscussion
-            scope={props.scope}
-            detail={data}
-            revision={revision}
-            onChanged={refresh}
-            onReference={reference}
-          />
+          <PullRequestDiscussion scope={props.scope} detail={data} onChanged={refresh} onReference={reference} />
         )}
         {data && tab === 'code' && (
           <PullRequestCode
             scope={props.scope}
             detail={data}
-            revision={revision}
             path={path}
             onPathChange={setPath}
             onReference={reference}

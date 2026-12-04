@@ -1,5 +1,5 @@
 import type { CodeViewHandle } from '@pierre/diffs/react'
-import { type Dispatch, type RefObject, type SetStateAction, useEffect, useEffectEvent } from 'react'
+import { type Dispatch, type RefObject, type SetStateAction, useEffect } from 'react'
 
 import type { DiffSource } from '@/shared/schemas/checkout-inspection.js'
 
@@ -25,28 +25,6 @@ export function usePersistExpandedDiffs(collapseKey: string, expanded: ReadonlyS
   useEffect(() => {
     writeExpandedDiffs(browserStorage(), collapseKey, expanded)
   }, [collapseKey, expanded])
-}
-
-export interface DiffRevealRequest {
-  readonly ownerKey: string
-  readonly path: string
-  readonly line: number
-  readonly sectionId: string
-  readonly mode: string
-}
-
-/** Delivers window requests to reveal a review comment in this owner's diff. */
-export function useDiffRevealRequest(ownerKey: string, onReveal: (request: DiffRevealRequest) => void): void {
-  const reveal = useEffectEvent(onReveal)
-  useEffect(() => {
-    function onRevealEvent(event: Event): void {
-      const detail = (event as CustomEvent<DiffRevealRequest>).detail
-      if (!detail || detail.mode !== 'diff' || detail.ownerKey !== ownerKey) return
-      reveal(detail)
-    }
-    window.addEventListener('watchtower:reveal-review-comment', onRevealEvent)
-    return () => window.removeEventListener('watchtower:reveal-review-comment', onRevealEvent)
-  }, [ownerKey])
 }
 
 export interface PendingDiffReveal {

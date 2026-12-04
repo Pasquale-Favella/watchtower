@@ -33,7 +33,6 @@ const LOADING_TREE_ROWS = [
 
 export interface FileExplorerProps {
   readonly scope: CheckoutScope
-  readonly revision: number
   readonly root?: string | undefined
   readonly selectedPath?: string | null | undefined
   readonly onOpenFile: (path: string) => void
@@ -42,7 +41,7 @@ export interface FileExplorerProps {
 
 export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.JSX.Element {
   const theme = useCodeTheme()
-  const directory = useDirectoryTree(props.scope, root, props.revision)
+  const directory = useDirectoryTree(props.scope, root)
   const loadDirectory = directory.load
   const [query, setQuery] = useState('')
   const [expandAll, setExpandAll] = useState(false)

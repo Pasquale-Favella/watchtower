@@ -44,14 +44,3 @@ export function useReportSideChatRunning(
     return () => onRunningChange(id, false)
   }, [id, running, onRunningChange])
 }
-
-/** A counter that advances whenever the window regains focus, so a reader can refetch what may have changed outside. */
-export function useWindowFocusRevision(): number {
-  const [revision, setRevision] = useState(0)
-  useEffect(() => {
-    const refresh = () => setRevision(current => current + 1)
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
-  }, [])
-  return revision
-}

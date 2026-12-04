@@ -19,6 +19,7 @@ import { resolvedDiffSelector } from './diff-review-state.js'
 import { diffFileKey } from './diff-tree.js'
 import { createReadQueue } from './patch-read-queue.js'
 import { describeInspectionFailure, type InspectionFailure } from './use-checkout-inspection.js'
+import { useCheckoutRevision } from './use-checkout-refresh.js'
 
 const runtime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
@@ -28,7 +29,8 @@ const commitsAtom = () =>
     Effect.flatMap(ApplicationClient, client => client('checkout:commits', request)),
   )
 
-export function useDiffCommits(scope: CheckoutScope, enabled: boolean, revision: number) {
+export function useDiffCommits(scope: CheckoutScope, enabled: boolean) {
+  const revision = useCheckoutRevision(scope)
   const execute = useWorkspaceOperation(commitsAtom)
   const identity = JSON.stringify(scope)
   const [settled, setSettled] = useState<{
@@ -62,12 +64,8 @@ const NO_PATCHES: ReadonlyMap<string, DiffPatchState> = new Map()
 const PATCH_READ_CONCURRENCY = 4
 
 /** Four initial requests, then batches or individual reveals. Every write is tied to its source generation. */
-export function useDiffReviewPatches(
-  scope: CheckoutScope,
-  source: DiffSource | null,
-  revision: number,
-  ignoreWhitespace: boolean,
-) {
+export function useDiffReviewPatches(scope: CheckoutScope, source: DiffSource | null, ignoreWhitespace: boolean) {
+  const revision = useCheckoutRevision(scope)
   const execute = useWorkspaceOperation(checkoutFilePatchAtom)
   const identity = JSON.stringify([scope, source?.id, source?.kind, source?.baseRef, source?.headRef, ignoreWhitespace])
   const [settled, setSettled] = useState<{

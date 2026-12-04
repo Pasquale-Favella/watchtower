@@ -8,13 +8,12 @@ import { useCheckoutActions } from '../checkout-actions/use-checkout-actions.js'
 
 interface Props {
   readonly scope: CheckoutScope
-  readonly revision: number
   readonly selectedPath: string | null
-  readonly onChanged: () => void
 }
 
-export function CheckoutChangeActions({ scope, revision, selectedPath, onChanged }: Props): React.JSX.Element {
-  const actions = useCheckoutActions(scope, revision)
+/** Stage, unstage and commit; a confirmed change refreshes the checkout's diff and status. */
+export function CheckoutChangeActions({ scope, selectedPath }: Props): React.JSX.Element {
+  const actions = useCheckoutActions(scope)
   const [message, setMessage] = useState('')
   const files = actions.status?.files ?? []
   const staged = files.filter(file => file.index !== ' ' && file.index !== '?')
@@ -23,9 +22,6 @@ export function CheckoutChangeActions({ scope, revision, selectedPath, onChanged
   const paths = (items: typeof files) => [
     ...new Set(items.flatMap(file => (file.previousPath ? [file.path, file.previousPath] : [file.path]))),
   ]
-  const update = async (command: Promise<boolean>) => {
-    if (await command) onChanged()
-  }
   const disabled = actions.pending || !actions.status
 
   return (
@@ -39,7 +35,7 @@ export function CheckoutChangeActions({ scope, revision, selectedPath, onChanged
           size="xs"
           disabled={disabled || unstaged.length === 0 || actions.status?.truncated}
           onClick={() => {
-            void update(actions.stage(paths(unstaged)))
+            void actions.stage(paths(unstaged))
           }}
         >
           Stage all
@@ -49,7 +45,7 @@ export function CheckoutChangeActions({ scope, revision, selectedPath, onChanged
           size="xs"
           disabled={disabled || staged.length === 0 || actions.status?.truncated}
           onClick={() => {
-            void update(actions.unstage(paths(staged)))
+            void actions.unstage(paths(staged))
           }}
         >
           Unstage all
@@ -66,7 +62,7 @@ export function CheckoutChangeActions({ scope, revision, selectedPath, onChanged
             size="xs"
             disabled={disabled || !unstaged.includes(selected)}
             onClick={() => {
-              void update(actions.stage(paths([selected])))
+              void actions.stage(paths([selected]))
             }}
           >
             Stage file
@@ -76,7 +72,7 @@ export function CheckoutChangeActions({ scope, revision, selectedPath, onChanged
             size="xs"
             disabled={disabled || !staged.includes(selected)}
             onClick={() => {
-              void update(actions.unstage(paths([selected])))
+              void actions.unstage(paths([selected]))
             }}
           >
             Unstage file
@@ -89,10 +85,7 @@ export function CheckoutChangeActions({ scope, revision, selectedPath, onChanged
           event.preventDefault()
           if (disabled || staged.length === 0 || !message.trim()) return
           void actions.commit(message.trim()).then(committed => {
-            if (committed) {
-              setMessage('')
-              onChanged()
-            }
+            if (committed) setMessage('')
           })
         }}
       >
