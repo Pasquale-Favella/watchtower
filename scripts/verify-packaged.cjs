@@ -1000,7 +1000,17 @@ async function main() {
         // Clear also reclaims SQLite storage and recursively measures the profile.
         // SQLite may wait five seconds per busy maintenance statement.
         const clearStarted = performance.now()
-        const info = await call('settings:clear', null, 30000)
+        const info = await call('settings:clear', null, 30000).catch(async error => {
+          // Tell a stuck SQL connection (the file-only read answers, the SQL read does not) from a
+          // stuck worker (neither answers), so the next failure names its stage.
+          const probe = tag =>
+            call(tag, null, 10000).then(
+              () => 'answered',
+              cause => String(cause?.message ?? cause),
+            )
+          const [settingsInfo, cadence] = [await probe('settings:info'), await probe('cadence:get')]
+          throw new Error(`${error.message} (settings:info: ${settingsInfo}; cadence:get: ${cadence})`)
+        })
         const clearElapsedMs = Math.round(performance.now() - clearStarted)
         return {
           selected,
