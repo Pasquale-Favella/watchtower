@@ -28,16 +28,18 @@ afterEach(() => {
 
 function makeHarness(overrides: SettingsOverrides = {}) {
   const runtime = Atom.context()
-  const request = async (operation: string, ...args: unknown[]): Promise<unknown> => {
+  const request = async (operation: string, payload: unknown): Promise<unknown> => {
     switch (operation) {
       case 'cadence:get':
         return (overrides.getCadence ?? (() => Promise.resolve('1m')))()
       case 'cadence:set':
-        return (overrides.setCadence ?? (value => Promise.resolve(value)))(args[0] as string)
+        return (overrides.setCadence ?? (value => Promise.resolve(value)))((payload as { value: string }).value)
       case 'currency:get':
         return (overrides.getCurrency ?? (() => Promise.resolve({ code: 'USD', symbol: '$', rate: 1 })))()
       case 'currency:set':
-        return (overrides.setCurrency ?? (code => Promise.resolve({ code, symbol: code, rate: 1 })))(args[0] as string)
+        return (overrides.setCurrency ?? (code => Promise.resolve({ code, symbol: code, rate: 1 })))(
+          (payload as { code: string }).code,
+        )
       case 'currency:list':
         return (overrides.getCurrencies ?? (() => Promise.resolve(currencies)))()
       default:

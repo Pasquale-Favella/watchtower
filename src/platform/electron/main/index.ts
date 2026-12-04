@@ -10,7 +10,6 @@ import * as Fiber from 'effect/Fiber'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
 import * as RpcServer from 'effect/rpc/RpcServer'
-import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { existsSync } from 'fs'
@@ -132,6 +131,7 @@ import { createPromptReferenceFiles } from '@/platform/electron/main/workspace/p
 import { ensureScratchProject } from '@/platform/electron/main/workspace/scratch-project.js'
 import { checkoutInspectionWorkerLayer } from '@/platform/electron/workers/checkout/client.js'
 import { DbWorkerClient } from '@/platform/electron/workers/client.js'
+import { DbWorkerLive, type DbWorkerRpc } from '@/platform/electron/workers/db-worker.js'
 import { acquireLedgerMcp, ledgerMcpWithStdio } from '@/platform/mcp/ledger-endpoint.js'
 import { LocalLedgerMcp } from '@/platform/mcp/local-ledger-mcp.js'
 import { createLedgerMcpQueries } from '@/platform/mcp/query-api.js'
@@ -142,7 +142,6 @@ import { serverProtocolLayer } from '@/shared/rpc/port-protocol.js'
 import { TerminalRpcError, terminalRpcMessages } from '@/shared/rpc/terminal.js'
 import { pullRequestRpcMessages, WorkspacePullRequestRpcError } from '@/shared/rpc/workspace-pull-requests.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
-import type { LedgerMcpStartupMode } from '@/shared/schemas/ledger-mcp.js'
 import type { ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 import type { WorkspaceCheckout } from '@/shared/schemas/workspace.js'
 import type { WorkspaceProjectDetail } from '@/shared/schemas/workspace-store.js'
@@ -186,13 +185,12 @@ const appUpdatesLayer = updatesLayer({
 const rendererLifecycleLayer = lifecycleLayer<AppUpdates | HarnessSnapshot>({
   epoch: randomUUID(),
   readSnapshot: {
-    scanStatus: () => readWorkerSnapshot('store:status'),
+    scanStatus: () => readWorkerSnapshot(worker => worker['store:status']()),
     scanActivity: () =>
-      readWorkerSnapshot('scan:active').pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(Schema.Boolean)),
+      readWorkerSnapshot(worker => worker['scan:active']()).pipe(
         Effect.map(scanning => ({ scanning, progress: null, error: null })),
       ),
-    currency: () => readWorkerSnapshot('currency:get'),
+    currency: () => readWorkerSnapshot(worker => worker['currency:get']()),
     updater: () => Effect.flatMap(AppUpdates, updates => updates.status),
     harnesses: () => Effect.flatMap(HarnessSnapshot, snapshot => snapshot.current()),
   },
@@ -552,7 +550,7 @@ const mainRuntime = makeMainRuntime(
       rendererDir: join(__dirname, '../renderer'),
       iconPath: app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png'),
       createMainWindow: createWindow,
-      requestScan: () => void dbClient?.request('scan:start').catch(() => {}),
+      requestScan: () => void dbClient?.call({ tag: 'scan:start', payload: {} }).catch(() => {}),
     }),
     rendererLifecycleLayer,
     TerminalHostLive,
@@ -577,14 +575,10 @@ function publishLifecycle(event: LifecyclePublishEvent): void {
   if (lifecycleHub) mainRuntime.runSync(lifecycleHub.publish(event))
 }
 
-function readWorkerSnapshot(operation: string): Effect.Effect<unknown, Error> {
-  return Effect.tryPromise({
-    try: () => {
-      if (!dbClient) return Promise.reject(new Error('Data worker unavailable'))
-      return dbClient.request(operation)
-    },
-    catch: () => new Error('Data worker unavailable'),
-  })
+function readWorkerSnapshot<A>(read: (worker: DbWorkerRpc) => Effect.Effect<A, unknown>): Effect.Effect<A, Error> {
+  return Effect.suspend(() => (dbClient ? read(dbClient.rpc) : Effect.fail(undefined))).pipe(
+    Effect.mapError(() => new Error('Data worker unavailable')),
+  )
 }
 
 /** The lifecycle hub projects worker events to each authenticated window role. */
@@ -687,8 +681,12 @@ app.whenReady().then(async () => {
   )
   relayWorkerEvents(db)
   dbClient = db
+  const dbWorker = DbWorkerLive(db.rpc)
+  const ledgerQueries = createLedgerMcpQueries(db)
   const nativeCapabilities = createNativeApplicationCapabilities({
-    worker: db,
+    workerReady: db.ready,
+    ledgerQueries,
+    requestCsvFolder: outputPath => db.call({ tag: 'export:csv', payload: { outputPath } }),
     version: app.getVersion(),
     skillDirectory: join(homedir(), '.agents', 'skills'),
     exportDirectory: () => {
@@ -716,16 +714,15 @@ app.whenReady().then(async () => {
     },
     onConnection: (port, role, sender) => {
       const handlers = Layer.mergeAll(
-        analyticsHandlers(db, role === 'panel' ? 'panel' : 'app'),
+        analyticsHandlers(role === 'panel' ? 'panel' : 'app'),
         configHandlers(
-          db,
           Effect.flatMap(LifecycleHub, hub => hub.currentConfigRevision),
           Effect.flatMap(LifecycleHub, hub => hub.currentLedgerGeneration),
         ),
         lifecycleHandlers,
         nativeHandlers(nativeCapabilities),
         shellHandlers(sender),
-      )
+      ).pipe(Layer.provide(dbWorker))
       const protocol = serverProtocolLayer(port)
       const options = { disableTracing: true, disableFatalDefects: true } as const
       const provideHandlers = Effect.provide(Layer.merge(handlers, protocol))
@@ -874,11 +871,9 @@ app.whenReady().then(async () => {
     .then(async () => {
       safeLogOperationalEvent('info', 'boot.ready', {})
       safeLogOperationalEvent('info', 'worker.ready', {}, 'worker')
-      const startupMode = (await db.request('ledger-mcp:startup:get')) as LedgerMcpStartupMode
+      const startupMode = await db.call({ tag: 'ledger-mcp:startup:get', payload: undefined })
       if (startupMode === 'at-launch') {
-        await mainRuntime.runPromise(
-          Effect.flatMap(LocalLedgerMcp, local => local.connection(createLedgerMcpQueries(db))),
-        )
+        await mainRuntime.runPromise(Effect.flatMap(LocalLedgerMcp, local => local.connection(ledgerQueries)))
       }
     })
     .catch(err => {

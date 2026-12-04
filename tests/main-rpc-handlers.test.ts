@@ -10,24 +10,25 @@ import { analyticsHandlers, configHandlers } from '../src/platform/electron/main
 import { AnalyticsRpcGroup } from '../src/shared/rpc/analytics.js'
 import { PanelRpcGroup } from '../src/shared/rpc/application.js'
 import { ConfigRpcGroup } from '../src/shared/rpc/config.js'
+import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
 
 const DataRpcGroup = AnalyticsRpcGroup.merge(ConfigRpcGroup)
 
+const dataHandlers = (request: FakeDbWorkerRequest) =>
+  Layer.merge(analyticsHandlers(), configHandlers(Effect.succeed(0))).pipe(Layer.provide(fakeDbWorker(request)))
+
 describe('main RPC worker forwarding', () => {
-  it('retains source identity and the legacy positional argument representation', async () => {
+  it('forwards the decoded payload, retaining source identity', async () => {
     const request = vi.fn(() => Promise.resolve(null))
     const program = Effect.gen(function* () {
       const client = yield* RpcTest.makeClient(DataRpcGroup)
       yield* client['store:session']({ sessionId: 'same-id', sourceId: 42 })
       yield* client['store:session']({ sessionId: 'same-id' })
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.merge(analyticsHandlers({ request }), configHandlers({ request }, Effect.succeed(0)))),
-    )
+    }).pipe(Effect.scoped, Effect.provide(dataHandlers(request)))
     await Effect.runPromise(program)
     expect(request.mock.calls).toEqual([
-      ['store:session', 'same-id', 42],
-      ['store:session', 'same-id'],
+      ['store:session', { sessionId: 'same-id', sourceId: 42 }],
+      ['store:session', { sessionId: 'same-id' }],
     ])
   })
 
@@ -46,7 +47,7 @@ describe('main RPC worker forwarding', () => {
           ),
         )
         return yield* Effect.exit(client['overview:query']({ scope: { period: 'lifetime' } }))
-      }).pipe(Effect.scoped, Effect.provide(analyticsHandlers({ request }, 'panel'))),
+      }).pipe(Effect.scoped, Effect.provide(analyticsHandlers('panel').pipe(Layer.provide(fakeDbWorker(request))))),
     )
     expect(request).not.toHaveBeenCalled()
     expect(result._tag).toBe('Failure')
@@ -55,16 +56,13 @@ describe('main RPC worker forwarding', () => {
     }
   })
 
-  it('turns malformed worker data into a safe declared failure', async () => {
-    const request = vi.fn(() => Promise.resolve({ privatePrompt: 'do not expose this' }))
+  it('turns a worker failure into a safe declared failure', async () => {
+    const request = vi.fn(() => Promise.reject(new Error('privatePrompt: do not expose this')))
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(DataRpcGroup)
         return yield* Effect.exit(client['overview:query']({ scope: { period: 'today' } }))
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(Layer.merge(analyticsHandlers({ request }), configHandlers({ request }, Effect.succeed(0)))),
-      ),
+      }).pipe(Effect.scoped, Effect.provide(dataHandlers(request))),
     )
     expect(result._tag).toBe('Failure')
     if (result._tag === 'Failure') {
@@ -82,14 +80,11 @@ describe('main RPC worker forwarding', () => {
       const client = yield* RpcTest.makeClient(DataRpcGroup)
       yield* client['models:setPrice']({ model: 'model-a', inputPricePerMillion: 1, outputPricePerMillion: 2 })
       yield* client['models:setPrice']({ model: 'model-b', inputPricePerMillion: 3, outputPricePerMillion: 4 })
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.merge(analyticsHandlers({ request }), configHandlers({ request }, Effect.succeed(0)))),
-    )
+    }).pipe(Effect.scoped, Effect.provide(dataHandlers(request)))
     await Effect.runPromise(program)
     expect(request.mock.calls).toEqual([
-      ['models:setPrice', 'model-a', 1, 2],
-      ['models:setPrice', 'model-b', 3, 4],
+      ['models:setPrice', { model: 'model-a', inputPricePerMillion: 1, outputPricePerMillion: 2 }],
+      ['models:setPrice', { model: 'model-b', inputPricePerMillion: 3, outputPricePerMillion: 4 }],
     ])
   })
 
@@ -126,12 +121,8 @@ describe('main RPC worker forwarding', () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(
-          Layer.merge(
-            analyticsHandlers({ request }),
-            configHandlers(
-              { request },
-              Effect.sync(() => revision),
-            ),
+          Layer.merge(analyticsHandlers(), configHandlers(Effect.sync(() => revision))).pipe(
+            Layer.provide(fakeDbWorker(request)),
           ),
         ),
       ),

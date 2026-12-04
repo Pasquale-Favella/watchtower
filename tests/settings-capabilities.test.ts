@@ -4,14 +4,7 @@ import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { RpcDataWorker } from '../src/platform/electron/main/rpc/handlers.js'
 import type { NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
-import { appliedLedgerGenerationAtom } from '../src/renderer/stores/atoms/config-change.js'
-import {
-  type AppLifecycleReadiness,
-  applyLifecycleFrame,
-  type LifecycleCursor,
-} from '../src/renderer/stores/atoms/rpc-lifecycle.js'
 import {
   createSettingsCapabilityAtoms,
   MCP_STATUS_REQUEST,
@@ -19,7 +12,14 @@ import {
   SETTINGS_INFO_REQUEST,
 } from '../src/renderer/features/settings/capability-atoms.js'
 import { mountSettingsCapabilityWorkflow } from '../src/renderer/features/settings/capability-atoms.js'
+import { appliedLedgerGenerationAtom } from '../src/renderer/stores/atoms/config-change.js'
+import {
+  type AppLifecycleReadiness,
+  applyLifecycleFrame,
+  type LifecycleCursor,
+} from '../src/renderer/stores/atoms/rpc-lifecycle.js'
 import type { AppLifecycleFrame } from '../src/shared/rpc/lifecycle.js'
+import type { FakeDbWorkerRequest } from './db-worker-fake.js'
 import { makeSettingsRpcTestClient } from './settings-rpc-test-helper.js'
 
 const registries: AtomRegistry.AtomRegistry[] = []
@@ -45,7 +45,7 @@ const analytics = {
 }
 
 interface SettingsOverrides {
-  readonly request?: RpcDataWorker['request']
+  readonly request?: FakeDbWorkerRequest
   readonly native?: Partial<NativeRpcCapabilities>
   readonly openSettings?: () => Effect.Effect<boolean>
   readonly ledgerGeneration?: number
@@ -126,8 +126,8 @@ describe('settings capability atoms', () => {
       expect(registry.get(atoms.settingsInfoQuery.resultAtom)).toMatchObject({ value: settings })
       expect(registry.get(atoms.providersQuery.resultAtom)).toMatchObject({ value: analytics })
       expect(request).toHaveBeenCalledTimes(2)
-      expect(request).toHaveBeenCalledWith('settings:info')
-      expect(request).toHaveBeenCalledWith('store:analytics')
+      expect(request).toHaveBeenCalledWith('settings:info', undefined)
+      expect(request).toHaveBeenCalledWith('store:analytics', undefined)
     } finally {
       releaseSettings()
       releaseProviders()

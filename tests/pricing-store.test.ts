@@ -7,19 +7,19 @@ import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { RpcDataWorker } from '../src/platform/electron/main/rpc/handlers.js'
 import { analyticsHandlers, configHandlers } from '../src/platform/electron/main/rpc/handlers.js'
 import { lifecycleHandlers, lifecycleLayer } from '../src/platform/electron/main/rpc/lifecycle.js'
-import { configInvalidationRevisionAtom } from '../src/renderer/stores/atoms/config-change.js'
-import { querySnapshot } from '../src/renderer/stores/hooks/use-remote-query.js'
 import {
   createPricingAtoms,
   createPricingCommandFamily,
   KNOWN_MODELS_REQUEST,
   PRICING_REQUEST,
 } from '../src/renderer/features/models/pricing-atoms.js'
+import { configInvalidationRevisionAtom } from '../src/renderer/stores/atoms/config-change.js'
+import { querySnapshot } from '../src/renderer/stores/hooks/use-remote-query.js'
 import { ApplicationRpcGroup } from '../src/shared/rpc/application.js'
 import type { ModelReportRow, ModelsPayload } from '../src/shared/schemas/models.js'
+import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
 import { unexpectedNativeHandlers } from './fixtures/unexpected-native-rpc.js'
 
 const registries: AtomRegistry.AtomRegistry[] = []
@@ -28,7 +28,7 @@ afterEach(() => {
 })
 
 interface PricingSetupOptions {
-  readonly request: RpcDataWorker['request']
+  readonly request: FakeDbWorkerRequest
   readonly configRevision?: () => number
 }
 
@@ -46,8 +46,9 @@ function setup(options: PricingSetupOptions) {
   })
   const handlers = Layer.mergeAll(
     unexpectedNativeHandlers,
-    analyticsHandlers({ request: options.request }),
-    configHandlers({ request: options.request }, Effect.sync(options.configRevision ?? (() => 0))),
+    Layer.merge(analyticsHandlers(), configHandlers(Effect.sync(options.configRevision ?? (() => 0)))).pipe(
+      Layer.provide(fakeDbWorker(options.request)),
+    ),
     lifecycleHandlers.pipe(Layer.provide(lifecycle)),
   )
   const client = AtomRpc.Service<object>()('test/PricingRpc', {
@@ -148,7 +149,7 @@ describe('pricing atoms', () => {
         'models:getPriceOverrides',
         'models:view',
       ])
-      expect(request).toHaveBeenCalledWith('models:view', { period: 'lifetime' })
+      expect(request).toHaveBeenCalledWith('models:view', { scope: { period: 'lifetime' } })
 
       getModels.mockRejectedValueOnce(new Error('refresh failed'))
       registry.set(atoms.knownModelsQuery.refreshAtom, undefined)
@@ -220,10 +221,10 @@ describe('pricing atoms', () => {
     await expect(Promise.all(writes)).resolves.toEqual([{ ok: true }, { ok: true }, { ok: true }, { ok: true }])
 
     expect(request.mock.calls).toEqual([
-      ['models:addAlias', 'raw', 'target'],
-      ['models:removeAlias', 'raw'],
-      ['models:setPrice', 'raw', 1, 2],
-      ['models:removePriceOverride', 'raw'],
+      ['models:addAlias', { model: 'raw', aliasOf: 'target' }],
+      ['models:removeAlias', { model: 'raw' }],
+      ['models:setPrice', { model: 'raw', inputPricePerMillion: 1, outputPricePerMillion: 2 }],
+      ['models:removePriceOverride', { model: 'raw' }],
     ])
     expect(registry.get(atoms.commandErrorsAtom)).toEqual({
       addAlias: null,
@@ -306,7 +307,9 @@ describe('pricing atoms', () => {
         settled = true
         return value
       })
-      await vi.waitFor(() => expect(request).toHaveBeenCalledWith('models:addAlias', 'raw', 'priced'))
+      await vi.waitFor(() =>
+        expect(request).toHaveBeenCalledWith('models:addAlias', { model: 'raw', aliasOf: 'priced' }),
+      )
 
       await dispatch(registry, configEventAtom, 2)
       await vi.waitFor(() => expect(refreshes).toBe(2))
@@ -340,7 +343,9 @@ describe('pricing atoms', () => {
     try {
       await waitForSuccess(registry, atoms.aliasesQuery.resultAtom)
       const write = dispatch(registry, atoms.addAliasAtom, { model: 'raw', aliasOf: 'priced' })
-      await vi.waitFor(() => expect(request).toHaveBeenCalledWith('models:addAlias', 'raw', 'priced'))
+      await vi.waitFor(() =>
+        expect(request).toHaveBeenCalledWith('models:addAlias', { model: 'raw', aliasOf: 'priced' }),
+      )
       await dispatch(registry, configEventAtom, 1)
       await expect(write).resolves.toEqual({ ok: true })
       expect(registry.get(atoms.aliasesQuery.resultAtom)).toMatchObject({ _tag: 'Failure', waiting: false })

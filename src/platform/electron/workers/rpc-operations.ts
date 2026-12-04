@@ -1,22 +1,90 @@
 import * as Effect from 'effect/Effect'
+import type * as Rpc from 'effect/rpc/Rpc'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
+import type * as RpcGroup from 'effect/rpc/RpcGroup'
 import * as Schema from 'effect/Schema'
 
-import { WorkerRpcError, WorkerRpcGroup } from '@/shared/rpc/worker.js'
+import { WorkerRpcError, WorkerRpcGroup, type WorkerRpcSuccess } from '@/shared/rpc/worker.js'
 import type { WorkerRpcClient } from '@/platform/electron/workers/rpc-transport.js'
 
-type Operation = {
-  readonly tag: keyof WorkerRpcClient
-  readonly payload: (args: unknown[]) => unknown
+type WorkerRpcs = RpcGroup.Rpcs<typeof WorkerRpcGroup>
+type WorkerRpc<Tag extends DbWorkerTag> = Extract<WorkerRpcs, { readonly _tag: Tag }>
+
+/** The unary db-worker operations a main-process caller may invoke. The event
+ * stream and the readiness probe belong to the transport itself. */
+export type DbWorkerTag = Exclude<WorkerRpcs['_tag'], 'worker:events' | 'worker:ready'>
+
+/** The decoded payload of one db-worker operation. */
+export type DbWorkerPayload<Tag extends DbWorkerTag> = Rpc.Payload<WorkerRpc<Tag>>
+
+/** The value a caller receives once the transport has applied the success
+ * envelope's event watermark (ADR 0037). */
+export type DbWorkerResult<Tag extends DbWorkerTag> =
+  Rpc.Success<WorkerRpc<Tag>> extends WorkerRpcSuccess<infer A> ? A : never
+
+/** One typed db-worker request: the operation tag and its decoded payload. */
+export type DbWorkerCall<Tag extends DbWorkerTag = DbWorkerTag> = {
+  readonly [T in Tag]: { readonly tag: T; readonly payload: DbWorkerPayload<T> }
+}[Tag]
+
+/** Every unary operation tag of the worker group, in declaration order. */
+export const DB_WORKER_TAGS: ReadonlyArray<DbWorkerTag> = Array.from(WorkerRpcGroup.requests.keys()).filter(
+  (tag): tag is DbWorkerTag => tag !== 'worker:events' && tag !== 'worker:ready',
+)
+
+/** Pure reads: safe to coalesce when the same tag and payload is already in
+ * flight (double-mounts, tick+mount races). `scan:active` is deliberately NOT
+ * here: it is a time-varying flag, and a coalesced answer computed before a
+ * scan started could be served to a window booting a tick later. Everything
+ * else (scans, writes, config changes, exports, clears) always executes:
+ * dropping one would drop its broadcast or its write. */
+export const DEDUPABLE_READS: ReadonlySet<DbWorkerTag> = new Set<DbWorkerTag>([
+  'cadence:get',
+  'store:status',
+  'store:views',
+  'store:projects',
+  'store:sessions',
+  'store:session',
+  'store:analytics',
+  'store:search',
+  'overview:query',
+  'sessions:view',
+  'pullRequests:view',
+  'spend:view',
+  'models:view',
+  'compare:view',
+  'optimize:view',
+  'optimize:yield',
+  'skills:view',
+  'models:getAliases',
+  'models:getPriceOverrides',
+  'settings:info',
+  'ledger-mcp:scope',
+  'ledger-mcp:calls',
+  'ledger-mcp:startup:get',
+  'currency:get',
+  'currency:list',
+])
+
+/** The in-flight identity of a coalescible read: its tag and the JSON form of
+ * its decoded payload. Returns null for a call that must always execute. */
+export function readFlightKey(call: DbWorkerCall): string | null {
+  if (!DEDUPABLE_READS.has(call.tag)) return null
+  return `${call.tag}\n${JSON.stringify(call.payload) ?? ''}`
+}
+
+type LegacyOperation = {
+  readonly tag: DbWorkerTag
+  readonly payload: (args: ReadonlyArray<unknown>) => unknown
 }
 
 const noPayload = () => undefined
-const scope = (args: unknown[]) => ({ scope: args[0] })
-const model = (args: unknown[]) => ({ model: args[0] })
+const scope = (args: ReadonlyArray<unknown>) => ({ scope: args[0] })
+const model = (args: ReadonlyArray<unknown>) => ({ model: args[0] })
 
-/** Local compatibility for main callers. Only the declared typed RPCs cross
- * the worker boundary; positional arguments never enter the transport. */
-const operations: Readonly<Record<string, Operation>> = {
+/** Positional compatibility for the remaining string callers (the ledger MCP
+ * query adapter). Typed callers build a {@link DbWorkerCall} directly. */
+const legacyOperations: Readonly<Record<string, LegacyOperation>> = {
   'store:views': { tag: 'store:views', payload: noPayload },
   'store:projects': { tag: 'store:projects', payload: noPayload },
   'store:sessions': { tag: 'store:sessions', payload: args => ({ filter: args[0] }) },
@@ -66,22 +134,39 @@ const operations: Readonly<Record<string, Operation>> = {
   'currency:list': { tag: 'currency:list', payload: noPayload },
 }
 
-export function workerOperation(
-  client: WorkerRpcClient,
+const invalidRequest = (): WorkerRpcError =>
+  new WorkerRpcError({ code: 'invalid-request', message: 'The database worker operation failed.' })
+
+/** Map one positional string request onto its tag and an undecoded payload,
+ * or undefined for an unknown operation. */
+export function legacyWorkerPayload(
   operation: string,
-  args: unknown[],
+  args: ReadonlyArray<unknown>,
+): { readonly tag: DbWorkerTag; readonly payload: unknown } | undefined {
+  const entry = Object.hasOwn(legacyOperations, operation) ? legacyOperations[operation] : undefined
+  return entry && { tag: entry.tag, payload: entry.payload(args) }
+}
+
+/** Translate one positional string request into a decoded typed call. An
+ * unknown operation or a payload its schema rejects fails as `invalid-request`
+ * before anything reaches the worker. */
+export function legacyWorkerCall(operation: string, args: ReadonlyArray<unknown>): DbWorkerCall | WorkerRpcError {
+  const raw = legacyWorkerPayload(operation, args)
+  const rpc = raw && WorkerRpcGroup.requests.get(raw.tag)
+  if (!raw || !rpc) return invalidRequest()
+  const decoded = Schema.decodeUnknownResult(rpc.payloadSchema)(raw.payload)
+  if (decoded._tag === 'Failure') return invalidRequest()
+  // The payload was decoded by the codec registered under this very tag.
+  return { tag: raw.tag, payload: decoded.success } as DbWorkerCall
+}
+
+/** Dispatch one typed call to the generated client of a worker generation. */
+export function sendWorkerCall(
+  client: WorkerRpcClient,
+  call: DbWorkerCall,
 ): Effect.Effect<unknown, WorkerRpcError | RpcClientError> {
-  const entry = Object.hasOwn(operations, operation) ? operations[operation] : undefined
-  const rpc = entry && WorkerRpcGroup.requests.get(entry.tag)
-  const invalid = () =>
-    new WorkerRpcError({ code: 'invalid-request', message: 'The database worker operation failed.' })
-  if (!entry || !rpc) return Effect.fail(invalid())
-  return Schema.decodeUnknownEffect(rpc.payloadSchema)(entry.payload(args)).pipe(
-    Effect.mapError(invalid),
-    // The tag selects both this payload codec and its generated client method.
-    // TypeScript cannot correlate the two members of the closed RPC union.
-    Effect.flatMap((payload): Effect.Effect<unknown, WorkerRpcError | RpcClientError> =>
-      client[entry.tag](payload as never),
-    ),
-  )
+  // The tag selects both the payload type and its generated client method.
+  // TypeScript cannot correlate the two members of the closed call union.
+  const method = client[call.tag] as (payload: unknown) => Effect.Effect<unknown, WorkerRpcError | RpcClientError>
+  return Effect.suspend(() => method(call.payload))
 }

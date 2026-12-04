@@ -3,6 +3,7 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import { absurd } from 'effect/Function'
 import * as Schedule from 'effect/Schedule'
 import type { SchemaError } from 'effect/Schema'
 import * as Scope from 'effect/Scope'
@@ -33,9 +34,10 @@ import {
 } from '@/infrastructure/ingestion/scan.js'
 import { LedgerConfig, LedgerQueries } from '@/core/ports/repository.js'
 import type { EngineRuntime, EngineServices } from '@/infrastructure/runtime/engine-runtime.js'
-import { ledgerConfigRequest } from '@/platform/electron/workers/config-dispatch.js'
+import { isLedgerConfigCall, ledgerConfigRequest } from '@/platform/electron/workers/config-dispatch.js'
 import type { DbWorkerData, DbWorkerEvent } from '@/platform/electron/workers/protocol.js'
-import { ledgerQueryRequest } from '@/platform/electron/workers/query-dispatch.js'
+import { isLedgerQueryCall, ledgerQueryRequest } from '@/platform/electron/workers/query-dispatch.js'
+import { type DbWorkerCall, legacyWorkerPayload } from '@/platform/electron/workers/rpc-operations.js'
 import { DbWorkerShuttingDownError } from '@/platform/electron/workers/rpc-errors.js'
 
 export type DbWorkerEmit = (event: DbWorkerEvent) => void
@@ -411,14 +413,15 @@ export class DbWorkerContext {
     >
   }
 
-  /** Native application operation entry for the fixed worker RPC handlers. */
-  dispatchEffect(op: string, args: unknown[]): Effect.Effect<unknown, unknown> {
-    if (this.closed && op !== 'shutdown') return Effect.fail(DbWorkerShuttingDownError.make())
+  /** Typed operation entry for the worker RPC handlers: one arm per operation
+   * of the worker group; queries and ledger configuration have their own
+   * selectors. The switch is exhaustive over `DbWorkerCall`. */
+  dispatchEffect(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
+    if (this.closed && call.tag !== 'worker:shutdown') return Effect.fail(DbWorkerShuttingDownError.make())
 
-    const query = ledgerQueryRequest(op, args)
-    if (query) {
+    if (isLedgerQueryCall(call)) {
       return this.provideRuntime(
-        query.pipe(
+        ledgerQueryRequest(call).pipe(
           Effect.tapError(error =>
             Effect.logError('ledger.query.error').pipe(
               Effect.annotateLogs({ event: 'ledger.query.error', op: 'ledger.query', code: logCodeFor(error) }),
@@ -429,16 +432,18 @@ export class DbWorkerContext {
       )
     }
 
-    const command = ledgerConfigRequest(
-      op,
-      args,
-      Effect.sync(() => this.emit({ event: 'config:changed' })),
-    )
-    if (command) return this.provideRuntime(command)
+    if (isLedgerConfigCall(call)) {
+      return this.provideRuntime(
+        ledgerConfigRequest(
+          call,
+          Effect.sync(() => this.emit({ event: 'config:changed' })),
+        ),
+      )
+    }
 
-    switch (op) {
+    switch (call.tag) {
       case 'scan:start': {
-        const options = args[0] as { provider?: string } | undefined
+        const options = call.payload
         // A scan is already in flight (background cadence or a concurrent call).
         // This is NOT a failure: its progress and store:changed events will land
         // on their own, so the renderer must not surface an error box or a retry
@@ -490,17 +495,18 @@ export class DbWorkerContext {
 
       /** Graceful shutdown (quit path): stop background work and close the
        * ledger after its outstanding scan and FX requests have settled. */
-      case 'shutdown':
+      case 'worker:shutdown':
         return Effect.as(this.closeEffect(), null)
 
       case 'cadence:get':
         return this.provideRuntime(Effect.flatMap(LedgerConfig, config => config.getRefreshCadence()))
 
       case 'cadence:set': {
+        const { value } = call.payload
         const reschedule = this.scheduleCadenceEffect()
         return this.provideRuntime(
           Effect.gen(function* () {
-            yield* setRefreshCadence(args[0])
+            yield* setRefreshCadence(value)
             yield* reschedule
             const config = yield* LedgerConfig
             return yield* config.getRefreshCadence()
@@ -564,7 +570,7 @@ export class DbWorkerContext {
        * keep working on the last cached rate (or USD) while the fetch runs.
        * When the fetch lands, `currency:changed` is emitted. */
       case 'currency:set': {
-        const code = args[0] as string // Validated by selectDisplayCurrency.
+        const { code } = call.payload // Validated by selectDisplayCurrency.
         const emit = this.emit
         const isClosed = (): boolean => this.closed
         return this.provideRuntime(
@@ -588,13 +594,17 @@ export class DbWorkerContext {
         return Effect.sync(() => listCurrencies() satisfies CurrencyOption[])
 
       default:
-        return Effect.fail(new Error(`unknown db-worker op: ${op}`))
+        return absurd(call)
     }
   }
 
-  /** Promise facade retained for local compatibility tests and legacy callers. */
+  /** Positional Promise facade for local tests. The payload is mapped, not
+   * decoded: the RPC server decodes it in production, and these tests reach
+   * the application validators with values a schema would refuse. */
   dispatch(op: string, args: unknown[]): Promise<unknown> {
-    return Effect.runPromise(this.dispatchEffect(op, args))
+    const call = legacyWorkerPayload(op, args)
+    if (!call) return Promise.reject(new Error(`unknown db-worker op: ${op}`))
+    return Effect.runPromise(this.dispatchEffect(call as DbWorkerCall))
   }
 
   /** Stop background work and close the store after scans/FX settle. Idempotent. */
