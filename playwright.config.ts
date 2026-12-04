@@ -21,6 +21,8 @@ export default defineConfig({
   // sources, so the ceiling is generous; the steady-state run is far quicker.
   timeout: 300_000,
   workers: 1,
+  // One worker still runs tests in order; this only lets `--shard` split by test instead of by file.
+  fullyParallel: true,
   // CI runners stall an Electron launch or a CDP call now and then. A retry absorbs that, and the report still
   // lists the test as flaky, so a real regression (which fails every attempt) stays red.
   retries: process.env.CI ? 2 : 0,

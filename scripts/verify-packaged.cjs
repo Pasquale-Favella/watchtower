@@ -716,7 +716,8 @@ async function main() {
       capturePageErrors(window)
       await expect(window).toHaveTitle(/Watchtower/)
       await installRendererRpcProbe(window)
-      await window.evaluate(() => window.rpcProbe.call('cadence:set', { value: 'manual' }))
+      // The first call waits for the worker to finish booting, which takes longer than a steady-state call.
+      await window.evaluate(() => window.rpcProbe.call('cadence:set', { value: 'manual' }, 60000))
       const skip = window.getByRole('button', { name: 'Skip' })
       const retry = window.getByRole('button', { name: 'Retry' })
       await expect
