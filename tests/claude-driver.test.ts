@@ -17,7 +17,7 @@ import { AgentDriver } from '@/core/ports/agent-driver.js'
 import { type ClaudeAgentSdk, makeClaudeAgentDriver } from '@/infrastructure/agent-harnesses/drivers/claude/driver.js'
 import { resolveInstalledClaudeExecutable } from '@/infrastructure/agent-harnesses/drivers/claude/executable.js'
 import { ledgerInstructions } from '@/infrastructure/agent-harnesses/ledger-instructions.js'
-import { orchestrationInstructions } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
+import { orchestratorGuidance } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
 import type { AgentDriverEvent } from '@/shared/schemas/execution.js'
 import {
   agentRunIdSchema,
@@ -779,7 +779,7 @@ describe('Claude Agent SDK native driver', () => {
     { names: ['watchtower-ledger' as const], append: ledgerInstructions('claude') },
     {
       names: ['watchtower-orchestrator' as const, 'watchtower-ledger' as const],
-      append: `${ledgerInstructions('claude')}\n\n${orchestrationInstructions('claude')}`,
+      append: `${ledgerInstructions('claude')}\n\n${orchestratorGuidance('claude')}`,
     },
   ])('appends the ledger guidance to the system prompt when $names are attached', async ({ names, append }) => {
     const fake = fakeSdk()
@@ -1123,7 +1123,7 @@ describe('Claude Agent SDK native driver', () => {
     expect(fakeCall(fake).options.systemPrompt).toEqual({
       type: 'preset',
       preset: 'claude_code',
-      append: orchestrationInstructions('claude'),
+      append: orchestratorGuidance('claude'),
     })
     expect(events).toContainEqual(
       expect.objectContaining({ kind: 'toolStarted', toolCallId: 'orch', category: 'delegation' }),

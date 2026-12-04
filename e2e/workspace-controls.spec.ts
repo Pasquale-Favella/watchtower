@@ -504,6 +504,16 @@ test('composer drives an isolated protocol peer, restores drafts and approval st
     await newPrompt.press('Tab')
     await expect(newPrompt.locator('[data-composer-reference]')).toContainText('Inspect this checkout')
     await newPrompt.fill('Independent second draft')
+    // A chat dragged from the sidebar drops into the composer as a chat chip, after the text already there.
+    const chatDrag = await window.evaluateHandle(() => new DataTransfer())
+    await window
+      .getByRole('button', { name: /^Inspect this checkout,/ })
+      .dispatchEvent('dragstart', { dataTransfer: chatDrag })
+    await newPrompt.dispatchEvent('dragover', { dataTransfer: chatDrag })
+    await newPrompt.dispatchEvent('drop', { dataTransfer: chatDrag })
+    await expect(newPrompt.locator('[data-composer-reference]')).toContainText('Inspect this checkout')
+    await expect(newPrompt).toContainText('Independent second draft')
+    await newPrompt.fill('Independent second draft')
     await window.getByRole('button', { name: /^Inspect this checkout,/ }).click()
     await expect(prompt).toContainText('Keep this draft during navigation')
     await window.setViewportSize({ width: 1900, height: 900 })

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import {
   acpOrchestrationHarness,
+  chatInstructions,
   hasOrchestratorEndpoint,
   isSlashCommandPrompt,
   orchestrationInstructions,
+  orchestratorGuidance,
   withAcpOrchestrationInstructions,
 } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
 
@@ -18,6 +20,20 @@ describe('orchestration instructions', () => {
       expect(text).toContain("`search` set to the user's words")
       expect(text.endsWith('As a delegated task, do the work yourself.')).toBe(true)
     }
+  })
+
+  it('ships a lean chat guidance block after the delegation block', () => {
+    for (const harness of ['claude', 'codex', 'acp'] as const) {
+      const text = chatInstructions(harness)
+      expect(text.startsWith('## Watchtower chats\n')).toBe(true)
+      expect(text.length).toBeLessThan(1200)
+      expect(text).toContain('watchtower-chat://')
+      expect(text).toContain('never `chat_send`')
+      expect(orchestratorGuidance(harness)).toBe(`${orchestrationInstructions(harness)}\n\n${text}`)
+    }
+    expect(chatInstructions('claude')).toContain(
+      'select:mcp__watchtower-orchestrator__chat_list,mcp__watchtower-orchestrator__chat_read,mcp__watchtower-orchestrator__chat_send,mcp__watchtower-orchestrator__chat_wait',
+    )
   })
 
   it('names the callable form of the deferred tools for each harness', () => {
@@ -53,7 +69,7 @@ describe('orchestration instructions', () => {
 
   it('wraps the first ACP prompt with the guidance ahead of the request', () => {
     expect(withAcpOrchestrationInstructions('Fix the parser')).toBe(
-      `<watchtower_instructions>\n${orchestrationInstructions('acp')}\n</watchtower_instructions>\n\n<user_request>\nFix the parser\n</user_request>`,
+      `<watchtower_instructions>\n${orchestratorGuidance('acp')}\n</watchtower_instructions>\n\n<user_request>\nFix the parser\n</user_request>`,
     )
   })
 })

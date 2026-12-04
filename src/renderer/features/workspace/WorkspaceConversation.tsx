@@ -12,6 +12,8 @@ import {
   useConversationTranscript,
   useWorkspaceEvents,
 } from '@/renderer/features/workspace/hooks.js'
+import type { ChatLinkTarget } from '@/shared/chat-links.js'
+import { chatMessageBody } from '@/shared/chat-message-text.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 import type {
@@ -20,6 +22,8 @@ import type {
   WorkspaceRunContext,
 } from '@/shared/schemas/workspace-store.js'
 
+import { ChatMessageBubble } from './ChatMessageBubble.js'
+import { ChatReferenceChip } from './ChatReferenceChip.js'
 import {
   payloadCacheKey,
   payloadReferenceKey,
@@ -65,6 +69,10 @@ import { TurnFoldRow, WorkGroupRow } from './timeline/WorkLog.js'
 import { useConversationSubmissionReconcile } from './use-conversation-submission-reconcile.js'
 import { usePendingStart } from './use-pending-start.js'
 
+function renderChatLink(target: ChatLinkTarget, label: string): React.ReactNode {
+  return <ChatReferenceChip target={target} label={label} />
+}
+
 /** Read-only durable transcript for one Conversation. */
 export function WorkspaceConversation({
   conversationId,
@@ -92,7 +100,7 @@ export function WorkspaceConversation({
 }): React.JSX.Element {
   const loadImage = useMarkdownImageLoader(scope ?? null)
   const navigation = useMemo(
-    () => ({ workspacePath, openFile: onOpenFile, loadImage }),
+    () => ({ workspacePath, openFile: onOpenFile, loadImage, renderChatLink }),
     [workspacePath, onOpenFile, loadImage],
   )
   return (
@@ -461,9 +469,29 @@ function UserMessageEntry({
   if (message.payloadTruncated) {
     content = fullMessage && 'content' in fullMessage ? fullMessage.content : undefined
   }
+  // Another chat's agent wrote this message; the timeline names that chat instead of the note the agent reads.
+  const sender = message.origin === 'chat' ? message.chatSender : undefined
+  if (sender && content !== undefined) content = chatMessageBody(content)
   return (
-    <article className="group/message relative mb-6 ml-auto max-w-[85%] space-y-1" aria-label="User message">
-      <PromptMessageContent content={content} attachments={message.attachments} commands={promptCommands} />
+    <article
+      className={`group/message relative mb-6 max-w-[85%] space-y-1 ${sender ? 'mr-auto' : 'ml-auto'}`}
+      aria-label={sender ? `Message from chat ${sender.title}` : 'User message'}
+      data-chat-message={sender ? '' : undefined}
+    >
+      {/* Another chat's agent wrote this message, so it arrives on the agent side, not as the user's own message. */}
+      {sender ? (
+        <ChatMessageBubble sender={sender}>
+          <PromptMessageContent
+            content={content}
+            attachments={message.attachments}
+            commands={promptCommands}
+            // The user's bubble, mirrored onto the agent side.
+            bodyClassName="bg-muted rounded-lg px-3 py-2"
+          />
+        </ChatMessageBubble>
+      ) : (
+        <PromptMessageContent content={content} attachments={message.attachments} commands={promptCommands} />
+      )}
       {reference && content === undefined && (
         <PayloadControl
           reference={reference}
@@ -481,7 +509,7 @@ function UserMessageEntry({
         </p>
       )}
       <MessageActions
-        className="bg-popover absolute right-0 -bottom-6 z-20 justify-end rounded-md px-1 shadow-sm"
+        className={`bg-popover absolute -bottom-6 z-20 rounded-md px-1 shadow-sm ${sender ? 'left-9.5 justify-start' : 'right-0 justify-end'}`}
         copyText={content ? content : null}
         copyLabel="Copy message"
         timestamp={message.createdAt}

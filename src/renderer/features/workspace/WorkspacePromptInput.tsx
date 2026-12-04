@@ -6,6 +6,7 @@ import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { CHAT_DRAG_TYPE, chatLinkToken, chatMentionTarget, readChatDragData } from '@/shared/chat-links.js'
 import {
   PROMPT_ATTACHMENT_MAX_BYTES,
   PROMPT_ATTACHMENT_MAX_COUNT,
@@ -644,7 +645,18 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
       requestAnimationFrame(() => inputRef.current?.focus())
       return
     }
-    if (item.source.kind === 'conversation' || item.source.kind === 'pullRequest') {
+    if (item.source.kind === 'conversation') {
+      // A chat is cited by a link to it; the agent reads the chat itself when the message runs.
+      const target = chatMentionTarget(item.source.path)
+      if (!target) return
+      const token = chatLinkToken(item.source.label, target)
+      const next = `${capturedValue.slice(0, capturedTrigger.start)}${token}${capturedValue.slice(capturedTrigger.end)}`
+      inputRef.current?.setValue(next, capturedTrigger.start + token.length)
+      closeMenu()
+      requestAnimationFrame(() => inputRef.current?.focus())
+      return
+    }
+    if (item.source.kind === 'pullRequest') {
       setWorking(true)
       closeMenu()
       setError(null)
@@ -839,7 +851,9 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
         onDragOver={event => {
           if (
             event.dataTransfer.types.includes('Files') ||
-            (!hideFileMentions && event.dataTransfer.types.includes('application/x-watchtower-file-reference'))
+            (!hideFileMentions &&
+              (event.dataTransfer.types.includes('application/x-watchtower-file-reference') ||
+                event.dataTransfer.types.includes(CHAT_DRAG_TYPE)))
           ) {
             event.preventDefault()
             setDragging(true)
@@ -849,15 +863,25 @@ export function WorkspacePromptInput(props: Props): React.JSX.Element {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false)
         }}
         onDrop={event => {
-          const reference = event.dataTransfer.getData('application/x-watchtower-file-reference')
-          if (!hideFileMentions && reference) {
+          const chat = hideFileMentions ? null : readChatDragData(event.dataTransfer.getData(CHAT_DRAG_TYPE))
+          const reference = chat
+            ? // A chat cannot cite itself, as in the `@` list.
+              chat.target.taskId === props.taskId
+              ? ''
+              : chatLinkToken(chat.title, chat.target)
+            : event.dataTransfer.getData('application/x-watchtower-file-reference')
+          if (chat || (!hideFileMentions && reference)) {
             event.preventDefault()
             event.stopPropagation()
             setDragging(false)
+            if (!reference) return
             const value = inputRef.current?.getValue() ?? props.value
             const selection = inputRef.current?.getSelection() ?? { start: value.length, end: value.length }
-            const next = `${value.slice(0, selection.start)}${reference}${value.slice(selection.end)}`
-            inputRef.current?.setValue(next, selection.start + reference.length)
+            // A chip starts a word, so a drop right after text is separated from it.
+            const before = value.slice(0, selection.start)
+            const inserted = before && !/\s$/.test(before) ? ` ${reference}` : reference
+            const next = `${before}${inserted}${value.slice(selection.end)}`
+            inputRef.current?.setValue(next, selection.start + inserted.length)
             inputRef.current?.focus()
             return
           }

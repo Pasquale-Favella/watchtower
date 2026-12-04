@@ -57,10 +57,22 @@ an answer, delegating, or done. Search covers the loaded chats and Project names
 - **References in the composer**: `@` lists files, and once you type part of
   a title or name it also lists your other chats and the models of your
   connected harnesses. `#` lists the checkout's pull requests, at the start of
-  a word or after an opening bracket such as `(#12`. A chat or pull request
-  becomes a chip linked to a read-only snapshot that the agent reads when it
-  needs it. A model becomes a chip whose text, `model:<connection>/<model>`,
+  a word or after an opening bracket such as `(#12`. A chat becomes a chip
+  linked to that chat: the agent reads the chat itself when the message runs,
+  and the chip opens the chat. A pull request becomes a chip linked to a
+  read-only snapshot that the agent reads when it needs it. A model becomes a chip whose text, `model:<connection>/<model>`,
   names a delegation target. It never switches the chat's own model.
+- **Chat links**: the link button on a chat's sidebar row copies a link to it.
+  Pasted into a composer it becomes a chat chip. You can also drag the row onto
+  a composer to drop the chip where you release it. Agents name chats with the same
+  links, and they render as chips that open the chat.
+- **Chats talking to each other**: an agent can read your other chats and send
+  a message to another chat's agent when you ask it to. The message shows in
+  that chat on the agent side, under the name of the chat that sent it; it
+  starts the chat when it is idle, joins the running turn when the agent can
+  take it mid-turn, and never runs with more access than the sender has. The
+  other agent answers in its own turn; the sender reads that answer only when
+  it needs it.
 - **Delegates** started by the agent appear in a strip above the composer with
   their live status (queued, running, waiting). Each starts immediately in its
   own conversation, never gets more access than its parent, and cannot

@@ -4,6 +4,7 @@
  * already confirmed editor token can be preserved when that delimiter is removed.
  */
 
+import { parseChatLinkHref } from '@/shared/chat-links.js'
 import { promptAnnotationLabel } from '@/shared/prompt-annotations.js'
 import {
   MODEL_MENTION_SOURCE,
@@ -43,7 +44,7 @@ export type PromptInlineToken =
       readonly end: number
     }
   | {
-      /** A chat or pull request snapshot; `value` is the snapshot path. */
+      /** A chat link, or a chat or pull request snapshot; `value` is the link destination or snapshot path. */
       readonly type: 'reference'
       readonly value: string
       readonly kind: PromptReferenceKind
@@ -174,6 +175,20 @@ function collectMentionTokens(text: string, allowTrailingEnd: boolean): PromptIn
       const start = (match.index ?? 0) + prefix.length
       const end = start + fullMatch.length - prefix.length
       matches.push({ type: 'attachment', value: attachmentId, source: text.slice(start, end), start, end })
+      continue
+    }
+    if (label && parseChatLinkHref(encodedPath)) {
+      const start = (match.index ?? 0) + prefix.length
+      const end = start + fullMatch.length - prefix.length
+      matches.push({
+        type: 'reference',
+        value: encodedPath,
+        kind: 'conversation',
+        label,
+        source: text.slice(start, end),
+        start,
+        end,
+      })
       continue
     }
     let path = encodedPath

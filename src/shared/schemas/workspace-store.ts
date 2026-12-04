@@ -1,5 +1,6 @@
 import * as Schema from 'effect/Schema'
 
+import { chatMessageSenderSchema } from '@/shared/schemas/chat-messages.js'
 import {
   DELEGATION_RESULT_MAX_CHARS,
   delegationIdSchema,
@@ -315,8 +316,10 @@ export const beginRunCommandSchema = Schema.Struct({
   nativeSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   retryOfRunId: Schema.optional(Schema.NullOr(agentRunIdSchema)),
   /** Message origin recorded on the user message of this Run. A delegation wake or a delegated child's first message. */
-  origin: Schema.optional(Schema.Literals(['user', 'delegation'])),
+  origin: Schema.optional(Schema.Literals(['user', 'delegation', 'chat'])),
   delegationId: Schema.optional(delegationIdSchema),
+  /** The chat whose agent sent this message; present exactly when the origin is `chat`. */
+  chatSender: Schema.optional(chatMessageSenderSchema),
 })
 export type BeginRunCommand = Schema.Schema.Type<typeof beginRunCommandSchema>
 
@@ -438,6 +441,8 @@ export const recordSteerCommandSchema = Schema.Struct({
   expectedNativeTurnId: Schema.optional(text),
   message: text,
   attachments: Schema.optional(promptAttachmentsSchema),
+  /** The chat whose agent sent this steer. The timeline shows such a steer as that chat's message. */
+  chatSender: Schema.optional(chatMessageSenderSchema),
 })
 export type RecordSteerCommand = Schema.Schema.Type<typeof recordSteerCommandSchema>
 
@@ -465,8 +470,10 @@ export const enqueueFollowUpCommandSchema = Schema.Struct({
   modeId: beginRunCommandSchema.fields.modeId,
   configValues: beginRunCommandSchema.fields.configValues,
   accessMode: beginRunCommandSchema.fields.accessMode,
-  origin: Schema.optional(Schema.Literals(['user', 'delegation'])),
+  origin: Schema.optional(Schema.Literals(['user', 'delegation', 'chat'])),
   delegationId: Schema.optional(delegationIdSchema),
+  /** The chat whose agent sent this message; present exactly when the origin is `chat`. */
+  chatSender: Schema.optional(chatMessageSenderSchema),
 })
 export type EnqueueFollowUpCommand = Schema.Schema.Type<typeof enqueueFollowUpCommandSchema>
 
@@ -819,8 +826,9 @@ export const workspaceConversationMessageSchema = Schema.Struct({
   content: Schema.String,
   attachments: Schema.optional(promptAttachmentsSchema),
   createdAt: timestamp,
-  origin: Schema.optional(Schema.Literals(['user', 'delegation'])),
+  origin: Schema.optional(Schema.Literals(['user', 'delegation', 'chat'])),
   delegation: Schema.optional(delegationWakeMessageSchema),
+  chatSender: Schema.optional(chatMessageSenderSchema),
 })
 export const workspaceConversationPageItemSchema = Schema.Struct({
   event: workspaceExecutionEventSchema,

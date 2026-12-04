@@ -208,8 +208,20 @@ A message queued into the parent Conversation when a Delegated Task settles. It 
 _Avoid_: notification, callback
 
 **Orchestration tools**:
-The in-app MCP tools an Agent Run uses to list delegation targets, start Delegated Tasks, read their status and cancel them. The server is bound to one Agent Run by a bearer credential.
+The in-app MCP tools an Agent Run uses to list delegation targets, start Delegated Tasks, read their status and cancel them, and to list, read, message and wait for other chats. The server is bound to one Agent Run by a bearer credential.
 _Avoid_: agent tools, MCP tools
+
+**Chat link**:
+A Markdown link `[title](watchtower-chat://<task>/<conversation>)` that names a chat by identity. A user cites a chat
+with one, an agent names a chat with one, and both render as a chip that opens the chat. The agent reads the cited
+chat itself; its history is not copied into the prompt (ADR 0051).
+_Avoid_: chat snapshot, thread link
+
+**Chat message**:
+A message one chat's agent sends to another top-level chat through the orchestration tools. It is queued in the target
+Conversation with its sender recorded, runs no broader than the sender's access, and does not wake the sender when
+answered (ADR 0051).
+_Avoid_: delegation, handoff, notification
 
 **Work Artifact**:
 An output of managed work, such as a patch, report or handoff package. It is
@@ -250,6 +262,7 @@ _Avoid_: realized savings, guaranteed savings
 
 - A parent Run can start any number of Delegated Tasks. Each starts in its own Conversation. Delegation depth is limited to 1.
 - A Delegated Task's Runs never exceed the access mode of the Run that started them.
+- A chat message's Run never exceeds the sender's access mode nor the target chat's last one. A chain of chat messages stops after 4 hops.
 - Delegated Tasks are not listed in the sidebar; their parent's row stands for them. Archiving or restoring a Task does the same to its Delegated Tasks.
 - The README's platform claim (Windows | macOS | Linux) is the product
   promise; packaging config must never regress below it (ADR 0015).

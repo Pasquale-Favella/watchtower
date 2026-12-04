@@ -8,7 +8,7 @@ import {
 } from '@/infrastructure/agent-harnesses/drivers/codex/driver.js'
 import type { JsonRpcTransport } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { ledgerInstructions } from '@/infrastructure/agent-harnesses/ledger-instructions.js'
-import { orchestrationInstructions } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
+import { orchestratorGuidance } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
 import { projectConversationView } from '@/renderer/features/workspace/conversation-view.js'
 import type { WorkspaceConversationPageItem } from '@/shared/schemas/workspace-store.js'
 
@@ -806,7 +806,7 @@ describe('Codex native App Server driver', () => {
     { names: ['watchtower-ledger' as const], developerInstructions: ledgerInstructions('codex') },
     {
       names: ['watchtower-orchestrator' as const, 'watchtower-ledger' as const],
-      developerInstructions: `${ledgerInstructions('codex')}\n\n${orchestrationInstructions('codex')}`,
+      developerInstructions: `${ledgerInstructions('codex')}\n\n${orchestratorGuidance('codex')}`,
     },
   ])(
     'sends the ledger guidance as developer instructions on start and resume with $names',
@@ -888,7 +888,7 @@ describe('Codex native App Server driver', () => {
           expect(start.method).toBe('thread/start')
           expect(start.params).toMatchObject({
             config: endpointConfig,
-            developerInstructions: orchestrationInstructions('codex'),
+            developerInstructions: orchestratorGuidance('codex'),
           })
           yield* freshServer.send({ id: start.id, result: { thread: { id: 'thread-browser' } } })
           yield* Fiber.join(opening)
@@ -912,7 +912,7 @@ describe('Codex native App Server driver', () => {
           expect(resume.method).toBe('thread/resume')
           expect(resume.params).toMatchObject({
             config: endpointConfig,
-            developerInstructions: orchestrationInstructions('codex'),
+            developerInstructions: orchestratorGuidance('codex'),
           })
           yield* resumedServer.send({
             id: resume.id,

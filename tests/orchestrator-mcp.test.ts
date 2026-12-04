@@ -3,6 +3,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import * as Effect from 'effect/Effect'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import type { DelegationService } from '@/core/application/commands/delegation-service.js'
 import { acquireOrchestratorMcp } from '@/platform/electron/main/orchestrator/orchestrator-mcp.js'
 import { DelegationError, type DelegationSummary } from '@/shared/schemas/delegation.js'
@@ -78,6 +79,7 @@ async function withEndpoint<A>(
         const endpoint = yield* acquireOrchestratorMcp({
           caller,
           delegations,
+          chats: {} as ChatMessageService['Service'],
           run: effect => Effect.runPromise(effect),
         })
         return yield* Effect.promise(() => use(endpoint.url, endpoint.token))
@@ -122,6 +124,10 @@ describe('watchtower-orchestrator endpoint', () => {
       return listed.tools.map(tool => tool.name)
     })
     expect(names.sort()).toEqual([
+      'chat_list',
+      'chat_read',
+      'chat_send',
+      'chat_wait',
       'delegation_cancel',
       'delegation_capabilities',
       'delegation_read',

@@ -14,6 +14,7 @@ import { delegationStatusFromRun, isSettledDelegationStatus } from '@/core/domai
 import { agentDriverAccessModes, UnsupportedAgentOperation } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 import {
   DELEGATION_MAX_DEPTH,
   type DelegationCaller,
@@ -452,7 +453,8 @@ export class DelegationService extends Context.Service<
             checkoutId = created.id
           }
 
-          const title = (request.title ?? request.task.split('\n')[0] ?? '').trim().slice(0, TITLE_MAX)
+          // A title shows references by their labels, so cutting it to length never leaves half a link.
+          const title = taskTitleFromPrompt(request.title ?? request.task).slice(0, TITLE_MAX)
           const record: DelegationRecord = {
             id,
             commandId,

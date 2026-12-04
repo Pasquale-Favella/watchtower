@@ -1,7 +1,7 @@
 import {
   hasOrchestratorEndpoint,
   type OrchestrationHarness,
-  orchestrationInstructions,
+  orchestratorGuidance,
 } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
 
 /** The server name every harness registers the read-only usage ledger endpoint under. */
@@ -40,7 +40,7 @@ export function hasLedgerEndpoint(endpoints: ReadonlyArray<{ readonly name: stri
 }
 
 /**
- * Every guidance block the attached endpoints call for, in a fixed order: ledger, then delegation. Undefined when
+ * Every guidance block the attached endpoints call for, in a fixed order: ledger, delegation, then chats. Undefined when
  * no such endpoint is attached.
  */
 export function endpointInstructions(
@@ -49,7 +49,7 @@ export function endpointInstructions(
 ): string | undefined {
   const blocks = [
     ...(hasLedgerEndpoint(endpoints) ? [ledgerInstructions(harness)] : []),
-    ...(hasOrchestratorEndpoint(endpoints) ? [orchestrationInstructions(harness)] : []),
+    ...(hasOrchestratorEndpoint(endpoints) ? [orchestratorGuidance(harness)] : []),
   ]
   return blocks.length > 0 ? blocks.join('\n\n') : undefined
 }

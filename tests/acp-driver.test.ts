@@ -25,7 +25,7 @@ import {
 } from '../src/infrastructure/agent-harnesses/drivers/acp/driver.js'
 import type { JsonRpcTransport } from '../src/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { ledgerInstructions } from '../src/infrastructure/agent-harnesses/ledger-instructions.js'
-import { orchestrationInstructions } from '../src/infrastructure/agent-harnesses/orchestration-instructions.js'
+import { orchestratorGuidance } from '../src/infrastructure/agent-harnesses/orchestration-instructions.js'
 import { agentConfigOptionSchema } from '../src/shared/schemas/execution.js'
 import type { AgentRunId } from '../src/shared/schemas/workspace.js'
 import {
@@ -1668,7 +1668,7 @@ describe('generic ACP driver', () => {
     ]
     const wrap = (request: string) =>
       '<watchtower_instructions>\n' +
-      orchestrationInstructions('acp') +
+      orchestratorGuidance('acp') +
       '\n</watchtower_instructions>\n\n<user_request>\n' +
       request +
       '\n</user_request>'
@@ -1773,7 +1773,7 @@ describe('generic ACP driver', () => {
       [
         {
           type: 'text',
-          text: wrap(ledgerInstructions('acp') + '\n\n' + orchestrationInstructions('acp'), 'first request'),
+          text: wrap(ledgerInstructions('acp') + '\n\n' + orchestratorGuidance('acp'), 'first request'),
         },
       ],
       [{ type: 'text', text: 'second request' }],

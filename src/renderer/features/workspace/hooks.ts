@@ -2,11 +2,11 @@ import { RegistryContext, useAtom, useAtomMount, useAtomSet, useAtomValue } from
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type * as Atom from 'effect/reactivity/Atom'
-import { useCallback, useContext, useEffect, useId, useState } from 'react'
+import { useCallback, useContext, useEffect, useId, useMemo, useState } from 'react'
 
 import type { RpcQuerySlot } from '@/renderer/stores/atoms/rpc-query.js'
 import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query.js'
-import type { ConversationId } from '@/shared/schemas/workspace.js'
+import type { ConversationId, TaskId } from '@/shared/schemas/workspace.js'
 
 import {
   cancelQueuedFollowUpAtom,
@@ -25,6 +25,7 @@ import {
   registerProjectAtom,
   renameTaskAtom,
   respondAtom,
+  retainWorkspaceChatReferenceQuery,
   retainWorkspaceQuery,
   retainWorkspaceSidebarQuery,
   setTaskArchivedAtom,
@@ -44,6 +45,7 @@ import {
   workspaceStreamStateAtom,
   workspaceSubscriptionAtom,
   workspaceTask,
+  workspaceTaskForChatReference,
   workspaceTasks,
   workspaceTasksForSidebar,
   workspaceTaskSnapshot,
@@ -113,6 +115,22 @@ export function useWorkspaceSidebarTasks(
     }
   }, [active, registry, request, select, slot])
   if (!request || !selected || workspaceQueryKey(selected) !== workspaceQueryKey(request))
+    return querySnapshot(AsyncResult.initial())
+  return querySnapshot(result)
+}
+/**
+ * The detail of a chat a chip cites. It reads through its own slot per chat, never the window's `workspaceTask` slot,
+ * which belongs to the open chat: sharing it would make the two requests replace each other forever.
+ */
+export function useWorkspaceChatReferenceTask(taskId: TaskId) {
+  useWorkspaceLifetime()
+  const registry = useContext(RegistryContext)
+  const slot = workspaceTaskForChatReference(taskId)
+  const request = useMemo(() => ({ taskId }), [taskId])
+  const selected = useAtomValue(slot.requestAtom)
+  const result = useAtomValue(slot.resultAtom)
+  useEffect(() => retainWorkspaceChatReferenceQuery(registry, slot, request), [registry, request, slot])
+  if (!selected || workspaceQueryKey(selected) !== workspaceQueryKey(request))
     return querySnapshot(AsyncResult.initial())
   return querySnapshot(result)
 }

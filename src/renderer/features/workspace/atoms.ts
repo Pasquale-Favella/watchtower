@@ -115,6 +115,27 @@ export function createWorkspaceAtoms(
     query: (request: WorkspaceRequest<'workspace:readTaskDetail'>, id: string) =>
       client.query('workspace:readTaskDetail', request, queryOptions(id)),
   })
+  // One slot per cited chat, so a chat chip never takes over the `workspaceTask` slot of the chat that is open.
+  const chatReferenceSlots = new Map<string, typeof workspaceTask>()
+  const chatReferenceReaders = new Map<typeof workspaceTask, number>()
+  const workspaceTaskForChatReference = (taskId: string) => {
+    const cached = chatReferenceSlots.get(taskId)
+    if (cached) return cached
+    const slot = createRpcQuerySlot({
+      key: workspaceQueryKey,
+      query: (request: WorkspaceRequest<'workspace:readTaskDetail'>, id: string) =>
+        client.query('workspace:readTaskDetail', request, queryOptions(id)),
+    })
+    chatReferenceSlots.set(taskId, slot)
+    if (chatReferenceSlots.size > 128) {
+      for (const [id, candidate] of chatReferenceSlots) {
+        if (id === taskId || chatReferenceReaders.has(candidate)) continue
+        chatReferenceSlots.delete(id)
+        break
+      }
+    }
+    return slot
+  }
   const workspaceTaskSnapshot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:readTaskSnapshot'>, id: string) =>
@@ -209,6 +230,28 @@ export function createWorkspaceAtoms(
       release()
     }
   }
+  /**
+   * Every chip of one chat shares its slot: the first reader selects the request and the last one clears it, so a chip
+   * that unmounts never blanks the others.
+   */
+  const retainWorkspaceChatReferenceQuery = (
+    registry: AtomRegistry.AtomRegistry,
+    slot: typeof workspaceTask,
+    request: WorkspaceRequest<'workspace:readTaskDetail'>,
+  ) => {
+    const readers = chatReferenceReaders.get(slot) ?? 0
+    chatReferenceReaders.set(slot, readers + 1)
+    if (readers === 0) registry.set(slot.requestAtom, request)
+    const release = queryPolling.retain(registry, slot)
+    return () => {
+      const remaining = (chatReferenceReaders.get(slot) ?? 1) - 1
+      if (remaining === 0) {
+        chatReferenceReaders.delete(slot)
+        registry.set(slot.requestAtom, null)
+      } else chatReferenceReaders.set(slot, remaining)
+      release()
+    }
+  }
   const refreshWorkspace = (registry: AtomRegistry.AtomRegistry, source: 'command' | 'event') => {
     const targets =
       source === 'command'
@@ -218,6 +261,7 @@ export function createWorkspaceAtoms(
             ...scopedReturnQueries,
             workspaceRequests,
             ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
+            ...chatReferenceSlots.values(),
           ]
         : [
             workspaceStatus,
@@ -231,6 +275,7 @@ export function createWorkspaceAtoms(
             workspaceRequestResponses,
             workspaceSteerIntents,
             ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
+            ...chatReferenceSlots.values(),
           ]
     queryPolling.refresh(registry, [...targets, ...scopedQueries])
   }
@@ -477,6 +522,8 @@ export function createWorkspaceAtoms(
     registerScopedWorkspaceQueries,
     retainWorkspaceQuery: queryPolling.retain,
     retainWorkspaceSidebarQuery,
+    retainWorkspaceChatReferenceQuery,
+    workspaceTaskForChatReference,
     workspaceStatus,
     workspaceProjects,
     workspaceProject,
@@ -521,6 +568,8 @@ export const {
   registerScopedWorkspaceQueries,
   retainWorkspaceQuery,
   retainWorkspaceSidebarQuery,
+  retainWorkspaceChatReferenceQuery,
+  workspaceTaskForChatReference,
   workspaceStatus,
   workspaceProjects,
   workspaceProject,
