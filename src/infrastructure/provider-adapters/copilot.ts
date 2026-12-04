@@ -122,7 +122,8 @@ import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
-import { blobToText, openDatabase, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { blobToText, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
@@ -138,33 +139,8 @@ const sqliteTextBlobSchema = Schema.Union([Schema.String, Schema.Uint8Array])
 const nullableSqliteTextBlobSchema = Schema.NullOr(sqliteTextBlobSchema)
 const textOrNullTypeSchema = Schema.Literals(['text', 'null'])
 
-class CopilotDatabaseError extends Schema.TaggedError<CopilotDatabaseError>()('CopilotDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
-type OwnedCopilotDatabase = { readonly db: SqliteDatabase; closed: boolean }
-
-function copilotDatabaseError(operation: CopilotDatabaseError['operation'], cause: unknown): CopilotDatabaseError {
-  const error = cause instanceof Error ? cause : new Error(String(cause), { cause })
-  return new CopilotDatabaseError({ operation, cause: error, message: error.message })
-}
-
-function closeCopilotDatabase(owned: OwnedCopilotDatabase): Effect.Effect<void, CopilotDatabaseError> {
-  return Effect.suspend(() => {
-    if (owned.closed) return Effect.void
-    owned.closed = true
-    return Effect.try({ try: () => owned.db.close(), catch: cause => copilotDatabaseError('close', cause) })
-  })
-}
-
-function openCopilotDatabase(path: string): Effect.Effect<OwnedCopilotDatabase, CopilotDatabaseError> {
-  return Effect.try({
-    try: () => ({ db: openDatabase(path), closed: false }),
-    catch: cause => copilotDatabaseError('open', cause),
-  })
-}
+const sqlite = makeProviderSqlite('copilot')
+const closeCopilotDatabase = sqlite.closeOwned
 
 function copilotParser(parseStream: NonNullable<SessionParser['parseStream']>): SessionParser {
   return {
@@ -617,21 +593,18 @@ const loadSpanAttributesFromTable = Effect.fnUntraced(function* (
   spanId: string,
   signal?: AbortSignal,
   onUnparsedCall?: Effect.Effect<void>,
-): Effect.fn.Return<SpanAttributes, CopilotDatabaseError | Error> {
+): Effect.fn.Return<SpanAttributes, ProviderDatabaseError | Error> {
   yield* checkScanAbort(signal)
-  const rows = yield* Effect.try({
-    try: () =>
-      db.query(
-        `SELECT
+  const rows = yield* sqlite.query(
+    db,
+    `SELECT
            CASE WHEN typeof(key) = 'text' THEN CAST(key AS BLOB) ELSE NULL END AS key,
            typeof(key) AS key_type,
            CASE WHEN typeof(value) = 'text' THEN CAST(value AS BLOB) ELSE value END AS value,
            typeof(value) AS value_type
          FROM span_attributes WHERE span_id = ?`,
-        [spanId],
-      ),
-    catch: cause => copilotDatabaseError('read', cause),
-  })
+    [spanId],
+  )
   yield* checkScanAbort(signal)
   const attrs: SpanAttributes = {}
   for (const candidate of rows) {
@@ -2334,27 +2307,23 @@ function createSessionStoreParser(
       Stream.unwrap(
         Effect.gen(function* () {
           yield* checkScanAbort(context.signal)
-          const opened = yield* Effect.acquireRelease(
-            openCopilotDatabase(source.path).pipe(
-              Effect.catch(error => {
-                reportProviderIssue('copilot', fileErrorCode(error.cause, 'session-store-unreadable'), source.path)
-                return Effect.succeed(null)
-              }),
-            ),
-            owned => (owned ? closeCopilotDatabase(owned).pipe(Effect.orDie) : Effect.void),
-          )
-          if (!opened) return Stream.empty
-          const sourceRows = new Map<string, StoreRowUsage[]>()
-          const rows = yield* Effect.try({
-            try: () => querySessionStoreRows(opened.db),
-            catch: cause => copilotDatabaseError('read', cause),
-          }).pipe(
+          const opened = yield* sqlite.acquire(source.path).pipe(
             Effect.catch(error => {
-              if (isScanAbortedError(error.cause)) return Effect.fail(error)
               reportProviderIssue('copilot', fileErrorCode(error.cause, 'session-store-unreadable'), source.path)
               return Effect.succeed(null)
             }),
           )
+          if (!opened) return Stream.empty
+          const sourceRows = new Map<string, StoreRowUsage[]>()
+          const rows = yield* sqlite
+            .read(() => querySessionStoreRows(opened.db))
+            .pipe(
+              Effect.catch(error => {
+                if (isScanAbortedError(error.cause)) return Effect.fail(error)
+                reportProviderIssue('copilot', fileErrorCode(error.cause, 'session-store-unreadable'), source.path)
+                return Effect.succeed(null)
+              }),
+            )
           if (!rows) return Stream.fromEffectDrain(closeCopilotDatabase(opened))
 
           const calls = Stream.fromIterable(rows).pipe(
@@ -3165,16 +3134,14 @@ function createOtelParser(source: SessionSource, seenKeys: Set<string>, context:
   const reportInvalid = (onUnparsedCall?: Effect.Effect<void>) =>
     Effect.as(malformed(onUnparsedCall), Result.fail(undefined))
   const query = <A extends Record<string, unknown>>(db: SqliteDatabase, sql: string, params?: unknown[]) =>
-    Effect.try({ try: () => db.query<A>(sql, params), catch: cause => copilotDatabaseError('read', cause) })
+    sqlite.query<A>(db, sql, params)
 
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
           yield* checkScanAbort(context.signal)
-          const owned = yield* Effect.acquireRelease(openCopilotDatabase(source.path), db =>
-            closeCopilotDatabase(db).pipe(Effect.orDie),
-          )
+          const owned = yield* sqlite.acquire(source.path)
           const db = owned.db
           const conversationRows = yield* query(
             db,

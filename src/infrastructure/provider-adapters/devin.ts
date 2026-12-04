@@ -14,7 +14,11 @@ import { getShortModelName } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
-import { openDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import {
+  isProviderDatabaseError,
+  makeProviderSqlite,
+  toError,
+} from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -90,11 +94,7 @@ type JsonRecord = Schema.Schema.Type<typeof recordSchema>
 type DevinStep = Schema.Schema.Type<typeof stepSchema>
 type DevinAgentTrajectory = Schema.Schema.Type<typeof trajectorySchema>
 
-class DevinDatabaseError extends Schema.TaggedError<DevinDatabaseError>()('DevinDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
+const sqlite = makeProviderSqlite('devin')
 
 export interface DevinScanReadData {
   readonly readCostFactor: (path: string) => Effect.Effect<number | null, Error>
@@ -103,15 +103,6 @@ export interface DevinScanReadData {
 export class DevinScanReads extends Context.Service<DevinScanReads, DevinScanReadData>()(
   'watchtower/pipeline/DevinScanReads',
 ) {}
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function databaseError(operation: DevinDatabaseError['operation'], cause: unknown): DevinDatabaseError {
-  const error = toError(cause)
-  return new DevinDatabaseError({ operation, cause: error, message: error.message })
-}
 
 function recordOf(value: unknown): JsonRecord | null {
   const decoded = decodeRecord(value)
@@ -390,17 +381,14 @@ const loadSessionMetadataEffect = Effect.fnUntraced(function* (
   yield* checkScanAbort(signal)
   const result = yield* Effect.result(
     Effect.acquireUseRelease(
-      Effect.try({ try: () => openDatabase(dbPath), catch: cause => databaseError('open', cause) }),
-      db =>
-        Effect.result(
-          Effect.try({ try: () => readSessionRows(db, sessions), catch: cause => databaseError('read', cause) }),
-        ),
-      db => Effect.try({ try: () => db.close(), catch: cause => databaseError('close', cause) }),
+      sqlite.open(dbPath),
+      db => Effect.result(sqlite.read(() => readSessionRows(db, sessions))),
+      sqlite.close,
     ),
   )
   yield* checkScanAbort(signal)
   if (Result.isFailure(result)) {
-    if (result.failure instanceof DevinDatabaseError && result.failure.operation === 'close') {
+    if (isProviderDatabaseError(result.failure, 'close')) {
       return yield* Effect.fail(toError(result.failure.cause))
     }
     return sessions

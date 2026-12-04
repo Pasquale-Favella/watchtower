@@ -182,7 +182,8 @@ describe('Copilot SQLite Effect parsers', () => {
     const parser = createCopilotProvider().createSessionParser(source(path, 'otel'), new Set())
 
     await expect(Effect.runPromise(Stream.runCollect(parser.parseStream()))).rejects.toMatchObject({
-      _tag: 'CopilotDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'copilot',
       cause: sqliteError,
     })
     expect(closeSpy).toHaveBeenCalledTimes(1)

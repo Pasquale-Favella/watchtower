@@ -445,7 +445,8 @@ describe('Antigravity conversation parser Effects', () => {
     if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
     await expect(Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))).rejects.toMatchObject({
-      _tag: 'AntigravityConversationDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'antigravity',
       operation: 'read',
     })
     expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
@@ -463,7 +464,8 @@ describe('Antigravity conversation parser Effects', () => {
     if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
     await expect(Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))).rejects.toMatchObject({
-      _tag: 'AntigravityConversationDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'antigravity',
       operation: 'read',
       cause: { code: 'SQLITE_BUSY' },
     })
@@ -484,7 +486,8 @@ describe('Antigravity conversation parser Effects', () => {
     if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
     await expect(Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))).rejects.toMatchObject({
-      _tag: 'AntigravityConversationDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'antigravity',
       operation: 'close',
     })
     expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)

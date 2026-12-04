@@ -28,8 +28,8 @@ import {
 } from '@/core/ingestion/reconciliation/scan-control.js'
 import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
-import type { SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
-import { blobToText, isSqliteAvailable, isSqliteBusyError, openDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { blobToText, isSqliteAvailable, isSqliteBusyError } from '@/infrastructure/ingestion/sqlite.js'
+import { isProviderDatabaseError, makeProviderSqlite } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -1553,46 +1553,11 @@ function withFallbackTimestamp(call: ParsedProviderCall, fallbackTimestamp: stri
   return call.timestamp ? call : { ...call, timestamp: fallbackTimestamp }
 }
 
-class AntigravityConversationDatabaseError extends Schema.TaggedError<AntigravityConversationDatabaseError>()(
-  'AntigravityConversationDatabaseError',
-  {
-    operation: Schema.Literals(['open', 'read', 'close']),
-    cause: Schema.Defect(),
-    message: Schema.String,
-  },
-) {}
-
-type OwnedAntigravityDatabase = { readonly db: SqliteDatabase; closed: boolean }
+const sqlite = makeProviderSqlite('antigravity')
+const closeAntigravityDatabase = sqlite.closeOwned
 
 const workspaceBlobRowSchema = Schema.Struct({ data: Schema.Union([Schema.Uint8Array, Schema.String]) })
 const decodeWorkspaceBlobRow = Schema.decodeUnknownResult(workspaceBlobRowSchema)
-
-function antigravityDatabaseError(
-  operation: AntigravityConversationDatabaseError['operation'],
-  cause: unknown,
-): AntigravityConversationDatabaseError {
-  const error = cause instanceof Error ? cause : new Error(String(cause), { cause })
-  return new AntigravityConversationDatabaseError({ operation, cause: error, message: error.message })
-}
-
-function openAntigravityDatabase(
-  path: string,
-): Effect.Effect<OwnedAntigravityDatabase, AntigravityConversationDatabaseError> {
-  return Effect.try({
-    try: () => ({ db: openDatabase(path), closed: false }),
-    catch: cause => antigravityDatabaseError('open', cause),
-  })
-}
-
-function closeAntigravityDatabase(
-  owned: OwnedAntigravityDatabase,
-): Effect.Effect<void, AntigravityConversationDatabaseError> {
-  return Effect.suspend(() => {
-    if (owned.closed) return Effect.void
-    owned.closed = true
-    return Effect.try({ try: () => owned.db.close(), catch: cause => antigravityDatabaseError('close', cause) })
-  })
-}
 
 function workspacePathFromText(text: string): string | undefined {
   const match = text.match(/file:\/\/\/[^\x00-\x1F\x7F"'\s]+/i)
@@ -1612,14 +1577,13 @@ function workspaceTextFromDatabaseEffect(
   if (!filePath.toLowerCase().endsWith('.db') || !isSqliteAvailable()) return Effect.succeed(undefined)
   return Effect.scoped(
     Effect.gen(function* () {
-      const opened = yield* Effect.acquireRelease(
-        openAntigravityDatabase(filePath).pipe(
-          Effect.catchTag('AntigravityConversationDatabaseError', error =>
+      const opened = yield* sqlite
+        .acquire(filePath)
+        .pipe(
+          Effect.catchTag('ProviderDatabaseError', error =>
             isSqliteBusyError(error.cause) ? Effect.fail(error) : Effect.succeed(null),
           ),
-        ),
-        owned => (owned ? closeAntigravityDatabase(owned).pipe(Effect.orDie) : Effect.void),
-      )
+        )
       if (!opened) return undefined
 
       const queryResult = yield* Effect.result(
@@ -1629,7 +1593,7 @@ function workspaceTextFromDatabaseEffect(
               `SELECT CASE WHEN typeof(data) = 'text' THEN CAST(data AS BLOB) ELSE data END AS data
                FROM trajectory_metadata_blob`,
             ),
-          catch: cause => antigravityDatabaseError('read', cause),
+          catch: cause => sqlite.error('read', cause),
         }),
       )
       yield* checkScanAbort(signal)
@@ -1663,8 +1627,7 @@ function extractWorkspacePathEffect(
     yield* checkScanAbort(signal)
     const text = yield* workspaceTextFromDatabaseEffect(filePath, signal, onUnparsedCall).pipe(
       Effect.catch(error =>
-        isScanAbortedError(error) ||
-        (error instanceof AntigravityConversationDatabaseError && isSqliteBusyError(error.cause))
+        isScanAbortedError(error) || (isProviderDatabaseError(error) && isSqliteBusyError(error.cause))
           ? Effect.fail(error)
           : Effect.succeed(undefined),
       ),
@@ -1705,14 +1668,13 @@ function sqliteConversationSnapshotEffect(
   return Effect.scoped(
     Effect.gen(function* () {
       yield* checkScanAbort(signal)
-      const opened = yield* Effect.acquireRelease(
-        openAntigravityDatabase(filePath).pipe(
-          Effect.catchTag('AntigravityConversationDatabaseError', error =>
+      const opened = yield* sqlite
+        .acquire(filePath)
+        .pipe(
+          Effect.catchTag('ProviderDatabaseError', error =>
             isSqliteBusyError(error.cause) ? Effect.fail(error) : Effect.succeed(null),
           ),
-        ),
-        owned => (owned ? closeAntigravityDatabase(owned).pipe(Effect.orDie) : Effect.void),
-      )
+        )
       if (!opened) return null
 
       const workspaceQuery = yield* Effect.result(
@@ -1722,7 +1684,7 @@ function sqliteConversationSnapshotEffect(
               `SELECT CASE WHEN typeof(data) = 'text' THEN CAST(data AS BLOB) ELSE data END AS data
                FROM trajectory_metadata_blob`,
             ),
-          catch: cause => antigravityDatabaseError('read', cause),
+          catch: cause => sqlite.error('read', cause),
         }),
       )
       yield* checkScanAbort(signal)
@@ -1745,7 +1707,7 @@ function sqliteConversationSnapshotEffect(
       const queryResult = yield* Effect.result(
         Effect.try({
           try: () => opened.db.query('SELECT idx, data FROM gen_metadata ORDER BY idx'),
-          catch: cause => antigravityDatabaseError('read', cause),
+          catch: cause => sqlite.error('read', cause),
         }),
       )
       yield* checkScanAbort(signal)

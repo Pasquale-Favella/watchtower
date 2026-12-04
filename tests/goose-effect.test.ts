@@ -167,7 +167,12 @@ describe('Goose native Effect provider', () => {
     expect(Exit.isFailure(result)).toBe(true)
     if (Exit.isFailure(result)) {
       const error = Option.getOrThrow(Cause.findErrorOption(result.cause))
-      expect(error).toMatchObject({ _tag: 'GooseDatabaseError', operation: 'close', cause: sqliteState.closeError })
+      expect(error).toMatchObject({
+        _tag: 'ProviderDatabaseError',
+        provider: 'goose',
+        operation: 'close',
+        cause: sqliteState.closeError,
+      })
     }
     expect(sqliteState.closeCount).toBe(2)
   })
@@ -421,7 +426,8 @@ describe('Goose native Effect provider', () => {
     const queryError = new Error('session query failed')
     sqliteState.readError = queryError
     await expect(Effect.runPromise(Stream.runCollect(nativeStream(parser())()))).rejects.toMatchObject({
-      _tag: 'GooseDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'goose',
       operation: 'read',
       cause: queryError,
     })
@@ -436,7 +442,12 @@ describe('Goose native Effect provider', () => {
     expect(Exit.isFailure(result)).toBe(true)
     if (Exit.isFailure(result)) {
       const error = Option.getOrThrow(Cause.findErrorOption(result.cause))
-      expect(error).toMatchObject({ _tag: 'GooseDatabaseError', operation: 'close', cause: closeError })
+      expect(error).toMatchObject({
+        _tag: 'ProviderDatabaseError',
+        provider: 'goose',
+        operation: 'close',
+        cause: closeError,
+      })
     }
 
     expect(sqliteState.closeCount).toBe(1)

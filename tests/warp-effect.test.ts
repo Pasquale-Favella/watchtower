@@ -262,7 +262,7 @@ describe('Warp native Effect provider', () => {
       operation: string
       cause: unknown
     }
-    expect(failure).toMatchObject({ _tag: 'WarpDatabaseError', operation: 'read' })
+    expect(failure).toMatchObject({ _tag: 'ProviderDatabaseError', provider: 'warp', operation: 'read' })
     expect(failure.cause).toBe(databaseState.queryError)
   })
 
@@ -280,7 +280,7 @@ describe('Warp native Effect provider', () => {
       operation: string
       cause: unknown
     }
-    expect(failure).toMatchObject({ _tag: 'WarpDatabaseError', operation: 'read' })
+    expect(failure).toMatchObject({ _tag: 'ProviderDatabaseError', provider: 'warp', operation: 'read' })
     expect(failure.cause).toBe(databaseState.queryError)
   })
 
@@ -297,7 +297,7 @@ describe('Warp native Effect provider', () => {
       operation: string
       cause: unknown
     }
-    expect(failure).toMatchObject({ _tag: 'WarpDatabaseError', operation: 'close' })
+    expect(failure).toMatchObject({ _tag: 'ProviderDatabaseError', provider: 'warp', operation: 'close' })
     expect(failure.cause).toBe(databaseState.closeError)
   })
 

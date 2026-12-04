@@ -380,7 +380,8 @@ describe('Crush Effect provider', () => {
     hooks.queryError = new Error('session read failed')
     const nativeParser = parser(dbPath)
     await expect(Effect.runPromise(Stream.runCollect(parseStream(nativeParser)))).rejects.toMatchObject({
-      _tag: 'CrushDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'crush',
       cause: hooks.queryError,
     })
     expect(hooks.closed).toBe(1)
@@ -392,7 +393,8 @@ describe('Crush Effect provider', () => {
     const closeError = new Error('native close failed')
     hooks.closeError = closeError
     await expect(Effect.runPromise(Stream.runCollect(parseStream(parser(dbPath))))).rejects.toMatchObject({
-      _tag: 'CrushDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'crush',
       cause: closeError,
     })
     expect(hooks.closed).toBe(1)

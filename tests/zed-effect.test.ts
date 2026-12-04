@@ -330,7 +330,8 @@ describe('Zed native Effect provider', () => {
     if (Exit.isFailure(exit)) {
       const defect = Cause.findDefect(exit.cause)
       expect(Result.isSuccess(defect) ? defect.success : undefined).toMatchObject({
-        _tag: 'ZedDatabaseError',
+        _tag: 'ProviderDatabaseError',
+        provider: 'zed',
         operation: 'close',
         cause: closeError,
       })

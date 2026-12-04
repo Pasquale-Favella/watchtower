@@ -12,7 +12,13 @@ import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import { checkScanAbort } from '@/infrastructure/ingestion/scan-io.js'
-import { blobToText, isSqliteAvailable, openDatabase, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import {
+  makeProviderSqlite,
+  type OwnedDatabase,
+  type ProviderDatabaseError,
+  toError,
+} from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type { ToolCall } from '@/core/domain/observations/types.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
@@ -75,8 +81,9 @@ function sessionTimestamp(raw: unknown, nowMs: number): Date {
   return timestamp
 }
 
-type GooseDatabase = { db: SqliteDatabase; closed: boolean }
-type DatabaseAcquisition = { database: GooseDatabase | null; error: GooseDatabaseError | null }
+const sqlite = makeProviderSqlite('goose')
+
+type DatabaseAcquisition = { database: OwnedDatabase | null; error: ProviderDatabaseError | null }
 
 const toolNameMap: Record<string, string> = {
   developer__shell: 'Bash',
@@ -103,50 +110,16 @@ export function getGooseDbPath(paths?: AppPaths): string {
   return join(homedir(), 'AppData', 'Roaming', 'Block', 'goose', 'sessions', 'sessions.db')
 }
 
-class GooseDatabaseError extends Schema.TaggedError<GooseDatabaseError>()('GooseDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function databaseError(operation: GooseDatabaseError['operation'], cause: unknown): GooseDatabaseError {
-  const error = toError(cause)
-  return new GooseDatabaseError({ operation, cause: error, message: error.message })
-}
-
 function validateSchema(db: SqliteDatabase): Effect.Effect<boolean> {
-  return Effect.try({
-    try: () => {
-      db.query('SELECT 1 FROM sessions WHERE 0')
-      db.query('SELECT 1 FROM messages WHERE 0')
-      return true
-    },
-    catch: cause => databaseError('read', cause),
-  }).pipe(Effect.catch(() => Effect.succeed(false)))
+  return sqlite.hasTables(db, ['SELECT 1 FROM sessions WHERE 0', 'SELECT 1 FROM messages WHERE 0'])
 }
 
-function closeDatabase(source: GooseDatabase): Effect.Effect<void, GooseDatabaseError> {
-  return Effect.suspend(() => {
-    if (source.closed) return Effect.void
-    source.closed = true
-    return Effect.try({
-      try: () => source.db.close(),
-      catch: cause => databaseError('close', cause),
-    })
-  })
-}
+const closeDatabase = sqlite.closeOwned
 
 function acquireDatabase(path: string): Effect.Effect<DatabaseAcquisition, never> {
-  return Effect.try({
-    try: () => ({ db: openDatabase(path), closed: false }),
-    catch: cause => databaseError('open', cause),
-  }).pipe(
+  return sqlite.openOwned(path).pipe(
     Effect.map(database => ({ database, error: null })),
-    Effect.catchTag('GooseDatabaseError', error => Effect.succeed({ database: null, error })),
+    Effect.catchTag('ProviderDatabaseError', error => Effect.succeed({ database: null, error })),
   )
 }
 
@@ -272,14 +245,11 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
           if (!(yield* validateSchema(db))) return finishEmpty()
 
           yield* checkScanAbort(signal)
-          const rows = yield* Effect.try({
-            try: () =>
-              db.query(
-                'SELECT created_at, updated_at, accumulated_input_tokens, accumulated_output_tokens, CAST(model_config_json AS BLOB) AS model_config_json FROM sessions WHERE id = ?',
-                [split.sessionId],
-              ),
-            catch: cause => databaseError('read', cause),
-          })
+          const rows = yield* sqlite.query(
+            db,
+            'SELECT created_at, updated_at, accumulated_input_tokens, accumulated_output_tokens, CAST(model_config_json AS BLOB) AS model_config_json FROM sessions WHERE id = ?',
+            [split.sessionId],
+          )
           yield* checkScanAbort(signal)
 
           const decodedRow = decodeSessionRow(rows[0])
@@ -382,13 +352,10 @@ function discoverFromDb(dbPath: string, context?: ProviderScanContext) {
 
       const db = acquired.database.db
       const result = yield* Effect.result(
-        Effect.try({
-          try: () =>
-            db.query(
-              'SELECT id, working_dir, accumulated_input_tokens, accumulated_output_tokens FROM sessions ORDER BY updated_at DESC',
-            ),
-          catch: cause => databaseError('read', cause),
-        }),
+        sqlite.query(
+          db,
+          'SELECT id, working_dir, accumulated_input_tokens, accumulated_output_tokens FROM sessions ORDER BY updated_at DESC',
+        ),
       )
       yield* checkScanAbort(context?.signal)
       if (Result.isFailure(result)) {

@@ -12,12 +12,8 @@ import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/f
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import {
-  isSqliteAvailable,
-  isSqliteBusyError,
-  openDatabase,
-  type SqliteDatabase,
-} from '@/infrastructure/ingestion/sqlite.js'
+import { isSqliteAvailable, isSqliteBusyError, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { makeProviderSqlite, toError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ToolCall } from '@/core/domain/observations/types.js'
 import type {
@@ -131,36 +127,8 @@ function selectRecordedCost(costs: RecordedCosts): Result.Result<number | null, 
   return Result.succeed(null)
 }
 
-class HermesDatabaseError extends Schema.TaggedError<HermesDatabaseError>()('HermesDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function databaseError(operation: HermesDatabaseError['operation'], cause: unknown): HermesDatabaseError {
-  const error = toError(cause)
-  return new HermesDatabaseError({ operation, cause: error, message: error.message })
-}
-
-const sourceRows = Effect.fnUntraced(function* <A>(
-  path: string,
-  read: (db: SqliteDatabase) => A,
-): Effect.fn.Return<A, HermesDatabaseError> {
-  const readResult = yield* Effect.acquireUseRelease(
-    Effect.try({
-      try: () => openDatabase(path),
-      catch: cause => databaseError('open', cause),
-    }),
-    db => Effect.result(Effect.try({ try: () => read(db), catch: cause => databaseError('read', cause) })),
-    db => Effect.try({ try: () => db.close(), catch: cause => databaseError('close', cause) }),
-  )
-  if (Result.isFailure(readResult)) return yield* Effect.fail(readResult.failure)
-  return readResult.success
-})
+const sqlite = makeProviderSqlite('hermes')
+const sourceRows = sqlite.withDatabase
 
 const toolNameMap: Record<string, string> = {
   terminal: 'Bash',
@@ -444,7 +412,7 @@ const discoverFromDb = Effect.fn('discoverHermesSessionsFromDb')(function* (
        LIMIT 10000`,
     )
   }).pipe(
-    Effect.catchTag('HermesDatabaseError', error => {
+    Effect.catchTag('ProviderDatabaseError', error => {
       if (error.operation === 'close' || (error.operation === 'read' && isSqliteBusyError(error.cause))) {
         return Effect.fail(toError(error.cause))
       }
@@ -530,7 +498,7 @@ function createParser(
       )
       return { rows, messages }
     }).pipe(
-      Effect.catchTag('HermesDatabaseError', error => {
+      Effect.catchTag('ProviderDatabaseError', error => {
         if (error.operation === 'open') {
           reportProviderIssue('hermes', fileErrorCode(error.cause, 'db-open-failed'))
           return Effect.succeed(null)
