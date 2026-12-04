@@ -60,16 +60,16 @@ export function stripDelegations(
 }
 
 /**
- * Queued prompts a person can act on. A delegation wake that is not paused delivers itself when the parent
- * Run is free, so it is left out of the list; a paused one stays because Resume lives on its row.
+ * Queued prompts a person can act on. A delegation wake or a message from another chat that is not paused delivers
+ * itself when the Run is free, so it is left out of the list; a paused one stays because Resume lives on its row.
  * `queueIndex` is the place in the full queue and `number` the place in the shown list.
  */
 export function visibleQueuedFollowUps<
-  T extends { readonly origin?: 'user' | 'delegation' | undefined; readonly held?: boolean | undefined },
+  T extends { readonly origin?: 'user' | 'delegation' | 'chat' | undefined; readonly held?: boolean | undefined },
 >(items: readonly T[]): readonly { readonly item: T; readonly queueIndex: number; readonly number: number }[] {
   const shown: { item: T; queueIndex: number; number: number }[] = []
   items.forEach((item, queueIndex) => {
-    if (item.origin === 'delegation' && item.held !== true) return
+    if ((item.origin === 'delegation' || item.origin === 'chat') && item.held !== true) return
     shown.push({ item, queueIndex, number: shown.length + 1 })
   })
   return shown

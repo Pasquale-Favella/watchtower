@@ -1,5 +1,7 @@
 import type { UrlTransform } from 'streamdown'
 
+import { parseChatLinkHref } from '@/shared/chat-links.js'
+
 const embeddedImagePattern = /^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,[a-z\d+/=\s]+$/i
 const rasterImagePath = /\.(?:png|jpe?g|gif|webp|avif|bmp)$/i
 
@@ -71,6 +73,8 @@ export const markdownUrlTransform: UrlTransform = (value, key) => {
   if (key === 'src' && isEmbeddedMarkdownImage(value)) return value
   if (key === 'src' && isLocalImageReference(value)) return value
   if (key === 'href' && /^#[\w-]+$/.test(value)) return value
+  // A chat link renders as a chip that opens the chat; the workspace supplies the chip.
+  if (key === 'href' && parseChatLinkHref(value)) return value
   if (key === 'href' && isFileReference(value)) return value
   return undefined
 }

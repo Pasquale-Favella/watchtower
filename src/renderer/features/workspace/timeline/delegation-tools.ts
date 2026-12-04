@@ -1,9 +1,13 @@
 import type { ToolBlock } from './work-log.js'
 
-const delegationToolPattern = /^(?:(?:mcp__)?watchtower-orchestrator(?:__|\s*[:/]\s*))?delegation_([a-z]+)$/i
+const delegationToolPattern = /^(?:(?:mcp__)?watchtower-orchestrator(?:__|\s*[:/]\s*))?(delegation|chat)_([a-z]+)$/i
 
+/** The verb of an orchestration tool: `start` for delegation_start, `chat-send` for chat_send. */
 export function delegationToolVerb(name: string): string | undefined {
-  return delegationToolPattern.exec(name.trim())?.[1]?.toLowerCase()
+  const match = delegationToolPattern.exec(name.trim())
+  const verb = match?.[2]?.toLowerCase()
+  if (!verb) return undefined
+  return match?.[1]?.toLowerCase() === 'chat' ? `chat-${verb}` : verb
 }
 
 const checking = {
@@ -35,6 +39,18 @@ const sentences: Readonly<Record<string, Record<Exclude<ToolBlock['status'], 'un
     running: 'Checking delegation targets',
     completed: 'Checked delegation targets',
     failed: "Couldn't check delegation targets",
+  },
+  'chat-list': { running: 'Listing chats', completed: 'Listed chats', failed: "Couldn't list chats" },
+  'chat-read': { running: 'Reading a chat', completed: 'Read a chat', failed: "Couldn't read a chat" },
+  'chat-send': {
+    running: 'Messaging another chat',
+    completed: 'Messaged another chat',
+    failed: "Couldn't message another chat",
+  },
+  'chat-wait': {
+    running: 'Waiting for another chat',
+    completed: 'Waited for another chat',
+    failed: "Couldn't wait for another chat",
   },
 }
 

@@ -16,6 +16,7 @@ import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 
+import { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import { DelegationService, type DelegationServiceOptions } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService, ExecutionServiceError } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
@@ -569,6 +570,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         const delegationBox: {
           coordinator?: DelegationCoordinator['Service'] | undefined
           delegations?: DelegationService['Service'] | undefined
+          chats?: ChatMessageService['Service'] | undefined
         } = {}
         const composeSession = (
           context: AgentSessionContext,
@@ -578,7 +580,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             // Coaching never delegates: a Coach session gets no orchestrator endpoint.
             if (!context.runId || !options.runOrchestration || context.projectId === COACH_PROJECT_ID) return prepared
             const delegations = delegationBox.delegations
-            if (!delegations)
+            const chats = delegationBox.chats
+            if (!delegations || !chats)
               return yield* new AgentDriverError({ code: 'invalid-state', message: 'Orchestration is not ready.' })
             const endpoint = yield* acquireOrchestratorMcp({
               caller: {
@@ -589,6 +592,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                 accessMode: context.accessMode ?? DEFAULT_AGENT_ACCESS_MODE,
               },
               delegations,
+              chats,
               run: options.runOrchestration,
             })
             const stdio = options.orchestratorStdio?.(endpoint)
@@ -639,10 +643,18 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                     delegationBox.coordinator ? delegationBox.coordinator.observe(event) : Effect.void,
                   ),
                 ),
+                // A chat_wait on this Task reads the chat again when one of its events commits.
+                Effect.andThen(
+                  Effect.suspend(() => (delegationBox.chats ? delegationBox.chats.observe(event) : Effect.void)),
+                ),
               ),
             onRunFinished: claim =>
               Effect.suspend(() =>
                 delegationBox.coordinator ? delegationBox.coordinator.runFinished(claim) : Effect.void,
+              ).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => (delegationBox.chats ? delegationBox.chats.runFinished(claim) : Effect.void)),
+                ),
               ),
           }),
           serviceScope,
@@ -670,6 +682,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             ),
           ...(options.createWorktree ? { createWorktree: options.createWorktree } : {}),
         }).pipe(
+          Layer.merge(ChatMessageService.layer({ ownerEpoch })),
           Layer.provideMerge(DelegationCoordinator.layer),
           Layer.provide(Layer.merge(layers, Layer.succeed(ExecutionService, service))),
         )
@@ -678,6 +691,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         )
         delegationBox.coordinator = Context.get(delegationContext, DelegationCoordinator)
         delegationBox.delegations = Context.get(delegationContext, DelegationService)
+        delegationBox.chats = Context.get(delegationContext, ChatMessageService)
         // Settle children whose Runs ended while the app was closed, and deliver wakes that were due.
         yield* delegationBox.coordinator.recover(ownerEpoch).pipe(Effect.catch(() => Effect.void))
         execution = {

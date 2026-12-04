@@ -1,5 +1,5 @@
 import { differenceInMinutes } from 'date-fns'
-import { Archive, ArchiveRestore, Pencil } from 'lucide-react'
+import { Archive, ArchiveRestore, Link2, Pencil } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
@@ -7,6 +7,7 @@ import { Input } from '@/renderer/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
 import { cn } from '@/renderer/shared/lib/utils'
+import { CHAT_DRAG_TYPE, chatDragData, chatLinkToken } from '@/shared/chat-links.js'
 import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
 import type { sidebarTaskPresentation } from '../delegation/sidebar-delegation.js'
@@ -163,6 +164,19 @@ export function SidebarTaskRow({
     }
   }
 
+  // A chat link pasted into a composer becomes a chat chip; pasted into any Markdown, it names this chat.
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(chatLinkToken(task.title, { taskId: task.id }).trimEnd())
+    } catch (cause) {
+      showErrorToast(
+        `workspace:copy-chat-link:${task.id}`,
+        "Couldn't copy chat link",
+        cause instanceof Error ? cause.message : 'The clipboard is unavailable.',
+      )
+    }
+  }
+
   return (
     <li ref={attachRow} className="group/task relative list-none rounded-md">
       <div className="relative flex items-center">
@@ -191,6 +205,13 @@ export function SidebarTaskRow({
               render={
                 <button
                   type="button"
+                  draggable
+                  onDragStart={event => {
+                    // Dropped on a composer, the chat becomes a chat chip; dropped elsewhere, it is a chat link.
+                    event.dataTransfer.effectAllowed = 'copy'
+                    event.dataTransfer.setData(CHAT_DRAG_TYPE, chatDragData(task.title, { taskId: task.id }))
+                    event.dataTransfer.setData('text/plain', chatLinkToken(task.title, { taskId: task.id }).trimEnd())
+                  }}
                   onClick={() => onSelectTask(task.id, task.projectId)}
                   aria-current={selected ? 'page' : undefined}
                   aria-label={`${task.title}, ${projectLabel}, ${tooltipState}, last activity ${activityTime}`}
@@ -253,6 +274,25 @@ export function SidebarTaskRow({
               slim ? 'top-1/2 -translate-y-1/2' : 'top-1',
             )}
           >
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={`Copy link to chat ${task.title}`}
+                    onClick={() => void copyLink()}
+                    className="size-7"
+                  />
+                }
+              >
+                <Link2 className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={8}>
+                Copy chat link
+              </TooltipContent>
+            </Tooltip>
             <Tooltip>
               <TooltipTrigger
                 render={

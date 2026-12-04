@@ -38,7 +38,17 @@ export function useWorkspaceNavigation() {
     [update],
   )
 
-  return { navigation, selectProject, selectTask, selectConversation }
+  /** Opens a chat, switching Project when the chat belongs to another one. */
+  const openChat = useCallback(
+    (chat: {
+      readonly projectId: ProjectId
+      readonly taskId: TaskId
+      readonly conversationId?: ConversationId | null
+    }) => update({ projectId: chat.projectId, taskId: chat.taskId, conversationId: chat.conversationId ?? null }),
+    [update],
+  )
+
+  return { navigation, selectProject, selectTask, selectConversation, openChat }
 }
 
 /**

@@ -11,9 +11,11 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/renderer/components/ui/popover.js'
+import { parseChatLinkHref } from '@/shared/chat-links.js'
 import { promptReferenceKind } from '@/shared/prompt-links.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
 
+import { ChatReferenceChip } from './ChatReferenceChip.js'
 import { commandPromptToken } from './prompt-editor.js'
 import { PromptMessageAttachmentsContext } from './prompt-message-context.js'
 import { basenameOfPath, modelMentionParts, referenceLabel, splitPromptTokens } from './prompt-tokens.js'
@@ -56,8 +58,13 @@ function fileLinkPath(node: MarkdownNode): string | null {
   return path && linkLabel(node) === basenameOfPath(path) ? path : null
 }
 
-/** A chat or pull request snapshot link keeps its typed label; the snapshot path stays in the token for the agent. */
+/**
+ * A chat link, or a chat or pull request snapshot link, keeps its typed label; the destination stays in the token for
+ * the agent.
+ */
 function referenceLinkUrl(node: MarkdownNode): string | null {
+  if (node.url && parseChatLinkHref(node.url))
+    return tokenUrl('conversation', JSON.stringify([linkLabel(node), node.url]))
   const path = decodedLinkPath(node)
   const kind = path ? promptReferenceKind(path) : null
   if (!path || !kind) return null
@@ -217,6 +224,8 @@ function PromptMessageLink({
   }
   if (reference.kind === 'conversation' || reference.kind === 'pullRequest') {
     const [label, path] = referenceParts(reference.value)
+    const chat = parseChatLinkHref(path)
+    if (chat) return <ChatReferenceChip target={chat} label={label} />
     return <PromptReferenceChip kind={reference.kind} label={label} path={path} />
   }
   const label = reference.kind === 'file' ? basenameOfPath(reference.value) : reference.value

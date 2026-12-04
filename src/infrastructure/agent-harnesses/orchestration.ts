@@ -5,7 +5,8 @@ import type { AgentAccessMode, AgentToolMetadata } from '@/shared/schemas/execut
 /** The server name every harness registers the orchestrator endpoint under. */
 export const ORCHESTRATOR_MCP_SERVER = 'watchtower-orchestrator'
 
-const TOOL_PREFIX = 'delegation_'
+const TOOL_PREFIXES = ['delegation_', 'chat_'] as const
+const hasToolPrefix = (tool: string): boolean => TOOL_PREFIXES.some(prefix => tool.startsWith(prefix))
 
 /** Tools that only read delegation state. Drivers may allow them without an approval prompt. */
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -13,20 +14,24 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'delegation_status',
   'delegation_read',
   'delegation_list',
+  'chat_list',
+  'chat_read',
+  'chat_wait',
 ])
 
 /** Claude names MCP tools `mcp__<server>__<tool>`. */
 const claudePrefix = `mcp__${ORCHESTRATOR_MCP_SERVER}__`
 export const claudeOrchestratorToolName = (tool: string): string => `${claudePrefix}${tool}`
 
-export const isClaudeOrchestratorTool = (name: string): boolean => name.startsWith(`${claudePrefix}${TOOL_PREFIX}`)
+export const isClaudeOrchestratorTool = (name: string): boolean =>
+  name.startsWith(claudePrefix) && hasToolPrefix(name.slice(claudePrefix.length))
 
 export const isClaudeReadOnlyOrchestratorTool = (name: string): boolean =>
   name.startsWith(claudePrefix) && READ_ONLY_TOOLS.has(name.slice(claudePrefix.length))
 
 /** Codex reports the MCP server on each tool item. */
 export const isCodexOrchestratorTool = (server: string | undefined, tool: string | undefined): boolean =>
-  server === ORCHESTRATOR_MCP_SERVER && tool !== undefined && tool.startsWith(TOOL_PREFIX)
+  server === ORCHESTRATOR_MCP_SERVER && tool !== undefined && hasToolPrefix(tool)
 
 const referenceOutput = Schema.fromJsonString(
   Schema.Struct({ id: Schema.String, childTaskId: Schema.optionalKey(Schema.String) }),
@@ -86,6 +91,10 @@ const ORCHESTRATOR_TOOLS = [
   'delegation_cancel',
   // Kept so a call recorded before status absorbed the listing still reads as an orchestration call.
   'delegation_list',
+  'chat_list',
+  'chat_read',
+  'chat_send',
+  'chat_wait',
 ] as const
 
 /**

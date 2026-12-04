@@ -7,7 +7,7 @@ import {
   ledgerInstructions,
   withAcpInstructions,
 } from '@/infrastructure/agent-harnesses/ledger-instructions.js'
-import { orchestrationInstructions } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
+import { orchestratorGuidance } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
 
 describe('ledger instructions', () => {
   it('ships one lean coaching and skill-authoring block per harness under the budget', () => {
@@ -48,11 +48,9 @@ describe('ledger instructions', () => {
     expect(endpointInstructions('claude', undefined)).toBeUndefined()
     expect(endpointInstructions('claude', [{ name: 'watchtower-browser' }])).toBeUndefined()
     expect(endpointInstructions('claude', [{ name: 'watchtower-ledger' }])).toBe(ledgerInstructions('claude'))
-    expect(endpointInstructions('codex', [{ name: 'watchtower-orchestrator' }])).toBe(
-      orchestrationInstructions('codex'),
-    )
+    expect(endpointInstructions('codex', [{ name: 'watchtower-orchestrator' }])).toBe(orchestratorGuidance('codex'))
     expect(endpointInstructions('acp', [{ name: 'watchtower-orchestrator' }, { name: 'watchtower-ledger' }])).toBe(
-      `${ledgerInstructions('acp')}\n\n${orchestrationInstructions('acp')}`,
+      `${ledgerInstructions('acp')}\n\n${orchestratorGuidance('acp')}`,
     )
   })
 

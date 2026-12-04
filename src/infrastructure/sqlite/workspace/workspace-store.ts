@@ -21,6 +21,8 @@ import {
   UnsupportedLedgerSchemaVersion,
 } from '@/infrastructure/sqlite/sqlite-migrations.js'
 import { searchPromptConversations } from '@/infrastructure/sqlite/workspace/prompt-conversation-search.js'
+import { repairCutTitle } from '@/shared/lib/task-title.js'
+import { chatMessageSenderSchema } from '@/shared/schemas/chat-messages.js'
 import {
   type DelegationList,
   delegationPendingRequestSchema,
@@ -419,6 +421,54 @@ const migrations = [
         CREATE UNIQUE INDEX IF NOT EXISTS index_side_chat_bring_back_pending
           ON workspace_side_chat_bring_back (parent_conversation_id) WHERE status = 'pending';
       `)
+    }),
+  },
+  {
+    version: 18,
+    name: 'chat_messages',
+    // SQLite cannot widen a CHECK constraint in place, so the message table is rebuilt with the `chat` origin and the
+    // sender column. No table references workspace_message and it has no indexes of its own.
+    up: executeSqliteScript(`
+      CREATE TABLE workspace_message_next (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),
+        conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        attachments TEXT NOT NULL DEFAULT '[]',
+        origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'delegation', 'chat')),
+        delegation_id TEXT,
+        chat_sender TEXT
+      );
+      INSERT INTO workspace_message_next (id, run_id, conversation_id, role, content, created_at, attachments, origin, delegation_id)
+        SELECT id, run_id, conversation_id, role, content, created_at, attachments, origin, delegation_id FROM workspace_message;
+      DROP TABLE workspace_message;
+      ALTER TABLE workspace_message_next RENAME TO workspace_message;
+    `),
+  },
+  {
+    version: 19,
+    name: 'plain_reference_titles',
+    // Titles were cut from the first prompt line, which could stop in the middle of a reference link. Titles now show a
+    // reference by its label; existing ones are repaired once. A delegation cut its title at 80 characters, so anything
+    // that long may have been cut.
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      for (const table of ['workspace_task', 'workspace_conversation', 'workspace_delegation'] as const) {
+        const rows = (yield* sql.unsafe(
+          `SELECT id, json_extract(payload, '$.title') AS title FROM ${table} WHERE json_extract(payload, '$.title') LIKE '%[%'`,
+        )) as ReadonlyArray<{ readonly id: string; readonly title: string | null }>
+        for (const row of rows) {
+          if (!row.title) continue
+          const repaired = repairCutTitle(row.title, 80)
+          if (repaired && repaired !== row.title)
+            yield* sql.unsafe(`UPDATE ${table} SET payload = json_set(payload, '$.title', ?) WHERE id = ?`, [
+              repaired,
+              row.id,
+            ])
+        }
+      }
     }),
   },
 ] as const
@@ -1464,7 +1514,7 @@ const makeService = Effect.gen(function* () {
               failure: null,
             }
             yield* sql`INSERT INTO workspace_agent_run (id, task_id, checkout_id, generation, status, submitted_at, payload) VALUES (${run.id}, ${run.taskId}, ${command.checkoutId}, ${run.generation}, 'queued', ${run.submittedAt}, ${encode(run)})`
-            yield* sql`INSERT INTO workspace_message (id, run_id, conversation_id, role, content, created_at, origin, delegation_id) VALUES (${`user:${run.id}`}, ${run.id}, ${command.conversationId}, 'user', ${command.prompt}, ${command.issuedAt}, ${command.origin ?? 'user'}, ${command.delegationId ?? null})`
+            yield* sql`INSERT INTO workspace_message (id, run_id, conversation_id, role, content, created_at, origin, delegation_id, chat_sender) VALUES (${`user:${run.id}`}, ${run.id}, ${command.conversationId}, 'user', ${command.prompt}, ${command.issuedAt}, ${command.origin ?? 'user'}, ${command.delegationId ?? null}, ${command.origin === 'chat' && command.chatSender ? encode(command.chatSender) : null})`
             yield* sql`INSERT INTO workspace_dispatch_intent (run_id, task_id, provisional_session_id, conversation_id, driver_id, connection_id, checkout_id, generation, prompt, model_id, mode_id, access_mode, requested_native_session_id, state) VALUES (${run.id}, ${command.taskId}, ${command.provisionalAgentSessionId}, ${command.conversationId}, ${command.driverId}, ${command.connectionId}, ${command.checkoutId}, ${command.generation}, ${command.prompt}, ${command.modelId ?? null}, ${command.modeId ?? null}, ${command.accessMode ?? DEFAULT_AGENT_ACCESS_MODE}, ${command.nativeSessionId ?? null}, 'pending')`
             yield* sql`UPDATE workspace_dispatch_intent SET attachments = ${encode(command.attachments ?? [])}, config_values = ${encode(command.configValues ?? {})} WHERE run_id = ${run.id}`
             yield* sql`UPDATE workspace_message SET attachments = ${encode(command.attachments ?? [])} WHERE run_id = ${run.id}`
@@ -2499,7 +2549,11 @@ const makeService = Effect.gen(function* () {
                 safeError('membership-conflict', 'Steering does not match the current generation or native turn'),
               )
             yield* sql`INSERT INTO workspace_steer_intent (command_id, run_id, state, payload) VALUES (${command.commandId}, ${command.runId}, 'pending', ${encode({ ...command, state: 'pending' })})`
-            yield* appendEvent(run, 'steerRecorded', command.issuedAt, { commandId: command.commandId })
+            yield* appendEvent(run, 'steerRecorded', command.issuedAt, {
+              commandId: command.commandId,
+              // A chat message delivered mid-turn keeps its sender and text, so the timeline shows it where it arrived.
+              ...(command.chatSender ? { chatSender: command.chatSender, message: command.message } : {}),
+            })
             return yield* saveReceipt('recordSteer', command)
           }),
         )
@@ -2859,6 +2913,10 @@ const makeService = Effect.gen(function* () {
               // A queued delegation wake keeps its origin through promotion.
               ...(followUp.origin === 'delegation'
                 ? { origin: 'delegation' as const, delegationId: followUp.delegationId }
+                : {}),
+              // A chat message keeps its sender through promotion.
+              ...(followUp.origin === 'chat' && followUp.chatSender
+                ? { origin: 'chat' as const, chatSender: followUp.chatSender }
                 : {}),
             })
             if (receipt.replayed)
@@ -3957,7 +4015,7 @@ const makeService = Effect.gen(function* () {
               for (let index = 0; index < limit; index += 1) {
                 if (beforeSequence < 1) break
                 const rows =
-                  yield* sql`SELECT e.sequence, e.schema_version, e.kind, e.run_id, e.task_id, e.generation, e.occurred_at, e.payload, m.id AS message_id, m.content AS message_content, m.created_at AS message_created_at, m.attachments AS message_attachments, m.origin AS message_origin, d.payload AS message_delegation FROM workspace_execution_event e JOIN workspace_dispatch_intent i ON i.run_id = e.run_id LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued' LEFT JOIN workspace_delegation d ON d.id = m.delegation_id WHERE i.conversation_id = ${conversationId} AND e.sequence <= ${beforeSequence} AND e.sequence <= ${highWatermark} ORDER BY e.sequence DESC LIMIT 1`
+                  yield* sql`SELECT e.sequence, e.schema_version, e.kind, e.run_id, e.task_id, e.generation, e.occurred_at, e.payload, m.id AS message_id, m.content AS message_content, m.created_at AS message_created_at, m.attachments AS message_attachments, m.origin AS message_origin, m.chat_sender AS message_chat_sender, d.payload AS message_delegation FROM workspace_execution_event e JOIN workspace_dispatch_intent i ON i.run_id = e.run_id LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued' LEFT JOIN workspace_delegation d ON d.id = m.delegation_id WHERE i.conversation_id = ${conversationId} AND e.sequence <= ${beforeSequence} AND e.sequence <= ${highWatermark} ORDER BY e.sequence DESC LIMIT 1`
                 const row = rows[0] as Record<string, unknown> | undefined
                 if (!row) break
                 const storedEvent = yield* decodeStoredEvent(row)
@@ -4012,7 +4070,7 @@ const makeService = Effect.gen(function* () {
             let cursor = afterSequence
             for (let index = 0; index < limit; index += 1) {
               const rows =
-                yield* sql`SELECT e.sequence, e.schema_version, e.kind, e.run_id, e.task_id, e.generation, e.occurred_at, e.payload, m.id AS message_id, m.content AS message_content, m.created_at AS message_created_at, m.attachments AS message_attachments, m.origin AS message_origin, d.payload AS message_delegation FROM workspace_execution_event e JOIN workspace_dispatch_intent i ON i.run_id = e.run_id LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued' LEFT JOIN workspace_delegation d ON d.id = m.delegation_id WHERE i.conversation_id = ${conversationId} AND e.sequence > ${cursor} AND e.sequence <= ${highWatermark} ORDER BY e.sequence LIMIT 1`
+                yield* sql`SELECT e.sequence, e.schema_version, e.kind, e.run_id, e.task_id, e.generation, e.occurred_at, e.payload, m.id AS message_id, m.content AS message_content, m.created_at AS message_created_at, m.attachments AS message_attachments, m.origin AS message_origin, m.chat_sender AS message_chat_sender, d.payload AS message_delegation FROM workspace_execution_event e JOIN workspace_dispatch_intent i ON i.run_id = e.run_id LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued' LEFT JOIN workspace_delegation d ON d.id = m.delegation_id WHERE i.conversation_id = ${conversationId} AND e.sequence > ${cursor} AND e.sequence <= ${highWatermark} ORDER BY e.sequence LIMIT 1`
               const row = rows[0] as Record<string, unknown> | undefined
               if (!row) break
               const storedEvent = yield* decodeStoredEvent(row)
@@ -4233,6 +4291,11 @@ const makeService = Effect.gen(function* () {
 
   /** Wake messages carry their origin and a bounded summary of the Delegated Task; ordinary messages add nothing. */
   const messageOriginFields = Effect.fnUntraced(function* (row: Record<string, unknown>) {
+    if (row.message_origin === 'chat' && row.message_chat_sender != null)
+      return {
+        origin: 'chat' as const,
+        chatSender: yield* decodeJson(chatMessageSenderSchema)(String(row.message_chat_sender)),
+      }
     if (row.message_origin !== 'delegation' || row.message_delegation == null) return {}
     const record = yield* decodeJson(delegationRecordSchema)(String(row.message_delegation))
     return {

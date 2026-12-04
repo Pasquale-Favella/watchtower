@@ -1,6 +1,7 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { chatMessageSenderSchema } from '@/shared/schemas/chat-messages.js'
 import type { DelegationWakeMessage } from '@/shared/schemas/delegation.js'
 import {
   type AgentDriverEvent,
@@ -131,6 +132,13 @@ function requestOutcome(decision: AgentRequestDecision): ConversationRequestOutc
       return 'answered'
   }
 }
+
+/** The data of a steer that delivered another chat's message. Other steers carry only their command id. */
+const chatSteerDataSchema = Schema.Struct({
+  commandId: Schema.String,
+  chatSender: chatMessageSenderSchema,
+  message: Schema.String,
+})
 
 export interface ConversationUserMessage {
   readonly kind: 'user'
@@ -453,6 +461,29 @@ export function projectConversationView(
       }
       if (sessionId) previousNativeSessionId = sessionId
       if (context?.connectionId) previousConnectionId = context.connectionId
+    }
+    if (event.kind === 'steerRecorded') {
+      // A chat message steered into a running turn shows where the agent received it, as that chat's message.
+      const steered = Schema.decodeUnknownOption(chatSteerDataSchema)(event.data)
+      const id = Option.isSome(steered) ? `steer:${steered.value.commandId}` : undefined
+      if (Option.isSome(steered) && id && !users.has(id)) {
+        const user: ConversationUserMessage = {
+          kind: 'user',
+          id: `message:${id}`,
+          sequence: event.sequence,
+          message: {
+            id,
+            content: steered.value.message,
+            createdAt: event.occurredAt,
+            origin: 'chat',
+            chatSender: steered.value.chatSender,
+          },
+        }
+        users.set(id, user)
+        entries.push(user)
+        lastTurn.current = null
+      }
+      if (Option.isSome(steered)) continue
     }
     const message = item.userMessage
     if (message?.origin === 'delegation' && message.delegation?.childTaskId !== event.taskId) {

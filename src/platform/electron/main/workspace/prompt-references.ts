@@ -211,7 +211,7 @@ export function createPromptReferenceFiles(directory: string) {
     name: string,
     label: string,
     content: string,
-  ): Promise<{ readonly text: string }> {
+  ): Promise<{ readonly text: string; readonly path: string }> {
     if (Buffer.byteLength(content) > MAX_REFERENCE_BYTES) throw new Error('The context snapshot exceeds 2 MiB.')
     const hash = createHash('sha256').update(content).digest('hex')
     const path = join(directory, hash, promptReferenceFileName(kind, name))
@@ -219,7 +219,8 @@ export function createPromptReferenceFiles(directory: string) {
     await writeFile(path, content, { flag: 'wx', mode: 0o600 }).catch(cause => {
       if (!(cause instanceof Error && 'code' in cause && cause.code === 'EEXIST')) throw cause
     })
-    return { text: promptReferenceToken(label, path.replaceAll('\\', '/')) }
+    const normalized = path.replaceAll('\\', '/')
+    return { text: promptReferenceToken(label, normalized), path: normalized }
   }
   const conversation = Effect.fn('PromptReferences.conversation')(function* (
     store: WorkspaceStore['Service'],

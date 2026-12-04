@@ -116,6 +116,7 @@ import {
   sourceControlSettingsStoreLayer,
 } from '@/platform/electron/main/source-control-settings-store.js'
 import { AppUpdates, updatesLayer } from '@/platform/electron/main/updates.js'
+import { withChatReferences } from '@/platform/electron/main/workspace/chat-references.js'
 import {
   type CheckoutPathFailure,
   guardGitCheckoutPath,
@@ -302,6 +303,9 @@ const workspaceHostLayer = Layer.effect(
   Effect.gen(function* () {
     const snapshot = yield* HarnessSnapshot
     const sideChatStorage = yield* SideChatPersistence
+    const chatReferenceFiles = createPromptReferenceFiles(
+      join(app.getPath('userData'), 'workspace', PROMPT_REFERENCE_DIRECTORY),
+    )
     const installationGate = yield* HarnessInstallationGate
     const setupActivity = yield* HarnessSetupActivity
     const scope = yield* Effect.acquireRelease(Scope.make(), scope =>
@@ -399,6 +403,8 @@ const workspaceHostLayer = Layer.effect(
               () =>
                 new AgentDriverError({ code: 'invalid-state', message: 'The side chat context could not be read.' }),
             ),
+            // Cited chats are named for the agent to read; an unreadable chat is marked unavailable, never fatal.
+            Effect.flatMap(prompt => withChatReferences(prompt, store, chatReferenceFiles)),
           ),
         resolveAttachments: references =>
           Effect.tryPromise({

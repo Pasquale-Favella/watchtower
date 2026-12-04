@@ -14,6 +14,7 @@ import * as Scope from 'effect/Scope'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import type { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import { type DelegationCallerScope, DelegationService } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
@@ -185,6 +186,7 @@ const bindEndpoint = async (caller: DelegationCallerScope) => {
     acquireOrchestratorMcp({
       caller,
       delegations,
+      chats: {} as ChatMessageService['Service'],
       run: effect => runtime.runPromise(effect),
     }).pipe(Scope.provide(scope)),
   )
@@ -230,6 +232,10 @@ describe('orchestrator MCP endpoint over the real delegation service', () => {
       'delegation_read',
       'delegation_send',
       'delegation_cancel',
+      'chat_list',
+      'chat_read',
+      'chat_send',
+      'chat_wait',
     ])
     const byName = new Map(listed.tools.map(tool => [tool.name, tool]))
     expect(byName.get('delegation_capabilities')?.inputSchema).toEqual(

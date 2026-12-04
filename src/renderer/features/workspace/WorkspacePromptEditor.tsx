@@ -1,7 +1,7 @@
 import { Extension, type JSONContent, mergeAttributes, Node } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { Plugin as ProseMirrorPlugin } from '@tiptap/pm/state'
-import { Plugin } from '@tiptap/pm/state'
+import { Plugin, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { EditorContent, type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
@@ -14,6 +14,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/renderer/components/ui/popover.js'
+import { CHAT_DRAG_TYPE } from '@/shared/chat-links.js'
 import { promptAnnotationLabel } from '@/shared/prompt-annotations.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
 
@@ -820,6 +821,16 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
           return event.defaultPrevented
         },
         handlePaste: (_view, event) => propsRef.current.onPaste(event),
+        // A dragged chat or file reference is inserted by the composer as a chip. The editor only moves the caret to
+        // the drop point, so the chip lands there and the dragged text is not inserted a second time.
+        handleDrop: (view, event) => {
+          const types = event.dataTransfer?.types ?? []
+          if (!types.includes(CHAT_DRAG_TYPE) && !types.includes('application/x-watchtower-file-reference'))
+            return false
+          const at = view.posAtCoords({ left: event.clientX, top: event.clientY })
+          if (at) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at.pos)))
+          return true
+        },
         clipboardTextSerializer: slice =>
           slice.content.textBetween(0, slice.content.size, '\n', node => tokenSource(node)),
       },

@@ -1,11 +1,19 @@
 import { ExternalLinkIcon, ImageIcon } from 'lucide-react'
-import { type AnchorHTMLAttributes, type ImgHTMLAttributes, useContext, useState } from 'react'
+import {
+  type AnchorHTMLAttributes,
+  type ImgHTMLAttributes,
+  isValidElement,
+  type ReactNode,
+  useContext,
+  useState,
+} from 'react'
 import type { ExtraProps } from 'streamdown'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/renderer/components/ui/dialog'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
+import { parseChatLinkHref } from '@/shared/chat-links.js'
 
 import { isEmbeddedMarkdownImage, isExternalMarkdownUrl, markdownFilePath, markdownImagePath } from './markdown-url'
 import { MarkdownNavigationContext } from './MarkdownNavigation'
@@ -20,6 +28,8 @@ export function MarkdownLink({
   void _node
   const { openExternal } = useNativeStore()
   const navigation = useContext(MarkdownNavigationContext)
+  const chat = href ? parseChatLinkHref(href) : null
+  if (chat) return <>{navigation.renderChatLink?.(chat, textOf(children)) ?? <span>{children}</span>}</>
   const filePath = href ? markdownFilePath(href, navigation.workspacePath) : undefined
   const fileLink = filePath !== undefined && navigation.openFile !== undefined
   if (!href || (!href.startsWith('#') && !isExternalMarkdownUrl(href) && !fileLink)) return <span>{children}</span>
@@ -57,6 +67,14 @@ export function MarkdownLink({
       }
     />
   )
+}
+
+/** The plain text of a link's children, used as a chat chip's fallback label. */
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (isValidElement<{ readonly children?: ReactNode }>(node)) return textOf(node.props.children)
+  return ''
 }
 
 export function MarkdownImage({
