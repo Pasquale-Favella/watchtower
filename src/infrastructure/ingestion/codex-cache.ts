@@ -1,4 +1,3 @@
-import { randomBytes } from 'crypto'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as Schema from 'effect/Schema'
@@ -7,7 +6,8 @@ import { join } from 'path'
 
 import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 import { resolveCacheDir } from '@/infrastructure/config/environment.js'
-import { isRecoverableCacheFailure, writeCacheTempFileEffect } from '@/infrastructure/ingestion/cache-file-write.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
+import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-file-write.js'
 import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 
 // v4: attribute MCP calls emitted as event_msg/mcp_tool_call_end (issue #478).
@@ -158,15 +158,6 @@ export const flushCodexCacheEffect = Effect.fn('flushCodexCacheEffect')(
     const originalFiles = { ...original.files }
     const cache = { ...original, files: { ...originalFiles } }
     const missing = new Set<string>()
-    let tempPath: string | undefined
-    const cleanup = Effect.gen(function* () {
-      if (tempPath) {
-        const current = tempPath
-        tempPath = undefined
-        yield* Effect.uninterruptible(fs.remove(current, { force: true })).pipe(Effect.catch(() => Effect.void))
-      }
-    })
-    yield* Effect.addFinalizer(() => cleanup)
     for (const path of Object.keys(cache.files)) {
       yield* abortCheck(signal)
       const exists = yield* fingerprintEffect(path).pipe(
@@ -182,21 +173,10 @@ export const flushCodexCacheEffect = Effect.fn('flushCodexCacheEffect')(
     const dir = getCacheDir()
     yield* Effect.uninterruptible(fs.makeDirectory(dir, { recursive: true }))
     yield* abortCheck(signal)
-    const finalPath = getCachePath()
-    const temporaryPath = `${finalPath}.${randomBytes(8).toString('hex')}.tmp`
-    tempPath = temporaryPath
     const encoded = yield* Schema.encodeUnknownEffect(resultCacheSchema)(cache)
     const payload = JSON.stringify(encoded)
     yield* abortCheck(signal)
-    yield* writeCacheTempFileEffect(fs, temporaryPath, payload, signal)
-    yield* abortCheck(signal)
-    const temporary = tempPath
-    yield* Effect.uninterruptible(
-      Effect.gen(function* () {
-        yield* fs.rename(temporary, finalPath)
-        tempPath = undefined
-      }),
-    )
+    yield* writeFileAtomic(getCachePath(), payload, { mode: 0o600, checkpoint: abortCheck(signal) })
     yield* abortCheck(signal)
     if (memCache === original) {
       const concurrentWrites = Object.fromEntries(

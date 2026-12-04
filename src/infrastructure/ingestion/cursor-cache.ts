@@ -1,6 +1,4 @@
-import { randomBytes } from 'crypto'
 import * as Effect from 'effect/Effect'
-import * as Exit from 'effect/Exit'
 import * as FileSystem from 'effect/FileSystem'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
@@ -10,7 +8,8 @@ import { join } from 'path'
 
 import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 import { resolveCursorCacheSuppressWrites } from '@/infrastructure/config/environment.js'
-import { isRecoverableCacheFailure, writeCacheTempFileEffect } from '@/infrastructure/ingestion/cache-file-write.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
+import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-file-write.js'
 import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 
 // Bumped to 3 for the workspace-aware breakdown change: the cursor parser
@@ -122,35 +121,7 @@ export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(fu
     Effect.catch(() => Effect.succeed(null)),
   )
   if (encoded === null) return
-  const target = getCachePath()
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      let tempPath: string | undefined = `${target}.${randomBytes(8).toString('hex')}.tmp`
-      yield* Effect.addFinalizer(() =>
-        Effect.suspend(() => {
-          if (!tempPath) return Effect.void
-          const ownedPath = tempPath
-          tempPath = undefined
-          return Effect.uninterruptible(fs.remove(ownedPath, { force: true })).pipe(Effect.catch(() => Effect.void))
-        }),
-      )
-      const stagedPath = tempPath
-      const staged = yield* Effect.exit(writeCacheTempFileEffect(fs, stagedPath, JSON.stringify(encoded), signal))
-      if (Exit.isFailure(staged)) {
-        if (isRecoverableCacheFailure(staged.cause)) return
-        return yield* Effect.failCause(staged.cause)
-      }
-      const committed = yield* Effect.result(
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            yield* fs.rename(stagedPath, target)
-            tempPath = undefined
-          }),
-        ),
-      )
-      if (Result.isFailure(committed)) {
-        if (isScanAbortedError(committed.failure)) return yield* Effect.fail(committed.failure)
-      }
-    }),
+  yield* writeFileAtomic(getCachePath(), JSON.stringify(encoded), { mode: 0o600, checkpoint: abortCheck(signal) }).pipe(
+    Effect.catchCause(cause => (isRecoverableCacheFailure(cause) ? Effect.void : Effect.failCause(cause))),
   )
 })

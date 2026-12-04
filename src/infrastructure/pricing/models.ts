@@ -6,6 +6,7 @@ import * as Schema from 'effect/Schema'
 import { join } from 'path'
 
 import { type AppPaths, Env, resolveCacheDir } from '@/infrastructure/config/environment.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import snapshotData from '@/infrastructure/pricing/data/litellm-snapshot.json'
 import fallbackData from '@/infrastructure/pricing/data/pricing-fallback.json'
 import { DEFAULT_FETCH_TIMEOUT_MS, fetchJsonWithRetry, HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
@@ -1084,9 +1085,9 @@ const fetchAndCachePricingEffect = Effect.fn('fetchAndCachePricingEffect')(funct
   const fs = yield* FileSystem.FileSystem
   yield* Effect.uninterruptible(fs.makeDirectory(getCacheDir(), { recursive: true })).pipe(Effect.mapError(cacheError))
   const timestamp = yield* Clock.currentTimeMillis
-  yield* Effect.uninterruptible(
-    fs.writeFileString(getCachePath(), JSON.stringify({ timestamp, data: Object.fromEntries(pricing) })),
-  ).pipe(Effect.mapError(cacheError))
+  yield* writeFileAtomic(getCachePath(), JSON.stringify({ timestamp, data: Object.fromEntries(pricing) })).pipe(
+    Effect.mapError(cacheError),
+  )
   return pricing
 })
 

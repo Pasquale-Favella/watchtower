@@ -100,8 +100,12 @@ describe('session cache owned filesystem Effects', () => {
     if (Exit.isFailure(exit)) {
       expect(Cause.hasDies(exit.cause)).toBe(false)
       const failures = exit.cause.reasons.filter(Cause.isFailReason).map(reason => reason.error)
-      expect(failures).toContain(writeError)
-      expect(failures).toContain(closeError)
+      expect(failures).toContainEqual(
+        expect.objectContaining({ _tag: 'AtomicWriteError', operation: 'write', cause: writeError }),
+      )
+      expect(failures).toContainEqual(
+        expect.objectContaining({ _tag: 'AtomicWriteError', operation: 'close', cause: closeError }),
+      )
     }
     expect(await readdir(cacheDir)).toEqual([])
   })
@@ -129,7 +133,9 @@ describe('session cache owned filesystem Effects', () => {
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
       expect(Cause.hasDies(exit.cause)).toBe(false)
-      expect(exit.cause.reasons.filter(Cause.isFailReason).map(reason => reason.error)).toContain(closeError)
+      expect(exit.cause.reasons.filter(Cause.isFailReason).map(reason => reason.error)).toContainEqual(
+        expect.objectContaining({ _tag: 'AtomicWriteError', operation: 'close', cause: closeError }),
+      )
     }
     expect(openedFile).toBeDefined()
     if (openedFile) {

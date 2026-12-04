@@ -1,15 +1,12 @@
 import type { Stats } from 'node:fs'
 
 import { execFile } from 'child_process'
-import { randomBytes } from 'crypto'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import * as Exit from 'effect/Exit'
 import * as FileSystem from 'effect/FileSystem'
 import * as PlatformError from 'effect/PlatformError'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
-import * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 import { readdir, readFile, stat } from 'fs/promises'
 import https from 'https'
@@ -19,12 +16,11 @@ import { fileURLToPath } from 'url'
 
 import { parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 import { resolveCacheDir } from '@/infrastructure/config/environment.js'
-import { mapPlatformCloseCause } from '@/infrastructure/platform/platform-file-errors.js'
+import { AtomicWriteError, writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
 import { readSessionLinesStream, SessionLineReadError } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import {
-  hasScanAbortCause,
   isRecoverableScanFailureCause,
   isScanAbortedError,
   ScanAbortedError,
@@ -456,12 +452,12 @@ export function extractAntigravityGeneratorMetadata(resp: unknown): GeneratorMet
 }
 
 class AntigravityCacheIoError extends Schema.TaggedError<AntigravityCacheIoError>()('AntigravityCacheIoError', {
-  operation: Schema.Literals(['read', 'mkdir', 'open', 'write', 'sync', 'close', 'rename', 'unlink']),
+  operation: Schema.Literals(['read', 'mkdir', 'open', 'write', 'sync', 'chmod', 'close', 'rename', 'unlink']),
   cause: Schema.Defect(),
   message: Schema.String,
 }) {}
 
-type CacheIoOperation = 'read' | 'mkdir' | 'open' | 'write' | 'sync' | 'close' | 'rename' | 'unlink'
+type CacheIoOperation = AntigravityCacheIoError['operation']
 
 const checkCacheAbort = Effect.fnUntraced(function* (signal?: AbortSignal): Effect.fn.Return<void, ScanAbortedError> {
   if (signal?.aborted) return yield* Effect.fail(scanAbortError(signal))
@@ -482,19 +478,6 @@ const cacheIo = Effect.fnUntraced(function* <A, R>(
     ),
   )
 })
-
-function expectedPlatformCloseCause(exit: Exit.Exit<void, never>): Cause.Cause<AntigravityCacheIoError> | null {
-  if (Exit.isSuccess(exit)) return null
-  return mapPlatformCloseCause(
-    exit.cause,
-    platformError =>
-      new AntigravityCacheIoError({
-        operation: 'close',
-        cause: platformError,
-        message: 'Antigravity cache close failed',
-      }),
-  )
-}
 
 const loadCacheEffect = Effect.fnUntraced(function* (
   signal?: AbortSignal,
@@ -550,87 +533,35 @@ export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffec
       yield* checkCacheAbort(signal)
       yield* cacheIo('mkdir', fs.makeDirectory(dir, { recursive: true }))
       yield* checkCacheAbort(signal)
-      const finalPath = getCachePath()
-      const tempPath = `${finalPath}.${randomBytes(8).toString('hex')}.tmp`
-      let ownedTempPath: string | undefined = tempPath
-      yield* Effect.addFinalizer(() => {
-        if (!ownedTempPath) return Effect.void
-        const path = ownedTempPath
-        ownedTempPath = undefined
-        return cacheIo('unlink', fs.remove(path, { force: true })).pipe(
-          Effect.catchTag('AntigravityCacheIoError', () => Effect.void),
-        )
-      })
-
       // Invalid in-memory data is a schema failure, not a recoverable filesystem
-      // outcome. Let it escape after the scoped temp cleanup and keep dirty set.
+      // outcome. Let it escape and keep dirty set.
       const encoded = yield* Schema.encodeUnknownEffect(antigravityCacheSchema)(memCache)
       const payload = JSON.stringify(encoded)
       yield* checkCacheAbort(signal)
-
-      const fileScope = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Effect.uninterruptible(Scope.close(fileScope, Exit.succeed(undefined))))
-      const openExit = yield* Effect.uninterruptible(
-        Effect.exit(
-          Effect.provideService(fs.open(tempPath, { flag: 'w', mode: 0o600 }), Scope.Scope, fileScope).pipe(
-            Effect.mapError(
-              cause =>
-                new AntigravityCacheIoError({
-                  operation: 'open',
-                  cause,
-                  message: 'Antigravity cache open failed',
-                }),
-            ),
-          ),
+      yield* writeFileAtomic(getCachePath(), payload, { mode: 0o600, checkpoint: checkCacheAbort(signal) }).pipe(
+        // A completed rename attempt clears dirty even when it was rejected; earlier failures stay dirty.
+        Effect.tapError(error =>
+          Effect.sync(() => {
+            if (error instanceof AtomicWriteError && error.operation === 'rename') cacheDirty = false
+          }),
         ),
-      )
-      if (Exit.isFailure(openExit)) {
-        const closeExit = yield* Effect.exit(Effect.uninterruptible(Scope.close(fileScope, Exit.succeed(undefined))))
-        if (Exit.isFailure(closeExit)) {
-          const expectedCloseCause = expectedPlatformCloseCause(closeExit)
-          return yield* Effect.failCause(Cause.combine(openExit.cause)(expectedCloseCause ?? closeExit.cause))
-        }
-        return yield* Effect.failCause(openExit.cause)
-      }
-
-      const writeExit = yield* Effect.exit(
-        Effect.gen(function* () {
-          yield* checkCacheAbort(signal)
-          yield* cacheIo('write', openExit.value.writeAll(new TextEncoder().encode(payload)))
-          yield* checkCacheAbort(signal)
-          yield* cacheIo('sync', openExit.value.sync)
-        }),
-      )
-      const closeExit = yield* Effect.exit(Effect.uninterruptible(Scope.close(fileScope, Exit.succeed(undefined))))
-      if (Exit.isFailure(writeExit)) {
-        if (Exit.isFailure(closeExit)) {
-          const expectedCloseCause = expectedPlatformCloseCause(closeExit)
-          if (expectedCloseCause && hasScanAbortCause(writeExit.cause)) return yield* Effect.failCause(writeExit.cause)
-          return yield* Effect.failCause(Cause.combine(writeExit.cause)(expectedCloseCause ?? closeExit.cause))
-        }
-        return yield* Effect.failCause(writeExit.cause)
-      }
-      if (Exit.isFailure(closeExit)) {
-        const expectedCloseCause = expectedPlatformCloseCause(closeExit)
-        if (expectedCloseCause) return yield* Effect.failCause(expectedCloseCause)
-        return yield* Effect.failCause(closeExit.cause)
-      }
-      yield* checkCacheAbort(signal)
-
-      // Check cancellation before beginning the commit attempt. The leaf itself
-      // drains uninterruptibly, then dirty-state follows whether rename worked.
-      yield* checkCacheAbort(signal)
-      yield* Effect.uninterruptible(
-        cacheIo('rename', fs.rename(tempPath, finalPath)).pipe(
-          Effect.map(() => true),
-          Effect.catchTag('AntigravityCacheIoError', () => Effect.succeed(false)),
-          Effect.tap(renamed =>
-            Effect.sync(() => {
-              if (renamed) ownedTempPath = undefined
-              // Match the previous attempt policy: a completed rename attempt
-              // clears dirty even on rejected rename. Earlier failures stay dirty.
-              cacheDirty = false
-            }),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            cacheDirty = false
+          }),
+        ),
+        // Cause.map keeps a close defect next to the failure it accompanies; Effect.mapError would drop it.
+        Effect.catchCause(cause =>
+          Effect.failCause(
+            Cause.map(cause, error =>
+              error instanceof AtomicWriteError
+                ? new AntigravityCacheIoError({
+                    operation: error.operation,
+                    cause: error.cause,
+                    message: `Antigravity cache ${error.operation} failed`,
+                  })
+                : error,
+            ),
           ),
         ),
       )
