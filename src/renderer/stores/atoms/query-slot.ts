@@ -14,18 +14,23 @@ export interface QuerySelectionState<Request, Selection extends QuerySelection<R
 export function createQuerySelectionState<Request, Selection extends QuerySelection<Request>>(
   keyOf: (request: Request) => string,
   makeSelection: (request: Request, key: string) => Selection,
+  /** Called with the selection a write replaces or clears, before the next one is made. */
+  onLeave?: (selection: Selection) => void,
 ): QuerySelectionState<Request, Selection> {
   const selectionAtom = Atom.keepAlive(Atom.make<Selection | undefined>(undefined))
   const requestAtom = Atom.keepAlive(
     Atom.writable(
       get => get(selectionAtom)?.request ?? null,
       (context, request: Request | null) => {
+        const previous = context.get(selectionAtom)
         if (request === null) {
+          if (previous !== undefined) onLeave?.(previous)
           context.set(selectionAtom, undefined)
           return
         }
         const key = keyOf(request)
-        if (context.get(selectionAtom)?.key === key) return
+        if (previous?.key === key) return
+        if (previous !== undefined) onLeave?.(previous)
         context.set(selectionAtom, makeSelection(request, key))
       },
     ),

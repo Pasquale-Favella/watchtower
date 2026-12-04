@@ -1,0 +1,186 @@
+import { RegistryContext } from '@effect/atom-react'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Atom from 'effect/reactivity/Atom'
+import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
+import { RpcClientDefect, RpcClientError } from 'effect/rpc/RpcClientError'
+import { createElement, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+import { RemoteBoundary } from '../src/renderer/components/RemoteBoundary.js'
+import type { Remote } from '../src/renderer/shared/lib/remote.js'
+import { isolatedCommand } from '../src/renderer/stores/atoms/rpc-command.js'
+import { createRpcQuerySlot } from '../src/renderer/stores/atoms/rpc-query.js'
+import { querySnapshot, remoteOf, useRemoteQuery } from '../src/renderer/stores/hooks/use-remote-query.js'
+import { describe, expect, it } from './support/effect.js'
+
+const disconnected = () =>
+  new RpcClientError({ reason: new RpcClientDefect({ message: 'RPC port disconnected', cause: new Error('closed') }) })
+
+/** A slot whose every request answers at once, counting the queries it builds. */
+function syncSlot() {
+  const built: string[] = []
+  const slot = createRpcQuerySlot<string, string, never>({
+    key: request => request,
+    query: request => {
+      built.push(request)
+      return Atom.make(AsyncResult.success(`value:${request}`))
+    },
+  })
+  return { slot, built }
+}
+
+function render(registry: AtomRegistry.AtomRegistry, element: ReactElement): string {
+  return renderToStaticMarkup(createElement(RegistryContext.Provider, { value: registry }, element))
+}
+
+describe('Remote', () => {
+  it.effect('folds every AsyncResult state into one tag', () =>
+    Effect.sync(() => {
+      expect(remoteOf(AsyncResult.initial())).toEqual({ _tag: 'Loading' })
+      expect(remoteOf(AsyncResult.initial(true))).toEqual({ _tag: 'Loading' })
+      expect(remoteOf(AsyncResult.success('a'))).toEqual({
+        _tag: 'Ready',
+        data: 'a',
+        refreshing: false,
+        staleError: null,
+      })
+      expect(remoteOf(AsyncResult.success('a', { waiting: true }))).toMatchObject({ _tag: 'Ready', refreshing: true })
+      expect(remoteOf(AsyncResult.fail(new Error('boom')))).toEqual({
+        _tag: 'Failed',
+        error: { kind: 'failed', message: 'boom' },
+      })
+      expect(remoteOf(AsyncResult.fail('not an error'))).toEqual({
+        _tag: 'Failed',
+        error: { kind: 'failed', message: 'Unable to load data. Try again.' },
+      })
+      const stale = AsyncResult.fail(disconnected(), { previousSuccess: Option.some(AsyncResult.success('old')) })
+      expect(remoteOf(stale)).toEqual({
+        _tag: 'Ready',
+        data: 'old',
+        refreshing: false,
+        staleError: { kind: 'disconnected', message: 'Application connection unavailable. Reconnecting.' },
+      })
+    }),
+  )
+
+  it.effect('keeps the QuerySnapshot shape for callers that have not moved to Remote', () =>
+    Effect.sync(() => {
+      expect(querySnapshot(AsyncResult.initial())).toEqual({ data: null, error: null, status: 'loading' })
+      expect(querySnapshot(AsyncResult.success(1))).toEqual({ data: 1, error: null, status: 'ready' })
+      expect(querySnapshot(AsyncResult.fail(new Error('boom')))).toEqual({ data: null, error: 'boom', status: 'ready' })
+      expect(
+        querySnapshot(AsyncResult.fail(disconnected(), { previousSuccess: Option.some(AsyncResult.success(2)) })),
+      ).toEqual({ data: 2, error: 'Application connection unavailable. Reconnecting.', status: 'ready' })
+    }),
+  )
+})
+
+describe('useRemoteQuery', () => {
+  function Probe({ slot, request }: { slot: ReturnType<typeof syncSlot>['slot']; request: string | null }) {
+    const query = useRemoteQuery(slot, request)
+    return createElement('p', null, `${query.status}:${query.data ?? ''}`)
+  }
+
+  it.effect('renders a new request on its first render, before the slot has selected it', () =>
+    Effect.sync(() => {
+      const { slot } = syncSlot()
+      const registry = AtomRegistry.make()
+      registry.set(slot.requestAtom, 'A')
+      // Static rendering runs no effects: whatever shows here is what the first render of a scope change shows.
+      expect(render(registry, createElement(Probe, { slot, request: 'B' }))).toBe('<p>ready:value:B</p>')
+      expect(render(registry, createElement(Probe, { slot, request: null }))).toBe('<p>loading:</p>')
+      registry.dispose()
+    }),
+  )
+
+  it.effect('prefers the slot selection for the same request, so a seeded or restarted result shows', () =>
+    Effect.sync(() => {
+      const { slot } = syncSlot()
+      const registry = AtomRegistry.make({
+        initialValues: [
+          [slot.requestAtom, 'A'],
+          [slot.resultAtom, AsyncResult.success('seeded')],
+        ],
+      })
+      expect(render(registry, createElement(Probe, { slot, request: 'A' }))).toBe('<p>ready:seeded</p>')
+      registry.dispose()
+    }),
+  )
+
+  it.effect('reads one member per request key: selecting a rendered request does not query again', () =>
+    Effect.sync(() => {
+      const { slot, built } = syncSlot()
+      const registry = AtomRegistry.make()
+      const unmount = registry.mount(slot.resultFor('A'))
+      expect(slot.resultFor('A')).toBe(slot.resultFor('A'))
+      registry.set(slot.requestAtom, 'A')
+      expect(registry.get(slot.resultAtom)).toMatchObject({ _tag: 'Success', value: 'value:A' })
+      expect(built).toEqual(['A'])
+
+      // Leaving a key retires its member: coming back reads fresh.
+      registry.set(slot.requestAtom, 'B')
+      registry.set(slot.requestAtom, 'A')
+      expect(built).toEqual(['A', 'B', 'A'])
+      unmount()
+      registry.dispose()
+    }),
+  )
+})
+
+describe('isolatedCommand', () => {
+  it.effect('resolves each run with its own value and counts the runs in flight', () =>
+    Effect.gen(function* () {
+      const command = isolatedCommand(() =>
+        Atom.fn((input: { readonly value: string; readonly gate: Deferred.Deferred<boolean> }) =>
+          Effect.as(Deferred.await(input.gate), input.value),
+        ),
+      )
+      const registry = AtomRegistry.make()
+      const firstGate = yield* Deferred.make<boolean>()
+      const secondGate = yield* Deferred.make<boolean>()
+      const first = command.run(registry, { value: 'first', gate: firstGate })
+      const second = command.run(registry, { value: 'second', gate: secondGate })
+      expect(registry.get(command.inFlightAtom)).toBe(2)
+
+      yield* Deferred.succeed(secondGate, true)
+      expect(yield* Effect.promise(() => second)).toBe('second')
+      expect(registry.get(command.inFlightAtom)).toBe(1)
+      yield* Deferred.succeed(firstGate, true)
+      expect(yield* Effect.promise(() => first)).toBe('first')
+      expect(registry.get(command.inFlightAtom)).toBe(0)
+      registry.dispose()
+    }),
+  )
+})
+
+describe('RemoteBoundary', () => {
+  const boundary = (remote: Remote<string>) =>
+    renderToStaticMarkup(
+      createElement(RemoteBoundary<string>, {
+        remote,
+        loadingLabel: 'Loading chats…',
+        children: (data: string, refreshing: boolean) => createElement('span', null, `${data}${refreshing ? '…' : ''}`),
+      }),
+    )
+
+  it.effect('renders loading, failure, data and a stale refresh the same way everywhere', () =>
+    Effect.sync(() => {
+      expect(boundary({ _tag: 'Loading' })).toContain('Loading chats…')
+      const failed = boundary({ _tag: 'Failed', error: { kind: 'failed', message: 'boom' } })
+      expect(failed).toContain('role="alert"')
+      expect(failed).toContain('boom')
+      expect(boundary({ _tag: 'Ready', data: 'chats', refreshing: true, staleError: null })).toBe('<span>chats…</span>')
+      const stale = boundary({
+        _tag: 'Ready',
+        data: 'chats',
+        refreshing: false,
+        staleError: { kind: 'disconnected', message: 'Reconnecting.' },
+      })
+      expect(stale).toContain('Refresh failed: Reconnecting.')
+      expect(stale).toContain('<span>chats</span>')
+    }),
+  )
+})

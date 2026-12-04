@@ -1,37 +1,26 @@
 import * as Atom from 'effect/reactivity/Atom'
-import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
+
+import { persistedAtom } from '@/renderer/stores/atoms/persisted.js'
 
 import {
   defaultWorkspaceNavigationState,
   mergeWorkspaceNavigation,
-  readWorkspaceNavigation,
+  WORKSPACE_NAVIGATION_STORAGE_KEY,
   type WorkspaceNavigationState,
-  type WorkspaceNavigationStorage,
-  writeWorkspaceNavigation,
+  workspaceNavigationStateSchema,
 } from './workspace-navigation.js'
 
-export const workspaceNavigationAtom = Atom.keepAlive(Atom.make(defaultWorkspaceNavigationState))
+/** The window's Workspace selection, read from storage on first use and saved on every change. */
+export const workspaceNavigationAtom = persistedAtom(
+  WORKSPACE_NAVIGATION_STORAGE_KEY,
+  workspaceNavigationStateSchema,
+  defaultWorkspaceNavigationState,
+)
 
-const workspaceNavigationStorageAtom = Atom.keepAlive(Atom.make<WorkspaceNavigationStorage | null>(null))
-const hydratedRegistries = new WeakSet<AtomRegistry.AtomRegistry>()
-
-/** Loads persisted navigation once for this window registry. */
-export function hydrateWorkspaceNavigation(
-  registry: AtomRegistry.AtomRegistry,
-  storage: WorkspaceNavigationStorage | null,
-): void {
-  if (hydratedRegistries.has(registry)) return
-  hydratedRegistries.add(registry)
-  registry.set(workspaceNavigationStorageAtom, storage)
-  registry.set(workspaceNavigationAtom, readWorkspaceNavigation(storage))
-}
-
-/** Applies and persists navigation updates in the current window registry. */
+/** Applies a partial navigation update; the persisted atom saves it. */
 export const updateWorkspaceNavigationAtom = Atom.writable(
   get => get(workspaceNavigationAtom),
   (context, update: Partial<WorkspaceNavigationState>) => {
-    const next = mergeWorkspaceNavigation(context.get(workspaceNavigationAtom), update)
-    context.set(workspaceNavigationAtom, next)
-    writeWorkspaceNavigation(context.get(workspaceNavigationStorageAtom), next)
+    context.set(workspaceNavigationAtom, mergeWorkspaceNavigation(context.get(workspaceNavigationAtom), update))
   },
 )

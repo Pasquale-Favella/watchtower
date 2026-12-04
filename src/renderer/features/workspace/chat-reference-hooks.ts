@@ -14,11 +14,12 @@ export type ChatReferenceState =
  * whose Conversation is gone, reads as unavailable.
  */
 export function useChatReference(target: ChatLinkTarget): ChatReferenceState {
-  const query = useWorkspaceChatReferenceTask(target.taskId as TaskId)
+  const remote = useWorkspaceChatReferenceTask(target.taskId as TaskId)
   const { openChat } = useWorkspaceNavigation()
-  if (query.error) return { status: 'unavailable' }
-  const detail = query.data
-  if (!detail) return { status: 'loading' }
+  // A failed read, or a failed refresh behind an older title, reads as unavailable rather than a stale link.
+  if (remote._tag === 'Failed' || (remote._tag === 'Ready' && remote.staleError)) return { status: 'unavailable' }
+  if (remote._tag === 'Loading') return { status: 'loading' }
+  const detail = remote.data
   const conversation = target.conversationId
     ? detail.conversations.find(item => item.id === target.conversationId)
     : undefined
