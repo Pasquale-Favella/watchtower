@@ -25,6 +25,7 @@ import { CheckoutResolver, CheckoutResolverError } from '@/core/ports/checkout-r
 import { HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
 import { ProjectProvisioner } from '@/core/ports/project-provisioner.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { workspaceHandlers } from '@/platform/electron/main/rpc/workspace-handlers.js'
 import { WorkspaceHost, type WorkspaceHostStatus } from '@/platform/electron/main/workspace/host.js'
@@ -461,7 +462,7 @@ function makeWorkspace(
     WorkspaceProjectsLive,
     WorkspaceCheckoutsLive('C:/worktrees'),
     options.projectSetup ? Layer.succeed(WorkspaceProjectSetup, options.projectSetup) : Layer.empty,
-  ).pipe(Layer.provideMerge(host), Layer.provide(NodePath.layerWin32))
+  ).pipe(Layer.provideMerge(host), Layer.provide(Layer.merge(NodePath.layerWin32, IdGeneratorLive)))
   const runtime = ManagedRuntime.make(
     workspaceHandlers().pipe(Layer.provideMerge(application), Layer.provideMerge(NodeServices.layer)),
   )

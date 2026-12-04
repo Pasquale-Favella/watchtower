@@ -16,6 +16,7 @@ import { DelegationCoordinator } from '@/core/application/execution/delegation-c
 import { AgentDriver } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { WorkspaceCheckout } from '@/shared/schemas/workspace.js'
@@ -147,7 +148,7 @@ function buildHarness(options: HarnessOptions = {}) {
   const wrappedStoreLayer = options.wrapStore
     ? Layer.effect(WorkspaceStore, Effect.map(WorkspaceStore, options.wrapStore)).pipe(Layer.provide(storeLayer))
     : storeLayer
-  const base = Layer.merge(wrappedStoreLayer, registry)
+  const base = Layer.mergeAll(wrappedStoreLayer, registry, IdGeneratorLive)
   const execution = Layer.effect(
     ExecutionService,
     Effect.gen(function* () {

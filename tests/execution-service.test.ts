@@ -30,7 +30,7 @@ import {
   SCRATCH_ROOT_CHECKOUT_ID,
   scratchCheckoutId,
 } from '@/core/application/commands/scratch-checkouts.js'
-import { enrichSideChatPrompt, SideChatPersistence } from '@/core/application/commands/workspace-side-chats.js'
+import { enrichSideChatPrompt } from '@/core/application/commands/workspace-side-chats.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
 import {
   AgentDriver,
@@ -43,8 +43,10 @@ import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver, CheckoutResolverError } from '@/core/ports/checkout-resolver.js'
 import { HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
 import { HarnessInstallationGate } from '@/core/ports/harness-maintenance.js'
+import { SideChatPersistence } from '@/core/ports/side-chat-persistence.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { harnessInstallationGateLayer } from '@/infrastructure/agent-harnesses/maintenance/installation-gate.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { COACH_CHECKOUT_ID, COACH_PROJECT_ID } from '@/platform/electron/main/workspace/coach-project.js'
 import type { ResolvedCheckout } from '@/shared/schemas/checkout.js'
@@ -187,6 +189,7 @@ const makeRuntime = (
           checkoutLayer,
           NodeFileSystem.layer,
           NodePath.layer,
+          IdGeneratorLive,
           harnessInstallationGateLayer,
         ),
       ),

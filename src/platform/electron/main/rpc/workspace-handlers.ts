@@ -15,11 +15,11 @@ import {
   SCRATCH_INSIDE_GIT_MESSAGE,
   ScratchProjectInsideGitError,
 } from '@/core/application/commands/scratch-checkouts.js'
-import { WorkspaceCheckouts } from '@/core/application/commands/workspace-checkouts.js'
 import { WorkspaceProjectSetup } from '@/core/application/commands/workspace-project-setup.js'
 import { WorkspaceProjects } from '@/core/application/commands/workspace-projects.js'
 import { AgentDriverError, UnsupportedAgentOperation } from '@/core/ports/agent-driver.js'
 import { HarnessConnectionResolutionError } from '@/core/ports/harness-connections.js'
+import { WorkspaceCheckouts } from '@/core/ports/workspace-checkouts.js'
 import { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
 import { mergePromptContextSearch } from '@/infrastructure/agent-harnesses/prompt-catalog.js'
 import type { PromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'

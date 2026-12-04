@@ -21,6 +21,7 @@ import { DelegationCoordinator } from '@/core/application/execution/delegation-c
 import { AgentDriver } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { acquireOrchestratorMcp } from '@/platform/electron/main/orchestrator/orchestrator-mcp.js'
 import {
@@ -143,7 +144,7 @@ function buildRuntime(filename: string) {
         enqueueFollowUp: () => Effect.succeed({} as never),
       } as unknown as ExecutionService['Service'])
     }),
-  ).pipe(Layer.provideMerge(Layer.merge(storeLayer, registry)))
+  ).pipe(Layer.provideMerge(Layer.mergeAll(storeLayer, registry, IdGeneratorLive)))
   const service = DelegationService.layer({ loadConnections: () => Effect.succeed(catalog) }).pipe(
     Layer.provideMerge(DelegationCoordinator.layer),
     Layer.provideMerge(execution),

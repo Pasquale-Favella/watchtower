@@ -17,6 +17,7 @@ import { ExecutionService } from '@/core/application/commands/execution-service.
 import { AgentDriver } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { acquireOrchestratorMcp } from '@/platform/electron/main/orchestrator/orchestrator-mcp.js'
 import { chatMessageBody } from '@/shared/chat-message-text.js'
@@ -111,7 +112,7 @@ function buildRuntime(filename: string) {
         steer: (command: RecordSteerCommand) => Effect.sync(() => steers.push(command)).pipe(Effect.as({} as never)),
       } as unknown as ExecutionService['Service'])
     }),
-  ).pipe(Layer.provideMerge(Layer.merge(storeLayer, registry)))
+  ).pipe(Layer.provideMerge(Layer.mergeAll(storeLayer, registry, IdGeneratorLive)))
   return ManagedRuntime.make(ChatMessageService.layer({ ownerEpoch: 7 }).pipe(Layer.provideMerge(execution)))
 }
 
