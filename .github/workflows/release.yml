@@ -19,6 +19,9 @@ jobs:
   test:
     name: Typecheck + tests (tagged commit)
     uses: ./.github/workflows/test.yml
+    # The build job below packages and verifies every installer; do not build them twice.
+    with:
+      skip-packaging: true
 
   build:
     name: Package ${{ matrix.target }}
@@ -37,11 +40,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - name: Package artifacts and update metadata
         run: npm run package:${{ matrix.target }}
         env:

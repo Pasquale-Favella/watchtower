@@ -1,91 +1,74 @@
 name: e2e
 
-# Reused by test.yml inside the same PR run. Installer acceptance includes
-# packaged-app verification, so these two packaging paths are alternatives.
+# Reused by test.yml inside the same run. `packaging` picks the packaged-app
+# check: `linux` (every app change), `dirs` (dependency changes, adds the macOS
+# universal app) or `installers` (packaging inputs: full installers on all three
+# targets). `none` skips it when the caller packages on its own.
 
 on:
   workflow_call:
     inputs:
-      installers:
-        description: Build and verify installers instead of application directories
+      packaging:
         required: true
-        type: boolean
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   e2e:
-    name: e2e (${{ matrix.os }})
+    name: e2e (${{ matrix.os }}, ${{ matrix.shard }}/2)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    continue-on-error: true
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - run: npm run build
-      - name: Run e2e (Linux, virtual display)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a npx playwright test
-      - name: Run e2e (Windows)
-        if: runner.os == 'Windows'
-        run: npx playwright test
-      - uses: actions/upload-artifact@v4
+      - name: Run e2e
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npx playwright test --shard=${{ matrix.shard }}/2
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: e2e-results-${{ matrix.os }}
-          path: |
-            test-results/
-            playwright-report/
+          name: e2e-results-${{ matrix.os }}-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 7
 
   packaged:
-    if: ${{ !inputs.installers }}
+    if: inputs.packaging == 'linux' || inputs.packaging == 'dirs'
     name: packaged (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux
-          - os: macos-latest
-            platform: mac
+        os: ${{ fromJSON(inputs.packaging == 'dirs' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       # electron-vite build passes Node's default ~2 GB heap and aborts on the macOS runners.
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - run: npm run build
-      - name: Package Linux application directory
-        if: matrix.platform == 'linux'
-        run: npx electron-builder --config electron-builder.config.cjs --linux --dir --publish never
-      - name: Package macOS universal application directory
-        if: matrix.platform == 'mac'
-        run: npx electron-builder --config electron-builder.config.cjs --mac --dir --universal --publish never
-      - name: Verify packaged Linux application and Local MCP
-        if: matrix.platform == 'linux'
-        run: xvfb-run -a node scripts/verify-packaged.cjs --executable dist/linux-unpacked/watchtower-desktop
-      - name: Verify packaged macOS application and Local MCP
-        if: matrix.platform == 'mac'
-        run: node scripts/verify-packaged.cjs --executable dist/mac-universal/Watchtower.app/Contents/MacOS/Watchtower
+      - name: Package and verify the Linux application directory
+        if: runner.os == 'Linux'
+        run: |
+          npx electron-builder --config electron-builder.config.cjs --linux --dir --publish never
+          xvfb-run -a node scripts/verify-packaged.cjs --executable dist/linux-unpacked/watchtower-desktop
+      - name: Package and verify the macOS universal application directory
+        if: runner.os == 'macOS'
+        run: |
+          npx electron-builder --config electron-builder.config.cjs --mac --dir --universal --publish never
+          node scripts/verify-packaged.cjs --executable dist/mac-universal/Watchtower.app/Contents/MacOS/Watchtower
 
   installers:
-    if: inputs.installers
+    if: inputs.packaging == 'installers'
     name: installer acceptance (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -105,11 +88,7 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - name: Build installer artifacts
         run: npm run package:${{ matrix.platform }}
         # Reproduce the release workflow's environment when signing secrets are absent.

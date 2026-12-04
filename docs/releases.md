@@ -76,19 +76,28 @@ No publish token or certificate is embedded in the application.
 `test.yml` is the only automatic PR workflow. It keeps the required `Lint`
 and `Typecheck + tests` check names. Documentation-only changes run formatting;
 code and test changes also run typechecks, unit tests and Windows process
-regressions. Runtime changes additionally call `e2e.yml` within the same run.
+regressions. Runtime changes additionally call `e2e.yml` within the same run,
+in parallel with those checks rather than after them.
 
-Ordinary runtime changes build and verify Linux and macOS application
-directories. Packaging, dependency, build-resource and workflow changes
-instead build and verify all installer formats. Installer acceptance already
-launches the packaged app, so the directory builds do not run again in that case.
-The general Linux/Windows Electron suite retains its existing advisory status.
+Packaged-app checks scale with what changed:
+
+- Runtime changes build and verify the Linux application directory.
+- Dependency changes (`package.json`, the lockfile, `.npmrc`) also build and
+  verify the macOS universal application directory, where native modules break.
+- Packaging inputs (electron-builder config, `build/`, packaging scripts) and
+  CI files build and verify every installer format instead. Installer
+  acceptance launches the packaged app, so no directory build runs then.
+
+The Linux/Windows Electron suite fails its job when a test fails every attempt.
+It is not a required check. All jobs share `.github/actions/setup`, which caches
+npm and the Electron downloads.
 
 Protected `main` requires the PR checks, so merging does not start a second
 copy of CI. Use `workflow_dispatch` on `test.yml` to run full checks manually,
 including after an exceptional direct push. Superseded PR runs are cancelled.
-Tags still run core checks on the exact release commit, then build and verify
-the artifacts that will be published. Release builds are never replaced with
+Tags still run core checks and the Electron suite on the exact release commit,
+then build and verify the artifacts that will be published. The release
+skips PR installer acceptance, because its build job verifies the same installers. Release builds are never replaced with
 artifacts from an earlier PR or an unsigned build.
 
 ## Required installed upgrade acceptance

@@ -147,15 +147,12 @@ Notes:
 - Linux without a display needs a virtual server (`xvfb-run -a npm run
 test:e2e`); Windows and macOS run headed as-is. There is no headless mode:
   Electron always opens a real window (Linux fakes the display via xvfb).
-- PR CI calls the suite non-blocking via `.github/workflows/e2e.yml`
-  (Windows + Linux matrix, `xvfb-run` on Linux) — failures notify but never
-  block the `test.yml` merge gate; promoting it into the gate is tracked in
-  #135.
+- PR CI runs the suite through `.github/workflows/e2e.yml` on Windows and Linux
+  (`xvfb-run`), split into two shards per platform. CI retries a failed test
+  up to twice and reports it as flaky; a test that fails every attempt fails
+  the job. `test.only` fails CI.
 - `test.yml` selects application checks from changed paths and calls `e2e.yml`
-  inside the same run. Runtime changes verify application directories;
-  packaging or dependency changes verify installers instead. Merging does
-  not repeat CI on protected `main`. A manual `test.yml` run executes all
-  checks. See [release and CI selection](releases.md#ci-selection).
+  inside the same run. See [release and CI selection](releases.md#ci-selection).
 
 ### Adding a spec
 

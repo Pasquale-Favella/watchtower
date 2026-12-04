@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
 const { classifyChanges } = require('../scripts/ci-changes.cjs') as {
-  classifyChanges: (files: string[]) => { checks: boolean; runtime: boolean; installers: boolean }
+  classifyChanges: (files: string[]) => { checks: boolean; runtime: boolean; packaging: string }
 }
 
 describe('CI change selection', () => {
@@ -40,7 +40,7 @@ describe('CI change selection', () => {
         env: { ...process.env, CI_BASE_SHA: base, GITHUB_OUTPUT: output },
         windowsHide: true,
       })
-      expect(readFileSync(output, 'utf8')).toBe('checks=true\nruntime=true\ninstallers=false\n')
+      expect(readFileSync(output, 'utf8')).toBe('checks=true\nruntime=true\npackaging=linux\n')
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -50,36 +50,42 @@ describe('CI change selection', () => {
     expect(classifyChanges(['README.md', 'docs/releases.md'])).toEqual({
       checks: false,
       runtime: false,
-      installers: false,
+      packaging: 'none',
     })
   })
 
-  it('verifies application directories for runtime changes without building installers', () => {
+  it('verifies the Linux application directory for runtime changes without building installers', () => {
     expect(classifyChanges(['src/platform/electron/main/index.ts'])).toEqual({
       checks: true,
       runtime: true,
-      installers: false,
+      packaging: 'linux',
     })
   })
 
+  it.each(['package.json', 'package-lock.json', '.npmrc'])(
+    'adds the macOS application directory when %s changes',
+    file => {
+      expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'dirs' })
+    },
+  )
+
   it.each([
-    'package-lock.json',
-    '.npmrc',
     'electron-builder.config.cjs',
     'build/icon.png',
     'scripts/verify-packaged.cjs',
     '.github/workflows/release.yml',
+    '.github/actions/setup/action.yml',
     'scripts/ci-changes.cjs',
     'scripts/ensure-electron.cjs',
   ])('builds installers when packaging input %s changes', file => {
-    expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, installers: true })
+    expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'installers' })
   })
 
   it('keeps tests and unfamiliar files in the core checks', () => {
     expect(classifyChanges(['tests/updates.test.ts', 'new-config.json'])).toEqual({
       checks: true,
       runtime: false,
-      installers: false,
+      packaging: 'none',
     })
   })
 })

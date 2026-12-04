@@ -1,0 +1,24 @@
+name: Setup
+description: Node, cached npm and Electron downloads, then a clean install.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+    # npm ci and electron-builder download the same Electron zips on every run.
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cache/electron
+          ~/.cache/electron-builder
+          ~/Library/Caches/electron
+          ~/Library/Caches/electron-builder
+          ~/AppData/Local/electron/Cache
+          ~/AppData/Local/electron-builder/Cache
+        key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+        restore-keys: electron-${{ runner.os }}-
+    - run: npm ci
+      shell: bash
