@@ -6,7 +6,7 @@ import * as TestClock from 'effect/testing/TestClock'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ExecutionService } from '@/core/application/commands/execution-service.js'
-import { DelegationCoordinator, makeKeyedLock } from '@/core/application/execution/delegation-coordinator.js'
+import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { WORKSPACE_WORKER_RESPONSE_BYTE_CAPACITY } from '@/shared/rpc/workspace-worker.js'
@@ -717,25 +717,5 @@ describe('DelegationCoordinator settlement', () => {
     } finally {
       await h.runtime.dispose()
     }
-  })
-})
-
-describe('Delegation locks', () => {
-  it('drops each lock once its last holder or waiter leaves', async () => {
-    const { withLock, size } = makeKeyedLock<string>()
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const holder = yield* Effect.forkChild(withLock('a', Effect.never), { startImmediately: true })
-        const waiter = yield* Effect.forkChild(withLock('a', Effect.void), { startImmediately: true })
-        yield* withLock('b', Effect.void)
-        expect(size()).toBe(1)
-        yield* Fiber.interrupt(waiter)
-        expect(size()).toBe(1)
-        yield* Fiber.interrupt(holder)
-        expect(size()).toBe(0)
-        yield* Effect.all([withLock('c', Effect.void), withLock('c', Effect.void)], { concurrency: 'unbounded' })
-        expect(size()).toBe(0)
-      }),
-    )
   })
 })

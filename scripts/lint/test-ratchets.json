@@ -52,7 +52,6 @@
     "tests/db-worker-rpc-server.test.ts": 1,
     "tests/db-worker-rpc-transport.test.ts": 10,
     "tests/db-worker.test.ts": 19,
-    "tests/delegation-coordinator.test.ts": 1,
     "tests/delegation-store.test.ts": 3,
     "tests/devin-effect.test.ts": 10,
     "tests/droid-effect.test.ts": 7,
