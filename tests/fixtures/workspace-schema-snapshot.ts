@@ -1,0 +1,395 @@
+// The workspace schema a fresh database had before the migrations moved out of the store, captured from
+// `sqlite_master` and the migration journal. A migration change that alters either is a schema change for every user.
+export const workspaceSchemaSnapshot = [
+  {
+    type: 'index',
+    name: 'index_side_chat_bring_back_pending',
+    tbl_name: 'workspace_side_chat_bring_back',
+    sql: "CREATE UNIQUE INDEX index_side_chat_bring_back_pending\n        ON workspace_side_chat_bring_back (parent_conversation_id) WHERE status = 'pending'",
+  },
+  {
+    type: 'index',
+    name: 'index_tasks_by_project_listed',
+    tbl_name: 'workspace_task',
+    sql: 'CREATE INDEX index_tasks_by_project_listed ON workspace_task (project_id, archived, side_chat)',
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_agent_run_1',
+    tbl_name: 'workspace_agent_run',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_agent_session_1',
+    tbl_name: 'workspace_agent_session',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_checkout_1',
+    tbl_name: 'workspace_checkout',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_command_receipt_1',
+    tbl_name: 'workspace_command_receipt',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_conversation_1',
+    tbl_name: 'workspace_conversation',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_delegation_1',
+    tbl_name: 'workspace_delegation',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_delegation_2',
+    tbl_name: 'workspace_delegation',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_delegation_3',
+    tbl_name: 'workspace_delegation',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_dispatch_intent_1',
+    tbl_name: 'workspace_dispatch_intent',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_driver_event_identity_1',
+    tbl_name: 'workspace_driver_event_identity',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_driver_event_identity_2',
+    tbl_name: 'workspace_driver_event_identity',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_driver_request_state_1',
+    tbl_name: 'workspace_driver_request_state',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_follow_up_queue_1',
+    tbl_name: 'workspace_follow_up_queue',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_message_1',
+    tbl_name: 'workspace_message',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_project_1',
+    tbl_name: 'workspace_project',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_request_response_intent_1',
+    tbl_name: 'workspace_request_response_intent',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_side_chat_bring_back_1',
+    tbl_name: 'workspace_side_chat_bring_back',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_steer_intent_1',
+    tbl_name: 'workspace_steer_intent',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_task_1',
+    tbl_name: 'workspace_task',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'workspace_agent_run_by_task_runtime',
+    tbl_name: 'workspace_agent_run',
+    sql: 'CREATE INDEX workspace_agent_run_by_task_runtime\n        ON workspace_agent_run(task_id, status, submitted_at DESC, id DESC)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_delegation_by_parent_run',
+    tbl_name: 'workspace_delegation',
+    sql: 'CREATE INDEX workspace_delegation_by_parent_run ON workspace_delegation(parent_run_id, status)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_delegation_by_parent_task',
+    tbl_name: 'workspace_delegation',
+    sql: 'CREATE INDEX workspace_delegation_by_parent_task ON workspace_delegation(parent_task_id, created_at DESC)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_delegation_wake_due',
+    tbl_name: 'workspace_delegation',
+    sql: "CREATE INDEX workspace_delegation_wake_due ON workspace_delegation(wake_state) WHERE wake_state = 'pending'",
+  },
+  {
+    type: 'index',
+    name: 'workspace_driver_request_state_by_run',
+    tbl_name: 'workspace_driver_request_state',
+    sql: 'CREATE INDEX workspace_driver_request_state_by_run ON workspace_driver_request_state(run_id, state)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_event_run_sequence',
+    tbl_name: 'workspace_execution_event',
+    sql: 'CREATE INDEX workspace_event_run_sequence ON workspace_execution_event(run_id, sequence)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_execution_event_by_task_activity',
+    tbl_name: 'workspace_execution_event',
+    sql: 'CREATE INDEX workspace_execution_event_by_task_activity\n        ON workspace_execution_event(task_id, occurred_at DESC)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_native_identity',
+    tbl_name: 'workspace_agent_session',
+    sql: 'CREATE UNIQUE INDEX workspace_native_identity ON workspace_agent_session(driver_id, connection_id, native_session_id) WHERE native_session_id IS NOT NULL',
+  },
+  {
+    type: 'index',
+    name: 'workspace_queue_by_conversation',
+    tbl_name: 'workspace_follow_up_queue',
+    sql: 'CREATE INDEX workspace_queue_by_conversation ON workspace_follow_up_queue(conversation_id, position)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_response_by_state',
+    tbl_name: 'workspace_request_response_intent',
+    sql: 'CREATE INDEX workspace_response_by_state ON workspace_request_response_intent(run_id, state)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_steer_by_run',
+    tbl_name: 'workspace_steer_intent',
+    sql: 'CREATE INDEX workspace_steer_by_run ON workspace_steer_intent(run_id, state)',
+  },
+  {
+    type: 'table',
+    name: 'sqlite_sequence',
+    tbl_name: 'sqlite_sequence',
+    sql: 'CREATE TABLE sqlite_sequence(name,seq)',
+  },
+  {
+    type: 'table',
+    name: 'watchtower_sql_migrations',
+    tbl_name: 'watchtower_sql_migrations',
+    sql: 'CREATE TABLE "watchtower_sql_migrations" (\n  migration_id integer PRIMARY KEY NOT NULL,\n  created_at datetime NOT NULL DEFAULT current_timestamp,\n  name VARCHAR(255) NOT NULL\n)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_agent_run',
+    tbl_name: 'workspace_agent_run',
+    sql: 'CREATE TABLE workspace_agent_run (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES workspace_task(id), session_id TEXT REFERENCES workspace_agent_session(id), checkout_id TEXT NOT NULL REFERENCES workspace_checkout(id), generation INTEGER NOT NULL, status TEXT NOT NULL, submitted_at TEXT NOT NULL, payload TEXT NOT NULL)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_agent_session',
+    tbl_name: 'workspace_agent_session',
+    sql: 'CREATE TABLE workspace_agent_session (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES workspace_task(id), conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id), checkout_id TEXT NOT NULL REFERENCES workspace_checkout(id), generation INTEGER NOT NULL, driver_id TEXT NOT NULL, connection_id TEXT NOT NULL, native_session_id TEXT, status TEXT NOT NULL, capabilities TEXT)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_checkout',
+    tbl_name: 'workspace_checkout',
+    sql: 'CREATE TABLE workspace_checkout (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES workspace_project(id), payload TEXT NOT NULL)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_command_receipt',
+    tbl_name: 'workspace_command_receipt',
+    sql: 'CREATE TABLE workspace_command_receipt (command_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload TEXT NOT NULL, promotion_payload TEXT)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_conversation',
+    tbl_name: 'workspace_conversation',
+    sql: 'CREATE TABLE workspace_conversation (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES workspace_task(id), payload TEXT NOT NULL)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_delegation',
+    tbl_name: 'workspace_delegation',
+    sql: "CREATE TABLE workspace_delegation (\n        id TEXT PRIMARY KEY,\n        command_id TEXT NOT NULL UNIQUE,\n        parent_task_id TEXT NOT NULL REFERENCES workspace_task(id),\n        parent_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        parent_run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        child_task_id TEXT NOT NULL UNIQUE REFERENCES workspace_task(id),\n        child_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        depth INTEGER NOT NULL CHECK (depth = 1),\n        status TEXT NOT NULL,\n        wake_state TEXT NOT NULL CHECK (wake_state IN ('notDue', 'pending', 'queued', 'delivered', 'disposed')),\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        settled_at TEXT\n      )",
+  },
+  {
+    type: 'table',
+    name: 'workspace_dispatch_intent',
+    tbl_name: 'workspace_dispatch_intent',
+    sql: "CREATE TABLE workspace_dispatch_intent (run_id TEXT PRIMARY KEY REFERENCES workspace_agent_run(id), task_id TEXT NOT NULL, provisional_session_id TEXT NOT NULL, conversation_id TEXT NOT NULL, driver_id TEXT NOT NULL, connection_id TEXT NOT NULL, checkout_id TEXT NOT NULL, generation INTEGER NOT NULL, prompt TEXT NOT NULL, model_id TEXT, mode_id TEXT, requested_native_session_id TEXT, state TEXT NOT NULL, owner_epoch INTEGER, native_session_id TEXT, native_turn_id TEXT, attachments TEXT NOT NULL DEFAULT '[]', access_mode TEXT NOT NULL DEFAULT 'approval-required', config_values TEXT NOT NULL DEFAULT '{}')",
+  },
+  {
+    type: 'table',
+    name: 'workspace_driver_event_identity',
+    tbl_name: 'workspace_driver_event_identity',
+    sql: 'CREATE TABLE workspace_driver_event_identity (\n        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        event_id TEXT NOT NULL,\n        fingerprint TEXT NOT NULL,\n        sequence INTEGER NOT NULL UNIQUE REFERENCES workspace_execution_event(sequence),\n        PRIMARY KEY (run_id, event_id)\n      )',
+  },
+  {
+    type: 'table',
+    name: 'workspace_driver_request_state',
+    tbl_name: 'workspace_driver_request_state',
+    sql: "CREATE TABLE workspace_driver_request_state (\n        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        request_id TEXT NOT NULL,\n        state TEXT NOT NULL CHECK (state IN ('pending', 'resolved', 'expired')),\n        PRIMARY KEY (run_id, request_id)\n      )",
+  },
+  {
+    type: 'table',
+    name: 'workspace_execution_event',
+    tbl_name: 'workspace_execution_event',
+    sql: 'CREATE TABLE workspace_execution_event (sequence INTEGER PRIMARY KEY AUTOINCREMENT, schema_version INTEGER NOT NULL, kind TEXT NOT NULL, run_id TEXT NOT NULL, task_id TEXT NOT NULL, generation INTEGER NOT NULL, occurred_at TEXT NOT NULL, payload TEXT NOT NULL)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_follow_up_queue',
+    tbl_name: 'workspace_follow_up_queue',
+    sql: 'CREATE TABLE workspace_follow_up_queue (\n        position INTEGER PRIMARY KEY AUTOINCREMENT,\n        command_id TEXT NOT NULL UNIQUE,\n        task_id TEXT NOT NULL REFERENCES workspace_task(id),\n        conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        payload TEXT NOT NULL\n      , held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)))',
+  },
+  {
+    type: 'table',
+    name: 'workspace_message',
+    tbl_name: 'workspace_message',
+    sql: "CREATE TABLE \"workspace_message\" (\n        id TEXT PRIMARY KEY,\n        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        role TEXT NOT NULL,\n        content TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        attachments TEXT NOT NULL DEFAULT '[]',\n        origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'delegation', 'chat')),\n        delegation_id TEXT,\n        chat_sender TEXT\n      )",
+  },
+  {
+    type: 'table',
+    name: 'workspace_project',
+    tbl_name: 'workspace_project',
+    sql: 'CREATE TABLE workspace_project (id TEXT PRIMARY KEY, payload TEXT NOT NULL)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_request_response_intent',
+    tbl_name: 'workspace_request_response_intent',
+    sql: 'CREATE TABLE workspace_request_response_intent (\n        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        request_id TEXT NOT NULL,\n        state TEXT NOT NULL,\n        payload TEXT NOT NULL,\n        PRIMARY KEY (run_id, request_id)\n      )',
+  },
+  {
+    type: 'table',
+    name: 'workspace_side_chat_bring_back',
+    tbl_name: 'workspace_side_chat_bring_back',
+    sql: "CREATE TABLE workspace_side_chat_bring_back (\n        id TEXT PRIMARY KEY,\n        parent_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        side_chat_id TEXT NOT NULL,\n        status TEXT NOT NULL CHECK (status IN ('pending', 'consumed', 'superseded', 'cancelled')),\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        consumed_run_id TEXT REFERENCES workspace_agent_run(id)\n      )",
+  },
+  {
+    type: 'table',
+    name: 'workspace_steer_intent',
+    tbl_name: 'workspace_steer_intent',
+    sql: 'CREATE TABLE workspace_steer_intent (\n        command_id TEXT PRIMARY KEY,\n        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        state TEXT NOT NULL,\n        payload TEXT NOT NULL\n      )',
+  },
+  {
+    type: 'table',
+    name: 'workspace_task',
+    tbl_name: 'workspace_task',
+    sql: 'CREATE TABLE workspace_task (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES workspace_project(id), archived INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL, side_chat INTEGER NOT NULL DEFAULT 0 CHECK (side_chat IN (0, 1)))',
+  },
+  {
+    type: 'table',
+    name: 'workspace_worker_epoch',
+    tbl_name: 'workspace_worker_epoch',
+    sql: 'CREATE TABLE workspace_worker_epoch (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), retired_epoch INTEGER NOT NULL CHECK (retired_epoch >= 0), allocated_epoch INTEGER NOT NULL DEFAULT 0 CHECK (allocated_epoch >= 0))',
+  },
+]
+
+export const workspaceMigrationJournalSnapshot = [
+  {
+    migration_id: 1,
+    name: 'workspace_operational_state',
+  },
+  {
+    migration_id: 2,
+    name: 'scope_native_session_identity_to_connection',
+  },
+  {
+    migration_id: 3,
+    name: 'persist_retired_worker_epoch',
+  },
+  {
+    migration_id: 4,
+    name: 'persist_driver_event_identity',
+  },
+  {
+    migration_id: 5,
+    name: 'project_driver_request_state',
+  },
+  {
+    migration_id: 6,
+    name: 'durable_workspace_delivery_and_follow_up',
+  },
+  {
+    migration_id: 7,
+    name: 'persist_workspace_owner_epoch_counter',
+  },
+  {
+    migration_id: 8,
+    name: 'persist_workspace_promotion_receipts',
+  },
+  {
+    migration_id: 9,
+    name: 'persist_prompt_attachment_snapshots',
+  },
+  {
+    migration_id: 10,
+    name: 'persist_run_access_mode',
+  },
+  {
+    migration_id: 11,
+    name: 'hold_follow_up_queue_until_explicit_resume',
+  },
+  {
+    migration_id: 12,
+    name: 'persist_agent_config_values',
+  },
+  {
+    migration_id: 13,
+    name: 'index_agent_runs_by_task_runtime',
+  },
+  {
+    migration_id: 14,
+    name: 'index_execution_events_by_task_activity',
+  },
+  {
+    migration_id: 15,
+    name: 'side_chat_bring_back',
+  },
+  {
+    migration_id: 16,
+    name: 'agent_started_delegated_tasks',
+  },
+  {
+    migration_id: 17,
+    name: 'repair_side_chat_schema',
+  },
+  {
+    migration_id: 18,
+    name: 'chat_messages',
+  },
+  {
+    migration_id: 19,
+    name: 'plain_reference_titles',
+  },
+]
