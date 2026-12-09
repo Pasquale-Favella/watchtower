@@ -3,11 +3,7 @@ import type * as FileSystem from 'effect/FileSystem'
 
 import type { Env } from '@/infrastructure/config/environment.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
-import {
-  isScanAbortedError,
-  type ScanAbortedError,
-  scanAbortError,
-} from '@/core/ingestion/reconciliation/scan-control.js'
+import { isScanAbortedError, type ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { claude } from '@/infrastructure/provider-adapters/claude.js'
 import { cline } from '@/infrastructure/provider-adapters/cline.js'
 import { codebuff } from '@/infrastructure/provider-adapters/codebuff.js'
@@ -121,67 +117,32 @@ function loadOptionalProvider(
 
 function loadOptionalProviderEffect(
   entry: (typeof optionalProviders)[number],
-  context: DiscoveryContext,
 ): Effect.Effect<Provider<FileSystem.FileSystem> | null, Error> {
-  return runOwnedProviderImport(() => loadOptionalProvider(entry), context).pipe(
+  return runOwnedProviderImport(() => loadOptionalProvider(entry)).pipe(
     Effect.mapError(cause => (cause instanceof Error ? cause : new Error(String(cause)))),
   )
 }
 
 export const providers = coreProviders
 
-type DiscoveryContext = ProviderScanContext & { readonly stop?: () => void }
+type DiscoveryContext = ProviderScanContext
 
-type OwnedPromise<A> = {
-  readonly promise: Promise<A>
-  readonly drain: Promise<void>
-  readonly settled: () => boolean
-}
-
-/** Own an optional provider's dynamic import until it settles or is interrupted. */
-function runOwnedProviderImport<A>(start: () => Promise<A>, context: DiscoveryContext): Effect.Effect<A, unknown> {
-  return Effect.acquireUseRelease(
-    Effect.sync(() => {
-      let settled = false
-      const promise = Promise.resolve().then(() => {
-        if (context.signal?.aborted) return Promise.reject(scanAbortError(context.signal))
-        return start()
-      })
-      const drain = promise.then(
-        () => {
-          settled = true
-        },
-        () => {
-          settled = true
-        },
-      )
-      const owned: OwnedPromise<A> = { promise, drain, settled: () => settled }
-      return owned
-    }),
-    owned => Effect.tryPromise({ try: () => owned.promise, catch: cause => cause }),
-    owned =>
-      Effect.sync(() => {
-        if (!owned.settled()) context.stop?.()
-      }).pipe(Effect.ensuring(Effect.promise(() => owned.drain))),
-  )
-}
-
-function checkDiscoveryAbort(context: DiscoveryContext): Effect.Effect<void, ScanAbortedError> {
-  return Effect.suspend(() => (context.signal?.aborted ? Effect.fail(scanAbortError(context.signal)) : Effect.void))
+/** An optional provider's dynamic import settles before interruption completes. */
+function runOwnedProviderImport<A>(start: () => Promise<A>): Effect.Effect<A, unknown> {
+  return Effect.uninterruptible(Effect.tryPromise({ try: start, catch: cause => cause }))
 }
 
 /** Compose the lazy module imports in the scan's native Effect workflow. */
-export const getAllProvidersEffect = Effect.fnUntraced(function* (
-  context: DiscoveryContext = {},
-): Effect.fn.Return<DiscoverableProvider<FileSystem.FileSystem>[], Error> {
-  yield* checkDiscoveryAbort(context)
+export const getAllProvidersEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
+  DiscoverableProvider<FileSystem.FileSystem>[],
+  Error
+> {
   const optional = yield* Effect.all(
-    optionalProviders.map(entry => loadOptionalProviderEffect(entry, context)),
+    optionalProviders.map(entry => loadOptionalProviderEffect(entry)),
     {
       concurrency: 'unbounded',
     },
   )
-  yield* checkDiscoveryAbort(context)
   return [
     ...coreProviders,
     ...optional.filter((provider): provider is Provider<FileSystem.FileSystem> => provider !== null),
@@ -198,9 +159,7 @@ export const safeDiscoverSessionsEffect = Effect.fnUntraced(function* (
   provider: DiscoverableProvider<FileSystem.FileSystem>,
   context: DiscoveryContext = {},
 ): Effect.fn.Return<SessionSource[], ScanAbortedError, Env | FileSystem.FileSystem> {
-  yield* checkDiscoveryAbort(context)
   const discovered = yield* Effect.result(provider.discoverSessionsEffect(context))
-  yield* checkDiscoveryAbort(context)
   if (discovered._tag === 'Success') return discovered.success
   if (isScanAbortedError(discovered.failure)) return yield* Effect.fail(discovered.failure)
   if (!warnedDiscoveryFailures.has(provider.name)) {
@@ -217,14 +176,11 @@ export const discoverAllSessionsEffect = Effect.fnUntraced(function* (
   providerList?: DiscoverableProvider<FileSystem.FileSystem>[],
   context: DiscoveryContext = {},
 ): Effect.fn.Return<SessionSource[], Error, Env | FileSystem.FileSystem> {
-  yield* checkDiscoveryAbort(context)
-  const allProviders = providerList ?? (yield* getAllProvidersEffect(context))
-  yield* checkDiscoveryAbort(context)
+  const allProviders = providerList ?? (yield* getAllProvidersEffect())
   const filtered =
     providerFilter && providerFilter !== 'all' ? allProviders.filter(p => p.name === providerFilter) : allProviders
   const all: SessionSource[] = []
   for (const provider of filtered) {
-    yield* checkDiscoveryAbort(context)
     const sessions = yield* safeDiscoverSessionsEffect(provider, context)
     all.push(...sessions)
   }
@@ -233,13 +189,10 @@ export const discoverAllSessionsEffect = Effect.fnUntraced(function* (
 
 export const getProviderEffect = Effect.fnUntraced(function* (
   name: string,
-  context: DiscoveryContext = {},
 ): Effect.fn.Return<DiscoverableProvider<FileSystem.FileSystem> | undefined, Error> {
-  yield* checkDiscoveryAbort(context)
   const optional = optionalProviders.find(provider => provider.name === name)
   if (optional) {
-    const provider = yield* loadOptionalProviderEffect(optional, context)
-    yield* checkDiscoveryAbort(context)
+    const provider = yield* loadOptionalProviderEffect(optional)
     return provider ?? undefined
   }
   return coreProviders.find(provider => provider.name === name)

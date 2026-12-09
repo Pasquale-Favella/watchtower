@@ -14,7 +14,7 @@ import {
   readSessionLinesStream,
 } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -254,31 +254,22 @@ function parseSession(
 
 const getGeminiTmpDir = (): string => join(homedir(), '.gemini', 'tmp')
 
-const discoverSessionsEffect = Effect.fnUntraced(function* (
-  root: string,
-  context?: ProviderScanContext,
-): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkScanAbort(context?.signal)
-  const projects = yield* Effect.result(scanIo(() => readdir(root, { withFileTypes: true }), context?.signal))
-  yield* checkScanAbort(context?.signal)
+const discoverSessionsEffect = Effect.fnUntraced(function* (root: string): Effect.fn.Return<SessionSource[], Error> {
+  const projects = yield* Effect.result(scanIo(() => readdir(root, { withFileTypes: true })))
   if (Result.isFailure(projects)) return []
 
   const sources: SessionSource[] = []
   for (const projectEntry of projects.success) {
-    yield* checkScanAbort(context?.signal)
     if (!projectEntry.isDirectory()) continue
     const project = projectEntry.name
     const chatsDir = join(root, project, 'chats')
-    const entries = yield* Effect.result(scanIo(() => readdir(chatsDir), context?.signal))
-    yield* checkScanAbort(context?.signal)
+    const entries = yield* Effect.result(scanIo(() => readdir(chatsDir)))
     if (Result.isFailure(entries)) continue
 
     for (const file of entries.success) {
-      yield* checkScanAbort(context?.signal)
       if (!file.startsWith('session-') || (!file.endsWith('.json') && !file.endsWith('.jsonl'))) continue
       const filePath = join(chatsDir, file)
-      const fileStat = yield* Effect.result(scanIo(() => stat(filePath), context?.signal))
-      yield* checkScanAbort(context?.signal)
+      const fileStat = yield* Effect.result(scanIo(() => stat(filePath)))
       if (Result.isSuccess(fileStat) && fileStat.success.isFile()) {
         sources.push({ path: filePath, project, provider: 'gemini' })
       }
@@ -291,18 +282,16 @@ function parseJsonlStream(
   source: SessionSource,
   seenKeys: Set<string>,
   pricing: NonNullable<ProviderScanContext['pricing']>,
-  signal?: AbortSignal,
 ): Stream.Stream<ParsedProviderCall, Error> {
   let reduceMessage: ReturnType<typeof createMessageReducer> | undefined
   let pendingMessages: GeminiMessage[] = []
   const fallbackLines: string[] = []
   let legacyWholeSession = false
 
-  return readSessionLinesStream(source.path, undefined, { maxBytes: MAX_SESSION_FILE_BYTES, signal }).pipe(
+  return readSessionLinesStream(source.path, undefined, { maxBytes: MAX_SESSION_FILE_BYTES }).pipe(
     Stream.rechunk(1),
     Stream.mapEffect(line =>
-      Effect.gen(function* () {
-        yield* checkScanAbort(signal)
+      Effect.sync(() => {
         const raw = typeof line === 'string' ? line : line.toString('utf8')
         if (!reduceMessage) {
           fallbackLines.push(raw)
@@ -346,7 +335,6 @@ function parseJsonlStream(
       }),
     ),
     Stream.rechunk(1),
-    Stream.mapEffect(call => checkScanAbort(signal).pipe(Effect.as(call))),
   )
 }
 
@@ -354,20 +342,15 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
   const pricing = context?.pricing ?? captureScanPricing()
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> => {
     if (source.path.endsWith('.jsonl')) {
-      return parseJsonlStream(source, seenKeys, pricing, context?.signal)
+      return parseJsonlStream(source, seenKeys, pricing)
     }
     return Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(context?.signal)
-        const raw = yield* readSessionFileEffect(source.path, 'utf-8', { signal: context?.signal })
-        yield* checkScanAbort(context?.signal)
+        const raw = yield* readSessionFileEffect(source.path, 'utf-8')
         if (raw === null) return Stream.empty
         const session = decodeSession(raw)
         if (!session) return Stream.empty
-        return Stream.fromIterable(parseSession(session, seenKeys, pricing)).pipe(
-          Stream.rechunk(1),
-          Stream.mapEffect(call => checkScanAbort(context?.signal).pipe(Effect.as(call))),
-        )
+        return Stream.fromIterable(parseSession(session, seenKeys, pricing)).pipe(Stream.rechunk(1))
       }),
     )
   }
@@ -401,8 +384,8 @@ export function createGeminiProvider(geminiTmpDir?: string): Provider {
       return toolNameMap[rawTool] ?? rawTool
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext): Effect.Effect<SessionSource[], Error> {
-      return discoverSessionsEffect(root(), context)
+    discoverSessionsEffect(): Effect.Effect<SessionSource[], Error> {
+      return discoverSessionsEffect(root())
     },
 
     createSessionParser(

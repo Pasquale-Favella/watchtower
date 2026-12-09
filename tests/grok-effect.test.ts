@@ -2,8 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { Effect, Stream } from 'effect'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
+import { afterEach, vi } from 'vitest'
+
+import { describe, expect, it } from './support/effect.js'
 
 const ioHooks = vi.hoisted(() => ({
   readdirPath: undefined as string | undefined,
@@ -41,11 +43,10 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { createGrokProvider } from '../src/infrastructure/provider-adapters/grok.js'
 import type { ParsedProviderCall, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 const directories: string[] = []
 
@@ -72,16 +73,27 @@ function createSession(root: string, name = 'session-one'): { sessionDir: string
   }
 }
 
-async function parseStream(
+function parseCalls(
   source: SessionSource,
   seen = new Set<string>(),
-  context?: { signal?: AbortSignal; pricing?: ScanPricing },
-): Promise<ParsedProviderCall[]> {
+  context?: { pricing?: ScanPricing },
+): Effect.Effect<ParsedProviderCall[], Error> {
   const parser = createGrokProvider().createSessionParser(source, seen, undefined, context)
   const stream = parser.parseStream
   if (!stream) throw new Error('Grok parser must expose parseStream')
-  return Array.from(await Effect.runPromise(Stream.runCollect(stream())))
+  return Stream.runCollect(stream()).pipe(Effect.map(calls => Array.from(calls)))
 }
+
+async function parseStream(
+  source: SessionSource,
+  seen = new Set<string>(),
+  context?: { pricing?: ScanPricing },
+): Promise<ParsedProviderCall[]> {
+  return await Effect.runPromise(parseCalls(source, seen, context))
+}
+
+const isInterrupted = (exit: Exit.Exit<unknown, unknown>): boolean =>
+  Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
 
 afterEach(() => {
   ioHooks.readdirPath = undefined
@@ -212,49 +224,26 @@ describe('Grok native Effect provider', () => {
     expect(repeated).toEqual([])
   })
 
-  it('preserves the exact caller abort reason at the native discovery boundary', async () => {
-    const root = tempDirectory()
-    const controller = new AbortController()
-    const reason = new ScanAbortedError({ message: 'stop Grok scan' })
-    controller.abort(reason)
+  it.effect('does not finish an interrupted discovery until its pending filesystem call settles', () =>
+    Effect.gen(function* () {
+      const root = tempDirectory()
+      const readdirStarted = yield* Deferred.make<undefined>()
+      ioHooks.readdirPath = root
+      ioHooks.onReaddirStarted = () => Deferred.doneUnsafe(readdirStarted, Exit.succeed(undefined))
+      const discover = createGrokProvider(root).discoverSessionsEffect
+      if (!discover) throw new Error('Grok provider must expose native discovery')
+      const fiber = yield* Effect.forkChild(discover().pipe(Effect.provide(Env.layer)))
 
-    const discover = createGrokProvider(root).discoverSessionsEffect
-    if (!discover) throw new Error('Grok provider must expose native discovery')
-    await expect(
-      Effect.runPromise(discover({ signal: controller.signal }).pipe(Effect.provide(Env.layer))),
-    ).rejects.toBe(reason)
-  })
+      yield* Deferred.await(readdirStarted)
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+      yield* Effect.yieldNow
+      expect(fiber.pollUnsafe()).toBeUndefined()
 
-  it('does not finish an interrupted discovery until its pending filesystem call settles', async () => {
-    const root = tempDirectory()
-    const controller = new AbortController()
-    const reason = new ScanAbortedError({ message: 'stop during Grok directory read' })
-    ioHooks.readdirPath = root
-    const readdirStarted = new Promise<void>(resolve => {
-      ioHooks.onReaddirStarted = resolve
-    })
-    const discover = createGrokProvider(root).discoverSessionsEffect
-    if (!discover) throw new Error('Grok provider must expose native discovery')
-    let settled = false
-    const pending = Effect.runPromise(discover({ signal: controller.signal }).pipe(Effect.provide(Env.layer))).finally(
-      () => {
-        settled = true
-      },
-    )
-    const outcome = pending.then(
-      () => null,
-      error => error,
-    )
-
-    await readdirStarted
-    controller.abort(reason)
-    await new Promise<void>(resolve => setTimeout(resolve, 0))
-    expect(settled).toBe(false)
-
-    ioHooks.releaseReaddir?.()
-    expect(await outcome).toBe(reason)
-    expect(settled).toBe(true)
-  })
+      ioHooks.releaseReaddir?.()
+      yield* Fiber.join(interruption)
+      expect(isInterrupted(yield* Fiber.await(fiber))).toBe(true)
+    }),
+  )
 
   it('closes the owned update reader before the completed Effect returns', async () => {
     const root = tempDirectory()
@@ -279,22 +268,22 @@ describe('Grok native Effect provider', () => {
     rmSync(source.path)
   })
 
-  it('closes the acquired update reader before returning the caller abort reason', async () => {
-    const root = tempDirectory()
-    const { sessionDir, source } = createSession(root)
-    writeJson(join(sessionDir, 'summary.json'), { info: { id: 'cancel-during-read' } })
-    writeUpdates(source.path, [{ params: { _meta: { totalTokens: 100, promptId: 'turn' } } }])
-    const controller = new AbortController()
-    const reason = new ScanAbortedError({ message: 'stop while reading updates' })
-    let closed = 0
-    ioHooks.onReaderOpen = () => controller.abort(reason)
-    ioHooks.onReaderClose = () => {
-      closed++
-    }
-    const pending = parseStream(source, new Set(), { signal: controller.signal })
+  it.effect('closes the acquired update reader before an interrupted parse finishes', () =>
+    Effect.gen(function* () {
+      const root = tempDirectory()
+      const { sessionDir, source } = createSession(root)
+      writeJson(join(sessionDir, 'summary.json'), { info: { id: 'cancel-during-read' } })
+      writeUpdates(source.path, [{ params: { _meta: { totalTokens: 100, promptId: 'turn' } } }])
+      let closed = 0
+      const fiber = yield* Effect.forkChild(parseCalls(source))
+      ioHooks.onReaderOpen = () => fiber.interruptUnsafe()
+      ioHooks.onReaderClose = () => {
+        closed++
+      }
 
-    await expect(pending).rejects.toBe(reason)
-    expect(closed).toBe(1)
-    rmSync(source.path)
-  })
+      expect(isInterrupted(yield* Fiber.await(fiber))).toBe(true)
+      expect(closed).toBe(1)
+      rmSync(source.path)
+    }),
+  )
 })

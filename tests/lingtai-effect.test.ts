@@ -13,7 +13,6 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 const tempDirs: string[] = []
@@ -44,11 +43,9 @@ function makeAgent(home: string, folder: string, manifest: unknown, lines: strin
   return ledgerPath
 }
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal): Promise<SessionSource[]> {
+function nativeDiscovery(provider: Provider): Promise<SessionSource[]> {
   if (!provider.discoverSessionsEffect) throw new Error('LingTai native discovery is unavailable')
-  return Effect.runPromise(
-    provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer)),
-  )
+  return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer)))
 }
 
 function nativeCalls(parser: SessionParser): Promise<ParsedProviderCall[]> {
@@ -297,38 +294,6 @@ describe('LingTai TUI Effect provider', () => {
     expect(calls).toHaveLength(1)
     expect(calculateCost).toHaveBeenCalledTimes(1)
     rmSync(path)
-  })
-
-  it('retains the caller abort reason after pricing and on discovery', async () => {
-    const path = makeAgent(join(tempDir(), 'home'), 'agent', {}, [JSON.stringify({ input: 2, output: 1 })])
-    const controller = new AbortController()
-    const abortReason = new ScanAbortedError({ message: 'stop LingTai scan' })
-    const parser = createLingTaiTuiProvider().createSessionParser(source(path), new Set(), undefined, {
-      signal: controller.signal,
-      pricing: {
-        calculateCost: () => {
-          controller.abort(abortReason)
-          return 5
-        },
-        calculateLocalModelSavings: () => null,
-      },
-    })
-    if (!parser.parseStream) throw new Error('LingTai parser has no native Stream')
-    const parseExit = await Effect.runPromiseExit(Stream.runCollect(parser.parseStream()))
-    expect(Exit.isFailure(parseExit)).toBe(true)
-    if (Exit.isFailure(parseExit)) expect(Option.getOrThrow(Cause.findErrorOption(parseExit.cause))).toBe(abortReason)
-
-    const alreadyAborted = new AbortController()
-    alreadyAborted.abort(abortReason)
-    const provider = createLingTaiTuiProvider({ lingtaiHomeOverride: join(tempDir(), 'missing') })
-    if (!provider.discoverSessionsEffect) throw new Error('LingTai native discovery is unavailable')
-    const discoveryExit = await Effect.runPromiseExit(
-      provider.discoverSessionsEffect({ signal: alreadyAborted.signal }).pipe(Effect.provide(Env.layer)),
-    )
-    expect(Exit.isFailure(discoveryExit)).toBe(true)
-    if (Exit.isFailure(discoveryExit)) {
-      expect(Option.getOrThrow(Cause.findErrorOption(discoveryExit.cause))).toBe(abortReason)
-    }
   })
 
   it('keeps pricing callback failures in the stream error channel', async () => {

@@ -16,7 +16,7 @@ import {
 import { normalizeContentBlocks } from '@/core/ingestion/parsers/content-utils.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
 import type { DateRange, ToolCall } from '@/core/domain/observations/types.js'
 import type {
@@ -162,16 +162,13 @@ function toError(cause: unknown): Error {
 
 const readFirstLine = Effect.fn('readCodexFirstLine')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<CodexEntry | null, Error, Scope.Scope> {
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   const resource = yield* Effect.acquireRelease(
     Effect.try({
       try: () => {
         const stream = createReadStream(filePath, {
           start: 0,
           end: FIRST_LINE_READ_CAP - 1,
-          ...(signal ? { signal } : {}),
         })
         // A late stream error after finding the newline must not become an
         // unhandled event while the scope drains the native reader.
@@ -205,7 +202,6 @@ const readFirstLine = Effect.fn('readCodexFirstLine')(function* (
     }
     return bytes.toString('utf-8').replace(/\r$/, '')
   })
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   if (!firstLine.trim()) return null
   try {
     return JSON.parse(firstLine) as CodexEntry
@@ -216,12 +212,10 @@ const readFirstLine = Effect.fn('readCodexFirstLine')(function* (
 
 const isValidCodexSession = Effect.fn('isValidCodexSession')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<{ valid: boolean; meta?: CodexEntry }, Error, Scope.Scope> {
-  const entry = yield* readFirstLine(filePath, signal).pipe(
+  const entry = yield* readFirstLine(filePath).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   if (!entry) return { valid: false }
   const valid =
     entry.type === 'session_meta' &&
@@ -345,27 +339,22 @@ function parseCodexLine(line: string | Buffer): CodexEntry | null {
 
 const statForDiscovery = Effect.fn('codexDiscoveryStat')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<boolean, Error> {
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   const result = yield* Effect.uninterruptible(
     Effect.result(Effect.tryPromise({ try: () => stat(filePath), catch: toError })),
   )
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   return result._tag === 'Success' && result.success.isFile()
 })
 
 const discoverSessionFile = Effect.fn('discoverCodexSessionFile')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource | null, Error, FileSystem.FileSystem> {
-  if (!(yield* statForDiscovery(filePath, signal))) return null
+  if (!(yield* statForDiscovery(filePath))) return null
 
-  const cachedProject = yield* getCachedCodexProjectEffect(filePath, signal)
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
+  const cachedProject = yield* getCachedCodexProjectEffect(filePath)
   if (cachedProject) return { path: filePath, project: cachedProject, provider: 'codex' }
 
-  const { valid, meta } = yield* Effect.scoped(isValidCodexSession(filePath, signal))
+  const { valid, meta } = yield* Effect.scoped(isValidCodexSession(filePath))
   if (!valid || !meta) return null
 
   const cwd = meta.payload?.cwd ?? 'unknown'
@@ -379,38 +368,32 @@ const discoverSessionFile = Effect.fn('discoverCodexSessionFile')(function* (
   }
 })
 
-const readdirOrEmpty = Effect.fn('codexDiscoveryReaddir')(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<string[], Error> {
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
+const readdirOrEmpty = Effect.fn('codexDiscoveryReaddir')(function* (path: string): Effect.fn.Return<string[], Error> {
   const result = yield* Effect.uninterruptible(
     Effect.result(Effect.tryPromise({ try: () => readdir(path), catch: toError })),
   )
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   return result._tag === 'Success' ? result.success : []
 })
 
 const discoverSessionsInDir = Effect.fn('discoverCodexSessionsInDir')(function* (
   codexDir: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error, FileSystem.FileSystem> {
   const sources: SessionSource[] = []
-  const years = yield* readdirOrEmpty(join(codexDir, 'sessions'), signal)
+  const years = yield* readdirOrEmpty(join(codexDir, 'sessions'))
 
   for (const year of years) {
     if (!/^\d{4}$/.test(year)) continue
-    const months = yield* readdirOrEmpty(join(codexDir, 'sessions', year), signal)
+    const months = yield* readdirOrEmpty(join(codexDir, 'sessions', year))
     for (const month of months) {
       if (!/^\d{2}$/.test(month)) continue
-      const days = yield* readdirOrEmpty(join(codexDir, 'sessions', year, month), signal)
+      const days = yield* readdirOrEmpty(join(codexDir, 'sessions', year, month))
       for (const day of days) {
         if (!/^\d{2}$/.test(day)) continue
         const dayDir = join(codexDir, 'sessions', year, month, day)
-        const files = yield* readdirOrEmpty(dayDir, signal)
+        const files = yield* readdirOrEmpty(dayDir)
         for (const file of files) {
           if (!file.startsWith('rollout-') || !file.endsWith('.jsonl')) continue
-          const source = yield* discoverSessionFile(join(dayDir, file), signal)
+          const source = yield* discoverSessionFile(join(dayDir, file))
           if (source) sources.push(source)
         }
       }
@@ -419,10 +402,10 @@ const discoverSessionsInDir = Effect.fn('discoverCodexSessionsInDir')(function* 
 
   // Archived sessions live in a flat directory and remain part of usage reports.
   const archivedDir = join(codexDir, 'archived_sessions')
-  const archivedFiles = yield* readdirOrEmpty(archivedDir, signal)
+  const archivedFiles = yield* readdirOrEmpty(archivedDir)
   for (const file of archivedFiles) {
     if (!file.startsWith('rollout-') || !file.endsWith('.jsonl')) continue
-    const source = yield* discoverSessionFile(join(archivedDir, file), signal)
+    const source = yield* discoverSessionFile(join(archivedDir, file))
     if (source) sources.push(source)
   }
 
@@ -443,11 +426,7 @@ function createParser(
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          const { signal } = context ?? {}
-          const checkAbort = Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
-          yield* checkAbort
-          const lookup = yield* lookupCachedCodexResultsEffect(source.path, signal)
-          yield* checkAbort
+          const lookup = yield* lookupCachedCodexResultsEffect(source.path)
           const cached = lookup.calls
           if (cached) {
             return Stream.fromIterable(cached).pipe(
@@ -455,7 +434,6 @@ function createParser(
               Stream.filterEffect(call =>
                 Effect.try({
                   try: () => {
-                    throwIfScanAborted(signal)
                     if (seenKeys.has(call.deduplicationKey)) return false
                     seenKeys.add(call.deduplicationKey)
                     return true
@@ -467,7 +445,6 @@ function createParser(
           }
 
           const fp = lookup.fingerprint
-          yield* checkAbort
           if (!fp) return Stream.empty
 
           let sessionModel: string | undefined
@@ -507,7 +484,6 @@ function createParser(
           // Per-line state changes remain synchronous; file IO and stream
           // lifecycle belong to the native Effect workflow below.
           const processLine = (rawLine: string | Buffer): void => {
-            throwIfScanAborted(signal)
             const entry = parseCodexLine(rawLine)
             if (!entry) return
 
@@ -823,7 +799,6 @@ function createParser(
           yield* Stream.runForEach(
             readSessionLinesStream(source.path, undefined, {
               largeLineAsBuffer: true,
-              ...(signal ? { signal } : {}),
             }),
             rawLine =>
               Effect.try({
@@ -838,11 +813,9 @@ function createParser(
           // If the stream yielded nothing the file was unreadable, oversized, or
           // empty. Skip cache write so a transient failure can't pin an empty
           // result set against a fingerprint that would otherwise be re-parsed.
-          yield* checkAbort
           if (!sawAnyLine) return Stream.empty
 
-          yield* writeCachedCodexResultsEffect(source.path, source.project, results, fp, signal)
-          yield* checkAbort
+          yield* writeCachedCodexResultsEffect(source.path, source.project, results, fp)
 
           return Stream.fromIterable(results)
         }),
@@ -867,13 +840,10 @@ export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provid
   // captured here would freeze the pre-`initAppPaths` snapshot). Every other
   // seam already resolves `appPaths()` inside its call; this one now does too.
   const dir = (): string => resolveCodexHome((paths ?? appPaths()).codexHome, codexDir)
-  const discoverEffect = (
-    context?: ProviderScanContext,
-  ): Effect.Effect<SessionSource[], Error, FileSystem.FileSystem> =>
+  const discoverEffect = (): Effect.Effect<SessionSource[], Error, FileSystem.FileSystem> =>
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Effect.try({ try: () => throwIfScanAborted(context?.signal), catch: toError })
-        return yield* discoverSessionsInDir(dir(), context?.signal)
+        return yield* discoverSessionsInDir(dir())
       }),
     )
 

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { it as effectIt } from '@effect/vitest'
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
-import { ConfigProvider, Effect, Stream } from 'effect'
+import { Cause, ConfigProvider, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -139,12 +139,12 @@ function source(): SessionSource {
   return { path: 'cursor-test-db', project: 'cursor', provider: 'cursor' }
 }
 
-function parser(signal?: AbortSignal, pricing?: ScanPricing) {
-  return createCursorProvider().createSessionParser(source(), new Set(), undefined, { signal, pricing })
+function parser(pricing?: ScanPricing) {
+  return createCursorProvider().createSessionParser(source(), new Set(), undefined, { pricing })
 }
 
-function nativeStream(signal?: AbortSignal, pricing?: ScanPricing): Stream.Stream<ParsedProviderCall, Error> {
-  const stream = parser(signal, pricing).parseStream
+function nativeStream(pricing?: ScanPricing): Stream.Stream<ParsedProviderCall, Error> {
+  const stream = parser(pricing).parseStream
   if (!stream) throw new Error('Cursor parser did not expose its native stream')
   return stream().pipe(Stream.provide(NodeFileSystem.layer))
 }
@@ -218,7 +218,7 @@ describe('Cursor native Effect stream', () => {
   it('prices and admits only pulled cold calls and leaves no partial cache', async () => {
     const calculateCost = vi.fn(() => 1)
     const pricing = { calculateCost, calculateLocalModelSavings: () => null }
-    const calls = await Effect.runPromise(Stream.runCollect(nativeStream(undefined, pricing).pipe(Stream.take(1))))
+    const calls = await Effect.runPromise(Stream.runCollect(nativeStream(pricing).pipe(Stream.take(1))))
     expect(calls).toHaveLength(1)
     expect(calculateCost).toHaveBeenCalledTimes(1)
     expect(hooks.cacheWrites).toBe(0)
@@ -226,14 +226,14 @@ describe('Cursor native Effect stream', () => {
 
   it('reuses validated warm calls without repricing', async () => {
     const coldPricing: ScanPricing = { calculateCost: () => 7, calculateLocalModelSavings: () => null }
-    const coldCalls = await Effect.runPromise(Stream.runCollect(nativeStream(undefined, coldPricing)))
+    const coldCalls = await Effect.runPromise(Stream.runCollect(nativeStream(coldPricing)))
     hooks.cached = hooks.cachedWrites[0]
     hooks.openCount = 0
     hooks.cacheWrites = 0
     const warmCalculate = vi.fn(() => 99)
     const warmPricing: ScanPricing = { calculateCost: warmCalculate, calculateLocalModelSavings: () => null }
 
-    const warmCalls = await Effect.runPromise(Stream.runCollect(nativeStream(undefined, warmPricing)))
+    const warmCalls = await Effect.runPromise(Stream.runCollect(nativeStream(warmPricing)))
 
     expect(warmCalls).toEqual(coldCalls)
     expect(warmCalculate).not.toHaveBeenCalled()
@@ -251,33 +251,34 @@ describe('Cursor native Effect stream', () => {
     expect(hooks.closeCount).toBe(1)
   })
 
-  it('checks abort before opening the SQLite database', async () => {
-    const controller = new AbortController()
-    controller.abort()
-    await expect(Effect.runPromise(Stream.runCollect(nativeStream(controller.signal)))).rejects.toMatchObject({
-      _tag: 'ScanAbortedError',
-    })
-    expect(hooks.openCount).toBe(0)
-  })
+  effectIt.effect('closes its database and caches no partial calls when interrupted while emitting', () =>
+    Effect.gen(function* () {
+      const emitted = yield* Deferred.make<undefined>()
+      // The consumer parks on the first call, so the interruption lands mid-stream.
+      const parsing = yield* nativeStream().pipe(
+        Stream.tap(() => Deferred.succeed(emitted, undefined).pipe(Effect.andThen(Effect.never))),
+        Stream.runCollect,
+        Effect.forkChild,
+      )
+      yield* Deferred.await(emitted)
+      yield* Fiber.interrupt(parsing)
+      const exit = yield* Fiber.await(parsing)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(hooks.closeCount).toBe(1)
+      expect(hooks.cacheWrites).toBe(0)
+    }),
+  )
 
-  it('closes its database when the scan is aborted while emitting calls', async () => {
-    const controller = new AbortController()
-    const interrupted = nativeStream(controller.signal).pipe(Stream.tap(() => Effect.sync(() => controller.abort())))
-    await expect(Effect.runPromise(Stream.runCollect(interrupted))).rejects.toMatchObject({
-      _tag: 'ScanAbortedError',
-    })
-    expect(hooks.closeCount).toBe(1)
-  })
-
-  it('registers cleanup before observing an abort that happens during database acquisition', async () => {
-    const controller = new AbortController()
-    hooks.onOpen = () => controller.abort()
-    await expect(Effect.runPromise(Stream.runCollect(nativeStream(controller.signal)))).rejects.toMatchObject({
-      _tag: 'ScanAbortedError',
-    })
-    expect(hooks.openCount).toBe(1)
-    expect(hooks.closeCount).toBe(1)
-  })
+  effectIt.effect('registers cleanup before an interruption that lands during database acquisition', () =>
+    Effect.gen(function* () {
+      const parsing = yield* nativeStream().pipe(Stream.runCollect, Effect.forkChild)
+      hooks.onOpen = () => parsing.interruptUnsafe()
+      const exit = yield* Fiber.await(parsing)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(hooks.openCount).toBe(1)
+      expect(hooks.closeCount).toBe(1)
+    }),
+  )
 
   it('rejects cached calls with invalid consumed fields and reparses the database', async () => {
     hooks.cached = [{ provider: 'cursor', deduplicationKey: 'bad-cache-entry' }]

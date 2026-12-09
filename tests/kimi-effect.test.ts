@@ -53,7 +53,6 @@ vi.mock('fs/promises', async importOriginal => {
 import { Env } from '../src/infrastructure/config/environment.js'
 import { createKimiProvider } from '../src/infrastructure/provider-adapters/kimi.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
@@ -87,13 +86,8 @@ function source(path: string): SessionSource {
   return { path, project: 'fixture', provider: 'kimi' }
 }
 
-function parser(
-  path: string,
-  seenKeys = new Set<string>(),
-  signal?: AbortSignal,
-  pricing?: ScanPricing,
-): SessionParser {
-  const context = signal || pricing ? { ...(signal ? { signal } : {}), ...(pricing ? { pricing } : {}) } : undefined
+function parser(path: string, seenKeys = new Set<string>(), pricing?: ScanPricing): SessionParser {
+  const context = pricing ? { pricing } : undefined
   return createKimiProvider(root).createSessionParser(source(path), seenKeys, undefined, context)
 }
 
@@ -102,9 +96,9 @@ function parserStream(value: SessionParser): ReturnType<NonNullable<SessionParse
   return value.parseStream()
 }
 
-function discovery(provider: Provider, signal?: AbortSignal) {
+function discovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Kimi provider did not expose native discovery')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 function status(payload: unknown, timestamp: unknown = '2026-10-01T00:00:00.000Z', nested = true): unknown {
@@ -208,7 +202,6 @@ describe('Kimi Effect provider', () => {
           parser(
             path,
             new Set(),
-            undefined,
             pricing(() => 123.45),
           ),
         ),
@@ -334,7 +327,7 @@ describe('Kimi Effect provider', () => {
       return priced.length * 11
     })
     const seen = new Set(['kimi:session-price:price-2'])
-    const head = await Effect.runPromise(Stream.runHead(parserStream(parser(path, seen, undefined, captured))))
+    const head = await Effect.runPromise(Stream.runHead(parserStream(parser(path, seen, captured))))
     expect(Option.isSome(head) ? head.value : undefined).toMatchObject({
       model: 'Kimi-Model',
       costUSD: 11,
@@ -352,7 +345,6 @@ describe('Kimi Effect provider', () => {
     const failing = parser(
       path,
       seen,
-      undefined,
       pricing(() => {
         throw new Error('pricing failed')
       }),
@@ -364,7 +356,6 @@ describe('Kimi Effect provider', () => {
     const retryParser = parser(
       path,
       seen,
-      undefined,
       pricing(() => {
         calls.push(1)
         return 0
@@ -396,11 +387,9 @@ describe('Kimi Effect provider', () => {
     ])
   })
 
-  it('waits for pending native discovery IO and then fails with the exact abort reason', async () => {
+  it('waits for pending native discovery IO before an interruption ends discovery', async () => {
     const sessionsRoot = join(root, 'sessions')
     await mkdir(sessionsRoot, { recursive: true })
-    const reason = new ScanAbortedError({ message: 'stop discovery now' })
-    const controller = new AbortController()
     nativeIo.pauseReaddirPath = sessionsRoot
     let markStarted!: () => void
     const started = new Promise<void>(resolve => {
@@ -408,49 +397,41 @@ describe('Kimi Effect provider', () => {
     })
     nativeIo.readdirStarted = markStarted
     nativeIo.releaseReaddir = () => undefined
-    const exit = Effect.runPromiseExit(discovery(createKimiProvider(root), controller.signal))
+    const fiber = Effect.runFork(discovery(createKimiProvider(root)))
     let settled = false
+    const exit = new Promise<Exit.Exit<SessionSource[], Error>>(resolve => fiber.addObserver(resolve))
     void exit.then(() => {
       settled = true
     })
     await started
-    controller.abort(reason)
+    fiber.interruptUnsafe()
     await Promise.resolve()
     expect(settled).toBe(false)
     nativeIo.releaseReaddir?.()
     const result = await exit
-    expect(Exit.isFailure(result)).toBe(true)
-    if (Exit.isFailure(result)) {
-      const failure = Cause.findErrorOption(result.cause)
-      expect(Option.isSome(failure) ? failure.value : undefined).toBe(reason)
-    }
+    expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
     expect(settled).toBe(true)
   })
 
-  it('closes the native reader before returning the exact scan abort reason', async () => {
-    const path = join(root, 'sessions', 'session-abort', 'wire.jsonl')
+  it('closes the native reader when the parser stream is interrupted', async () => {
+    const path = join(root, 'sessions', 'session-interrupt', 'wire.jsonl')
     await writeLines(
       path,
       Array.from({ length: 100 }, (_, index) =>
         status({ message_id: `call-${index}`, usage: { input_other: 1, output: 1 } }),
       ),
     )
-    const reason = new ScanAbortedError({ message: 'stop parser now' })
-    const controller = new AbortController()
     let markOpened!: () => void
     const opened = new Promise<void>(resolve => {
       markOpened = resolve
     })
     nativeIo.onReaderOpen = markOpened
-    const parse = Effect.runPromiseExit(Stream.runCollect(parserStream(parser(path, new Set(), controller.signal))))
+    const fiber = Effect.runFork(Stream.runCollect(parserStream(parser(path))))
+    const parse = new Promise<Exit.Exit<unknown, Error>>(resolve => fiber.addObserver(resolve))
     await opened
-    controller.abort(reason)
+    fiber.interruptUnsafe()
     const result = await parse
-    expect(Exit.isFailure(result)).toBe(true)
-    if (Exit.isFailure(result)) {
-      const failure = Cause.findErrorOption(result.cause)
-      expect(Option.isSome(failure) ? failure.value : undefined).toBe(reason)
-    }
+    expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
     expect(nativeIo.readerEvents).toContain(`close:${path}`)
   })
 })

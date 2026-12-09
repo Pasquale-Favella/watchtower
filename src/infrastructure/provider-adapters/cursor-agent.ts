@@ -13,7 +13,7 @@ import { reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import {
   isProviderDatabaseError,
@@ -217,9 +217,8 @@ function isScanAborted(error: Error): boolean {
 
 const listDirectory = Effect.fnUntraced(function* (
   path: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>, Error> {
-  return yield* scanIo(() => readdir(path, { withFileTypes: true }), signal).pipe(
+  return yield* scanIo(() => readdir(path, { withFileTypes: true })).pipe(
     Effect.catch(error => (isScanAborted(error) ? Effect.fail(error) : Effect.succeed([]))),
   )
 })
@@ -228,11 +227,9 @@ const appendTranscriptSources = Effect.fnUntraced(function* (
   scanDir: string,
   projectId: string,
   sources: SessionSource[],
-  signal?: AbortSignal,
 ): Effect.fn.Return<void, Error> {
-  const transcriptEntries = yield* listDirectory(scanDir, signal)
+  const transcriptEntries = yield* listDirectory(scanDir)
   for (const transcript of transcriptEntries) {
-    yield* checkScanAbort(signal)
     if (transcript.isFile() && transcript.name.endsWith('.txt')) {
       sources.push({ path: join(scanDir, transcript.name), project: projectId, provider: 'cursor-agent' })
       continue
@@ -240,11 +237,10 @@ const appendTranscriptSources = Effect.fnUntraced(function* (
 
     if (!transcript.isDirectory() || !UUID_LIKE.test(transcript.name)) continue
     const subdir = join(scanDir, transcript.name)
-    const subEntries = yield* listDirectory(subdir, signal)
+    const subEntries = yield* listDirectory(subdir)
     const transcriptFilesByStem = new Map<string, { jsonl?: string; txt?: string }>()
 
     for (const sub of subEntries) {
-      yield* checkScanAbort(signal)
       if (sub.isFile() && (sub.name.endsWith('.jsonl') || sub.name.endsWith('.txt'))) {
         const stem = transcriptStem(sub.name)
         const existing = transcriptFilesByStem.get(stem) ?? {}
@@ -255,9 +251,8 @@ const appendTranscriptSources = Effect.fnUntraced(function* (
 
       if (!sub.isDirectory() || sub.name !== 'subagents') continue
       const subagentDir = join(subdir, sub.name)
-      const subagentEntries = yield* listDirectory(subagentDir, signal)
+      const subagentEntries = yield* listDirectory(subagentDir)
       for (const subagent of subagentEntries) {
-        yield* checkScanAbort(signal)
         if (!subagent.isFile() || (!subagent.name.endsWith('.jsonl') && !subagent.name.endsWith('.txt'))) continue
         sources.push({ path: join(subagentDir, subagent.name), project: projectId, provider: 'cursor-agent' })
       }
@@ -477,13 +472,11 @@ const readSummary = Effect.fnUntraced(
     dbPath: string,
     conversationId: string,
     summariesByConversationId: Map<string, ConversationSummary>,
-    signal?: AbortSignal,
     onUnparsedCall: Effect.Effect<void> = Effect.void,
   ): Effect.fn.Return<SummaryRead, Error> {
     const cached = summariesByConversationId.get(conversationId)
     if (cached) return { summary: cached, invalidModel: false }
 
-    yield* checkScanAbort(signal)
     const result = yield* Effect.result(
       Effect.acquireUseRelease(
         sqlite.open(dbPath),
@@ -494,7 +487,6 @@ const readSummary = Effect.fnUntraced(
         sqlite.close,
       ),
     )
-    yield* checkScanAbort(signal)
     if (Result.isFailure(result)) {
       if (isProviderDatabaseError(result.failure, 'close')) {
         return yield* Effect.fail(result.failure)
@@ -539,28 +531,19 @@ function createParser(
   dbPath: string,
   summariesByConversationId: Map<string, ConversationSummary>,
   pricing: ScanPricing,
-  context?: ProviderScanContext,
 ): SessionParser {
-  const signal = context?.signal
   const emptyCalls: Stream.Stream<ParsedProviderCall, Error> = Stream.empty
   const parseStream: NonNullable<SessionParser['parseStream']> = (onUnparsedCall = Effect.void) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(signal)
         const conversationId = toConversationId(source.path)
-        const summaryRead = yield* readSummary(
-          dbPath,
-          conversationId,
-          summariesByConversationId,
-          signal,
-          onUnparsedCall,
-        )
+        const summaryRead = yield* readSummary(dbPath, conversationId, summariesByConversationId, onUnparsedCall)
         if (summaryRead.invalidModel) return emptyCalls
         const summary = summaryRead.summary
         let timestamp = summary?.updatedAt ?? null
         const readTimestamp = Effect.fnUntraced(function* (): Effect.fn.Return<string, Error> {
           if (!timestamp) {
-            const fileStat = yield* scanIo(() => stat(source.path), signal)
+            const fileStat = yield* scanIo(() => stat(source.path))
             timestamp = fileStat.mtime.toISOString()
           }
           return timestamp
@@ -580,7 +563,6 @@ function createParser(
         const lines = readSessionLinesStream(source.path, undefined, {
           maxBytes: Number.POSITIVE_INFINITY,
           preserveEmptyLines: !jsonl,
-          ...(signal ? { signal } : {}),
         })
         const perLine = lines.pipe(
           Stream.mapEffect((line: string | Buffer) => {
@@ -692,24 +674,22 @@ export function createCursorAgentProvider(baseDirOverride?: string): Provider {
   const projectsDir = getProjectsDir(baseDir)
   const dbPath = getAttributionDbPath(baseDir)
   const summariesByConversationId = new Map<string, ConversationSummary>()
-  const discoverSessionsEffect = Effect.fn('discoverCursorAgentSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    const signal = context?.signal
-    yield* checkScanAbort(signal)
-    const entries = yield* listDirectory(projectsDir, signal)
+  const discoverSessionsEffect = Effect.fn('discoverCursorAgentSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error
+  > {
+    const entries = yield* listDirectory(projectsDir)
     const sources: SessionSource[] = []
 
     for (const entry of entries) {
-      yield* checkScanAbort(signal)
       if (!entry.isDirectory()) continue
       const projectId = prettifyProjectId(entry.name)
       const projectDir = join(projectsDir, entry.name)
       if (entry.name === 'agent-transcripts') {
-        yield* appendTranscriptSources(projectDir, projectId, sources, signal)
+        yield* appendTranscriptSources(projectDir, projectId, sources)
         continue
       }
-      yield* appendTranscriptSources(join(projectDir, 'agent-transcripts'), projectId, sources, signal)
+      yield* appendTranscriptSources(join(projectDir, 'agent-transcripts'), projectId, sources)
     }
     return sources
   })
@@ -736,14 +716,7 @@ export function createCursorAgentProvider(baseDirOverride?: string): Provider {
       _dateRange?: DateRange,
       context?: ProviderScanContext,
     ): SessionParser {
-      return createParser(
-        source,
-        seenKeys,
-        dbPath,
-        summariesByConversationId,
-        context?.pricing ?? captureScanPricing(),
-        context,
-      )
+      return createParser(source, seenKeys, dbPath, summariesByConversationId, context?.pricing ?? captureScanPricing())
     },
   }
 }

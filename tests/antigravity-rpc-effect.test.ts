@@ -2,8 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import * as Cause from 'effect/Cause'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
+import * as Stream from 'effect/Stream'
 import { afterEach, beforeEach, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -163,11 +168,18 @@ import { describe, expect, it } from './support/effect.js'
 let createAntigravityProvider: typeof import('../src/infrastructure/provider-adapters/antigravity.js').createAntigravityProvider
 let extractAntigravityModelMap: typeof import('../src/infrastructure/provider-adapters/antigravity.js').extractAntigravityModelMap
 
-/** Starts pulling the first parsed call now; the returned Effect settles with that pull. */
-function firstParsedCall(parser: Parameters<typeof providerParserIterator>[0]) {
-  const pending = providerParserIterator(parser).next()
-  return Effect.tryPromise({ try: () => pending, catch: error => error })
+/** Forks the pull of the first parsed call; interrupting the fiber stops the scan. */
+function forkFirstParsedCall(parser: Parameters<typeof providerParserIterator>[0]) {
+  return Effect.forkChild(Stream.runHead(parser.parseStream().pipe(Stream.provide(NodeFileSystem.layer))))
 }
+
+/** Interrupts the scan fiber (which settles any in-flight native work) and asserts it ended interrupted. */
+const interruptScan = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Effect.gen(function* () {
+    yield* Fiber.interrupt(fiber)
+    const exit = yield* Fiber.await(fiber)
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+  })
 
 let root = ''
 const source = (): SessionSource => ({
@@ -228,9 +240,8 @@ describe('Antigravity RPC Effects', () => {
     ).toEqual({ 'gemini-3-pro': 'gemini-3-pro' })
   })
 
-  it.effect('kills and settles process inspection when the parser signal aborts', () =>
+  it.effect('kills and settles process inspection when the parser fiber is interrupted', () =>
     Effect.gen(function* () {
-      const controller = new AbortController()
       const ideSource: SessionSource = {
         ...source(),
         path: join(root, '.gemini', 'antigravity-ide', 'conversations', 'rpc-effect-ide.pb'),
@@ -240,12 +251,9 @@ describe('Antigravity RPC Effects', () => {
       state.hangNextExec = true
       const execStarted = yield* Deferred.make()
       state.onExec = () => Deferred.doneUnsafe(execStarted, Effect.void)
-      const pending = firstParsedCall(
-        createAntigravityProvider().createSessionParser(ideSource, new Set(), undefined, { signal: controller.signal }),
-      )
+      const fiber = yield* forkFirstParsedCall(createAntigravityProvider().createSessionParser(ideSource, new Set()))
       yield* Deferred.await(execStarted)
-      controller.abort()
-      expect(yield* Effect.flip(pending)).toHaveProperty('name', 'ScanAbortedError')
+      yield* interruptScan(fiber)
       expect(state.processKill).toHaveBeenCalledTimes(1)
     }),
   )
@@ -286,18 +294,14 @@ describe('Antigravity RPC Effects', () => {
     },
   )
 
-  it.effect('destroys and settles an in-flight HTTPS request when the parser signal aborts', () =>
+  it.effect('destroys and settles an in-flight HTTPS request when the parser fiber is interrupted', () =>
     Effect.gen(function* () {
-      const controller = new AbortController()
       state.hangNextRequest = true
       const requested = yield* Deferred.make()
       state.onRequest = () => Deferred.doneUnsafe(requested, Effect.void)
-      const pending = firstParsedCall(
-        createAntigravityProvider().createSessionParser(source(), new Set(), undefined, { signal: controller.signal }),
-      )
+      const fiber = yield* forkFirstParsedCall(createAntigravityProvider().createSessionParser(source(), new Set()))
       yield* Deferred.await(requested)
-      controller.abort()
-      expect(yield* Effect.flip(pending)).toHaveProperty('name', 'ScanAbortedError')
+      yield* interruptScan(fiber)
       expect(state.requests[0]?.destroy).toHaveBeenCalledTimes(1)
     }),
   )

@@ -15,7 +15,7 @@ import {
 } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -279,33 +279,23 @@ function finishTotals(state: UpdateTotals): {
   }
 }
 
-const readSummary = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<GrokSummary | null, Error> {
-  const raw = yield* readSessionFileEffect(path, 'utf-8', signal ? { signal } : {})
-  yield* checkScanAbort(signal)
+const readSummary = Effect.fnUntraced(function* (path: string): Effect.fn.Return<GrokSummary | null, Error> {
+  const raw = yield* readSessionFileEffect(path, 'utf-8')
   return raw === null ? null : decodeSummary(raw)
 })
 
-const readSignals = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<GrokSignals | null, Error> {
-  const raw = yield* readSessionFileEffect(path, 'utf-8', signal ? { signal } : {})
-  yield* checkScanAbort(signal)
+const readSignals = Effect.fnUntraced(function* (path: string): Effect.fn.Return<GrokSignals | null, Error> {
+  const raw = yield* readSessionFileEffect(path, 'utf-8')
   return raw === null ? null : decodeSignals(raw)
 })
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(signal)
         const dir = dirname(source.path)
-        const summary = yield* readSummary(join(dir, 'summary.json'), signal)
+        const summary = yield* readSummary(join(dir, 'summary.json'))
         if (!summary) return Stream.empty
 
         const totals = emptyTotals()
@@ -314,53 +304,49 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
             // Preserve Grok's previous 128 MiB capped read. The shared line
             // reader also records its standard oversize operational notice.
             maxBytes: MAX_SESSION_FILE_BYTES,
-            ...(signal ? { signal } : {}),
           }),
           line =>
-            Effect.gen(function* () {
-              yield* checkScanAbort(signal)
+            Effect.sync(() => {
               addUpdate(totals, line.toString())
             }),
         )
         const { input, cacheRead, output, tools, bashCommands, subagentTypes } = finishTotals(totals)
         if (input === 0 && output === 0) return Stream.empty
 
-        const signals = yield* readSignals(join(dir, 'signals.json'), signal)
+        const signals = yield* readSignals(join(dir, 'signals.json'))
         const model = summary.model ?? signals?.primaryModelId ?? signals?.modelsUsed[0] ?? 'grok-build'
         const timestamp = summary.updatedAt ?? summary.lastActiveAt ?? summary.createdAt ?? ''
         const sessionId = summary.id ?? basename(dir)
         const deduplicationKey = `${source.provider}:${dir}:${timestamp}:${sessionId}`
         return Stream.fromEffect(
-          checkScanAbort(signal).pipe(
-            Effect.map(() => {
-              if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
-              seenKeys.add(deduplicationKey)
-              const call: ParsedProviderCall = {
-                provider: source.provider,
-                model,
-                inputTokens: input,
-                outputTokens: output,
-                cacheCreationInputTokens: 0,
-                cacheReadInputTokens: cacheRead,
-                cachedInputTokens: cacheRead,
-                reasoningTokens: 0,
-                webSearchRequests: 0,
-                costUSD: pricing.calculateCost(model, input, output, 0, cacheRead, 0),
-                costIsEstimated: true,
-                tools,
-                bashCommands,
-                subagentTypes,
-                timestamp,
-                speed: 'standard',
-                deduplicationKey,
-                userMessage: summary.sessionSummary ?? summary.generatedTitle ?? '',
-                sessionId,
-                project: source.project,
-                projectPath: summary.cwd ?? undefined,
-              }
-              return Result.succeed(call)
-            }),
-          ),
+          Effect.sync(() => {
+            if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
+            seenKeys.add(deduplicationKey)
+            const call: ParsedProviderCall = {
+              provider: source.provider,
+              model,
+              inputTokens: input,
+              outputTokens: output,
+              cacheCreationInputTokens: 0,
+              cacheReadInputTokens: cacheRead,
+              cachedInputTokens: cacheRead,
+              reasoningTokens: 0,
+              webSearchRequests: 0,
+              costUSD: pricing.calculateCost(model, input, output, 0, cacheRead, 0),
+              costIsEstimated: true,
+              tools,
+              bashCommands,
+              subagentTypes,
+              timestamp,
+              speed: 'standard',
+              deduplicationKey,
+              userMessage: summary.sessionSummary ?? summary.generatedTitle ?? '',
+              sessionId,
+              project: source.project,
+              projectPath: summary.cwd ?? undefined,
+            }
+            return Result.succeed(call)
+          }),
         ).pipe(Stream.filterMap(value => value))
       }),
     )
@@ -370,31 +356,26 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
   }
 }
 
-const isDirectory = Effect.fnUntraced(function* (path: string, signal?: AbortSignal): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isDirectory = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isDirectory()),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
   )
 })
 
 export function createGrokProvider(sessionsDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverGrokSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
+  const discoverEffect = Effect.fn('discoverGrokSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
     const dir = sessionsDir ?? defaultSessionsDir(paths)
     const sources: SessionSource[] = []
-    const cwdDirs = yield* readDirectoryOrEmpty(dir, context?.signal)
+    const cwdDirs = yield* readDirectoryOrEmpty(dir)
     for (const cwdName of cwdDirs) {
-      yield* checkScanAbort(context?.signal)
       const cwdPath = join(dir, cwdName)
-      if (!(yield* isDirectory(cwdPath, context?.signal))) continue
-      const sessionDirs = yield* readDirectoryOrEmpty(cwdPath, context?.signal)
+      if (!(yield* isDirectory(cwdPath))) continue
+      const sessionDirs = yield* readDirectoryOrEmpty(cwdPath)
       for (const sessionName of sessionDirs) {
-        yield* checkScanAbort(context?.signal)
         const sessionPath = join(cwdPath, sessionName)
-        if (!(yield* isDirectory(sessionPath, context?.signal))) continue
-        const summary = yield* readSummary(join(sessionPath, 'summary.json'), context?.signal)
+        if (!(yield* isDirectory(sessionPath))) continue
+        const summary = yield* readSummary(join(sessionPath, 'summary.json'))
         if (!summary) continue
         const cwd = summary.cwd ?? safeDecode(cwdName)
         sources.push({ path: join(sessionPath, 'updates.jsonl'), project: basename(cwd), provider: 'grok' })

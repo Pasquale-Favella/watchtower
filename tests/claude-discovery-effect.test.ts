@@ -84,15 +84,6 @@ describe('Claude Effect discovery', () => {
     ])
   })
 
-  it('checks an already-aborted scan before starting filesystem discovery', async () => {
-    const reason = new Error('stop scan')
-    const controller = new AbortController()
-    controller.abort(reason)
-    await expect(
-      Effect.runPromise(discoverSessionsEffect()({ signal: controller.signal }).pipe(Effect.provide(Env.layer))),
-    ).rejects.toHaveProperty('name', 'ScanAbortedError')
-  })
-
   it('settles the native discovery fiber when interrupted', async () => {
     const projectsDir = join(root, 'claude-config', 'projects')
     await mkdir(projectsDir, { recursive: true })

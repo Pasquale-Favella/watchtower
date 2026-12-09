@@ -13,8 +13,8 @@ import {
   readSessionLinesStream,
 } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -128,15 +128,15 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
 }
 
-const isDirectory = Effect.fnUntraced(function* (path: string, signal?: AbortSignal): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isDirectory = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isDirectory()),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
   )
 })
 
-const isFile = Effect.fnUntraced(function* (path: string, signal?: AbortSignal): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
   )
@@ -150,10 +150,8 @@ function decodeLine(raw: string): PiEntry | null {
 
 const readFirstEntry = Effect.fn('readPiSessionHeader')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<PiEntry | null, Error> {
-  const contents = yield* readSessionFileEffect(filePath, 'utf-8', signal ? { signal } : {})
-  yield* checkScanAbort(signal)
+  const contents = yield* readSessionFileEffect(filePath, 'utf-8')
   const line = contents?.split('\n')[0]
   return line === undefined ? null : decodeLine(line)
 })
@@ -161,22 +159,21 @@ const readFirstEntry = Effect.fn('readPiSessionHeader')(function* (
 const discoverSessionsInDir = Effect.fn('discoverPiSessionsInDir')(function* (
   sessionsDir: string,
   providerName: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
-  const projectDirs = yield* readDirectoryOrEmpty(sessionsDir, signal)
+  const projectDirs = yield* readDirectoryOrEmpty(sessionsDir)
 
   for (const dirName of projectDirs) {
     const dirPath = join(sessionsDir, dirName)
-    if (!(yield* isDirectory(dirPath, signal))) continue
+    if (!(yield* isDirectory(dirPath))) continue
 
-    const files = yield* readDirectoryOrEmpty(dirPath, signal)
+    const files = yield* readDirectoryOrEmpty(dirPath)
     for (const file of files) {
       if (!file.endsWith('.jsonl')) continue
       const filePath = join(dirPath, file)
-      if (!(yield* isFile(filePath, signal))) continue
+      if (!(yield* isFile(filePath))) continue
 
-      const first = yield* readFirstEntry(filePath, signal).pipe(
+      const first = yield* readFirstEntry(filePath).pipe(
         Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
       )
       if (first?.type !== 'session') continue
@@ -196,7 +193,6 @@ const discoverSessionsInDir = Effect.fn('discoverPiSessionsInDir')(function* (
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> => {
     let lineIndex = 0
     let sessionId = basename(source.path, '.jsonl')
@@ -289,12 +285,10 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 
     return readSessionLinesStream(source.path, undefined, {
       maxBytes: MAX_SESSION_FILE_BYTES,
-      ...(signal ? { signal } : {}),
     }).pipe(
       Stream.mapEffect(line =>
         Effect.try({
           try: () => {
-            throwIfScanAborted(signal)
             return parseLine(line.toString())
           },
           catch: toError,
@@ -315,11 +309,11 @@ function makeProvider(
   displayName: 'Pi' | 'OMP',
 ): Provider {
   const sessionsDirPath = providerName === 'pi' ? getPiSessionsDir(sessionsDir) : getOmpSessionsDir(sessionsDir)
-  const discoverEffect = Effect.fn(`discover${displayName}Sessions`)(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
-    return yield* discoverSessionsInDir(sessionsDirPath, providerName, context?.signal)
+  const discoverEffect = Effect.fn(`discover${displayName}Sessions`)(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error
+  > {
+    return yield* discoverSessionsInDir(sessionsDirPath, providerName)
   })
 
   return {

@@ -1,4 +1,4 @@
-import { Effect, Stream } from 'effect'
+import { Cause, Effect, Exit, Stream } from 'effect'
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -28,7 +28,6 @@ vi.mock('fs/promises', async importOriginal => {
 import { Env } from '../src/infrastructure/config/environment.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { createZerostackProvider } from '../src/infrastructure/provider-adapters/zerostack.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 
 let root = ''
 
@@ -213,19 +212,10 @@ describe('Zerostack Effect provider', () => {
     expect(calls).toHaveLength(0)
   })
 
-  it('returns an empty discovery for missing directories and preserves the typed abort reason before IO', async () => {
+  it('returns an empty discovery for missing directories', async () => {
     await expect(
       Effect.runPromise(discovery(createZerostackProvider(join(root, 'missing')))().pipe(Effect.provide(Env.layer))),
     ).resolves.toEqual([])
-
-    const reason = new ScanAbortedError({ message: 'stop Zerostack discovery' })
-    const controller = new AbortController()
-    controller.abort(reason)
-    await expect(
-      Effect.runPromise(
-        discovery(createZerostackProvider(root))({ signal: controller.signal }).pipe(Effect.provide(Env.layer)),
-      ),
-    ).rejects.toBe(reason)
   })
 
   it('keeps missing and unreadable file inputs on the empty-file fallback', async () => {
@@ -246,7 +236,7 @@ describe('Zerostack Effect provider', () => {
     expect(unreadableCalls).toHaveLength(0)
   })
 
-  it('waits for the uncancellable whole-file read then fails with the exact scan-abort reason', async () => {
+  it('waits for the uncancellable whole-file read before finishing interruption', async () => {
     const path = join(root, 'pending.json')
     await writeFile(path, record())
     let markStarted!: () => void
@@ -259,27 +249,16 @@ describe('Zerostack Effect provider', () => {
     })
     ioHooks.onReadStarted = markStarted
     ioHooks.readPause = () => pending
-    const reason = new ScanAbortedError({ message: 'stop Zerostack parse' })
-    const controller = new AbortController()
-    const parser = createZerostackProvider().createSessionParser(source(path), new Set(), undefined, {
-      signal: controller.signal,
-    })
-    const collected = Effect.runPromise(Stream.runCollect(parserStream(parser)()))
+    const parser = createZerostackProvider().createSessionParser(source(path), new Set())
+    const fiber = Effect.runFork(Stream.runCollect(parserStream(parser)()))
+    const exit = new Promise<Exit.Exit<unknown, unknown>>(resolve => fiber.addObserver(resolve))
     await started
-    controller.abort(reason)
-    let settled = false
-    void collected.then(
-      () => {
-        settled = true
-      },
-      () => {
-        settled = true
-      },
-    )
-    await new Promise(resolve => setTimeout(resolve, 10))
-    expect(settled).toBe(false)
+    fiber.interruptUnsafe()
+    await Promise.resolve()
+    expect(fiber.pollUnsafe()).toBeUndefined()
     releaseRead()
 
-    await expect(collected).rejects.toBe(reason)
+    const result = await exit
+    expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
   })
 })

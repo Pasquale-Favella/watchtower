@@ -11,7 +11,7 @@ import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
 import {
   isProviderDatabaseError,
@@ -88,11 +88,8 @@ function decodeRegistryEntries(value: unknown): ProjectEntry[] {
   })
 }
 
-const loadRegistry = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<ProjectEntry[], Error> {
-  const raw = yield* scanIo(() => readFile(path, 'utf8'), signal).pipe(
+const loadRegistry = Effect.fnUntraced(function* (path: string): Effect.fn.Return<ProjectEntry[], Error> {
+  const raw = yield* scanIo(() => readFile(path, 'utf8')).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null as string | null))),
   )
   if (raw === null) return []
@@ -172,9 +169,7 @@ function numericComparisonValue(value: unknown): unknown {
 const discoverFromDb = Effect.fnUntraced(function* (
   dbPath: string,
   project: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkScanAbort(signal)
   if (!isSqliteAvailable()) return []
 
   const acquired = yield* Effect.result(
@@ -197,7 +192,6 @@ const discoverFromDb = Effect.fnUntraced(function* (
     ),
   )
 
-  yield* checkScanAbort(signal)
   if (Result.isFailure(acquired)) {
     if (isProviderDatabaseError(acquired.failure, 'close')) {
       return yield* Effect.fail(acquired.failure)
@@ -210,17 +204,13 @@ const discoverFromDb = Effect.fnUntraced(function* (
 
 const discoverSessionsEffect = Effect.fn('discoverCrushSessions')(function* (
   registryPath: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
-  const signal = context?.signal
-  yield* checkScanAbort(signal)
   if (!isSqliteAvailable()) return []
 
   const sources: SessionSource[] = []
-  for (const entry of yield* loadRegistry(registryPath, signal)) {
-    yield* checkScanAbort(signal)
+  for (const entry of yield* loadRegistry(registryPath)) {
     const dbPath = resolveDbPath(entry)
-    sources.push(...(yield* discoverFromDb(dbPath, sanitizeProject(entry.path), signal)))
+    sources.push(...(yield* discoverFromDb(dbPath, sanitizeProject(entry.path))))
   }
   return sources
 })
@@ -229,14 +219,12 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
   // Remove the factory fallback when every direct Crush parser caller supplies
   // the scan-owned pricing snapshot.
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const split = splitSourcePath(source.path)
 
   const parseStream: NonNullable<SessionParser['parseStream']> = (onUnparsedCall = Effect.void) =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           if (!isSqliteAvailable()) {
             reportProviderIssue('crush', 'sqlite-unavailable')
             return Stream.empty
@@ -254,7 +242,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
           if (!acquired) return Stream.empty
           const db = acquired.db
           if (!(yield* validateSchema(db))) return Stream.fromEffectDrain(closeDatabase(acquired))
-          yield* checkScanAbort(signal)
 
           const rows = yield* sqlite.query(
             db,
@@ -267,7 +254,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
                  WHERE id = ? AND parent_session_id IS NULL`,
             [split.sessionId],
           )
-          yield* checkScanAbort(signal)
           const decoded = decodeSessionRow(rows[0])
           if (Result.isFailure(decoded)) return Stream.fromEffectDrain(closeDatabase(acquired))
           const session: SessionRow = decoded.success
@@ -337,8 +323,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createCrushProvider(paths?: AppPaths): Provider {
-  const discover = (context?: ProviderScanContext) =>
-    Effect.suspend(() => discoverSessionsEffect(getRegistryPath(paths), context))
+  const discover = () => Effect.suspend(() => discoverSessionsEffect(getRegistryPath(paths)))
   return {
     name: 'crush',
     displayName: 'Crush',

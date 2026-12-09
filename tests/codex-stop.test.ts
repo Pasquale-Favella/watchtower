@@ -74,9 +74,7 @@ import { writeFile } from 'node:fs/promises'
 import { appPaths, Env, initAppPaths } from '../src/infrastructure/config/environment.js'
 import { flushCodexCacheEffect, lookupCachedCodexResultsEffect } from '../src/infrastructure/ingestion/codex-cache.js'
 import { createCodexProvider } from '../src/infrastructure/provider-adapters/codex.js'
-import type { ProviderScanContext, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import { discoverProviderSessions } from './fixtures/provider-effects.js'
+import type { SessionParser } from '../src/infrastructure/provider-adapters/types.js'
 
 let root = ''
 let priorCacheDir = ''
@@ -294,14 +292,34 @@ async function writeSession(path: string, trailer = ''): Promise<void> {
   )
 }
 
-function parse(path: string, seenKeys = new Set<string>(), context?: ProviderScanContext) {
-  return providerParserIterator(
-    createCodexProvider('/unused').createSessionParser(source(path), seenKeys, undefined, context),
+function parse(path: string, seenKeys = new Set<string>()) {
+  return providerParserIterator(createCodexProvider('/unused').createSessionParser(source(path), seenKeys))
+}
+
+function flush(): Promise<void> {
+  return runWithCacheFileSystem(Effect.scoped(flushCodexCacheEffect()))
+}
+
+/** Forks `effect`, interrupts it once `started` settles, then runs `release` so a held native leaf can settle. */
+function interruptOnceStarted<A, E>(
+  effect: Effect.Effect<A, E, FileSystem.FileSystem>,
+  started: Promise<void>,
+  release: () => void = () => undefined,
+): Promise<Exit.Exit<A, E>> {
+  return runWithCacheFileSystem(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(effect)
+      yield* Effect.promise(() => started)
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+      yield* Effect.sync(release)
+      yield* Fiber.join(interrupting)
+      return yield* Fiber.await(fiber)
+    }),
   )
 }
 
-function flush(signal?: AbortSignal): Promise<void> {
-  return runWithCacheFileSystem(Effect.scoped(flushCodexCacheEffect(signal)))
+function expectInterrupted(exit: Exit.Exit<unknown, unknown>): void {
+  expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
 }
 
 async function expectClosedFlushFile(): Promise<void> {
@@ -318,28 +336,24 @@ async function expectClosedFlushFile(): Promise<void> {
 }
 
 describe('Codex scan cancellation', () => {
-  it('preserves the typed scan abort when a native cache read is cancelled without an explicit reason', async () => {
-    const path = join(root, 'native-cache-abort.jsonl')
+  it('drains a pending native cache read on interruption without opening the session stream', async () => {
+    const path = join(root, 'native-cache-interrupt.jsonl')
     await writeFile(path, '')
     hooks.blockCacheRead = true
     const started = new Promise<void>(resolve => {
       hooks.onCacheReadStarted = resolve
     })
-    const controller = new AbortController()
-    const parser = createCodexProvider('/unused').createSessionParser(source(path), new Set(), undefined, {
-      signal: controller.signal,
-    })
-    if (!parser.parseStream) throw new Error('Codex must provide a native parser stream')
-    const result = runWithCacheFileSystem(Stream.runCollect(parser.parseStream()))
-    const rejected = expect(result).rejects.toMatchObject({ _tag: 'ScanAbortedError', message: 'scan aborted' })
-    await started
-    controller.abort()
-    hooks.releaseCacheRead?.()
-    await rejected
+    const parser = createCodexProvider('/unused').createSessionParser(source(path), new Set())
+
+    const exit = await interruptOnceStarted(Stream.runCollect(parser.parseStream()), started, () =>
+      hooks.releaseCacheRead?.(),
+    )
+
+    expectInterrupted(exit)
     expect(hooks.streamOpens).toBe(0)
   })
 
-  it('passes cancellation to cache loading and does not memoize a cancelled empty cache', async () => {
+  it('does not memoize an empty cache when cache loading is interrupted', async () => {
     const path = join(root, 'cache-read-source.jsonl')
     await writeFile(path, '')
     hooks.blockCacheRead = true
@@ -348,56 +362,19 @@ describe('Codex scan cancellation', () => {
       start = resolve
     })
     hooks.onCacheReadStarted = start
-    const controller = new AbortController()
 
-    const pending = runWithCacheFileSystem(
-      Effect.scoped(lookupCachedCodexResultsEffect(path, controller.signal).pipe(Effect.map(value => value.calls))),
+    const exit = await interruptOnceStarted(
+      Effect.scoped(lookupCachedCodexResultsEffect(path).pipe(Effect.map(value => value.calls))),
+      started,
+      () => hooks.releaseCacheRead?.(),
     )
-    await started
-    controller.abort(new ScanAbortedError({ message: 'scan aborted' }))
-    hooks.releaseCacheRead?.()
-    await expect(pending).rejects.toMatchObject({ _tag: 'ScanAbortedError' })
+    expectInterrupted(exit)
 
     hooks.blockCacheRead = false
     await expect(
-      runWithCacheFileSystem(
-        Effect.scoped(lookupCachedCodexResultsEffect(path, undefined).pipe(Effect.map(x => x.calls))),
-      ),
+      runWithCacheFileSystem(Effect.scoped(lookupCachedCodexResultsEffect(path).pipe(Effect.map(x => x.calls)))),
     ).resolves.toBeNull()
     expect(hooks.readCalls).toBe(2)
-  })
-
-  it('closes the bounded discovery header stream when its scan is stopped', async () => {
-    const codexHome = join(root, 'codex-home')
-    const sessionDir = join(codexHome, 'sessions', '2026', '10', '05')
-    const path = join(sessionDir, 'rollout-header.jsonl')
-    await (await import('node:fs/promises')).mkdir(sessionDir, { recursive: true })
-    await writeFile(
-      path,
-      `${JSON.stringify({ type: 'session_meta', payload: { originator: 'Codex', cwd: '/project' } })}${'x'.repeat(2 * 1024 * 1024)}`,
-    )
-    hooks.pauseNextStream = true
-
-    let start!: () => void
-    const started = new Promise<void>(resolve => {
-      start = resolve
-    })
-    let close!: () => void
-    const closed = new Promise<void>(resolve => {
-      close = resolve
-    })
-    hooks.onStreamStarted = start
-    hooks.onStreamClosed = close
-
-    const controller = new AbortController()
-    const pending = discoverProviderSessions(createCodexProvider(codexHome), { signal: controller.signal })
-    await started
-    controller.abort(new ScanAbortedError({ message: 'scan aborted' }))
-
-    await expect(pending).rejects.toMatchObject({ _tag: 'ScanAbortedError' })
-    expect(hooks.streamCloses).toBe(1)
-    await closed
-    expect(hooks.streamCloses).toBe(1)
   })
 
   it('drains the bounded discovery header reader when its native Effect fiber is interrupted', async () => {
@@ -434,7 +411,7 @@ describe('Codex scan cancellation', () => {
     expect(hooks.streamCloses).toBe(1)
   })
 
-  it('stops an active native session stream, drains it, and skips cache publication', async () => {
+  it('stops an active native session stream on interruption, drains it, and skips cache publication', async () => {
     const path = join(root, 'rollout-stop.jsonl')
     await writeSession(path, 'x'.repeat(2 * 1024 * 1024))
     hooks.pauseNextStream = true
@@ -450,20 +427,16 @@ describe('Codex scan cancellation', () => {
     hooks.onStreamStarted = start
     hooks.onStreamClosed = close
 
-    const controller = new AbortController()
     const seenKeys = new Set<string>()
-    const parser = parse(path, seenKeys, { signal: controller.signal })
-    const pending = parser.next()
-    await started
-    controller.abort(new ScanAbortedError({ message: 'scan aborted' }))
+    const parser = createCodexProvider('/unused').createSessionParser(source(path), seenKeys)
+    const exit = await interruptOnceStarted(Stream.runCollect(parser.parseStream()), started)
 
-    await expect(pending).rejects.toMatchObject({ _tag: 'ScanAbortedError', message: 'scan aborted' })
+    expectInterrupted(exit)
     expect(hooks.streamCloses).toBe(1)
     await closed
     expect(hooks.streamOpens).toBe(1)
     expect(hooks.streamCloses).toBe(1)
     expect(seenKeys).toEqual(new Set())
-    await expect(parser.next()).resolves.toMatchObject({ done: true })
 
     await flush()
     const { readFile: readCache } = await import('node:fs/promises')
@@ -471,20 +444,6 @@ describe('Codex scan cancellation', () => {
       files: Record<string, unknown>
     }
     expect(cache.files[path]).toBeUndefined()
-  })
-
-  it('does no cache or source IO for a pre-aborted parser', async () => {
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    controller.abort(abort)
-    const before = { stats: hooks.statCalls, reads: hooks.readCalls, streams: hooks.streamOpens }
-    const seenKeys = new Set<string>()
-
-    await expect(parse(join(root, 'never-read.jsonl'), seenKeys, { signal: controller.signal }).next()).rejects.toBe(
-      abort,
-    )
-    expect({ stats: hooks.statCalls, reads: hooks.readCalls, streams: hooks.streamOpens }).toEqual(before)
-    expect(seenKeys).toEqual(new Set())
   })
 
   it('uses cached calls without opening the session stream on a warm parse', async () => {
@@ -521,7 +480,7 @@ describe('Codex scan cancellation', () => {
     expect(hooks.statCalls).toBe(2)
   })
 
-  it('cancels a staged cache flush without replacing disk or evicting memory entries', async () => {
+  it('interrupts a staged cache flush without replacing disk or evicting memory entries', async () => {
     const cachedPath = join(root, 'rollout-flush-cached.jsonl')
     const pendingPath = join(root, 'rollout-flush-pending.jsonl')
     await writeSession(cachedPath)
@@ -546,32 +505,26 @@ describe('Codex scan cancellation', () => {
       start = resolve
     })
     hooks.onFlushWriteStarted = start
-    const controller = new AbortController()
-    const flushing = flush(controller.signal)
     let tempPath: string | undefined
-    try {
-      await started
-      tempPath = hooks.flushTempPath
-      if (!tempPath) throw new Error('Cache flush did not create its temporary file')
-    } finally {
-      controller.abort(new ScanAbortedError({ message: 'scan aborted' }))
-      hooks.releaseFlushWrite?.()
-    }
-    await expect(flushing).rejects.toMatchObject({ _tag: 'ScanAbortedError' })
+    const exit = await interruptOnceStarted(
+      Effect.scoped(flushCodexCacheEffect()),
+      started.then(() => {
+        tempPath = hooks.flushTempPath
+      }),
+      () => hooks.releaseFlushWrite?.(),
+    )
+    // The failing close finalizer is kept as a defect next to the interruption.
+    expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && Cause.hasDies(exit.cause)).toBe(true)
 
     await expectClosedFlushFile()
     expect(tempPath).toBeDefined()
     expect(existsSync(tempPath ?? '')).toBe(false)
     await expect((await import('node:fs/promises')).readFile(cachePath)).resolves.toEqual(oldContents)
     await expect(
-      runWithCacheFileSystem(
-        Effect.scoped(lookupCachedCodexResultsEffect(cachedPath, undefined).pipe(Effect.map(x => x.calls))),
-      ),
+      runWithCacheFileSystem(Effect.scoped(lookupCachedCodexResultsEffect(cachedPath).pipe(Effect.map(x => x.calls)))),
     ).resolves.toEqual(initialCalls)
     await expect(
-      runWithCacheFileSystem(
-        Effect.scoped(lookupCachedCodexResultsEffect(pendingPath, undefined).pipe(Effect.map(x => x.calls))),
-      ),
+      runWithCacheFileSystem(Effect.scoped(lookupCachedCodexResultsEffect(pendingPath).pipe(Effect.map(x => x.calls)))),
     ).resolves.toEqual(pendingCalls)
   })
 
@@ -596,7 +549,7 @@ describe('Codex scan cancellation', () => {
       start = resolve
     })
     hooks.onFlushOpenStarted = start
-    const fiber = Effect.runFork(withCacheFileSystem(Effect.scoped(flushCodexCacheEffect(undefined))))
+    const fiber = Effect.runFork(withCacheFileSystem(Effect.scoped(flushCodexCacheEffect())))
     await started
 
     const interrupted = Effect.runPromise(Fiber.interrupt(fiber))
@@ -608,14 +561,10 @@ describe('Codex scan cancellation', () => {
     expect(existsSync(hooks.flushTempPath ?? '')).toBe(false)
     await expect((await import('node:fs/promises')).readFile(cachePath)).resolves.toEqual(oldContents)
     await expect(
-      runWithCacheFileSystem(
-        Effect.scoped(lookupCachedCodexResultsEffect(cachedPath, undefined).pipe(Effect.map(x => x.calls))),
-      ),
+      runWithCacheFileSystem(Effect.scoped(lookupCachedCodexResultsEffect(cachedPath).pipe(Effect.map(x => x.calls)))),
     ).resolves.toEqual(initialCalls)
     await expect(
-      runWithCacheFileSystem(
-        Effect.scoped(lookupCachedCodexResultsEffect(pendingPath, undefined).pipe(Effect.map(x => x.calls))),
-      ),
+      runWithCacheFileSystem(Effect.scoped(lookupCachedCodexResultsEffect(pendingPath).pipe(Effect.map(x => x.calls)))),
     ).resolves.toEqual(pendingCalls)
   })
 
@@ -659,7 +608,7 @@ describe('Codex scan cancellation', () => {
       /* Queue a cache update. */
     }
 
-    const exit = await runWithCacheFileSystem(Effect.exit(Effect.scoped(flushCodexCacheEffect(undefined))))
+    const exit = await runWithCacheFileSystem(Effect.exit(Effect.scoped(flushCodexCacheEffect())))
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
       const defect = Cause.findDefect(exit.cause)
@@ -682,7 +631,7 @@ describe('Codex scan cancellation', () => {
       /* Queue a cache update. */
     }
 
-    const exit = await runWithCacheFileSystem(Effect.exit(Effect.scoped(flushCodexCacheEffect(undefined))))
+    const exit = await runWithCacheFileSystem(Effect.exit(Effect.scoped(flushCodexCacheEffect())))
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
       expect(exit.cause.reasons).toHaveLength(2)
@@ -719,7 +668,7 @@ describe('Codex scan cancellation', () => {
       /* Queue a cache update. */
     }
 
-    const exit = await runWithCacheFileSystem(Effect.exit(Effect.scoped(flushCodexCacheEffect(undefined))))
+    const exit = await runWithCacheFileSystem(Effect.exit(Effect.scoped(flushCodexCacheEffect())))
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
       expect(exit.cause.reasons).toHaveLength(2)

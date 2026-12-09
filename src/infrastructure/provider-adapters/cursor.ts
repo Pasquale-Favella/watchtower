@@ -16,7 +16,7 @@ import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { readCachedResultsEffect, writeCachedResultsEffect } from '@/infrastructure/ingestion/cursor-cache.js'
 import { fileErrorCode, queueLogRecord, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import {
   blobToText,
   isSqliteAvailable,
@@ -254,7 +254,6 @@ const decodeWorkspaceValueRow = Schema.decodeUnknownResult(workspaceValueRowSche
 
 const loadWorkspaceMapEffect = Effect.fnUntraced(function* (
   workspaceStorageDir: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<WorkspaceMapping, Error> {
   const cached = yield* Effect.sync(() =>
     workspaceMapCache && workspaceMapCacheRoot === workspaceStorageDir ? workspaceMapCache : null,
@@ -262,16 +261,15 @@ const loadWorkspaceMapEffect = Effect.fnUntraced(function* (
   if (cached) return cached
 
   const result: WorkspaceMapping = { composerToWorkspace: new Map(), workspaceProjectName: new Map() }
-  const entries = yield* scanIo(() => fsPromises.readdir(workspaceStorageDir), signal).pipe(
-    Effect.catch(() => Effect.as(checkScanAbort(signal), [] as string[])),
+  const entries = yield* scanIo(() => fsPromises.readdir(workspaceStorageDir)).pipe(
+    Effect.catch(() => Effect.succeed([] as string[])),
   )
 
   for (const hashDir of entries) {
-    yield* checkScanAbort(signal)
     const wsJsonPath = join(workspaceStorageDir, hashDir, 'workspace.json')
     const wsDbPath = join(workspaceStorageDir, hashDir, 'state.vscdb')
-    const json = yield* scanIo(() => fsPromises.readFile(wsJsonPath, 'utf-8'), signal).pipe(
-      Effect.catch(() => Effect.as(checkScanAbort(signal), null)),
+    const json = yield* scanIo(() => fsPromises.readFile(wsJsonPath, 'utf-8')).pipe(
+      Effect.catch(() => Effect.succeed(null)),
     )
     if (json === null) continue
     const decodedWorkspace = decodeWorkspaceJson(json)
@@ -1160,12 +1158,10 @@ function emitCursorCalls(
   calls: ReadonlyArray<ParsedProviderCall>,
   seenKeys: Set<string>,
   workspacePath: string | undefined,
-  signal?: AbortSignal,
 ): Stream.Stream<ParsedProviderCall, Error> {
   return Stream.fromIterable(calls).pipe(
     Stream.mapEffect(call =>
-      Effect.gen(function* () {
-        yield* checkScanAbort(signal)
+      Effect.sync(() => {
         if (seenKeys.has(call.deduplicationKey)) return Result.fail(undefined)
         seenKeys.add(call.deduplicationKey)
         return Result.succeed(attachWorkspacePaths(call, workspacePath))
@@ -1181,7 +1177,6 @@ function createParser(
   dateRange?: DateRange,
   paths?: AppPaths,
   pricing = captureScanPricing(),
-  signal?: AbortSignal,
 ): SessionParser<FileSystem.FileSystem> {
   const { dbPath, workspaceTag } = decodeSourcePath(source.path)
   const workspacePath = workspaceFsPath(workspaceTag)
@@ -1190,7 +1185,6 @@ function createParser(
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const timeFloor = getCursorTimeFloor(dateRange, new Date(yield* Clock.currentTimeMillis))
           if (!isSqliteAvailable()) {
             reportProviderIssue('cursor', 'sqlite-unavailable')
@@ -1198,19 +1192,16 @@ function createParser(
           }
 
           const workspaceMap =
-            workspaceTag === '__all__'
-              ? null
-              : yield* loadWorkspaceMapEffect(getCursorWorkspaceStorageDir(dbPath), signal)
+            workspaceTag === '__all__' ? null : yield* loadWorkspaceMapEffect(getCursorWorkspaceStorageDir(dbPath))
           const { composers: composerFilter, mode: filterMode } = getComposerFilter(workspaceTag, workspaceMap)
 
-          const cachedUnknown = yield* readCachedResultsEffect(dbPath, timeFloor, signal)
+          const cachedUnknown = yield* readCachedResultsEffect(dbPath, timeFloor)
           const cached = cachedUnknown === null ? null : decodeCachedCalls(cachedUnknown)
           if (cached !== null && Result.isSuccess(cached)) {
             return emitCursorCalls(
               filterWorkspaceCalls(cached.success, composerFilter, filterMode),
               seenKeys,
               workspacePath,
-              signal,
             )
           }
 
@@ -1229,7 +1220,6 @@ function createParser(
             return Stream.fromEffectDrain(closeCursorDatabase(acquired))
           }
 
-          yield* checkScanAbort(signal)
           const localSeen = new Set<string>()
           const agentKvTimestamp = yield* Effect.try({
             try: () => {
@@ -1252,7 +1242,6 @@ function createParser(
             localSeen,
             agentKvTimestamp,
           ).calls
-          yield* checkScanAbort(signal)
           // The SQLite snapshot is complete. Close it before per-call pricing,
           // which remains lazy and follows downstream stream demand.
           yield* closeCursorDatabase(acquired)
@@ -1260,8 +1249,7 @@ function createParser(
           const cacheCalls: ParsedProviderCall[] = []
           const neutralCalls = Stream.fromIterable(extracted).pipe(
             Stream.mapEffect(candidate =>
-              Effect.gen(function* () {
-                yield* checkScanAbort(signal)
+              Effect.sync(() => {
                 const { pricingModel, ...call } = candidate
                 const pricedCall: ParsedProviderCall = {
                   ...call,
@@ -1275,8 +1263,7 @@ function createParser(
           const publicCalls = neutralCalls.pipe(
             Stream.filter(call => matchesWorkspaceFilter(call.sessionId, composerFilter, filterMode)),
             Stream.mapEffect(call =>
-              Effect.gen(function* () {
-                yield* checkScanAbort(signal)
+              Effect.sync(() => {
                 if (seenKeys.has(call.deduplicationKey)) return Result.fail(undefined)
                 seenKeys.add(call.deduplicationKey)
                 return Result.succeed(attachWorkspacePaths(call, workspacePath))
@@ -1286,9 +1273,7 @@ function createParser(
           )
           return Stream.concat(
             publicCalls,
-            Stream.fromEffectDrain(
-              writeCachedResultsEffect(dbPath, cacheCalls, timeFloor, paths?.suppressCacheWrites, signal),
-            ),
+            Stream.fromEffectDrain(writeCachedResultsEffect(dbPath, cacheCalls, timeFloor, paths?.suppressCacheWrites)),
           )
         }),
       ),
@@ -1301,22 +1286,18 @@ function createParser(
 
 const discoverCursorSessionsEffect = Effect.fn('discoverCursorSessions')(function* (
   dbPathOverride?: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkScanAbort(context?.signal)
   if (!isSqliteAvailable()) return []
   const dbPath = dbPathOverride ?? getCursorDbPath()
   const exists = yield* Effect.try({
     try: () => existsSync(dbPath),
     catch: cause => (cause instanceof Error ? cause : new Error(String(cause), { cause })),
   })
-  yield* checkScanAbort(context?.signal)
   if (!exists) return []
 
-  const wsMap = yield* loadWorkspaceMapEffect(getCursorWorkspaceStorageDir(dbPath), context?.signal)
+  const wsMap = yield* loadWorkspaceMapEffect(getCursorWorkspaceStorageDir(dbPath))
   const sources: SessionSource[] = []
   for (const [folder, project] of wsMap.workspaceProjectName) {
-    yield* checkScanAbort(context?.signal)
     const workspacePath = workspaceFsPath(folder)
     sources.push({
       path: encodeSourcePath(dbPath, folder),
@@ -1342,7 +1323,7 @@ export function createCursorProvider(dbPathOverride?: string, paths?: AppPaths):
       return rawTool
     },
 
-    discoverSessionsEffect: context => discoverCursorSessionsEffect(dbPathOverride, context),
+    discoverSessionsEffect: () => discoverCursorSessionsEffect(dbPathOverride),
 
     createSessionParser(
       source: SessionSource,
@@ -1350,7 +1331,7 @@ export function createCursorProvider(dbPathOverride?: string, paths?: AppPaths):
       dateRange?: DateRange,
       context?: ProviderScanContext,
     ): SessionParser<FileSystem.FileSystem> {
-      return createParser(source, seenKeys, dateRange, paths, context?.pricing ?? captureScanPricing(), context?.signal)
+      return createParser(source, seenKeys, dateRange, paths, context?.pricing ?? captureScanPricing())
     },
   }
 }

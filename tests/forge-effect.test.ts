@@ -47,7 +47,6 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
@@ -256,17 +255,6 @@ describe('Forge native Effect path', () => {
       },
     ])
     expect(nativeDb.closed).toBe(1)
-  })
-
-  it('fails an already-aborted native parse with ScanAbortedError', async () => {
-    const path = join(directory, 'forge.db')
-    createDb(path, [assistant('one')])
-    const controller = new AbortController()
-    controller.abort()
-    const selected = parser(path, { signal: controller.signal })
-    await expect(Effect.runPromise(Stream.runCollect(selected.parseStream?.() ?? Stream.empty))).rejects.toBeInstanceOf(
-      ScanAbortedError,
-    )
   })
 
   it('keeps read and close errors in the native stream channel and closes once', async () => {

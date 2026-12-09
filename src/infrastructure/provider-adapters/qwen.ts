@@ -11,8 +11,8 @@ import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
 import { MAX_SESSION_FILE_BYTES, readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -98,8 +98,8 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
 }
 
-const isFile = Effect.fnUntraced(function* (path: string, signal?: AbortSignal): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
   )
@@ -144,7 +144,6 @@ function extractTools(parts: readonly unknown[]): { tools: string[]; bashCommand
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> => {
     let pendingUserMessage = ''
 
@@ -213,12 +212,10 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 
     return readSessionLinesStream(source.path, undefined, {
       maxBytes: MAX_SESSION_FILE_BYTES,
-      ...(signal ? { signal } : {}),
     }).pipe(
       Stream.mapEffect(line =>
         Effect.try({
           try: () => {
-            throwIfScanAborted(signal)
             return parseLine(line.toString())
           },
           catch: toError,
@@ -234,23 +231,19 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createQwenProvider(overrideDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverQwenSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
+  const discoverEffect = Effect.fn('discoverQwenSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
     const projectsDir = overrideDir ?? getQwenProjectsDir(paths)
     const sources: SessionSource[] = []
-    const projectDirs = yield* readDirectoryOrEmpty(projectsDir, context?.signal)
+    const projectDirs = yield* readDirectoryOrEmpty(projectsDir)
 
     for (const projDir of projectDirs) {
       const chatsDir = join(projectsDir, projDir, 'chats')
       const project = projectNameFromDirName(projDir)
-      const chatFiles = yield* readDirectoryOrEmpty(chatsDir, context?.signal)
+      const chatFiles = yield* readDirectoryOrEmpty(chatsDir)
       for (const file of chatFiles) {
-        yield* checkScanAbort(context?.signal)
         if (!file.endsWith('.jsonl')) continue
         const filePath = join(chatsDir, file)
-        if (!(yield* isFile(filePath, context?.signal))) continue
+        if (!(yield* isFile(filePath))) continue
         sources.push({ path: filePath, project, provider: 'qwen' })
       }
     }

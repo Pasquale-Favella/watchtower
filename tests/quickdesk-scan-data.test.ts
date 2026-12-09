@@ -148,17 +148,6 @@ describe('QuickDesk scan-owned decoded data', () => {
     expect(native.reads.get(path)).toBe(2)
   })
 
-  it('rejects an aborted lookup even when its decoded records are already cached', async () => {
-    const path = join(root, 'metrics-2026-10-01.jsonl')
-    metric(path, 'one', 1)
-    const controller = new AbortController()
-    const data = await Effect.runPromise(createQuickdeskScanData(controller.signal))
-    await Effect.runPromise(data.readMetrics(path))
-    controller.abort(new Error('stop scan'))
-    await expect(Effect.runPromise(data.readMetrics(path))).rejects.toHaveProperty('name', 'ScanAbortedError')
-    expect(native.reads.get(path)).toBe(1)
-  })
-
   it('drains the pending shared native read before its last consumer finishes interruption', async () => {
     const path = join(root, 'metrics-2026-10-01.jsonl')
     metric(path, 'one', 1)

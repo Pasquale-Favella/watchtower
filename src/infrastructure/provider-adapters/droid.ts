@@ -16,7 +16,7 @@ import {
 } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
@@ -140,11 +140,8 @@ function decodeContent(content: unknown): DroidContent[] {
   })
 }
 
-const readSettingsEffect = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<DroidSettings, Error> {
-  return yield* scanIo(() => readFile(path, 'utf-8'), signal).pipe(
+const readSettingsEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<DroidSettings, Error> {
+  return yield* scanIo(() => readFile(path, 'utf-8')).pipe(
     Effect.map(raw => {
       const decoded = decodeSettingsJson(raw)
       return Result.isSuccess(decoded) ? decoded.success : {}
@@ -153,11 +150,8 @@ const readSettingsEffect = Effect.fnUntraced(function* (
   )
 })
 
-const directoryExists = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const directoryExists = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isDirectory()),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
   )
@@ -183,15 +177,12 @@ function deriveProjectName(cwd: string): string {
 
 const readFirstEntry = Effect.fn('readDroidSessionHeader')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<DroidSessionStart | null, Error> {
   const lines = yield* Stream.runCollect(
     readSessionLinesStream(filePath, undefined, {
       maxBytes: MAX_STREAM_SESSION_FILE_BYTES,
-      ...(signal ? { signal } : {}),
     }).pipe(Stream.take(1)),
   )
-  yield* checkScanAbort(signal)
   const line = lines.at(0)
   if (line === undefined) return null
   const decoded = decodeSessionStartJson(line.toString())
@@ -201,19 +192,17 @@ const readFirstEntry = Effect.fn('readDroidSessionHeader')(function* (
 const discoverSessionsInDir = Effect.fn('discoverDroidSessionsInDir')(function* (
   sessionsDir: string,
   factoryDir: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
-  const entries = yield* readDirectoryOrEmpty(sessionsDir, signal)
+  const entries = yield* readDirectoryOrEmpty(sessionsDir)
   for (const entry of entries) {
-    yield* checkScanAbort(signal)
     const subDir = join(sessionsDir, entry)
-    if (!(yield* directoryExists(subDir, signal))) continue
-    const files = yield* readDirectoryOrEmpty(subDir, signal)
+    if (!(yield* directoryExists(subDir))) continue
+    const files = yield* readDirectoryOrEmpty(subDir)
     for (const file of files) {
       if (!file.endsWith('.jsonl')) continue
       const filePath = join(subDir, file)
-      const first = yield* readFirstEntry(filePath, signal).pipe(
+      const first = yield* readFirstEntry(filePath).pipe(
         Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
       )
       if (first?.type !== 'session_start') continue
@@ -232,18 +221,11 @@ type AssistantCall = {
   readonly bashCommands: string[]
 }
 
-function createParser(
-  source: SessionSource,
-  seenKeys: Set<string>,
-  pricing: ScanPricing,
-  context?: ProviderScanContext,
-): SessionParser {
-  const signal = context?.signal
+function createParser(source: SessionSource, seenKeys: Set<string>, pricing: ScanPricing): SessionParser {
   const parseEffect = Effect.fn('parseDroidSession')(function* (): Effect.fn.Return<
     Stream.Stream<ParsedProviderCall, Error>,
     Error
   > {
-    yield* checkScanAbort(signal)
     let sessionId = ''
     let currentUserMessage = ''
     const assistantCalls: AssistantCall[] = []
@@ -255,11 +237,9 @@ function createParser(
         // Preserve the old capped readSessionFile behavior; the shared reader
         // also queues its standard oversize notice when this limit is exceeded.
         maxBytes: MAX_SESSION_FILE_BYTES,
-        ...(signal ? { signal } : {}),
       }),
       lineValue =>
-        Effect.gen(function* () {
-          yield* checkScanAbort(signal)
+        Effect.sync(() => {
           const decodedEntry = decodeEntryJson(lineValue.toString())
           if (Result.isFailure(decodedEntry)) return
           const entry = decodedEntry.success
@@ -306,11 +286,10 @@ function createParser(
           }
         }),
     )
-    yield* checkScanAbort(signal)
 
     if (assistantCalls.length === 0) return Stream.empty
     const settingsPath = source.path.replace(/\.jsonl$/, '.settings.json')
-    const settings = yield* readSettingsEffect(settingsPath, signal)
+    const settings = yield* readSettingsEffect(settingsPath)
     const usage = settings.tokenUsage
     if (!usage) return Stream.empty
 
@@ -331,8 +310,7 @@ function createParser(
     return Stream.fromIterable(assistantCalls.entries()).pipe(
       Stream.rechunk(1),
       Stream.mapEffect(([index, call]) =>
-        Effect.gen(function* () {
-          yield* checkScanAbort(signal)
+        Effect.sync(() => {
           const deduplicationKey = `droid:${sessionId}:${call.id}`
           if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
 
@@ -384,13 +362,10 @@ function createParser(
 }
 
 export function createDroidProvider(factoryDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverDroidSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
+  const discoverEffect = Effect.fn('discoverDroidSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
     const base = factoryDir ?? getFactoryDir(paths)
     const sessionsDir = join(base, 'sessions')
-    return yield* discoverSessionsInDir(sessionsDir, base, context?.signal)
+    return yield* discoverSessionsInDir(sessionsDir, base)
   })
 
   return {
@@ -410,7 +385,7 @@ export function createDroidProvider(factoryDir?: string, paths?: AppPaths): Prov
       context?: ProviderScanContext,
     ): SessionParser {
       const pricing = context?.pricing ?? captureScanPricing()
-      return createParser(source, seenKeys, pricing, context)
+      return createParser(source, seenKeys, pricing)
     },
   }
 }

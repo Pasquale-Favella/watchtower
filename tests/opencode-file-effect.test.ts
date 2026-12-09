@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { Effect, Option, Result, Stream } from 'effect'
+import { Cause, Effect, Exit, Fiber, Option, Result, Stream } from 'effect'
 import { mkdir, readdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -49,7 +49,6 @@ import {
 } from '../src/infrastructure/provider-adapters/opencode-file-parser.js'
 import { decodeMessageJson } from '../src/infrastructure/provider-adapters/session-message.js'
 import type { SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let dataDir = ''
@@ -94,13 +93,33 @@ function sessionSource(path: string, sessionId = 'session-one'): SessionSource {
   return { path, project: 'work-project', provider: 'opencode', sourceId: sessionId }
 }
 
-function parser(
-  source: SessionSource,
-  seenKeys = new Set<string>(),
-  pricing?: ScanPricing,
-  context?: { readonly signal?: AbortSignal; readonly pricing?: ScanPricing },
-): SessionParser {
-  return createOpenCodeFileSessionParser(source, seenKeys, dataDir, 'opencode', pricing, context)
+function parser(source: SessionSource, seenKeys = new Set<string>(), pricing?: ScanPricing): SessionParser {
+  return createOpenCodeFileSessionParser(source, seenKeys, dataDir, 'opencode', pricing)
+}
+
+/**
+ * Interrupts `stream` once its pending read has started, checks the read is
+ * still held, then releases it with `value` so the interruption can land.
+ */
+function interruptDuringPendingRead<A, E>(
+  stream: Stream.Stream<A, E>,
+  started: Promise<void>,
+  settled: () => void,
+  value: string,
+): Promise<Exit.Exit<A[], E>> {
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(Stream.runCollect(stream))
+      yield* Effect.promise(() => started)
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+      yield* Effect.sync(() => {
+        expect(settled).not.toHaveBeenCalled()
+        nativeIo.releasePendingRead?.(value)
+      })
+      yield* Fiber.join(interrupting)
+      return yield* Fiber.await(fiber)
+    }),
+  )
 }
 
 function nativeStream(sessionParser: SessionParser): NonNullable<SessionParser['parseStream']> {
@@ -124,9 +143,7 @@ describe('OpenCode file helper native Effect path', () => {
 
     const nativeOrder = (await readdir(projectDir)).filter(file => file.endsWith('.json'))
     nativeIo.reads.length = 0
-    const native = await Effect.runPromise(
-      discoverOpenCodeFileSessionsEffect(dataDir, 'opencode', { signal: new AbortController().signal }),
-    )
+    const native = await Effect.runPromise(discoverOpenCodeFileSessionsEffect(dataDir, 'opencode'))
     expect(native.map(source => source.path)).toEqual(
       nativeOrder.filter(file => file !== 'broken.json').map(file => join(projectDir, file)),
     )
@@ -411,7 +428,7 @@ describe('OpenCode file helper native Effect path', () => {
     ).rejects.toBeInstanceOf(RangeError)
   })
 
-  it('drains a pending metadata read before returning the exact abort and starts no later leaf', async () => {
+  it('drains a pending metadata read before the interruption lands and starts no later leaf', async () => {
     const session = metaPath()
     await writeJson(session, { id: 'session-one' })
     nativeIo.reads.length = 0
@@ -421,26 +438,21 @@ describe('OpenCode file helper native Effect path', () => {
     const settled = vi.fn()
     nativeIo.onPendingRead = markStarted
     nativeIo.onReadSettled = settled
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'stop now' })
-    const running = Effect.runPromise(
-      Stream.runCollect(
-        nativeStream(parser(sessionSource(session), new Set(), undefined, { signal: controller.signal }))(),
-      ),
-    )
-    const rejection = expect(running).rejects.toBe(abort)
 
-    await started
-    controller.abort(abort)
-    expect(settled).not.toHaveBeenCalled()
-    nativeIo.releasePendingRead?.(JSON.stringify({ id: 'session-one' }))
-    await rejection
+    const exit = await interruptDuringPendingRead(
+      nativeStream(parser(sessionSource(session)))(),
+      started,
+      settled,
+      JSON.stringify({ id: 'session-one' }),
+    )
+
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     expect(settled).toHaveBeenCalledOnce()
     expect(nativeIo.reads).toEqual([session])
     expect(nativeIo.directories).not.toContain(join(dataDir, 'storage', 'message', 'session-one'))
   })
 
-  it('drains the active part read on abort without reading later parts or pricing', async () => {
+  it('drains the active part read on interruption without reading later parts or pricing', async () => {
     const session = metaPath()
     await writeJson(session, { id: 'session-one' })
     await writeJson(messagePath('session-one', 'assistant.json'), {
@@ -463,20 +475,15 @@ describe('OpenCode file helper native Effect path', () => {
     nativeIo.onReadSettled = settled
     const calculateCost = vi.fn(() => 2)
     const pricing: ScanPricing = { calculateCost, calculateLocalModelSavings: () => null }
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'stop during parts' })
-    const running = Effect.runPromise(
-      Stream.runCollect(
-        nativeStream(parser(sessionSource(session), new Set(), pricing, { signal: controller.signal }))(),
-      ),
-    )
-    const rejection = expect(running).rejects.toBe(abort)
 
-    await started
-    controller.abort(abort)
-    expect(settled).not.toHaveBeenCalled()
-    nativeIo.releasePendingRead?.(JSON.stringify({ type: 'text', text: 'first' }))
-    await rejection
+    const exit = await interruptDuringPendingRead(
+      nativeStream(parser(sessionSource(session), new Set(), pricing))(),
+      started,
+      settled,
+      JSON.stringify({ type: 'text', text: 'first' }),
+    )
+
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     expect(settled).toHaveBeenCalledOnce()
     expect(nativeIo.reads).toContain(firstPart)
     expect(nativeIo.reads).not.toContain(laterPart)

@@ -10,7 +10,6 @@ import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort } from '@/infrastructure/ingestion/scan-io.js'
 import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
 import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
@@ -361,11 +360,7 @@ const readDiscoveryRows = Effect.fnUntraced(function* (
   })
 })
 
-const discoverFromDb = Effect.fnUntraced(function* (
-  dbPath: string,
-  context?: ProviderScanContext,
-): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkScanAbort(context?.signal)
+const discoverFromDb = Effect.fnUntraced(function* (dbPath: string): Effect.fn.Return<SessionSource[], Error> {
   if (!isSqliteAvailable()) return []
 
   const result = yield* Effect.result(
@@ -375,13 +370,11 @@ const discoverFromDb = Effect.fnUntraced(function* (
         Effect.result(
           Effect.gen(function* () {
             if (!(yield* validateSchema(db.db))) return []
-            yield* checkScanAbort(context?.signal)
             const rows = yield* readDiscoveryRows(db.db).pipe(
               Effect.catchTag('ProviderDatabaseError', error =>
                 error.operation === 'read' ? Effect.succeed([]) : Effect.fail(error),
               ),
             )
-            yield* checkScanAbort(context?.signal)
             return rows.flatMap(raw => {
               const decoded = decodeDiscoveryRow(raw)
               if (Result.isFailure(decoded)) return []
@@ -397,7 +390,6 @@ const discoverFromDb = Effect.fnUntraced(function* (
       db => closeDatabase(db),
     ),
   )
-  yield* checkScanAbort(context?.signal)
   if (Result.isFailure(result)) {
     if (result.failure.operation === 'close') return yield* Effect.fail(result.failure)
     return []
@@ -509,14 +501,12 @@ function isFinalStatus(rawStatus: string): boolean {
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const { dbPath, conversationId } = decodeSourcePath(source.path)
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
           const countUnparsed = onUnparsedCall ?? Effect.void
-          yield* checkScanAbort(signal)
           if (!isSqliteAvailable()) {
             reportProviderIssue('warp', 'sqlite-unavailable')
             return Stream.empty
@@ -535,13 +525,11 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
           const finishEmpty = () => Stream.fromEffectDrain(closeDatabase(acquired))
           if (!(yield* validateSchema(acquired.db))) return finishEmpty()
 
-          yield* checkScanAbort(signal)
           const conversationData = yield* readConversation(acquired.db, conversationId)
           if (conversationData === null) return finishEmpty()
           const exchanges = yield* decodeExchanges(yield* readExchanges(acquired.db, conversationId), countUnparsed)
           if (exchanges.length === 0) return finishEmpty()
           const blocks = yield* readBlocks(acquired.db, conversationId)
-          yield* checkScanAbort(signal)
 
           const { tokenBudget, dominantModel } = extractTokenBudget(conversationData)
           const weights = exchanges.map(exchange => exchange.weight)
@@ -556,7 +544,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
           return Stream.fromIterable(parsedExchanges).pipe(
             Stream.mapEffect(exchange =>
               Effect.gen(function* () {
-                yield* checkScanAbort(signal)
                 const deduplicationKey = `warp:${conversationId}:${exchange.exchangeId}`
                 if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
                 const selectedModel = resolveModelForExchange(exchange, dominantModel)
@@ -613,19 +600,16 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 const discoverSessionsEffect = Effect.fn('discoverWarpSessions')(function* (
   dbPathOverride?: string,
   paths?: AppPaths,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sessions: SessionSource[] = []
   for (const candidate of getDbCandidates(dbPathOverride, paths)) {
-    yield* checkScanAbort(context?.signal)
-    sessions.push(...(yield* discoverFromDb(candidate, context)))
+    sessions.push(...(yield* discoverFromDb(candidate)))
   }
   return sessions
 })
 
 export function createWarpProvider(dbPathOverride?: string, paths?: AppPaths): Provider {
-  const discover = (context?: ProviderScanContext) =>
-    Effect.suspend(() => discoverSessionsEffect(dbPathOverride, paths, context))
+  const discover = () => Effect.suspend(() => discoverSessionsEffect(dbPathOverride, paths))
   return {
     name: 'warp',
     displayName: 'Warp',

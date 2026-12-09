@@ -2,8 +2,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import * as Stream from 'effect/Stream'
-import { describe, expect, it } from 'vitest'
+import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
+
+import { describe, expect, it } from './support/effect.js'
 
 import { readSessionLinesStream } from '../src/infrastructure/ingestion/fs-utils.js'
 import { claudeSlugFallbackPath } from '../src/infrastructure/ingestion/parser.js'
@@ -12,7 +13,6 @@ import {
   normalizeProjectPathKey,
   projectNameFromPath,
 } from '../src/core/ingestion/normalization/parser-calculations.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 
 // Canonical project identity (#103): one checkout, one grouping key,
 // whatever the provider's spelling. Expected values are hand-written
@@ -119,26 +119,24 @@ describe('projectNameFromPath', () => {
 })
 
 describe('readSessionLinesStream cancellation', () => {
-  it('stops within a buffered chunk and closes the stream after abort', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'watchtower-parser-stop-'))
-    const filePath = join(directory, 'session.jsonl')
-    await writeFile(filePath, 'first line\nsecond line\nthird line\n', 'utf8')
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    const lines = (async function* () {
-      yield* Stream.toAsyncIterable(
-        readSessionLinesStream(filePath, undefined, { largeLineAsBuffer: true, signal: controller.signal }),
+  it.effect('stops within a buffered chunk when the reading fiber is interrupted', () =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(join(tmpdir(), 'watchtower-parser-stop-'))),
+        path => Effect.promise(() => rm(path, { recursive: true, force: true })),
       )
-    })()
+      const filePath = join(directory, 'session.jsonl')
+      yield* Effect.promise(() => writeFile(filePath, 'first line\nsecond line\nthird line\n', 'utf8'))
+      const seen: unknown[] = []
+      const reading = yield* readSessionLinesStream(filePath, undefined, { largeLineAsBuffer: true }).pipe(
+        Stream.tap(line => Effect.sync(() => seen.push(line)).pipe(Effect.andThen(Effect.interrupt))),
+        Stream.runCollect,
+        Effect.forkChild,
+      )
 
-    try {
-      await expect(lines.next()).resolves.toMatchObject({ value: 'first line', done: false })
-      controller.abort(abort)
-      await expect(lines.next()).rejects.toBe(abort)
-      await expect(lines.next()).resolves.toMatchObject({ done: true })
-    } finally {
-      await lines.return(undefined)
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
+      const exit = yield* Fiber.await(reading)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(seen).toEqual(['first line'])
+    }),
+  )
 })

@@ -70,7 +70,7 @@ describe('Codex result cache Effects', () => {
     await run(Effect.scoped(writeCachedCodexResultsEffect(path, 'effect-project', expected, cold.fingerprint)))
     const warm = await run(Effect.scoped(lookupCachedCodexResultsEffect(path)))
     expect(warm.calls).toEqual(expected)
-    await run(Effect.scoped(flushCodexCacheEffect(undefined)))
+    await run(Effect.scoped(flushCodexCacheEffect()))
 
     const persisted = JSON.parse(await readFile(join(root, 'cache', 'codex-results.json'), 'utf-8')) as {
       version: number

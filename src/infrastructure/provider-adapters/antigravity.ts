@@ -24,9 +24,8 @@ import {
   isRecoverableScanFailureCause,
   isScanAbortedError,
   ScanAbortedError,
-  scanAbortError,
 } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { blobToText, isSqliteAvailable, isSqliteBusyError } from '@/infrastructure/ingestion/sqlite.js'
 import { isProviderDatabaseError, makeProviderSqlite } from '@/infrastructure/provider-adapters/provider-sqlite.js'
@@ -253,9 +252,7 @@ const execFileTextEffect = Effect.fnUntraced(function* (
   command: string,
   args: string[],
   timeout = 3000,
-  signal?: AbortSignal,
 ): Effect.fn.Return<string, Error | AntigravityProcessError | ScanAbortedError> {
-  yield* checkScanAbort(signal)
   const output = yield* Effect.callback<string, AntigravityProcessError | ScanAbortedError>(resume => {
     let child: ReturnType<typeof execFile> | undefined
     let closed = false
@@ -263,17 +260,11 @@ const execFileTextEffect = Effect.fnUntraced(function* (
     const finish = (effect: Effect.Effect<string, AntigravityProcessError | ScanAbortedError>): void => {
       if (completed) return
       completed = true
-      signal?.removeEventListener('abort', abort)
       resume(effect)
-    }
-    const abort = (): void => {
-      child?.kill()
     }
     try {
       child = execFile(command, args, { encoding: 'utf-8', timeout, maxBuffer: 1024 * 1024 }, (err, stdout) => {
-        if (signal?.aborted) {
-          finish(Effect.fail(scanAbortError(signal)))
-        } else if (err) {
+        if (err) {
           finish(
             Effect.fail(
               new AntigravityProcessError({
@@ -302,14 +293,10 @@ const execFileTextEffect = Effect.fnUntraced(function* (
     if (child && !completed) {
       child.once('close', () => {
         closed = true
-        if (signal?.aborted) finish(Effect.fail(scanAbortError(signal)))
       })
-      signal?.addEventListener('abort', abort, { once: true })
-      if (signal?.aborted) abort()
     }
 
     return Effect.gen(function* () {
-      signal?.removeEventListener('abort', abort)
       const activeChild = child
       if (!activeChild || completed) return
       activeChild.kill()
@@ -318,7 +305,6 @@ const execFileTextEffect = Effect.fnUntraced(function* (
       }
     })
   })
-  yield* checkScanAbort(signal)
   return output
 })
 
@@ -459,10 +445,6 @@ class AntigravityCacheIoError extends Schema.TaggedError<AntigravityCacheIoError
 
 type CacheIoOperation = AntigravityCacheIoError['operation']
 
-const checkCacheAbort = Effect.fnUntraced(function* (signal?: AbortSignal): Effect.fn.Return<void, ScanAbortedError> {
-  if (signal?.aborted) return yield* Effect.fail(scanAbortError(signal))
-})
-
 const cacheIo = Effect.fnUntraced(function* <A, R>(
   operation: CacheIoOperation,
   io: Effect.Effect<A, Error, R>,
@@ -479,24 +461,23 @@ const cacheIo = Effect.fnUntraced(function* <A, R>(
   )
 })
 
-const loadCacheEffect = Effect.fnUntraced(function* (
-  signal?: AbortSignal,
-): Effect.fn.Return<AntigravityCache, Error, FileSystem.FileSystem> {
+const loadCacheEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
+  AntigravityCache,
+  Error,
+  FileSystem.FileSystem
+> {
   const fs = yield* FileSystem.FileSystem
-  yield* checkCacheAbort(signal)
   if (memCache) return memCache
 
   const raw = yield* cacheIo('read', fs.readFileString(getCachePath(), 'utf-8')).pipe(
     Effect.catchTag('AntigravityCacheIoError', () => Effect.succeed(null)),
   )
-  yield* checkCacheAbort(signal)
   const decoded =
     raw === null
       ? null
       : yield* Schema.decodeUnknownEffect(antigravityCacheJsonSchema)(raw).pipe(
           Effect.matchEffect({ onFailure: () => Effect.succeed(null), onSuccess: Effect.succeed }),
         )
-  yield* checkCacheAbort(signal)
   memCache = decoded ?? { version: CACHE_VERSION, cascades: {} }
   return memCache
 })
@@ -507,12 +488,10 @@ function isRecoverableCacheIoCause<E>(cause: Cause.Cause<E>): boolean {
 
 export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffect')(function* (
   liveCascadeIds?: Set<string>,
-  signal?: AbortSignal,
 ): Effect.fn.Return<void, AntigravityCacheIoError | ScanAbortedError | Schema.SchemaError, FileSystem.FileSystem> {
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      yield* checkCacheAbort(signal)
       if (!memCache) return
       // If the caller supplied liveCascadeIds, we must run the eviction step
       // even when no cascade was added or updated this run; otherwise deleted
@@ -530,15 +509,12 @@ export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffec
       if (!cacheDirty) return
 
       const dir = getCacheDir()
-      yield* checkCacheAbort(signal)
       yield* cacheIo('mkdir', fs.makeDirectory(dir, { recursive: true }))
-      yield* checkCacheAbort(signal)
       // Invalid in-memory data is a schema failure, not a recoverable filesystem
       // outcome. Let it escape and keep dirty set.
       const encoded = yield* Schema.encodeUnknownEffect(antigravityCacheSchema)(memCache)
       const payload = JSON.stringify(encoded)
-      yield* checkCacheAbort(signal)
-      yield* writeFileAtomic(getCachePath(), payload, { mode: 0o600, checkpoint: checkCacheAbort(signal) }).pipe(
+      yield* writeFileAtomic(getCachePath(), payload, { mode: 0o600 }).pipe(
         // A completed rename attempt clears dirty even when it was rejected; earlier failures stay dirty.
         Effect.tapError(error =>
           Effect.sync(() => {
@@ -565,14 +541,14 @@ export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffec
           ),
         ),
       )
-      yield* checkCacheAbort(signal)
     }),
   ).pipe(Effect.catchCause(cause => (isRecoverableCacheIoCause(cause) ? Effect.void : Effect.failCause(cause))))
 })
 
-const readProcessCommandLinesEffect = Effect.fnUntraced(function* (
-  signal?: AbortSignal,
-): Effect.fn.Return<string[], Error | AntigravityProcessError | ScanAbortedError> {
+const readProcessCommandLinesEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
+  string[],
+  Error | AntigravityProcessError | ScanAbortedError
+> {
   if (process.platform === 'win32') {
     const script = [
       "$ErrorActionPreference = 'SilentlyContinue'",
@@ -583,19 +559,17 @@ const readProcessCommandLinesEffect = Effect.fnUntraced(function* (
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
       5000,
-      signal,
     )
     return output.split(/\r?\n/)
   }
 
-  const output = yield* execFileTextEffect('ps', ['-ww', '-eo', 'args'], 3000, signal)
+  const output = yield* execFileTextEffect('ps', ['-ww', '-eo', 'args'], 3000)
   return output.split('\n')
 })
 
 const resolveEphemeralPortEffect = Effect.fnUntraced(function* (
   csrfToken: string,
   appDataDir?: 'antigravity' | 'antigravity-cli' | 'antigravity-ide',
-  signal?: AbortSignal,
 ): Effect.fn.Return<ServerInfo | null, Error | AntigravityProcessError | AntigravityRpcError | ScanAbortedError> {
   if (process.platform === 'win32') {
     const script = [
@@ -607,7 +581,6 @@ const resolveEphemeralPortEffect = Effect.fnUntraced(function* (
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
       5000,
-      signal,
     ).pipe(Effect.catchTag('AntigravityProcessError', () => Effect.succeed('')))
 
     let targetPid = 0
@@ -634,7 +607,6 @@ const resolveEphemeralPortEffect = Effect.fnUntraced(function* (
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', portScript],
       5000,
-      signal,
     ).pipe(Effect.catchTag('AntigravityProcessError', () => Effect.succeed('')))
     const ports = portOutput
       .split(/\r?\n/)
@@ -642,7 +614,7 @@ const resolveEphemeralPortEffect = Effect.fnUntraced(function* (
       .filter(p => Number.isInteger(p) && p > 0)
 
     for (const port of ports) {
-      const probe = yield* probePortEffect({ port, csrfToken }, signal).pipe(
+      const probe = yield* probePortEffect({ port, csrfToken }).pipe(
         Effect.catchTag('AntigravityRpcError', () => Effect.succeed(false)),
       )
       if (probe) return { port, csrfToken }
@@ -650,7 +622,7 @@ const resolveEphemeralPortEffect = Effect.fnUntraced(function* (
     return null
   }
 
-  const processOutput = yield* execFileTextEffect('ps', ['-ww', '-eo', 'pid=,args='], 3000, signal).pipe(
+  const processOutput = yield* execFileTextEffect('ps', ['-ww', '-eo', 'pid=,args='], 3000).pipe(
     Effect.catchTag('AntigravityProcessError', () => Effect.succeed('')),
   )
   let pid = ''
@@ -666,7 +638,7 @@ const resolveEphemeralPortEffect = Effect.fnUntraced(function* (
   }
   if (!pid) return null
 
-  const lsofOutput = yield* execFileTextEffect('lsof', ['-a', '-i', '-P', '-n', '-p', pid], 3000, signal).pipe(
+  const lsofOutput = yield* execFileTextEffect('lsof', ['-a', '-i', '-P', '-n', '-p', pid], 3000).pipe(
     Effect.catchTag('AntigravityProcessError', () => Effect.succeed('')),
   )
   for (const line of lsofOutput.split('\n')) {
@@ -681,11 +653,9 @@ const resolveEphemeralPortEffect = Effect.fnUntraced(function* (
 
 const detectServerEffect = Effect.fnUntraced(function* (
   appDataDir: 'antigravity' | 'antigravity-cli' | 'antigravity-ide' = 'antigravity',
-  signal?: AbortSignal,
 ): Effect.fn.Return<ServerInfo | null, Error | AntigravityProcessError | AntigravityRpcError | ScanAbortedError> {
-  yield* checkScanAbort(signal)
   if (cachedServers.has(appDataDir)) return cachedServers.get(appDataDir)!
-  const candidates = yield* readProcessCommandLinesEffect(signal).pipe(
+  const candidates = yield* readProcessCommandLinesEffect().pipe(
     Effect.catchTag('AntigravityProcessError', () => Effect.succeed([])),
   )
   const parsedCandidates = parseAntigravityServerCandidates(candidates)
@@ -699,7 +669,7 @@ const detectServerEffect = Effect.fnUntraced(function* (
   if (info && info.port > 0 && appDataDir !== 'antigravity-ide') {
     detected = { port: info.port, csrfToken: info.csrfToken }
   } else if (info) {
-    detected = yield* resolveEphemeralPortEffect(info.csrfToken, appDataDir, signal)
+    detected = yield* resolveEphemeralPortEffect(info.csrfToken, appDataDir)
   }
   cachedServers.set(appDataDir, detected)
   return detected
@@ -709,24 +679,19 @@ const rpcEffect = Effect.fnUntraced(function* (
   server: ServerInfo,
   method: string,
   body: Record<string, unknown> = {},
-  signal?: AbortSignal,
 ): Effect.fn.Return<unknown, Error | AntigravityRpcError | ScanAbortedError> {
-  yield* checkScanAbort(signal)
   const data = JSON.stringify(body)
-  const response = yield* requestJsonEffect(server, method, data, RPC_TIMEOUT_MS, MAX_RESPONSE_BYTES, true, signal)
-  yield* checkScanAbort(signal)
+  const response = yield* requestJsonEffect(server, method, data, RPC_TIMEOUT_MS, MAX_RESPONSE_BYTES, true)
   return response
 })
 
 const getModelMapEffect = Effect.fnUntraced(function* (
   server: ServerInfo,
-  signal?: AbortSignal,
 ): Effect.fn.Return<ModelMap, Error | AntigravityRpcError | ScanAbortedError> {
-  yield* checkScanAbort(signal)
   const cacheKey = `${server.port}:${server.csrfToken}`
   const cachedModelMap = cachedModelMaps.get(cacheKey)
   if (cachedModelMap) return cachedModelMap
-  const modelMap = yield* rpcEffect(server, 'GetAvailableModels', {}, signal).pipe(
+  const modelMap = yield* rpcEffect(server, 'GetAvailableModels', {}).pipe(
     Effect.map(extractAntigravityModelMap),
     Effect.catchTag('AntigravityRpcError', () => Effect.succeed({})),
   )
@@ -741,7 +706,6 @@ function requestJsonEffect(
   timeout: number,
   maxResponseBytes: number | undefined,
   decodeJson: boolean,
-  signal?: AbortSignal,
 ): Effect.Effect<unknown, Error | AntigravityRpcError | ScanAbortedError> {
   return Effect.callback<unknown, Error | AntigravityRpcError | ScanAbortedError>(resume => {
     let request: ReturnType<typeof https.request> | undefined
@@ -752,11 +716,10 @@ function requestJsonEffect(
     const settle = (effect: Effect.Effect<unknown, AntigravityRpcError | ScanAbortedError>): void => {
       if (settled) return
       settled = true
-      signal?.removeEventListener('abort', abort)
       resume(effect)
     }
     const settleFailure = (cause: unknown): void => {
-      const failure = signal?.aborted ? scanAbortError(signal) : cause instanceof ScanAbortedError ? cause : undefined
+      const failure = cause instanceof ScanAbortedError ? cause : undefined
       settle(
         Effect.fail(
           failure ??
@@ -778,18 +741,10 @@ function requestJsonEffect(
       if (request && !request.destroyed) request.destroy()
       if (!request || closed) settleFailure(cause)
     }
-    const abort = (): void => {
-      if (signal) failAndClose(scanAbortError(signal))
-    }
     const onClose = (): void => {
       closed = true
       if (pendingFailure) settleFailure(pendingFailure)
       else if (!decodeJson && response?.statusCode === 200) settleSuccess(undefined)
-    }
-
-    if (signal?.aborted) {
-      settleFailure(scanAbortError(signal))
-      return
     }
 
     try {
@@ -850,8 +805,6 @@ function requestJsonEffect(
       request.once('close', onClose)
       request.on('error', failAndClose)
       request.on('timeout', () => failAndClose(new Error(`RPC ${method}: timeout`)))
-      signal?.addEventListener('abort', abort, { once: true })
-      if (signal?.aborted) abort()
       request.write(data)
       request.end()
     } catch (cause) {
@@ -859,7 +812,6 @@ function requestJsonEffect(
     }
 
     return Effect.gen(function* () {
-      signal?.removeEventListener('abort', abort)
       const activeRequest = request
       if (!activeRequest || settled) return
       if (!activeRequest.destroyed) activeRequest.destroy()
@@ -872,9 +824,8 @@ function requestJsonEffect(
 
 const probePortEffect = Effect.fnUntraced(function* (
   server: ServerInfo,
-  signal?: AbortSignal,
 ): Effect.fn.Return<boolean, Error | AntigravityRpcError | ScanAbortedError> {
-  yield* requestJsonEffect(server, 'GetAvailableModels', '{}', 1000, undefined, false, signal)
+  yield* requestJsonEffect(server, 'GetAvailableModels', '{}', 1000, undefined, false)
   return true
 })
 
@@ -1278,9 +1229,8 @@ export function isAntigravityStatusLineEventsPath(path: string): boolean {
 const discoverIo = Effect.fnUntraced(function* <A>(
   operation: ProviderOperationError['operation'],
   run: () => Promise<A>,
-  signal?: AbortSignal,
 ): Effect.fn.Return<A, Error> {
-  return yield* scanIo(run, signal).pipe(
+  return yield* scanIo(run).pipe(
     Effect.mapError(cause =>
       isScanAbortedError(cause) ? cause : new ProviderOperationError({ operation, cause, message: cause.message }),
     ),
@@ -1289,27 +1239,22 @@ const discoverIo = Effect.fnUntraced(function* <A>(
 
 export const discoverAntigravitySessionsEffect = Effect.fnUntraced(function* (
   roots?: readonly AntigravityConversationRoot[],
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
   // The statusline JSONL is a synthetic source only appended for the real
   // default roots, not when a caller passes an explicit (test) root set.
   const includeStatusLineEvents = roots === undefined
   const effectiveRoots = roots ?? conversationRoots()
   const sources: SessionSource[] = []
-  const signal = context?.signal
   for (const root of effectiveRoots) {
-    const entries = yield* Effect.result(discoverIo('readdir', () => readdir(root.dir), signal))
-    yield* checkScanAbort(signal)
+    const entries = yield* Effect.result(discoverIo('readdir', () => readdir(root.dir)))
     if (entries._tag === 'Failure') {
       continue
     }
 
     for (const file of entries.success.sort()) {
-      yield* checkScanAbort(signal)
       if (!isConversationFile(file, root.extensions)) continue
       const path = join(root.dir, file)
-      const fileStat = yield* Effect.result(discoverIo('stat', () => stat(path), signal))
-      yield* checkScanAbort(signal)
+      const fileStat = yield* Effect.result(discoverIo('stat', () => stat(path)))
       if (fileStat._tag === 'Failure' || !fileStat.success.isFile()) continue
       sources.push({
         path,
@@ -1321,8 +1266,7 @@ export const discoverAntigravitySessionsEffect = Effect.fnUntraced(function* (
 
   if (includeStatusLineEvents) {
     const statusLinePath = getAntigravityStatusLineEventsPath()
-    const statusLineStat = yield* Effect.result(discoverIo('stat', () => stat(statusLinePath), signal))
-    yield* checkScanAbort(signal)
+    const statusLineStat = yield* Effect.result(discoverIo('stat', () => stat(statusLinePath)))
     if (statusLineStat._tag === 'Success' && statusLineStat.success.isFile()) {
       sources.push({
         path: statusLinePath,
@@ -1414,15 +1358,13 @@ function parseStatusLineCallsStream(
   source: SessionSource,
   seenKeys: Set<string>,
   pricing: ScanPricing,
-  signal?: AbortSignal,
 ): (onUnparsedCall?: Effect.Effect<void>) => Stream.Stream<ParsedProviderCall, Error> {
   return (onUnparsedCall = Effect.void) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(signal)
         const runsByConversation: StatusLineRunsByConversation = new Map()
         yield* Stream.runForEach(
-          readSessionLinesStream(source.path, undefined, { maxBytes: Infinity, readFailure: 'fail', signal }).pipe(
+          readSessionLinesStream(source.path, undefined, { maxBytes: Infinity, readFailure: 'fail' }).pipe(
             Stream.map(line => Result.succeed(line)),
             Stream.catch(error =>
               error instanceof SessionLineReadError ? Stream.fromIterable([Result.fail(error)]) : Stream.fail(error),
@@ -1430,7 +1372,6 @@ function parseStatusLineCallsStream(
           ),
           result =>
             Effect.gen(function* () {
-              yield* checkScanAbort(signal)
               if (Result.isFailure(result)) {
                 runsByConversation.clear()
                 return
@@ -1464,7 +1405,6 @@ function parseStatusLineCallsStream(
               }
             }),
         )
-        yield* checkScanAbort(signal)
 
         // Grouping needs EOF to decide which singleton runs are final. Retain
         // only the latest compact event and count for each adjacent run.
@@ -1472,7 +1412,6 @@ function parseStatusLineCallsStream(
         return Stream.fromIterable(candidates).pipe(
           Stream.mapEffect(candidate =>
             Effect.gen(function* () {
-              yield* checkScanAbort(signal)
               if (hasRpcCacheForConversation(seenKeys, candidate.event.conversationId)) return Result.fail(undefined)
               if (seenKeys.has(candidate.deduplicationKey)) return Result.fail(undefined)
 
@@ -1571,7 +1510,6 @@ function workspacePathFromText(text: string): string | undefined {
 
 function workspaceTextFromDatabaseEffect(
   filePath: string,
-  signal?: AbortSignal,
   onUnparsedCall: Effect.Effect<void> = Effect.void,
 ): Effect.Effect<string | undefined, Error> {
   if (!filePath.toLowerCase().endsWith('.db') || !isSqliteAvailable()) return Effect.succeed(undefined)
@@ -1596,7 +1534,6 @@ function workspaceTextFromDatabaseEffect(
           catch: cause => sqlite.error('read', cause),
         }),
       )
-      yield* checkScanAbort(signal)
       if (Result.isFailure(queryResult)) {
         if (isSqliteBusyError(queryResult.failure.cause)) return yield* Effect.fail(queryResult.failure)
         return undefined
@@ -1620,35 +1557,31 @@ function workspaceTextFromDatabaseEffect(
 
 function extractWorkspacePathEffect(
   filePath: string,
-  signal?: AbortSignal,
   onUnparsedCall: Effect.Effect<void> = Effect.void,
 ): Effect.Effect<string | undefined, Error> {
   return Effect.gen(function* () {
-    yield* checkScanAbort(signal)
-    const text = yield* workspaceTextFromDatabaseEffect(filePath, signal, onUnparsedCall).pipe(
+    const text = yield* workspaceTextFromDatabaseEffect(filePath, onUnparsedCall).pipe(
       Effect.catch(error =>
         isScanAbortedError(error) || (isProviderDatabaseError(error) && isSqliteBusyError(error.cause))
           ? Effect.fail(error)
           : Effect.succeed(undefined),
       ),
     )
-    return yield* workspacePathFromSourceTextEffect(filePath, text, signal)
+    return yield* workspacePathFromSourceTextEffect(filePath, text)
   })
 }
 
 function workspacePathFromSourceTextEffect(
   filePath: string,
   initialText: string | undefined,
-  signal?: AbortSignal,
 ): Effect.Effect<string | undefined, Error> {
   return Effect.gen(function* () {
     let text = initialText
     if (!text) {
-      text = yield* scanIo(() => readFile(filePath, 'utf-8'), signal).pipe(
+      text = yield* scanIo(() => readFile(filePath, 'utf-8')).pipe(
         Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(undefined))),
       )
     }
-    yield* checkScanAbort(signal)
     return text ? workspacePathFromText(text) : undefined
   })
 }
@@ -1661,13 +1594,11 @@ type AntigravitySqliteConversationSnapshot = {
 function sqliteConversationSnapshotEffect(
   filePath: string,
   cascadeId: string,
-  signal?: AbortSignal,
   onUnparsedCall: Effect.Effect<void> = Effect.void,
 ): Effect.Effect<AntigravitySqliteConversationSnapshot | null, Error> {
   if (!filePath.toLowerCase().endsWith('.db') || !isSqliteAvailable()) return Effect.succeed(null)
   return Effect.scoped(
     Effect.gen(function* () {
-      yield* checkScanAbort(signal)
       const opened = yield* sqlite
         .acquire(filePath)
         .pipe(
@@ -1687,7 +1618,6 @@ function sqliteConversationSnapshotEffect(
           catch: cause => sqlite.error('read', cause),
         }),
       )
-      yield* checkScanAbort(signal)
       if (Result.isFailure(workspaceQuery) && isSqliteBusyError(workspaceQuery.failure.cause)) {
         yield* closeAntigravityDatabase(opened)
         return yield* Effect.fail(workspaceQuery.failure)
@@ -1710,7 +1640,6 @@ function sqliteConversationSnapshotEffect(
           catch: cause => sqlite.error('read', cause),
         }),
       )
-      yield* checkScanAbort(signal)
       if (Result.isFailure(queryResult)) {
         const workspaceText = workspaceParts.join(' ') || undefined
         yield* closeAntigravityDatabase(opened)
@@ -1743,13 +1672,11 @@ function generatorMetadataCandidateStream(
   metadata: readonly unknown[],
   modelMap: ModelMap,
   onUnparsedCall: Effect.Effect<void>,
-  signal?: AbortSignal,
 ): Stream.Stream<AntigravityCallCandidate, Error> {
   return Stream.fromIterable(metadata).pipe(
     Stream.zipWithIndex,
     Stream.mapEffect(([entry, index]) =>
       Effect.gen(function* () {
-        yield* checkScanAbort(signal)
         const decoded = decodeGeneratorMetadataCandidate(cascadeId, entry, index, modelMap)
         if (decoded.malformed) yield* onUnparsedCall
         return decoded.candidate ? Result.succeed(decoded.candidate) : Result.fail(undefined)
@@ -1765,12 +1692,10 @@ function cachedConversationCallsStream(
   projectPath: string | undefined,
   fallbackTimestamp: string,
   seenKeys: Set<string>,
-  signal?: AbortSignal,
 ): Stream.Stream<ParsedProviderCall, Error> {
   return Stream.fromIterable(calls).pipe(
     Stream.mapEffect(call =>
-      Effect.gen(function* () {
-        yield* checkScanAbort(signal)
+      Effect.sync(() => {
         if (seenKeys.has(call.deduplicationKey)) return Result.fail(undefined)
         seenKeys.add(call.deduplicationKey)
         const emitted = withFallbackTimestamp({ ...call }, fallbackTimestamp)
@@ -1794,7 +1719,6 @@ function priceAndCacheConversationCandidates(
   cacheCalls: ParsedProviderCall[],
   seenKeys: Set<string>,
   pricing: ScanPricing,
-  signal?: AbortSignal,
 ): Stream.Stream<ParsedProviderCall, Error> {
   const priorTimestamps = new Map<string, string>()
   for (const prior of priorCalls ?? []) {
@@ -1804,10 +1728,8 @@ function priceAndCacheConversationCandidates(
   const priced = candidates.pipe(
     Stream.mapEffect(candidate =>
       Effect.gen(function* () {
-        yield* checkScanAbort(signal)
         const timestamp = candidate.timestamp || priorTimestamps.get(candidate.deduplicationKey) || fallbackTimestamp
         const pricedCall = yield* Effect.sync(() => priceAntigravityCandidate({ ...candidate, timestamp }, pricing))
-        yield* checkScanAbort(signal)
         applyAntigravityProject(pricedCall, source, projectPath)
         cacheCalls.push(pricedCall)
         if (seenKeys.has(pricedCall.deduplicationKey)) return Result.fail(undefined)
@@ -1821,8 +1743,7 @@ function priceAndCacheConversationCandidates(
   return Stream.concat(
     priced,
     Stream.fromEffectDrain(
-      Effect.gen(function* () {
-        yield* checkScanAbort(signal)
+      Effect.sync(() => {
         cache.cascades[cascadeId] = {
           mtimeMs: fileStat.mtimeMs,
           sizeBytes: fileStat.size,
@@ -1838,7 +1759,6 @@ function createParser(
   source: SessionSource,
   seenKeys: Set<string>,
   pricing = captureScanPricing(),
-  signal?: AbortSignal,
 ): SessionParser<FileSystem.FileSystem> {
   const statusLineSource = isAntigravityStatusLineEventsPath(source.path)
   const parseConversationStream = (
@@ -1847,11 +1767,9 @@ function createParser(
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const cascadeId = antigravityCascadeIdFromPath(source.path)
-          const cache = yield* loadCacheEffect(signal)
-          const statResult = yield* Effect.result(scanIo(() => stat(source.path), signal))
-          yield* checkScanAbort(signal)
+          const cache = yield* loadCacheEffect()
+          const statResult = yield* Effect.result(scanIo(() => stat(source.path)))
           if (Result.isFailure(statResult)) {
             if (isScanAbortedError(statResult.failure)) return yield* Effect.fail(statResult.failure)
             return Stream.empty
@@ -1866,16 +1784,12 @@ function createParser(
             cached.sizeBytes === fileStat.size &&
             cached.calls.length > 0
           ) {
-            const projectPath = yield* extractWorkspacePathEffect(source.path, signal, onUnparsedCall)
-            return cachedConversationCallsStream(cached.calls, source, projectPath, fallbackTimestamp, seenKeys, signal)
+            const projectPath = yield* extractWorkspacePathEffect(source.path, onUnparsedCall)
+            return cachedConversationCallsStream(cached.calls, source, projectPath, fallbackTimestamp, seenKeys)
           }
 
-          const sqliteSnapshot = yield* sqliteConversationSnapshotEffect(source.path, cascadeId, signal, onUnparsedCall)
-          const projectPath = yield* workspacePathFromSourceTextEffect(
-            source.path,
-            sqliteSnapshot?.workspaceText,
-            signal,
-          )
+          const sqliteSnapshot = yield* sqliteConversationSnapshotEffect(source.path, cascadeId, onUnparsedCall)
+          const projectPath = yield* workspacePathFromSourceTextEffect(source.path, sqliteSnapshot?.workspaceText)
           const sqliteCandidates = sqliteSnapshot?.candidates ?? null
           if (sqliteCandidates && sqliteCandidates.length > 0) {
             const cacheCalls: ParsedProviderCall[] = []
@@ -1891,36 +1805,30 @@ function createParser(
               cacheCalls,
               seenKeys,
               pricing,
-              signal,
             )
           }
 
-          const server = yield* detectServerEffect(antigravityAppDataDirFromSourcePath(source.path), signal)
+          const server = yield* detectServerEffect(antigravityAppDataDirFromSourcePath(source.path))
           if (!server) {
             return cached
-              ? cachedConversationCallsStream(cached.calls, source, projectPath, fallbackTimestamp, seenKeys, signal)
+              ? cachedConversationCallsStream(cached.calls, source, projectPath, fallbackTimestamp, seenKeys)
               : Stream.empty
           }
 
-          const modelMap = yield* getModelMapEffect(server, signal)
-          const metadata = yield* rpcEffect(
-            server,
-            'GetCascadeTrajectoryGeneratorMetadata',
-            { cascadeId },
-            signal,
-          ).pipe(
+          const modelMap = yield* getModelMapEffect(server)
+          const metadata = yield* rpcEffect(server, 'GetCascadeTrajectoryGeneratorMetadata', { cascadeId }).pipe(
             Effect.map(extractAntigravityGeneratorMetadata),
             Effect.catchTag('AntigravityRpcError', () => Effect.succeed(null)),
           )
           if (metadata === null) {
             return cached
-              ? cachedConversationCallsStream(cached.calls, source, projectPath, fallbackTimestamp, seenKeys, signal)
+              ? cachedConversationCallsStream(cached.calls, source, projectPath, fallbackTimestamp, seenKeys)
               : Stream.empty
           }
 
           const cacheCalls: ParsedProviderCall[] = []
           return priceAndCacheConversationCandidates(
-            generatorMetadataCandidateStream(cascadeId, metadata, modelMap, onUnparsedCall, signal),
+            generatorMetadataCandidateStream(cascadeId, metadata, modelMap, onUnparsedCall),
             source,
             projectPath,
             fallbackTimestamp,
@@ -1931,7 +1839,6 @@ function createParser(
             cacheCalls,
             seenKeys,
             pricing,
-            signal,
           )
         }),
       ),
@@ -1939,7 +1846,7 @@ function createParser(
 
   const parseStream: NonNullable<SessionParser<FileSystem.FileSystem>['parseStream']> = onUnparsedCall =>
     statusLineSource
-      ? parseStatusLineCallsStream(source, seenKeys, pricing, signal)(onUnparsedCall)
+      ? parseStatusLineCallsStream(source, seenKeys, pricing)(onUnparsedCall)
       : parseConversationStream(onUnparsedCall)
 
   return {
@@ -1968,7 +1875,7 @@ const modelDisplayNames: Record<string, string> = {
 }
 
 export function createAntigravityProvider(): Provider<FileSystem.FileSystem> {
-  const discover = (context?: ProviderScanContext) => discoverAntigravitySessionsEffect(undefined, context)
+  const discover = () => discoverAntigravitySessionsEffect(undefined)
   return {
     name: 'antigravity',
     displayName: 'Antigravity',
@@ -1989,7 +1896,7 @@ export function createAntigravityProvider(): Provider<FileSystem.FileSystem> {
       _dateRange?: DateRange,
       context?: ProviderScanContext,
     ): SessionParser<FileSystem.FileSystem> {
-      return createParser(source, seenKeys, context?.pricing ?? captureScanPricing(), context?.signal)
+      return createParser(source, seenKeys, context?.pricing ?? captureScanPricing())
     },
   }
 }

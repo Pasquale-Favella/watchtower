@@ -97,8 +97,8 @@ export const transientRetrySchedule: Schedule.Schedule<Duration.Duration, HttpFe
  * `response.ok` check exactly as before. Body transport failures also retry;
  * JSON syntax and schema failures are never transient.
  *
- * `abort` is the interruption signal — fiber interruption or a caller
- * `AbortSignal` — and it is what makes the retry honest: retrying it would
+ * `abort` is a cancelled request (fiber interruption reaches the request
+ * through HttpClient) — and it is what makes the retry honest: retrying it would
  * restart work the caller just cancelled, which is precisely the property the
  * original no-retry design was protecting. An abort therefore costs zero
  * retries, zero extra fetches, and zero extra clock time.
@@ -215,7 +215,6 @@ export interface HttpFetchResponse {
 
 export interface HttpFetchOptions {
   readonly headers?: HttpClientRequest.Options['headers']
-  readonly signal?: AbortSignal
 }
 
 function isAbortError(cause: unknown): boolean {
@@ -231,16 +230,6 @@ function toHttpFetchError(url: string, error: HttpClientError.HttpClientError): 
   })
 }
 
-function callerAbort(signal: AbortSignal, url: string): Effect.Effect<never, HttpFetchError> {
-  return Effect.callback(resume => {
-    const fail = () =>
-      resume(Effect.fail(new HttpFetchError({ reason: 'abort', message: 'fetch aborted by caller', url })))
-    signal.addEventListener('abort', fail, { once: true })
-    if (signal.aborted) fail()
-    return Effect.sync(() => signal.removeEventListener('abort', fail))
-  })
-}
-
 function makeHttpFetchLayer(counters: HttpFetchCounters = liveFetchCounters) {
   return Layer.effect(
     HttpFetch,
@@ -251,9 +240,6 @@ function makeHttpFetchLayer(counters: HttpFetchCounters = liveFetchCounters) {
           options: HttpFetchOptions = {},
           timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
         ): Effect.fn.Return<HttpFetchResponse, HttpFetchError> {
-          if (options.signal?.aborted) {
-            return yield* new HttpFetchError({ reason: 'abort', message: 'fetch aborted before start', url })
-          }
           const request = HttpClientRequest.get(url, {
             headers: options.headers,
           })
@@ -261,9 +247,7 @@ function makeHttpFetchLayer(counters: HttpFetchCounters = liveFetchCounters) {
             Effect.mapError(error => toHttpFetchError(url, error)),
             Effect.timeoutOption(Duration.millis(timeoutMs)),
           )
-          const outcome = options.signal
-            ? yield* Effect.raceFirst(requestEffect, callerAbort(options.signal, url))
-            : yield* requestEffect
+          const outcome = yield* requestEffect
           if (Option.isNone(outcome)) return yield* fileFetchTimeout(counters, timeoutMs, url)
 
           const response = outcome.value
@@ -279,7 +263,6 @@ function makeHttpFetchLayer(counters: HttpFetchCounters = liveFetchCounters) {
                       Effect.mapError(cause => new HttpFetchError({ reason: 'decode', message: cause.message, url })),
                     ),
               ),
-              body => (options.signal ? Effect.raceFirst(body, callerAbort(options.signal, url)) : body),
             ),
           }
         }),

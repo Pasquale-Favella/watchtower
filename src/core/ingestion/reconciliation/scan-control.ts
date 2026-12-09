@@ -1,17 +1,14 @@
 import * as Cause from 'effect/Cause'
 import * as Schema from 'effect/Schema'
 
-/** Stable cancellation signal shared by the scan owner and the plain parser. */
+/** Typed abort outcome of a scan. scan:abort itself interrupts the scan fiber;
+ * the worker reports that interruption with this error. */
 export class ScanAbortedError extends Schema.TaggedError<ScanAbortedError>()('ScanAbortedError', {
   message: Schema.String,
 }) {}
 
 export function abortedScanError(): ScanAbortedError {
   return new ScanAbortedError({ message: 'scan aborted' })
-}
-
-export function scanAbortError(signal: AbortSignal): ScanAbortedError {
-  return signal.reason instanceof ScanAbortedError ? signal.reason : abortedScanError()
 }
 
 export function isScanAbortedError(error: unknown): error is ScanAbortedError {
@@ -33,12 +30,4 @@ export function isRecoverableScanFailureCause<E>(cause: Cause.Cause<E>, isRecove
       reason => Cause.isFailReason(reason) && !isScanAbortedError(reason.error) && isRecoverable(reason.error),
     )
   )
-}
-
-/** Throws the scan's stable typed sentinel at a parser cancellation point. */
-export function throwIfScanAborted(signal?: AbortSignal): void {
-  // The parser is Promise-based; this tagged throw becomes its rejection and
-  // is translated into the Effect error channel only at the scan boundary.
-
-  if (signal?.aborted) throw scanAbortError(signal)
 }

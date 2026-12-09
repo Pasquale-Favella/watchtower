@@ -8,7 +8,7 @@ import { basename, join } from 'path'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort, readDirectoryOrEmpty } from '@/infrastructure/ingestion/scan-io.js'
+import { readDirectoryOrEmpty } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -123,13 +123,10 @@ function firstUserMessage(messages: unknown): string {
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(signal)
-        const raw = yield* readSessionFileEffect(source.path, 'utf-8', signal ? { signal } : {})
-        yield* checkScanAbort(signal)
+        const raw = yield* readSessionFileEffect(source.path, 'utf-8')
         if (raw === null) return Stream.empty
         const session = decodeSession(raw)
         if (!session) return Stream.empty
@@ -169,13 +166,11 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
         }
 
         return Stream.fromEffect(
-          checkScanAbort(signal).pipe(
-            Effect.map(() => {
-              if (seenKeys.has(dedupKey)) return Result.fail(undefined)
-              seenKeys.add(dedupKey)
-              return Result.succeed(call)
-            }),
-          ),
+          Effect.sync(() => {
+            if (seenKeys.has(dedupKey)) return Result.fail(undefined)
+            seenKeys.add(dedupKey)
+            return Result.succeed(call)
+          }),
         ).pipe(Stream.filterMap(value => value))
       }),
     )
@@ -186,19 +181,14 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createZerostackProvider(sessionsDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverZerostackSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
+  const discoverEffect = Effect.fn('discoverZerostackSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
     const dir = sessionsDir ?? defaultSessionsDir(paths)
-    const files = yield* readDirectoryOrEmpty(dir, context?.signal)
+    const files = yield* readDirectoryOrEmpty(dir)
     const sources: SessionSource[] = []
     for (const file of files) {
-      yield* checkScanAbort(context?.signal)
       if (!file.endsWith('.json')) continue
       const path = join(dir, file)
-      const raw = yield* readSessionFileEffect(path, 'utf-8', context?.signal ? { signal: context.signal } : {})
-      yield* checkScanAbort(context?.signal)
+      const raw = yield* readSessionFileEffect(path, 'utf-8')
       if (raw === null) continue
       const session = decodeDiscoverySession(raw)
       if (!session) continue

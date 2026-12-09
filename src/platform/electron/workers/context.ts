@@ -1,8 +1,8 @@
 import * as Cause from 'effect/Cause'
-import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as FiberHandle from 'effect/FiberHandle'
 import { absurd } from 'effect/Function'
 import * as Schedule from 'effect/Schedule'
 import type { SchemaError } from 'effect/Schema'
@@ -13,6 +13,7 @@ import { clearLedger } from '@/core/application/commands/clear-ledger.js'
 import { queryActiveCurrency, selectDisplayCurrency } from '@/core/application/commands/currency-commands.js'
 import { setRefreshCadence } from '@/core/application/commands/ledger-config-commands.js'
 import { scanLedger } from '@/core/application/commands/scan-ledger.js'
+import { abortedScanError, hasScanAbortCause } from '@/core/ingestion/reconciliation/scan-control.js'
 import { settingsInfoEffect } from '@/infrastructure/filesystem/settings-info.js'
 import { resolveCadenceMs } from '@/core/domain/sessions/cadence.js'
 import {
@@ -42,10 +43,6 @@ import { DbWorkerShuttingDownError } from '@/platform/electron/workers/rpc-error
 
 export type DbWorkerEmit = (event: DbWorkerEvent) => void
 
-function abortedScanError(): ScanAbortedError {
-  return new ScanAbortedError({ message: 'scan aborted' })
-}
-
 const SCAN_FAILURE_MESSAGE = 'The scan failed.'
 const SCAN_ABORTED_MESSAGE = 'scan aborted'
 const PRICING_REFRESH_FAILURE_MESSAGE = 'Pricing refresh failed.'
@@ -60,21 +57,26 @@ export interface DbWorkerDeps {
   readonly readSettingsInfo?: (dataDir: string, cacheDir: string) => Effect.Effect<unknown, unknown>
 }
 
+/** The single-flight owner of the running scan: set when the scan is admitted,
+ * cleared when its fiber has finished. */
 interface ActiveScan {
   readonly manual: boolean
-  aborted: boolean
-  workFiber: Fiber.Fiber<ScanMetadata, unknown> | null
-  fiber: Fiber.Fiber<unknown, unknown> | null
-  readonly fiberReady: Deferred.Deferred<undefined>
-  readonly markFiberReady: () => void
+  /** An abort that arrived before the scan fiber was forked. */
+  abortRequested: boolean
 }
 
-function makeActiveScan(manual: boolean): ActiveScan {
-  const fiberReady = Deferred.makeUnsafe<undefined>()
-  const markFiberReady = (): void => {
-    Deferred.doneUnsafe(fiberReady, Effect.succeed(undefined))
-  }
-  return { manual, aborted: false, workFiber: null, fiber: null, fiberReady, markFiberReady }
+type ManualScanResult = { ok: boolean; aborted?: boolean; error?: string }
+
+/** scan:abort and shutdown interrupt the scan fiber; a cooperative
+ * ScanAbortedError still reads as an abort. */
+function isScanAbortCause(cause: Cause.Cause<unknown>): boolean {
+  return Cause.hasInterrupts(cause) || hasScanAbortCause(cause)
+}
+
+function manualScanResult(exit: Exit.Exit<unknown, unknown>): ManualScanResult {
+  if (Exit.isSuccess(exit)) return { ok: true }
+  const aborted = isScanAbortCause(exit.cause)
+  return { ok: false, aborted, error: aborted ? SCAN_ABORTED_MESSAGE : SCAN_FAILURE_MESSAGE }
 }
 
 type ScanRequirements = ReturnType<typeof scanLedger> extends Effect.Effect<unknown, unknown, infer R> ? R : never
@@ -96,14 +98,17 @@ export class DbWorkerContext {
   /** The most recent completed scan's metadata — the `getScanStatus()` answer
    * and the `store:changed` payload (ADR 0004). In-memory only. */
   private lastScanMetadata: ScanMetadata | null = null
-  /** The single-flight owner remains installed until its fiber finishes
-   * draining parser Promises. Its abort state cannot leak into a replacement
-   * scan, and its manual/background event ownership travels with that run. */
+  /** The single-flight owner stays installed until its scan fiber has
+   * finished, finalizers included; its manual/background event ownership
+   * travels with that run. */
   private activeScan: ActiveScan | null = null
   private cadenceFiber: Fiber.Fiber<unknown, never> | null = null
   private cadenceGeneration = 0
   private readonly backgroundScope = Scope.makeUnsafe()
   private readonly scanScope = Scope.makeUnsafe()
+  /** Holds the running scan's fiber. scan:abort interrupts it; closing
+   * scanScope interrupts it and waits for its finalizers. */
+  private readonly scanHandle: FiberHandle.FiberHandle<unknown, unknown>
   /** Idempotent shutdown: first `close()` forks the shutdown Effect into
    * `closeFiber`; concurrent/second closes join the same fiber. */
   private closeFiber: Fiber.Fiber<void, unknown> | null = null
@@ -115,6 +120,7 @@ export class DbWorkerContext {
     this.emit = emit
     this.runtime = deps.runtime
     this.readSettingsInfo = deps.readSettingsInfo ?? settingsInfoEffect
+    this.scanHandle = Effect.runSync(Scope.provide(FiberHandle.make<unknown, unknown>(), this.scanScope))
     void this.scheduleCadence()
     // Prime the FX side-table for the persisted display currency at startup,
     // non-blocking: readers use the cached rate (or USD) meanwhile, and an
@@ -124,67 +130,84 @@ export class DbWorkerContext {
 
   // ── Scan pipeline ───────────────────────────────────────────────────
 
-  /** The application workflow receives the worker's cooperative stop state. */
+  /** The application workflow; scan:abort interrupts the fiber running it. */
   private performScan(
     options: { provider?: string } | undefined,
     emit: (progress: ScanProgress) => void,
-    owner: ActiveScan,
   ): ReturnType<typeof scanLedger> {
-    return scanLedger(options, emit, { isAborted: () => owner.aborted })
+    return scanLedger(options, emit)
   }
 
-  /** Manual scan work and its result events share one shutdown-owned fiber. */
-  private manualScanEffect(
+  /** One scan and its success events. It runs as the fiber in scanHandle, so
+   * scan:abort and shutdown stop it by interruption. Building the workflow is
+   * deferred until the fiber starts: an abort that wins admission never
+   * starts the scan. */
+  private scanLifecycle(
     owner: ActiveScan,
     options: { provider?: string } | undefined,
-  ): Effect.Effect<{ ok: boolean; aborted?: boolean; error?: string }, never, ScanRequirements> {
+  ): Effect.Effect<ScanMetadata, unknown, ScanRequirements> {
     const emit = (progress: ScanProgress): void => this.emit({ event: 'scan:progress', manual: owner.manual, progress })
-    const reportFailure = (error: unknown) => {
-      const aborted = error instanceof ScanAbortedError || owner.aborted
-      const normalized = aborted && !(error instanceof ScanAbortedError) ? abortedScanError() : error
-      const message = aborted ? SCAN_ABORTED_MESSAGE : SCAN_FAILURE_MESSAGE
-      return Effect.sync(() => {
-        this.emit({ event: 'scan:error', manual: true, message })
-        this.emitScanFailure(normalized)
-        return {
-          ok: false,
-          aborted,
-          error: message,
-        }
-      })
-    }
-
-    return Effect.uninterruptibleMask(restore =>
-      Effect.gen({ self: this }, function* () {
-        // Abort can win after admission but before this owned fiber starts.
-        if (owner.aborted) return yield* reportFailure(abortedScanError())
-        const workFiber = yield* Effect.forkChild(restore(this.performScan(options, emit, owner)))
-        owner.workFiber = workFiber
-        // close()/scan:abort may win while the work fiber is being admitted.
-        // Recheck after registration so that a null workFiber observed by the
-        // abort path cannot leave newly admitted scan work running.
-        if (owner.aborted) yield* Fiber.interrupt(workFiber).pipe(Effect.asVoid)
-        const scanExit = yield* Fiber.await(workFiber)
-        owner.workFiber = null
-        if (Exit.isFailure(scanExit)) return yield* reportFailure(Cause.squash(scanExit.cause))
-
-        const completionExit = yield* Effect.exit(
-          Effect.sync(() => {
-            this.lastScanMetadata = scanExit.value
-            this.emit({ event: 'store:changed', metadata: scanExit.value })
-            this.emitScanFinish(scanExit.value)
-          }),
-        )
-        if (Exit.isFailure(completionExit)) return yield* reportFailure(Cause.squash(completionExit.cause))
-        return { ok: true }
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (this.activeScan === owner) this.activeScan = null
-          }),
-        ),
+    return Effect.suspend(() => this.performScan(options, emit)).pipe(
+      Effect.tap(metadata =>
+        Effect.sync(() => {
+          this.lastScanMetadata = metadata
+          this.emit({ event: 'store:changed', metadata })
+          this.emitScanFinish(metadata)
+        }),
       ),
     )
+  }
+
+  private reportScanFailure(owner: ActiveScan, cause: Cause.Cause<unknown>): void {
+    const aborted = isScanAbortCause(cause)
+    if (owner.manual) {
+      this.emit({ event: 'scan:error', manual: true, message: aborted ? SCAN_ABORTED_MESSAGE : SCAN_FAILURE_MESSAGE })
+    } else {
+      this.emit({ event: 'scan:idle' })
+    }
+    this.emitScanFailure(aborted ? abortedScanError() : Cause.squash(cause))
+  }
+
+  /** Installs the owner and forks its scan into scanHandle. When the fiber
+   * exits (even interrupted before it started) its failure is reported and
+   * the owner released, so a replacement scan never overlaps a scan that is
+   * still running its finalizers. Run it uninterruptibly: an admitted owner
+   * must always get its fiber. */
+  private admitScan(
+    manual: boolean,
+    options: { provider?: string } | undefined,
+  ): Effect.Effect<Fiber.Fiber<unknown, unknown> | null, never, ScanRequirements> {
+    return Effect.suspend(() => {
+      const owner: ActiveScan = { manual, abortRequested: false }
+      this.activeScan = owner
+      const release = (): void => {
+        if (this.activeScan === owner) this.activeScan = null
+      }
+      const settle = (exit: Exit.Exit<unknown, unknown>): void => {
+        try {
+          if (Exit.isFailure(exit)) this.reportScanFailure(owner, exit.cause)
+        } finally {
+          release()
+        }
+      }
+      return Effect.sync(() => this.emitScanStart(options?.provider)).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            // scan:abort or shutdown can arrive while the start event is
+            // emitted, before there is a fiber to interrupt: the scan then
+            // ends as aborted without starting.
+            if (this.closed || owner.abortRequested) {
+              settle(Exit.failCause(Cause.interrupt()))
+              return Effect.succeed(null)
+            }
+            return FiberHandle.run(this.scanHandle, this.scanLifecycle(owner, options), {
+              startImmediately: false,
+            }).pipe(Effect.tap(fiber => Effect.sync(() => fiber.addObserver(settle))))
+          }),
+        ),
+        Effect.onExit(exit => (Exit.isFailure(exit) ? Effect.sync(release) : Effect.void)),
+      )
+    })
   }
 
   /** Startup, cadence and selection refreshes share the worker's HttpFetch
@@ -244,77 +267,13 @@ export class DbWorkerContext {
     }
   }
 
-  /** Interrupt scan work using the same ownership rule for manual and
-   * background scans. A missing manual work fiber means admission has not
-   * completed yet; manualScanEffect observes `aborted` before it starts work. */
-  private interruptActiveScanEffect(waitForRegistration = false): Effect.Effect<void> {
-    return Effect.gen({ self: this }, function* () {
-      const owner = this.activeScan
-      if (!owner) return
-      owner.aborted = true
-      if (waitForRegistration && !owner.fiber) yield* Deferred.await(owner.fiberReady)
-      const fiber = owner.workFiber ?? (owner.manual ? null : owner.fiber)
-      if (fiber) yield* Fiber.interrupt(fiber).pipe(Effect.asVoid)
-    })
-  }
-
-  /** Fires on the configured cadence (ADR 0004). The scan fiber owns both the
-   * work and its completion events, so shutdown joins the whole lifecycle. */
+  /** Fires on the configured cadence (ADR 0004). A tick while a scan is in
+   * flight coalesces into it. */
   private triggerBackgroundScanEffect(): Effect.Effect<void, never, ScanRequirements> {
     return Effect.uninterruptible(
-      Effect.suspend(() => {
-        if (this.closed || this.activeScan !== null) return Effect.void
-
-        const owner = makeActiveScan(false)
-        const emit = (progress: ScanProgress): void =>
-          this.emit({ event: 'scan:progress', manual: owner.manual, progress })
-        const complete = Effect.uninterruptibleMask(restore =>
-          Effect.gen({ self: this }, function* () {
-            const exit = yield* Effect.exit(
-              restore(
-                Effect.gen({ self: this }, function* () {
-                  const metadata = yield* this.performScan(undefined, emit, owner)
-                  yield* Effect.sync(() => {
-                    this.lastScanMetadata = metadata
-                    this.emit({ event: 'store:changed', metadata })
-                    this.emitScanFinish(metadata)
-                  })
-                  return metadata
-                }),
-              ),
-            )
-            if (Exit.isSuccess(exit)) return
-
-            const error = owner.aborted ? abortedScanError() : Cause.squash(exit.cause)
-            this.emit({ event: 'scan:idle' })
-            this.emitScanFailure(error)
-          }).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (this.activeScan === owner) this.activeScan = null
-              }),
-            ),
-          ),
-        )
-
-        const admit = Effect.gen({ self: this }, function* () {
-          this.activeScan = owner
-          this.emitScanStart()
-          const fiber = yield* Effect.forkIn(complete, this.scanScope, { startImmediately: false })
-          owner.fiber = fiber
-          owner.markFiberReady()
-        })
-        return admit.pipe(
-          Effect.onExit(exit =>
-            Effect.sync(() => {
-              owner.markFiberReady()
-              if (Exit.isFailure(exit) && owner.fiber === null && this.activeScan === owner) {
-                this.activeScan = null
-              }
-            }),
-          ),
-        )
-      }),
+      Effect.suspend(() =>
+        this.closed || this.activeScan !== null ? Effect.void : Effect.asVoid(this.admitScan(false, undefined)),
+      ),
     )
   }
 
@@ -449,33 +408,15 @@ export class DbWorkerContext {
         // on their own, so the renderer must not surface an error box or a retry
         // button for it — hence the explicit flag instead of an error string.
         // Coalescing retains ownership through parser Promise drainage.
+        // The scan fiber belongs to scanHandle, not to this request: a caller
+        // that stops waiting leaves the scan running.
         return this.provideRuntime(
           Effect.uninterruptibleMask(restore =>
             Effect.gen({ self: this }, function* () {
               if (this.activeScan !== null) return { ok: false, alreadyRunning: true }
-              const owner = makeActiveScan(true)
-              this.activeScan = owner
-              const started = yield* Effect.exit(Effect.sync(() => this.emitScanStart(options?.provider)))
-              if (Exit.isFailure(started)) {
-                if (this.activeScan === owner) this.activeScan = null
-                owner.markFiberReady()
-                return yield* Effect.failCause(started.cause)
-              }
-
-              const fork = Effect.forkIn(this.manualScanEffect(owner, options), this.scanScope, {
-                startImmediately: false,
-              })
-              const admitted = yield* Effect.exit(fork)
-              if (Exit.isFailure(admitted)) {
-                if (this.activeScan === owner) this.activeScan = null
-                owner.markFiberReady()
-                return yield* Effect.failCause(admitted.cause)
-              }
-
-              owner.fiber = admitted.value
-              const joinFiber = yield* Effect.forkChild(restore(Fiber.join(admitted.value)), { startImmediately: true })
-              owner.markFiberReady()
-              return yield* restore(Fiber.join(joinFiber))
+              const fiber = yield* this.admitScan(true, options)
+              if (!fiber) return manualScanResult(Exit.failCause(Cause.interrupt()))
+              return manualScanResult(yield* restore(Fiber.await(fiber)))
             }),
           ),
         )
@@ -488,9 +429,13 @@ export class DbWorkerContext {
         return Effect.sync(() => this.activeScan !== null)
 
       case 'scan:abort': {
-        // Set the cooperative stop state before interruption. The scan owner
-        // remains active until the underlying parser Promise has drained.
-        return this.provideRuntime(Effect.as(this.interruptActiveScanEffect(), null))
+        // Interrupts the scan fiber and waits until it has finished; its
+        // completion events report the abort. An owner admitted without a
+        // fiber yet records the request instead.
+        return Effect.suspend(() => {
+          if (this.activeScan) this.activeScan.abortRequested = true
+          return Effect.as(FiberHandle.clear(this.scanHandle), null)
+        })
       }
 
       /** Graceful shutdown (quit path): stop background work and close the
@@ -617,27 +562,14 @@ export class DbWorkerContext {
     this.closed = true
     this.cadenceGeneration++
     this.cadenceFiber = null
-    const activeScan = this.activeScan
-    if (activeScan) activeScan.aborted = true
     const backgroundScope = this.backgroundScope
     const scanScope = this.scanScope
-    const currentScan = (): Fiber.Fiber<unknown, unknown> | null => activeScan?.fiber ?? null
     const disposeRuntime = this.runtime.disposeEffect
-    const shutdown = Effect.gen({ self: this }, function* () {
+    const shutdown = Effect.gen(function* () {
       yield* Scope.close(backgroundScope, Exit.void)
-      // Setting the abort flag alone does not wake an Effect awaiting scan
-      // work. Interrupt the owned work fiber and wait for its finalizers before
-      // closing the scan scope or releasing the SQL runtime.
-      yield* this.interruptActiveScanEffect(true)
-      const scan = yield* Effect.sync(currentScan)
-      if (scan) yield* Fiber.await(scan).pipe(Effect.asVoid)
-      if (activeScan) {
-        yield* Effect.sync(() => {
-          if (this.activeScan === activeScan) this.activeScan = null
-        })
-      }
+      // Closing the scan scope closes scanHandle, which interrupts the running
+      // scan and waits for its finalizers before the SQL runtime is released.
       yield* Scope.close(scanScope, Exit.void)
-      // Release the SQL client only after background work and parser callbacks drain.
       yield* disposeRuntime
     })
     const closeFiber = this.runtime.runFork(shutdown)
