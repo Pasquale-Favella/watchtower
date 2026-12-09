@@ -1,14 +1,12 @@
 import type { Worker } from 'node:worker_threads'
 
-import * as NodeWorkerPlatform from '@effect/platform-node/NodeWorker'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
-import { RpcClient, RpcWorker } from 'effect/rpc'
+import { RpcClient } from 'effect/rpc'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
-import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
 import {
@@ -18,6 +16,7 @@ import {
   WorkerRpcGroup,
   type WorkerRpcSuccess,
 } from '@/shared/rpc/worker.js'
+import { workerRpcProtocolLayer } from '@/platform/electron/workers/supervised-rpc-worker.js'
 
 type GeneratedWorkerRpcClient = RpcClient.FromGroup<typeof WorkerRpcGroup, RpcClientError>
 type UnaryTag = Exclude<keyof GeneratedWorkerRpcClient, 'worker:events' | 'worker:ready'>
@@ -75,24 +74,11 @@ function safeWorkerFailure(cause: unknown, initializing: boolean): WorkerRpcErro
   return workerFailure(initializing ? 'initialization-failed' : 'unavailable')
 }
 
-const protocolLayer = (worker: Worker) => {
-  let supplied = false
-  // The lifetime event stream holds one pool lease until the generation
-  // closes. Reserve three slots beyond ordinary admitted calls for the stream,
-  // cooperative abort, and shutdown control operations.
-  return RpcClient.layerProtocolWorker({ size: 1, concurrency: WORKER_REQUEST_CAPACITY + 3 }).pipe(
-    Layer.provide(
-      Layer.merge(
-        NodeWorkerPlatform.layer(() => {
-          if (supplied) throw new Error('one protocol scope owns the supplied db-worker')
-          supplied = true
-          return worker
-        }),
-        RpcWorker.layerInitialMessage(Schema.Void, Effect.succeed(undefined)),
-      ),
-    ),
-  )
-}
+// The lifetime event stream holds one pool lease until the generation
+// closes. Reserve three slots beyond ordinary admitted calls for the stream,
+// cooperative abort, and shutdown control operations.
+const protocolLayer = (worker: Worker) =>
+  workerRpcProtocolLayer(worker, { concurrency: WORKER_REQUEST_CAPACITY + 3, owner: 'db-worker' })
 
 /** Adapt one supervisor-owned native Worker to the typed db-worker contract.
  * This function never constructs, replaces, or terminates a native Worker. */

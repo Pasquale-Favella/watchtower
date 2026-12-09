@@ -7,7 +7,6 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
-import * as Schedule from 'effect/Schedule'
 
 import { WORKER_REQUEST_CAPACITY, WorkerRpcError } from '@/shared/rpc/worker.js'
 import { logCodeFor } from '@/infrastructure/logging/operational-log.js'
@@ -22,6 +21,7 @@ import {
   sendWorkerCall,
 } from '@/platform/electron/workers/rpc-operations.js'
 import { openWorkerRpcTransport } from '@/platform/electron/workers/rpc-transport.js'
+import { nextRespawnAttempt, respawnBackoffDelayForAttempt } from '@/platform/electron/workers/supervised-rpc-worker.js'
 
 /**
  * Main-side handle to the db-worker thread (ADR 0023). `rpc` exposes one typed
@@ -144,24 +144,15 @@ const awaitGracefulShutdown = Effect.fn('awaitGracefulShutdown')(function* (
   }).pipe(Effect.timeoutOption(Duration.millis(timeoutMs)), Effect.ignore)
 })
 
-/**
- * Crash-respawn backoff (Wave 7 §4.4 scheduling hygiene).
- *
- * Rationale:
- * - Base 1s: the first post-ready crash respawns fast (~0.8–1.2s jittered) —
- *   a lone crash is usually a flake, and downtime dominates any backoff gain.
- * - ×2 exponential: repeated rapid crashes are a poisoned worker until
- *   proven otherwise; growth buys the host and ledger room without a manual cap.
- * - Cap 30s (`Schedule.min` with `spaced(30s)`, then `jittered` — the
- *   production retry shape from Effect's Schedule docs): the worst case lands
- *   ~24–36s, i.e. tens of seconds, never minutes of dead UI.
- * - Reset 60s: a respawned worker that stays up longer than this has served
- *   at least two fastest cadence ticks (30s preset) — sustained health, so
- *   the streak clears and the next crash counts as attempt 1 again.
- */
-export const RESPAWN_BACKOFF_BASE_MS = 1_000
-export const RESPAWN_BACKOFF_CAP_MS = 30_000
-export const RESPAWN_BACKOFF_RESET_AFTER_MS = 60_000
+/** Crash-respawn backoff policy, shared with every supervised worker. */
+export {
+  RESPAWN_BACKOFF_BASE_MS,
+  RESPAWN_BACKOFF_CAP_MS,
+  RESPAWN_BACKOFF_RESET_AFTER_MS,
+  nextRespawnAttempt,
+  respawnBackoffDelayForAttempt,
+  respawnBackoffSchedule,
+} from '@/platform/electron/workers/supervised-rpc-worker.js'
 
 /** A scan abort normally waits for the worker's real parser/callback drain.
  * If that never arrives, kill the owning thread under the same bound as
@@ -169,41 +160,6 @@ export const RESPAWN_BACKOFF_RESET_AFTER_MS = 60_000
 export const SCAN_ABORT_DRAIN_TIMEOUT_MS = 2_000
 /** Bounds distinct ordinary logical requests, including requests awaiting recovery. */
 export const DB_WORKER_REQUEST_CAPACITY = WORKER_REQUEST_CAPACITY
-
-/** Capped exponential respawn backoff with jitter: attempt N (1-based) waits
- * `min(base * 2^(N-1), cap)`, scaled by `jittered` (±20%, mean-preserving) so
- * fleet/host timers don't thunder. `Schedule.min` is the v4 cap combinator
- * (no `whileOutput`/`intersect` in `effect@4.0.0-rc.115`). */
-export const respawnBackoffSchedule = Schedule.min([
-  Schedule.exponential(Duration.millis(RESPAWN_BACKOFF_BASE_MS)),
-  Schedule.spaced(Duration.millis(RESPAWN_BACKOFF_CAP_MS)),
-]).pipe(Schedule.jittered)
-
-/** Pure streak rule: a crash landing more than `RESET_AFTER` past the
- * previous one closes the incident — the worker proved sustained health, so
- * the streak restarts at 1; otherwise it increments. Pure (wall ms in, count
- * out) so tests pin the rule without timers. */
-export function nextRespawnAttempt(streak: number, nowMs: number, lastCrashMs: number | null): number {
-  if (lastCrashMs === null || nowMs - lastCrashMs > RESPAWN_BACKOFF_RESET_AFTER_MS) return 1
-  return streak + 1
-}
-
-/** The attempt-N backoff delay: steps the capped+jittered exponential N times
- * (`now` fixed — `exponential`/`jittered` are attempt-driven, not wall-clock,
- * so the Nth step IS the attempt-N delay). Exposed so tests assert growth,
- * jitter bounds, and the cap without sleeping. */
-export const respawnBackoffDelayForAttempt = (attempt: number): Effect.Effect<Duration.Duration> =>
-  Effect.gen(function* () {
-    const step = yield* Schedule.toStep(respawnBackoffSchedule)
-    const steps: number = Math.max(1, Math.floor(attempt))
-    let delay: Duration.Duration = Duration.millis(0)
-    for (let i = 0; i < steps; i++) {
-      // `orDie`: the capped exponential never completes, so the step's `Done`
-      // channel is unreachable — a completion would be a bug, fail loud.
-      delay = (yield* Effect.orDie(step(0, undefined)))[1]
-    }
-    return delay
-  })
 
 export class DbWorkerClient {
   private worker: DbWorkerPort | null = null
