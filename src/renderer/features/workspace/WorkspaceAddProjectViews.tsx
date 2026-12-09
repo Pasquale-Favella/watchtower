@@ -42,12 +42,20 @@ import {
   resolveBrowseTarget,
 } from './project-browse-state.js'
 import { useWorkspaceDirectoryListing } from './project-directory-hooks.js'
-import { type PaletteRow, WorkspaceAddProjectFrame } from './WorkspaceAddProjectFrame.js'
+import {
+  type PaletteRow,
+  ProjectPalette,
+  ProjectPaletteFooter,
+  ProjectPaletteHeader,
+  ProjectPaletteInput,
+  ProjectPaletteList,
+} from './project-palette.js'
 
 export type RemoteSourceKind = 'github' | 'git'
 
 const isGitHubRepository = Schema.is(githubRepositorySchema)
 const isGitRemoteUrl = Schema.is(gitRemoteUrlSchema)
+const NO_ROWS: readonly PaletteRow[] = []
 
 const SOURCE_ICONS: Record<ProjectSourceId, ReactNode> = {
   new: <FolderPlus />,
@@ -91,19 +99,13 @@ export function SourcesView({
   const needle = query.trim().toLowerCase()
   const visible = rows.filter(row => row.title.toLowerCase().includes(needle))
   return (
-    <WorkspaceAddProjectFrame
-      inputLabel="Add project"
-      placeholder="Add a project…"
-      value={query}
-      onValueChange={setQuery}
-      icon={<Search />}
-      resetKey={needle}
-      rows={visible}
-      autoHighlight
-      error={error}
-      emptyMessage={visible.length === 0 ? 'No matching options.' : null}
-      footerTrailing={footerTrailing}
-    />
+    <ProjectPalette label="Add project" rows={visible} resetKey={needle} autoHighlight>
+      <ProjectPaletteHeader icon={<Search />}>
+        <ProjectPaletteInput placeholder="Add a project…" value={query} onValueChange={setQuery} />
+      </ProjectPaletteHeader>
+      <ProjectPaletteList error={error} emptyMessage={visible.length === 0 ? 'No matching options.' : null} />
+      <ProjectPaletteFooter>{footerTrailing}</ProjectPaletteFooter>
+    </ProjectPalette>
   )
 }
 
@@ -174,17 +176,11 @@ export function BrowseView({
           : null
 
   return (
-    <WorkspaceAddProjectFrame
-      inputLabel="Project folder"
-      placeholder={cloneFolder !== undefined ? 'Choose where to clone' : 'Enter project path (e.g. ~/projects/my-app)'}
-      value={query}
-      onValueChange={onQueryChange}
-      icon={<FolderPlus />}
-      onBack={onBack}
-      disabled={busy}
-      resetKey={directory ?? ''}
+    <ProjectPalette
+      label="Project folder"
       rows={rows}
-      groupLabel={cloneFolder !== undefined ? 'Select where to clone' : 'Directories'}
+      resetKey={directory ?? ''}
+      onBack={onBack}
       submit={{
         label: busy ? busyLabel : actionLabel,
         disabled: !canSubmit,
@@ -204,12 +200,26 @@ export function BrowseView({
         else onQueryChange(`${directory ?? ''}${action.name}`)
         return true
       }}
-      header={header}
-      hint={action === 'clone' || listing.data === null ? null : ADD_ACTION_HINTS[action]}
-      emptyMessage={emptyMessage}
-      error={error ?? listing.error}
-      footerTrailing={footerTrailing}
-    />
+    >
+      <ProjectPaletteHeader icon={<FolderPlus />}>
+        <ProjectPaletteInput
+          placeholder={
+            cloneFolder !== undefined ? 'Choose where to clone' : 'Enter project path (e.g. ~/projects/my-app)'
+          }
+          value={query}
+          onValueChange={onQueryChange}
+          disabled={busy}
+        />
+      </ProjectPaletteHeader>
+      {header}
+      <ProjectPaletteList
+        groupLabel={cloneFolder !== undefined ? 'Select where to clone' : 'Directories'}
+        hint={action === 'clone' || listing.data === null ? null : ADD_ACTION_HINTS[action]}
+        emptyMessage={emptyMessage}
+        error={error ?? listing.error}
+      />
+      <ProjectPaletteFooter>{footerTrailing}</ProjectPaletteFooter>
+    </ProjectPalette>
   )
 }
 
@@ -254,33 +264,30 @@ export function NewProjectView({
       ]
     : []
   return (
-    <WorkspaceAddProjectFrame
-      inputLabel="Project name"
-      placeholder="Project name"
-      value={name}
-      onValueChange={setName}
-      icon={<FolderPlus />}
-      onBack={onBack}
-      disabled={busy}
-      resetKey="new-project"
+    <ProjectPalette
+      label="Project name"
       rows={rows}
-      groupLabel="Options"
+      resetKey="new-project"
+      onBack={onBack}
       submit={{
         label: busy ? 'Creating' : 'Create',
         disabled: busy || path === null || taken,
         onSubmit: () => path && onSubmit(path, trimmed, githubOffered && publish && canPublish),
       }}
-      header={
-        <p className="text-muted-foreground border-b px-3 py-2 text-xs">
-          {taken
-            ? `A folder named ${trimmed} already exists here.`
-            : path
-              ? `Creates ${path}`
-              : `New folder in ${parentPath ?? directory}`}
-        </p>
-      }
-      error={error ?? listing.error}
-    />
+    >
+      <ProjectPaletteHeader icon={<FolderPlus />}>
+        <ProjectPaletteInput placeholder="Project name" value={name} onValueChange={setName} disabled={busy} />
+      </ProjectPaletteHeader>
+      <p className="text-muted-foreground border-b px-3 py-2 text-xs">
+        {taken
+          ? `A folder named ${trimmed} already exists here.`
+          : path
+            ? `Creates ${path}`
+            : `New folder in ${parentPath ?? directory}`}
+      </p>
+      <ProjectPaletteList groupLabel="Options" error={error ?? listing.error} />
+      <ProjectPaletteFooter />
+    </ProjectPalette>
   )
 }
 
@@ -302,24 +309,31 @@ export function RemoteRepositoryView({
   const valid = kind === 'github' ? isGitHubRepository(trimmed) : isGitRemoteUrl(trimmed)
   const label = kind === 'github' ? 'Look up' : 'Continue'
   return (
-    <WorkspaceAddProjectFrame
-      inputLabel={kind === 'github' ? 'GitHub repository' : 'Git URL'}
-      placeholder={kind === 'github' ? 'owner/repository' : 'https://example.com/owner/repository.git'}
-      value={value}
-      onValueChange={setValue}
-      icon={kind === 'github' ? <Github /> : <Link />}
-      onBack={onBack}
-      disabled={busy}
+    <ProjectPalette
+      label={kind === 'github' ? 'GitHub repository' : 'Git URL'}
+      rows={NO_ROWS}
       resetKey={kind}
-      rows={[]}
+      onBack={onBack}
       submit={{ label: busy ? 'Looking up' : label, disabled: busy || !valid, onSubmit: () => onContinue(trimmed) }}
-      error={error}
-      emptyMessage={
-        kind === 'github'
-          ? 'Enter owner/repository and press Enter to look it up.'
-          : 'Enter a Git clone URL and press Enter to continue.'
-      }
-    />
+    >
+      <ProjectPaletteHeader icon={kind === 'github' ? <Github /> : <Link />}>
+        <ProjectPaletteInput
+          placeholder={kind === 'github' ? 'owner/repository' : 'https://example.com/owner/repository.git'}
+          value={value}
+          onValueChange={setValue}
+          disabled={busy}
+        />
+      </ProjectPaletteHeader>
+      <ProjectPaletteList
+        error={error}
+        emptyMessage={
+          kind === 'github'
+            ? 'Enter owner/repository and press Enter to look it up.'
+            : 'Enter a Git clone URL and press Enter to continue.'
+        }
+      />
+      <ProjectPaletteFooter />
+    </ProjectPalette>
   )
 }
 

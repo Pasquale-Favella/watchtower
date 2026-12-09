@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { Panel } from '@/renderer/components/Panel'
+import { Panel, PanelContent } from '@/renderer/components/Panel'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
@@ -58,7 +58,9 @@ export function OptimizeView(): React.JSX.Element {
           onChange={value => setTab(value as OptimizeTab)}
         />
       </div>
-      <Panel>{renderContent()}</Panel>
+      <Panel>
+        <PanelContent>{renderContent()}</PanelContent>
+      </Panel>
     </div>
   )
 }

@@ -3,7 +3,7 @@ import type { KeyboardEvent, MouseEvent } from 'react'
 import { useMemo, useState } from 'react'
 
 import { InfoTip } from '@/renderer/components/InfoTip'
-import { Panel } from '@/renderer/components/Panel'
+import { Panel, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/Panel'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonCard, SkeletonMetricCard, SkeletonRows } from '@/renderer/components/skeletons'
@@ -355,48 +355,58 @@ export function PullRequestsView(): React.JSX.Element {
       ) : payload.rows.length === 0 ? (
         <>
           <QueryErrorNotice error={error} hasData />
-          <Panel title="Pull request spend">
-            <p className="text-muted-foreground py-3 text-center text-[11.5px]">
-              PR links are captured as sessions are parsed. Once a session references a pull request, it appears here.
-            </p>
+          <Panel>
+            <PanelHeader>
+              <PanelTitle>Pull request spend</PanelTitle>
+            </PanelHeader>
+            <PanelContent>
+              <p className="text-muted-foreground py-3 text-center text-[11.5px]">
+                PR links are captured as sessions are parsed. Once a session references a pull request, it appears here.
+              </p>
+            </PanelContent>
           </Panel>
         </>
       ) : (
         <>
           <QueryErrorNotice error={error} hasData />
           <SummaryBento payload={payload} />
-          <Panel title="Pull request spend">
-            <div className="flex items-center justify-between">
-              <div className="text-[11.5px]">
-                <strong className="text-foreground">Attributed pull requests</strong>
-                <span className="text-muted-foreground ml-1.5">Sorted by spend, highest first</span>
+          <Panel>
+            <PanelHeader>
+              <PanelTitle>Pull request spend</PanelTitle>
+            </PanelHeader>
+            <PanelContent>
+              <div className="flex items-center justify-between">
+                <div className="text-[11.5px]">
+                  <strong className="text-foreground">Attributed pull requests</strong>
+                  <span className="text-muted-foreground ml-1.5">Sorted by spend, highest first</span>
+                </div>
+                <span className="text-muted-foreground font-mono text-[11px]">
+                  {payload.rows.length.toLocaleString('en-US')} total
+                </span>
               </div>
-              <span className="text-muted-foreground font-mono text-[11px]">
-                {payload.rows.length.toLocaleString('en-US')} total
-              </span>
-            </div>
 
-            <div className="mt-1" aria-label="Spend by pull request">
-              {payload.rows.map(pr => (
-                <PrRowView
-                  key={pr.url}
-                  pr={pr}
-                  expanded={expandedUrl === pr.url}
-                  onToggle={() => setExpandedUrl(current => (current === pr.url ? null : pr.url))}
-                />
-              ))}
-            </div>
+              <div className="mt-1" aria-label="Spend by pull request">
+                {payload.rows.map(pr => (
+                  <PrRowView
+                    key={pr.url}
+                    pr={pr}
+                    expanded={expandedUrl === pr.url}
+                    onToggle={() => setExpandedUrl(current => (current === pr.url ? null : pr.url))}
+                  />
+                ))}
+              </div>
 
-            <p className="border-border text-muted-foreground mt-2.5 border-t pt-2 text-[10.5px] leading-relaxed">
-              Costs are attributed turn by turn, so every row adds up without double counting.
-              {payload.subagentSessions > 0 &&
-                ` ${payload.subagentSessions.toLocaleString('en-US')} subagent ${payload.subagentSessions === 1 ? 'run is' : 'runs are'} included in the PR where the work happened.`}
-            </p>
-            {payload.unattributedCost > 0 && (
-              <p className="text-muted-foreground mt-1 text-[10.5px]">
-                Not tied to a specific PR: {formatUsd(payload.unattributedCost)}
+              <p className="border-border text-muted-foreground mt-2.5 border-t pt-2 text-[10.5px] leading-relaxed">
+                Costs are attributed turn by turn, so every row adds up without double counting.
+                {payload.subagentSessions > 0 &&
+                  ` ${payload.subagentSessions.toLocaleString('en-US')} subagent ${payload.subagentSessions === 1 ? 'run is' : 'runs are'} included in the PR where the work happened.`}
               </p>
-            )}
+              {payload.unattributedCost > 0 && (
+                <p className="text-muted-foreground mt-1 text-[10.5px]">
+                  Not tied to a specific PR: {formatUsd(payload.unattributedCost)}
+                </p>
+              )}
+            </PanelContent>
           </Panel>
         </>
       )}
