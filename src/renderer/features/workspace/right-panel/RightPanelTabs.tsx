@@ -1,18 +1,5 @@
-import {
-  ChevronLeft,
-  ChevronRight,
-  File,
-  FileDiff,
-  Files,
-  GitPullRequest,
-  Globe,
-  MessagesSquare,
-  Plus,
-  Smartphone,
-  SquareTerminal,
-  X,
-} from 'lucide-react'
-import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, File, Plus, X } from 'lucide-react'
+import { type KeyboardEvent, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
@@ -26,135 +13,25 @@ import {
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/shared/lib/utils'
 
-import { useSideChatTabs } from '../side-chat/hooks.js'
-import { SideChatTabLabel } from '../side-chat/SideChatTabLabel.js'
-import { sideChatTabName } from '../side-chat/status.js'
-import { type RightPanelSurface, surfaceKind, surfaceLabel, surfaceResource } from './right-panel-state.js'
-import type { RightPanelControls } from './use-right-panel.js'
+import { surfacePanelId, surfaceTabId, useRightPanelContext } from './right-panel-context.js'
+import type { RightPanelSurface } from './right-panel-state.js'
+import { launcherEntries, surfaceTitle } from './surface-registry.js'
 import { useActiveTabInView, useTabStripOverflow } from './use-right-panel-tab-strip.js'
 
-export function SurfaceIcon({ surface }: { readonly surface: RightPanelSurface }): React.JSX.Element {
-  const icons = {
-    diff: FileDiff,
-    files: Files,
-    file: File,
-    browser: Globe,
-    terminal: SquareTerminal,
-    device: Smartphone,
-    'pull-requests': GitPullRequest,
-    'pull-request': GitPullRequest,
-    'side-chat': MessagesSquare,
-  }
-  const Icon = icons[surfaceKind(surface)]
-  return <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-}
-
-export interface PanelLauncherProps {
-  readonly canInspect: boolean
-  /** False hides the Diff entry, for a checkout that has no Git history to compare. Defaults to true. */
-  readonly canDiff?: boolean | undefined
-  readonly onOpenSurface: (surface: RightPanelSurface) => void
-  readonly onAddBrowser?: (() => void) | undefined
-  readonly onAddTerminal?: (() => void) | undefined
-  readonly onAddDevice?: (() => void) | undefined
-  readonly onAddPullRequests?: (() => void) | undefined
-  readonly onAddSideChat?: (() => void) | undefined
-}
-
-export function PanelLauncher(props: PanelLauncherProps): React.JSX.Element {
-  const items = launcherItems(props)
-  return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6">
-      <p className="text-muted-foreground text-sm">Open a panel</p>
-      <div className="grid w-full max-w-64 grid-cols-2 gap-2">
-        {items.map(item => (
-          <TextTooltip
-            key={item.label}
-            label={item.hint}
-            trigger={
-              <Button
-                variant="outline"
-                className="h-16 flex-col gap-2 text-xs"
-                disabled={!item.action}
-                onClick={item.action}
-              >
-                {item.icon}
-                {item.label}
-              </Button>
-            }
-          />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function launcherItems(props: PanelLauncherProps): {
-  readonly label: string
-  readonly icon: ReactNode
-  readonly action: (() => void) | undefined
-  readonly hint: string
-}[] {
-  const items = [
-    { label: 'Browser', icon: <Globe />, action: props.onAddBrowser, hint: 'Open a browser tab' },
-    { label: 'Terminal', icon: <SquareTerminal />, action: props.onAddTerminal, hint: 'Open a terminal tab' },
-    {
-      label: 'Device',
-      icon: <Smartphone />,
-      action: props.onAddDevice,
-      hint: 'Connect an Android device or iOS simulator',
-    },
-    {
-      label: 'Pull requests',
-      icon: <GitPullRequest />,
-      action: props.onAddPullRequests,
-      hint: props.canInspect ? 'Browse repository pull requests' : 'Choose a project to browse pull requests',
-    },
-    {
-      label: 'Side chat',
-      icon: <MessagesSquare />,
-      action: props.onAddSideChat,
-      hint: props.onAddSideChat ? 'Ask about this conversation in a side chat' : 'Available after the first message',
-    },
-    {
-      label: 'Diff',
-      icon: <FileDiff />,
-      action: props.canInspect ? () => props.onOpenSurface('diff') : undefined,
-      hint: props.canInspect ? 'Review changes' : 'Choose a project to review changes',
-    },
-    {
-      label: 'Files',
-      icon: <Files />,
-      action: props.canInspect ? () => props.onOpenSurface('files') : undefined,
-      hint: props.canInspect ? 'Browse files' : 'Choose a project to browse files',
-    },
-  ]
-  return props.canDiff === false ? items.filter(item => item.label !== 'Diff') : items
-}
-
-interface Props extends PanelLauncherProps {
-  readonly controls: RightPanelControls
-  readonly idPrefix: string
-  readonly onCloseSurface: (surface: RightPanelSurface) => void
-  readonly onCloseOthers: (surface: RightPanelSurface) => void
-  readonly onCloseToRight: (surface: RightPanelSurface) => void
-  readonly onCloseAll: () => void
-  readonly titleForSurface?: ((surface: RightPanelSurface) => string) | undefined
-}
-
-export function RightPanelTabs(props: Props): React.JSX.Element {
-  const { controls } = props
+/** The tab strip with its overflow scroll buttons and the add-tab menu, built from the registered surfaces. */
+export function RightPanelTabs(): React.JSX.Element {
+  const { controls, registry, idPrefix, close } = useRightPanelContext()
   const viewport = useRef<HTMLDivElement>(null)
   const buttons = useRef(new Map<RightPanelSurface, HTMLButtonElement>())
   const dragged = useRef<RightPanelSurface | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [dismissedRequest, setDismissedRequest] = useState(controls.addMenuRequest)
   const launcherOpen = menuOpen || controls.addMenuRequest !== dismissedRequest
-  const sideChatTabs = useSideChatTabs()
 
   const { overflow, measure } = useTabStripOverflow(viewport, controls.surfaces.length)
   useActiveTabInView(buttons, controls.active)
 
+  const closeOne = (surface: RightPanelSurface) => close([surface])
   const keyDown = (event: KeyboardEvent<HTMLButtonElement>, surface: RightPanelSurface) => {
     const index = controls.surfaces.indexOf(surface)
     if (event.altKey && event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
@@ -169,7 +46,7 @@ export function RightPanelTabs(props: Props): React.JSX.Element {
     else if (event.key === 'End') next = controls.surfaces.length - 1
     else if (event.key === 'Delete') {
       event.preventDefault()
-      props.onCloseSurface(surface)
+      closeOne(surface)
       return
     } else return
     event.preventDefault()
@@ -180,7 +57,7 @@ export function RightPanelTabs(props: Props): React.JSX.Element {
   }
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-0.5">
+    <div data-slot="right-panel-tabs" className="flex min-w-0 flex-1 items-center gap-0.5">
       {overflow.left && (
         <Button
           variant="ghost"
@@ -195,6 +72,7 @@ export function RightPanelTabs(props: Props): React.JSX.Element {
         ref={viewport}
         role="tablist"
         aria-label="Panel tabs"
+        data-slot="right-panel-tab-list"
         onScroll={measure}
         className="flex min-w-0 flex-1 [scrollbar-width:none] gap-0.5 overflow-x-auto"
         onWheel={event => {
@@ -203,13 +81,17 @@ export function RightPanelTabs(props: Props): React.JSX.Element {
         }}
       >
         {controls.surfaces.map((surface, index) => {
-          const title = props.titleForSurface?.(surface) ?? surfaceLabel(surface)
+          const definition = registry.definitionFor(surface)
+          const title = surfaceTitle(registry, surface)
           const selected = controls.active === surface
+          const Icon = definition?.icon ?? File
           return (
             <ContextMenu key={surface}>
               <ContextMenuTrigger
                 render={
                   <div
+                    data-slot="right-panel-tab"
+                    data-selected={selected || undefined}
                     className={cn(
                       'group/tab border-border/70 flex h-8 max-w-48 min-w-20 shrink-0 items-center rounded-md border border-transparent',
                       selected
@@ -245,8 +127,8 @@ export function RightPanelTabs(props: Props): React.JSX.Element {
                     <button
                       type="button"
                       role="tab"
-                      id={`${props.idPrefix}-tab-${encodeURIComponent(surface)}`}
-                      aria-controls={`${props.idPrefix}-panel-${encodeURIComponent(surface)}`}
+                      id={surfaceTabId(idPrefix, surface)}
+                      aria-controls={surfacePanelId(idPrefix, surface)}
                       aria-selected={selected}
                       tabIndex={selected ? 0 : -1}
                       ref={element => {
@@ -255,31 +137,20 @@ export function RightPanelTabs(props: Props): React.JSX.Element {
                       }}
                       onClick={() => controls.activate(surface)}
                       onKeyDown={event => keyDown(event, surface)}
-                      aria-label={
-                        surfaceKind(surface) === 'side-chat'
-                          ? sideChatTabName(
-                              sideChatTabs[surfaceResource(surface)]?.title ?? title,
-                              sideChatTabs[surfaceResource(surface)]?.state ?? null,
-                            )
-                          : undefined
-                      }
+                      aria-label={definition?.tabAccessibleName?.(surface, title)}
                       onMouseDown={event => {
                         if (event.button === 1) event.preventDefault()
                       }}
                       onAuxClick={event => {
                         if (event.button === 1) {
                           event.preventDefault()
-                          props.onCloseSurface(surface)
+                          closeOne(surface)
                         }
                       }}
                       className="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset"
                     >
-                      <SurfaceIcon surface={surface} />
-                      {surfaceKind(surface) === 'side-chat' ? (
-                        <SideChatTabLabel id={surfaceResource(surface)} fallback={title} />
-                      ) : (
-                        <span className="truncate">{title}</span>
-                      )}
+                      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                      {definition?.tabLabel?.(surface, title) ?? <span className="truncate">{title}</span>}
                     </button>
                   }
                 />
@@ -287,36 +158,33 @@ export function RightPanelTabs(props: Props): React.JSX.Element {
                   type="button"
                   aria-label={`Close ${title}`}
                   tabIndex={-1}
-                  onClick={() => props.onCloseSurface(surface)}
+                  onClick={() => closeOne(surface)}
                   className="hover:bg-background focus-visible:ring-ring mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded opacity-0 outline-none group-focus-within/tab:opacity-100 group-hover/tab:opacity-100 focus-visible:ring-2"
                 >
                   <X className="size-3" />
                 </button>
               </ContextMenuTrigger>
               <DropdownMenuContent className="w-44">
-                {surfaceKind(surface) === 'file' && (
-                  <>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        void navigator.clipboard.writeText(surfaceResource(surface)).catch(() => undefined)
-                      }}
-                    >
-                      Copy file path
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                  </>
-                )}
-                <DropdownMenuItem onClick={() => props.onCloseSurface(surface)}>Close</DropdownMenuItem>
-                <DropdownMenuItem disabled={controls.surfaces.length < 2} onClick={() => props.onCloseOthers(surface)}>
+                {definition?.menuItems?.(surface)}
+                <DropdownMenuItem onClick={() => closeOne(surface)}>Close</DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={controls.surfaces.length < 2}
+                  onClick={() =>
+                    close(
+                      controls.surfaces.filter(item => item !== surface),
+                      surface,
+                    )
+                  }
+                >
                   Close others
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={index === controls.surfaces.length - 1}
-                  onClick={() => props.onCloseToRight(surface)}
+                  onClick={() => close(controls.surfaces.slice(index + 1))}
                 >
                   Close to the right
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={props.onCloseAll}>Close all</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => close(controls.surfaces)}>Close all</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem disabled={index === 0} onClick={() => controls.move(surface, -1)}>
                   Move left
@@ -353,14 +221,14 @@ export function RightPanelTabs(props: Props): React.JSX.Element {
           <Plus />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
-          {launcherItems(props).map(item => (
+          {launcherEntries(registry).map(entry => (
             <TextTooltip
-              key={item.label}
-              label={item.hint}
+              key={entry.kind}
+              label={entry.hint}
               trigger={
-                <DropdownMenuItem disabled={!item.action} onClick={item.action}>
-                  {item.icon}
-                  {item.label}
+                <DropdownMenuItem disabled={!entry.onAdd} onClick={entry.onAdd}>
+                  <entry.icon />
+                  {entry.label}
                 </DropdownMenuItem>
               }
             />
