@@ -1,65 +1,96 @@
-import * as Schema from 'effect/Schema'
-
-import { agentAccessModeSchema, agentConfigValuesSchema } from '@/shared/schemas/execution.js'
-import { WORKSPACE_PROMPT_MAX_LENGTH } from '@/shared/schemas/prompt-context.js'
 import type { ConversationId } from '@/shared/schemas/workspace.js'
 
+import {
+  emptyWorkspaceDraftState,
+  transitionWorkspaceDrafts,
+  type WorkspaceComposerPreference,
+  type WorkspaceComposerPreferences,
+  type WorkspaceDraft,
+  type WorkspaceDraftEffect,
+  type WorkspaceDraftEvent,
+  type WorkspaceDrafts,
+  type WorkspaceDraftState,
+  type WorkspaceDraftTransition,
+} from './draft-machine.js'
+
+export {
+  WORKSPACE_DRAFT_MAX_CONVERSATIONS,
+  WORKSPACE_DRAFT_MAX_LENGTH,
+  WORKSPACE_DRAFT_RETENTION_MS,
+  type WorkspaceComposerPreference,
+  type WorkspaceComposerPreferences,
+  type WorkspaceDraft,
+  type WorkspaceDrafts,
+} from './draft-machine.js'
+
 const STORAGE_KEY = 'watchtower.workspace.drafts.v1'
-export const WORKSPACE_DRAFT_RETENTION_MS = 60 * 24 * 60 * 60 * 1000
-export const WORKSPACE_DRAFT_MAX_CONVERSATIONS = 40
-export const WORKSPACE_DRAFT_MAX_LENGTH = WORKSPACE_PROMPT_MAX_LENGTH
+const PREFERENCES_STORAGE_KEY = 'watchtower.workspace.composer-preferences.v1'
 
-const draftSchema = Schema.Struct({ text: Schema.String, updatedAt: Schema.Number })
-const draftsSchema = Schema.Record(Schema.String, draftSchema)
-const composerPreferenceSchema = Schema.Struct({
-  checkoutId: Schema.optional(Schema.String),
-  connectionId: Schema.optional(Schema.String),
-  modelId: Schema.optional(Schema.String),
-  modeId: Schema.optional(Schema.String),
-  configValues: Schema.optional(agentConfigValuesSchema),
-  accessMode: Schema.optional(agentAccessModeSchema),
-  resumeNativeContext: Schema.optional(Schema.Boolean),
-  resumeSessionId: Schema.optional(Schema.String),
-  updatedAt: Schema.Number,
-})
-const composerPreferencesSchema = Schema.Record(Schema.String, composerPreferenceSchema)
-
-export type WorkspaceDraft = Schema.Schema.Type<typeof draftSchema>
-export type WorkspaceDrafts = Readonly<Record<string, WorkspaceDraft>>
-export type WorkspaceComposerPreference = Schema.Schema.Type<typeof composerPreferenceSchema>
-export type WorkspaceComposerPreferences = Readonly<Record<string, WorkspaceComposerPreference>>
 export type WorkspaceDraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-function pruneDrafts(drafts: WorkspaceDrafts, now: number): Record<string, WorkspaceDraft> {
-  return Object.fromEntries(
-    Object.entries(drafts)
-      .filter(([, draft]) => draft.text.length > 0 && now - draft.updatedAt <= WORKSPACE_DRAFT_RETENTION_MS)
-      .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
-      .slice(0, WORKSPACE_DRAFT_MAX_CONVERSATIONS)
-      .map(([id, draft]) => [id, { ...draft, text: draft.text.slice(0, WORKSPACE_DRAFT_MAX_LENGTH) }]),
-  )
+function readKey(storage: Pick<Storage, 'getItem'> | null, key: string): string | null {
+  try {
+    return storage?.getItem(key) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Reads both stored slices for the `hydrate` event. */
+export function readWorkspaceDraftStorage(
+  storage: Pick<Storage, 'getItem'> | null,
+  now = Date.now(),
+): Extract<WorkspaceDraftEvent, { readonly type: 'hydrate' }> {
+  return {
+    type: 'hydrate',
+    storedDrafts: readKey(storage, STORAGE_KEY),
+    storedPreferences: readKey(storage, PREFERENCES_STORAGE_KEY),
+    now,
+  }
+}
+
+function perform(storage: WorkspaceDraftStorage, effect: WorkspaceDraftEffect) {
+  if (effect.type === 'clear-drafts') storage.removeItem(STORAGE_KEY)
+  else if (effect.type === 'save-drafts') storage.setItem(STORAGE_KEY, JSON.stringify(effect.drafts))
+  else storage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(effect.preferences))
+}
+
+/**
+ * Performs a transition's storage writes. Editing stays available in this window when a write fails; a failed repair
+ * write during `hydrate` leaves that slice empty.
+ */
+export function runWorkspaceDraftTransition(
+  storage: WorkspaceDraftStorage | null,
+  transition: WorkspaceDraftTransition,
+): WorkspaceDraftState {
+  let state = transition.state
+  if (!storage) return state
+  for (const effect of transition.effects) {
+    try {
+      perform(storage, effect)
+    } catch {
+      if (effect.type === 'save-drafts' && effect.reason === 'repair') state = { ...state, drafts: {} }
+      if (effect.type === 'save-preferences' && effect.reason === 'repair') state = { ...state, preferences: {} }
+    }
+  }
+  return state
+}
+
+/** Applies one event and performs its writes against `storage`. */
+export function dispatchWorkspaceDrafts(
+  storage: WorkspaceDraftStorage | null,
+  state: WorkspaceDraftState,
+  event: WorkspaceDraftEvent,
+): WorkspaceDraftState {
+  return runWorkspaceDraftTransition(storage, transitionWorkspaceDrafts(state, event))
 }
 
 export function readWorkspaceDrafts(
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null,
+  storage: WorkspaceDraftStorage | null,
   now = Date.now(),
 ): Record<string, WorkspaceDraft> {
-  if (!storage) return {}
-  try {
-    const value = storage.getItem(STORAGE_KEY)
-    if (!value) return {}
-    const decoded = Schema.decodeUnknownOption(draftsSchema)(JSON.parse(value))
-    if (decoded._tag === 'None') {
-      storage.setItem(STORAGE_KEY, '{}')
-      return {}
-    }
-    const pruned = pruneDrafts(decoded.value, now)
-    if (Object.keys(pruned).length !== Object.keys(decoded.value).length)
-      storage.setItem(STORAGE_KEY, JSON.stringify(pruned))
-    return pruned
-  } catch {
-    return {}
-  }
+  const event = { ...readWorkspaceDraftStorage(storage, now), storedPreferences: null }
+  return { ...runWorkspaceDraftTransition(storage, transitionWorkspaceDrafts(emptyWorkspaceDraftState, event)).drafts }
 }
 
 export function writeWorkspaceDraft(
@@ -69,53 +100,17 @@ export function writeWorkspaceDraft(
   text: string,
   now = Date.now(),
 ): Record<string, WorkspaceDraft> {
-  const next = { ...drafts }
-  if (text.length === 0) {
-    const remaining = Object.fromEntries(Object.entries(next).filter(([id]) => id !== conversationId))
-    return writeDrafts(storage, remaining, now)
-  }
-  next[conversationId] = { text: text.slice(0, WORKSPACE_DRAFT_MAX_LENGTH), updatedAt: now }
-  return writeDrafts(storage, next, now)
+  const state = { drafts, preferences: {} }
+  return { ...dispatchWorkspaceDrafts(storage, state, { type: 'edit', conversationId, text, now }).drafts }
 }
-
-function writeDrafts(storage: WorkspaceDraftStorage | null, drafts: WorkspaceDrafts, now: number) {
-  const pruned = pruneDrafts(drafts, now)
-  try {
-    if (!storage) return pruned
-    if (Object.keys(pruned).length === 0) storage.removeItem(STORAGE_KEY)
-    else storage.setItem(STORAGE_KEY, JSON.stringify(pruned))
-  } catch {
-    // Draft editing remains available in the current window when storage is unavailable.
-  }
-  return pruned
-}
-
-const PREFERENCES_STORAGE_KEY = 'watchtower.workspace.composer-preferences.v1'
 
 export function readWorkspaceComposerPreferences(
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null,
+  storage: WorkspaceDraftStorage | null,
   now = Date.now(),
 ): Record<string, WorkspaceComposerPreference> {
-  if (!storage) return {}
-  try {
-    const value = storage.getItem(PREFERENCES_STORAGE_KEY)
-    if (!value) return {}
-    const decoded = Schema.decodeUnknownOption(composerPreferencesSchema)(JSON.parse(value))
-    if (decoded._tag === 'None') {
-      storage.setItem(PREFERENCES_STORAGE_KEY, '{}')
-      return {}
-    }
-    const preferences = Object.fromEntries(
-      Object.entries(decoded.value)
-        .filter(([, preference]) => now - preference.updatedAt <= WORKSPACE_DRAFT_RETENTION_MS)
-        .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
-        .slice(0, WORKSPACE_DRAFT_MAX_CONVERSATIONS),
-    )
-    if (Object.keys(preferences).length !== Object.keys(decoded.value).length)
-      storage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(preferences))
-    return preferences
-  } catch {
-    return {}
+  const event = { ...readWorkspaceDraftStorage(storage, now), storedDrafts: null }
+  return {
+    ...runWorkspaceDraftTransition(storage, transitionWorkspaceDrafts(emptyWorkspaceDraftState, event)).preferences,
   }
 }
 
@@ -126,18 +121,8 @@ export function writeWorkspaceComposerPreference(
   preference: Omit<WorkspaceComposerPreference, 'updatedAt'>,
   now = Date.now(),
 ): Record<string, WorkspaceComposerPreference> {
-  const next = { ...preferences }
-  next[conversationId] = { ...preference, updatedAt: now }
-  const pruned = Object.fromEntries(
-    Object.entries(next)
-      .filter(([, value]) => now - value.updatedAt <= WORKSPACE_DRAFT_RETENTION_MS)
-      .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
-      .slice(0, WORKSPACE_DRAFT_MAX_CONVERSATIONS),
-  )
-  try {
-    storage?.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(pruned))
-  } catch {
-    // Selection still works for this window when storage is unavailable.
+  const state = { drafts: {}, preferences }
+  return {
+    ...dispatchWorkspaceDrafts(storage, state, { type: 'set-preference', conversationId, preference, now }).preferences,
   }
-  return pruned
 }
