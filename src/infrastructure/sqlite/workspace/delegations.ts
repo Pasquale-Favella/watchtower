@@ -1,0 +1,410 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
+
+import { delegationStatusFromRun, isSettledDelegationStatus } from '@/core/domain/delegation/status.js'
+import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { boundedItems } from '@/infrastructure/sqlite/workspace/read-paging.js'
+import { matchesReceipt, receiptFingerprint, type Receipts } from '@/infrastructure/sqlite/workspace/receipts.js'
+import {
+  decodeJson,
+  encode,
+  payloadColumn,
+  safeError,
+  storedData,
+  type WorkspaceStoreContext,
+} from '@/infrastructure/sqlite/workspace/store-support.js'
+import {
+  type DelegationList,
+  delegationPendingRequestSchema,
+  type DelegationRecord,
+  delegationRecordSchema,
+} from '@/shared/schemas/delegation.js'
+import { type AgentRun, agentRunStatusSchema } from '@/shared/schemas/execution.js'
+import {
+  createDelegationCommandSchema,
+  delegationQuerySchema,
+  delegationReceiptSchema,
+  type ReopenDelegationCommand,
+  reopenDelegationCommandSchema,
+  type SetDelegationPendingRequestCommand,
+  setDelegationPendingRequestCommandSchema,
+  type SetDelegationWakeCommand,
+  setDelegationWakeCommandSchema,
+  type SettleDelegationCommand,
+  settleDelegationCommandSchema,
+  WORKSPACE_STORE_READ_BYTE_CAPACITY,
+} from '@/shared/schemas/workspace-store.js'
+
+const decodeDelegationPayloads = Schema.decodeUnknownEffect(Schema.Array(payloadColumn(delegationRecordSchema)))
+
+const decodeDelegationRows = (rows: ReadonlyArray<unknown>) =>
+  storedData(Effect.map(decodeDelegationPayloads(rows), decoded => decoded.map(row => row.payload)))
+
+export function makeDelegations(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'lookupReceipt'>) {
+  const { sql, guard } = ctx
+  const { lookupReceipt } = deps
+
+  // Delegation rows keep hot columns (status, wake state, settlement) in step with the decoded payload.
+  const ACTIVE_PARENT_STATUSES = ['starting', 'running', 'awaitingInput']
+
+  const findDelegation = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: payloadColumn(delegationRecordSchema),
+    execute: delegationId => sql`SELECT payload FROM workspace_delegation WHERE id = ${delegationId}`,
+  })
+
+  const findDelegationByChildTask = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: payloadColumn(delegationRecordSchema),
+    execute: childTaskId => sql`SELECT payload FROM workspace_delegation WHERE child_task_id = ${childTaskId}`,
+  })
+
+  const loadDelegation = Effect.fnUntraced(function* (delegationId: string) {
+    const row = yield* storedData(findDelegation(delegationId))
+    return Option.isSome(row) ? row.value.payload : null
+  })
+
+  const saveDelegation = (record: DelegationRecord) =>
+    sql`UPDATE workspace_delegation SET status = ${record.status}, wake_state = ${record.wakeState}, settled_at = ${record.settledAt}, payload = ${encode(record)} WHERE id = ${record.id}`
+
+  function clearDelegationRequest(record: DelegationRecord): DelegationRecord {
+    if (record.pendingRequest === null && record.status !== 'waiting') return record
+    return { ...record, status: record.status === 'waiting' ? 'running' : record.status, pendingRequest: null }
+  }
+
+  // Keep the indexed status and request mirror in the same transaction as the child Run change.
+  const syncDelegationLiveState = Effect.fnUntraced(function* (run: AgentRun, requestChanged = false) {
+    const status = delegationStatusFromRun({ runStatus: run.status, cancelRequested: false, pendingRequest: false })
+
+    const rows = yield* sql`
+      SELECT payload FROM workspace_delegation
+      WHERE child_task_id = ${run.taskId} AND settled_at IS NULL AND json_extract(payload, '$.childRunId') = ${run.id}
+    `
+    if (!rows[0]) return
+    const current = yield* decodeJson(delegationRecordSchema)(String(rows[0].payload))
+    if (isSettledDelegationStatus(status)) {
+      const cleared = clearDelegationRequest(current)
+      if (cleared !== current) yield* saveDelegation(cleared)
+      return
+    }
+
+    let pendingRequest = current.pendingRequest
+    if (requestChanged) {
+      const pending = yield* sql`
+        SELECT json_extract(e.payload, '$.event.request.kind') AS kind, r.request_id AS requestId
+        FROM workspace_execution_event e JOIN workspace_driver_request_state r
+          ON r.run_id = e.run_id AND r.request_id = json_extract(e.payload, '$.event.request.requestId')
+        WHERE e.run_id = ${run.id} AND e.kind = 'driverEvent'
+          AND json_extract(e.payload, '$.event.kind') = 'requestPending' AND r.state = 'pending'
+        ORDER BY e.sequence DESC LIMIT 1
+      `
+      pendingRequest = pending[0]
+        ? yield* Schema.decodeUnknownEffect(delegationPendingRequestSchema)(pending[0]).pipe(
+            Effect.mapError(() => safeError('invalid-data', 'Stored Delegation request is invalid')),
+          )
+        : null
+    }
+    const nextStatus = delegationStatusFromRun({
+      runStatus: run.status,
+      cancelRequested: current.cancelRequestedAt !== null,
+      pendingRequest: pendingRequest !== null,
+    })
+    if (nextStatus !== current.status || requestChanged)
+      yield* saveDelegation({ ...current, status: nextStatus, pendingRequest })
+  })
+
+  const createDelegation: WorkspaceStore['Service']['createDelegation'] = command =>
+    guard(
+      Effect.gen(function* () {
+        yield* Schema.decodeUnknownEffect(createDelegationCommandSchema)(command).pipe(
+          Effect.mapError(() => safeError('invalid-data', 'Delegation command is invalid')),
+        )
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const { key: commandKey, prior } = yield* lookupReceipt(command.commandId)
+            if (prior[0]) {
+              if (!matchesReceipt(String(prior[0].fingerprint), 'createDelegation', command))
+                return yield* Effect.fail(
+                  safeError('command-conflict', 'Command ID was already used with different input'),
+                )
+              const saved = yield* decodeJson(delegationReceiptSchema)(String(prior[0].payload))
+              return { ...saved, replayed: true }
+            }
+            const parents = yield* sql`
+              SELECT r.status, r.task_id, i.conversation_id, json_extract(p.payload, '$.isCoach') AS coach
+              FROM workspace_agent_run r
+              JOIN workspace_task t ON t.id = r.task_id
+              JOIN workspace_project p ON p.id = t.project_id
+              LEFT JOIN workspace_dispatch_intent i ON i.run_id = r.id
+              WHERE r.id = ${command.parentRunId}
+            `
+            const parent = parents[0]
+            if (
+              !parent ||
+              String(parent.task_id) !== command.parentTaskId ||
+              String(parent.conversation_id) !== command.parentConversationId
+            )
+              return yield* Effect.fail(safeError('not-found', 'Parent Run does not exist for this Task'))
+            if (!ACTIVE_PARENT_STATUSES.includes(String(parent.status)))
+              return yield* Effect.fail(safeError('invalid-transition', 'Parent Run is not active'))
+            const parentLink =
+              yield* sql`SELECT depth FROM workspace_delegation WHERE child_task_id = ${command.parentTaskId}`
+            const depth = parentLink[0] ? Number(parentLink[0].depth) + 1 : 1
+            if (depth !== command.record.depth || depth > command.limits.maxDepth)
+              return yield* Effect.fail(safeError('admission-conflict', 'Delegation depth limit reached'))
+            const projects = yield* sql`
+              SELECT json_extract(payload, '$.isCoach') AS coach
+              FROM workspace_project WHERE id = ${command.task.projectId}
+            `
+            if (!projects[0]) return yield* safeError('not-found', 'Project does not exist')
+            if (parent.coach === 1 || projects[0].coach === 1)
+              return yield* safeError('membership-conflict', 'Coach cannot participate in delegation')
+            const task = { ...command.task, status: 'open', updatedAt: command.task.createdAt }
+            yield* sql`INSERT INTO workspace_task (id, project_id, archived, payload) VALUES (${task.id}, ${task.projectId}, 0, ${encode(task)})`
+            yield* sql`INSERT INTO workspace_conversation (id, task_id, payload) VALUES (${command.conversation.id}, ${task.id}, ${encode({ ...command.conversation, taskId: task.id })})`
+            const record = command.record
+            yield* sql`
+              INSERT INTO workspace_delegation (id, command_id, parent_task_id, parent_conversation_id, parent_run_id, child_task_id, child_conversation_id, depth, status, wake_state, payload, created_at, settled_at)
+              VALUES (${record.id}, ${command.commandId}, ${record.parentTaskId}, ${record.parentConversationId}, ${record.parentRunId}, ${record.childTaskId}, ${record.childConversationId}, ${record.depth}, ${record.status}, ${record.wakeState}, ${encode(record)}, ${record.createdAt}, NULL)
+            `
+            const result = {
+              commandId: command.commandId,
+              delegationId: record.id,
+              replayed: false,
+              acceptedAt: command.issuedAt,
+            }
+            yield* sql`INSERT INTO workspace_command_receipt (command_id, fingerprint, payload) VALUES (${commandKey}, ${receiptFingerprint('createDelegation', command)}, ${encode(result)})`
+            return result
+          }),
+        )
+      }),
+    )
+
+  const getDelegation: WorkspaceStore['Service']['getDelegation'] = delegationId => guard(loadDelegation(delegationId))
+
+  const getDelegationByChildTask: WorkspaceStore['Service']['getDelegationByChildTask'] = childTaskId =>
+    guard(
+      Effect.gen(function* () {
+        const row = yield* storedData(findDelegationByChildTask(childTaskId))
+        return Option.isSome(row) ? row.value.payload : null
+      }),
+    )
+
+  const listedDelegations = sql`NOT EXISTS (
+    SELECT 1 FROM workspace_task t JOIN workspace_project p ON p.id = t.project_id
+    WHERE t.id IN (d.parent_task_id, d.child_task_id) AND json_extract(p.payload, '$.isCoach') = 1
+  )`
+
+  const listDelegations: WorkspaceStore['Service']['listDelegations'] = query =>
+    guard(
+      Effect.gen(function* () {
+        const request = yield* Schema.decodeUnknownEffect(delegationQuerySchema)(query).pipe(
+          Effect.mapError(() => safeError('invalid-data', 'Delegation query is invalid')),
+        )
+        const limit = request.limit ?? 50
+        const parentRunId = request.parentRunId ?? null
+        const parentTaskId = request.parentTaskId ?? null
+        const activeOnly = request.activeOnly === true ? 1 : 0
+        const wakeState = request.wakeState ?? null
+        const visibility = request.visibility ?? null
+        const before = request.before
+        const rows = yield* sql`
+          SELECT payload FROM workspace_delegation d
+          WHERE ${listedDelegations} AND (${parentRunId} IS NULL OR parent_run_id = ${parentRunId})
+            AND (${parentTaskId} IS NULL OR parent_task_id = ${parentTaskId})
+            AND (${activeOnly} = 0 OR settled_at IS NULL)
+            AND (${wakeState} IS NULL OR wake_state = ${wakeState})
+            AND (${visibility} IS NOT 'current' OR settled_at IS NULL OR wake_state IN ('pending', 'queued'))
+            AND (${visibility} IS NOT 'history' OR (settled_at IS NOT NULL AND wake_state NOT IN ('pending', 'queued')))
+            AND (${before?.createdAt ?? null} IS NULL OR (created_at, id) < (${before?.createdAt ?? null}, ${before?.id ?? null}))
+          ORDER BY created_at DESC, id DESC
+          LIMIT ${limit + 1}
+        `
+        const decoded = yield* decodeDelegationRows(rows.slice(0, limit))
+        const items = boundedItems(decoded, WORKSPACE_STORE_READ_BYTE_CAPACITY, true)
+        return { items, truncated: items.length < rows.length } satisfies DelegationList
+      }),
+    )
+
+  const settleDelegation: WorkspaceStore['Service']['settleDelegation'] = (command: SettleDelegationCommand) =>
+    guard(
+      Effect.gen(function* () {
+        yield* Schema.decodeUnknownEffect(settleDelegationCommandSchema)(command).pipe(
+          Effect.mapError(() => safeError('invalid-data', 'Delegation settlement is invalid')),
+        )
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const current = yield* loadDelegation(command.delegationId)
+            if (!current) return yield* Effect.fail(safeError('not-found', 'Delegation was not found'))
+            // Settlement is written once; a replayed terminal event returns the stored outcome.
+            if (current.settledAt !== null) return current
+            const next: DelegationRecord = {
+              ...current,
+              status: command.status,
+              resultText: command.resultText,
+              resultTruncated: command.resultTruncated,
+              pendingRequest: null,
+              settledAt: command.occurredAt,
+            }
+            yield* saveDelegation(next)
+            return next
+          }),
+        )
+      }),
+    )
+
+  const setDelegationWake: WorkspaceStore['Service']['setDelegationWake'] = (command: SetDelegationWakeCommand) =>
+    guard(
+      Effect.gen(function* () {
+        yield* Schema.decodeUnknownEffect(setDelegationWakeCommandSchema)(command).pipe(
+          Effect.mapError(() => safeError('invalid-data', 'Delegation wake command is invalid')),
+        )
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const current = yield* loadDelegation(command.delegationId)
+            if (!current) return yield* Effect.fail(safeError('not-found', 'Delegation was not found'))
+            const next = { ...current, wakeState: command.wakeState, wake: command.wake ?? current.wake }
+            yield* saveDelegation(next)
+            return next
+          }),
+        )
+      }),
+    )
+
+  const setDelegationPendingRequest: WorkspaceStore['Service']['setDelegationPendingRequest'] = (
+    command: SetDelegationPendingRequestCommand,
+  ) =>
+    guard(
+      Effect.gen(function* () {
+        yield* Schema.decodeUnknownEffect(setDelegationPendingRequestCommandSchema)(command).pipe(
+          Effect.mapError(() => safeError('invalid-data', 'Delegation request command is invalid')),
+        )
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const current = yield* loadDelegation(command.delegationId)
+            if (!current) return yield* Effect.fail(safeError('not-found', 'Delegation was not found'))
+            if (current.settledAt !== null) return current
+            const runs = yield* sql`SELECT status FROM workspace_agent_run WHERE id = ${current.childRunId}`
+            const runStatus = runs[0] ? yield* Schema.decodeUnknownEffect(agentRunStatusSchema)(runs[0].status) : null
+            const status = delegationStatusFromRun({
+              runStatus,
+              cancelRequested: current.cancelRequestedAt !== null,
+              pendingRequest: command.pendingRequest !== null,
+            })
+            const next = isSettledDelegationStatus(status)
+              ? clearDelegationRequest(current)
+              : { ...current, pendingRequest: command.pendingRequest, status }
+            if (next !== current) yield* saveDelegation(next)
+            return next
+          }),
+        )
+      }),
+    )
+
+  const requestDelegationCancel: WorkspaceStore['Service']['requestDelegationCancel'] = (delegationId, requestedAt) =>
+    guard(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const current = yield* loadDelegation(delegationId)
+          if (!current) return yield* Effect.fail(safeError('not-found', 'Delegation was not found'))
+          if (current.settledAt !== null || current.cancelRequestedAt !== null) return current
+          const next = { ...current, cancelRequestedAt: requestedAt }
+          yield* saveDelegation(next)
+          return next
+        }),
+      ),
+    )
+
+  const reopenDelegation: WorkspaceStore['Service']['reopenDelegation'] = (command: ReopenDelegationCommand) =>
+    guard(
+      Effect.gen(function* () {
+        yield* Schema.decodeUnknownEffect(reopenDelegationCommandSchema)(command).pipe(
+          Effect.mapError(() => safeError('invalid-data', 'Delegation reopen command is invalid')),
+        )
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const current = yield* loadDelegation(command.delegationId)
+            if (!current) return yield* Effect.fail(safeError('not-found', 'Delegation was not found'))
+            if (current.childRunId === command.childRunId) return current
+            if (current.settledAt === null)
+              return yield* Effect.fail(safeError('invalid-transition', 'Delegation is still running'))
+            // Check parent liveness in the same transaction that reopens the Delegation.
+            const parents =
+              yield* sql`SELECT status, task_id FROM workspace_agent_run WHERE id = ${command.parentRunId}`
+            const parent = parents[0]
+            if (!parent || String(parent.task_id) !== current.parentTaskId)
+              return yield* Effect.fail(safeError('not-found', 'Parent Run does not exist for this Task'))
+            if (!ACTIVE_PARENT_STATUSES.includes(String(parent.status)))
+              return yield* Effect.fail(safeError('invalid-transition', 'Parent Run is not active'))
+            const { wakeAttempts: _lostWakes, ...reopened } = current
+            const next: DelegationRecord = {
+              ...reopened,
+              parentRunId: command.parentRunId,
+              childRunId: command.childRunId,
+              accessMode: command.accessMode,
+              status: 'queued',
+              wake: 'always',
+              wakeState: 'notDue',
+              pendingRequest: null,
+              resultText: null,
+              resultTruncated: false,
+              cancelRequestedAt: null,
+              resultReadAt: null,
+              settledAt: null,
+            }
+            yield* sql`UPDATE workspace_delegation SET parent_run_id = ${next.parentRunId}, status = ${next.status}, wake_state = ${next.wakeState}, settled_at = NULL, payload = ${encode(next)} WHERE id = ${next.id}`
+            return next
+          }),
+        )
+      }),
+    )
+
+  const markDelegationRead: WorkspaceStore['Service']['markDelegationRead'] = (delegationId, readAt) =>
+    guard(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const current = yield* loadDelegation(delegationId)
+          if (!current) return yield* Effect.fail(safeError('not-found', 'Delegation was not found'))
+          if (current.settledAt === null || current.resultReadAt !== null) return current
+          const next = { ...current, resultReadAt: readAt }
+          yield* saveDelegation(next)
+          return next
+        }),
+      ),
+    )
+
+  const listDueDelegationWakes: WorkspaceStore['Service']['listDueDelegationWakes'] = (limit, after) =>
+    guard(
+      Effect.gen(function* () {
+        const rows = yield* sql`
+          SELECT payload FROM workspace_delegation d
+          WHERE wake_state = 'pending' AND ${listedDelegations}
+            AND (${after?.createdAt ?? null} IS NULL OR (created_at, id) > (${after?.createdAt ?? null}, ${after?.id ?? null}))
+          ORDER BY created_at, id LIMIT ${limit}
+        `
+        // Results are up to 16 Ki chars each, so the page is cut by size too; callers page until it is empty.
+        return boundedItems(yield* decodeDelegationRows(rows), WORKSPACE_STORE_READ_BYTE_CAPACITY, true)
+      }),
+    )
+
+  return {
+    loadDelegation,
+    saveDelegation,
+    syncDelegationLiveState,
+    createDelegation,
+    getDelegation,
+    getDelegationByChildTask,
+    listDelegations,
+    settleDelegation,
+    setDelegationWake,
+    setDelegationPendingRequest,
+    requestDelegationCancel,
+    reopenDelegation,
+    markDelegationRead,
+    listDueDelegationWakes,
+  }
+}
+
+export type Delegations = ReturnType<typeof makeDelegations>
