@@ -4,11 +4,9 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import type { ConversationId } from '@/shared/schemas/workspace.js'
 import type { WorkspaceConversationPageItem } from '@/shared/schemas/workspace-store.js'
 
+import { hydratingPendingStartStore, type PendingStartEvent } from './pending-start-machine.js'
 import {
-  capturePendingStart,
-  clearPendingStart,
-  emptyPendingStartStore,
-  markPendingStartUncertain,
+  dispatchPendingStart,
   type PendingStartRecord,
   type PendingStartStorage,
   type PendingStartStore,
@@ -16,12 +14,7 @@ import {
 } from './pending-start-state.js'
 import { type ConversationSubmission, submissionEcho } from './submission-state.js'
 
-export const pendingStartStoreAtom = Atom.keepAlive(
-  Atom.make<PendingStartStore>({
-    ...emptyPendingStartStore,
-    error: 'Checking saved Run intents…',
-  }),
-)
+export const pendingStartStoreAtom = Atom.keepAlive(Atom.make<PendingStartStore>(hydratingPendingStartStore))
 export const conversationSubmissionsAtom = Atom.keepAlive(
   Atom.make<Readonly<Record<string, ConversationSubmission>>>({}),
 )
@@ -62,17 +55,36 @@ type PendingStartAction =
       readonly commandId: string
     }
 
+function pendingStartEvent(action: PendingStartAction): PendingStartEvent {
+  switch (action.kind) {
+    case 'capture':
+      return {
+        type: 'capture',
+        conversationId: action.record.conversationId,
+        command: action.record.command,
+        rawDraft: action.record.rawDraft,
+        now: action.record.updatedAt,
+      }
+    case 'uncertain':
+      return {
+        type: 'mark-uncertain',
+        conversationId: action.conversationId,
+        commandId: action.commandId,
+        now: Date.now(),
+      }
+    case 'clear':
+      return { type: 'clear', conversationId: action.conversationId, commandId: action.commandId }
+  }
+}
+
 export const updatePendingStartStoreAtom = Atom.writable(
   get => get(pendingStartStoreAtom),
   (context, action: PendingStartAction) => {
-    const storage = context.get(pendingStartStorageAtom)
-    const current = context.get(pendingStartStoreAtom)
-    const next =
-      action.kind === 'capture'
-        ? capturePendingStart(storage, current, action.record, action.record.updatedAt)
-        : action.kind === 'uncertain'
-          ? markPendingStartUncertain(storage, current, action.conversationId, action.commandId)
-          : clearPendingStart(storage, current, action.conversationId, action.commandId)
+    const next = dispatchPendingStart(
+      context.get(pendingStartStorageAtom),
+      context.get(pendingStartStoreAtom),
+      pendingStartEvent(action),
+    )
     context.set(pendingStartStoreAtom, next)
     if (action.kind === 'capture' && !next.error) {
       const record = next.records[action.record.conversationId]

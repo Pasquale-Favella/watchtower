@@ -8,9 +8,14 @@ import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query.js'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { ConversationId } from '@/shared/schemas/workspace.js'
 
-import { updateWorkspaceComposerPreferenceAtom, updateWorkspaceDraftAtom, workspaceDraftsAtom } from './draft-atoms.js'
+import {
+  dispatchWorkspaceDraftsAtom,
+  updateWorkspaceComposerPreferenceAtom,
+  workspaceDraftsAtom,
+} from './draft-atoms.js'
 import { workspaceQueryKey, type WorkspaceRequest } from './lib.js'
-import { type NewChatDraftStorage, readNewChatDraft, writeNewChatDraft } from './new-chat-state.js'
+import type { NewChatDraftEvent } from './new-chat-machine.js'
+import { dispatchNewChatDraft, type NewChatDraftStorage, readNewChatDraft } from './new-chat-state.js'
 
 const queryOptions = (selectionId: string) => ({ serializationKey: selectionId })
 export const newChatProjects = createRpcQuerySlot({
@@ -60,25 +65,32 @@ export function hydrateNewChatDraft(registry: AtomRegistry.AtomRegistry, storage
   registry.set(newChatDraftAtom, readNewChatDraft(storage))
 }
 
+/** Applies a new-chat draft event and performs the storage writes it returns. */
+export const dispatchNewChatDraftAtom = Atom.writable(
+  get => get(newChatDraftAtom),
+  (context, event: NewChatDraftEvent) =>
+    context.set(
+      newChatDraftAtom,
+      dispatchNewChatDraft(context.get(newChatDraftStorageAtom), context.get(newChatDraftAtom), event),
+    ),
+)
+
 export const updateNewChatDraftAtom = Atom.writable(
   get => get(newChatDraftAtom),
-  (context, text: string) =>
-    context.set(newChatDraftAtom, writeNewChatDraft(context.get(newChatDraftStorageAtom), text)),
+  (context, text: string) => context.set(dispatchNewChatDraftAtom, { type: 'edit', text, now: Date.now() }),
 )
 
 export const clearConversationDraftIfUnchangedAtom = Atom.writable(
   get => get(workspaceDraftsAtom),
   (context, input: { readonly conversationId: ConversationId; readonly expectedText: string }) => {
-    if (context.get(workspaceDraftsAtom)[input.conversationId]?.text !== input.expectedText) return
-    context.set(updateWorkspaceDraftAtom, { conversationId: input.conversationId, text: '' })
+    context.set(dispatchWorkspaceDraftsAtom, { type: 'clear-if-unchanged', ...input, now: Date.now() })
   },
 )
 
 export const clearNewChatDraftIfUnchangedAtom = Atom.writable(
   get => get(newChatDraftAtom),
-  (context, expectedText: string) => {
-    if (context.get(newChatDraftAtom) === expectedText) context.set(updateNewChatDraftAtom, '')
-  },
+  (context, expectedText: string) =>
+    context.set(dispatchNewChatDraftAtom, { type: 'clear-if-unchanged', expectedText, now: Date.now() }),
 )
 
 export const saveConversationComposerPreferenceAtom = Atom.writable(
