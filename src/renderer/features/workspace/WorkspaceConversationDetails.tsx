@@ -1,5 +1,5 @@
 import { SlidersHorizontal } from 'lucide-react'
-import { type ReactNode, useRef } from 'react'
+import { type ReactNode, useMemo, useRef } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
@@ -14,28 +14,24 @@ import {
 import { PopoverContent } from '@/renderer/components/ui/popover'
 import { ScrollArea } from '@/renderer/components/ui/scroll-area'
 import { cn } from '@/renderer/shared/lib/utils'
-import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
 import { currentConversationRuns, isRunActive } from './composer-state.js'
+import {
+  ConversationDetailsDelegations,
+  ConversationDetailsSections,
+  ConversationDetailsSideChats,
+  ConversationDetailsVersionControl,
+  ConversationDetailsWorkspace,
+} from './conversation-details.js'
+import type { ConversationDetailsTarget } from './conversation-details-context.js'
 import { useWorkspaceTaskSnapshot } from './hooks.js'
 import { CONVERSATION_DETAILS_ITEMS, useConversationDetailsItems } from './use-conversation-details-items.js'
 import type { ConversationDetailsMode } from './use-conversation-details-layout.js'
-import { WorkspaceConversationDetailsActions } from './WorkspaceConversationDetailsActions.js'
 
-interface Props {
+interface Props extends ConversationDetailsTarget {
   readonly open: boolean
   readonly mode: ConversationDetailsMode
-  readonly taskId?: TaskId | undefined
-  readonly conversationId?: ConversationId | null
-  readonly projectId?: ProjectId | undefined
-  readonly checkoutId?: WorkspaceCheckoutId | undefined
-  readonly workspacePath?: string | undefined
-  readonly isScratch?: boolean | undefined
-  readonly onOpenDiff?: (() => void) | undefined
-  readonly onOpenFiles?: (() => void) | undefined
-  readonly onOpenPullRequests?: (() => void) | undefined
-  readonly onOpenSideChat?: ((id: string) => void) | undefined
-  readonly checkoutControls?: ReactNode
+  /** The Task's conversations, listed under the actions. */
   readonly children?: ReactNode
 }
 
@@ -55,6 +51,34 @@ export function WorkspaceConversationDetails({
   checkoutControls,
   children,
 }: Props): React.JSX.Element | null {
+  const target = useMemo(
+    () => ({
+      taskId,
+      conversationId,
+      projectId,
+      checkoutId,
+      workspacePath,
+      isScratch,
+      checkoutControls,
+      onOpenDiff,
+      onOpenFiles,
+      onOpenPullRequests,
+      onOpenSideChat,
+    }),
+    [
+      taskId,
+      conversationId,
+      projectId,
+      checkoutId,
+      workspacePath,
+      isScratch,
+      checkoutControls,
+      onOpenDiff,
+      onOpenFiles,
+      onOpenPullRequests,
+      onOpenSideChat,
+    ],
+  )
   const items = useConversationDetailsItems()
   // The popover opens where the inline card sits, at the conversation's top-right, rather than under the header toggle.
   const popoverAnchor = useRef<HTMLDivElement>(null)
@@ -109,21 +133,16 @@ export function WorkspaceConversationDetails({
         </h2>
         <ScrollArea scrollFade className="min-h-0">
           <div className="divide-border/65 divide-y text-sm">
-            <WorkspaceConversationDetailsActions
+            <ConversationDetailsSections
+              target={target}
               visible={items.visible}
-              projectId={projectId}
-              checkoutId={checkoutId}
-              workspacePath={workspacePath}
-              taskId={taskId}
-              conversationId={conversationId}
               activeRun={Boolean(taskId && (!snapshot.data || snapshot.error || runs.some(isRunActive)))}
-              isScratch={isScratch}
-              onOpenDiff={onOpenDiff}
-              onOpenFiles={onOpenFiles}
-              onOpenPullRequests={onOpenPullRequests}
-              onOpenSideChat={onOpenSideChat}
-              checkoutControls={checkoutControls}
-            />
+            >
+              <ConversationDetailsWorkspace />
+              <ConversationDetailsVersionControl />
+              <ConversationDetailsSideChats />
+              <ConversationDetailsDelegations />
+            </ConversationDetailsSections>
             {snapshot.error && (
               <p role="alert" className="text-destructive px-4.5 py-2 text-xs">
                 {snapshot.error}

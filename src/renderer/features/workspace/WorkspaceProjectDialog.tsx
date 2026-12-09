@@ -17,10 +17,10 @@ import {
   useLookupGitHubRepository,
   useRemoteSourceReadiness,
 } from './project-directory-hooks.js'
+import { FooterAction } from './project-palette.js'
 import { useSourceControlPreferences } from './source-control-preferences.js'
 import { useWorkspaceProjectDialog } from './use-project-dialog.js'
 import { useWorkspaceNavigation } from './use-workspace-navigation.js'
-import { FooterAction } from './WorkspaceAddProjectFrame.js'
 import {
   BrowseView,
   NewProjectView,

@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { SankeyLinkProps, SankeyNodeProps } from 'recharts'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from 'recharts'
 
-import { Panel } from '@/renderer/components/Panel'
+import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/Panel'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonBars, SkeletonCard } from '@/renderer/components/skeletons'
@@ -249,27 +249,44 @@ export function SpendView(): React.JSX.Element {
         <>
           <QueryErrorNotice error={error} hasData />
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <Panel title="Daily spend by model" right={providerLabel(provider)}>
-              <DailyStackedChart
-                days={payload.byModel}
-                dataStart={payload.dataStart}
-                colorFor={seriesColorForModel}
-                emptyText="No model spend in this range yet."
-                provenance={modelProvenance}
-              />
+            <Panel>
+              <PanelHeader>
+                <PanelTitle>Daily spend by model</PanelTitle>
+                <PanelAction>{providerLabel(provider)}</PanelAction>
+              </PanelHeader>
+              <PanelContent>
+                <DailyStackedChart
+                  days={payload.byModel}
+                  dataStart={payload.dataStart}
+                  colorFor={seriesColorForModel}
+                  emptyText="No model spend in this range yet."
+                  provenance={modelProvenance}
+                />
+              </PanelContent>
             </Panel>
-            <Panel title="Daily spend by project">
-              <DailyStackedChart
-                days={payload.byProject}
-                dataStart={payload.dataStart}
-                colorFor={projectColorFor}
-                emptyText="No project spend in this range yet."
-              />
+            <Panel>
+              <PanelHeader>
+                <PanelTitle>Daily spend by project</PanelTitle>
+              </PanelHeader>
+              <PanelContent>
+                <DailyStackedChart
+                  days={payload.byProject}
+                  dataStart={payload.dataStart}
+                  colorFor={projectColorFor}
+                  emptyText="No project spend in this range yet."
+                />
+              </PanelContent>
             </Panel>
           </div>
 
-          <Panel title="Cost flow · model → project" right="Model → project spend by cost">
-            <SankeyFlow flow={payload.flow} />
+          <Panel>
+            <PanelHeader>
+              <PanelTitle>Cost flow · model → project</PanelTitle>
+              <PanelAction>Model → project spend by cost</PanelAction>
+            </PanelHeader>
+            <PanelContent>
+              <SankeyFlow flow={payload.flow} />
+            </PanelContent>
           </Panel>
         </>
       )}

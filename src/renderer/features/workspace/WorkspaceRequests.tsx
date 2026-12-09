@@ -1,4 +1,4 @@
-import { ChevronDown, CircleAlert, MessageCircleQuestion, ShieldQuestion, X } from 'lucide-react'
+import { ChevronDown, MessageCircleQuestion, ShieldQuestion, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
@@ -22,7 +22,7 @@ import {
   type WorkspaceRequest,
   type WorkspaceResult,
 } from './hooks.js'
-import { requestIsCurrent, requestLabel, requestResponseState, type ResponseDeliveryState } from './request-controls.js'
+import { requestIsCurrent, requestResponseState, type ResponseDeliveryState } from './request-controls.js'
 import {
   approvalActions,
   firstPendingRequest,
@@ -31,6 +31,15 @@ import {
 } from './request-drawer-state.js'
 import { RequestToolDetails } from './request-tool-details.js'
 import { QuestionForm } from './requests/QuestionForm.js'
+import {
+  DeliveryStatus,
+  RequestCard,
+  RequestCardActions,
+  RequestCardBody,
+  RequestCardHeader,
+  RequestCardIdentity,
+} from './requests/request-card.js'
+import { useRequestCard } from './requests/request-card-context.js'
 
 const PAGE_SIZE = PENDING_REQUEST_PAGE_SIZE
 
@@ -265,7 +274,7 @@ function WorkspaceRequestsView({
 /** Sits on top of the prompt card, which overlaps its bottom edge so the two read as one surface. */
 function Drawer({ children }: { readonly children: React.ReactNode }): React.JSX.Element {
   return (
-    <section aria-label="Approvals and questions" className="-mb-4 px-3">
+    <section data-slot="request-drawer" aria-label="Approvals and questions" className="-mb-4 px-3">
       <div className="bg-muted/60 max-h-[45vh] overflow-y-auto rounded-t-2xl border border-b-0 px-4 pt-3 pb-6">
         {children}
       </div>
@@ -284,94 +293,29 @@ function RequestPanel({
   readonly delivery: ResponseDeliveryState | null
   readonly onRespond: (decision: AgentRequestDecision) => void
 }): React.JSX.Element {
-  const request = item.request
-  const disabled = delivery !== null
   return (
-    <article aria-label={request.kind === 'approval' ? 'Approval request' : 'Question'} className="space-y-3">
-      {request.kind === 'approval' ? (
-        <ApprovalPanel
-          request={request}
-          waitingCount={waitingCount}
-          delivery={delivery}
-          disabled={disabled}
-          onRespond={onRespond}
-        />
-      ) : (
-        <QuestionPanel
-          request={request}
-          waitingCount={waitingCount}
-          delivery={delivery}
-          disabled={disabled}
-          onRespond={onRespond}
-        />
-      )}
-      <details className="text-muted-foreground text-[10px]">
-        <summary className="focus-visible:ring-ring w-fit cursor-pointer rounded-sm focus-visible:ring-2 focus-visible:outline-none">
-          Request identity
-        </summary>
-        <p className="mt-1 break-all">
-          Run {item.runId} · generation {request.generation}
-        </p>
-      </details>
-    </article>
+    <RequestCard
+      request={item.request}
+      runId={item.runId}
+      waitingCount={waitingCount}
+      delivery={delivery}
+      onRespond={onRespond}
+    >
+      {item.request.kind === 'approval' ? <ApprovalRequest /> : <QuestionRequest />}
+      <RequestCardIdentity />
+    </RequestCard>
   )
 }
 
-function PanelHeader({
-  icon,
-  title,
-  waitingCount,
-  delivery,
-  children,
-}: {
-  readonly icon: React.ReactNode
-  readonly title: React.ReactNode
-  readonly waitingCount: number
-  readonly delivery: ResponseDeliveryState | null
-  readonly children?: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <header className="flex min-w-0 items-center gap-2">
-      <span className="text-warning shrink-0">{icon}</span>
-      <h2 className="min-w-0 truncate text-xs font-semibold">{title}</h2>
-      <span className="ml-auto flex shrink-0 items-center gap-2">
-        {waitingCount > 0 && (
-          <span className="text-muted-foreground text-[10px]" role="status">
-            +{waitingCount} waiting
-          </span>
-        )}
-        {delivery && <DeliveryStatus state={delivery} />}
-        {children}
-      </span>
-    </header>
-  )
-}
-
-function ApprovalPanel({
-  request,
-  waitingCount,
-  delivery,
-  disabled,
-  onRespond,
-}: {
-  readonly request: AgentRequest
-  readonly waitingCount: number
-  readonly delivery: ResponseDeliveryState | null
-  readonly disabled: boolean
-  readonly onRespond: (decision: AgentRequestDecision) => void
-}): React.JSX.Element {
+function ApprovalRequest(): React.JSX.Element {
+  const { request, disabled, onRespond } = useRequestCard()
   const actions = approvalActions(request)
   const hasActions = actions.approve !== null || actions.decline !== null || actions.more.length > 0
   const expandablePrompt = request.prompt.length > 180 || request.prompt.includes('\n')
   return (
     <>
-      <PanelHeader
-        icon={<ShieldQuestion className="size-3.5" />}
-        title={requestLabel(request)}
-        waitingCount={waitingCount}
-        delivery={delivery}
-      />
-      <div>
+      <RequestCardHeader icon={<ShieldQuestion className="size-3.5" />} />
+      <RequestCardBody>
         <p className={cn('text-sm break-words whitespace-pre-wrap', expandablePrompt && 'line-clamp-3')}>
           {request.prompt}
         </p>
@@ -383,10 +327,10 @@ function ApprovalPanel({
             <p className="mt-2 max-h-40 overflow-y-auto break-words whitespace-pre-wrap">{request.prompt}</p>
           </details>
         )}
-      </div>
+      </RequestCardBody>
       <RequestToolDetails request={request} />
       {hasActions ? (
-        <div className="flex flex-wrap items-center justify-end gap-2" aria-label="Approval options">
+        <RequestCardActions aria-label="Approval options">
           {actions.unavailable.length > 0 && (
             <details className="text-muted-foreground mr-auto text-[10px]">
               <summary className="cursor-pointer">
@@ -455,7 +399,7 @@ function ApprovalPanel({
               {actions.approve.option.label}
             </Button>
           )}
-        </div>
+        </RequestCardActions>
       ) : (
         <p className="text-muted-foreground text-xs">
           This request has no options that can be answered from Watchtower. Stop the Run to release it.
@@ -465,27 +409,11 @@ function ApprovalPanel({
   )
 }
 
-function QuestionPanel({
-  request,
-  waitingCount,
-  delivery,
-  disabled,
-  onRespond,
-}: {
-  readonly request: AgentRequest
-  readonly waitingCount: number
-  readonly delivery: ResponseDeliveryState | null
-  readonly disabled: boolean
-  readonly onRespond: (decision: AgentRequestDecision) => void
-}): React.JSX.Element {
+function QuestionRequest(): React.JSX.Element {
+  const { request, delivery, disabled, onRespond } = useRequestCard()
   return (
     <>
-      <PanelHeader
-        icon={<MessageCircleQuestion className="size-3.5" />}
-        title={requestLabel(request)}
-        waitingCount={waitingCount}
-        delivery={delivery}
-      >
+      <RequestCardHeader icon={<MessageCircleQuestion className="size-3.5" />}>
         {request.cancelDecision && (
           <TextTooltip
             label="Dismiss question without answering"
@@ -503,7 +431,7 @@ function QuestionPanel({
             }
           />
         )}
-      </PanelHeader>
+      </RequestCardHeader>
       <QuestionForm request={request} disabled={disabled} delivery={delivery} onRespond={onRespond} />
     </>
   )
@@ -530,27 +458,6 @@ function StaleRequests({ items }: { readonly items: readonly PendingRequest[] })
         ))}
       </ul>
     </details>
-  )
-}
-
-function DeliveryStatus({ state }: { readonly state: ResponseDeliveryState }): React.JSX.Element {
-  const label = {
-    pending: 'Sending response…',
-    accepted: 'Response accepted',
-    failed: 'Response failed',
-    uncertain: 'Response delivery uncertain',
-  }[state]
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px]',
-        state === 'failed' || state === 'uncertain' ? 'text-destructive' : 'text-muted-foreground',
-      )}
-      role="status"
-    >
-      {(state === 'failed' || state === 'uncertain') && <CircleAlert className="size-3" />}
-      {label}
-    </span>
   )
 }
 

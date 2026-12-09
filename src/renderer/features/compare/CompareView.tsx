@@ -1,4 +1,4 @@
-import { Panel } from '@/renderer/components/Panel'
+import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/Panel'
 import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
 import { SegTabs } from '@/renderer/components/SegTabs'
 import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/skeletons'
@@ -84,8 +84,14 @@ function CompareRows({
 
 function MetricsCard({ rows, modelA, modelB }: { rows: ComparisonRow[]; modelA: string; modelB: string }) {
   return (
-    <Panel title="Metrics comparison" right="Green = better">
-      <CompareRows rows={rows} modelA={modelA} modelB={modelB} showWinners />
+    <Panel>
+      <PanelHeader>
+        <PanelTitle>Metrics comparison</PanelTitle>
+        <PanelAction>Green = better</PanelAction>
+      </PanelHeader>
+      <PanelContent>
+        <CompareRows rows={rows} modelA={modelA} modelB={modelB} showWinners />
+      </PanelContent>
     </Panel>
   )
 }
@@ -100,40 +106,46 @@ function CategoryCard({
   modelB: string
 }) {
   return (
-    <Panel title="Category head-to-head" right="One-shot rate · edit turns">
-      <div className="mb-2.5 flex items-center gap-3">
-        <span className="text-muted-foreground flex items-center gap-1.5 text-[10.5px]">
-          <span className="size-[8px] rounded-full" style={{ background: seriesColorForModel(modelA) }} />
-          {modelA}
-        </span>
-        <span className="text-muted-foreground flex items-center gap-1.5 text-[10.5px]">
-          <span className="size-[8px] rounded-full" style={{ background: seriesColorForModel(modelB) }} />
-          {modelB}
-        </span>
-      </div>
-      <div className="flex flex-col">
-        {categories.map(category => (
-          <div key={category.category} className="grid grid-cols-[minmax(0,1fr)_170px] items-center gap-x-3 py-[5px]">
-            <span className="text-muted-foreground truncate text-[11.5px]" title={category.category}>
-              {categoryLabel(category.category)}
-            </span>
-            <div className="flex flex-col gap-[3px]">
-              <BarRow
-                rate={category.oneShotRateA}
-                turns={category.editTurnsA}
-                winner={category.winner === 'a'}
-                color={seriesColorForModel(modelA)}
-              />
-              <BarRow
-                rate={category.oneShotRateB}
-                turns={category.editTurnsB}
-                winner={category.winner === 'b'}
-                color={seriesColorForModel(modelB)}
-              />
+    <Panel>
+      <PanelHeader>
+        <PanelTitle>Category head-to-head</PanelTitle>
+        <PanelAction>One-shot rate · edit turns</PanelAction>
+      </PanelHeader>
+      <PanelContent>
+        <div className="mb-2.5 flex items-center gap-3">
+          <span className="text-muted-foreground flex items-center gap-1.5 text-[10.5px]">
+            <span className="size-[8px] rounded-full" style={{ background: seriesColorForModel(modelA) }} />
+            {modelA}
+          </span>
+          <span className="text-muted-foreground flex items-center gap-1.5 text-[10.5px]">
+            <span className="size-[8px] rounded-full" style={{ background: seriesColorForModel(modelB) }} />
+            {modelB}
+          </span>
+        </div>
+        <div className="flex flex-col">
+          {categories.map(category => (
+            <div key={category.category} className="grid grid-cols-[minmax(0,1fr)_170px] items-center gap-x-3 py-[5px]">
+              <span className="text-muted-foreground truncate text-[11.5px]" title={category.category}>
+                {categoryLabel(category.category)}
+              </span>
+              <div className="flex flex-col gap-[3px]">
+                <BarRow
+                  rate={category.oneShotRateA}
+                  turns={category.editTurnsA}
+                  winner={category.winner === 'a'}
+                  color={seriesColorForModel(modelA)}
+                />
+                <BarRow
+                  rate={category.oneShotRateB}
+                  turns={category.editTurnsB}
+                  winner={category.winner === 'b'}
+                  color={seriesColorForModel(modelB)}
+                />
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </PanelContent>
     </Panel>
   )
 }
@@ -164,8 +176,14 @@ function BarRow({
 
 function WorkingStyleCard({ rows, modelA, modelB }: { rows: WorkingStyleRow[]; modelA: string; modelB: string }) {
   return (
-    <Panel title="Working style" right="per turn">
-      <CompareRows rows={rows} modelA={modelA} modelB={modelB} showWinners={false} />
+    <Panel>
+      <PanelHeader>
+        <PanelTitle>Working style</PanelTitle>
+        <PanelAction>per turn</PanelAction>
+      </PanelHeader>
+      <PanelContent>
+        <CompareRows rows={rows} modelA={modelA} modelB={modelB} showWinners={false} />
+      </PanelContent>
     </Panel>
   )
 }

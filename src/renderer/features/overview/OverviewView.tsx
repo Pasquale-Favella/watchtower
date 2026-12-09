@@ -1,16 +1,15 @@
 import { navigateToSection } from '@/renderer/app/navigation'
+import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/Panel'
+import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
+import { LoadingRegion, SkeletonBars, SkeletonCard, SkeletonLines } from '@/renderer/components/skeletons'
 import { type BarItem, BarList } from '@/renderer/features/overview/BarList'
 import { DailySpendChart } from '@/renderer/features/overview/DailySpendChart'
 import { KpiBento, KpiBentoSkeleton } from '@/renderer/features/overview/KpiBento'
 import { formatChartDate, formatChartValue } from '@/renderer/features/overview/lib'
 import { useOverviewStore } from '@/renderer/features/overview/use-overview-store'
-import { Panel } from '@/renderer/components/Panel'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { LoadingRegion, SkeletonBars, SkeletonCard, SkeletonLines } from '@/renderer/components/skeletons'
 import { motionClass } from '@/renderer/shared/lib/motion'
 import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
 import { cn } from '@/renderer/shared/lib/utils'
-
 import type { OverviewPayload } from '@/shared/schemas/overview.js'
 
 function formatCompact(n: number): string {
@@ -281,54 +280,96 @@ export function OverviewView() {
           <QueryErrorNotice error={error} hasData />
           <KpiBento payload={payload} />
 
-          <Panel title="Spend over time" right={topModel ? `Biggest driver: ${topModel.name}` : 'No model driver yet'}>
-            {chartData.length === 0 ? (
-              emptyNote('No spend yet.')
-            ) : (
-              <DailySpendChart
-                data={chartData}
-                formatDate={formatChartDate}
-                formatValue={value => formatChartValue(value, currency)}
-              />
-            )}
-            {payload.dataStart !== null && (chartData[0]?.date ?? '') < payload.dataStart && (
-              <p className="text-muted-foreground mt-1.5 text-[10.5px]">
-                Days before {formatChartDate(payload.dataStart)} recorded no activity.
-              </p>
-            )}
+          <Panel>
+            <PanelHeader>
+              <PanelTitle>Spend over time</PanelTitle>
+              <PanelAction>{topModel ? `Biggest driver: ${topModel.name}` : 'No model driver yet'}</PanelAction>
+            </PanelHeader>
+            <PanelContent>
+              {chartData.length === 0 ? (
+                emptyNote('No spend yet.')
+              ) : (
+                <DailySpendChart
+                  data={chartData}
+                  formatDate={formatChartDate}
+                  formatValue={value => formatChartValue(value, currency)}
+                />
+              )}
+              {payload.dataStart !== null && (chartData[0]?.date ?? '') < payload.dataStart && (
+                <p className="text-muted-foreground mt-1.5 text-[10.5px]">
+                  Days before {formatChartDate(payload.dataStart)} recorded no activity.
+                </p>
+              )}
+            </PanelContent>
           </Panel>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Panel
-              title="Top models"
-              right={
-                <button type="button" className="text-primary font-medium" onClick={() => navigateToSection('models')}>
-                  See all ›
-                </button>
-              }
-            >
-              <ModelsTable payload={payload} />
+            <Panel>
+              <PanelHeader>
+                <PanelTitle>Top models</PanelTitle>
+                <PanelAction>
+                  {
+                    <button
+                      type="button"
+                      className="text-primary font-medium"
+                      onClick={() => navigateToSection('models')}
+                    >
+                      See all ›
+                    </button>
+                  }
+                </PanelAction>
+              </PanelHeader>
+              <PanelContent>
+                <ModelsTable payload={payload} />
+              </PanelContent>
             </Panel>
-            <Panel title="Top activities" right="Sorted by cost">
-              <ActivitiesPanel payload={payload} />
+            <Panel>
+              <PanelHeader>
+                <PanelTitle>Top activities</PanelTitle>
+                <PanelAction>Sorted by cost</PanelAction>
+              </PanelHeader>
+              <PanelContent>
+                <ActivitiesPanel payload={payload} />
+              </PanelContent>
             </Panel>
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Panel title="Efficiency">
-              <EfficiencyPanel payload={payload} />
+            <Panel>
+              <PanelHeader>
+                <PanelTitle>Efficiency</PanelTitle>
+              </PanelHeader>
+              <PanelContent>
+                <EfficiencyPanel payload={payload} />
+              </PanelContent>
             </Panel>
-            <Panel title="Workflow">
-              <WorkflowPanel payload={payload} />
+            <Panel>
+              <PanelHeader>
+                <PanelTitle>Workflow</PanelTitle>
+              </PanelHeader>
+              <PanelContent>
+                <WorkflowPanel payload={payload} />
+              </PanelContent>
             </Panel>
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Panel title="Breakdown" right="Tools · MCP · skills · subagents">
-              <BreakdownPanel payload={payload} />
+            <Panel>
+              <PanelHeader>
+                <PanelTitle>Breakdown</PanelTitle>
+                <PanelAction>Tools · MCP · skills · subagents</PanelAction>
+              </PanelHeader>
+              <PanelContent>
+                <BreakdownPanel payload={payload} />
+              </PanelContent>
             </Panel>
-            <Panel title="Local model savings">
-              <LocalSavingsPanel payload={payload} />
+            <Panel>
+              <PanelHeader>
+                <PanelTitle>Local model savings</PanelTitle>
+              </PanelHeader>
+              <PanelContent>
+                <LocalSavingsPanel payload={payload} />
+              </PanelContent>
             </Panel>
           </div>
         </>

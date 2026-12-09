@@ -7,7 +7,7 @@ import {
   LoaderCircle,
   MessageSquare,
 } from 'lucide-react'
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useId, useMemo, useState } from 'react'
 
 import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Button } from '@/renderer/components/ui/button'
@@ -15,8 +15,13 @@ import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { showErrorToast, useErrorToast } from '@/renderer/shared/lib/error-toast.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
-import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
+import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
+import {
+  ConversationDetailsContext,
+  type ConversationDetailsTarget,
+  useConversationDetails,
+} from './conversation-details-context.js'
 import { DelegationDetails } from './delegation/DelegationDetails.js'
 import {
   useInitializeProjectGit,
@@ -46,156 +51,197 @@ import {
 } from './use-conversation-details-sync.js'
 import { CheckoutStrip } from './WorkspaceCheckoutStrip.js'
 
-interface Props {
+/**
+ * The action sections of the conversation details card. The root holds the target, the visible items and the shared
+ * run state; each section reads them and renders nothing when it does not apply:
+ *
+ * ```tsx
+ * <ConversationDetailsSections target={target} visible={visible} activeRun={activeRun}>
+ *   <ConversationDetailsWorkspace />
+ *   <ConversationDetailsVersionControl />
+ *   <ConversationDetailsSideChats />
+ *   <ConversationDetailsDelegations />
+ * </ConversationDetailsSections>
+ * ```
+ */
+export function ConversationDetailsSections({
+  target,
+  visible,
+  activeRun,
+  children,
+}: {
+  readonly target: ConversationDetailsTarget
   readonly visible: ConversationDetailsItems
-  readonly projectId?: ProjectId | undefined
-  readonly checkoutId?: WorkspaceCheckoutId | undefined
-  readonly workspacePath?: string | undefined
-  readonly taskId?: TaskId | undefined
-  readonly conversationId?: ConversationId | null | undefined
-  readonly activeRun?: boolean | undefined
-  readonly isScratch?: boolean | undefined
-  readonly checkoutControls?: ReactNode
-  readonly onOpenDiff?: (() => void) | undefined
-  readonly onOpenFiles?: (() => void) | undefined
-  readonly onOpenPullRequests?: (() => void) | undefined
-  readonly onOpenSideChat?: ((id: string) => void) | undefined
+  readonly activeRun: boolean
+  readonly children: ReactNode
+}): React.JSX.Element | null {
+  const [announcement, announce] = useTransientAnnouncement()
+  const { projectId, checkoutId } = target
+  const scope = useMemo(
+    () => (projectId ? { projectId, ...(checkoutId ? { checkoutId } : {}) } : null),
+    [projectId, checkoutId],
+  )
+  const value = useMemo(
+    () => ({ target, visible, scope, activeRun, announce }),
+    [target, visible, scope, activeRun, announce],
+  )
+  if (!scope && !target.workspacePath && !target.onOpenDiff && !target.onOpenPullRequests && !target.taskId) return null
+  return (
+    <ConversationDetailsContext value={value}>
+      <div data-slot="conversation-details-sections" className="divide-border/65 divide-y">
+        <p role="status" className="sr-only">
+          {announcement}
+        </p>
+        {children}
+      </div>
+    </ConversationDetailsContext>
+  )
 }
 
-export function WorkspaceConversationDetailsActions(props: Props): React.JSX.Element | null {
-  const scope = props.projectId
-    ? { projectId: props.projectId, ...(props.checkoutId ? { checkoutId: props.checkoutId } : {}) }
-    : null
-  const project = useWorkspaceProject(openProjectRequest(props.projectId))
-  const initializeGit = shouldShowInitializeGit(project.data, props.checkoutId)
-  const versionControlHeadingId = useId()
-  const [announcement, announce] = useTransientAnnouncement()
+/** The workspace folder, and a Files row when the panel can open. */
+export function ConversationDetailsWorkspace(): React.JSX.Element | null {
+  const { target, visible, scope } = useConversationDetails()
+  const workspacePath = target.workspacePath
+  if (!visible.workspace || !workspacePath) return null
+  const workspaceName = workspacePath.split(/[\\/]/).filter(Boolean).at(-1) ?? workspacePath
+  return (
+    <section data-slot="conversation-details-workspace" aria-label="Workspace" className="p-2">
+      <div className="flex h-8 min-w-0 items-center gap-2.5 px-2.5">
+        <Folder aria-hidden="true" className="text-muted-foreground size-4 shrink-0" />
+        <TextTooltip
+          label={workspacePath}
+          side="left"
+          trigger={<span className="min-w-0 flex-1 truncate text-xs">{workspaceName}</span>}
+        />
+      </div>
+      {scope && target.onOpenFiles && (
+        <ActionRow icon={<Folder aria-hidden="true" />} label="Files" onClick={target.onOpenFiles} />
+      )}
+    </section>
+  )
+}
+
+/** Branch, Diff and Pull requests rows, or Initialize Git for a folder without a repository. */
+export function ConversationDetailsVersionControl(): React.JSX.Element | null {
+  const { target, visible, scope, activeRun, announce } = useConversationDetails()
+  const project = useWorkspaceProject(openProjectRequest(target.projectId))
+  const initializeGit = shouldShowInitializeGit(project.data, target.checkoutId)
+  const headingId = useId()
   // The Initialize Git row unmounts once the project refreshes, so focus moves to the section heading, which stays.
   // The heading can lag the refresh by a render, so the focus waits for it to mount, then gives up after a moment.
-  const [versionControlHeading, focusVersionControl] = useDeferredFocus(!initializeGit)
-  const onGitInitialized = () => {
-    announce(INITIALIZE_GIT_SUCCESS_MESSAGE)
-    focusVersionControl()
-  }
-  const sideChats = useSideChats(props.visible.sideChats ? (props.taskId ?? null) : null)
-  const sideChatItems = sideChats.items.filter(
-    item => !props.conversationId || item.parentConversationId === props.conversationId,
+  const [heading, focusHeading] = useDeferredFocus(!initializeGit)
+  if (
+    !scope ||
+    target.isScratch ||
+    project.data?.project.isCoach ||
+    !(initializeGit || target.taskId || target.checkoutControls || target.onOpenDiff) ||
+    !(visible.branch || visible.changes || visible.pullRequests)
   )
-  const [runningSideChats, setRunningSideChats] = useState<ReadonlySet<string>>(() => new Set())
-  const setSideChatRunning = (id: string, running: boolean) => {
-    setRunningSideChats(previous => {
-      if (previous.has(id) === running) return previous
-      const next = new Set(previous)
-      if (running) next.add(id)
-      else next.delete(id)
-      return next
+    return null
+  return (
+    <section data-slot="conversation-details-version-control" aria-labelledby={headingId} className="p-2">
+      <h3 id={headingId} ref={heading} tabIndex={-1} className="sr-only outline-none">
+        Version control
+      </h3>
+      {initializeGit ? (
+        <InitializeGitRow
+          projectId={scope.projectId}
+          activeRun={activeRun}
+          onInitialized={() => {
+            announce(INITIALIZE_GIT_SUCCESS_MESSAGE)
+            focusHeading()
+          }}
+        />
+      ) : (
+        <>
+          {visible.branch && target.checkoutControls}
+          {!target.checkoutControls && target.taskId && target.checkoutId && (
+            <TaskGitControls
+              key={target.checkoutId}
+              projectId={scope.projectId}
+              checkoutId={target.checkoutId}
+              workspacePath={target.workspacePath}
+              disabled={activeRun}
+              showBranch={visible.branch}
+              onOpenDiff={visible.changes ? target.onOpenDiff : undefined}
+              onOpenPullRequests={visible.pullRequests ? target.onOpenPullRequests : undefined}
+            />
+          )}
+          {!target.taskId && visible.changes && target.onOpenDiff && (
+            <ConversationDiffRow scope={scope} onOpen={target.onOpenDiff} />
+          )}
+          {!target.taskId && visible.pullRequests && target.onOpenPullRequests && (
+            <ActionRow
+              icon={<GitPullRequest aria-hidden="true" />}
+              label="Pull requests"
+              onClick={target.onOpenPullRequests}
+            />
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+/** The Task's side chats in this conversation, each with its live status. */
+export function ConversationDetailsSideChats(): React.JSX.Element | null {
+  const { target, visible } = useConversationDetails()
+  const { taskId, conversationId, onOpenSideChat } = target
+  const sideChats = useSideChats(visible.sideChats ? (taskId ?? null) : null)
+  const items = sideChats.items.filter(item => !conversationId || item.parentConversationId === conversationId)
+  // Each row reads its side chat's snapshot through its own query scope, so the rows report whether they run.
+  const [running, setRunning] = useState<ReadonlySet<string>>(() => new Set())
+  const setSideChatRunning = (id: string, next: boolean) => {
+    setRunning(previous => {
+      if (previous.has(id) === next) return previous
+      const updated = new Set(previous)
+      if (next) updated.add(id)
+      else updated.delete(id)
+      return updated
     })
   }
-  const workspacePath = props.workspacePath
-  const workspaceName = workspacePath?.split(/[\\/]/).filter(Boolean).at(-1) ?? workspacePath
-
-  if (!scope && !workspacePath && !props.onOpenDiff && !props.onOpenPullRequests && !props.taskId) return null
-
-  return (
-    <div className="divide-border/65 divide-y">
-      <p role="status" className="sr-only">
-        {announcement}
+  if (!taskId)
+    return sideChats.error ? (
+      <p role="alert" className="text-destructive px-2.5 py-1 text-xs">
+        {sideChats.error}
       </p>
-      {props.visible.workspace && workspacePath && (
-        <section aria-label="Workspace" className="p-2">
-          <div className="flex h-8 min-w-0 items-center gap-2.5 px-2.5">
-            <Folder aria-hidden="true" className="text-muted-foreground size-4 shrink-0" />
-            <TextTooltip
-              label={workspacePath}
-              side="left"
-              trigger={<span className="min-w-0 flex-1 truncate text-xs">{workspaceName}</span>}
-            />
-          </div>
-          {scope && props.onOpenFiles && (
-            <ActionRow icon={<Folder aria-hidden="true" />} label="Files" onClick={props.onOpenFiles} />
-          )}
-        </section>
-      )}
-      {scope &&
-        !props.isScratch &&
-        !project.data?.project.isCoach &&
-        Boolean(initializeGit || props.taskId || props.checkoutControls || props.onOpenDiff) &&
-        (props.visible.branch || props.visible.changes || props.visible.pullRequests) && (
-          <section aria-labelledby={versionControlHeadingId} className="p-2">
-            <h3 id={versionControlHeadingId} ref={versionControlHeading} tabIndex={-1} className="sr-only outline-none">
-              Version control
-            </h3>
-            {initializeGit ? (
-              <InitializeGitRow
-                projectId={scope.projectId}
-                activeRun={props.activeRun}
-                onInitialized={onGitInitialized}
-              />
-            ) : (
-              <>
-                {props.visible.branch && props.checkoutControls}
-                {!props.checkoutControls && props.taskId && props.checkoutId && (
-                  <TaskGitControls
-                    key={props.checkoutId}
-                    projectId={scope.projectId}
-                    checkoutId={props.checkoutId}
-                    workspacePath={workspacePath}
-                    disabled={props.activeRun ?? false}
-                    showBranch={props.visible.branch}
-                    onOpenDiff={props.visible.changes ? props.onOpenDiff : undefined}
-                    onOpenPullRequests={props.visible.pullRequests ? props.onOpenPullRequests : undefined}
-                  />
-                )}
-                {!props.taskId && props.visible.changes && props.onOpenDiff && (
-                  <ConversationDiffRow scope={scope} onOpen={props.onOpenDiff} />
-                )}
-                {!props.taskId && props.visible.pullRequests && props.onOpenPullRequests && (
-                  <ActionRow
-                    icon={<GitPullRequest aria-hidden="true" />}
-                    label="Pull requests"
-                    onClick={props.onOpenPullRequests}
-                  />
-                )}
-              </>
-            )}
-          </section>
-        )}
-      {props.visible.sideChats && props.taskId && (sideChatItems.length > 0 || sideChats.error) && (
-        <section aria-label="Side chats" className="space-y-1 p-2">
-          <div className="text-muted-foreground flex items-center gap-2 px-1 text-xs">
-            <MessageSquare aria-hidden="true" className="size-3.5" />
-            <span>{runningSideChats.size > 0 ? `Side chats · ${runningSideChats.size} running` : 'Side chats'}</span>
-          </div>
-          {sideChats.error && (
-            <p role="alert" className="text-destructive px-1 text-xs">
-              {sideChats.error}
-            </p>
-          )}
-          {sideChatItems.map(item => (
-            <SideChatRelationshipRow
-              key={item.id}
-              item={item}
-              disabled={!props.onOpenSideChat}
-              onOpen={() => props.onOpenSideChat?.(item.id)}
-              onRunningChange={setSideChatRunning}
-            />
-          ))}
-        </section>
-      )}
-      {props.visible.delegations && props.taskId && (
-        <DelegationDetails
-          key={props.conversationId ?? props.taskId}
-          taskId={props.taskId}
-          conversationId={props.conversationId ?? null}
-          projectId={props.projectId ?? null}
-        />
-      )}
-      {sideChats.error && !props.taskId && (
-        <p role="alert" className="text-destructive px-2.5 py-1 text-xs">
+    ) : null
+  if (!visible.sideChats || (items.length === 0 && !sideChats.error)) return null
+  return (
+    <section data-slot="conversation-details-side-chats" aria-label="Side chats" className="space-y-1 p-2">
+      <div className="text-muted-foreground flex items-center gap-2 px-1 text-xs">
+        <MessageSquare aria-hidden="true" className="size-3.5" />
+        <span>{running.size > 0 ? `Side chats · ${running.size} running` : 'Side chats'}</span>
+      </div>
+      {sideChats.error && (
+        <p role="alert" className="text-destructive px-1 text-xs">
           {sideChats.error}
         </p>
       )}
-    </div>
+      {items.map(item => (
+        <SideChatRelationshipRow
+          key={item.id}
+          item={item}
+          disabled={!onOpenSideChat}
+          onOpen={() => onOpenSideChat?.(item.id)}
+          onRunningChange={setSideChatRunning}
+        />
+      ))}
+    </section>
+  )
+}
+
+/** Tasks delegated from this conversation. */
+export function ConversationDetailsDelegations(): React.JSX.Element | null {
+  const { target, visible } = useConversationDetails()
+  if (!visible.delegations || !target.taskId) return null
+  return (
+    <DelegationDetails
+      key={target.conversationId ?? target.taskId}
+      taskId={target.taskId}
+      conversationId={target.conversationId ?? null}
+      projectId={target.projectId ?? null}
+    />
   )
 }
 
