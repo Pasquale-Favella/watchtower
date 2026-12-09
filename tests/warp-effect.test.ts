@@ -300,16 +300,4 @@ describe('Warp native Effect provider', () => {
     expect(failure).toMatchObject({ _tag: 'ProviderDatabaseError', provider: 'warp', operation: 'close' })
     expect(failure.cause).toBe(databaseState.closeError)
   })
-
-  it('stops before opening a database when the scan is aborted', async () => {
-    const { dbPath, source } = createDatabase(1)
-    const controller = new AbortController()
-    controller.abort()
-    const result = await Effect.runPromiseExit(
-      Stream.runCollect(parseStream(parser(dbPath, source, { signal: controller.signal }))()),
-    )
-
-    expect(Exit.isFailure(result)).toBe(true)
-    expect(databaseState.closeCount).toBe(0)
-  })
 })

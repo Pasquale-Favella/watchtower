@@ -119,8 +119,8 @@ import {
   readSessionLinesStream,
 } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { blobToText, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
 import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
@@ -591,10 +591,8 @@ function parseCwd(yaml: string): string | null {
 const loadSpanAttributesFromTable = Effect.fnUntraced(function* (
   db: SqliteDatabase,
   spanId: string,
-  signal?: AbortSignal,
   onUnparsedCall?: Effect.Effect<void>,
 ): Effect.fn.Return<SpanAttributes, ProviderDatabaseError | Error> {
-  yield* checkScanAbort(signal)
   const rows = yield* sqlite.query(
     db,
     `SELECT
@@ -605,7 +603,6 @@ const loadSpanAttributesFromTable = Effect.fnUntraced(function* (
          FROM span_attributes WHERE span_id = ?`,
     [spanId],
   )
-  yield* checkScanAbort(signal)
   const attrs: SpanAttributes = {}
   for (const candidate of rows) {
     const decoded = decodeSpanAttributeRow(candidate)
@@ -1293,13 +1290,11 @@ function createJsonlParser(
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(context.signal)
         const readResult = yield* Effect.result(
           Stream.runFold(
             readSessionLinesStream(source.path, undefined, {
               maxBytes: MAX_SESSION_FILE_BYTES,
               readFailure: 'fail',
-              ...(context.signal ? { signal: context.signal } : {}),
             }),
             (): FoldState => ({
               model: undefined,
@@ -1330,7 +1325,6 @@ function createJsonlParser(
             },
           ),
         )
-        yield* checkScanAbort(context.signal)
         if (Result.isFailure(readResult)) return Stream.empty
 
         const state = readResult.success
@@ -1343,7 +1337,6 @@ function createJsonlParser(
         return Stream.fromIterable(state.candidates).pipe(
           Stream.mapEffect(candidate =>
             Effect.gen(function* () {
-              yield* checkScanAbort(context.signal)
               const deduplicationKey =
                 candidate.kind === 'rollup' ? candidate.value.deduplicationKey : candidate.deduplicationKey
               if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
@@ -1901,14 +1894,13 @@ function createChatSessionParser(
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(context.signal)
         let root: unknown = createReplayObject()
         // VS Code before 1.109 saved a chat session as ONE flat JSON document;
         // newer versions save the same session as a delta journal. VS Code keeps
         // the flat file when it migrates, so both shapes are read and dedupe on the
         // same `copilot-chatsession:` key.
         if (source.path.endsWith('.json')) {
-          const flattened = yield* Effect.result(readTextEffect(source.path, 'utf8', context.signal))
+          const flattened = yield* Effect.result(readTextEffect(source.path, 'utf8'))
           if (Result.isFailure(flattened) || flattened.success === null) return Stream.empty
           const decodedDocument = decodeCopilotJson(flattened.success)
           if (Result.isFailure(decodedDocument)) return Stream.empty
@@ -1919,7 +1911,6 @@ function createChatSessionParser(
               readSessionLinesStream(source.path, undefined, {
                 maxBytes: MAX_SESSION_FILE_BYTES,
                 readFailure: 'fail',
-                ...(context.signal ? { signal: context.signal } : {}),
               }),
               line =>
                 Effect.sync(() => {
@@ -1929,7 +1920,6 @@ function createChatSessionParser(
           )
           if (Result.isFailure(readResult)) return Stream.empty
         }
-        yield* checkScanAbort(context.signal)
         const decodedRoot = decodeCopilotRecord(root)
         if (Result.isFailure(decodedRoot)) return Stream.empty
         const session = decodedRoot.success
@@ -1947,7 +1937,6 @@ function createChatSessionParser(
         return Stream.fromIterable(decodedRequests.success).pipe(
           Stream.mapEffect((rawReq, index) =>
             Effect.gen(function* () {
-              yield* checkScanAbort(context.signal)
               const decodedRequest = decodeCopilotRecord(rawReq)
               if (Result.isFailure(decodedRequest)) return Result.fail(undefined)
               const request = decodedRequest.success
@@ -2306,7 +2295,6 @@ function createSessionStoreParser(
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(context.signal)
           const opened = yield* sqlite.acquire(source.path).pipe(
             Effect.catch(error => {
               reportProviderIssue('copilot', fileErrorCode(error.cause, 'session-store-unreadable'), source.path)
@@ -2330,7 +2318,6 @@ function createSessionStoreParser(
             Stream.rechunk(1),
             Stream.mapEffect(candidate =>
               Effect.gen(function* () {
-                yield* checkScanAbort(context.signal)
                 const decodedRow = decodeSessionStoreUsageRow(candidate)
                 if (Result.isFailure(decodedRow)) {
                   if (onUnparsedCall) yield* onUnparsedCall
@@ -2514,7 +2501,6 @@ function createSessionStoreParser(
           )
           const finish = Stream.fromEffect(
             Effect.gen(function* () {
-              yield* checkScanAbort(context.signal)
               yield* closeCopilotDatabase(opened)
               for (const [key, rows] of sourceRows) storeRows.set(key, rows)
             }),
@@ -3063,9 +3049,8 @@ function createJetBrainsParser(
   const parseStream: NonNullable<SessionParser['parseStream']> = () =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(context.signal)
         if (!source.dbPath) return Stream.empty
-        const read = yield* Effect.result(readSessionFileEffect(source.dbPath, 'latin1', { signal: context.signal }))
+        const read = yield* Effect.result(readSessionFileEffect(source.dbPath, 'latin1'))
         if (Result.isFailure(read)) {
           if (isScanAbortedError(read.failure)) return yield* Effect.fail(read.failure)
           return Stream.empty
@@ -3079,8 +3064,7 @@ function createJetBrainsParser(
         const perContentIndex = new Map<string, number>()
         return Stream.fromIterable(turns).pipe(
           Stream.mapEffect(turn =>
-            Effect.gen(function* () {
-              yield* checkScanAbort(context.signal)
+            Effect.sync(() => {
               const convId = turn.conversationId || sessionId
               const contentHash = createHash('sha256').update(turn.replyText).digest('hex').slice(0, 12)
               const contentKey = `${convId}:${contentHash}`
@@ -3140,7 +3124,6 @@ function createOtelParser(source: SessionSource, seenKeys: Set<string>, context:
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(context.signal)
           const owned = yield* sqlite.acquire(source.path)
           const db = owned.db
           const conversationRows = yield* query(
@@ -3175,7 +3158,6 @@ function createOtelParser(source: SessionSource, seenKeys: Set<string>, context:
               if (project.includes('/')) project = basename(project.replace(/\.git$/, ''))
 
               const conversationCalls = Effect.gen(function* () {
-                yield* checkScanAbort(context.signal)
                 const rawSpanIds = yield* query(
                   db,
                   `SELECT DISTINCT
@@ -3240,9 +3222,7 @@ function createOtelParser(source: SessionSource, seenKeys: Set<string>, context:
                   span => span.operation_name === 'execute_tool' || span.operation_name === 'invoke_agent',
                 )
                 const toolMetadata = yield* Stream.fromIterable(toolSpans).pipe(
-                  Stream.mapEffect(span =>
-                    loadSpanAttributesFromTable(db, span.span_id, context.signal, onUnparsedCall),
-                  ),
+                  Stream.mapEffect(span => loadSpanAttributesFromTable(db, span.span_id, onUnparsedCall)),
                   Stream.runCollect,
                 )
                 const toolsByTrace = new Map<string, string[]>()
@@ -3279,8 +3259,7 @@ function createOtelParser(source: SessionSource, seenKeys: Set<string>, context:
                 return Stream.fromIterable(chatSpans).pipe(
                   Stream.mapEffect(span =>
                     Effect.gen(function* () {
-                      yield* checkScanAbort(context.signal)
-                      const attrs = yield* loadSpanAttributesFromTable(db, span.span_id, context.signal, onUnparsedCall)
+                      const attrs = yield* loadSpanAttributesFromTable(db, span.span_id, onUnparsedCall)
                       const rawModel =
                         (attrs['gen_ai.response.model'] as string | undefined) ??
                         (attrs['gen_ai.request.model'] as string | undefined) ??
@@ -3361,7 +3340,6 @@ function createOtelParser(source: SessionSource, seenKeys: Set<string>, context:
             }),
           )
           const finish = Effect.gen(function* () {
-            yield* checkScanAbort(context.signal)
             yield* closeCopilotDatabase(owned)
           })
           return Stream.concat(conversations, Stream.fromEffectDrain(finish))
@@ -3498,33 +3476,27 @@ function discoveryError(
   return new ProviderOperationError({ provider: 'copilot', operation, path, cause: error, message: error.message })
 }
 
-function readDirectoryEffect(path: string, signal?: AbortSignal): Effect.Effect<string[], Error> {
-  return scanIo(() => readdir(path), signal).pipe(
+function readDirectoryEffect(path: string): Effect.Effect<string[], Error> {
+  return scanIo(() => readdir(path)).pipe(
     Effect.mapError(cause => (isScanAbortedError(cause) ? cause : discoveryError('readdir', path, cause))),
   )
 }
 
-function statEffect(path: string, signal?: AbortSignal): Effect.Effect<Awaited<ReturnType<typeof stat>>, Error> {
-  return scanIo(() => stat(path), signal).pipe(
+function statEffect(path: string): Effect.Effect<Awaited<ReturnType<typeof stat>>, Error> {
+  return scanIo(() => stat(path)).pipe(
     Effect.mapError(cause => (isScanAbortedError(cause) ? cause : discoveryError('stat', path, cause))),
   )
 }
 
-function readTextEffect(
-  path: string,
-  encoding: BufferEncoding,
-  signal?: AbortSignal,
-): Effect.Effect<string | null, Error> {
-  return readSessionFileEffect(path, encoding, { signal })
+function readTextEffect(path: string, encoding: BufferEncoding): Effect.Effect<string | null, Error> {
+  return readSessionFileEffect(path, encoding)
 }
 
 const findExistingFile = Effect.fnUntraced(function* (
   candidates: readonly string[],
-  signal?: AbortSignal,
 ): Effect.fn.Return<string | null, Error> {
   for (const candidate of candidates) {
-    yield* checkScanAbort(signal)
-    const fileInfo = yield* optionalDiscovery(statEffect(candidate, signal), null)
+    const fileInfo = yield* optionalDiscovery(statEffect(candidate), null)
     if (fileInfo?.isFile()) return candidate
   }
   return null
@@ -3540,16 +3512,13 @@ const decodeWorkspaceJson = Schema.decodeUnknownResult(workspaceJsonSchema)
 const discoverJsonlSessions = Effect.fnUntraced(function* (
   sessionStateDir: string,
   localSessionIds: Set<string>,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<JsonlSessionSource[], Error> {
-  const signal = context?.signal
   const sources: JsonlSessionSource[] = []
-  const sessionDirs = yield* optionalDiscovery(readDirectoryEffect(sessionStateDir, signal), [])
+  const sessionDirs = yield* optionalDiscovery(readDirectoryEffect(sessionStateDir), [])
 
   for (const sessionId of sessionDirs) {
-    yield* checkScanAbort(signal)
     const eventsPath = join(sessionStateDir, sessionId, 'events.jsonl')
-    const fileInfo = yield* optionalDiscovery(statEffect(eventsPath, signal), null)
+    const fileInfo = yield* optionalDiscovery(statEffect(eventsPath), null)
     if (!fileInfo?.isFile()) continue
     // A local per-turn journal exists, so its `assistant.message` events own the
     // session's output — see the OUTPUT OWNERSHIP block in the store parser.
@@ -3557,7 +3526,7 @@ const discoverJsonlSessions = Effect.fnUntraced(function* (
 
     let project = sessionId
     let workingDirectory: string | undefined
-    const yaml = yield* readTextEffect(join(sessionStateDir, sessionId, 'workspace.yaml'), 'utf8', signal)
+    const yaml = yield* readTextEffect(join(sessionStateDir, sessionId, 'workspace.yaml'), 'utf8')
     const cwd = parseCwd(yaml ?? '')
     if (cwd) {
       project = basename(cwd)
@@ -3581,13 +3550,11 @@ const discoverJsonlSessions = Effect.fnUntraced(function* (
 
 const discoverOtelSessions = Effect.fnUntraced(function* (
   dbPath: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<OTelSessionSource[], Error> {
   // Verify the DB file exists. Return one source per DB file; the parser
   // opens the DB once and iterates all conversations in a single DB open,
   // which is far more efficient than one source (and one DB open) per conversation.
-  yield* checkScanAbort(context?.signal)
-  const dbInfo = yield* optionalDiscovery(statEffect(dbPath, context?.signal), null)
+  const dbInfo = yield* optionalDiscovery(statEffect(dbPath), null)
   if (!dbInfo?.isFile()) return []
   return [{ path: dbPath, project: 'copilot-chat', provider: 'copilot', sourceType: 'otel' }]
 })
@@ -3611,10 +3578,8 @@ const discoverOtelSessions = Effect.fnUntraced(function* (
  */
 const discoverSessionStoreSessions = Effect.fnUntraced(function* (
   dbPath: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionStoreSource[], Error> {
-  yield* checkScanAbort(context?.signal)
-  const dbInfo = yield* optionalDiscovery(statEffect(dbPath, context?.signal), null)
+  const dbInfo = yield* optionalDiscovery(statEffect(dbPath), null)
   if (!dbInfo?.isFile()) return []
   return [
     {
@@ -3646,16 +3611,14 @@ const JETBRAINS_DB_NAMES: Record<string, string> = {
 const findNitriteDbPath = Effect.fnUntraced(function* (
   storeDir: string,
   kind: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<string | null, Error> {
-  const signal = context?.signal
   const known = JETBRAINS_DB_NAMES[kind]
   if (known) {
     const p = join(storeDir, known)
-    const fileStat = yield* optionalDiscovery(statEffect(p, signal), null)
+    const fileStat = yield* optionalDiscovery(statEffect(p), null)
     if (fileStat?.isFile()) return p
   }
-  const files = yield* optionalDiscovery(readDirectoryEffect(storeDir, signal), [])
+  const files = yield* optionalDiscovery(readDirectoryEffect(storeDir), [])
   const db = files.find(f => f.endsWith('-nitrite.db'))
   return db ? join(storeDir, db) : null
 })
@@ -3673,25 +3636,21 @@ const findNitriteDbPath = Effect.fnUntraced(function* (
  */
 const discoverJetBrainsSessions = Effect.fnUntraced(function* (
   root: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<JetBrainsSessionSource[], Error> {
-  const signal = context?.signal
   const sources: JetBrainsSessionSource[] = []
-  const ideDirs = yield* optionalDiscovery(readDirectoryEffect(root, signal), [])
+  const ideDirs = yield* optionalDiscovery(readDirectoryEffect(root), [])
 
   for (const ide of ideDirs) {
-    yield* checkScanAbort(signal)
     for (const kind of JETBRAINS_SESSION_KINDS) {
       const kindDir = join(root, ide, kind)
-      const storeDirs = yield* optionalDiscovery(readDirectoryEffect(kindDir, signal), [])
+      const storeDirs = yield* optionalDiscovery(readDirectoryEffect(kindDir), [])
 
       for (const storeId of storeDirs) {
-        yield* checkScanAbort(signal)
         const storeDir = join(kindDir, storeId)
-        const dbPath = yield* findNitriteDbPath(storeDir, kind, context)
+        const dbPath = yield* findNitriteDbPath(storeDir, kind)
         if (!dbPath) continue
 
-        const dbStat = yield* optionalDiscovery(statEffect(dbPath, signal), null)
+        const dbStat = yield* optionalDiscovery(statEffect(dbPath), null)
         const mtime = (dbStat?.mtime ?? new Date(0)).toISOString()
 
         sources.push({
@@ -3713,7 +3672,7 @@ const discoverJetBrainsSessions = Effect.fnUntraced(function* (
   // store — NOT the chat-agent-sessions store where the billable turns live.
   // Without this join, every current agent session falls to the generic bucket
   // even though its repo name is sitting one store dir over.
-  yield* resolveJetBrainsProjectNames(sources, context)
+  yield* resolveJetBrainsProjectNames(sources)
 
   return sources
 })
@@ -3726,21 +3685,17 @@ const discoverJetBrainsSessions = Effect.fnUntraced(function* (
  */
 const resolveJetBrainsProjectNames = Effect.fnUntraced(function* (
   sources: JetBrainsSessionSource[],
-  context?: ProviderScanContext,
 ): Effect.fn.Return<void, Error> {
-  const signal = context?.signal
   const byStore = new Map<string, string>()
   for (const src of sources) {
-    yield* checkScanAbort(signal)
     // Already found this store's name via a sibling-kind source — skip the read.
     if (!src.dbPath || byStore.has(src.storeId)) continue
-    const raw = yield* readTextEffect(src.dbPath, 'latin1', signal)
+    const raw = yield* readTextEffect(src.dbPath, 'latin1')
     if (!raw) continue
     const name = extractJetBrainsProjectName(raw)
     if (name) byStore.set(src.storeId, name)
   }
   for (const src of sources) {
-    yield* checkScanAbort(signal)
     const name = byStore.get(src.storeId)
     if (name) src.projectName = name
   }
@@ -3826,12 +3781,10 @@ function copilotWorkspaceFsPath(uri: string): string | undefined {
 const resolveWorkspaceProject = Effect.fnUntraced(function* (
   wsDir: string,
   hashDir: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<{ project: string; workingDirectory?: string }, Error> {
-  const signal = context?.signal
   let project = hashDir
   let workingDirectory: string | undefined
-  const wsJson = yield* readTextEffect(join(wsDir, hashDir, 'workspace.json'), 'utf8', signal)
+  const wsJson = yield* readTextEffect(join(wsDir, hashDir, 'workspace.json'), 'utf8')
   if (wsJson) {
     const decoded = decodeWorkspaceJson(wsJson)
     if (Result.isSuccess(decoded) && decoded.success.folder !== undefined) {
@@ -3860,17 +3813,12 @@ function isChatSessionFile(file: string): boolean {
   return file.endsWith('.jsonl') || file.endsWith('.json')
 }
 
-const hasChatSessionFiles = Effect.fnUntraced(function* (
-  chatSessionsDir: string,
-  context?: ProviderScanContext,
-): Effect.fn.Return<boolean, Error> {
-  const signal = context?.signal
-  const files = yield* optionalDiscovery(readDirectoryEffect(chatSessionsDir, signal), [])
+const hasChatSessionFiles = Effect.fnUntraced(function* (chatSessionsDir: string): Effect.fn.Return<boolean, Error> {
+  const files = yield* optionalDiscovery(readDirectoryEffect(chatSessionsDir), [])
 
   for (const file of files) {
-    yield* checkScanAbort(signal)
     if (!isChatSessionFile(file)) continue
-    const s = yield* optionalDiscovery(statEffect(join(chatSessionsDir, file), signal), null)
+    const s = yield* optionalDiscovery(statEffect(join(chatSessionsDir, file)), null)
     if (s?.isFile()) return true
   }
   return false
@@ -3882,26 +3830,21 @@ const hasChatSessionFiles = Effect.fnUntraced(function* (
 
 const discoverWorkspaceChatSessions = Effect.fnUntraced(function* (
   workspaceStorageDirs: string[],
-  context?: ProviderScanContext,
 ): Effect.fn.Return<ChatSessionSource[], Error> {
-  const signal = context?.signal
   const sources: ChatSessionSource[] = []
 
   for (const wsDir of workspaceStorageDirs) {
-    yield* checkScanAbort(signal)
-    const hashDirs = yield* optionalDiscovery(readDirectoryEffect(wsDir, signal), [])
+    const hashDirs = yield* optionalDiscovery(readDirectoryEffect(wsDir), [])
 
     for (const hashDir of hashDirs) {
-      yield* checkScanAbort(signal)
       const chatSessionsDir = join(wsDir, hashDir, 'chatSessions')
-      const files = yield* optionalDiscovery(readDirectoryEffect(chatSessionsDir, signal), [])
+      const files = yield* optionalDiscovery(readDirectoryEffect(chatSessionsDir), [])
 
-      const { project, workingDirectory } = yield* resolveWorkspaceProject(wsDir, hashDir, context)
+      const { project, workingDirectory } = yield* resolveWorkspaceProject(wsDir, hashDir)
       for (const file of files) {
-        yield* checkScanAbort(signal)
         if (!isChatSessionFile(file)) continue
         const path = join(chatSessionsDir, file)
-        const s = yield* optionalDiscovery(statEffect(path, signal), null)
+        const s = yield* optionalDiscovery(statEffect(path), null)
         if (!s?.isFile()) continue
         sources.push({
           path,
@@ -3919,21 +3862,17 @@ const discoverWorkspaceChatSessions = Effect.fnUntraced(function* (
 
 const discoverEmptyWindowChatSessions = Effect.fnUntraced(function* (
   globalStorageDirs: string[],
-  context?: ProviderScanContext,
 ): Effect.fn.Return<ChatSessionSource[], Error> {
-  const signal = context?.signal
   const sources: ChatSessionSource[] = []
 
   for (const globalDir of globalStorageDirs) {
-    yield* checkScanAbort(signal)
     const chatSessionsDir = join(globalDir, 'emptyWindowChatSessions')
-    const files = yield* optionalDiscovery(readDirectoryEffect(chatSessionsDir, signal), [])
+    const files = yield* optionalDiscovery(readDirectoryEffect(chatSessionsDir), [])
 
     for (const file of files) {
-      yield* checkScanAbort(signal)
       if (!isChatSessionFile(file)) continue
       const path = join(chatSessionsDir, file)
-      const s = yield* optionalDiscovery(statEffect(path, signal), null)
+      const s = yield* optionalDiscovery(statEffect(path), null)
       if (!s?.isFile()) continue
       sources.push({
         path,
@@ -3958,28 +3897,23 @@ const discoverEmptyWindowChatSessions = Effect.fnUntraced(function* (
  */
 const discoverTranscriptSessions = Effect.fnUntraced(function* (
   workspaceStorageDirs: string[],
-  context?: ProviderScanContext,
 ): Effect.fn.Return<JsonlSessionSource[], Error> {
-  const signal = context?.signal
   const sources: JsonlSessionSource[] = []
 
   for (const wsDir of workspaceStorageDirs) {
-    yield* checkScanAbort(signal)
-    const hashDirs = yield* optionalDiscovery(readDirectoryEffect(wsDir, signal), [])
+    const hashDirs = yield* optionalDiscovery(readDirectoryEffect(wsDir), [])
 
     for (const hashDir of hashDirs) {
-      yield* checkScanAbort(signal)
       const chatSessionsDir = join(wsDir, hashDir, 'chatSessions')
-      if (yield* hasChatSessionFiles(chatSessionsDir, context)) continue
+      if (yield* hasChatSessionFiles(chatSessionsDir)) continue
 
       const transcriptsDir = join(wsDir, hashDir, 'GitHub.copilot-chat', 'transcripts')
-      const { project, workingDirectory } = yield* resolveWorkspaceProject(wsDir, hashDir, context)
-      const transcriptFiles = yield* optionalDiscovery(readDirectoryEffect(transcriptsDir, signal), [])
+      const { project, workingDirectory } = yield* resolveWorkspaceProject(wsDir, hashDir)
+      const transcriptFiles = yield* optionalDiscovery(readDirectoryEffect(transcriptsDir), [])
 
       for (const file of transcriptFiles) {
-        yield* checkScanAbort(signal)
         if (!file.endsWith('.jsonl')) continue
-        const s = yield* optionalDiscovery(statEffect(join(transcriptsDir, file), signal), null)
+        const s = yield* optionalDiscovery(statEffect(join(transcriptsDir, file)), null)
         if (!s?.isFile()) continue
         sources.push({
           path: join(transcriptsDir, file),
@@ -4095,42 +4029,35 @@ export function createCopilotProvider(
     return getCopilotSessionStoreDbCandidate(sessionStateDir, paths)
   }
 
-  const discoverEffect = Effect.fn('discoverCopilotSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    const signal = context?.signal
-    yield* checkScanAbort(signal)
+  const discoverEffect = Effect.fn('discoverCopilotSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
     const sources: SessionSource[] = []
 
     // Store first: its parser populates covered session/model keys before events.jsonl rollups.
-    sources.push(...(yield* discoverSessionStoreSessions(getSessionStorePath(), context)))
+    sources.push(...(yield* discoverSessionStoreSessions(getSessionStorePath())))
 
     // OTel carries richer token data and takes precedence over chat journals.
     const disableOtel = overrideFor(paths, 'WATCHTOWER_COPILOT_DISABLE_OTEL') === '1'
     let discoveredOtel = false
     if (!disableOtel) {
-      const dbPath = yield* findExistingFile(getAgentTracesDbCandidates(paths), signal)
+      const dbPath = yield* findExistingFile(getAgentTracesDbCandidates(paths))
       if (dbPath) {
-        const otelSources = yield* discoverOtelSessions(dbPath, context)
+        const otelSources = yield* discoverOtelSessions(dbPath)
         discoveredOtel = otelSources.length > 0
         sources.push(...otelSources)
       }
     }
 
-    sources.push(
-      ...(yield* discoverJsonlSessions(getCopilotSessionStateDir(sessionStateDir, paths), localSessionIds, context)),
-    )
+    sources.push(...(yield* discoverJsonlSessions(getCopilotSessionStateDir(sessionStateDir, paths), localSessionIds)))
     if (!discoveredOtel) {
-      sources.push(...(yield* discoverWorkspaceChatSessions(getWsDirs(), context)))
-      sources.push(...(yield* discoverEmptyWindowChatSessions(getGlobalDirs(), context)))
+      sources.push(...(yield* discoverWorkspaceChatSessions(getWsDirs())))
+      sources.push(...(yield* discoverEmptyWindowChatSessions(getGlobalDirs())))
     }
-    sources.push(...(yield* discoverTranscriptSessions(getWsDirs(), context)))
-    sources.push(...(yield* discoverJetBrainsSessions(getJetBrainsCopilotRoot(jetbrainsDir, paths), context)))
-    yield* checkScanAbort(signal)
+    sources.push(...(yield* discoverTranscriptSessions(getWsDirs())))
+    sources.push(...(yield* discoverJetBrainsSessions(getJetBrainsCopilotRoot(jetbrainsDir, paths))))
     return sources
   })
 
-  const discover = (context?: ProviderScanContext) => Effect.suspend(() => discoverEffect(context))
+  const discover = () => Effect.suspend(() => discoverEffect())
 
   return {
     name: 'copilot',
@@ -4156,7 +4083,6 @@ export function createCopilotProvider(
       _dateRange?: DateRange,
       context?: ProviderScanContext,
     ): SessionParser {
-      throwIfScanAborted(context?.signal)
       const parserContext: CopilotParserContext = {
         ...context,
         pricing: context?.pricing ?? captureScanPricing(),

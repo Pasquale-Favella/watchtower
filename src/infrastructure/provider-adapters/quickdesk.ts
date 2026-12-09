@@ -13,7 +13,7 @@ import * as Stream from 'effect/Stream'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
 import { blobToText, isSqliteAvailable } from '@/infrastructure/ingestion/sqlite.js'
@@ -157,12 +157,11 @@ function ordinaryFailureOr<A>(error: Error, fallback: A): Effect.Effect<A, Error
 
 const resolveProfileBases = Effect.fnUntraced(function* (
   quickworkHomeOverride?: string,
-  signal?: AbortSignal,
   paths?: AppPaths,
 ): Effect.fn.Return<ProfileBase[], Error> {
   const root = quickworkHome(quickworkHomeOverride, paths)
   const profilesPath = join(root, 'profiles.json')
-  const profilesContents = yield* scanIo(() => readFile(profilesPath, 'utf8'), signal).pipe(
+  const profilesContents = yield* scanIo(() => readFile(profilesPath, 'utf8')).pipe(
     Effect.catch(error => ordinaryFailureOr(error, null as string | null)),
   )
 
@@ -184,7 +183,7 @@ const resolveProfileBases = Effect.fnUntraced(function* (
 
       if (bases.length > 0) {
         const legacyDbPath = join(root, 'sessions', 'sessions.db')
-        if (!seenPaths.has(root) && (yield* isFile(legacyDbPath, signal))) {
+        if (!seenPaths.has(root) && (yield* isFile(legacyDbPath))) {
           bases.push({ path: root, profile: 'default' })
         }
         return bases
@@ -195,16 +194,13 @@ const resolveProfileBases = Effect.fnUntraced(function* (
   return [{ path: root, profile: 'default' }]
 })
 
-const isFile = Effect.fnUntraced(function* (path: string, signal?: AbortSignal): Effect.fn.Return<boolean, Error> {
-  const info = yield* scanIo(() => stat(path), signal).pipe(Effect.catch(error => ordinaryFailureOr(error, null)))
+const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  const info = yield* scanIo(() => stat(path)).pipe(Effect.catch(error => ordinaryFailureOr(error, null)))
   return info?.isFile() ?? false
 })
 
-const metricsFiles = Effect.fnUntraced(function* (
-  basePath: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<string[], Error> {
-  const entries = yield* scanIo(() => readdir(join(basePath, 'metrics'), { withFileTypes: true }), signal).pipe(
+const metricsFiles = Effect.fnUntraced(function* (basePath: string): Effect.fn.Return<string[], Error> {
+  const entries = yield* scanIo(() => readdir(join(basePath, 'metrics'), { withFileTypes: true })).pipe(
     Effect.catch(error => ordinaryFailureOr(error, [])),
   )
   return entries
@@ -215,13 +211,11 @@ const metricsFiles = Effect.fnUntraced(function* (
 
 const discoverSources = Effect.fnUntraced(function* (
   quickworkHomeOverride?: string,
-  signal?: AbortSignal,
   paths?: AppPaths,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
-  for (const base of yield* resolveProfileBases(quickworkHomeOverride, signal, paths)) {
-    yield* checkScanAbort(signal)
-    for (const metricsPath of yield* metricsFiles(base.path, signal)) {
+  for (const base of yield* resolveProfileBases(quickworkHomeOverride, paths)) {
+    for (const metricsPath of yield* metricsFiles(base.path)) {
       sources.push({
         path: metricsPath,
         project: base.profile,
@@ -231,7 +225,7 @@ const discoverSources = Effect.fnUntraced(function* (
       })
     }
     const dbPath = join(base.path, 'sessions', 'sessions.db')
-    if (yield* isFile(dbPath, signal)) {
+    if (yield* isFile(dbPath)) {
       sources.push({
         path: dbPath,
         project: base.profile,
@@ -376,12 +370,8 @@ function readDatabaseSnapshot(db: SqliteDatabase): DatabaseSnapshot {
   return { sessions, canEstimate: true }
 }
 
-const loadDatabaseSnapshot = Effect.fnUntraced(function* (
-  basePath: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<DatabaseSnapshot, Error> {
+const loadDatabaseSnapshot = Effect.fnUntraced(function* (basePath: string): Effect.fn.Return<DatabaseSnapshot, Error> {
   const empty: DatabaseSnapshot = { sessions: new Map(), canEstimate: false }
-  yield* checkScanAbort(signal)
   if (!isSqliteAvailable()) return empty
 
   const result = yield* Effect.result(
@@ -391,7 +381,6 @@ const loadDatabaseSnapshot = Effect.fnUntraced(function* (
       sqlite.close,
     ),
   )
-  yield* checkScanAbort(signal)
   if (Result.isFailure(result)) {
     if (isProviderDatabaseError(result.failure, 'close')) {
       return yield* Effect.fail(toError(result.failure.cause))
@@ -402,18 +391,14 @@ const loadDatabaseSnapshot = Effect.fnUntraced(function* (
   return result.success.success
 })
 
-const readMetricsRecords = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<MetricsRecord[], Error> {
-  const contents = yield* scanIo(() => readFile(path, 'utf8'), signal).pipe(
+const readMetricsRecords = Effect.fnUntraced(function* (path: string): Effect.fn.Return<MetricsRecord[], Error> {
+  const contents = yield* scanIo(() => readFile(path, 'utf8')).pipe(
     Effect.catch(error => ordinaryFailureOr(error, null as string | null)),
   )
   if (contents === null) return []
 
   const records: MetricsRecord[] = []
   for (const line of contents.split(/\r?\n/)) {
-    yield* checkScanAbort(signal)
     const trimmed = line.trim()
     if (!trimmed) continue
     const decoded = decodeMetricRecord(trimmed)
@@ -471,13 +456,11 @@ function metricsTimestamp(record: MetricRecord, path: string): string | null {
 
 const metricSessionIds = Effect.fnUntraced(function* (
   basePath: string,
-  signal?: AbortSignal,
-  readRecords: (path: string) => Effect.Effect<MetricsRecord[], Error> = path => readMetricsRecords(path, signal),
+  readRecords: (path: string) => Effect.Effect<MetricsRecord[], Error> = path => readMetricsRecords(path),
 ): Effect.fn.Return<Set<string>, Error> {
   const ids = new Set<string>()
-  for (const path of yield* metricsFiles(basePath, signal)) {
+  for (const path of yield* metricsFiles(basePath)) {
     for (const { record } of yield* readRecords(path)) {
-      yield* checkScanAbort(signal)
       if (!usageRecord(record)) continue
       const id = sessionId(record)
       if (id) ids.add(id)
@@ -488,39 +471,35 @@ const metricSessionIds = Effect.fnUntraced(function* (
 
 const allMetricSessionIds = Effect.fnUntraced(function* (
   quickworkHomeOverride: string | undefined,
-  signal?: AbortSignal,
   readRecords?: (path: string) => Effect.Effect<MetricsRecord[], Error>,
   paths?: AppPaths,
 ): Effect.fn.Return<Set<string>, Error> {
   const ids = new Set<string>()
-  for (const base of yield* resolveProfileBases(quickworkHomeOverride, signal, paths)) {
-    for (const id of yield* metricSessionIds(base.path, signal, readRecords)) ids.add(id)
+  for (const base of yield* resolveProfileBases(quickworkHomeOverride, paths)) {
+    for (const id of yield* metricSessionIds(base.path, readRecords)) ids.add(id)
   }
   return ids
 })
 
 /** Lazy decoded reads shared only by the current scan's parsers. */
-export const createQuickdeskScanData = Effect.fnUntraced(function* (
-  signal?: AbortSignal,
-): Effect.fn.Return<QuickdeskScanData> {
+export const createQuickdeskScanData = Effect.fnUntraced(function* (): Effect.fn.Return<QuickdeskScanData> {
   const metrics = yield* Cache.make({
     capacity: Infinity,
-    lookup: (path: string) => readMetricsRecords(path, signal),
+    lookup: (path: string) => readMetricsRecords(path),
   })
   const snapshots = yield* Cache.make({
     capacity: Infinity,
-    lookup: (basePath: string) => loadDatabaseSnapshot(basePath, signal),
+    lookup: (basePath: string) => loadDatabaseSnapshot(basePath),
   })
-  const readMetrics = (path: string): Effect.Effect<MetricsRecord[], Error> =>
-    checkScanAbort(signal).pipe(Effect.andThen(Cache.get(metrics, path)))
+  const readMetrics = (path: string): Effect.Effect<MetricsRecord[], Error> => Cache.get(metrics, path)
   const meteredSessions = yield* Cache.make({
     capacity: Infinity,
-    lookup: (root: string) => allMetricSessionIds(root, signal, readMetrics),
+    lookup: (root: string) => allMetricSessionIds(root, readMetrics),
   })
   return {
     readMetrics,
-    readSnapshot: basePath => checkScanAbort(signal).pipe(Effect.andThen(Cache.get(snapshots, basePath))),
-    readMeteredSessions: root => checkScanAbort(signal).pipe(Effect.andThen(Cache.get(meteredSessions, root))),
+    readSnapshot: basePath => Cache.get(snapshots, basePath),
+    readMeteredSessions: root => Cache.get(meteredSessions, root),
   }
 })
 
@@ -544,27 +523,21 @@ function commonCallFields(source: SessionSource, basePath: string) {
   }
 }
 
-function createMetricsParser(
-  source: SessionSource,
-  seenKeys: Set<string>,
-  pricing: ScanPricing,
-  signal?: AbortSignal,
-): SessionParser {
+function createMetricsParser(source: SessionSource, seenKeys: Set<string>, pricing: ScanPricing): SessionParser {
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
     Stream.unwrap(
       Effect.gen(function* () {
         const scanData = Option.getOrUndefined(yield* Effect.serviceOption(QuickdeskScanReads))
-        const records = yield* scanData?.readMetrics(source.path) ?? readMetricsRecords(source.path, signal)
+        const records = yield* scanData?.readMetrics(source.path) ?? readMetricsRecords(source.path)
         const basePath = basePathFor(source)
         const linkedTools = collectMetricTools(records)
-        const snapshot = yield* scanData?.readSnapshot(basePath) ?? loadDatabaseSnapshot(basePath, signal)
+        const snapshot = yield* scanData?.readSnapshot(basePath) ?? loadDatabaseSnapshot(basePath)
         const fileId = basename(source.path)
 
         return Stream.fromIterable(records).pipe(
           Stream.mapEffect(
             ({ record }) =>
               Effect.gen(function* () {
-                yield* checkScanAbort(signal)
                 if (!usageRecord(record)) return null
                 const model = stringValue(record.Model)
                 const inputTokens = nonNegativeNumber(record.InputTokens)
@@ -625,7 +598,6 @@ function createDatabaseParser(
   seenKeys: Set<string>,
   pricing: ScanPricing,
   quickworkHomeOverride?: string,
-  signal?: AbortSignal,
   paths?: AppPaths,
 ): SessionParser {
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
@@ -633,16 +605,15 @@ function createDatabaseParser(
       Effect.gen(function* () {
         const scanData = Option.getOrUndefined(yield* Effect.serviceOption(QuickdeskScanReads))
         const basePath = basePathFor(source)
-        const snapshot = yield* scanData?.readSnapshot(basePath) ?? loadDatabaseSnapshot(basePath, signal)
+        const snapshot = yield* scanData?.readSnapshot(basePath) ?? loadDatabaseSnapshot(basePath)
         if (!snapshot.canEstimate) return Stream.empty
         const meteredSessions = yield* scanData?.readMeteredSessions(quickworkHome(quickworkHomeOverride, paths)) ??
-          allMetricSessionIds(quickworkHomeOverride, signal, undefined, paths)
+          allMetricSessionIds(quickworkHomeOverride, undefined, paths)
 
         return Stream.fromIterable(snapshot.sessions.values()).pipe(
           Stream.mapEffect(
             metadata =>
               Effect.gen(function* () {
-                yield* checkScanAbort(signal)
                 if (metadata.deleted || meteredSessions.has(metadata.id) || metadata.createdAt === undefined)
                   return null
                 const createdAtSeconds =
@@ -690,12 +661,8 @@ function createDatabaseParser(
 }
 
 export function createQuickdeskProvider(quickworkHomeOverride?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverQuickdeskSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
-    const sources = yield* discoverSources(quickworkHomeOverride, context?.signal, paths)
-    yield* checkScanAbort(context?.signal)
+  const discoverEffect = Effect.fn('discoverQuickdeskSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
+    const sources = yield* discoverSources(quickworkHomeOverride, paths)
     return sources
   })
 
@@ -714,7 +681,7 @@ export function createQuickdeskProvider(quickworkHomeOverride?: string, paths?: 
     },
 
     probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
-      return resolveProfileBases(quickworkHomeOverride, undefined, paths).pipe(
+      return resolveProfileBases(quickworkHomeOverride, paths).pipe(
         Effect.map(bases => bases.map(base => ({ path: base.path, label: base.profile }))),
       )
     },
@@ -729,8 +696,8 @@ export function createQuickdeskProvider(quickworkHomeOverride?: string, paths?: 
     ): SessionParser {
       const pricing = context?.pricing ?? captureScanPricing()
       return source.sourceId === 'sessions-db' || basename(source.path) === 'sessions.db'
-        ? createDatabaseParser(source, seenKeys, pricing, quickworkHomeOverride, context?.signal, paths)
-        : createMetricsParser(source, seenKeys, pricing, context?.signal)
+        ? createDatabaseParser(source, seenKeys, pricing, quickworkHomeOverride, paths)
+        : createMetricsParser(source, seenKeys, pricing)
     },
   }
 }

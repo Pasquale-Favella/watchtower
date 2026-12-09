@@ -12,57 +12,12 @@ import { captureScanPricing, loadPricingEffect } from '@/infrastructure/pricing/
 import type { DeltaHandler } from '@/infrastructure/ingestion/parser.js'
 import { parseAllSessionsEffect } from '@/infrastructure/ingestion/parser.js'
 import type { ProviderScanServices } from '@/infrastructure/provider-adapters/types.js'
-import { abortedScanError, ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 
 export type { PerProviderPort, ScanMetadata, ScanOptions, ScanProgress, ScanStage } from '@/shared/schemas/scan.js'
 export { ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 
 type ScanDurationOutcome = 'success' | 'aborted' | 'failed'
-
-interface OwnedScanPromise<A> {
-  readonly promise: Promise<A>
-  readonly drain: Promise<void>
-  readonly controller: AbortController
-  settled: boolean
-}
-
-/** Starts the parser only after its per-run stop signal has an owner. */
-export function runOwnedScanPromise<A>(
-  start: (signal: AbortSignal) => Promise<A>,
-): Effect.Effect<A, ScanAbortedError | Error> {
-  return Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const controller = new AbortController()
-      const promise = Promise.resolve().then(() =>
-        controller.signal.aborted ? Promise.reject(abortedScanError()) : start(controller.signal),
-      )
-      const owned: OwnedScanPromise<A> = {
-        promise,
-        controller,
-        settled: false,
-        drain: promise.then(
-          () => {
-            owned.settled = true
-          },
-          () => {
-            owned.settled = true
-          },
-        ),
-      }
-      return owned
-    }),
-    owned =>
-      Effect.tryPromise({
-        try: () => owned.promise,
-        catch: cause => cause as ScanAbortedError | Error,
-      }),
-    owned =>
-      Effect.promise(() => {
-        if (!owned.settled) owned.controller.abort(abortedScanError())
-        return owned.drain
-      }),
-  )
-}
 
 function isScanAbortedError(err: unknown): boolean {
   if (err instanceof ScanAbortedError) return true
@@ -71,8 +26,8 @@ function isScanAbortedError(err: unknown): boolean {
 
 /** Maps a finished scan `Exit` to the duration-counter outcome label
  * (labels only, no payloads). Success → `success`; failure whose cause
- * contains `ScanAbortedError` (typed abort) or an interruption (fiber abort
- * rides the flag) → `aborted`; every other failure or defect → `failed`.
+ * contains `ScanAbortedError` (typed abort) or an interruption (scan:abort
+ * interrupts the scan fiber) → `aborted`; every other failure or defect → `failed`.
  * Defects stay in `Cause` — this only reads the exit for the label, never
  * converts. Pure (unit-testable via `Exit`). */
 function outcomeForScanExit(exit: Exit.Exit<unknown, unknown>): ScanDurationOutcome {
@@ -126,7 +81,6 @@ const settledCount = (row: PerProviderPort): number => row.ported + row.unchange
 export const runScan = Effect.fnUntraced(function* (
   options: ScanOptions,
   onProgress?: (progress: ScanProgress) => void,
-  abort?: { isAborted(): boolean },
   onDelta?: DeltaHandler,
   providerServices: ProviderScanServices = {},
 ): Effect.fn.Return<ScanMetadata, ScanAbortedError | Error, HttpFetch | Env | OperationalLog | FileSystem.FileSystem> {
@@ -156,8 +110,6 @@ export const runScan = Effect.fnUntraced(function* (
       return row
     }
 
-    let aborted = false
-
     // Per-provider parse ticks feed the splash's live provider list: the first
     // settled file announces a provider, then every PROVIDER_TICK_EVERY files
     // advance its count — bounded IPC chatter even on a cold multi-thousand-file
@@ -172,10 +124,6 @@ export const runScan = Effect.fnUntraced(function* (
     // Delta counting and ledger ingestion stay in the parser's fiber.
     const countingDelta: DeltaHandler | undefined = onDelta
       ? Effect.fnUntraced(function* (delta): Effect.fn.Return<void, Error> {
-          if (abort?.isAborted()) {
-            aborted = true
-            return yield* abortedScanError()
-          }
           const row = ensureProvider(delta.provider)
           if (delta.cachedFile.failed) {
             // failed files are counted but never forwarded: scan metadata knows
@@ -198,38 +146,13 @@ export const runScan = Effect.fnUntraced(function* (
       ensureProvider(provider).unparsed += count
     }
 
-    // The parser workflow composes in Effect. This one process-boundary adapter
-    // supplies the AbortSignal expected by existing native provider APIs and
-    // keeps ownership until those cooperative APIs and callbacks have settled.
-    let parserCompleted = false
-    yield* Effect.acquireUseRelease(
-      Effect.sync(() => new AbortController()),
-      controller =>
-        Effect.gen(function* () {
-          yield* parseAllSessionsEffect(
-            options.range,
-            options.provider,
-            countingDelta,
-            onUnparsed,
-            controller.signal,
-            { ...providerServices, pricing },
-            () => controller.abort(abortedScanError()),
-          )
-          parserCompleted = true
-        }),
-      controller =>
-        Effect.sync(() => {
-          if (!parserCompleted && !controller.signal.aborted) controller.abort(abortedScanError())
-        }),
-    )
-
-    if (onDelta && abort?.isAborted()) {
-      aborted = true
-      // Effect-native typed failure (NOT `throw`, which would be a defect):
-      // always `return yield*` per AGENTS.md so `catchTag('ScanAbortedError')`
-      // downstream sees the `_tag`.
-      return yield* abortedScanError()
-    }
+    // Cancellation is interruption of the fiber running this scan: the parser,
+    // its provider adapters and the delta handler stop at their next Effect
+    // operation, and native IO leaves settle before the interruption lands.
+    yield* parseAllSessionsEffect(options.range, options.provider, countingDelta, onUnparsed, {
+      ...providerServices,
+      pricing,
+    })
 
     const providerRows: PerProviderPort[] = [...perProvider.values()].sort((a, b) =>
       a.provider.localeCompare(b.provider),
@@ -254,7 +177,7 @@ export const runScan = Effect.fnUntraced(function* (
       unchangedFiles,
       failedFiles,
       perProvider: providerRows,
-      aborted,
+      aborted: false,
     }
   }).pipe(
     // Duration filing for every completion (success/abort/failure + interruption):

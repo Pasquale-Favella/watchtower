@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { Cause, Effect, Exit, Option, Stream } from 'effect'
+import { Effect, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const hooks = vi.hoisted(() => ({
@@ -40,12 +40,11 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import type { ParsedProviderCall, Provider, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
 import { createZcodeProvider } from '../src/infrastructure/provider-adapters/zcode.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
 let dbPath = ''
@@ -110,8 +109,8 @@ function insertUsage(
   }
 }
 
-function parser(seen = new Set<string>(), signal?: AbortSignal, pricing?: ScanPricing): SessionParser {
-  const context = signal || pricing ? { ...(signal ? { signal } : {}), ...(pricing ? { pricing } : {}) } : undefined
+function parser(seen = new Set<string>(), pricing?: ScanPricing): SessionParser {
+  const context = pricing ? { pricing } : undefined
   return createZcodeProvider(dbPath).createSessionParser(
     { path: `${dbPath}:session-1`, project: 'project', provider: 'zcode' },
     seen,
@@ -120,9 +119,9 @@ function parser(seen = new Set<string>(), signal?: AbortSignal, pricing?: ScanPr
   )
 }
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal) {
+function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('ZCode Effect discovery is unavailable')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 async function collect(value: SessionParser): Promise<ParsedProviderCall[]> {
@@ -208,7 +207,7 @@ describe('ZCode Effect provider', () => {
       calculateLocalModelSavings: () => null,
     } satisfies ScanPricing
     const seen = new Set<string>()
-    const parseStream = parser(seen, undefined, pricing).parseStream
+    const parseStream = parser(seen, pricing).parseStream
     if (!parseStream) throw new Error('ZCode parser has no native Stream')
     const stream = parseStream()
     const first = await Effect.runPromise(Stream.runHead(stream))
@@ -227,7 +226,7 @@ describe('ZCode Effect provider', () => {
       },
       calculateLocalModelSavings: () => null,
     } satisfies ScanPricing
-    await expect(collect(parser(seen, undefined, pricing))).rejects.toThrow('pricing failed')
+    await expect(collect(parser(seen, pricing))).rejects.toThrow('pricing failed')
     expect(seen).toEqual(new Set(['zcode:pricing-fails']))
   })
 
@@ -235,17 +234,6 @@ describe('ZCode Effect provider', () => {
     insertUsage('malformed', 'turn-1', 'not-a-number', 1, 0, 0, 0, 1, null)
     insertUsage('valid', 'turn-2', 5, 1, 0, 0, 0, 2, null)
     expect((await collect(parser())).map(call => call.deduplicationKey)).toEqual(['zcode:valid'])
-  })
-
-  it('retains the caller abort error and closes the connection on failure', async () => {
-    insertUsage('one', null, 1, 1, 0, 0, 0, 1, null)
-    const controller = new AbortController()
-    const aborted = new ScanAbortedError({ message: 'caller stopped' })
-    controller.abort(aborted)
-    const result = await Effect.runPromiseExit(collectStream(parser(new Set(), controller.signal)))
-    expect(Exit.isFailure(result)).toBe(true)
-    if (Exit.isFailure(result)) expect(Option.getOrThrow(Cause.findErrorOption(result.cause))).toBe(aborted)
-    expect(hooks.closed).toBe(0)
   })
 
   it('keeps SQL and close failures in the Effect error channel', async () => {
@@ -258,8 +246,3 @@ describe('ZCode Effect provider', () => {
     await expect(collect(parser())).rejects.toThrow('close failed')
   })
 })
-
-function collectStream(value: SessionParser) {
-  if (!value.parseStream) throw new Error('ZCode parser has no native Stream')
-  return Stream.runCollect(value.parseStream())
-}

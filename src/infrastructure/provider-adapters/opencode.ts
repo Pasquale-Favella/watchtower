@@ -91,10 +91,10 @@ export function getSqliteConfig(dataDir?: string, paths?: AppPaths): SqliteProvi
 export function createOpenCodeProvider(dataDir?: string, paths?: AppPaths): Provider {
   const sqliteConfig = getSqliteConfig(dataDir, paths)
   const resolvedDataDir = getDataDir(dataDir, paths)
-  const discoverEffect = (context?: ProviderScanContext) =>
+  const discoverEffect = () =>
     Effect.gen(function* () {
-      const fileSessions = yield* discoverOpenCodeFileSessionsEffect(resolvedDataDir, 'opencode', context)
-      const sqliteSessions = yield* discoverSqliteSessionsEffect(sqliteConfig, context)
+      const fileSessions = yield* discoverOpenCodeFileSessionsEffect(resolvedDataDir, 'opencode')
+      const sqliteSessions = yield* discoverSqliteSessionsEffect(sqliteConfig)
       return [...fileSessions, ...sqliteSessions]
     })
 
@@ -124,8 +124,8 @@ export function createOpenCodeProvider(dataDir?: string, paths?: AppPaths): Prov
       return Effect.succeed([{ path: resolvedDataDir, label: 'data' }])
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext) {
-      return discoverEffect(context)
+    discoverSessionsEffect() {
+      return discoverEffect()
     },
 
     createSessionParser(

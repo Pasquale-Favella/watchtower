@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { Effect, Stream } from 'effect'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
+import { afterEach, vi } from 'vitest'
+
+import { describe, expect, it } from './support/effect.js'
 
 const sqliteHooks = vi.hoisted(() => ({ failPath: '', queryFailure: undefined as Error | undefined }))
 
@@ -27,7 +29,6 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
 
 import { createCopilotProvider } from '../src/infrastructure/provider-adapters/copilot.js'
 import type { ParsedProviderCall, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 
 let root = ''
 let closeSpy: ReturnType<typeof vi.spyOn> | undefined
@@ -153,24 +154,29 @@ describe('Copilot SQLite Effect parsers', () => {
     expect(closeSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('closes the acquired database when parsing is aborted after a yielded call', async () => {
-    const path = tempPath('agent-traces-abort.db')
-    makeOtel(path)
-    countDatabaseCloses()
-    const controller = new AbortController()
-    const parser = createCopilotProvider().createSessionParser(source(path, 'otel'), new Set(), undefined, {
-      signal: controller.signal,
-    })
-    if (!parser.parseStream) throw new Error('Copilot parser has no Effect stream')
-    const iterator = Stream.toAsyncIterable(parser.parseStream())[Symbol.asyncIterator]()
-    const first = await iterator.next()
-    expect(first.done).toBe(false)
-    controller.abort()
+  it.effect('closes the acquired database when parsing is interrupted after a yielded call', () =>
+    Effect.gen(function* () {
+      const path = tempPath('agent-traces-interrupt.db')
+      makeOtel(path)
+      countDatabaseCloses()
+      const parser = createCopilotProvider().createSessionParser(source(path, 'otel'), new Set())
+      if (!parser.parseStream) throw new Error('Copilot parser has no Effect stream')
+      const emitted = yield* Deferred.make<undefined>()
+      // The consumer parks on the first call, so the interruption lands while the database is held.
+      const parsing = yield* parser.parseStream().pipe(
+        Stream.tap(() => Deferred.succeed(emitted, undefined).pipe(Effect.andThen(Effect.never))),
+        Stream.runCollect,
+        Effect.forkChild,
+      )
+      yield* Deferred.await(emitted)
+      expect(closeSpy).not.toHaveBeenCalled()
 
-    await expect(iterator.next()).rejects.toBeInstanceOf(ScanAbortedError)
-    await iterator.return?.()
-    expect(closeSpy).toHaveBeenCalledTimes(1)
-  })
+      yield* Fiber.interrupt(parsing)
+      const exit = yield* Fiber.await(parsing)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+    }),
+  )
 
   it('keeps native SQLite query errors in the stream error channel and closes once', async () => {
     const path = tempPath('query-error.db')

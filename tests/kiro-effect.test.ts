@@ -17,10 +17,10 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { createKiroProvider } from '../src/infrastructure/provider-adapters/kiro.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
 
 const roots: string[] = []
@@ -41,9 +41,9 @@ function parserStream(parser: SessionParser): NonNullable<SessionParser['parseSt
   return parser.parseStream
 }
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal) {
+function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Kiro provider did not expose native discovery')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 async function collect(parser: SessionParser) {
@@ -115,16 +115,6 @@ describe('Kiro native Effect provider', () => {
         timestamp: stamp,
       },
     ])
-  })
-
-  it('fails discovery when the supplied scan signal is already aborted', async () => {
-    const controller = new AbortController()
-    controller.abort()
-    await expect(
-      Effect.runPromise(nativeDiscovery(createKiroProvider(tempDir()), controller.signal)),
-    ).rejects.toMatchObject({
-      _tag: 'ScanAbortedError',
-    })
   })
 
   it('omits a workspace call with a malformed selected model and reports it to the tally hook', async () => {

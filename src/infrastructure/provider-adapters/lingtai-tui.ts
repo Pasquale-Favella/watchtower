@@ -13,7 +13,7 @@ import { billableOutputTokens } from '@/core/ingestion/normalization/billable-ou
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -149,19 +149,16 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause))
 }
 
-function readJsonEffect(path: string, signal?: AbortSignal): Effect.Effect<unknown | null, Error> {
-  return scanIo(() => readFile(path, 'utf-8'), signal).pipe(
+function readJsonEffect(path: string): Effect.Effect<unknown | null, Error> {
+  return scanIo(() => readFile(path, 'utf-8')).pipe(
     Effect.map(parseJson),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
 }
 
-function readAgentManifestEffect(
-  agentDir: string,
-  signal?: AbortSignal,
-): Effect.Effect<LingTaiAgentManifest | null, Error> {
+function readAgentManifestEffect(agentDir: string): Effect.Effect<LingTaiAgentManifest | null, Error> {
   return Effect.gen(function* () {
-    const parsed = yield* readJsonEffect(join(agentDir, '.agent.json'), signal)
+    const parsed = yield* readJsonEffect(join(agentDir, '.agent.json'))
     const decoded = decodeManifest(parsed)
     if (Result.isFailure(decoded)) return null
 
@@ -179,20 +176,19 @@ function readAgentManifestEffect(
   })
 }
 
-function readDirectoryEntriesEffect(path: string, signal?: AbortSignal): Effect.Effect<Dirent[] | null, Error> {
-  return scanIo(() => readdir(path, { withFileTypes: true }), signal).pipe(
+function readDirectoryEntriesEffect(path: string): Effect.Effect<Dirent[] | null, Error> {
+  return scanIo(() => readdir(path, { withFileTypes: true })).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
 }
 
-function readRegisteredProjectPathsEffect(globalDir: string, signal?: AbortSignal): Effect.Effect<string[], Error> {
+function readRegisteredProjectPathsEffect(globalDir: string): Effect.Effect<string[], Error> {
   return Effect.gen(function* () {
     const projects: string[] = []
-    const registryRaw = yield* scanIo(() => readFile(join(globalDir, 'registry.jsonl'), 'utf-8'), signal).pipe(
+    const registryRaw = yield* scanIo(() => readFile(join(globalDir, 'registry.jsonl'), 'utf-8')).pipe(
       Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(''))),
     )
     for (const line of registryRaw.split(/\r?\n/)) {
-      yield* checkScanAbort(signal)
       if (!line.trim()) continue
       const parsed = parseJson(line)
       const decoded = decodeRegistryEntry(parsed)
@@ -202,11 +198,10 @@ function readRegisteredProjectPathsEffect(globalDir: string, signal?: AbortSigna
     }
 
     const briefDir = join(globalDir, 'brief', 'projects')
-    const entries = yield* readDirectoryEntriesEffect(briefDir, signal)
+    const entries = yield* readDirectoryEntriesEffect(briefDir)
     for (const entry of entries ?? []) {
-      yield* checkScanAbort(signal)
       if (!entry.isDirectory()) continue
-      const meta = yield* readJsonEffect(join(briefDir, entry.name, 'meta.json'), signal)
+      const meta = yield* readJsonEffect(join(briefDir, entry.name, 'meta.json'))
       const decoded = decodeProjectMeta(meta)
       if (Result.isFailure(decoded)) continue
       const path = stringField(decoded.success, 'project_path')
@@ -228,9 +223,9 @@ function cwdLingTaiHomes(cwd: string): string[] {
   return homes
 }
 
-function existingDirEffect(path: string, signal?: AbortSignal): Effect.Effect<string | null, Error> {
+function existingDirEffect(path: string): Effect.Effect<string | null, Error> {
   const resolved = resolve(expandHome(path))
-  return scanIo(() => stat(resolved), signal).pipe(
+  return scanIo(() => stat(resolved)).pipe(
     Effect.map(info => (info.isDirectory() ? resolved : null)),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
@@ -241,8 +236,6 @@ const getLingTaiHomesEffect = Effect.fnUntraced(function* (
   context?: ProviderScanContext,
   paths?: AppPaths,
 ): Effect.fn.Return<LingTaiHome[], Error> {
-  const signal = context?.signal
-  yield* checkScanAbort(signal)
   const explicit = splitPathList(
     options.lingtaiHomeOverride ?? overrideFor(paths, 'LINGTAI_HOME') ?? overrideFor(paths, 'LINGTAI_TUI_HOME'),
   )
@@ -251,7 +244,7 @@ const getLingTaiHomesEffect = Effect.fnUntraced(function* (
   if (explicit.length > 0) {
     candidates = explicit
   } else {
-    const registeredPaths = yield* readRegisteredProjectPathsEffect(getLingTaiGlobalDir(options, paths), signal)
+    const registeredPaths = yield* readRegisteredProjectPathsEffect(getLingTaiGlobalDir(options, paths))
     candidates = [
       defaultHome,
       ...registeredPaths.map(project => join(project, '.lingtai')),
@@ -262,8 +255,7 @@ const getLingTaiHomesEffect = Effect.fnUntraced(function* (
   const seen = new Set<string>()
   const homes: LingTaiHome[] = []
   for (const candidate of candidates) {
-    yield* checkScanAbort(signal)
-    const path = yield* existingDirEffect(candidate, signal)
+    const path = yield* existingDirEffect(candidate)
     if (!path || seen.has(path)) continue
     seen.add(path)
     homes.push({ path, projectPrefix: explicit.length ? undefined : projectPrefixFromHome(path, defaultHome) })
@@ -335,21 +327,20 @@ function activityForSource(sourceLabel: string): { userMessage: string; tools: s
   }
 }
 
-function discoverLedgersInHomeEffect(home: LingTaiHome, signal?: AbortSignal): Effect.Effect<SessionSource[], Error> {
+function discoverLedgersInHomeEffect(home: LingTaiHome): Effect.Effect<SessionSource[], Error> {
   return Effect.gen(function* () {
-    const entries = yield* readDirectoryEntriesEffect(home.path, signal)
+    const entries = yield* readDirectoryEntriesEffect(home.path)
     const sources: SessionSource[] = []
     for (const entry of entries ?? []) {
-      yield* checkScanAbort(signal)
       if (!entry.isDirectory()) continue
       const agentDir = join(home.path, entry.name)
       const ledgerPath = join(agentDir, 'logs', 'token_ledger.jsonl')
-      const ledgerStat = yield* scanIo(() => stat(ledgerPath), signal).pipe(
+      const ledgerStat = yield* scanIo(() => stat(ledgerPath)).pipe(
         Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
       )
       if (!ledgerStat?.isFile()) continue
 
-      const manifest = yield* readAgentManifestEffect(agentDir, signal)
+      const manifest = yield* readAgentManifestEffect(agentDir)
       sources.push({
         path: ledgerPath,
         project: projectFromManifest(manifest, entry.name, home.projectPrefix),
@@ -360,13 +351,12 @@ function discoverLedgersInHomeEffect(home: LingTaiHome, signal?: AbortSignal): E
   })
 }
 
-function discoverLedgersEffect(homes: LingTaiHome[], signal?: AbortSignal): Effect.Effect<SessionSource[], Error> {
+function discoverLedgersEffect(homes: LingTaiHome[]): Effect.Effect<SessionSource[], Error> {
   return Effect.gen(function* () {
     const sources: SessionSource[] = []
     const seen = new Set<string>()
     for (const home of homes) {
-      yield* checkScanAbort(signal)
-      for (const source of yield* discoverLedgersInHomeEffect(home, signal)) {
+      for (const source of yield* discoverLedgersInHomeEffect(home)) {
         if (seen.has(source.path)) continue
         seen.add(source.path)
         sources.push(source)
@@ -378,14 +368,11 @@ function discoverLedgersEffect(homes: LingTaiHome[], signal?: AbortSignal): Effe
 
 function createParser(source: SessionSource, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(signal)
         const agentDir = agentDirFromLedgerPath(source.path)
-        const manifest = yield* readAgentManifestEffect(agentDir, signal)
-        yield* checkScanAbort(signal)
+        const manifest = yield* readAgentManifestEffect(agentDir)
         const agentId = manifest?.agent_id ?? basename(agentDir)
         const fallbackModel = manifest?.llm?.model ?? 'unknown'
         const fallbackEndpoint = manifest?.llm?.base_url ?? ''
@@ -393,10 +380,9 @@ function createParser(source: SessionSource, context?: ProviderScanContext): Ses
         const projectPath = agentDir
         let lineNo = 0
 
-        return readSessionLinesStream(source.path, undefined, signal ? { signal } : {}).pipe(
+        return readSessionLinesStream(source.path).pipe(
           Stream.mapEffect(line =>
             Effect.gen(function* () {
-              yield* checkScanAbort(signal)
               lineNo += 1
               const entry = parseLedgerLine(line)
               if (!entry) return Result.fail(undefined)
@@ -469,7 +455,6 @@ function createParser(source: SessionSource, context?: ProviderScanContext): Ses
                 project,
                 projectPath,
               }
-              yield* checkScanAbort(signal)
               return Result.succeed(call)
             }),
           ),
@@ -488,7 +473,7 @@ export function createLingTaiTuiProvider(options?: string | LingTaiProviderOptio
   const discoverEffect = (context?: ProviderScanContext) =>
     Effect.gen(function* () {
       const homes = yield* getLingTaiHomesEffect(providerOptions, context, paths)
-      return yield* discoverLedgersEffect(homes, context?.signal)
+      return yield* discoverLedgersEffect(homes)
     })
 
   return {

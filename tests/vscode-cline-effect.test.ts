@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { createClineProvider } from '../src/infrastructure/provider-adapters/cline.js'
 import { createIBMBobProvider } from '../src/infrastructure/provider-adapters/ibm-bob.js'
@@ -13,8 +14,6 @@ import { createKiloCodeProvider } from '../src/infrastructure/provider-adapters/
 import { createRooCodeProvider } from '../src/infrastructure/provider-adapters/roo-code.js'
 import type { Provider, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { createClineParser } from '../src/infrastructure/provider-adapters/vscode-cline-parser.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 const tempDirs: string[] = []
 
@@ -37,11 +36,9 @@ function makeTask(baseDir: string, taskId: string, messages: unknown[], history:
   return taskDir
 }
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal): Promise<SessionSource[]> {
+function nativeDiscovery(provider: Provider): Promise<SessionSource[]> {
   if (!provider.discoverSessionsEffect) throw new Error(`${provider.name} has no native discovery`)
-  return Effect.runPromise(
-    provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer)),
-  )
+  return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer)))
 }
 
 describe('VS Code Cline family Effect provider', () => {
@@ -260,38 +257,5 @@ describe('VS Code Cline family Effect provider', () => {
         workingDirectory: '/workspace/kilo',
       },
     ])
-  })
-
-  it('preserves cancellation reasons at parser and discovery boundaries', async () => {
-    const base = tempDir()
-    const taskDir = makeTask(base, 'task-1', [
-      { type: 'say', say: 'api_req_started', text: JSON.stringify({ tokensIn: 1, tokensOut: 0 }) },
-    ])
-    const abortReason = new ScanAbortedError({ message: 'stop Cline parse' })
-    const controller = new AbortController()
-    const pricing: ScanPricing = {
-      calculateCost: () => {
-        controller.abort(abortReason)
-        return 5
-      },
-      calculateLocalModelSavings: () => null,
-    }
-    const parser = createClineParser(
-      { path: taskDir, project: 'Cline', provider: 'cline' },
-      new Set(),
-      'cline',
-      'cline-auto',
-      pricing,
-      { signal: controller.signal },
-    )
-    if (!parser.parseStream) throw new Error('Cline parser has no native Stream')
-
-    const exit = await Effect.runPromiseExit(Stream.runCollect(parser.parseStream()).pipe(Effect.provide(Env.layer)))
-    expect(Exit.isFailure(exit)).toBe(true)
-    if (Exit.isFailure(exit)) expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBe(abortReason)
-
-    const alreadyAborted = new AbortController()
-    alreadyAborted.abort(abortReason)
-    await expect(nativeDiscovery(createRooCodeProvider(base), alreadyAborted.signal)).rejects.toBe(abortReason)
   })
 })

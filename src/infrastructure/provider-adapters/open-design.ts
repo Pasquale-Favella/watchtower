@@ -11,7 +11,7 @@ import { billableOutputTokens } from '@/core/ingestion/normalization/billable-ou
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
@@ -114,8 +114,8 @@ function namespaceFromRunsDir(runsDir: string): string {
   return namespaceFromDataDir(dirname(runsDir))
 }
 
-function statFile(path: string, signal?: AbortSignal): Effect.Effect<boolean, Error> {
-  return scanIo(() => stat(path), signal).pipe(
+function statFile(path: string): Effect.Effect<boolean, Error> {
+  return scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
   )
@@ -124,15 +124,13 @@ function statFile(path: string, signal?: AbortSignal): Effect.Effect<boolean, Er
 const discoverRunsDir = Effect.fnUntraced(function* (
   runsDir: string,
   project: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
-  const runDirs = yield* readDirectoryOrEmpty(runsDir, signal)
+  const runDirs = yield* readDirectoryOrEmpty(runsDir)
 
   for (const runDir of runDirs) {
-    yield* checkScanAbort(signal)
     const eventsPath = join(runsDir, runDir, 'events.jsonl')
-    if (!(yield* statFile(eventsPath, signal))) continue
+    if (!(yield* statFile(eventsPath))) continue
     sources.push({ path: eventsPath, project, provider: PROVIDER_NAME })
   }
 
@@ -141,14 +139,12 @@ const discoverRunsDir = Effect.fnUntraced(function* (
 
 const discoverNamespacesDir = Effect.fnUntraced(function* (
   namespacesDir: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
-  const namespaces = yield* readDirectoryOrEmpty(namespacesDir, signal)
+  const namespaces = yield* readDirectoryOrEmpty(namespacesDir)
 
   for (const ns of namespaces) {
-    yield* checkScanAbort(signal)
-    sources.push(...(yield* discoverRunsDir(join(namespacesDir, ns, 'data', 'runs'), ns, signal)))
+    sources.push(...(yield* discoverRunsDir(join(namespacesDir, ns, 'data', 'runs'), ns)))
   }
 
   return sources
@@ -167,44 +163,33 @@ function dedupeSources(sources: SessionSource[]): SessionSource[] {
 
 const discoverOpenDesignSessionsEffect = Effect.fn('discoverOpenDesignSessions')(function* (
   baseDir: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkScanAbort(signal)
   const baseName = basename(baseDir)
-  if (baseName === 'runs') return yield* discoverRunsDir(baseDir, namespaceFromRunsDir(baseDir), signal)
+  if (baseName === 'runs') return yield* discoverRunsDir(baseDir, namespaceFromRunsDir(baseDir))
   if (baseName === 'data') {
-    return yield* discoverRunsDir(join(baseDir, 'runs'), namespaceFromDataDir(baseDir), signal)
+    return yield* discoverRunsDir(join(baseDir, 'runs'), namespaceFromDataDir(baseDir))
   }
 
   const project = baseName || PROVIDER_NAME
   const sources = [
-    ...(yield* discoverRunsDir(join(baseDir, 'data', 'runs'), project, signal)),
-    ...(yield* discoverRunsDir(join(baseDir, 'runs'), project, signal)),
-    ...(yield* discoverNamespacesDir(baseName === 'namespaces' ? baseDir : join(baseDir, 'namespaces'), signal)),
+    ...(yield* discoverRunsDir(join(baseDir, 'data', 'runs'), project)),
+    ...(yield* discoverRunsDir(join(baseDir, 'runs'), project)),
+    ...(yield* discoverNamespacesDir(baseName === 'namespaces' ? baseDir : join(baseDir, 'namespaces'))),
   ]
-  yield* checkScanAbort(signal)
   return dedupeSources(sources)
 })
 
-function createParser(
-  source: SessionSource,
-  seenKeys: Set<string>,
-  pricing: ScanPricing,
-  context?: ProviderScanContext,
-): SessionParser {
-  const signal = context?.signal
+function createParser(source: SessionSource, seenKeys: Set<string>, pricing: ScanPricing): SessionParser {
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
     Stream.unwrap(
-      Effect.gen(function* () {
-        yield* checkScanAbort(signal)
+      Effect.sync(() => {
         const sessionId = basename(dirname(source.path))
         let currentModel = ''
         let fallbackEventCounter = 0
 
-        return readSessionLinesStream(source.path, undefined, signal ? { signal } : {}).pipe(
+        return readSessionLinesStream(source.path).pipe(
           Stream.mapEffect(line =>
             Effect.gen(function* () {
-              yield* checkScanAbort(signal)
               const entry = parseEvent(line)
               if (!entry) return Result.fail(undefined)
 
@@ -231,7 +216,6 @@ function createParser(
               const eventId = stringValue(entry['id']) ?? `line-${fallbackEventCounter++}`
               const dedupKey = `${PROVIDER_NAME}:${sessionId}:${eventId}`
               if (seenKeys.has(dedupKey)) return Result.fail(undefined)
-              yield* checkScanAbort(signal)
               seenKeys.add(dedupKey)
 
               const uncachedInputTokens = Math.max(0, usage.inputTokens - usage.cacheReadTokens)
@@ -281,11 +265,12 @@ function createParser(
 }
 
 export function createOpenDesignProvider(overrideDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverOpenDesignSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
+  const discoverEffect = Effect.fn('discoverOpenDesignSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error
+  > {
     const baseDir = overrideDir ?? getOpenDesignDir(paths)
-    return yield* discoverOpenDesignSessionsEffect(baseDir, context?.signal)
+    return yield* discoverOpenDesignSessionsEffect(baseDir)
   })
 
   return {
@@ -309,7 +294,7 @@ export function createOpenDesignProvider(overrideDir?: string, paths?: AppPaths)
       context?: ProviderScanContext,
     ): SessionParser {
       const pricing = context?.pricing ?? captureScanPricing()
-      return createParser(source, seenKeys, pricing, context)
+      return createParser(source, seenKeys, pricing)
     },
   }
 }

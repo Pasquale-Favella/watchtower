@@ -8,7 +8,6 @@ import * as Stream from 'effect/Stream'
 
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort } from '@/infrastructure/ingestion/scan-io.js'
 import { isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
 import { makeProviderSqlite, toError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
@@ -81,9 +80,7 @@ const sourceRows = sqlite.withDatabase
 
 const discoverSessionsEffect = Effect.fn('discoverZcodeSessions')(function* (
   dbPath: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkScanAbort(context?.signal)
   if (!isSqliteAvailable()) return []
 
   const rows = yield* sourceRows(dbPath, db => {
@@ -100,7 +97,6 @@ const discoverSessionsEffect = Effect.fn('discoverZcodeSessions')(function* (
       error.operation === 'close' ? Effect.fail(toError(error.cause)) : Effect.succeed([]),
     ),
   )
-  yield* checkScanAbort(context?.signal)
   return rows.flatMap(raw => {
     const decoded = decodeSessionRow(raw)
     if (Result.isFailure(decoded)) return []
@@ -117,14 +113,12 @@ function splitSourcePath(path: string): { dbPath: string; sessionId: string } {
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const { dbPath, sessionId } = splitSourcePath(source.path)
 
   const parseEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
     Stream.Stream<ParsedProviderCall, Error>,
     Error
   > {
-    yield* checkScanAbort(signal)
     if (!isSqliteAvailable()) {
       reportProviderIssue('zcode', 'sqlite-unavailable')
       return Stream.empty
@@ -158,7 +152,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
       }),
     )
     if (materialized === null) return Stream.empty
-    yield* checkScanAbort(signal)
 
     const toolsByTurn = new Map<string, string[]>()
     for (const raw of materialized.toolRows) {
@@ -176,8 +169,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
     return Stream.fromIterable(materialized.usageRows).pipe(
       Stream.rechunk(1),
       Stream.mapEffect(raw =>
-        Effect.gen(function* () {
-          yield* checkScanAbort(signal)
+        Effect.sync(() => {
           const decoded = decodeUsageRow(raw)
           if (Result.isFailure(decoded)) return Result.fail(undefined)
           const row: UsageRow = decoded.success
@@ -258,8 +250,8 @@ export function createZcodeProvider(dbPathOverride?: string): Provider {
       return rawTool
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext) {
-      return discoverSessionsEffect(dbPath, context)
+    discoverSessionsEffect() {
+      return discoverSessionsEffect(dbPath)
     },
 
     createSessionParser(

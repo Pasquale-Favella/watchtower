@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs'
-import { mkdir, readdir, stat, writeFile } from 'node:fs/promises'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Deferred, Effect, Fiber, type FileSystem } from 'effect'
+import { Cause, Deferred, Effect, Exit, Fiber, type FileSystem } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
@@ -131,19 +131,7 @@ describe('Antigravity Effect discovery', () => {
     }),
   )
 
-  it.effect('fails immediately when the scan signal is already aborted', () =>
-    Effect.gen(function* () {
-      const controller = new AbortController()
-      controller.abort(new Error('stop scan'))
-      const error = yield* withProviderFileSystem(
-        nativeDiscovery(antigravity)({ signal: controller.signal }).pipe(Effect.provide(Env.layer)),
-      ).pipe(Effect.flip)
-      expect(error).toHaveProperty('name', 'ScanAbortedError')
-      expect(readdir).not.toHaveBeenCalled()
-    }),
-  )
-
-  it.effect('waits for pending stat work to settle before aborting discovery', () =>
+  it.effect('waits for pending stat work to settle before an interruption ends discovery', () =>
     Effect.gen(function* () {
       const directory = join(root, 'root')
       const file = join(directory, 'conversation.pb')
@@ -161,18 +149,18 @@ describe('Antigravity Effect discovery', () => {
         await release.promise
         return await vi.importActual<typeof import('fs/promises')>('fs/promises').then(fs => fs.stat(file))
       })
-      const controller = new AbortController()
       const discovery = yield* withProviderFileSystem(
-        nativeDiscovery(antigravity)({ signal: controller.signal }).pipe(Effect.provide(Env.layer)),
+        nativeDiscovery(antigravity)().pipe(Effect.provide(Env.layer)),
       ).pipe(Effect.forkChild)
       yield* Deferred.await(started)
-      controller.abort(new Error('stop scan'))
-      // One scheduler turn runs every fiber the abort resumed: discovery is still parked on the stat.
+      const interrupting = yield* Fiber.interrupt(discovery).pipe(Effect.forkChild)
+      // One scheduler turn runs the interruption: discovery is still parked on the uninterruptible stat.
       yield* Effect.yieldNow
       expect(discovery.pollUnsafe()).toBeUndefined()
       release.resolve(undefined)
-      const error = yield* Fiber.join(discovery).pipe(Effect.flip)
-      expect(error).toHaveProperty('name', 'ScanAbortedError')
+      yield* Fiber.join(interrupting)
+      const exit = yield* Fiber.await(discovery)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     }),
   )
 })

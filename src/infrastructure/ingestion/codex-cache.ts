@@ -8,7 +8,7 @@ import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/sche
 import { resolveCacheDir } from '@/infrastructure/config/environment.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-file-write.js'
-import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 
 // v4: attribute MCP calls emitted as event_msg/mcp_tool_call_end (issue #478).
 // Recent Codex sessions cached under v3 dropped these, so force a re-parse.
@@ -50,31 +50,22 @@ function getCachePath(): string {
 
 let memCache: ResultCache | null = null
 
-function abortCheck(signal?: AbortSignal): Effect.Effect<void, Error> {
-  return Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
-}
-
 function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause))
 }
 
-const loadCacheEffect = Effect.fnUntraced(function* (
-  signal?: AbortSignal,
-): Effect.fn.Return<ResultCache, Error, FileSystem.FileSystem> {
-  yield* abortCheck(signal)
+const loadCacheEffect = Effect.fnUntraced(function* (): Effect.fn.Return<ResultCache, Error, FileSystem.FileSystem> {
   if (memCache) return memCache
   const fs = yield* FileSystem.FileSystem
   const raw = yield* Effect.uninterruptible(fs.readFileString(getCachePath(), 'utf-8')).pipe(
     Effect.catch(() => Effect.succeed(null as string | null)),
   )
-  yield* abortCheck(signal)
   const decoded =
     raw === null
       ? null
       : yield* Schema.decodeUnknownEffect(resultCacheJsonSchema)(raw).pipe(Effect.catch(() => Effect.succeed(null)))
   // Cache corruption is recoverable: reject the entire snapshot and reparse
   // sources instead of treating malformed calls as an empty successful cache.
-  yield* abortCheck(signal)
   memCache = decoded ?? { version: CODEX_CACHE_VERSION, files: {} }
   return memCache
 })
@@ -100,32 +91,24 @@ function fingerprintEffect(filePath: string): Effect.Effect<FileFingerprint, Err
 /** Native lookup returns the stat fingerprint so a cold parser reuses it. */
 export const lookupCachedCodexResultsEffect = Effect.fn('lookupCachedCodexResultsEffect')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<CodexCacheLookup, Error, FileSystem.FileSystem> {
-  yield* abortCheck(signal)
   const fingerprint = yield* fingerprintEffect(filePath).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
-  yield* abortCheck(signal)
   if (!fingerprint) return { calls: null, fingerprint: null }
-  const cache = yield* loadCacheEffect(signal)
-  yield* abortCheck(signal)
+  const cache = yield* loadCacheEffect()
   const entry = getEntry(cache, filePath, fingerprint)
   return { calls: entry?.calls ?? null, fingerprint }
 })
 
 export const getCachedCodexProjectEffect = Effect.fn('getCachedCodexProjectEffect')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<string | null, Error, FileSystem.FileSystem> {
-  yield* abortCheck(signal)
   const fingerprint = yield* fingerprintEffect(filePath).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
-  yield* abortCheck(signal)
   if (!fingerprint) return null
-  const cache = yield* loadCacheEffect(signal)
-  yield* abortCheck(signal)
+  const cache = yield* loadCacheEffect()
   return getEntry(cache, filePath, fingerprint)?.project ?? null
 })
 
@@ -134,11 +117,8 @@ export const writeCachedCodexResultsEffect = Effect.fn('writeCachedCodexResultsE
   project: string,
   calls: ParsedProviderCall[],
   fingerprint: FileFingerprint,
-  signal?: AbortSignal,
 ): Effect.fn.Return<void, Error, FileSystem.FileSystem> {
-  yield* abortCheck(signal)
-  const cache = yield* loadCacheEffect(signal)
-  yield* abortCheck(signal)
+  const cache = yield* loadCacheEffect()
   cache.files[filePath] = {
     mtimeMs: fingerprint.mtimeMs,
     sizeBytes: fingerprint.sizeBytes,
@@ -148,10 +128,7 @@ export const writeCachedCodexResultsEffect = Effect.fn('writeCachedCodexResultsE
 })
 
 export const flushCodexCacheEffect = Effect.fn('flushCodexCacheEffect')(
-  function* (
-    signal: AbortSignal | undefined,
-  ): Effect.fn.Return<void, Error, import('effect/Scope').Scope | FileSystem.FileSystem> {
-    yield* abortCheck(signal)
+  function* (): Effect.fn.Return<void, Error, import('effect/Scope').Scope | FileSystem.FileSystem> {
     if (!memCache) return
     const fs = yield* FileSystem.FileSystem
     const original = memCache
@@ -159,7 +136,6 @@ export const flushCodexCacheEffect = Effect.fn('flushCodexCacheEffect')(
     const cache = { ...original, files: { ...originalFiles } }
     const missing = new Set<string>()
     for (const path of Object.keys(cache.files)) {
-      yield* abortCheck(signal)
       const exists = yield* fingerprintEffect(path).pipe(
         Effect.map(() => true),
         Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
@@ -169,15 +145,11 @@ export const flushCodexCacheEffect = Effect.fn('flushCodexCacheEffect')(
     if (missing.size > 0) {
       cache.files = Object.fromEntries(Object.entries(cache.files).filter(([path]) => !missing.has(path)))
     }
-    yield* abortCheck(signal)
     const dir = getCacheDir()
     yield* Effect.uninterruptible(fs.makeDirectory(dir, { recursive: true }))
-    yield* abortCheck(signal)
     const encoded = yield* Schema.encodeUnknownEffect(resultCacheSchema)(cache)
     const payload = JSON.stringify(encoded)
-    yield* abortCheck(signal)
-    yield* writeFileAtomic(getCachePath(), payload, { mode: 0o600, checkpoint: abortCheck(signal) })
-    yield* abortCheck(signal)
+    yield* writeFileAtomic(getCachePath(), payload, { mode: 0o600 })
     if (memCache === original) {
       const concurrentWrites = Object.fromEntries(
         Object.entries(original.files).filter(([path, entry]) => originalFiles[path] !== entry),

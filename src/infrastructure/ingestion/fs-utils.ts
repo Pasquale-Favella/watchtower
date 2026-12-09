@@ -9,7 +9,6 @@ import { readFile, stat } from 'fs/promises'
 
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { logFileName, queueLogRecord } from '@/infrastructure/ingestion/file-errors.js'
-import { throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 
 // Hard cap well below V8's 512 MB string limit. Callers that need line-by-line
 // processing should use readSessionLinesStream(), which avoids materializing the
@@ -61,14 +60,10 @@ function notice(filePath: string, code: string): void {
 export const readSessionFileEffect = Effect.fn('readSessionFile')(function* (
   filePath: string,
   encoding: BufferEncoding = 'utf-8',
-  options: { readonly signal?: AbortSignal } = {},
 ): Effect.fn.Return<string | null, Error> {
-  const checkAbort = Effect.try({ try: () => throwIfScanAborted(options.signal), catch: toError })
-  yield* checkAbort
   const statResult = yield* Effect.uninterruptible(
     Effect.result(Effect.tryPromise({ try: () => stat(filePath), catch: toError })),
   )
-  yield* checkAbort
   if (Result.isFailure(statResult)) {
     warn(`stat failed for ${shortPath(filePath)}: ${errorCode(statResult.failure)}`)
     return null
@@ -80,11 +75,8 @@ export const readSessionFileEffect = Effect.fn('readSessionFile')(function* (
   }
 
   const readResult = yield* Effect.uninterruptible(
-    Effect.result(
-      Effect.tryPromise({ try: () => readFile(filePath, { encoding, signal: options.signal }), catch: toError }),
-    ),
+    Effect.result(Effect.tryPromise({ try: () => readFile(filePath, { encoding }), catch: toError })),
   )
-  yield* checkAbort
   if (Result.isFailure(readResult)) {
     warn(`read failed for ${shortPath(filePath)}: ${errorCode(readResult.failure)}`)
     return null
@@ -128,7 +120,6 @@ type ReadSessionLinesOptions = {
   maxBytes?: number
   preserveEmptyLines?: boolean
   readFailure?: 'fail'
-  signal?: AbortSignal
 }
 
 /**
@@ -144,22 +135,17 @@ export function readSessionLinesStream(
 ): Stream.Stream<SessionLine, Error> {
   const scoped = Stream.unwrap(
     Effect.gen(function* () {
-      yield* Effect.try({ try: () => throwIfScanAborted(options.signal), catch: toError })
       const maxBytes = options.maxBytes ?? MAX_STREAM_SESSION_FILE_BYTES
       if (maxBytes !== Infinity) {
         const statResult = yield* Effect.uninterruptible(
           Effect.result(Effect.tryPromise({ try: () => stat(filePath), catch: toError })),
         )
         if (Result.isFailure(statResult)) {
-          if (options.signal?.aborted) {
-            yield* Effect.try({ try: () => throwIfScanAborted(options.signal), catch: toError })
-          }
           warn(`stat failed for ${shortPath(filePath)}: ${errorCode(statResult.failure)}`)
           if (options.readFailure === 'fail') return yield* new SessionLineReadError({ cause: statResult.failure })
           return Stream.empty
         }
         const size = statResult.success.size
-        yield* Effect.try({ try: () => throwIfScanAborted(options.signal), catch: toError })
 
         if (size > maxBytes) {
           notice(filePath, 'oversize')
@@ -173,7 +159,6 @@ export function readSessionLinesStream(
             (() => {
               const stream = createReadStream(filePath, {
                 ...(options.startByteOffset !== undefined ? { start: options.startByteOffset } : {}),
-                ...(options.signal ? { signal: options.signal } : {}),
               })
               const iterator = splitNativeSessionLines(stream, filePath, shouldSkipHead, options)[
                 Symbol.asyncIterator
@@ -233,11 +218,9 @@ async function* splitNativeSessionLines(
 
   try {
     for await (const raw of stream) {
-      throwIfScanAborted(options.signal)
       const chunk = raw as Buffer
       let pos = 0
       while (pos < chunk.length) {
-        throwIfScanAborted(options.signal)
         const nl = chunk.indexOf(0x0a, pos)
         if (skipping) {
           if (nl === -1) pos = chunk.length
@@ -290,7 +273,6 @@ async function* splitNativeSessionLines(
       }
       chunkBase += chunk.length
     }
-    throwIfScanAborted(options.signal)
     if (!skipping && len > 0) {
       const buf = parts.length === 1 ? parts[0]! : Buffer.concat(parts, len)
       const lineLen = len
@@ -300,7 +282,6 @@ async function* splitNativeSessionLines(
       } else yield formatLine(buf, lineLen)
     }
   } catch (error) {
-    throwIfScanAborted(options.signal)
     warn(`stream read failed for ${shortPath(filePath)}: ${errorCode(error)}`)
     if (options.readFailure === 'fail') throw new SessionLineReadError({ cause: error })
   }

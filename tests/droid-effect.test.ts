@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Effect, Stream } from 'effect'
+import { Cause, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
+
+import { describe, expect, it } from './support/effect.js'
 
 const hooks = vi.hoisted(() => ({ readerEvents: [] as string[], settingsReads: [] as string[] }))
 
@@ -34,11 +36,10 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { createDroidProvider } from '../src/infrastructure/provider-adapters/droid.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
 
 let root = ''
@@ -62,13 +63,13 @@ async function writeSession(path: string, lines: Array<string | unknown>, settin
   }
 }
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal) {
+function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Droid Effect discovery is unavailable')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
-function parser(path: string, seen = new Set<string>(), signal?: AbortSignal, pricing?: ScanPricing): SessionParser {
-  const context = signal || pricing ? { ...(signal ? { signal } : {}), ...(pricing ? { pricing } : {}) } : undefined
+function parser(path: string, seen = new Set<string>(), pricing?: ScanPricing): SessionParser {
+  const context = pricing ? { pricing } : undefined
   return createDroidProvider(root).createSessionParser(
     { path, project: 'session', provider: 'droid' } satisfies SessionSource,
     seen,
@@ -225,7 +226,7 @@ describe('Droid Effect provider', () => {
     const calculateCost = vi.fn(() => 0)
     const pricing: ScanPricing = { calculateCost, calculateLocalModelSavings: () => null }
     const seen = new Set(['droid:pricing-session:cached'])
-    const parserValue = parser(path, seen, undefined, pricing)
+    const parserValue = parser(path, seen, pricing)
     if (!parserValue.parseStream) throw new Error('Droid parser has no native Stream')
     const calls = await Effect.runPromise(Stream.runCollect(parserValue.parseStream().pipe(Stream.take(1))))
 
@@ -270,41 +271,35 @@ describe('Droid Effect provider', () => {
     expect(hooks.settingsReads).toEqual([])
   })
 
-  it('preserves caller abort between emitted calls without admitting another key', async () => {
-    const path = join(root, 'stop-after-first.jsonl')
-    await writeSession(
-      path,
-      [
-        { type: 'session_start', id: 'partial' },
-        { type: 'message', id: 'first', message: { role: 'assistant', content: 'first' } },
-        { type: 'message', id: 'second', message: { role: 'assistant', content: 'second' } },
-      ],
-      { tokenUsage: { inputTokens: 2, outputTokens: 2 } },
-    )
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'stop after first call' })
-    const seen = new Set<string>()
-    const value = parser(path, seen, controller.signal)
-    if (!value.parseStream) throw new Error('Droid parser has no native Stream')
-    const stream = value.parseStream().pipe(Stream.tap(() => Effect.sync(() => controller.abort(abort))))
-    await expect(Effect.runPromise(Stream.runCollect(stream))).rejects.toBe(abort)
-    expect(seen).toEqual(new Set(['droid:partial:first']))
-    expect(hooks.readerEvents).toEqual([`open:${path}`, `close:${path}`])
-  })
+  it.effect('closes the reader without admitting another key when interrupted between emitted calls', () =>
+    Effect.gen(function* () {
+      const path = join(root, 'stop-after-first.jsonl')
+      yield* Effect.promise(() =>
+        writeSession(
+          path,
+          [
+            { type: 'session_start', id: 'partial' },
+            { type: 'message', id: 'first', message: { role: 'assistant', content: 'first' } },
+            { type: 'message', id: 'second', message: { role: 'assistant', content: 'second' } },
+          ],
+          { tokenUsage: { inputTokens: 2, outputTokens: 2 } },
+        ),
+      )
+      const emitted = yield* Deferred.make<undefined>()
+      const seen = new Set<string>()
+      const value = parser(path, seen)
+      if (!value.parseStream) throw new Error('Droid parser has no native Stream')
+      const stream = value
+        .parseStream()
+        .pipe(Stream.tap(() => Deferred.succeed(emitted, undefined).pipe(Effect.andThen(Effect.never))))
+      const fiber = yield* Effect.forkChild(Stream.runCollect(stream))
+      yield* Deferred.await(emitted)
+      yield* Fiber.interrupt(fiber)
 
-  it('preserves typed caller aborts at discovery and parsing boundaries', async () => {
-    const controller = new AbortController()
-    const failure = new ScanAbortedError({ message: 'caller stopped Droid scan' })
-    controller.abort(failure)
-    const provider = createDroidProvider(root)
-    const parserValue = parser(join(root, 'aborted.jsonl'), new Set(), controller.signal)
-    if (!parserValue.parseStream) throw new Error('Droid parser has no native Stream')
-
-    const discoveryExit = await Effect.runPromiseExit(nativeDiscovery(provider, controller.signal))
-    const parserExit = await Effect.runPromiseExit(Stream.runCollect(parserValue.parseStream()))
-    expect(discoveryExit._tag).toBe('Failure')
-    expect(parserExit._tag).toBe('Failure')
-    if (discoveryExit._tag === 'Failure') expect(discoveryExit.cause.reasons[0]).toMatchObject({ error: failure })
-    if (parserExit._tag === 'Failure') expect(parserExit.cause.reasons[0]).toMatchObject({ error: failure })
-  })
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(seen).toEqual(new Set(['droid:partial:first']))
+      expect(hooks.readerEvents).toEqual([`open:${path}`, `close:${path}`])
+    }),
+  )
 })

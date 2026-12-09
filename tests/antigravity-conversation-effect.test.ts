@@ -5,10 +5,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
-import { Effect, Stream } from 'effect'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
+import { describe, expect, it } from './support/effect.js'
 
 const hooks = vi.hoisted(() => ({
   databaseOpens: [] as string[],
@@ -268,12 +269,11 @@ function testPricing(): { pricing: ScanPricing; calculateCost: ReturnType<typeof
   }
 }
 
-function parserFor(path: string, seen: Set<string>, pricing: ScanPricing, project?: string, signal?: AbortSignal) {
+function parserFor(path: string, seen: Set<string>, pricing: ScanPricing, project?: string) {
   return provider
     .createAntigravityProvider()
     .createSessionParser(source(path, project ?? 'antigravity-cli'), seen, undefined, {
       pricing,
-      signal,
     })
 }
 
@@ -414,27 +414,29 @@ describe('Antigravity conversation parser Effects', () => {
     expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
   })
 
-  it('closes its SQLite snapshot and does not cache when an in-flight parse is interrupted', async () => {
-    const path = createSqliteSource('sqlite-interrupted')
-    const controller = new AbortController()
-    const calculateCost = vi.fn(() => {
-      controller.abort()
-      return 1
-    })
-    const pricing: ScanPricing = { calculateCost, calculateLocalModelSavings: () => null }
-    const parser = parserFor(path, new Set(), pricing, undefined, controller.signal)
-    const parseStream = parser.parseStream
-    if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
+  it.effect('closes its SQLite snapshot and does not cache when an in-flight parse is interrupted', () =>
+    Effect.gen(function* () {
+      const path = createSqliteSource('sqlite-interrupted')
+      const calculateCost = vi.fn(() => {
+        parse.interruptUnsafe()
+        return 1
+      })
+      const pricing: ScanPricing = { calculateCost, calculateLocalModelSavings: () => null }
+      const parser = parserFor(path, new Set(), pricing)
+      const parseStream = parser.parseStream
+      if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
-    await expect(Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))).rejects.toHaveProperty(
-      'name',
-      'ScanAbortedError',
-    )
-    expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
-    expect(hooks.databaseOpens).toHaveLength(1)
-    await Effect.runPromise(withProviderFileSystem(provider.flushAntigravityCacheEffect()))
-    expect(() => readFileSync(join(root, 'antigravity-results.json'))).toThrow()
-  })
+      const parse = yield* Effect.forkChild(withProviderFileSystem(Stream.runCollect(parseStream())))
+      const exit = yield* Fiber.await(parse)
+
+      expect(calculateCost).toHaveBeenCalledOnce()
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
+      expect(hooks.databaseOpens).toHaveLength(1)
+      yield* withProviderFileSystem(provider.flushAntigravityCacheEffect())
+      expect(() => readFileSync(join(root, 'antigravity-results.json'))).toThrow()
+    }),
+  )
 
   it('propagates a busy generator query after closing the shared snapshot without caching', async () => {
     const path = createSqliteSource('sqlite-busy')

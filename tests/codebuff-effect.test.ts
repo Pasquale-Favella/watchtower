@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Cause, Effect, Exit, Option, Stream } from 'effect'
+import { Cause, Effect, Exit, Fiber, Option, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 const nativeIo = vi.hoisted(() => ({
   home: '',
@@ -45,11 +45,11 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { type AppPaths, appPaths, Env } from '../src/infrastructure/config/environment.js'
 import { createCodebuffProvider } from '../src/infrastructure/provider-adapters/codebuff.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import { describe, expect, it } from './support/effect.js'
 
 let root = ''
 
@@ -88,9 +88,9 @@ function parser(value: SessionParser): NonNullable<SessionParser['parseStream']>
   return value.parseStream
 }
 
-function discovery(provider: Provider, signal?: AbortSignal) {
+function discovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Codebuff provider did not expose native discovery')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 function pricing(calculateCost: ScanPricing['calculateCost']): ScanPricing {
@@ -480,36 +480,31 @@ describe('Codebuff native Effect provider', () => {
     expect(seen).toEqual(new Set([`codebuff:${chatDir}:1`]))
   })
 
-  it('waits for an owned pending read before surfacing the caller abort reason', async () => {
-    const chatDir = join(root, 'projects', 'fixture', 'chats', 'chat-id')
-    await mkdir(chatDir, { recursive: true })
-    const chatPath = join(chatDir, 'chat-messages.json')
-    nativeIo.pendingPath = chatPath
-    const controller = new AbortController()
-    const abortReason = new ScanAbortedError({ message: 'stop Codebuff scan' })
-    let signalReadStarted: (() => void) | undefined
-    const readStarted = new Promise<void>(resolve => {
-      signalReadStarted = resolve
-    })
-    nativeIo.readStarted = () => signalReadStarted?.()
-    const value = createCodebuffProvider(root).createSessionParser(source(chatDir), new Set(), undefined, {
-      signal: controller.signal,
-      pricing: pricing(() => 0),
-    })
-    let settled = false
-    const result = Effect.runPromiseExit(Stream.runCollect(parser(value)())).then(exit => {
-      settled = true
-      return exit
-    })
+  it.effect('waits for an owned pending read before the interruption completes', () =>
+    Effect.gen(function* () {
+      const chatDir = join(root, 'projects', 'fixture', 'chats', 'chat-id')
+      yield* Effect.promise(() => mkdir(chatDir, { recursive: true }))
+      const chatPath = join(chatDir, 'chat-messages.json')
+      nativeIo.pendingPath = chatPath
+      let signalReadStarted: (() => void) | undefined
+      const readStarted = new Promise<void>(resolve => {
+        signalReadStarted = resolve
+      })
+      nativeIo.readStarted = () => signalReadStarted?.()
+      const value = createCodebuffProvider(root).createSessionParser(source(chatDir), new Set(), undefined, {
+        pricing: pricing(() => 0),
+      })
+      const fiber = yield* Effect.forkChild(Stream.runCollect(parser(value)()))
 
-    await readStarted
-    controller.abort(abortReason)
-    await Promise.resolve()
-    expect(settled).toBe(false)
-    nativeIo.releaseRead?.('[]')
+      yield* Effect.promise(() => readStarted)
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+      expect(interruption.pollUnsafe()).toBeUndefined()
+      expect(fiber.pollUnsafe()).toBeUndefined()
+      nativeIo.releaseRead?.('[]')
+      yield* Fiber.join(interruption)
 
-    const exit = await result
-    expect(Exit.isFailure(exit)).toBe(true)
-    if (Exit.isFailure(exit)) expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBe(abortReason)
-  })
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+    }),
+  )
 })

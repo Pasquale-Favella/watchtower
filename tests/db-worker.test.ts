@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import * as Cause from 'effect/Cause'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import type * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
@@ -526,9 +528,7 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
     const closing = c.close().then(() => {
       closeFinished = true
     })
-    await vi.waitFor(() =>
-      expect((c as unknown as { activeScan: { aborted: boolean } }).activeScan?.aborted).toBe(true),
-    )
+    await vi.waitFor(() => expect((c as unknown as { closed: boolean }).closed).toBe(true))
 
     expect(closeFinished).toBe(false)
     finishScan(new ScanAbortedError({ message: 'scan aborted' }))
@@ -750,6 +750,15 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     )
   }
 
+  /** Starts the scan, lets it reach its first asynchronous step, then interrupts it. */
+  function interruptStartedScan<A, E>(program: Effect.Effect<A, E>): Effect.Effect<Exit.Exit<A, E>> {
+    return Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(program, { startImmediately: true })
+      yield* Fiber.interrupt(fiber)
+      return yield* Fiber.await(fiber)
+    })
+  }
+
   function expectDurationFiled(records: SinkRecord[], outcome: 'success' | 'aborted' | 'failed'): void {
     expect(records).toHaveLength(1)
     expect(records[0]!.event).toBe(SCAN_DURATION_COUNTER)
@@ -775,17 +784,14 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     expectDurationFiled(records, 'success')
   })
 
-  it('files aborted with outcome label via fake sink (abort flag + onDelta seam)', async () => {
+  it('files aborted with outcome label via fake sink when the scan fiber is interrupted', async () => {
     const { sink, records } = makeFakeSink()
     const program = provideScanLayers(
-      runScan(lifetimeOptions(), undefined, { isAborted: () => true }, () => Effect.void),
+      runScan(lifetimeOptions(), undefined, () => Effect.void),
       sink,
     )
-    const error = await Effect.runPromise(program.pipe(Effect.flip))
-    expect(error).toBeInstanceOf(ScanAbortedError)
-    expect((error as ScanAbortedError)._tag).toBe('ScanAbortedError')
-    expect((error as Error).message).toBe('scan aborted')
-    expect((error as Error).name).toBe('ScanAbortedError')
+    const exit = await Effect.runPromise(interruptStartedScan(program))
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     expectDurationFiled(records, 'aborted')
   })
 
@@ -814,12 +820,11 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     await expect(Effect.runPromise(okProgram)).resolves.toMatchObject({ aborted: false })
 
     const abortProgram = provideScanLayers(
-      runScan(lifetimeOptions(), undefined, { isAborted: () => true }, () => Effect.void),
+      runScan(lifetimeOptions(), undefined, () => Effect.void),
       throwing,
     )
-    const error = await Effect.runPromise(abortProgram.pipe(Effect.flip))
-    expect(error).toBeInstanceOf(ScanAbortedError)
-    expect((error as Error).message).toBe('scan aborted')
+    const exit = await Effect.runPromise(interruptStartedScan(abortProgram))
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
   })
 })
 

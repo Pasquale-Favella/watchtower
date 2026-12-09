@@ -6,7 +6,6 @@ import * as Stream from 'effect/Stream'
 import { Env } from '@/infrastructure/config/environment.js'
 import { fetchJsonWithRetry, HttpFetch, HttpFetchError } from '@/infrastructure/ingestion/fetch-utils.js'
 import { fileErrorCode, queueLogRecord } from '@/infrastructure/ingestion/file-errors.js'
-import { ScanAbortedError, scanAbortError } from '@/core/ingestion/reconciliation/scan-control.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import { type GatewayReportRow, gatewayReportSchema } from '@/core/domain/providers/gateway-report.js'
 import type {
@@ -49,11 +48,10 @@ function queueGatewayWarn(code: string): void {
   })
 }
 
+/** Fiber interruption cancels the request through HttpClient. */
 export const fetchVercelGatewayReportEffect = Effect.fn('fetchVercelGatewayReport')(function* (
   dateRange: DateRange,
-  signal?: AbortSignal,
-): Effect.fn.Return<ReportRow[], ScanAbortedError, HttpFetch | Env> {
-  if (signal?.aborted) return yield* scanAbortError(signal)
+): Effect.fn.Return<ReportRow[], never, HttpFetch | Env> {
   const { vercelGatewayApiKey: key } = yield* Env
   if (!key) return []
 
@@ -64,43 +62,33 @@ export const fetchVercelGatewayReportEffect = Effect.fn('fetchVercelGatewayRepor
     group_by: 'model',
   })
 
-  return yield* Effect.acquireUseRelease(
-    Effect.sync(() => new AbortController()),
-    controller =>
-      Effect.gen(function* () {
-        // Bounded transient retry (F15/A1) on request and body transport: discovery used to
-        // answer "no sessions" (plus one `unreachable` warn) off a single blip,
-        // which silently zeroes a whole provider's cost for the scan. The
-        // non-2xx arm below stays OUTSIDE the retry — a 401/500 is a real answer,
-        // and the warn code it logs is byte-identical to today's.
-        const res = yield* fetchJsonWithRetry(`${REPORT_URL}?${params}`, {
-          headers: {
-            Authorization: `Bearer ${Redacted.value(key)}`,
-            Accept: 'application/json',
-          },
-          signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
-        })
+  return yield* Effect.gen(function* () {
+    // Bounded transient retry (F15/A1) on request and body transport: discovery used to
+    // answer "no sessions" (plus one `unreachable` warn) off a single blip,
+    // which silently zeroes a whole provider's cost for the scan. The
+    // non-2xx arm below stays OUTSIDE the retry — a 401/500 is a real answer,
+    // and the warn code it logs is byte-identical to today's.
+    const res = yield* fetchJsonWithRetry(`${REPORT_URL}?${params}`, {
+      headers: {
+        Authorization: `Bearer ${Redacted.value(key)}`,
+        Accept: 'application/json',
+      },
+    })
 
-        if (!res.ok) {
-          // The gateway error body can carry request echoes — status only.
-          yield* Effect.sync(() => queueGatewayWarn(`http-${res.status}`))
-          return []
-        }
+    if (!res.ok) {
+      // The gateway error body can carry request echoes — status only.
+      yield* Effect.sync(() => queueGatewayWarn(`http-${res.status}`))
+      return []
+    }
 
-        const body = res.body
-        if (signal?.aborted) return yield* scanAbortError(signal)
-        const report = yield* Schema.decodeUnknownEffect(gatewayReportSchema)(body)
-        return report.results ?? []
-      }),
-    controller => Effect.sync(() => controller.abort()),
-  ).pipe(
+    const report = yield* Schema.decodeUnknownEffect(gatewayReportSchema)(res.body)
+    return report.results ?? []
+  }).pipe(
     Effect.catch(err =>
-      signal?.aborted
-        ? Effect.fail(scanAbortError(signal))
-        : Effect.sync(() => {
-            queueGatewayWarn(gatewayFailureCode(err))
-            return []
-          }),
+      Effect.sync(() => {
+        queueGatewayWarn(gatewayFailureCode(err))
+        return []
+      }),
     ),
   )
 })
@@ -148,19 +136,12 @@ function createParser(
   ): Stream.Stream<ParsedProviderCall, Error> =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkGatewayAbort(context.signal)
         if (!dateRange) return Stream.empty
         if (!fetchReport) return yield* Effect.fail(new Error('Gateway report capability missing'))
-        const rows = yield* fetchReport(dateRange, context.signal)
-        yield* checkGatewayAbort(context.signal)
+        const rows = yield* fetchReport(dateRange)
         return Stream.fromIterable(rows).pipe(
           Stream.rechunk(1),
-          Stream.mapEffect(row =>
-            Effect.gen(function* () {
-              yield* checkGatewayAbort(context.signal)
-              return gatewayCall(row, source, seenKeys)
-            }),
-          ),
+          Stream.map(row => gatewayCall(row, source, seenKeys)),
           Stream.filter((call): call is ParsedProviderCall => call !== undefined),
         )
       }),
@@ -168,14 +149,9 @@ function createParser(
   return { parseStream: () => parseWith(context.fetchGatewayReport) }
 }
 
-function checkGatewayAbort(signal?: AbortSignal): Effect.Effect<void, ScanAbortedError> {
-  return Effect.suspend(() => (signal?.aborted ? Effect.fail(scanAbortError(signal)) : Effect.void))
-}
-
 const discoverGatewayEffect = Effect.fnUntraced(function* (
   context: ProviderScanContext = {},
 ): Effect.fn.Return<SessionSource[], Error, Env> {
-  yield* checkGatewayAbort(context.signal)
   const enabled = context.gatewayEnabled ?? (yield* Env).vercelGatewayApiKey !== null
   return enabled ? [{ path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' }] : []
 })

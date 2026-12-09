@@ -6,7 +6,7 @@ import { stat } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 
-import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { appPaths } from '@/infrastructure/config/environment.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-file-write.js'
@@ -52,10 +52,6 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
 }
 
-function abortCheck(signal?: AbortSignal): Effect.Effect<void, Error> {
-  return Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
-}
-
 function getDbFingerprint(dbPath: string): Effect.Effect<{ mtimeMs: number; size: number } | null, Error> {
   return Effect.uninterruptible(
     Effect.tryPromise({
@@ -68,16 +64,13 @@ function getDbFingerprint(dbPath: string): Effect.Effect<{ mtimeMs: number; size
 export const readCachedResultsEffect = Effect.fn('readCachedResultsEffect')(function* (
   dbPath: string,
   requestedFloor: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<ParsedProviderCall[] | null, Error, FileSystem.FileSystem> {
-  yield* abortCheck(signal)
   const fingerprint = yield* getDbFingerprint(dbPath)
   if (!fingerprint) return null
   const fs = yield* FileSystem.FileSystem
   const raw = yield* Effect.uninterruptible(fs.readFileString(getCachePath(), 'utf-8')).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
-  yield* abortCheck(signal)
   if (raw === null) return null
   const decoded = decodeResultCache(raw)
   if (Result.isFailure(decoded)) return null
@@ -97,9 +90,7 @@ export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(fu
   calls: ParsedProviderCall[],
   lookbackFloor: string,
   suppressWrites?: boolean,
-  signal?: AbortSignal,
 ): Effect.fn.Return<void, Error, FileSystem.FileSystem> {
-  yield* abortCheck(signal)
   if (suppressWrites ?? appPaths().suppressCacheWrites) return
   const fs = yield* FileSystem.FileSystem
   const fingerprint = yield* getDbFingerprint(dbPath)
@@ -109,7 +100,6 @@ export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(fu
   yield* Effect.uninterruptible(fs.makeDirectory(dir, { recursive: true })).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.void)),
   )
-  yield* abortCheck(signal)
   const cache = {
     version: CURSOR_CACHE_VERSION,
     dbMtimeMs: fingerprint.mtimeMs,
@@ -121,7 +111,7 @@ export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(fu
     Effect.catch(() => Effect.succeed(null)),
   )
   if (encoded === null) return
-  yield* writeFileAtomic(getCachePath(), JSON.stringify(encoded), { mode: 0o600, checkpoint: abortCheck(signal) }).pipe(
+  yield* writeFileAtomic(getCachePath(), JSON.stringify(encoded), { mode: 0o600 }).pipe(
     Effect.catchCause(cause => (isRecoverableCacheFailure(cause) ? Effect.void : Effect.failCause(cause))),
   )
 })

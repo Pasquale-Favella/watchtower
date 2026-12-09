@@ -4,18 +4,10 @@ import * as Exit from 'effect/Exit'
 import * as FileSystem from 'effect/FileSystem'
 
 import { mapPlatformCloseCause } from '@/infrastructure/platform/platform-file-errors.js'
-import {
-  hasScanAbortCause,
-  isRecoverableScanFailureCause,
-  throwIfScanAborted,
-} from '@/core/ingestion/reconciliation/scan-control.js'
+import { hasScanAbortCause, isRecoverableScanFailureCause } from '@/core/ingestion/reconciliation/scan-control.js'
 
 function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function abortCheck(signal?: AbortSignal): Effect.Effect<void, Error> {
-  return Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
 }
 
 /** True only for typed, non-abort cache failures that callers may safely ignore. */
@@ -28,7 +20,6 @@ export function writeCacheTempFileEffect(
   fs: FileSystem.FileSystem,
   path: string,
   payload: string,
-  signal?: AbortSignal,
 ): Effect.Effect<void, Error> {
   let operationExit: Exit.Exit<void, Error> | undefined
   return Effect.exit(
@@ -42,11 +33,8 @@ export function writeCacheTempFileEffect(
           }
           operationExit = yield* Effect.exit(
             Effect.gen(function* () {
-              yield* abortCheck(signal)
               yield* opened.value.writeAll(new TextEncoder().encode(payload))
-              yield* abortCheck(signal)
               yield* opened.value.sync
-              yield* abortCheck(signal)
             }),
           )
         }),

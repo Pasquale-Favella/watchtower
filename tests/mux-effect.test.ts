@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { Effect, Stream } from 'effect'
+import { Cause, Effect, Exit, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const nativeIo = vi.hoisted(() => ({
@@ -60,7 +60,6 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
@@ -120,8 +119,8 @@ async function writeLines(path: string, values: readonly (unknown | string)[]): 
   await writeFile(path, values.map(value => (typeof value === 'string' ? value : JSON.stringify(value))).join('\n'))
 }
 
-function parser(path: string, seen = new Set<string>(), signal?: AbortSignal, pricing?: ScanPricing): SessionParser {
-  const context = signal || pricing ? { ...(signal ? { signal } : {}), ...(pricing ? { pricing } : {}) } : undefined
+function parser(path: string, seen = new Set<string>(), pricing?: ScanPricing): SessionParser {
+  const context = pricing ? { pricing } : undefined
   return createMuxProvider(root).createSessionParser(source(path), seen, undefined, context)
 }
 
@@ -130,9 +129,9 @@ function parseStream(value: SessionParser): NonNullable<SessionParser['parseStre
   return value.parseStream
 }
 
-function discovery(provider: Provider, signal?: AbortSignal) {
+function discovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Mux provider did not expose native discovery')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 async function collect(value: SessionParser): Promise<ParsedProviderCall[]> {
@@ -228,7 +227,7 @@ describe('Mux Effect provider discovery', () => {
     ])
   })
 
-  it('drains a pending config read before failing with the exact abort reason', async () => {
+  it('drains a pending config read before an interruption ends discovery', async () => {
     const sessions = join(root, 'pending', 'sessions')
     await mkdir(sessions, { recursive: true })
     const configPath = join(root, 'pending', 'config.json')
@@ -240,25 +239,20 @@ describe('Mux Effect provider discovery', () => {
     })
     nativeIo.configReadStarted = markStarted
     nativeIo.pauseConfigRead = true
-    const reason = new ScanAbortedError({ message: 'stop Mux discovery' })
-    const controller = new AbortController()
-    const result = Effect.runPromise(discovery(createMuxProvider(join(root, 'pending')), controller.signal))
+    const fiber = Effect.runFork(discovery(createMuxProvider(join(root, 'pending'))))
+    const result = new Promise<Exit.Exit<SessionSource[], Error>>(resolve => fiber.addObserver(resolve))
     await started
-    controller.abort(reason)
+    fiber.interruptUnsafe()
     let settled = false
-    void result.then(
-      () => {
-        settled = true
-      },
-      () => {
-        settled = true
-      },
-    )
+    void result.then(() => {
+      settled = true
+    })
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(settled).toBe(false)
     nativeIo.releaseConfigRead?.()
 
-    await expect(result).rejects.toBe(reason)
+    const exit = await result
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
   })
 })
 
@@ -269,7 +263,7 @@ describe('Mux Effect parser stream', () => {
     const pricing: ScanPricing = { calculateCost, calculateLocalModelSavings: () => null }
     await writeLines(path, ['', '{bad json', '', message({ id: null }), 'not-json', message({ id: null })])
 
-    const calls = await collect(parser(path, new Set(), undefined, pricing))
+    const calls = await collect(parser(path, new Set(), pricing))
 
     expect(calls.map(call => call.deduplicationKey)).toEqual(['mux:workspace:L2', 'mux:workspace:L4'])
     expect(calls.map(call => call.model)).toEqual(['model-one', 'model-one'])
@@ -331,7 +325,7 @@ describe('Mux Effect parser stream', () => {
     const calculateCost = vi.fn(() => 17)
     const pricing: ScanPricing = { calculateCost, calculateLocalModelSavings: () => null }
 
-    const calls = await collect(parser(path, new Set(), undefined, pricing))
+    const calls = await collect(parser(path, new Set(), pricing))
 
     expect(calls).toHaveLength(2)
     expect(calls[0]).toMatchObject({
@@ -423,9 +417,9 @@ describe('Mux Effect parser stream', () => {
       calculateLocalModelSavings: () => null,
     }
 
-    await expect(
-      Effect.runPromise(Stream.runCollect(parseStream(parser(path, seen, undefined, pricing))())),
-    ).rejects.toThrow('pricing failed')
+    await expect(Effect.runPromise(Stream.runCollect(parseStream(parser(path, seen, pricing))()))).rejects.toThrow(
+      'pricing failed',
+    )
     expect(seen).toEqual(new Set(['mux:workspace:price-error']))
   })
 
@@ -453,7 +447,7 @@ describe('Mux Effect parser stream', () => {
     await opened
   })
 
-  it('closes a pending reader and fails with the exact scan-abort reason', async () => {
+  it('closes a pending reader when the parser stream is interrupted', async () => {
     const path = join(root, 'sessions', 'workspace', 'chat.jsonl')
     await writeLines(path, [message({ id: 'one' }), message({ id: 'two' })])
     let readerOpened!: () => void
@@ -467,13 +461,13 @@ describe('Mux Effect parser stream', () => {
     nativeIo.readerOpen = readerOpened
     nativeIo.readerClose = readerClosed
     nativeIo.pauseReader = true
-    const reason = new ScanAbortedError({ message: 'stop Mux parse' })
-    const controller = new AbortController()
-    const result = Effect.runPromise(Stream.runCollect(parseStream(parser(path, new Set(), controller.signal))()))
+    const fiber = Effect.runFork(Stream.runCollect(parseStream(parser(path))()))
+    const result = new Promise<Exit.Exit<unknown, Error>>(resolve => fiber.addObserver(resolve))
 
     await opened
-    controller.abort(reason)
-    await expect(result).rejects.toBe(reason)
+    fiber.interruptUnsafe()
+    const exit = await result
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     await closed
   })
 })

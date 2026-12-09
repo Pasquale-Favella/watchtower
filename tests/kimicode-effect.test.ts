@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Effect, Option, Stream } from 'effect'
+import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const nativeIo = vi.hoisted(() => ({
@@ -42,7 +42,6 @@ import { Env } from '../src/infrastructure/config/environment.js'
 import { captureScanPricing } from '../src/infrastructure/pricing/models.js'
 import { createKimicodeProvider } from '../src/infrastructure/provider-adapters/kimicode.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { discoverProviderSessions, providerParserIterator } from './fixtures/provider-effects.js'
 
 let root = ''
@@ -279,7 +278,7 @@ describe('Kimicode native Effect provider', () => {
     expect(nativeIo.reads).toEqual([paths.wirePath])
   })
 
-  it('drains the pending source read before returning the exact abort reason', async () => {
+  it('drains the pending source read before finishing interruption', async () => {
     const paths = await writeFixture(JSON.stringify(usage))
     nativeIo.pendingPath = paths.wirePath
     let markReadStarted!: () => void
@@ -287,19 +286,17 @@ describe('Kimicode native Effect provider', () => {
     const settled = vi.fn()
     nativeIo.onPendingRead = markReadStarted
     nativeIo.onReadSettled = settled
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'stop this scan' })
-    const parser = createKimicodeProvider().createSessionParser(source(paths.wirePath), new Set(), undefined, {
-      signal: controller.signal,
-    })
-    const running = Effect.runPromise(Stream.runCollect(parserStream(parser)()))
-    const rejection = expect(running).rejects.toBe(abort)
+    const parser = createKimicodeProvider().createSessionParser(source(paths.wirePath), new Set())
+    const fiber = Effect.runFork(Stream.runCollect(parserStream(parser)()))
+    const exit = new Promise<Exit.Exit<unknown, unknown>>(resolve => fiber.addObserver(resolve))
 
     await readStarted
-    controller.abort(abort)
+    fiber.interruptUnsafe()
     expect(settled).not.toHaveBeenCalled()
+    expect(fiber.pollUnsafe()).toBeUndefined()
     nativeIo.releasePendingRead?.(JSON.stringify(usage))
-    await rejection
+    const result = await exit
+    expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
     expect(settled).toHaveBeenCalledOnce()
     expect(nativeIo.reads).toEqual([paths.wirePath])
   })

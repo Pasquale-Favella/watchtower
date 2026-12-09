@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { it as effectIt } from '@effect/vitest'
-import { Cause, Effect, Exit, Option, Stream } from 'effect'
+import { Cause, Effect, Exit, Fiber, Option, Stream } from 'effect'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,7 +13,7 @@ const sqliteState = vi.hoisted(() => ({
   openError: undefined as Error | undefined,
   readError: undefined as Error | undefined,
   closeError: undefined as Error | undefined,
-  abortAfterSessionRead: undefined as AbortController | undefined,
+  afterSessionRead: undefined as (() => void) | undefined,
 }))
 
 vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
@@ -29,7 +29,7 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
           if (sqliteState.readError && (sql.includes('WHERE id = ?') || sql.includes('ORDER BY updated_at DESC')))
             throw sqliteState.readError
           const rows = db.query<T>(sql, params)
-          if (sql.includes('WHERE id = ?')) sqliteState.abortAfterSessionRead?.abort()
+          if (sql.includes('WHERE id = ?')) sqliteState.afterSessionRead?.()
           return rows
         },
         close() {
@@ -42,11 +42,10 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { type AppPaths, Env } from '../src/infrastructure/config/environment.js'
 import { createGooseProvider, getGooseDbPath } from '../src/infrastructure/provider-adapters/goose.js'
 import type { ParsedProviderCall, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
 let databasePath = ''
@@ -58,7 +57,7 @@ beforeEach(() => {
   sqliteState.openError = undefined
   sqliteState.readError = undefined
   sqliteState.closeError = undefined
-  sqliteState.abortAfterSessionRead = undefined
+  sqliteState.afterSessionRead = undefined
   mkdirSync(join(root, 'data', 'sessions'), { recursive: true })
   const db = new DatabaseSync(databasePath)
   db.exec(`
@@ -408,17 +407,13 @@ describe('Goose native Effect provider', () => {
     }),
   )
 
-  it('closes an acquired connection when cancellation arrives after the row query', async () => {
-    const controller = new AbortController()
-    sqliteState.abortAfterSessionRead = controller
-    const selected = parser({ signal: controller.signal })
-    const result = await Effect.runPromiseExit(Stream.runCollect(nativeStream(selected)()))
+  it('closes an acquired connection when interruption arrives after the row query', async () => {
+    // The parse runs synchronously inside runFork, so the hook interrupts the fiber running the query.
+    sqliteState.afterSessionRead = () => Fiber.getCurrent()?.interruptUnsafe()
+    const fiber = Effect.runFork(Stream.runCollect(nativeStream(parser())()))
+    const result = await new Promise<Exit.Exit<unknown, unknown>>(resolve => fiber.addObserver(resolve))
 
-    expect(Exit.isFailure(result)).toBe(true)
-    if (Exit.isFailure(result)) {
-      const error = Option.getOrThrow(Cause.findErrorOption(result.cause))
-      expect(error).toBeInstanceOf(ScanAbortedError)
-    }
+    expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
     expect(sqliteState.closeCount).toBe(1)
   })
 

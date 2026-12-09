@@ -26,7 +26,6 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { createMistralVibeProvider } from '../src/infrastructure/provider-adapters/mistral-vibe.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 let root = ''
@@ -46,17 +45,15 @@ async function writeSession(path: string, metadata: unknown, messages: string[])
   await writeFile(join(path, 'messages.jsonl'), messages.join('\n'))
 }
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal) {
+function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Mistral Vibe Effect discovery is unavailable')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
-function parser(path: string, seen = new Set<string>(), signal?: AbortSignal): SessionParser {
+function parser(path: string, seen = new Set<string>()): SessionParser {
   return createMistralVibeProvider(root).createSessionParser(
     { path, project: 'session', provider: 'mistral-vibe' } satisfies SessionSource,
     seen,
-    undefined,
-    signal ? { signal } : undefined,
   )
 }
 
@@ -186,28 +183,5 @@ describe('Mistral Vibe Effect provider', () => {
       `open:${join(path, 'messages.jsonl')}`,
       `close:${join(path, 'messages.jsonl')}`,
     ])
-  })
-
-  it('preserves the caller cancellation error identity at discovery and parse boundaries', async () => {
-    const controller = new AbortController()
-    const failure = new ScanAbortedError({ message: 'caller stopped' })
-    controller.abort(failure)
-    const provider = createMistralVibeProvider(root)
-    const parserValue = parser(join(root, 'session'), new Set(), controller.signal)
-    if (!parserValue.parseStream) throw new Error('Mistral Vibe parser has no native stream')
-
-    const discoveryExit = await Effect.runPromiseExit(nativeDiscovery(provider, controller.signal))
-    const parserExit = await Effect.runPromiseExit(Stream.runCollect(parserValue.parseStream()))
-
-    expect(discoveryExit._tag).toBe('Failure')
-    expect(parserExit._tag).toBe('Failure')
-    if (discoveryExit._tag === 'Failure') {
-      expect(discoveryExit.cause.reasons[0]).toMatchObject({ _tag: 'Fail' })
-      if (discoveryExit.cause.reasons[0]?._tag === 'Fail') expect(discoveryExit.cause.reasons[0].error).toBe(failure)
-    }
-    if (parserExit._tag === 'Failure') {
-      expect(parserExit.cause.reasons[0]).toMatchObject({ _tag: 'Fail' })
-      if (parserExit.cause.reasons[0]?._tag === 'Fail') expect(parserExit.cause.reasons[0].error).toBe(failure)
-    }
   })
 })

@@ -16,8 +16,8 @@ import {
 const EXTENSION_ID = 'rooveterinaryinc.roo-cline'
 
 export function createRooCodeProvider(overrideDir?: string | string[]): Provider {
-  const discoverEffect = (context?: ProviderScanContext) =>
-    discoverClineTaskCandidatesEffect(EXTENSION_ID, 'roo-code', 'Roo Code', overrideDir, context?.signal).pipe(
+  const discoverEffect = () =>
+    discoverClineTaskCandidatesEffect(EXTENSION_ID, 'roo-code', 'Roo Code', overrideDir).pipe(
       Effect.map(candidates => candidates.map(candidate => candidate.source)),
     )
 
@@ -33,8 +33,8 @@ export function createRooCodeProvider(overrideDir?: string | string[]): Provider
       return rawTool
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext) {
-      return discoverEffect(context)
+    discoverSessionsEffect() {
+      return discoverEffect()
     },
 
     createSessionParser(

@@ -3,8 +3,10 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Effect, Fiber, Stream } from 'effect'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
+import { afterEach, beforeEach, vi } from 'vitest'
+
+import { describe, expect, it } from './support/effect.js'
 
 const nativeIo = vi.hoisted(() => ({
   onIndexReadStarted: undefined as (() => void) | undefined,
@@ -40,12 +42,11 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { captureScanPricing, setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createOpenClawProvider } from '../src/infrastructure/provider-adapters/openclaw.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
 
 let root = ''
@@ -76,8 +77,8 @@ function source(path: string): SessionSource {
   return { path, project: 'fixture', provider: 'openclaw' }
 }
 
-function parser(path: string, seen = new Set<string>(), signal?: AbortSignal, pricing?: ScanPricing): SessionParser {
-  const context = signal || pricing ? { ...(signal ? { signal } : {}), ...(pricing ? { pricing } : {}) } : undefined
+function parser(path: string, seen = new Set<string>(), pricing?: ScanPricing): SessionParser {
+  const context = pricing ? { pricing } : undefined
   return createOpenClawProvider(root).createSessionParser(source(path), seen, undefined, context)
 }
 
@@ -86,9 +87,9 @@ function parseStream(value: SessionParser): NonNullable<SessionParser['parseStre
   return value.parseStream
 }
 
-function discover(provider: Provider, signal?: AbortSignal) {
+function discover(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('OpenClaw provider did not expose native discovery')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 const usage = { input: 100, output: 40, cacheRead: 12, cacheWrite: 8 }
@@ -163,7 +164,7 @@ describe('OpenClaw Effect provider', () => {
     const calculateCost = vi.fn(() => 99)
     const pricing: ScanPricing = { calculateCost, calculateLocalModelSavings: () => null }
 
-    const calls = await Effect.runPromise(Stream.runCollect(parseStream(parser(path, new Set(), undefined, pricing))()))
+    const calls = await Effect.runPromise(Stream.runCollect(parseStream(parser(path, new Set(), pricing))()))
 
     expect(calls).toHaveLength(2)
     expect(calls[0]).toMatchObject({
@@ -275,7 +276,7 @@ describe('OpenClaw Effect provider', () => {
     nativeIo.onSessionReaderClose = markClosed
 
     const calls = await Effect.runPromise(
-      Stream.runCollect(parseStream(parser(path, seen, undefined, pricing))().pipe(Stream.take(1))),
+      Stream.runCollect(parseStream(parser(path, seen, pricing))().pipe(Stream.take(1))),
     )
     await readerClosed
 
@@ -285,30 +286,34 @@ describe('OpenClaw Effect provider', () => {
     expect(calculateCost).toHaveBeenCalledOnce()
   })
 
-  it('preserves caller abort after a yielded call and does not admit later keys', async () => {
-    const path = join(root, 'abort.jsonl')
-    await writeLines(path, [
-      { type: 'session', id: 'abort-session', timestamp: '2026-10-01T10:00:00.000Z' },
-      { type: 'message', id: 'first', message: { role: 'assistant', usage } },
-      { type: 'message', id: 'second', message: { role: 'assistant', usage } },
-      { type: 'message', id: 'third', message: { role: 'assistant', usage } },
-    ])
-    const controller = new AbortController()
-    const reason = new ScanAbortedError({ message: 'stop OpenClaw scan' })
-    const seen = new Set<string>()
-    let markClosed!: () => void
-    const readerClosed = new Promise<void>(resolve => {
-      markClosed = resolve
-    })
-    nativeIo.onSessionReaderClose = markClosed
-    const values = parseStream(parser(path, seen, controller.signal))().pipe(
-      Stream.tap(() => Effect.sync(() => controller.abort(reason))),
-    )
+  it.effect('closes the reader and admits no later keys when interrupted after a yielded call', () =>
+    Effect.gen(function* () {
+      const path = join(root, 'interrupt.jsonl')
+      yield* Effect.promise(() =>
+        writeLines(path, [
+          { type: 'session', id: 'interrupt-session', timestamp: '2026-10-01T10:00:00.000Z' },
+          { type: 'message', id: 'first', message: { role: 'assistant', usage } },
+          { type: 'message', id: 'second', message: { role: 'assistant', usage } },
+          { type: 'message', id: 'third', message: { role: 'assistant', usage } },
+        ]),
+      )
+      const yielded = yield* Deferred.make<undefined>()
+      const readerClosed = yield* Deferred.make<undefined>()
+      const seen = new Set<string>()
+      nativeIo.onSessionReaderClose = () => Deferred.doneUnsafe(readerClosed, Exit.succeed(undefined))
+      const values = parseStream(parser(path, seen))().pipe(
+        Stream.tap(() => Deferred.succeed(yielded, undefined).pipe(Effect.andThen(Effect.never))),
+      )
+      const fiber = yield* Effect.forkChild(Stream.runCollect(values))
+      yield* Deferred.await(yielded)
+      yield* Fiber.interrupt(fiber)
 
-    await expect(Effect.runPromise(Stream.runCollect(values))).rejects.toBe(reason)
-    await readerClosed
-    expect(seen).toEqual(new Set(['openclaw:abort-session:first']))
-  })
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      yield* Deferred.await(readerClosed)
+      expect(seen).toEqual(new Set(['openclaw:interrupt-session:first']))
+    }),
+  )
 
   it('drains pending index IO when an interrupted discovery fiber is stopped', async () => {
     const sessionsDir = join(root, 'agent', 'sessions')
@@ -335,20 +340,6 @@ describe('OpenClaw Effect provider', () => {
     release('{}')
     await interruption
     expect(settled).toBe(true)
-  })
-
-  it('preserves an already aborted caller reason at discovery and parsing boundaries', async () => {
-    const reason = new ScanAbortedError({ message: 'cancel OpenClaw scan' })
-    const controller = new AbortController()
-    controller.abort(reason)
-    const provider = createOpenClawProvider(root)
-
-    await expect(Effect.runPromise(discover(provider, controller.signal))).rejects.toBe(reason)
-    await expect(
-      Effect.runPromise(
-        Stream.runCollect(parseStream(parser(join(root, 'aborted.jsonl'), new Set(), controller.signal))()),
-      ),
-    ).rejects.toBe(reason)
   })
 
   it('closes the session reader when its parser fiber is interrupted during file IO', async () => {

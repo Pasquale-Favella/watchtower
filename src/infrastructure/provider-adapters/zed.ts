@@ -9,7 +9,6 @@ import zlib from 'zlib'
 
 import { fileErrorCode, queueLogRecord, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
 import { makeProviderSqlite, type OwnedDatabase } from '@/infrastructure/provider-adapters/provider-sqlite.js'
@@ -281,7 +280,6 @@ function threadStream(
   candidate: unknown,
   seenKeys: Set<string>,
   pricing: ScanPricing,
-  signal: AbortSignal | undefined,
   onUnparsedCall: Effect.Effect<void> | undefined,
   state: { skipped: number },
   decompress: ZstdDecompress,
@@ -298,7 +296,6 @@ function threadStream(
   return Stream.fromIterable(thread.usageEntries).pipe(
     Stream.mapEffect(([requestKey, usage]) =>
       Effect.gen(function* () {
-        yield* checkScanAbort(signal)
         if (pricingFailed) return Result.fail(undefined)
         const key = `zed:${thread.threadId}:${requestKey}`
         const model = thread.model
@@ -353,17 +350,11 @@ function releaseDatabase(owned: OwnedDatabase & ParserState): Effect.Effect<void
   )
 }
 
-function createParser(
-  source: SessionSource,
-  seenKeys: Set<string>,
-  pricing: ScanPricing,
-  signal?: AbortSignal,
-): SessionParser {
+function createParser(source: SessionSource, seenKeys: Set<string>, pricing: ScanPricing): SessionParser {
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           if (!isSqliteAvailable()) {
             reportProviderIssue('zed', 'sqlite-unavailable')
             return Stream.empty
@@ -386,11 +377,10 @@ function createParser(
           )
           if (!acquired) return Stream.empty
 
-          yield* checkScanAbort(signal)
           const rows = readThreadRows(acquired.db)
           const output = Stream.fromIterable(rows).pipe(
             Stream.flatMap(candidate =>
-              threadStream(candidate, seenKeys, pricing, signal, onUnparsedCall, acquired, decompress),
+              threadStream(candidate, seenKeys, pricing, onUnparsedCall, acquired, decompress),
             ),
           )
           return Stream.concat(output, Stream.fromEffectDrain(closeDatabase(acquired)))
@@ -405,16 +395,13 @@ function createParser(
 
 const discoverSessionsEffect = Effect.fn('discoverZedSessions')(function* (
   dbPathOverride?: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkScanAbort(context?.signal)
   if (!isSqliteAvailable()) return []
   const dbPath = dbPathOverride ?? getZedThreadsDbPath()
   const exists = yield* Effect.try({
     try: () => existsSync(dbPath),
     catch: cause => (cause instanceof Error ? cause : new Error(String(cause), { cause })),
   })
-  yield* checkScanAbort(context?.signal)
   return exists ? [{ path: dbPath, project: 'zed', provider: 'zed' }] : []
 })
 
@@ -431,7 +418,7 @@ export function createZedProvider(dbPathOverride?: string): Provider {
       return rawTool
     },
 
-    discoverSessionsEffect: context => discoverSessionsEffect(dbPathOverride, context),
+    discoverSessionsEffect: () => discoverSessionsEffect(dbPathOverride),
 
     createSessionParser(
       source: SessionSource,
@@ -440,7 +427,7 @@ export function createZedProvider(dbPathOverride?: string): Provider {
       context?: ProviderScanContext,
     ): SessionParser {
       const pricing = context?.pricing ?? captureScanPricing()
-      return createParser(source, seenKeys, pricing, context?.signal)
+      return createParser(source, seenKeys, pricing)
     },
   }
 }

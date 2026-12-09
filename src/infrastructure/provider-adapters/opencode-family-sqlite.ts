@@ -9,7 +9,7 @@ import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import {
   blobToText,
@@ -735,7 +735,6 @@ export function createSqliteSessionParser(
   pricing?: ScanPricing,
   context?: ProviderScanContext,
 ): SessionParser {
-  const signal = context?.signal
   const activePricing = context?.pricing ?? pricing ?? captureScanPricing(paths)
   const segments = source.path.split(':')
   const sessionId = segments[segments.length - 1]!
@@ -746,7 +745,6 @@ export function createSqliteSessionParser(
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           if (!isSqliteAvailable()) {
             reportProviderIssue(config.displayName, 'sqlite-unavailable')
             return Stream.empty
@@ -764,25 +762,20 @@ export function createSqliteSessionParser(
           if (!acquired) return Stream.empty
           const db = acquired.db
 
-          const initialized = yield* checkScanAbort(signal).pipe(
-            Effect.andThen(
-              Effect.try({
-                try: () => {
-                  const available = availableGenerations(db, config.generations)
-                  if (available.length === 0) {
-                    warnUnrecognizedSchemaOnce(config.displayName, missingTables(db, config.generations))
-                    return null
-                  }
-                  const generation = generationForSession(db, sessionId, available)
-                  const sessionDir = generation.readSessionDirectory(db, sessionId)
-                  const normalized = generation.normalizeMessages(db, sessionId)
-                  return { generation, sessionDir, ...normalized }
-                },
-                catch: cause => sqlite.error('read', cause),
-              }),
-            ),
-            Effect.catch(error => sqlite.closeOwned(acquired).pipe(Effect.andThen(Effect.fail(error)))),
-          )
+          const initialized = yield* Effect.try({
+            try: () => {
+              const available = availableGenerations(db, config.generations)
+              if (available.length === 0) {
+                warnUnrecognizedSchemaOnce(config.displayName, missingTables(db, config.generations))
+                return null
+              }
+              const generation = generationForSession(db, sessionId, available)
+              const sessionDir = generation.readSessionDirectory(db, sessionId)
+              const normalized = generation.normalizeMessages(db, sessionId)
+              return { generation, sessionDir, ...normalized }
+            },
+            catch: cause => sqlite.error('read', cause),
+          }).pipe(Effect.catch(error => sqlite.closeOwned(acquired).pipe(Effect.andThen(Effect.fail(error)))))
           if (!initialized) return Stream.fromEffectDrain(sqlite.closeOwned(acquired))
 
           const currentUserMessageBySession = new Map<string, string>()
@@ -793,7 +786,6 @@ export function createSqliteSessionParser(
             Stream.mapEffect(
               msg =>
                 Effect.gen(function* () {
-                  yield* checkScanAbort(signal)
                   let decodedValue: unknown = undefined
                   let role: string
                   if (msg.decodedData) {
@@ -864,7 +856,6 @@ export function createSqliteSessionParser(
                       }),
                     catch: toError,
                   })
-                  yield* checkScanAbort(signal)
                   if (Result.isFailure(callResult)) {
                     parseFailCount++
                     seenKeys.add(dedupKey)
@@ -886,13 +877,11 @@ export function createSqliteSessionParser(
 
           const fallbackStream = Stream.unwrap(
             Effect.gen(function* () {
-              yield* checkScanAbort(signal)
               if (yieldCount === 0 && initialized.messages.length > 0) {
                 const sessionTokens = yield* Effect.try({
                   try: () => initialized.generation.readSessionTotals(db, sessionId),
                   catch: cause => sqlite.error('read', cause),
                 })
-                yield* checkScanAbort(signal)
                 if (sessionTokens && (sessionTokens.cost > 0 || sessionTokens.input > 0 || sessionTokens.output > 0)) {
                   const dedupKey = `${config.providerName}:${sessionId}:session-level`
                   if (!seenKeys.has(dedupKey)) {
@@ -916,7 +905,6 @@ export function createSqliteSessionParser(
                       try: () => parseTimestamp(initialized.messages[0]!.time_created),
                       catch: toError,
                     })
-                    yield* checkScanAbort(signal)
                     const call: ParsedProviderCall = {
                       provider: config.providerName,
                       model,
@@ -999,10 +987,9 @@ function projectAvailableGenerations(db: SqliteDatabase, available: readonly Sql
 
 export const discoverSqliteSessionsEffect = Effect.fnUntraced(function* (
   config: SqliteProviderConfig,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
   if (!isSqliteAvailable()) return []
-  const entries = yield* scanIo(() => readdir(config.dbDir), context?.signal).pipe(
+  const entries = yield* scanIo(() => readdir(config.dbDir)).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
   )
   const dbPaths = entries
@@ -1012,7 +999,6 @@ export const discoverSqliteSessionsEffect = Effect.fnUntraced(function* (
   const sqlite = makeProviderSqlite(config.providerName)
 
   for (const dbPath of dbPaths) {
-    yield* checkScanAbort(context?.signal)
     const rows = yield* sqlite
       .withDatabase(dbPath, db => {
         const available = availableGenerations(db, config.generations)
@@ -1023,7 +1009,6 @@ export const discoverSqliteSessionsEffect = Effect.fnUntraced(function* (
           error.operation === 'close' ? Effect.fail(toError(error.cause)) : Effect.succeed([]),
         ),
       )
-    yield* checkScanAbort(context?.signal)
     for (const row of rows) {
       const dir = blobToText(row.directory)
       const title = blobToText(row.title)

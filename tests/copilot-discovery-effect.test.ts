@@ -28,7 +28,6 @@ vi.mock('fs/promises', async importOriginal => {
 import { appPaths, Env } from '../src/infrastructure/config/environment.js'
 import { createCopilotProvider } from '../src/infrastructure/provider-adapters/copilot.js'
 import type { Provider, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 
 let root = ''
 
@@ -42,9 +41,9 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal) {
+function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Copilot Effect discovery is unavailable')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 async function makeFile(path: string, contents = ''): Promise<void> {
@@ -136,15 +135,5 @@ describe('Copilot Effect discovery', () => {
       expect.objectContaining({ path: chatPath, project: 'workspace-hash', sourceType: 'chatsession' }),
     )
     expect(fileHooks.readPaths).not.toContain(workspaceJson)
-  })
-
-  it('fails discovery with the typed abort when the scan is already stopped', async () => {
-    const controller = new AbortController()
-    controller.abort()
-    const provider = createCopilotProvider(join(root, 'missing-cli'), join(root, 'missing-workspace'))
-
-    await expect(Effect.runPromise(nativeDiscovery(provider, controller.signal))).rejects.toBeInstanceOf(
-      ScanAbortedError,
-    )
   })
 })
