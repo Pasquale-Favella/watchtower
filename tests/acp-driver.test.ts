@@ -19,10 +19,10 @@ import { describe, expect, it } from 'vitest'
 import { AgentDriver, AgentDriverError } from '../src/core/ports/agent-driver.js'
 import {
   acpSpawnEnvironment,
-  automaticPermission,
   layerAcpAgentDriver,
   makeAcpDriver,
 } from '../src/infrastructure/agent-harnesses/drivers/acp/driver.js'
+import { automaticPermission } from '../src/infrastructure/agent-harnesses/drivers/acp/translation.js'
 import type { JsonRpcTransport } from '../src/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { ledgerInstructions } from '../src/infrastructure/agent-harnesses/ledger-instructions.js'
 import { orchestratorGuidance } from '../src/infrastructure/agent-harnesses/orchestration-instructions.js'

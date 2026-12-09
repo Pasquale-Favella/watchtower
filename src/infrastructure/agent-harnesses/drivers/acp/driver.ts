@@ -2,7 +2,6 @@ import { tmpdir } from 'node:os'
 
 import {
   type Agent,
-  type AvailableCommand,
   type Client,
   ClientSideConnection,
   type ContentBlock,
@@ -11,12 +10,10 @@ import {
   type PermissionOption,
   PROTOCOL_VERSION,
   RequestError,
-  type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
   type SessionNotification,
   type SessionUpdate,
-  type ToolCallUpdate,
 } from '@agentclientprotocol/sdk'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
@@ -26,7 +23,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as SchemaGetter from 'effect/SchemaGetter'
-import type * as Scope from 'effect/Scope'
+import * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 
 import {
@@ -44,20 +41,18 @@ import {
 } from '@/core/ports/agent-driver.js'
 import { type JsonRpcTransport, spawnJsonRpcStdio } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { attachmentText } from '@/infrastructure/agent-harnesses/drivers/prompt-content.js'
-import type { AcpMcpServer } from '@/infrastructure/agent-harnesses/harnesses/types.js'
 import {
-  endpointInstructions,
-  hasLedgerEndpoint,
-  LEDGER_MCP_SERVER,
-  LEDGER_TOOLS,
-  withAcpInstructions,
-} from '@/infrastructure/agent-harnesses/ledger-instructions.js'
+  eventBytes,
+  makeRunChannel,
+  offerRunEvent,
+  type RunChannel,
+  runChannelEvents,
+  type RunChannelLimits,
+} from '@/infrastructure/agent-harnesses/drivers/run-channel.js'
+import { endpointInstructions, withAcpInstructions } from '@/infrastructure/agent-harnesses/ledger-instructions.js'
 import {
-  isOrchestratorToolTitle,
   isReadOnlyOrchestratorToolTitle,
   orchestrationAutoApproved,
-  orchestrationReferenceFromRaw,
-  ORCHESTRATOR_MCP_SERVER,
 } from '@/infrastructure/agent-harnesses/orchestration.js'
 import {
   acpOrchestrationHarness,
@@ -65,82 +60,62 @@ import {
   type OrchestrationHarness,
 } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
 import type {
-  AgentAccessMode,
   AgentCapabilities,
   AgentDriverEvent,
   AgentPromptCatalog,
   AgentReconcileEvent,
-  AgentRequestDecision,
   AgentSessionIdentity,
-  AgentToolMetadata,
 } from '@/shared/schemas/execution.js'
-import { DEFAULT_AGENT_ACCESS_MODE, MAX_AGENT_CATALOG_CHOICES } from '@/shared/schemas/execution.js'
+import { DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import type { AgentRunId } from '@/shared/schemas/workspace.js'
 
 import { ACP_SCRUBBED_ENVIRONMENT, harnessSpawnEnvironment, shimLaunchArgs } from '../../runtime-settings.js'
+import {
+  type AcpSessionModelState,
+  type AcpSessionModeState,
+  browserMcpUnavailable,
+  connectionCapabilities,
+  type DeclaredEffort,
+  declaredEfforts,
+  HIDDEN_CONFIG_CATEGORIES,
+  initializeCatalog,
+  MODEL_EFFORT_CONFIG_ID,
+  optionValues,
+  orchestratorCapability,
+  promptCommands,
+  SELECTABLE_MODE_CATEGORIES,
+  sessionCapabilities,
+  sessionMcpServers,
+} from './catalog.js'
+import {
+  automaticPermission,
+  choosePermissionResponse,
+  consentResponse,
+  type CreateElicitationResponse,
+  elicitationFormSchema,
+  elicitationRequestSchema,
+  elicitationResponse,
+  mcpToolApproval,
+  permissionOptions,
+  questionFields,
+  toolMetadata,
+  translateUpdate,
+} from './translation.js'
 
 const MAX_FRAME_BYTES = 1024 * 1024
-const MAX_CATALOG_CHOICES = MAX_AGENT_CATALOG_CHOICES
 const MAX_EVENTS = 128
 const MAX_EVENT_BYTES = 2 * 1024 * 1024
 const MAX_REPLAY_EVENTS = 128
 const MAX_REPLAY_BYTES = 2 * 1024 * 1024
 const MAX_COMPLETED_CHANNELS = 32
 const MAX_PREPARED_CHANNELS = 32
-const MAX_TOOL_TEXT = 64 * 1024
-const MAX_TOOL_ITEMS = 64
-const MAX_IMAGE_DATA = 512 * 1024
 const REPLAY_CURSOR_PREFIX = 'acp-replay:'
-
-/**
- * One MCP server entry per loopback endpoint. HTTP is used when the agent advertises it; otherwise an endpoint with a
- * stdio bridge is launched as a stdio server. An endpoint with neither path is omitted.
- */
-function sessionMcpServers(context: AgentSessionContext, httpMcpSupported: boolean): AcpMcpServer[] {
-  return (context.mcpEndpoints ?? []).flatMap((endpoint): AcpMcpServer[] => {
-    if (httpMcpSupported)
-      return [
-        {
-          type: 'http',
-          name: endpoint.name,
-          url: endpoint.url,
-          headers: [{ name: 'Authorization', value: `Bearer ${endpoint.token}` }],
-        },
-      ]
-    if (endpoint.stdio)
-      return [
-        {
-          name: endpoint.name,
-          command: endpoint.stdio.command,
-          args: [...endpoint.stdio.args],
-          env: endpoint.stdio.env.map(({ name, value }) => ({ name, value })),
-        },
-      ]
-    return []
-  })
-}
-
-/** True when the browser endpoint exists but this agent can receive it through neither HTTP nor its stdio bridge. */
-function browserMcpUnavailable(context: AgentSessionContext, httpMcpSupported: boolean): boolean {
-  const endpoint = context.mcpEndpoints?.find(item => item.name === 'watchtower-browser')
-  return Boolean(endpoint && !httpMcpSupported && !endpoint.stdio)
-}
-
-/** The orchestrator is available on ACP through HTTP or its stdio bridge; either path is enough to delegate. */
-function orchestratorCapability(
-  context: AgentSessionContext,
-  httpMcpSupported: boolean,
-): AgentCapabilities['delegation'] {
-  const endpoint = context.mcpEndpoints?.find(item => item.name === 'watchtower-orchestrator')
-  if (endpoint && (httpMcpSupported || endpoint.stdio))
-    return capability(
-      'supported',
-      'driver',
-      httpMcpSupported
-        ? 'The orchestrator endpoint is attached over HTTP MCP.'
-        : 'The orchestrator endpoint is attached through its stdio bridge.',
-    )
-  return capability('unsupported', 'driver', 'The orchestrator endpoint could not be attached to this ACP session.')
+/** How long a poisoned connection waits for the agent to acknowledge session/cancel before closing the transport. */
+const POISON_CANCEL_GRACE = '250 millis'
+const ACP_RUN_CHANNEL_LIMITS: RunChannelLimits = {
+  maxEvents: MAX_EVENTS,
+  maxBufferedBytes: MAX_EVENT_BYTES,
+  countEventsBy: 'consumed',
 }
 
 const nonBlank = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1))
@@ -175,11 +150,12 @@ export interface AcpDriverDependencies {
   readonly clientVersion?: string
 }
 
-interface RunChannel {
+/** Runs an Effect from an SDK callback with the context the connection captured when it opened. */
+type ConnectionRunner = <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
+
+interface AcpRunChannel {
   readonly runId: AgentRunId
-  readonly events: Queue.Queue<AgentDriverEvent, AgentDriverError | import('effect/Cause').Done<void>>
-  pendingEvents: number
-  pendingBytes: number
+  readonly events: RunChannel
   failure?: AgentDriverError | undefined
   ended: boolean
   submitted: boolean
@@ -188,7 +164,7 @@ interface RunChannel {
 
 interface ActiveRun {
   readonly id: AgentRunId
-  readonly channel: RunChannel
+  readonly channel: AcpRunChannel
   readonly completion: Promise<void>
   readonly complete: () => void
   nativeTurnId?: string | undefined
@@ -232,7 +208,7 @@ interface AcpSessionState {
   readonly nativeSessionId: string
   readonly identity: AgentSessionIdentity
   readonly browserMcpUnavailable: boolean
-  readonly queues: Map<AgentRunId, RunChannel>
+  readonly queues: Map<AgentRunId, AcpRunChannel>
   /** Open tool calls that are orchestration tools. Their later updates usually omit the title that names them. */
   readonly orchestrationToolCalls: Set<string>
   /** The guidance that rides ahead of the next prompt of a session this connection opened with the ledger or orchestrator attached. */
@@ -251,10 +227,11 @@ interface AcpSessionState {
   modelState?: AcpSessionModelState | undefined
   acceptRequests: boolean
   closed: boolean
-  poison: (error: AgentDriverError) => void
+  poison: (error: AgentDriverError) => Effect.Effect<void>
 }
 
 interface AcpStateRef {
+  readonly runPromise: ConnectionRunner
   current?: AcpSessionState
   /** Native IDs of disposable catalog probe sessions. */
   probes?: Set<string>
@@ -268,6 +245,7 @@ interface AcpConnectionState {
   readonly identity: AgentDriverConnection['identity']
   readonly connection: ClientSideConnection
   readonly transport: JsonRpcTransport
+  readonly runPromise: ConnectionRunner
   readonly loadSessionSupported: boolean
   /** Which delegation guidance this agent reads: Claude and Codex agents defer MCP tools behind their own lookups. */
   readonly orchestrationHarness: OrchestrationHarness
@@ -277,44 +255,6 @@ interface AcpConnectionState {
   session?: AcpSessionState | undefined
   closed: boolean
   transportClosed: boolean
-}
-
-const capability = (
-  support: AgentCapabilities['submit']['support'],
-  source: AgentCapabilities['submit']['evidence'][number]['source'],
-  detail: string,
-  restrictions: ReadonlyArray<string> = [],
-): AgentCapabilities['submit'] => ({
-  support,
-  restrictions: [...restrictions],
-  evidence: [{ source, detail }],
-})
-
-function connectionCapabilities(loadSessionSupported: boolean, images = false): AgentCapabilities {
-  return {
-    openSession: capability('supported', 'protocol', 'ACP session/new', [
-      'One native session per scoped driver connection.',
-    ]),
-    loadSession: capability(
-      loadSessionSupported ? 'supported' : 'unsupported',
-      'protocol',
-      loadSessionSupported ? 'Agent advertised session/load' : 'Agent did not advertise session/load',
-    ),
-    submit: capability('supported', 'protocol', 'ACP session/prompt'),
-    interrupt: capability('supported', 'protocol', 'ACP session/cancel acknowledges request, not termination'),
-    steer: capability('unsupported', 'driver', 'ACP has no standard turn-steering operation'),
-    respond: capability('supported', 'protocol', 'ACP tool permission decisions and elicitation form responses', [
-      'Persistent permission choices require an explicit user decision.',
-    ]),
-    reconcile: capability(
-      loadSessionSupported ? 'supported' : 'unsupported',
-      'protocol',
-      loadSessionSupported ? 'session/load replays history during load' : 'History replay requires session/load',
-    ),
-    models: [],
-    modes: [],
-    promptContent: { images, files: true },
-  }
 }
 
 function toDriverError(
@@ -339,105 +279,6 @@ function unsupported(
   message: string,
 ) {
   return new UnsupportedAgentOperation({ operation, message })
-}
-
-function jsonBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength
-}
-
-function boundedToolText(value: string): string {
-  if (value.length <= MAX_TOOL_TEXT) return value
-  const marker = '\n… [truncated]'
-  return `${value.slice(0, MAX_TOOL_TEXT - marker.length)}${marker}`
-}
-
-function displayValue(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value === 'string') return boundedToolText(value)
-  try {
-    const encoded = JSON.stringify(value)
-    return encoded === undefined ? undefined : boundedToolText(encoded)
-  } catch {
-    return '[unserializable native value]'
-  }
-}
-
-const toolHintsSchema = Schema.Struct({
-  command: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
-  cmd: Schema.optional(Schema.String),
-  cwd: Schema.optional(Schema.String),
-  path: Schema.optional(Schema.String),
-  filePath: Schema.optional(Schema.String),
-  file_path: Schema.optional(Schema.String),
-  paths: Schema.optional(Schema.Array(Schema.String)),
-  url: Schema.optional(Schema.String),
-  exitCode: Schema.optional(Schema.Number.check(Schema.isInt())),
-  exit_code: Schema.optional(Schema.Number.check(Schema.isInt())),
-  durationMs: Schema.optional(Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))),
-  duration_ms: Schema.optional(Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))),
-})
-
-const elicitationPropertySchema = Schema.Struct({
-  type: Schema.optional(Schema.Literals(['string', 'number', 'integer', 'boolean', 'array'])),
-  title: Schema.optional(Schema.String),
-  description: Schema.optional(Schema.String),
-  enum: Schema.optional(Schema.Array(Schema.Union([Schema.String, Schema.Number]))),
-  format: Schema.optional(Schema.String),
-  items: Schema.optional(Schema.Struct({ enum: Schema.optional(Schema.Array(Schema.String)) })),
-})
-const elicitationFormSchema = Schema.Struct({
-  properties: Schema.optional(Schema.Record(Schema.String, elicitationPropertySchema)),
-  required: Schema.optional(Schema.Array(Schema.String)),
-})
-const elicitationRequestSchema = Schema.Struct({
-  mode: Schema.String,
-  message: Schema.String,
-  sessionId: Schema.optional(Schema.NullOr(Schema.String)),
-  requestId: Schema.optional(Schema.String),
-  toolCallId: Schema.optional(Schema.NullOr(Schema.String)),
-  requestedSchema: Schema.optional(Schema.Unknown),
-  _meta: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
-})
-
-const fieldlessFormSchema = Schema.Struct({ properties: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)) })
-
-/**
- * ACP reports an MCP tool by its title: the bare tool name, or the name with its server prefixed the way the agent
- * writes it, optionally followed by a parenthesised note. The ledger tools only read, so they never ask.
- */
-const LEDGER_TOOL_TITLE = new RegExp(
-  `^(?:(?:mcp__)?watchtower[-_]ledger(?:__|_|\\s*[:/.]\\s*))?ledger_(?:${LEDGER_TOOLS.join('|')})(?:\\s*\\([^)]*\\))?$`,
-)
-
-/** The ledger server's name as a whole token, so a server named `watchtower-ledger-evil` does not match. */
-const LEDGER_SERVER_TOKEN = new RegExp(`(?<![\\w-])${LEDGER_MCP_SERVER}(?![\\w-])`)
-
-/**
- * A ledger tool title counts only while the session has the ledger endpoint attached; otherwise any server could
- * claim a ledger tool name and skip the approval.
- */
-const isLedgerToolTitle = (
-  title: string | null | undefined,
-  endpoints: ReadonlyArray<{ readonly name: string }> | undefined,
-): boolean => typeof title === 'string' && hasLedgerEndpoint(endpoints) && LEDGER_TOOL_TITLE.test(title.trim())
-
-/**
- * Codex wrapped as an ACP agent asks before an MCP tool call with a field-less form tagged `mcp_tool_call`. Anything
- * else stays a question or is declined.
- */
-function mcpToolApproval(
-  request: Schema.Schema.Type<typeof elicitationRequestSchema>,
-  endpoints: ReadonlyArray<{ readonly name: string }> | undefined,
-): { readonly toolName: string; readonly orchestration: boolean; readonly ledger: boolean } | undefined {
-  if (request._meta?.['codex_approval_kind'] !== 'mcp_tool_call') return undefined
-  const form = Schema.decodeUnknownOption(fieldlessFormSchema)(request.requestedSchema)
-  if (form._tag === 'None' || Object.keys(form.value.properties ?? {}).length > 0) return undefined
-  const toolName = typeof request._meta['tool_name'] === 'string' ? request._meta['tool_name'] : ''
-  return {
-    toolName,
-    orchestration: isOrchestratorToolTitle(toolName) && request.message.includes(ORCHESTRATOR_MCP_SERVER),
-    ledger: isLedgerToolTitle(toolName, endpoints) && LEDGER_SERVER_TOKEN.test(request.message),
-  }
 }
 
 /**
@@ -483,32 +324,34 @@ async function requestToolConsent(
     answered: false,
   })
   try {
-    await emitEvent(state, {
-      kind: 'requestPending',
-      request: {
-        requestId: id,
-        runId: run.id,
-        sessionId: state.context.sessionId,
-        generation: state.context.generation,
-        kind: 'approval',
-        prompt: request.message,
-        options: [
-          {
-            id: 'allow-once',
-            label: 'Allow once',
-            scope: 'once',
-            kind: 'allow',
-            decision: { kind: 'approve', optionId: 'allow-once' },
-          },
-          { id: 'decline', label: 'Decline', kind: 'deny', decision: { kind: 'deny' } },
-          { id: 'cancel', label: 'Cancel turn', kind: 'deny', decision: { kind: 'cancel' } },
-        ],
-        questions: [],
-        tool: { category: approval.orchestration ? 'delegation' : 'mcp', description: request.message },
-        ...(request.toolCallId ? { toolCallId: request.toolCallId } : {}),
-        ...(request.requestId ? { nativeRequestId: request.requestId } : {}),
-      },
-    })
+    await stateRef.runPromise(
+      emitEvent(state, {
+        kind: 'requestPending',
+        request: {
+          requestId: id,
+          runId: run.id,
+          sessionId: state.context.sessionId,
+          generation: state.context.generation,
+          kind: 'approval',
+          prompt: request.message,
+          options: [
+            {
+              id: 'allow-once',
+              label: 'Allow once',
+              scope: 'once',
+              kind: 'allow',
+              decision: { kind: 'approve', optionId: 'allow-once' },
+            },
+            { id: 'decline', label: 'Decline', kind: 'deny', decision: { kind: 'deny' } },
+            { id: 'cancel', label: 'Cancel turn', kind: 'deny', decision: { kind: 'cancel' } },
+          ],
+          questions: [],
+          tool: { category: approval.orchestration ? 'delegation' : 'mcp', description: request.message },
+          ...(request.toolCallId ? { toolCallId: request.toolCallId } : {}),
+          ...(request.requestId ? { nativeRequestId: request.requestId } : {}),
+        },
+      }),
+    )
   } catch {
     state.permissions.delete(id)
     return { action: 'cancel' }
@@ -517,403 +360,6 @@ async function requestToolConsent(
     state.permissions.delete(id)
   })
 }
-type CreateElicitationResponse =
-  | { readonly action: 'accept'; readonly content?: Record<string, string | number | boolean | ReadonlyArray<string>> }
-  | { readonly action: 'decline' }
-  | { readonly action: 'cancel' }
-
-function toolHints(value: unknown): Schema.Schema.Type<typeof toolHintsSchema> | undefined {
-  const decoded = Schema.decodeUnknownOption(toolHintsSchema)(value)
-  return decoded._tag === 'Some' ? decoded.value : undefined
-}
-
-function toolCategory(kind: ToolCallUpdate['kind']): AgentToolMetadata['category'] {
-  switch (kind) {
-    case 'execute':
-      return 'command'
-    case 'read':
-      return 'fileRead'
-    case 'edit':
-    case 'delete':
-    case 'move':
-      return 'fileWrite'
-    case 'search':
-      return 'search'
-    case 'fetch':
-      return 'web'
-    case null:
-    case undefined:
-      return undefined
-    default:
-      return 'other'
-  }
-}
-
-function filePatch(path: string, oldText: string | null | undefined, newText: string, budget: number): string {
-  const limit = Math.max(0, Math.floor((budget - 256 - path.length * 2) / 4))
-  const before = (oldText ?? '').slice(0, limit)
-  const after = newText.slice(0, limit)
-  const lines = (value: string) => (value.length === 0 ? [] : value.replace(/\n$/, '').split('\n'))
-  const removed = lines(before)
-  const added = lines(after)
-  const truncated = before.length < (oldText?.length ?? 0) || after.length < newText.length
-  const headerPath = path.replace(/[\r\n]/g, ' ')
-  return [
-    `--- ${oldText == null ? '/dev/null' : `a/${headerPath}`}`,
-    `+++ b/${headerPath}`,
-    `@@ -${removed.length ? 1 : 0},${removed.length} +${added.length ? 1 : 0},${added.length} @@`,
-    ...removed.map(line => `-${line}`),
-    ...added.map(line => `+${line}`),
-    ...(truncated ? ['[Diff display truncated]'] : []),
-  ]
-    .join('\n')
-    .slice(0, budget)
-}
-
-function toolMetadata(update: ToolCallUpdate, knownOrchestration = false): AgentToolMetadata {
-  const input = toolHints(update.rawInput)
-  const output = toolHints(update.rawOutput)
-  const nativeCommand = input?.command ?? input?.cmd
-  const command = typeof nativeCommand === 'string' ? nativeCommand : nativeCommand?.join(' ')
-  // Orchestration calls are classified by tool name, whatever the ACP tool kind reports.
-  const delegation = knownOrchestration || isOrchestratorToolTitle(update.title)
-  const category = delegation ? 'delegation' : toolCategory(update.kind)
-  const orchestration = delegation ? orchestrationReferenceFromRaw(update.rawOutput) : undefined
-  const exitCode = output?.exitCode ?? output?.exit_code
-  const durationMs = output?.durationMs ?? output?.duration_ms
-  const changes: NonNullable<AgentToolMetadata['changes']>[number][] = []
-  let patchBudget = MAX_TOOL_TEXT
-  for (const content of (update.content ?? []).slice(0, MAX_TOOL_ITEMS)) {
-    if (content.type !== 'diff') continue
-    const path = content.path.slice(0, 4096)
-    const diff = patchBudget > 256 ? filePatch(path, content.oldText, content.newText, patchBudget) : undefined
-    patchBudget -= diff?.length ?? 0
-    const kind = update.kind === 'delete' ? 'delete' : content.oldText == null ? 'add' : 'update'
-    changes.push({ path, kind, ...(diff !== undefined ? { diff } : {}) })
-  }
-  const paths = [
-    ...new Set([
-      ...(update.locations ?? []).slice(0, MAX_TOOL_ITEMS).map(location => location.path),
-      ...(input?.paths ?? []).slice(0, MAX_TOOL_ITEMS),
-      ...[input?.path ?? input?.filePath ?? input?.file_path].filter((path): path is string => path !== undefined),
-      ...changes.map(change => change.path),
-    ]),
-  ]
-    .slice(0, MAX_TOOL_ITEMS)
-    .map(path => path.slice(0, 4096))
-  return {
-    ...(category ? { category } : {}),
-    ...(orchestration ? { orchestration } : {}),
-    ...(update.title ? { description: update.title.slice(0, 4096) } : {}),
-    ...(command !== undefined ? { command: command.slice(0, MAX_TOOL_TEXT) } : {}),
-    ...(input?.cwd !== undefined ? { cwd: input.cwd.slice(0, 4096) } : {}),
-    ...(input?.url !== undefined ? { url: input.url.slice(0, 4096) } : {}),
-    ...(exitCode !== undefined ? { exitCode } : {}),
-    ...(durationMs !== undefined ? { durationMs } : {}),
-    ...(paths.length ? { paths } : {}),
-    ...(changes.length ? { changes } : {}),
-  }
-}
-
-function imageEvent(
-  content: Extract<ContentBlock, { type: 'image' }>,
-  itemId?: string,
-  alt?: string,
-): AgentDriverEvent {
-  if (!/^image\/(png|jpeg|gif|webp|avif)$/.test(content.mimeType) || content.data.length > MAX_IMAGE_DATA) {
-    return { kind: 'nativeNotice', message: 'ACP image format or size is unsupported for inline display.' }
-  }
-  if (content.data.length > 0 && content.data.length % 4 !== 1 && /^[A-Za-z0-9+/]+={0,2}$/.test(content.data)) {
-    return {
-      kind: 'media',
-      mediaType: content.mimeType,
-      url: `data:${content.mimeType};base64,${content.data}`,
-      ...(itemId ? { itemId } : {}),
-      ...(alt ? { alt: alt.slice(0, 4096) } : {}),
-    }
-  }
-  return { kind: 'nativeNotice', message: 'ACP image did not contain valid inline image data.' }
-}
-
-function toolContentText(update: ToolCallUpdate): string | undefined {
-  const raw = displayValue(update.rawOutput)
-  const parts: string[] = []
-  let remaining = MAX_TOOL_TEXT
-  let truncated = false
-  for (const [index, item] of (update.content ?? []).entries()) {
-    if (item.type !== 'content') continue
-    const content = item.content
-    let value: string | undefined
-    if (content.type === 'text') value = content.text
-    else if (content.type === 'resource' && 'text' in content.resource) value = content.resource.text
-    else if (content.type === 'resource_link') value = `${content.title ?? content.name}\n${content.uri}`
-    if (value === undefined) continue
-    if (remaining <= 0 || index >= MAX_TOOL_ITEMS) {
-      truncated = true
-      continue
-    }
-    if (value.length > remaining) truncated = true
-    parts.push(value.slice(0, remaining))
-    remaining -= value.length + 1
-  }
-  let text = parts.join('\n')
-  if (truncated) text = boundedToolText(`${text}\n… [truncated]`)
-  if (raw !== undefined && text && raw !== text) return boundedToolText(`${raw}\n\n${text}`)
-  return raw ?? (update.content != null ? text : undefined)
-}
-
-function translateTool(update: ToolCallUpdate, started: boolean, orchestration: boolean): readonly AgentDriverEvent[] {
-  const metadata = toolMetadata(update, orchestration)
-  const input = displayValue(update.rawInput)
-  const output = toolContentText(update)
-  const name = update.title?.trim().slice(0, 4096)
-  const fields = {
-    toolCallId: update.toolCallId,
-    ...(name ? { name } : {}),
-    ...(input !== undefined ? { input } : {}),
-    ...metadata,
-  }
-  const events: AgentDriverEvent[] = []
-  if (update.status === 'completed' || update.status === 'failed') {
-    events.push({
-      kind: 'toolCompleted',
-      ...fields,
-      ...(output !== undefined ? { output } : {}),
-      ...(update.status === 'failed' ? { error: output || name || 'Tool failed' } : {}),
-    })
-  } else {
-    if (started) events.push({ kind: 'toolStarted', ...fields, name: name || update.kind || 'tool' })
-    if (!started || output !== undefined)
-      events.push({ kind: 'toolUpdated', ...fields, ...(output !== undefined ? { output, append: false } : {}) })
-  }
-  for (const [index, content] of (update.content ?? []).slice(0, MAX_TOOL_ITEMS).entries()) {
-    if (content.type === 'content' && content.content.type === 'image')
-      events.push(imageEvent(content.content, `${update.toolCallId}:image:${index}`, name))
-    else if (content.type === 'terminal')
-      events.push({
-        kind: 'nativeNotice',
-        message: 'ACP referenced terminal output without an available client terminal.',
-      })
-  }
-  return events
-}
-
-/** A blank native value (Copilot's default persona uses "") cannot be a catalog choice, so it is dropped. */
-const isRepresentableChoice = (value: string): boolean => value.trim().length > 0
-
-function configCatalog(options: ReadonlyArray<SessionConfigOption>, category: string) {
-  const choices = options
-    .filter(option => option.category === category)
-    .flatMap(option => optionValues(option).flatMap(item => (isRepresentableChoice(item.value) ? [item] : [])))
-  // One row per value: agents may list an alias such as Copilot's repeated "auto".
-  const seen = new Set<string>()
-  return choices.flatMap(item => {
-    if (seen.has(item.value)) return []
-    seen.add(item.value)
-    return [{ id: item.value, label: item.name }]
-  })
-}
-
-const HIDDEN_CONFIG_CATEGORIES = new Set(['permission', 'approval', 'access', 'security', 'sandbox'])
-
-function configOptionCatalog(options: ReadonlyArray<SessionConfigOption>) {
-  return options
-    .filter(option => option.type === 'select')
-    .filter(option => option.category !== 'model')
-    .filter(option => !HIDDEN_CONFIG_CATEGORIES.has(option.category ?? ''))
-    .slice(0, MAX_CATALOG_CHOICES)
-    .flatMap(option => {
-      if (!isRepresentableChoice(option.id)) return []
-      const seen = new Set<string>()
-      const choices = optionValues(option)
-        .flatMap(item => {
-          // ACP can use the empty value for a selectable default persona, as Copilot does.
-          const hasCatalogValue = isRepresentableChoice(item.value) || item.value === ''
-          if (!hasCatalogValue || seen.has(item.value)) return []
-          seen.add(item.value)
-          return [
-            {
-              id: item.value,
-              label: item.name,
-              ...(item.description ? { description: item.description } : {}),
-            },
-          ]
-        })
-        .slice(0, MAX_CATALOG_CHOICES)
-      if (choices.length === 0) return []
-      return [
-        {
-          id: option.id,
-          label: option.name,
-          ...(option.description ? { description: option.description } : {}),
-          ...(option.category ? { category: option.category } : {}),
-          currentValue: option.currentValue,
-          options: choices,
-        },
-      ]
-    })
-}
-
-function optionValues(
-  option: SessionConfigOption,
-): ReadonlyArray<{ readonly value: string; readonly name: string; readonly description?: string | null }> {
-  return option.options.flatMap(group => {
-    if ('value' in group) return [{ value: group.value, name: group.name, description: group.description }]
-    return group.options.map(item => ({ value: item.value, name: item.name, description: item.description }))
-  })
-}
-
-interface SessionCatalog {
-  readonly modes?: AcpSessionModeState | null
-  readonly models?: AcpSessionModelState | null
-  readonly configOptions?: ReadonlyArray<SessionConfigOption> | null
-}
-
-interface AcpSessionModelState {
-  readonly currentModelId: string
-  readonly availableModels: ReadonlyArray<{
-    readonly modelId: string
-    readonly name: string
-    readonly description?: string | null
-    readonly _meta?: Readonly<Record<string, unknown>> | null
-  }>
-}
-
-interface AcpSessionModeState {
-  readonly currentModeId: string
-  readonly availableModes: ReadonlyArray<{
-    readonly id: string
-    readonly name: string
-    readonly description?: string | null
-    readonly _meta?: Readonly<Record<string, unknown>> | null
-  }>
-}
-
-const metadataRecordSchema = Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))
-const acpModelInfoSchema = Schema.Struct({
-  _meta: Schema.optional(metadataRecordSchema),
-  description: Schema.optional(Schema.NullOr(Schema.String)),
-  modelId: Schema.String,
-  name: Schema.String,
-})
-const acpSessionModelStateSchema = Schema.Struct({
-  _meta: Schema.optional(metadataRecordSchema),
-  availableModels: Schema.Array(acpModelInfoSchema),
-  currentModelId: Schema.String,
-})
-const acpSessionModeSchema = Schema.Struct({
-  _meta: Schema.optional(metadataRecordSchema),
-  description: Schema.optional(Schema.NullOr(Schema.String)),
-  id: Schema.String,
-  name: Schema.String,
-})
-const acpSessionModeStateSchema = Schema.Struct({
-  _meta: Schema.optional(metadataRecordSchema),
-  availableModes: Schema.Array(acpSessionModeSchema),
-  currentModeId: Schema.String,
-})
-const acpInitializeMetadataSchema = Schema.Struct({
-  modelState: Schema.optional(Schema.Unknown),
-  modeState: Schema.optional(Schema.Unknown),
-})
-const modelEffortSchema = Schema.Struct({
-  id: Schema.String,
-  label: Schema.optional(Schema.String),
-  name: Schema.optional(Schema.String),
-})
-const modelMetadataSchema = Schema.Struct({
-  reasoningEfforts: Schema.optional(Schema.Array(modelEffortSchema)),
-})
-
-function initializeCatalog(metadata: unknown): Pick<SessionCatalog, 'models' | 'modes'> {
-  const decoded = Schema.decodeUnknownOption(acpInitializeMetadataSchema)(metadata)
-  if (decoded._tag === 'None') return {}
-  const modelState = Schema.decodeUnknownOption(acpSessionModelStateSchema)(decoded.value.modelState)
-  const modeState = Schema.decodeUnknownOption(acpSessionModeStateSchema)(decoded.value.modeState)
-  return {
-    ...(modelState._tag === 'Some' ? { models: modelState.value } : {}),
-    ...(modeState._tag === 'Some' ? { modes: modeState.value } : {}),
-  }
-}
-
-function modelEfforts(metadata: unknown): AgentCapabilities['models'][number]['modes'] | undefined {
-  const decoded = Schema.decodeUnknownOption(modelMetadataSchema)(metadata)
-  if (decoded._tag === 'None' || decoded.value.reasoningEfforts === undefined) return undefined
-  return decoded.value.reasoningEfforts.map(effort => ({
-    id: effort.id,
-    label: effort.label ?? effort.name ?? effort.id,
-  }))
-}
-
-function sessionCapabilities(response: SessionCatalog): Pick<AgentCapabilities, 'models' | 'modes' | 'configOptions'> {
-  const configOptions = response.configOptions ?? []
-  const effort = configCatalog(configOptions, 'thought_level').filter(choice => choice.id !== 'default')
-  const executableEfforts = new Map(effort.map(choice => [choice.id, choice.label]))
-  const seenModels = new Set<string>()
-  const modelState = response.models?.availableModels.flatMap(model => {
-    if (!isRepresentableChoice(model.modelId) || seenModels.has(model.modelId)) return []
-    seenModels.add(model.modelId)
-    const advertisedEfforts = modelEfforts(model._meta)
-    const modes = advertisedEfforts?.flatMap(choice => {
-      const label = executableEfforts.get(choice.id)
-      return label ? [{ id: choice.id, label }] : []
-    })
-    return [
-      {
-        id: model.modelId,
-        label: model.name,
-        ...(model.description ? { description: model.description.slice(0, 256) } : {}),
-        ...(advertisedEfforts !== undefined ? { modes: modes ?? [] } : {}),
-      },
-    ]
-  })
-  const configuredModels = configCatalog(configOptions, 'model')
-  const modelMetadata = new Map((modelState ?? []).map(model => [model.id, model]))
-  const models =
-    configuredModels.length > 0
-      ? configuredModels.map(model => {
-          const advertised = modelMetadata.get(model.id)
-          return {
-            ...model,
-            ...(advertised?.description ? { description: advertised.description } : {}),
-            ...(advertised?.modes !== undefined ? { modes: advertised.modes } : {}),
-          }
-        })
-      : (modelState ?? [])
-  // Reasoning effort is the run choice offered first; OpenCode reports it as a thought level. Agents
-  // without one keep their session modes.
-  // OpenCode lists its own "default" level; the picker's blank choice already means the agent default.
-  const configModes = configCatalog(configOptions, 'mode')
-  let modes = response.modes?.availableModes.map(mode => ({ id: mode.id, label: mode.name })) ?? []
-  if (configModes.length > 0) modes = configModes
-  if (effort.length > 0) modes = effort
-  const configurableOptions = configOptionCatalog(configOptions)
-  const nativeModes = response.modes?.availableModes ?? []
-  if (nativeModes.length > 0 && !configOptions.some(option => option.category === 'mode')) {
-    configurableOptions.push({
-      id: 'acp-session-mode',
-      label: 'Mode',
-      category: 'mode',
-      currentValue: response.modes?.currentModeId ?? '',
-      options: nativeModes.slice(0, MAX_CATALOG_CHOICES).map(mode => ({ id: mode.id, label: mode.name })),
-    })
-  }
-  // A catalog larger than the renderer contract would fail the whole inspection, so it is trimmed instead.
-  return {
-    models: models.slice(0, MAX_CATALOG_CHOICES),
-    modes: modes.slice(0, MAX_CATALOG_CHOICES),
-    configOptions: configurableOptions,
-  }
-}
-
-function promptCommands(commands: ReadonlyArray<AvailableCommand>): AgentPromptCatalog['commands'] {
-  return commands.slice(0, 256).map(command => ({
-    name: command.name,
-    description: command.description,
-    ...(command.input?.hint ? { inputHint: command.input.hint } : {}),
-  }))
-}
-
 /**
  * An agent may publish reasoning effort only for the model its session is on (OpenCode does), so the
  * catalog probe asks every model in turn on disposable sessions. The first few answers decide whether the
@@ -924,16 +370,6 @@ const MODEL_EFFORT_SESSION_LIMIT = 8
 const MODEL_EFFORT_DISCOVERY_SAMPLE = 4
 const MODEL_EFFORT_PROBE_DEADLINE = '3 seconds'
 const MODEL_EFFORT_REQUEST_DEADLINE = '1 second'
-
-type DeclaredEffort = Readonly<{ id: string; label: string }>
-
-const declaredEfforts = (configOptions: ReadonlyArray<SessionConfigOption> | null | undefined): DeclaredEffort[] =>
-  configCatalog(configOptions ?? [], 'thought_level').filter(choice => choice.id !== 'default')
-
-/** Config option categories a Run's mode ID may select. */
-const SELECTABLE_MODE_CATEGORIES: ReadonlyArray<string> = ['mode', 'thought_level']
-/** A config id that names a reasoning effort, which agents publish per model. */
-const MODEL_EFFORT_CONFIG_ID = /(?:^|[-_ ])(?:effort|thought[-_ ]?level|reasoning)(?:$|[-_ ])/i
 
 /**
  * Reads the per-model reasoning efforts of an agent that publishes them only for the session's current
@@ -1000,43 +436,34 @@ function probeModelEfforts(
   })
 }
 
-function emptyEventChannel(runId: AgentRunId): Effect.Effect<RunChannel, never> {
-  return Effect.map(
-    Queue.bounded<AgentDriverEvent, AgentDriverError | import('effect/Cause').Done<void>>(MAX_EVENTS),
-    events => ({
-      runId,
-      events,
-      pendingEvents: 0,
-      pendingBytes: 0,
-      ended: false,
-      submitted: false,
-      consumerAttached: false,
-    }),
-  )
+function emptyEventChannel(runId: AgentRunId): Effect.Effect<AcpRunChannel, never> {
+  return Effect.map(makeRunChannel(ACP_RUN_CHANNEL_LIMITS), (events): AcpRunChannel => ({
+    runId,
+    events,
+    ended: false,
+    submitted: false,
+    consumerAttached: false,
+  }))
 }
 
-function failChannel(channel: RunChannel, error: AgentDriverError): Effect.Effect<void> {
+function failChannel(channel: AcpRunChannel, error: AgentDriverError): Effect.Effect<void> {
   return Effect.gen(function* () {
     if (channel.ended) return
     channel.failure = error
     channel.ended = true
-    yield* Queue.fail(channel.events, error)
+    yield* Queue.fail(channel.events.queue, error)
   })
 }
 
-function endChannel(channel: RunChannel): Effect.Effect<void> {
+function endChannel(channel: AcpRunChannel): Effect.Effect<void> {
   return Effect.gen(function* () {
     if (channel.ended) return
     channel.ended = true
-    yield* Queue.end(channel.events)
+    yield* Queue.end(channel.events.queue)
   })
 }
 
-function emitEventEffect(state: AcpSessionState, event: AgentDriverEvent): Effect.Effect<void, AgentDriverError> {
-  return Effect.tryPromise({ try: () => emitEvent(state, event), catch: error => toDriverError(error) })
-}
-
-function makeRunChannelStream(channel: RunChannel): Stream.Stream<AgentDriverEvent, AgentDriverError> {
+function makeRunChannelStream(channel: AcpRunChannel): Stream.Stream<AgentDriverEvent, AgentDriverError> {
   return Stream.unwrap(
     Effect.sync(() => {
       if (channel.consumerAttached)
@@ -1047,13 +474,7 @@ function makeRunChannelStream(channel: RunChannel): Stream.Stream<AgentDriverEve
           }),
         )
       channel.consumerAttached = true
-      return Stream.fromQueue(channel.events).pipe(
-        Stream.tap(event =>
-          Effect.sync(() => {
-            channel.pendingEvents = Math.max(0, channel.pendingEvents - 1)
-            channel.pendingBytes = Math.max(0, channel.pendingBytes - jsonBytes(event))
-          }),
-        ),
+      return runChannelEvents(channel.events).pipe(
         Stream.ensuring(
           Effect.sync(() => {
             channel.consumerAttached = false
@@ -1084,7 +505,7 @@ function guardFrameSize(input: ReadableStream<Uint8Array>): ReadableStream<Uint8
 }
 
 function recordReplay(state: AcpSessionState, event: AgentDriverEvent): void {
-  const bytes = jsonBytes(event)
+  const bytes = eventBytes(event)
   if (state.replay.length >= MAX_REPLAY_EVENTS || state.replayBytes + bytes > MAX_REPLAY_BYTES) {
     throw new AgentDriverError({
       code: 'protocol-error',
@@ -1097,138 +518,31 @@ function recordReplay(state: AcpSessionState, event: AgentDriverEvent): void {
   state.replayBytes += bytes
 }
 
-function emitEvent(state: AcpSessionState, event: AgentDriverEvent): Promise<void> {
-  if (state.closed)
-    return Promise.reject(new AgentDriverError({ code: 'disconnected', message: 'ACP session is closed.' }))
-  if (state.replaying) {
-    try {
-      recordReplay(state, event)
-      return Promise.resolve()
-    } catch (error) {
-      return Promise.reject(toDriverError(error))
+/**
+ * Records an event in the history replay while a session loads, otherwise offers it to the active run. An event past
+ * the run's bounded buffer fails the run and poisons the connection.
+ */
+function emitEvent(state: AcpSessionState, event: AgentDriverEvent): Effect.Effect<void, AgentDriverError> {
+  return Effect.gen(function* () {
+    if (state.closed) return yield* new AgentDriverError({ code: 'disconnected', message: 'ACP session is closed.' })
+    if (state.replaying) {
+      yield* Effect.try({ try: () => recordReplay(state, event), catch: error => toDriverError(error) })
+      return
     }
-  }
-  const activeRun = state.activeRun
-  if (!activeRun) return Promise.resolve()
-  const channel = activeRun.channel
-  const bytes = jsonBytes(event)
-  if (channel.pendingEvents >= MAX_EVENTS || channel.pendingBytes + bytes > MAX_EVENT_BYTES) {
-    const error = new AgentDriverError({
-      code: 'protocol-error',
-      message: 'ACP event buffer exceeded its bounded capacity.',
-    })
-    return Effect.runPromise(failChannel(channel, error)).then(() => {
-      state.poison(error)
-      return Promise.reject(error)
-    })
-  }
-  channel.pendingEvents += 1
-  channel.pendingBytes += bytes
-  return Effect.runPromise(Queue.offer(channel.events, event))
-    .then(() => undefined)
-    .catch(error => {
-      const driverError = toDriverError(error, 'disconnected')
-      return Effect.runPromise(failChannel(channel, driverError)).then(() => {
-        state.poison(driverError)
-        return Promise.reject(driverError)
+    const activeRun = state.activeRun
+    if (!activeRun) return
+    const channel = activeRun.channel
+    const offered = yield* offerRunEvent(channel.events, event)
+    if (offered === 'count-exceeded' || offered === 'bytes-exceeded') {
+      const error = new AgentDriverError({
+        code: 'protocol-error',
+        message: 'ACP event buffer exceeded its bounded capacity.',
       })
-    })
-}
-
-function translateUpdate(update: SessionUpdate, state: AcpSessionState): ReadonlyArray<AgentDriverEvent> {
-  switch (update.sessionUpdate) {
-    case 'agent_message_chunk':
-    case 'agent_thought_chunk': {
-      if (update.content.type === 'text') {
-        return [
-          update.sessionUpdate === 'agent_message_chunk'
-            ? { kind: 'textDelta', text: update.content.text }
-            : { kind: 'reasoningDelta', text: update.content.text },
-        ]
-      }
-      if (update.content.type === 'image') return [imageEvent(update.content)]
-      return [
-        {
-          kind: 'nativeNotice',
-          message: `ACP emitted unsupported ${update.content.type} message content.`,
-        },
-      ]
+      yield* failChannel(channel, error)
+      yield* state.poison(error)
+      return yield* error
     }
-    case 'user_message_chunk':
-      return []
-    case 'tool_call': {
-      if (isOrchestratorToolTitle(update.title)) state.orchestrationToolCalls.add(update.toolCallId)
-      return translateTool(update, true, state.orchestrationToolCalls.has(update.toolCallId))
-    }
-    case 'tool_call_update': {
-      const delegation = state.orchestrationToolCalls.has(update.toolCallId)
-      if (update.status === 'completed' || update.status === 'failed')
-        state.orchestrationToolCalls.delete(update.toolCallId)
-      return translateTool(update, false, delegation)
-    }
-    case 'usage_update': {
-      state.eventSequence += 1
-      return [
-        {
-          kind: 'usageReported',
-          semantics: 'cumulative',
-          scope: 'session',
-          revision: `acp-usage:${state.eventSequence}`,
-          ...(update.cost ? { cost: update.cost.amount, currency: update.cost.currency } : {}),
-        },
-      ]
-    }
-    case 'plan':
-      return [
-        {
-          kind: 'planUpdated',
-          entries: update.entries.slice(0, 128).map(entry => ({
-            content: entry.content.slice(0, 4096),
-            status: entry.status === 'in_progress' ? 'inProgress' : entry.status,
-          })),
-        },
-      ]
-    case 'current_mode_update':
-      if (state.modeState) state.modeState = { ...state.modeState, currentModeId: update.currentModeId }
-      state.liveCapabilities = {
-        ...state.liveCapabilities,
-        ...sessionCapabilities({
-          configOptions: state.configOptions,
-          modes: state.modeState,
-          models: state.modelState,
-        }),
-      }
-      return [
-        { kind: 'capabilitiesUpdated', capabilities: state.liveCapabilities },
-        { kind: 'nativeNotice', message: `ACP mode changed to ${update.currentModeId}.` },
-      ]
-    case 'config_option_update':
-      state.configOptions = update.configOptions
-      state.liveCapabilities = {
-        ...state.liveCapabilities,
-        ...sessionCapabilities({
-          configOptions: update.configOptions,
-          modes: state.modeState,
-          models: state.modelState,
-        }),
-      }
-      return [{ kind: 'capabilitiesUpdated', capabilities: state.liveCapabilities }]
-    case 'available_commands_update':
-      state.liveCapabilities = {
-        ...state.liveCapabilities,
-        commands: promptCommands(update.availableCommands),
-      }
-      return [{ kind: 'capabilitiesUpdated', capabilities: state.liveCapabilities }]
-    case 'session_info_update':
-      return [
-        {
-          kind: 'sessionMetadataUpdated',
-          ...(update.title !== undefined ? { title: update.title } : {}),
-          ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
-          ...(update._meta !== undefined ? { metadata: update._meta } : {}),
-        },
-      ]
-  }
+  })
 }
 
 function optionsForSession(response: {
@@ -1374,142 +688,6 @@ function mapPromptContent(
   return Effect.succeed(content)
 }
 
-function permissionOptions(options: ReadonlyArray<PermissionOption>) {
-  return options.map(option => {
-    const persistent = option.kind === 'allow_always' || option.kind === 'reject_always'
-    let kind: 'allow' | 'deny' | 'allowAlways' | 'other' = 'other'
-    let decision: AgentRequestDecision | undefined
-    if (option.kind === 'allow_once' || option.kind === 'allow_always') {
-      kind = option.kind === 'allow_always' ? 'allowAlways' : 'allow'
-      decision = { kind: 'approve', optionId: option.optionId }
-    } else if (option.kind === 'reject_once' || option.kind === 'reject_always') {
-      kind = 'deny'
-      decision = { kind: 'deny', optionId: option.optionId }
-    }
-    return {
-      id: option.optionId,
-      label: option.name,
-      scope: persistent ? ('session' as const) : ('once' as const),
-      kind,
-      ...(decision ? { decision } : {}),
-    }
-  })
-}
-
-function choosePermissionResponse(
-  pending: PendingPermission,
-  decision: AgentRequestDecision,
-): RequestPermissionResponse | undefined {
-  if (decision.kind === 'cancel') return { outcome: { outcome: 'cancelled' } }
-  if (decision.kind === 'deny') {
-    const selected = decision.optionId
-      ? pending.options.find(option => option.optionId === decision.optionId)
-      : pending.options.find(option => option.kind === 'reject_once')
-    if (!selected) return { outcome: { outcome: 'cancelled' } }
-    if (selected.kind === 'reject_once' || selected.kind === 'reject_always')
-      return { outcome: { outcome: 'selected', optionId: selected.optionId } }
-    return undefined
-  }
-  if (decision.kind !== 'approve') return undefined
-  const selected = decision.optionId
-    ? pending.options.find(option => option.optionId === decision.optionId)
-    : pending.options.find(option => option.kind === 'allow_once')
-  if (!selected || (selected.kind !== 'allow_once' && selected.kind !== 'allow_always')) return undefined
-  return { outcome: { outcome: 'selected', optionId: selected.optionId } }
-}
-
-function questionFields(form: Schema.Schema.Type<typeof elicitationFormSchema>, message: string) {
-  const properties = Object.entries(form.properties ?? {})
-  if (properties.length === 0 || properties.length > 64) return undefined
-  if (properties.some(([, property]) => property.type === 'array' && !property.items?.enum)) return undefined
-  return properties.map(([id, property], index) => {
-    const isMultiSelect = property.type === 'array'
-    const values = isMultiSelect ? (property.items?.enum ?? []) : (property.enum ?? [])
-    const booleanOptions = property.type === 'boolean' ? ['true', 'false'] : []
-    const options = (values.length > 0 ? values.map(String) : booleanOptions).slice(0, 64).map(value => ({
-      id: value,
-      label: property.type === 'boolean' ? (value === 'true' ? 'Yes' : 'No') : value,
-      ...(property.description ? { description: property.description } : {}),
-    }))
-    return {
-      id,
-      prompt: property.description ?? message,
-      header: property.title ?? `Question ${index + 1}`,
-      allowCustomAnswer: options.length === 0,
-      isSecret: property.format === 'password',
-      multiSelect: isMultiSelect,
-      options,
-    }
-  })
-}
-
-function elicitationResponse(
-  decision: AgentRequestDecision,
-  questions: NonNullable<ReturnType<typeof questionFields>>,
-  form: Schema.Schema.Type<typeof elicitationFormSchema>,
-): CreateElicitationResponse | undefined {
-  if (decision.kind === 'cancel') return { action: 'cancel' }
-  if (decision.kind === 'deny') return { action: 'decline' }
-  if (decision.kind !== 'answers') return undefined
-  const properties = form.properties ?? {}
-  const required = new Set(form.required ?? [])
-  if (Object.keys(decision.answers).some(key => !(key in properties))) return undefined
-  if (Array.from(required).some(key => !(key in decision.answers))) return undefined
-  const content: Record<string, string | number | boolean | ReadonlyArray<string>> = {}
-  for (const question of questions) {
-    const answer = decision.answers[question.id]
-    if (answer === undefined) continue
-    const property = properties[question.id]
-    if (!property) return undefined
-    if (property.type === 'array') {
-      if (!Array.isArray(answer)) return undefined
-      const choices = property.items?.enum
-      if (choices && answer.some(value => !choices.includes(value))) return undefined
-      content[question.id] = answer
-      continue
-    }
-    if (typeof answer !== 'string') return undefined
-    if (property.enum && !property.enum.some(value => String(value) === answer)) return undefined
-    if (property.type === 'boolean') {
-      if (answer !== 'true' && answer !== 'false') return undefined
-      content[question.id] = answer === 'true'
-    } else if (property.type === 'number' || property.type === 'integer') {
-      const value = Number(answer)
-      if (!Number.isFinite(value) || (property.type === 'integer' && !Number.isInteger(value))) return undefined
-      content[question.id] = value
-    } else {
-      content[question.id] = answer
-    }
-  }
-  return { action: 'accept', content }
-}
-
-const READ_TOOL_KINDS: ReadonlyArray<string> = ['read', 'search', 'think']
-const EDIT_TOOL_KINDS: ReadonlyArray<string> = ['edit', 'delete', 'move']
-
-/**
- * The access mode applied to an ACP permission request: reads never ask, Supervised asks for the
- * rest, Auto-accept edits allows file changes, Full access allows everything. Approval picks the one-time option;
- * a persistent "always" choice is never made for the user, so its absence falls back to asking.
- */
-export function automaticPermission(
-  accessMode: AgentAccessMode,
-  params: Pick<RequestPermissionRequest, 'options' | 'toolCall'>,
-  mcpEndpoints?: ReadonlyArray<{ readonly name: string }>,
-): RequestPermissionResponse | undefined {
-  const kind = params.toolCall.kind ?? 'other'
-  const title = params.toolCall.title
-  const allowed =
-    READ_TOOL_KINDS.includes(kind) ||
-    isReadOnlyOrchestratorToolTitle(title) ||
-    isLedgerToolTitle(title, mcpEndpoints) ||
-    (orchestrationAutoApproved(accessMode) && isOrchestratorToolTitle(title)) ||
-    accessMode === 'full-access' ||
-    ((accessMode === 'auto-accept-edits' || accessMode === 'auto') && EDIT_TOOL_KINDS.includes(kind))
-  const once = allowed ? params.options.find(option => option.kind === 'allow_once') : undefined
-  return once ? { outcome: { outcome: 'selected', optionId: once.optionId } } : undefined
-}
-
 function makeClient(stateRef: AcpStateRef): Client {
   return {
     requestPermission: async params => {
@@ -1541,21 +719,23 @@ function makeClient(stateRef: AcpStateRef): Client {
       }
       state.permissions.set(id, pending)
       try {
-        await emitEvent(state, {
-          kind: 'requestPending',
-          request: {
-            requestId: id,
-            runId: run.id,
-            sessionId: state.context.sessionId,
-            generation: state.context.generation,
-            kind: 'approval',
-            prompt: params.toolCall.title ?? 'The agent requests permission to run a tool.',
-            options: permissionOptions(params.options),
-            questions: [],
-            toolCallId: params.toolCall.toolCallId,
-            tool: toolMetadata(params.toolCall),
-          },
-        })
+        await stateRef.runPromise(
+          emitEvent(state, {
+            kind: 'requestPending',
+            request: {
+              requestId: id,
+              runId: run.id,
+              sessionId: state.context.sessionId,
+              generation: state.context.generation,
+              kind: 'approval',
+              prompt: params.toolCall.title ?? 'The agent requests permission to run a tool.',
+              options: permissionOptions(params.options),
+              questions: [],
+              toolCallId: params.toolCall.toolCallId,
+              tool: toolMetadata(params.toolCall),
+            },
+          }),
+        )
       } catch {
         state.permissions.delete(id)
         return { outcome: { outcome: 'cancelled' } }
@@ -1606,21 +786,23 @@ function makeClient(stateRef: AcpStateRef): Client {
       }
       state.permissions.set(id, pending)
       try {
-        await emitEvent(state, {
-          kind: 'requestPending',
-          request: {
-            requestId: id,
-            runId: run.id,
-            sessionId: state.context.sessionId,
-            generation: state.context.generation,
-            kind: 'question',
-            prompt: decoded.value.message,
-            cancelDecision: { kind: 'cancel' },
-            questions,
-            ...(decoded.value.toolCallId ? { toolCallId: decoded.value.toolCallId } : {}),
-            ...(decoded.value.requestId ? { nativeRequestId: decoded.value.requestId } : {}),
-          },
-        })
+        await stateRef.runPromise(
+          emitEvent(state, {
+            kind: 'requestPending',
+            request: {
+              requestId: id,
+              runId: run.id,
+              sessionId: state.context.sessionId,
+              generation: state.context.generation,
+              kind: 'question',
+              prompt: decoded.value.message,
+              cancelDecision: { kind: 'cancel' },
+              questions,
+              ...(decoded.value.toolCallId ? { toolCallId: decoded.value.toolCallId } : {}),
+              ...(decoded.value.requestId ? { nativeRequestId: decoded.value.requestId } : {}),
+            },
+          }),
+        )
       } catch {
         state.permissions.delete(id)
         return { action: 'cancel' }
@@ -1653,7 +835,7 @@ function makeClient(stateRef: AcpStateRef): Client {
         throw new Error('ACP sent an update for an unrelated native session.')
       }
       const updates = translateUpdate(notification.update, state)
-      for (const event of updates) await emitEvent(state, event)
+      await stateRef.runPromise(Effect.forEach(updates, event => emitEvent(state, event), { discard: true }))
     },
   }
 }
@@ -1695,7 +877,7 @@ function makeSessionState(
     configOptions: [],
     acceptRequests: true,
     closed: false,
-    poison: () => undefined,
+    poison: () => Effect.void,
   }
 }
 
@@ -1812,7 +994,7 @@ function sessionInterface(
         const finalize = Effect.gen(function* () {
           if (!terminalRecorded) {
             if (result?.stopReason === 'cancelled') {
-              yield* emitEventEffect(state, { kind: 'turnInterrupted' }).pipe(Effect.ignore)
+              yield* emitEvent(state, { kind: 'turnInterrupted' }).pipe(Effect.ignore)
               yield* endChannel(active.channel)
             } else {
               const error = toDriverError(
@@ -1824,7 +1006,7 @@ function sessionInterface(
           }
           yield* releaseActiveRun(state, active)
         })
-        void Effect.runPromise(finalize).catch(() => undefined)
+        void connection.runPromise(finalize).catch(() => undefined)
       }
       const submitEffect = Effect.gen(function* () {
         if (state.closed || connection.closed)
@@ -1866,7 +1048,7 @@ function sessionInterface(
         claimedRun = active
         state.activeRun = active
         state.queues.set(input.runId, channel)
-        yield* emitEventEffect(state, { kind: 'turnStarted' })
+        yield* emitEvent(state, { kind: 'turnStarted' })
         if (instructed) state.endpointInstructionsPending = null
         promptPromise = client.prompt({ sessionId: state.nativeSessionId as never, prompt: content })
         void promptPromise.then(
@@ -1892,7 +1074,7 @@ function sessionInterface(
         )
 
         if (result.usage) {
-          yield* emitEventEffect(state, {
+          yield* emitEvent(state, {
             kind: 'usageReported',
             semantics: 'final',
             scope: 'run',
@@ -1902,13 +1084,13 @@ function sessionInterface(
           })
         }
         if (result.stopReason === 'end_turn') {
-          yield* emitEventEffect(state, { kind: 'turnCompleted' })
+          yield* emitEvent(state, { kind: 'turnCompleted' })
         } else if (result.stopReason === 'cancelled') {
-          yield* emitEventEffect(state, { kind: 'turnInterrupted' })
+          yield* emitEvent(state, { kind: 'turnInterrupted' })
           terminalRecorded = true
         } else {
           const message = `ACP prompt stopped with ${result.stopReason}; this is not a successful completion.`
-          yield* emitEventEffect(state, { kind: 'turnFailed', message })
+          yield* emitEvent(state, { kind: 'turnFailed', message })
           const error = new AgentDriverError({ code: 'outcome-uncertain', message })
           yield* failChannel(channel, error)
           terminalRecorded = true
@@ -1989,14 +1171,7 @@ function sessionInterface(
           })
         }
         if (pending.kind === 'consent') {
-          const response: CreateElicitationResponse | undefined =
-            decision.kind === 'approve' && (decision.optionId === undefined || decision.optionId === 'allow-once')
-              ? { action: 'accept', content: {} }
-              : decision.kind === 'deny'
-                ? { action: 'decline' }
-                : decision.kind === 'cancel'
-                  ? { action: 'cancel' }
-                  : undefined
+          const response = consentResponse(decision)
           if (!response)
             return yield* new AgentDriverError({
               code: 'invalid-state',
@@ -2005,7 +1180,7 @@ function sessionInterface(
           pending.answered = true
           pending.resolve(response)
         } else if (pending.kind === 'permission') {
-          const response = choosePermissionResponse(pending, decision)
+          const response = choosePermissionResponse(pending.options, decision)
           if (!response)
             return yield* new AgentDriverError({
               code: 'invalid-state',
@@ -2024,7 +1199,7 @@ function sessionInterface(
           pending.resolve(response)
         }
         state.permissions.delete(requestId)
-        yield* emitEventEffect(state, { kind: 'requestResolved', requestId, decision })
+        yield* emitEvent(state, { kind: 'requestResolved', requestId, decision })
         return { outcome: 'accepted', nativeConfirmation: 'unconfirmed' } satisfies DeliveryOutcome
       }),
     reconcile: () =>
@@ -2044,14 +1219,17 @@ function createConnection(
   clientVersion: string,
 ): Effect.Effect<AgentDriverConnection, AgentDriverError, Scope.Scope> {
   return Effect.gen(function* () {
-    const effectContext = yield* Effect.context<never>()
+    // Captured once for the SDK callbacks; the connection Scope stays out so a callback never borrows it.
+    const connectionScope = yield* Scope.Scope
+    const effectContext = Context.omit(Scope.Scope)(yield* Effect.context<Scope.Scope>())
+    const runPromise: ConnectionRunner = Effect.runPromiseWith(effectContext)
     let transportClosed = false
     yield* Effect.addFinalizer(() => {
       if (transportClosed) return Effect.void
       transportClosed = true
       return transport.close(1000).pipe(Effect.ignore)
     })
-    const stateRef: AcpStateRef = {}
+    const stateRef: AcpStateRef = { runPromise }
     const readable = yield* Stream.toReadableStreamEffect(transport.input, { strategy: { highWaterMark: 32 } })
     const writable = new WritableStream<Uint8Array>({
       write: bytes => {
@@ -2061,7 +1239,7 @@ function createConnection(
             message: 'ACP outgoing frame exceeded the configured byte limit.',
           })
         }
-        return Effect.runPromiseWith(effectContext)(transport.write(bytes)).catch(error => {
+        return runPromise(transport.write(bytes)).catch(error => {
           throw toDriverError(error, 'disconnected')
         })
       },
@@ -2095,6 +1273,7 @@ function createConnection(
       },
       connection: client,
       transport,
+      runPromise,
       loadSessionSupported,
       orchestrationHarness: acpOrchestrationHarness(initialized.agentInfo?.name, initialized.agentInfo?.title),
       browserMcpHttpSupported,
@@ -2108,31 +1287,43 @@ function createConnection(
         transportClosed = value
       },
     }
-    const poisonConnection = (session: AcpSessionState, error: AgentDriverError) => {
-      if (connectionState.closed) return
-      connectionState.closed = true
-      session.closed = true
-      session.acceptRequests = false
-      failPendingPermissions(session)
-      const active = session.activeRun
-      if (active) void Effect.runPromise(failChannel(active.channel, error)).catch(() => undefined)
-      if (transportClosed) return
-      const forceClose = () => {
-        if (transportClosed) return
-        transportClosed = true
-        void Effect.runPromise(transport.close(1000).pipe(Effect.ignore)).finally(() => {
-          if (active) {
-            if (session.activeRun === active) session.activeRun = undefined
-            retainCompletedRun(session, active.id)
-            active.complete()
-          }
+    /**
+     * Fails the active run and tears the connection down: the native session gets a short grace period to acknowledge
+     * the cancel, then the transport closes. The teardown runs as a fiber of the connection scope.
+     */
+    const poisonConnection = (session: AcpSessionState, error: AgentDriverError): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        if (connectionState.closed) return Effect.void
+        connectionState.closed = true
+        session.closed = true
+        session.acceptRequests = false
+        failPendingPermissions(session)
+        const active = session.activeRun
+        const failActive = active ? failChannel(active.channel, error) : Effect.void
+        if (transportClosed)
+          return Effect.asVoid(Effect.forkIn(failActive, connectionScope, { startImmediately: true }))
+        const forceClose = Effect.suspend(() => {
+          if (transportClosed) return Effect.void
+          transportClosed = true
+          return transport.close(1000).pipe(
+            Effect.ignore,
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (!active) return
+                if (session.activeRun === active) session.activeRun = undefined
+                retainCompletedRun(session, active.id)
+                active.complete()
+              }),
+            ),
+          )
         })
-      }
-      void Promise.race([
-        client.cancel({ sessionId: session.nativeSessionId as never }).catch(() => undefined),
-        new Promise<void>(resolve => setTimeout(resolve, 250)),
-      ]).finally(forceClose)
-    }
+        const cancelThenClose = Effect.tryPromise(() =>
+          client.cancel({ sessionId: session.nativeSessionId as never }),
+        ).pipe(Effect.ignore, Effect.timeoutOption(POISON_CANCEL_GRACE), Effect.ensuring(forceClose))
+        return Effect.asVoid(
+          Effect.forkIn(Effect.andThen(failActive, cancelThenClose), connectionScope, { startImmediately: true }),
+        )
+      })
     client.signal.addEventListener('abort', () => {
       connectionState.closed = true
       const session = connectionState.session
@@ -2144,7 +1335,7 @@ function createConnection(
             code: 'disconnected',
             message: 'ACP connection closed during a prompt.',
           })
-          void Effect.runPromise(failChannel(session.activeRun.channel, error)).finally(() => {
+          void runPromise(failChannel(session.activeRun.channel, error)).finally(() => {
             const active = session.activeRun
             if (active) {
               session.activeRun = undefined
