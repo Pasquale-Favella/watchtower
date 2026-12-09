@@ -230,7 +230,9 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
   })
 
   it('emits oplog scan lifecycle records over the host channel (#128)', async () => {
-    const c = open()
+    // The scan refreshes pricing over HTTP; this test asserts the record shape, not pricing, so the fetch fails fast
+    // instead of reaching the network.
+    const c = openWith(HttpFetch.layerWithFetch(throwingFetch()))
     // Scoped to a provider that matches nothing, the same idiom
     // `lifetimeOptions()` already uses below. This test asserts the SHAPE of the
     // lifecycle records over the host channel, not any count, so real provider
