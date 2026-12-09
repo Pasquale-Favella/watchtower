@@ -1,3 +1,4 @@
+import * as Cache from 'effect/Cache'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
@@ -98,6 +99,8 @@ export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
 /** How long a successful connection inspection is reused before it is inspected again. */
 const INSPECTION_TTL = '10 minutes'
 const PROMPT_CATALOG_TTL = '5 minutes'
+/** Prompt catalogs kept at once, one per connection and workspace folder. */
+const PROMPT_CATALOG_CAPACITY = 64
 
 type SupervisorContext = Context.Context<WorkspaceWorkerSupervisor>
 type Execution = ExecutionService['Service']
@@ -433,15 +436,20 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
               : new WorkspaceHostError({ message: 'Provider prompt catalog could not be loaded.' }),
           ),
         )
-      type PromptCatalogRead = ReturnType<typeof discoverPromptCatalogOnce>
-      type CachedPromptCatalog = readonly [get: PromptCatalogRead, invalidate: Effect.Effect<void>]
-      const promptCatalogs = new Map<string, CachedPromptCatalog>()
+      // One shared discovery per connection and folder; failures are never kept, so a retry discovers anew.
+      const promptCatalogs = yield* Cache.makeWith(
+        (key: readonly [connectionId: string, workspacePath: string]) => discoverPromptCatalogOnce(key[0], key[1]),
+        {
+          capacity: PROMPT_CATALOG_CAPACITY,
+          timeToLive: exit => (Exit.isSuccess(exit) ? PROMPT_CATALOG_TTL : 0),
+          requireServicesAt: 'lookup',
+        },
+      )
       const invalidateConnections = Effect.map(makeCatalogCache, replacement => {
         cachedCatalog = replacement
         inspections.clear()
         observedInspections.clear()
-        promptCatalogs.clear()
-      })
+      }).pipe(Effect.andThen(Cache.invalidateAll(promptCatalogs)))
       const reInspectConnections = Effect.flatMap(getConnectionCatalog, catalog =>
         Effect.forEach(catalog.rows, row => Effect.ignore(inspectConnection(row.connectionId)), {
           concurrency: 2,
@@ -449,23 +457,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         }),
       )
       const discoverPromptCatalog = (connectionId: string, workspacePath: string) =>
-        Effect.gen(function* () {
-          const key = JSON.stringify([connectionId, workspacePath])
-          let cached = promptCatalogs.get(key)
-          if (!cached) {
-            const created = yield* discoverPromptCatalogOnce(connectionId, workspacePath).pipe(
-              Effect.cachedInvalidateWithTTL(exit => (Exit.isSuccess(exit) ? PROMPT_CATALOG_TTL : 0)),
-            )
-            cached = promptCatalogs.get(key) ?? created
-            promptCatalogs.set(key, cached)
-            while (promptCatalogs.size > 64) {
-              const oldest = promptCatalogs.keys().next()
-              if (oldest.done) break
-              promptCatalogs.delete(oldest.value)
-            }
-          }
-          return yield* cached[0]
-        })
+        Cache.get(promptCatalogs, [connectionId, workspacePath] as const)
 
       const getDrivers = Effect.fn('WorkspaceHost.getDrivers')(function* () {
         if (driverRegistry) return driverRegistry
