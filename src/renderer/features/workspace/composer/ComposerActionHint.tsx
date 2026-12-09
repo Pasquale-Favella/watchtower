@@ -3,7 +3,7 @@ import type { ReactElement } from 'react'
 import { Kbd } from '@/renderer/components/ui/kbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 
-import { composerActionHintRows } from './composer-state.js'
+import { composerActionHintRows } from '../composer-state.js'
 
 /** The submit button's tooltip: the keys that send, queue or steer, and what each does. */
 export function ComposerActionTooltip({

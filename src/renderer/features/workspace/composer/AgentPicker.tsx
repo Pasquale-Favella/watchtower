@@ -13,32 +13,32 @@ import {
   configValueForOption,
   configValuesForOptions,
   isModelSpecificConfigOption,
-} from './config-values.js'
-import { useHarnessSettingsView } from './harness-preferences-hooks.js'
-import type { AccessModeOption } from './model-picker/access-mode.js'
-import { agentSetupState, agentTriggerFallbackLabel } from './model-picker/agent-setup-state.js'
+} from '../config-values.js'
+import { useHarnessSettingsView } from '../harness-preferences-hooks.js'
+import type { AccessModeOption } from '../model-picker/access-mode.js'
+import { agentSetupState, agentTriggerFallbackLabel } from '../model-picker/agent-setup-state.js'
 import {
   connectionEffort,
   effortFor,
   effortTitleFor,
   type ModelChoice,
   modelDisplayName,
-} from './model-picker/catalog.js'
-import { composerControlClass } from './model-picker/composer-control.js'
-import { connectionIdentity } from './model-picker/connection-identity.js'
-import { ModelPickerPanel } from './model-picker/model-picker-panel.js'
-import { PermissionsFooter } from './model-picker/permissions.js'
-import { useAgentChoice } from './use-agent-choice.js'
+} from '../model-picker/catalog.js'
+import { composerControlClass } from '../model-picker/composer-control.js'
+import { connectionIdentity } from '../model-picker/connection-identity.js'
+import { ModelPickerPanel } from '../model-picker/model-picker-panel.js'
+import { PermissionsFooter } from '../model-picker/permissions.js'
+import { useAgentChoice } from '../use-agent-choice.js'
 
-export interface WorkspaceAgentPickerControl {
+export interface AgentPickerControl {
   readonly open: (query?: string) => void
   /** Opens the picker with focus on the effort column. */
   readonly openEffort?: () => void
 }
 
-type Props = {
+export type AgentPickerProps = {
   readonly disabled?: boolean | undefined
-  readonly controlRef?: Ref<WorkspaceAgentPickerControl>
+  readonly controlRef?: Ref<AgentPickerControl> | undefined
   readonly connections: readonly WorkspaceConnection[]
   readonly connectionId: string
   readonly modelId: string
@@ -87,7 +87,7 @@ function focusEffort(popup: HTMLElement | null) {
  *  agent's catalog is inspected as soon as the picker mounts and cached per connection for the session. Remembered
  *  choices and the Conversation's own choice are resolved by `useAgentChoice`, which the parent calls with the same
  *  props, so the parent submits what is shown without the picker writing its resolution back. */
-export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
+export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
   const { connectionId, onModelChange, onModeChange } = props
   const [open, setOpen] = useState(false)
   const [initialQuery, setInitialQuery] = useState('')
@@ -217,6 +217,7 @@ export function WorkspaceAgentPicker(props: Props): React.JSX.Element {
         label={triggerTitle}
         trigger={
           <PopoverTrigger
+            data-slot="composer-agent-picker"
             aria-label="Agent and model"
             disabled={props.disabled}
             className={composerControlClass('max-w-64 min-w-0 shrink justify-start')}
