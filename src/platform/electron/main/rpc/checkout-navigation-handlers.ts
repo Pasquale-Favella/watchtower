@@ -8,6 +8,7 @@ import {
   regularFileSize,
   resolveContainedPath,
 } from '@/infrastructure/workspace/checkout-inspector-paths.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import {
   type CheckoutEditor,
   CheckoutNavigationError,
@@ -93,6 +94,13 @@ function failure(code: CheckoutNavigationError['code']): CheckoutNavigationError
   return new CheckoutNavigationError({ code, message: checkoutNavigationMessages[code] })
 }
 
+/** Every handler already fails with the wire error; only defects are logged, and they cross as `failed`. */
+const guard = rpcBoundary({
+  op: 'rpc.checkout-navigation',
+  expected: (error: CheckoutNavigationError) => error,
+  unexpected: () => failure('failed'),
+}).effect
+
 export function checkoutEditorUri(editor: Exclude<CheckoutEditor, 'system'>, absolute: string): string {
   const schemes = { vscode: 'vscode', cursor: 'cursor', vscodium: 'vscodium' } as const
   const normalized = absolute.replaceAll('\\', '/')
@@ -122,63 +130,69 @@ export function checkoutNavigationHandlers<R = never>(options: {
   })
   return CheckoutNavigationRpcGroup.toLayer({
     'checkout:downloadFile': request =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const { absolute: source } = yield* file(request, true)
-          const chooseSavePath = adapter.chooseSavePath
-          if (!chooseSavePath) return yield* failure('unavailable')
-          const selected = yield* Effect.tryPromise({
-            try: () => chooseSavePath(basename(source)),
-            catch: () => failure('save-failed'),
-          })
-          if (!selected) return false
-          const destination = resolve(selected)
-          if (destination === source) return true
-          const fs = yield* FileSystem.FileSystem
-          const copy = Effect.gen(function* () {
-            if (yield* fs.exists(destination)) {
-              const info = yield* entryMetadata(destination)
-              if (info.isSymbolicLink() || !info.isFile()) return yield* failure('save-failed')
-            }
-            const staging = yield* fs.makeTempDirectoryScoped({
-              directory: dirname(destination),
-              prefix: '.watchtower-download-',
+      guard(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { absolute: source } = yield* file(request, true)
+            const chooseSavePath = adapter.chooseSavePath
+            if (!chooseSavePath) return yield* failure('unavailable')
+            const selected = yield* Effect.tryPromise({
+              try: () => chooseSavePath(basename(source)),
+              catch: () => failure('save-failed'),
             })
-            const temporary = join(staging, basename(destination))
-            yield* fs.copyFile(source, temporary)
-            yield* fs.rename(temporary, destination)
-            return true
-          })
-          return yield* copy.pipe(Effect.mapError(() => failure('save-failed')))
-        }),
+            if (!selected) return false
+            const destination = resolve(selected)
+            if (destination === source) return true
+            const fs = yield* FileSystem.FileSystem
+            const copy = Effect.gen(function* () {
+              if (yield* fs.exists(destination)) {
+                const info = yield* entryMetadata(destination)
+                if (info.isSymbolicLink() || !info.isFile()) return yield* failure('save-failed')
+              }
+              const staging = yield* fs.makeTempDirectoryScoped({
+                directory: dirname(destination),
+                prefix: '.watchtower-download-',
+              })
+              const temporary = join(staging, basename(destination))
+              yield* fs.copyFile(source, temporary)
+              yield* fs.rename(temporary, destination)
+              return true
+            })
+            return yield* copy.pipe(Effect.mapError(() => failure('save-failed')))
+          }),
+        ),
       ),
     'checkout:openFile': request =>
-      Effect.gen(function* () {
-        const { absolute, directory } = yield* file(request)
-        const editor = request.editor ?? 'vscode'
-        if (editor === 'system') {
-          if (!directory && !DOCUMENT_EXTENSIONS.has(extname(absolute).toLowerCase()))
-            return yield* failure('choose-editor')
-          const result = yield* Effect.tryPromise({
-            try: () => adapter.openPath(absolute),
-            catch: () => failure('failed'),
-          })
-          if (result) return yield* failure('failed')
-        } else
-          yield* Effect.tryPromise({
-            try: () => adapter.openExternal(checkoutEditorUri(editor, absolute)),
-            catch: () => failure('failed'),
-          })
-      }),
+      guard(
+        Effect.gen(function* () {
+          const { absolute, directory } = yield* file(request)
+          const editor = request.editor ?? 'vscode'
+          if (editor === 'system') {
+            if (!directory && !DOCUMENT_EXTENSIONS.has(extname(absolute).toLowerCase()))
+              return yield* failure('choose-editor')
+            const result = yield* Effect.tryPromise({
+              try: () => adapter.openPath(absolute),
+              catch: () => failure('failed'),
+            })
+            if (result) return yield* failure('failed')
+          } else
+            yield* Effect.tryPromise({
+              try: () => adapter.openExternal(checkoutEditorUri(editor, absolute)),
+              catch: () => failure('failed'),
+            })
+        }),
+      ),
     'checkout:revealFile': request =>
-      Effect.gen(function* () {
-        const { absolute } = yield* file(request)
-        yield* Effect.tryPromise({
-          try: async () => {
-            await adapter.reveal(absolute)
-          },
-          catch: () => failure('failed'),
-        })
-      }),
+      guard(
+        Effect.gen(function* () {
+          const { absolute } = yield* file(request)
+          yield* Effect.tryPromise({
+            try: async () => {
+              await adapter.reveal(absolute)
+            },
+            catch: () => failure('failed'),
+          })
+        }),
+      ),
   })
 }

@@ -6,6 +6,7 @@ import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import {
   type AppLifecycleFrame,
   appLifecycleFrameSchema,
@@ -27,6 +28,24 @@ import { coachHarnessesResultSchema, type CoachHarnessRow } from '@/shared/schem
 import { type ActiveCurrency, activeCurrencySchema } from '@/shared/schemas/fx.js'
 import { type ScanStatus, scanStatusSchema } from '@/shared/schemas/ipc.js'
 import { type UpdateStatus, updateStatusSchema } from '@/shared/schemas/updates.js'
+
+const snapshotFailed = () => new LifecycleRpcError({ code: 'snapshot-failed', message: 'Lifecycle snapshot failed' })
+
+/** A snapshot read that fails with a typed error (the worker is not ready, a decode) is retried by the subscriber, so
+ *  it is expected; a defect is logged. Both cross as `snapshot-failed`. */
+const snapshotBoundary = rpcBoundary({
+  op: 'rpc.lifecycle.snapshot',
+  expected: snapshotFailed,
+  unexpected: snapshotFailed,
+})
+
+/** The hub fails its streams with the wire error; only a defect is logged, and it crosses as `snapshot-failed`, which
+ *  the subscriber answers by subscribing again. */
+const streamBoundary = rpcBoundary({
+  op: 'rpc.lifecycle',
+  expected: (error: LifecycleRpcError) => error,
+  unexpected: snapshotFailed,
+})
 
 type SnapshotField = 'scanStatus' | 'scanActivity' | 'currency' | 'updater' | 'harnesses'
 export type LifecyclePublishEvent =
@@ -449,11 +468,7 @@ const makeLifecycleHub = Effect.fnUntraced(function* <R>(
       })
     }).pipe(
       Effect.provideContext(readerContext),
-      Effect.catchCause(cause =>
-        Cause.hasInterrupts(cause)
-          ? Effect.interrupt
-          : Effect.fail(new LifecycleRpcError({ code: 'snapshot-failed', message: 'Lifecycle snapshot failed' })),
-      ),
+      Effect.catchCause(cause => (Cause.hasInterrupts(cause) ? Effect.interrupt : snapshotBoundary.fromCause(cause))),
     )
 
   function events(
@@ -565,9 +580,9 @@ export const lifecycleHandlers = LifecycleRpcGroup.toLayer(
   Effect.gen(function* () {
     const hub = yield* LifecycleHub
     return {
-      'app:events': ({ categories, snapshot }) => hub.events('app', categories, snapshot),
-      'panel:events': () => hub.events('panel'),
-      'beacon:events': () => hub.events('beacon'),
+      'app:events': ({ categories, snapshot }) => streamBoundary.stream(hub.events('app', categories, snapshot)),
+      'panel:events': () => streamBoundary.stream(hub.events('panel')),
+      'beacon:events': () => streamBoundary.stream(hub.events('beacon')),
     }
   }),
 )

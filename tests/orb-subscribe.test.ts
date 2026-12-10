@@ -8,9 +8,7 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Stream from 'effect/Stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { configInvalidationRevisionAtom } from '../src/renderer/stores/atoms/config-change.js'
-import { initialScanState } from '../src/renderer/stores/atoms/scan.js'
-import { scanStateAtom } from '../src/renderer/stores/atoms/scan.js'
+import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
 import { activeCurrencyAtom } from '../src/renderer/features/settings/atoms.js'
 import { applyBeaconLifecycleFrame } from '../src/renderer/orb/beacon-wiring.js'
 import { subscribeToOrbBeacon } from '../src/renderer/orb/beacon-wiring.js'
@@ -21,6 +19,9 @@ import {
 } from '../src/renderer/orb/panel-wiring.js'
 import type { RoleLifecycleCursor } from '../src/renderer/shared/lib/rpc-events.js'
 import { runRoleLifecycle } from '../src/renderer/shared/lib/rpc-events.js'
+import { configInvalidationRevisionAtom } from '../src/renderer/stores/atoms/config-change.js'
+import { initialScanState } from '../src/renderer/stores/atoms/scan.js'
+import { scanStateAtom } from '../src/renderer/stores/atoms/scan.js'
 import { PanelRpcGroup } from '../src/shared/rpc/application.js'
 import type { RpcBridge } from '../src/shared/rpc/bridge.js'
 import type { BeaconLifecycleFrame, PanelLifecycleFrame } from '../src/shared/rpc/lifecycle.js'
@@ -256,7 +257,9 @@ describe('panel RPC lifecycle and placement adapter', () => {
       group: PanelRpcGroup,
       protocol: Layer.empty,
       runtime: factory,
-      makeEffect: RpcTest.makeClient(PanelRpcGroup, { flatten: true }).pipe(Effect.provide(handlers)),
+      makeEffect: RpcTest.makeClient(PanelRpcGroup, { flatten: true }).pipe(
+        Effect.provide(Layer.merge(handlers, RpcInstrumentationLive)),
+      ),
     })
     const connectionLayer = Layer.succeed(
       RendererConnection,

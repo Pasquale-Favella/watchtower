@@ -8,6 +8,7 @@ import { analyticsHandlers, configHandlers } from '../src/platform/electron/main
 import { lifecycleHandlers, lifecycleLayer } from '../src/platform/electron/main/rpc/lifecycle.js'
 import type { NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
 import { nativeHandlers } from '../src/platform/electron/main/rpc/native-handlers.js'
+import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
 import { ApplicationClient } from '../src/renderer/shared/lib/application-rpc.js'
 import { ApplicationRpcGroup } from '../src/shared/rpc/application.js'
 import { ShellRpcGroup } from '../src/shared/rpc/shell.js'
@@ -81,7 +82,9 @@ export function makeSettingsRpcTestClient(
     group: ApplicationRpcGroup,
     protocol: Layer.empty,
     runtime,
-    makeEffect: RpcTest.makeClient(ApplicationRpcGroup, { flatten: true }).pipe(Effect.provide(handlers)),
+    makeEffect: RpcTest.makeClient(ApplicationRpcGroup, { flatten: true }).pipe(
+      Effect.provide(Layer.merge(handlers, RpcInstrumentationLive)),
+    ),
   })
   // The runtime type is nominal per service id; this test client uses the exact application group and handlers.
   return client as unknown as typeof ApplicationClient
