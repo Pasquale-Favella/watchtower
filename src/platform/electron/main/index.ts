@@ -101,6 +101,7 @@ import { harnessMaintenanceHandlers } from '@/platform/electron/main/rpc/harness
 import { harnessSettingsHandlers } from '@/platform/electron/main/rpc/harness-settings-handlers.js'
 import { lifecycleHandlers, LifecycleHub, lifecycleLayer } from '@/platform/electron/main/rpc/lifecycle.js'
 import { nativeHandlers } from '@/platform/electron/main/rpc/native-handlers.js'
+import { RpcInstrumentationLive } from '@/platform/electron/main/rpc/rpc-instrumentation.js'
 import { shellHandlers } from '@/platform/electron/main/rpc/shell-handlers.js'
 import { sourceControlHandlers } from '@/platform/electron/main/rpc/source-control-handlers.js'
 import { terminalHandlers } from '@/platform/electron/main/rpc/terminal-handlers.js'
@@ -704,8 +705,10 @@ app.whenReady().then(async () => {
         shellHandlers(sender),
       ).pipe(Layer.provide(dbWorker))
       const protocol = serverProtocolLayer(port)
+      // RpcInstrumentation opens each request's span with its group and method, so the server's own span, which
+      // would add a second record per request and only knows the method, stays off.
       const options = { disableTracing: true, disableFatalDefects: true } as const
-      const provideHandlers = Effect.provide(Layer.merge(handlers, protocol))
+      const provideHandlers = Effect.provide(Layer.mergeAll(handlers, protocol, RpcInstrumentationLive))
       let program: Effect.Effect<
         never,
         never,

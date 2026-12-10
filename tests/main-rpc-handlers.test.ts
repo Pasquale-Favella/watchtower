@@ -7,6 +7,7 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import { describe, expect, it, vi } from 'vitest'
 
 import { analyticsHandlers, configHandlers } from '../src/platform/electron/main/rpc/handlers.js'
+import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
 import { AnalyticsRpcGroup } from '../src/shared/rpc/analytics.js'
 import { PanelRpcGroup } from '../src/shared/rpc/application.js'
 import { ConfigRpcGroup } from '../src/shared/rpc/config.js'
@@ -47,7 +48,12 @@ describe('main RPC worker forwarding', () => {
           ),
         )
         return yield* Effect.exit(client['overview:query']({ scope: { period: 'lifetime' } }))
-      }).pipe(Effect.scoped, Effect.provide(analyticsHandlers('panel').pipe(Layer.provide(fakeDbWorker(request))))),
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.merge(analyticsHandlers('panel').pipe(Layer.provide(fakeDbWorker(request))), RpcInstrumentationLive),
+        ),
+      ),
     )
     expect(request).not.toHaveBeenCalled()
     expect(result._tag).toBe('Failure')

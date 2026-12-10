@@ -10,6 +10,7 @@ import { HarnessAuthRpcGroup } from '@/shared/rpc/harness-auth.js'
 import { HarnessInstallRpcGroup } from '@/shared/rpc/harness-install.js'
 import { HarnessMaintenanceRpcGroup } from '@/shared/rpc/harness-maintenance.js'
 import { HarnessSettingsRpcGroup } from '@/shared/rpc/harness-settings.js'
+import { named, RpcInstrumentation } from '@/shared/rpc/instrumentation.js'
 import { LifecycleRpcGroup } from '@/shared/rpc/lifecycle.js'
 import { NativeRpcGroup, StartScan } from '@/shared/rpc/native.js'
 import { OrbShellRpcGroup, ShellRpcGroup } from '@/shared/rpc/shell.js'
@@ -22,27 +23,34 @@ import { WorkspacePreviewRpcGroup } from '@/shared/rpc/workspace-preview.js'
 import { WorkspacePullRequestRpcGroup } from '@/shared/rpc/workspace-pull-requests.js'
 import { WorkspaceSideChatRpcGroup } from '@/shared/rpc/workspace-side-chats.js'
 
-export const ApplicationRpcGroup = AnalyticsRpcGroup.merge(ConfigRpcGroup)
-  .merge(WorkspaceRpcGroup)
-  .merge(WorkspacePreviewRpcGroup)
-  .merge(WorkspaceDeviceRpcGroup)
-  .merge(WorkspacePullRequestRpcGroup)
-  .merge(WorkspaceSideChatRpcGroup)
-  .merge(WorkspaceDelegationRpcGroup)
-  .merge(CheckoutInspectionRpcGroup)
-  .merge(CheckoutActionsRpcGroup)
-  .merge(CheckoutNavigationRpcGroup)
-  .merge(SourceControlRpcGroup)
-  .merge(TerminalRpcGroup)
-  .merge(ShellRpcGroup)
-  .merge(NativeRpcGroup)
-  .merge(HarnessSettingsRpcGroup)
-  .merge(HarnessMaintenanceRpcGroup)
-  .merge(AcpRegistryRpcGroup)
-  .merge(HarnessInstallRpcGroup)
-  .merge(HarnessAuthRpcGroup)
-  .merge(LifecycleRpcGroup.omit('panel:events', 'beacon:events'))
-export const PanelRpcGroup = RpcGroup.make(GetOverview, StartScan)
-  .merge(LifecycleRpcGroup.omit('app:events', 'beacon:events'))
-  .merge(OrbShellRpcGroup)
-export const BeaconRpcGroup = LifecycleRpcGroup.omit('app:events', 'panel:events').merge(OrbShellRpcGroup)
+// Each role's server instruments every method it serves; the group name labels its spans and metric series.
+export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
+  .merge(named('config', ConfigRpcGroup))
+  .merge(named('workspace', WorkspaceRpcGroup))
+  .merge(named('workspace-preview', WorkspacePreviewRpcGroup))
+  .merge(named('workspace-devices', WorkspaceDeviceRpcGroup))
+  .merge(named('workspace-pull-requests', WorkspacePullRequestRpcGroup))
+  .merge(named('workspace-side-chats', WorkspaceSideChatRpcGroup))
+  .merge(named('workspace-delegations', WorkspaceDelegationRpcGroup))
+  .merge(named('checkout-inspection', CheckoutInspectionRpcGroup))
+  .merge(named('checkout-actions', CheckoutActionsRpcGroup))
+  .merge(named('checkout-navigation', CheckoutNavigationRpcGroup))
+  .merge(named('source-control', SourceControlRpcGroup))
+  .merge(named('terminal', TerminalRpcGroup))
+  .merge(named('shell', ShellRpcGroup))
+  .merge(named('native', NativeRpcGroup))
+  .merge(named('harness-settings', HarnessSettingsRpcGroup))
+  .merge(named('harness-maintenance', HarnessMaintenanceRpcGroup))
+  .merge(named('acp-registry', AcpRegistryRpcGroup))
+  .merge(named('harness-install', HarnessInstallRpcGroup))
+  .merge(named('harness-auth', HarnessAuthRpcGroup))
+  .merge(named('lifecycle', LifecycleRpcGroup.omit('panel:events', 'beacon:events')))
+  .middleware(RpcInstrumentation)
+export const PanelRpcGroup = named('analytics', RpcGroup.make(GetOverview))
+  .merge(named('native', RpcGroup.make(StartScan)))
+  .merge(named('lifecycle', LifecycleRpcGroup.omit('app:events', 'beacon:events')))
+  .merge(named('orb-shell', OrbShellRpcGroup))
+  .middleware(RpcInstrumentation)
+export const BeaconRpcGroup = named('lifecycle', LifecycleRpcGroup.omit('app:events', 'panel:events'))
+  .merge(named('orb-shell', OrbShellRpcGroup))
+  .middleware(RpcInstrumentation)

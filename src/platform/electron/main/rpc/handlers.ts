@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { DbWorker } from '@/platform/electron/workers/db-worker.js'
 import * as Analytics from '@/shared/rpc/analytics.js'
 import { ConfigRpcGroup } from '@/shared/rpc/config.js'
@@ -8,6 +9,11 @@ import { AnalyticsRpcError, ConfigRpcError } from '@/shared/rpc/errors.js'
 const queryFailed = () => new AnalyticsRpcError({ code: 'query-failed', message: 'Analytics query failed' })
 const commandFailed = () => new ConfigRpcError({ code: 'command-failed', message: 'Configuration command failed' })
 
+// A worker request's typed failure is expected: the worker logs its own failures. A defect here is a main-side bug,
+// so it is logged and crosses as the same fixed error.
+const readBoundary = rpcBoundary({ op: 'rpc.analytics', expected: queryFailed, unexpected: queryFailed })
+const commandBoundary = rpcBoundary({ op: 'rpc.config', expected: commandFailed, unexpected: commandFailed })
+
 /** The worker remains the data owner. Its typed transport already decoded each
  * result with the worker group's schemas; these handlers only translate
  * failures to the renderer group's fixed errors. */
@@ -15,7 +21,8 @@ export function analyticsHandlers(role: 'app' | 'panel' = 'app') {
   return Analytics.AnalyticsRpcGroup.toLayer(
     Effect.gen(function* () {
       const worker = yield* DbWorker
-      const read = <A, E>(effect: Effect.Effect<A, E>) => Effect.mapError(effect, queryFailed)
+      const read = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, AnalyticsRpcError> =>
+        readBoundary.effect(effect)
       return {
         'store:views': () => read(worker['store:views']()),
         'store:projects': () => read(worker['store:projects']()),
@@ -55,7 +62,8 @@ export function configHandlers<R>(
   return ConfigRpcGroup.toLayer(
     Effect.gen(function* () {
       const worker = yield* DbWorker
-      const command = <A, E>(effect: Effect.Effect<A, E>) => Effect.mapError(effect, commandFailed)
+      const command = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, ConfigRpcError> =>
+        commandBoundary.effect(effect)
       const write = <E>(effect: Effect.Effect<{ readonly ok: true }, E>) =>
         Effect.gen(function* () {
           yield* command(effect)

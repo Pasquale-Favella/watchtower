@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { analyticsHandlers, configHandlers } from '../src/platform/electron/main/rpc/handlers.js'
 import { lifecycleHandlers, lifecycleLayer } from '../src/platform/electron/main/rpc/lifecycle.js'
+import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
 import {
   createPricingAtoms,
   createPricingCommandFamily,
@@ -55,7 +56,9 @@ function setup(options: PricingSetupOptions) {
     group: ApplicationRpcGroup,
     protocol: Layer.empty,
     runtime: factory,
-    makeEffect: RpcTest.makeClient(ApplicationRpcGroup, { flatten: true }).pipe(Effect.provide(handlers)),
+    makeEffect: RpcTest.makeClient(ApplicationRpcGroup, { flatten: true }).pipe(
+      Effect.provide(Layer.merge(handlers, RpcInstrumentationLive)),
+    ),
   })
   const atoms = createPricingAtoms(client)
   registries.push(AtomRegistry.make())
