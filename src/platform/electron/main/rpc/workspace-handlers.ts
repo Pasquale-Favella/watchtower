@@ -457,11 +457,8 @@ export function workspaceHandlers<R = never>(
             ),
           ),
         'workspace:initializeProjectGit': request =>
-          setupMutation(
-            Effect.suspend(() => projects.initializeGit(request)).pipe(
-              Effect.ensuring(host.wakeQueuedFollowUps ?? Effect.void),
-            ),
-          ),
+          // Releasing the folder reservation enqueues the follow-up pump in the outbox (ADR 0052).
+          setupMutation(Effect.suspend(() => projects.initializeGit(request))),
         'workspace:createTask': request =>
           mutation(
             Effect.gen(function* () {

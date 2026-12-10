@@ -18,6 +18,7 @@ import { migration as migration016 } from '@/infrastructure/sqlite/workspace/mig
 import { migration as migration017 } from '@/infrastructure/sqlite/workspace/migrations/017_repair_side_chat_schema.js'
 import { migration as migration018 } from '@/infrastructure/sqlite/workspace/migrations/018_chat_messages.js'
 import { migration as migration019 } from '@/infrastructure/sqlite/workspace/migrations/019_plain_reference_titles.js'
+import { migration as migration020 } from '@/infrastructure/sqlite/workspace/migrations/020_workspace_effect_outbox.js'
 
 // Every workspace migration in the order it runs. A recorded migration is identified by its version and name, so an
 // entry is never renamed, reordered or removed: a schema change is a new file appended at the end.
@@ -41,4 +42,5 @@ export const workspaceMigrations: readonly SqliteMigration[] = [
   migration017,
   migration018,
   migration019,
+  migration020,
 ]

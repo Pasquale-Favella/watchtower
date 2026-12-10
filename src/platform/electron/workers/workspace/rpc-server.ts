@@ -479,6 +479,12 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       execute('workspace-worker:listDueDelegationWakes', query, () =>
         options.store.listDueDelegationWakes(query.limit, query.after),
       ),
+    'workspace-worker:claimOutboxEffects': command =>
+      execute('workspace-worker:claimOutboxEffects', command, () => options.store.claimOutboxEffects(command), true),
+    'workspace-worker:settleOutboxEffect': command =>
+      execute('workspace-worker:settleOutboxEffect', command, () => options.store.settleOutboxEffect(command), true),
+    'workspace-worker:readOutboxDueAt': request =>
+      execute('workspace-worker:readOutboxDueAt', request, () => options.store.readOutboxDueAt()),
     'workspace-worker:shutdown': () => Effect.flatMap(WorkspaceWorkerRpcState, state => state.shutdown()),
   })
 

@@ -252,6 +252,11 @@ export const settleDelegationCommandSchema = Schema.Struct({
   resultText: Schema.NullOr(Schema.String.check(Schema.isMaxLength(DELEGATION_RESULT_MAX_CHARS))),
   resultTruncated: Schema.Boolean,
   occurredAt: timestamp,
+  /**
+   * The wake this settlement owes, decided by the caller under the Delegation lock. `pending` also enqueues the
+   * `delegation.wake` outbox effect in the same transaction. A Delegation already `disposed` stays disposed.
+   */
+  wakeState: Schema.optional(Schema.Literals(['pending', 'disposed'])),
 })
 export type SettleDelegationCommand = Schema.Schema.Type<typeof settleDelegationCommandSchema>
 export const setDelegationWakeCommandSchema = Schema.Struct({

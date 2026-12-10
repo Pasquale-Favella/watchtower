@@ -159,6 +159,18 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'workspace_effect_outbox_due',
+    tbl_name: 'workspace_effect_outbox',
+    sql: 'CREATE INDEX workspace_effect_outbox_due ON workspace_effect_outbox (status, available_at, id)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_effect_outbox_pending_dedupe',
+    tbl_name: 'workspace_effect_outbox',
+    sql: "CREATE UNIQUE INDEX workspace_effect_outbox_pending_dedupe\n        ON workspace_effect_outbox (dedupe_key) WHERE status = 'pending' AND dedupe_key IS NOT NULL",
+  },
+  {
+    type: 'index',
     name: 'workspace_event_run_sequence',
     tbl_name: 'workspace_execution_event',
     sql: 'CREATE INDEX workspace_event_run_sequence ON workspace_execution_event(run_id, sequence)',
@@ -258,6 +270,12 @@ export const workspaceSchemaSnapshot = [
     name: 'workspace_driver_request_state',
     tbl_name: 'workspace_driver_request_state',
     sql: "CREATE TABLE workspace_driver_request_state (\n        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        request_id TEXT NOT NULL,\n        state TEXT NOT NULL CHECK (state IN ('pending', 'resolved', 'expired')),\n        PRIMARY KEY (run_id, request_id)\n      )",
+  },
+  {
+    type: 'table',
+    name: 'workspace_effect_outbox',
+    tbl_name: 'workspace_effect_outbox',
+    sql: "CREATE TABLE workspace_effect_outbox (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        kind TEXT NOT NULL,\n        payload TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'claimed', 'done', 'dead')),\n        attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),\n        available_at INTEGER NOT NULL DEFAULT 0,\n        claimed_by INTEGER,\n        last_error TEXT,\n        created_at TEXT NOT NULL,\n        dedupe_key TEXT\n      )",
   },
   {
     type: 'table',
@@ -391,5 +409,9 @@ export const workspaceMigrationJournalSnapshot = [
   {
     migration_id: 19,
     name: 'plain_reference_titles',
+  },
+  {
+    migration_id: 20,
+    name: 'workspace_effect_outbox',
   },
 ]

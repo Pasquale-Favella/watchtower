@@ -9,6 +9,11 @@ import type {
 } from '@/shared/schemas/prompt-context.js'
 import type { AgentRunId, ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 import type {
+  ClaimOutboxEffectsCommand,
+  SettleOutboxEffectCommand,
+  WorkspaceOutboxClaim,
+} from '@/shared/schemas/workspace-outbox.js'
+import type {
   BeginRunCommand,
   CheckoutRegistrationReceipt,
   CoachChat,
@@ -274,6 +279,17 @@ export class WorkspaceStore extends Context.Service<
       delegationId: string,
       requestedAt: string,
     ) => Effect.Effect<DelegationRecord, WorkspaceStoreError>
+    /**
+     * Claims due outbox entries for the current owner, oldest first, and reports when the next pending one is due.
+     * Fails `stale-epoch` for any owner but the current one.
+     */
+    readonly claimOutboxEffects: (
+      command: ClaimOutboxEffectsCommand,
+    ) => Effect.Effect<WorkspaceOutboxClaim, WorkspaceStoreError>
+    /** Settles a claimed outbox entry as done, retried later, or given up. A replay of a settled entry is a no-op. */
+    readonly settleOutboxEffect: (command: SettleOutboxEffectCommand) => Effect.Effect<void, WorkspaceStoreError>
+    /** When the earliest pending outbox entry is due, or null when nothing is owed. */
+    readonly readOutboxDueAt: () => Effect.Effect<number | null, WorkspaceStoreError>
     /** Pending wakes oldest first, after the cursor. A page can hold fewer than `limit` rows when results are large. */
     readonly listDueDelegationWakes: (
       limit: number,

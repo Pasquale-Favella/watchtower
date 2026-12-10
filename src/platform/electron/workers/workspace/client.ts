@@ -637,6 +637,16 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
             client['workspace-worker:listDueDelegationWakes'](payload),
           )
         },
+        claimOutboxEffects: command =>
+          invoke('workspace-worker:claimOutboxEffects', command, client =>
+            client['workspace-worker:claimOutboxEffects'](command),
+          ),
+        settleOutboxEffect: command =>
+          invoke('workspace-worker:settleOutboxEffect', command, client =>
+            client['workspace-worker:settleOutboxEffect'](command),
+          ),
+        readOutboxDueAt: () =>
+          invoke('workspace-worker:readOutboxDueAt', {}, client => client['workspace-worker:readOutboxDueAt']({})),
         readTaskSnapshot: (taskId, runLimit): Effect.Effect<WorkspaceSnapshot, WorkspaceStoreError> => {
           const payload = { taskId, runLimit }
           return invoke('workspace-worker:readTaskSnapshot', payload, client =>
