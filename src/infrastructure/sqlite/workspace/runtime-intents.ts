@@ -1,5 +1,7 @@
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import type { DispatchOwnership } from '@/infrastructure/sqlite/workspace/dispatch-ownership.js'
@@ -7,9 +9,11 @@ import { appendEvent } from '@/infrastructure/sqlite/workspace/execution-records
 import { decodeReadOptions, readPage } from '@/infrastructure/sqlite/workspace/read-paging.js'
 import { fingerprint, type Receipts, validateCommandBytes } from '@/infrastructure/sqlite/workspace/receipts.js'
 import {
-  decodeJson,
+  decodeInput,
   encode,
+  payloadColumn,
   safeError,
+  storedData,
   type WorkspaceStoreContext,
 } from '@/infrastructure/sqlite/workspace/store-support.js'
 import {
@@ -32,6 +36,32 @@ function deliveryOutcome(command: SettleDeliveryCommand): WorkspaceDeliveryOutco
   }
 }
 
+// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
+const stateRow = Schema.Struct({ state: Schema.String })
+const pageCountsRow = Schema.Struct({ total: Schema.Number, remaining: Schema.Number })
+const requestResponseRow = Schema.Struct({
+  position: Schema.Number,
+  ...payloadColumn(requestResponseIntentSchema).fields,
+})
+const steerRow = Schema.Struct({ position: Schema.Number, ...payloadColumn(steerIntentSchema).fields })
+const requestKey = Schema.Struct({ runId: Schema.String, requestId: Schema.String })
+const steerKey = Schema.Struct({ runId: Schema.String, commandId: Schema.String })
+const pageRequest = Schema.Struct({ taskId: Schema.String, afterPosition: Schema.Number, limit: Schema.Number })
+
+const decodeRecordRequestResponse = decodeInput(
+  recordRequestResponseCommandSchema,
+  'Request response command is invalid',
+)
+const decodeRecordSteer = decodeInput(recordSteerCommandSchema, 'Steering command is invalid')
+const decodeDeliveryOutcome = decodeInput(settleDeliveryCommandSchema, 'Delivery outcome is invalid')
+const decodeResponseHistoryItem = decodeInput(
+  requestResponseHistoryItemSchema,
+  'Stored response cursor failed validation',
+)
+const decodeSteerHistoryItem = decodeInput(steerHistoryItemSchema, 'Stored steering cursor failed validation')
+
+const noPageCounts = { total: 0, remaining: 0 }
+
 export function makeRuntimeIntents(
   ctx: WorkspaceStoreContext,
   deps: Pick<Receipts, 'replayReceipt' | 'saveReceipt'> & Pick<DispatchOwnership, 'loadOwnedDispatch'>,
@@ -39,23 +69,80 @@ export function makeRuntimeIntents(
   const { sql, guard } = ctx
   const { replayReceipt, saveReceipt, loadOwnedDispatch } = deps
 
+  const findPendingRequestState = SqlSchema.findOneOption({
+    Request: requestKey,
+    Result: stateRow,
+    execute: ({ runId, requestId }) =>
+      sql`SELECT state FROM workspace_driver_request_state WHERE run_id = ${runId} AND request_id = ${requestId}`,
+  })
+
+  const findResponseIntentState = SqlSchema.findOneOption({
+    Request: requestKey,
+    Result: stateRow,
+    execute: ({ runId, requestId }) =>
+      sql`SELECT state FROM workspace_request_response_intent WHERE run_id = ${runId} AND request_id = ${requestId}`,
+  })
+
+  const findResponseIntent = SqlSchema.findOneOption({
+    Request: requestKey,
+    Result: payloadColumn(requestResponseIntentSchema),
+    execute: ({ runId, requestId }) =>
+      sql`SELECT payload FROM workspace_request_response_intent WHERE run_id = ${runId} AND request_id = ${requestId}`,
+  })
+
+  const findSteerIntent = SqlSchema.findOneOption({
+    Request: steerKey,
+    Result: payloadColumn(steerIntentSchema),
+    execute: ({ runId, commandId }) =>
+      sql`SELECT payload FROM workspace_steer_intent WHERE run_id = ${runId} AND command_id = ${commandId}`,
+  })
+
+  const findResponsePageCounts = SqlSchema.findOneOption({
+    Request: pageRequest,
+    Result: pageCountsRow,
+    execute: ({ taskId, afterPosition }) =>
+      sql`SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN i.rowid > ${afterPosition} THEN 1 ELSE 0 END), 0) AS remaining FROM workspace_request_response_intent i JOIN workspace_agent_run r ON r.id = i.run_id WHERE r.task_id = ${taskId}`,
+  })
+
+  const findResponsePage = SqlSchema.findAll({
+    Request: pageRequest,
+    Result: requestResponseRow,
+    execute: ({ taskId, afterPosition, limit }) =>
+      sql`SELECT i.rowid AS position, i.payload FROM workspace_request_response_intent i JOIN workspace_agent_run r ON r.id = i.run_id WHERE r.task_id = ${taskId} AND i.rowid > ${afterPosition} ORDER BY i.rowid LIMIT ${limit}`,
+  })
+
+  const findSteerPageCounts = SqlSchema.findOneOption({
+    Request: pageRequest,
+    Result: pageCountsRow,
+    execute: ({ taskId, afterPosition }) =>
+      sql`SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN i.rowid > ${afterPosition} THEN 1 ELSE 0 END), 0) AS remaining FROM workspace_steer_intent i JOIN workspace_agent_run r ON r.id = i.run_id WHERE r.task_id = ${taskId}`,
+  })
+
+  const findSteerPage = SqlSchema.findAll({
+    Request: pageRequest,
+    Result: steerRow,
+    execute: ({ taskId, afterPosition, limit }) =>
+      sql`SELECT i.rowid AS position, i.payload FROM workspace_steer_intent i JOIN workspace_agent_run r ON r.id = i.run_id WHERE r.task_id = ${taskId} AND i.rowid > ${afterPosition} ORDER BY i.rowid LIMIT ${limit}`,
+  })
+
   const recordRequestResponse: WorkspaceStore['Service']['recordRequestResponse'] = command =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(recordRequestResponseCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Request response command is invalid')),
-        )
+        yield* decodeRecordRequestResponse(command)
         yield* validateCommandBytes(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const replay = yield* replayReceipt('recordRequestResponse', command)
             if (replay) return replay
             const { run } = yield* loadOwnedDispatch(command.runId, command.ownerEpoch, true)
-            const pending =
-              yield* sql`SELECT state FROM workspace_driver_request_state WHERE run_id = ${command.runId} AND request_id = ${command.requestId}`
-            const prior =
-              yield* sql`SELECT state FROM workspace_request_response_intent WHERE run_id = ${command.runId} AND request_id = ${command.requestId}`
-            if (run.generation !== command.generation || pending[0]?.state !== 'pending' || prior.length > 0)
+            const key = { runId: command.runId, requestId: command.requestId }
+            const pending = yield* findPendingRequestState(key)
+            const prior = yield* findResponseIntentState(key)
+            if (
+              run.generation !== command.generation ||
+              Option.getOrUndefined(pending)?.state !== 'pending' ||
+              Option.isSome(prior)
+            )
               return yield* Effect.fail(safeError('stale-request', 'Request is no longer available for a response'))
             const intent = { ...command, state: 'pending' as const }
             yield* sql`INSERT INTO workspace_request_response_intent (run_id, request_id, state, payload) VALUES (${command.runId}, ${command.requestId}, 'pending', ${encode(intent)})`
@@ -72,17 +159,15 @@ export function makeRuntimeIntents(
   const settleRequestResponse: WorkspaceStore['Service']['settleRequestResponse'] = (runId, requestId, outcome) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(settleDeliveryCommandSchema)(outcome).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Delivery outcome is invalid')),
-        )
+        yield* decodeDeliveryOutcome(outcome)
         yield* validateCommandBytes(outcome)
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const { run } = yield* loadOwnedDispatch(runId, outcome.ownerEpoch, true)
-            const rows =
-              yield* sql`SELECT payload FROM workspace_request_response_intent WHERE run_id = ${runId} AND request_id = ${requestId}`
-            if (!rows[0]) return yield* Effect.fail(safeError('not-found', 'Request response intent does not exist'))
-            const intent = yield* decodeJson(requestResponseIntentSchema)(String(rows[0].payload))
+            const stored = yield* findResponseIntent({ runId, requestId }).pipe(storedData)
+            if (Option.isNone(stored))
+              return yield* Effect.fail(safeError('not-found', 'Request response intent does not exist'))
+            const intent = stored.value.payload
             const delivery = deliveryOutcome(outcome)
             if (intent.delivery) {
               if (fingerprint(intent.delivery) === fingerprint(delivery)) return
@@ -99,9 +184,7 @@ export function makeRuntimeIntents(
   const recordSteer: WorkspaceStore['Service']['recordSteer'] = command =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(recordSteerCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Steering command is invalid')),
-        )
+        yield* decodeRecordSteer(command)
         yield* validateCommandBytes(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -132,17 +215,15 @@ export function makeRuntimeIntents(
   const settleSteer: WorkspaceStore['Service']['settleSteer'] = (runId, commandId, outcome) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(settleDeliveryCommandSchema)(outcome).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Delivery outcome is invalid')),
-        )
+        yield* decodeDeliveryOutcome(outcome)
         yield* validateCommandBytes(outcome)
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const { run } = yield* loadOwnedDispatch(runId, outcome.ownerEpoch)
-            const rows =
-              yield* sql`SELECT payload FROM workspace_steer_intent WHERE run_id = ${runId} AND command_id = ${commandId}`
-            if (!rows[0]) return yield* Effect.fail(safeError('not-found', 'Steering intent does not exist'))
-            const intent = yield* decodeJson(steerIntentSchema)(String(rows[0].payload))
+            const stored = yield* findSteerIntent({ runId, commandId }).pipe(storedData)
+            if (Option.isNone(stored))
+              return yield* Effect.fail(safeError('not-found', 'Steering intent does not exist'))
+            const intent = stored.value.payload
             const delivery = deliveryOutcome(outcome)
             if (intent.delivery) {
               if (fingerprint(intent.delivery) === fingerprint(delivery)) return
@@ -161,20 +242,13 @@ export function makeRuntimeIntents(
         const { afterPosition, limit } = yield* decodeReadOptions(options)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const counts =
-              yield* sql`SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN i.rowid > ${afterPosition} THEN 1 ELSE 0 END), 0) AS remaining FROM workspace_request_response_intent i JOIN workspace_agent_run r ON r.id = i.run_id WHERE r.task_id = ${taskId}`
-            const rows =
-              yield* sql`SELECT i.rowid AS position, i.payload FROM workspace_request_response_intent i JOIN workspace_agent_run r ON r.id = i.run_id WHERE r.task_id = ${taskId} AND i.rowid > ${afterPosition} ORDER BY i.rowid LIMIT ${limit}`
-            const items = yield* Effect.forEach(rows, row =>
-              Effect.gen(function* () {
-                const intent = yield* decodeJson(requestResponseIntentSchema)(String(row.payload))
-                return yield* Schema.decodeUnknownEffect(requestResponseHistoryItemSchema)({
-                  ...intent,
-                  position: Number(row.position),
-                }).pipe(Effect.mapError(() => safeError('invalid-data', 'Stored response cursor failed validation')))
-              }),
+            const page = { taskId, afterPosition, limit }
+            const counts = Option.getOrElse(yield* findResponsePageCounts(page), () => noPageCounts)
+            const rows = yield* findResponsePage(page).pipe(storedData)
+            const items = yield* Effect.forEach(rows, ({ position, payload }) =>
+              decodeResponseHistoryItem({ ...payload, position }),
             )
-            return readPage(items, Number(counts[0]?.total ?? 0), Number(counts[0]?.remaining ?? 0))
+            return readPage(items, counts.total, counts.remaining)
           }),
         )
       }),
@@ -186,20 +260,13 @@ export function makeRuntimeIntents(
         const { afterPosition, limit } = yield* decodeReadOptions(options)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const counts =
-              yield* sql`SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN i.rowid > ${afterPosition} THEN 1 ELSE 0 END), 0) AS remaining FROM workspace_steer_intent i JOIN workspace_agent_run r ON r.id = i.run_id WHERE r.task_id = ${taskId}`
-            const rows =
-              yield* sql`SELECT i.rowid AS position, i.payload FROM workspace_steer_intent i JOIN workspace_agent_run r ON r.id = i.run_id WHERE r.task_id = ${taskId} AND i.rowid > ${afterPosition} ORDER BY i.rowid LIMIT ${limit}`
-            const items = yield* Effect.forEach(rows, row =>
-              Effect.gen(function* () {
-                const intent = yield* decodeJson(steerIntentSchema)(String(row.payload))
-                return yield* Schema.decodeUnknownEffect(steerHistoryItemSchema)({
-                  ...intent,
-                  position: Number(row.position),
-                }).pipe(Effect.mapError(() => safeError('invalid-data', 'Stored steering cursor failed validation')))
-              }),
+            const page = { taskId, afterPosition, limit }
+            const counts = Option.getOrElse(yield* findSteerPageCounts(page), () => noPageCounts)
+            const rows = yield* findSteerPage(page).pipe(storedData)
+            const items = yield* Effect.forEach(rows, ({ position, payload }) =>
+              decodeSteerHistoryItem({ ...payload, position }),
             )
-            return readPage(items, Number(counts[0]?.total ?? 0), Number(counts[0]?.remaining ?? 0))
+            return readPage(items, counts.total, counts.remaining)
           }),
         )
       }),

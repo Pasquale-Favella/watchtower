@@ -117,7 +117,7 @@ export function makeSideChats(
             const consumed =
               yield* sql`SELECT payload FROM workspace_side_chat_bring_back WHERE consumed_run_id = ${runId} AND status = 'consumed' LIMIT 1`
             if (consumed[0]) return yield* decodeBringBack(String(consumed[0].payload))
-            const pending = yield* pendingBringBackFor(String(row.conversation_id))
+            const pending = yield* pendingBringBackFor(row.conversationId)
             if (!pending) return null
             const next: SideChatBringBackRecord = {
               ...pending,

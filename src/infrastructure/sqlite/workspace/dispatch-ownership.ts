@@ -1,66 +1,128 @@
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { decodeRun, decodeWorkerEpoch } from '@/infrastructure/sqlite/workspace/execution-records.js'
-import { decodeJson, safeError, type WorkspaceStoreContext } from '@/infrastructure/sqlite/workspace/store-support.js'
+import {
+  decodeJson,
+  orInvalidData,
+  safeError,
+  type WorkspaceStoreContext,
+} from '@/infrastructure/sqlite/workspace/store-support.js'
 import { projectIdSchema, workspaceCheckoutSchema } from '@/shared/schemas/workspace.js'
+
+// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
+// Payload columns stay JSON text: they are decoded after the ownership checks, in the order the checks run.
+const ownedDispatchRow = Schema.Struct({
+  taskId: Schema.String,
+  provisionalSessionId: Schema.String,
+  conversationId: Schema.String,
+  driverId: Schema.String,
+  connectionId: Schema.String,
+  checkoutId: Schema.String,
+  generation: Schema.Number,
+  requestedNativeSessionId: Schema.NullOr(Schema.String),
+  state: Schema.String,
+  ownerEpoch: Schema.NullOr(Schema.Number),
+  nativeSessionId: Schema.NullOr(Schema.String),
+  nativeTurnId: Schema.NullOr(Schema.String),
+  runTaskId: Schema.String,
+  runSessionId: Schema.NullOr(Schema.String),
+  runCheckoutId: Schema.String,
+  runGeneration: Schema.Number,
+  runPayload: Schema.String,
+  taskProjectId: Schema.String,
+  checkoutProjectId: Schema.String,
+  checkoutPayload: Schema.String,
+  sessionTaskId: Schema.NullOr(Schema.String),
+  sessionConversationId: Schema.NullOr(Schema.String),
+  sessionCheckoutId: Schema.NullOr(Schema.String),
+  sessionGeneration: Schema.NullOr(Schema.Number),
+  sessionDriverId: Schema.NullOr(Schema.String),
+  sessionConnectionId: Schema.NullOr(Schema.String),
+  sessionNativeSessionId: Schema.NullOr(Schema.String),
+})
+export type OwnedDispatchRow = typeof ownedDispatchRow.Type
+
+const retiredEpochRow = Schema.Struct({ retiredEpoch: Schema.Number })
 
 export function makeDispatchOwnership(ctx: WorkspaceStoreContext) {
   const { sql } = ctx
 
+  const findOwnedDispatch = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: ownedDispatchRow,
+    execute: runId => sql`
+      SELECT i.task_id AS "taskId", i.provisional_session_id AS "provisionalSessionId",
+        i.conversation_id AS "conversationId", i.driver_id AS "driverId", i.connection_id AS "connectionId",
+        i.checkout_id AS "checkoutId", i.generation, i.requested_native_session_id AS "requestedNativeSessionId",
+        i.state, i.owner_epoch AS "ownerEpoch", i.native_session_id AS "nativeSessionId",
+        i.native_turn_id AS "nativeTurnId",
+        r.task_id AS "runTaskId", r.session_id AS "runSessionId",
+        r.checkout_id AS "runCheckoutId", r.generation AS "runGeneration", r.payload AS "runPayload",
+        t.project_id AS "taskProjectId", c.project_id AS "checkoutProjectId", c.payload AS "checkoutPayload",
+        s.task_id AS "sessionTaskId", s.conversation_id AS "sessionConversationId",
+        s.checkout_id AS "sessionCheckoutId", s.generation AS "sessionGeneration",
+        s.driver_id AS "sessionDriverId", s.connection_id AS "sessionConnectionId",
+        s.native_session_id AS "sessionNativeSessionId"
+      FROM workspace_dispatch_intent i
+      JOIN workspace_agent_run r ON r.id = i.run_id
+      JOIN workspace_task t ON t.id = r.task_id
+      JOIN workspace_checkout c ON c.id = r.checkout_id
+      LEFT JOIN workspace_agent_session s ON s.id = r.session_id
+      WHERE i.run_id = ${runId}
+    `,
+  })
+
+  const findRetiredEpoch = SqlSchema.findOneOption({
+    Request: Schema.Void,
+    Result: retiredEpochRow,
+    execute: () => sql`SELECT retired_epoch AS "retiredEpoch" FROM workspace_worker_epoch WHERE singleton = 1`,
+  })
+
+  const decodeProjectId = Schema.decodeEffect(projectIdSchema)
+
   const loadOwnedDispatch = (runId: string, ownerEpoch: number, requireSession = false) =>
     Effect.gen(function* () {
       yield* decodeWorkerEpoch(ownerEpoch)
-      const rows = yield* sql`
-        SELECT i.*, r.task_id AS run_task_id, r.session_id AS run_session_id,
-          r.checkout_id AS run_checkout_id, r.generation AS run_generation, r.payload AS run_payload,
-          t.project_id AS task_project_id, c.project_id AS checkout_project_id, c.payload AS checkout_payload,
-          s.task_id AS session_task_id, s.conversation_id AS session_conversation_id,
-          s.checkout_id AS session_checkout_id, s.generation AS session_generation,
-          s.driver_id AS session_driver_id, s.connection_id AS session_connection_id,
-          s.native_session_id AS session_native_session_id
-        FROM workspace_dispatch_intent i
-        JOIN workspace_agent_run r ON r.id = i.run_id
-        JOIN workspace_task t ON t.id = r.task_id
-        JOIN workspace_checkout c ON c.id = r.checkout_id
-        LEFT JOIN workspace_agent_session s ON s.id = r.session_id
-        WHERE i.run_id = ${runId}
-      `
-      if (!rows[0]) return yield* Effect.fail(safeError('not-found', 'Dispatch intent does not exist'))
-      const row = rows[0] as Record<string, unknown>
-      const retired = yield* sql`SELECT retired_epoch FROM workspace_worker_epoch WHERE singleton = 1`
-      if (ownerEpoch <= Number(retired[0]?.retired_epoch ?? 0) || Number(row.owner_epoch) !== ownerEpoch)
+      const owned = yield* findOwnedDispatch(runId)
+      if (Option.isNone(owned)) return yield* Effect.fail(safeError('not-found', 'Dispatch intent does not exist'))
+      const row = owned.value
+      const retired = yield* findRetiredEpoch(undefined)
+      const retiredEpoch = Option.match(retired, { onNone: () => 0, onSome: worker => worker.retiredEpoch })
+      if (ownerEpoch <= retiredEpoch || row.ownerEpoch !== ownerEpoch)
         return yield* Effect.fail(safeError('stale-epoch', 'Operation does not belong to the current worker epoch'))
 
-      const run = yield* decodeRun(String(row.run_payload))
+      const run = yield* decodeRun(row.runPayload)
       if (
         run.id !== runId ||
-        row.task_id !== row.run_task_id ||
-        row.checkout_id !== row.run_checkout_id ||
-        Number(row.generation) !== Number(row.run_generation) ||
-        run.generation !== Number(row.generation) ||
-        row.task_project_id !== row.checkout_project_id
+        row.taskId !== row.runTaskId ||
+        row.checkoutId !== row.runCheckoutId ||
+        row.generation !== row.runGeneration ||
+        run.generation !== row.generation ||
+        row.taskProjectId !== row.checkoutProjectId
       ) {
         return yield* Effect.fail(safeError('membership-conflict', 'Run, Task and checkout membership is inconsistent'))
       }
-      const projectId = yield* Schema.decodeUnknownEffect(projectIdSchema)(row.task_project_id).pipe(
-        Effect.mapError(() => safeError('invalid-data', 'Stored project identity failed validation')),
+      const projectId = yield* decodeProjectId(row.taskProjectId).pipe(
+        orInvalidData('Stored project identity failed validation'),
       )
-      const checkout = yield* decodeJson(workspaceCheckoutSchema)(String(row.checkout_payload))
-      if (checkout.id !== row.checkout_id || checkout.projectId !== projectId)
+      const checkout = yield* decodeJson(workspaceCheckoutSchema)(row.checkoutPayload)
+      if (checkout.id !== row.checkoutId || checkout.projectId !== projectId)
         return yield* Effect.fail(safeError('membership-conflict', 'Stored checkout payload has different membership'))
 
       if (
         requireSession &&
         (!run.sessionId ||
-          row.run_session_id !== run.sessionId ||
-          row.session_task_id !== row.task_id ||
-          row.session_conversation_id !== row.conversation_id ||
-          row.session_checkout_id !== row.checkout_id ||
-          Number(row.session_generation) !== Number(row.generation) ||
-          row.session_driver_id !== row.driver_id ||
-          row.session_connection_id !== row.connection_id ||
-          row.session_native_session_id !== row.native_session_id)
+          row.runSessionId !== run.sessionId ||
+          row.sessionTaskId !== row.taskId ||
+          row.sessionConversationId !== row.conversationId ||
+          row.sessionCheckoutId !== row.checkoutId ||
+          row.sessionGeneration !== row.generation ||
+          row.sessionDriverId !== row.driverId ||
+          row.sessionConnectionId !== row.connectionId ||
+          row.sessionNativeSessionId !== row.nativeSessionId)
       ) {
         return yield* Effect.fail(safeError('membership-conflict', 'Agent Session does not match the current Run'))
       }
