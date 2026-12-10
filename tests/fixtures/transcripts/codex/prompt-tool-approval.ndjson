@@ -1,0 +1,24 @@
+{"dir":"out","frame":{"id":0,"method":"initialize","params":{"clientInfo":{"name":"watchtower","title":"Watchtower","version":"0.1.0"},"capabilities":{}}}}
+{"dir":"in","delayMs":180,"frame":{"id":0,"result":{"codexHome":"C:\\Users\\dev\\.codex","platformFamily":"windows","platformOs":"windows","userAgent":"codex_cli_rs/0.64.0"}}}
+{"dir":"out","frame":{"method":"initialized","params":{}}}
+{"dir":"out","frame":{"id":1,"method":"thread/start","params":{"cwd":"C:\\workspace","approvalPolicy":"untrusted","sandbox":"read-only"}}}
+{"dir":"in","delayMs":240,"frame":{"id":1,"result":{"thread":{"id":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13"},"model":"gpt-5.2-codex","approvalPolicy":"untrusted","sandbox":{"type":"readOnly"}}}}
+{"dir":"out","frame":{"id":2,"method":"turn/start","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","cwd":"C:\\workspace","input":[{"type":"text","text":"Run the tests and summarise failures."}],"approvalPolicy":"untrusted","sandboxPolicy":{"type":"readOnly"}}}}
+{"dir":"in","delayMs":60,"frame":{"id":2,"result":{"turn":{"id":"turn_7c1e","status":"inProgress","items":[]}}}}
+{"dir":"in","frame":{"method":"turn/started","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","turn":{"id":"turn_7c1e","status":"inProgress"}}}}
+{"dir":"in","delayMs":400,"frame":{"method":"item/started","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","item":{"id":"rs_1","type":"reasoning"}}}}
+{"dir":"in","frame":{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","itemId":"rs_1","delta":"Running the suite first.","summaryIndex":0}}}
+{"dir":"in","frame":{"method":"item/completed","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","item":{"id":"rs_1","type":"reasoning"}}}}
+{"dir":"in","frame":{"method":"item/started","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","item":{"id":"msg_1","type":"agentMessage","text":""}}}}
+{"dir":"in","frame":{"method":"item/agentMessage/delta","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","itemId":"msg_1","delta":"Running the test suite"}}}
+{"dir":"in","frame":{"method":"item/agentMessage/delta","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","itemId":"msg_1","delta":" now."}}}
+{"dir":"in","frame":{"method":"item/completed","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","item":{"id":"msg_1","type":"agentMessage","text":"Running the test suite now."}}}}
+{"dir":"in","delayMs":120,"frame":{"method":"item/started","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","item":{"id":"call_1","type":"commandExecution","command":"npm test","cwd":"C:\\workspace","status":"inProgress"}}}}
+{"dir":"in","note":"Codex asks before running the command; the test approves once.","frame":{"id":0,"method":"item/commandExecution/requestApproval","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","itemId":"call_1","command":"npm test","cwd":"C:\\workspace","reason":"Run the project test suite"}}}
+{"dir":"out","frame":{"id":0,"result":{"decision":"accept"}}}
+{"dir":"in","delayMs":4900,"frame":{"method":"item/commandExecution/outputDelta","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","itemId":"call_1","delta":"Tests: 41 passed, 1 failed\n"}}}
+{"dir":"in","frame":{"method":"item/completed","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","item":{"id":"call_1","type":"commandExecution","command":"npm test","cwd":"C:\\workspace","aggregatedOutput":"Tests: 41 passed, 1 failed\n","exitCode":1,"status":"failed"}}}}
+{"dir":"in","delayMs":300,"frame":{"method":"item/started","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","item":{"id":"msg_2","type":"agentMessage","text":""}}}}
+{"dir":"in","frame":{"method":"item/agentMessage/delta","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","itemId":"msg_2","delta":"One test fails: parser handles empty input."}}}
+{"dir":"in","frame":{"method":"item/completed","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","item":{"id":"msg_2","type":"agentMessage","text":"One test fails: parser handles empty input."}}}}
+{"dir":"in","frame":{"method":"turn/completed","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turn":{"id":"turn_7c1e","status":"completed"}}}}
