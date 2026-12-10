@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto'
 
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import {
-  decodeJson,
   encode,
   safeError,
+  storedData,
   type WorkspaceStoreContext,
 } from '@/infrastructure/sqlite/workspace/store-support.js'
 import { type AgentRun, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
@@ -141,34 +142,60 @@ export const validateCommandBytes = (command: unknown) =>
     ? Effect.void
     : Effect.fail(safeError('invalid-data', 'Workspace command exceeds the byte limit'))
 
+// A stored receipt as the command modules read it back. `promotion_payload` keeps its column name: the follow-up
+// module reads it under that name.
+const receiptRow = Schema.Struct({
+  commandId: Schema.String,
+  fingerprint: Schema.String,
+  payload: Schema.String,
+  promotion_payload: Schema.NullOr(Schema.String),
+})
+type ReceiptRow = typeof receiptRow.Type
+
+const decodeReceiptIdentity = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ commandId: Schema.String })))
+const decodeCommandReceipt = Schema.decodeEffect(Schema.fromJsonString(commandReceiptSchema))
+
 export function makeReceipts(ctx: WorkspaceStoreContext) {
   const { sql } = ctx
 
+  // A legacy receipt is keyed by the raw command ID, a current one by its encoded key.
+  const findReceiptsByKeys = SqlSchema.findAll({
+    Request: Schema.Struct({ key: Schema.String, legacyKey: Schema.String }),
+    Result: receiptRow,
+    execute: ({ key, legacyKey }) =>
+      sql`SELECT command_id AS "commandId", fingerprint, payload, promotion_payload FROM workspace_command_receipt WHERE command_id IN (${key}, ${legacyKey})`,
+  })
+
+  const findReceiptsByKey = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: receiptRow,
+    execute: key =>
+      sql`SELECT command_id AS "commandId", fingerprint, payload, promotion_payload FROM workspace_command_receipt WHERE command_id = ${key}`,
+  })
+
   const lookupReceipt = Effect.fnUntraced(function* (commandId: string) {
     const baseKey = receiptKey(commandId)
-    let rows =
-      yield* sql`SELECT command_id, fingerprint, payload, promotion_payload FROM workspace_command_receipt WHERE command_id IN (${baseKey}, ${commandId})`
+    let rows = yield* findReceiptsByKeys({ key: baseKey, legacyKey: commandId }).pipe(storedData)
     let key = baseKey
     let suffix = 0
     while (true) {
       for (const row of rows) {
-        const identity = yield* decodeJson(Schema.Struct({ commandId: Schema.String }))(String(row.payload))
-        if (identity.commandId === commandId) return { key: String(row.command_id), prior: [row] }
+        const identity = yield* decodeReceiptIdentity(row.payload).pipe(storedData)
+        if (identity.commandId === commandId) return { key: row.commandId, prior: [row] as ReadonlyArray<ReceiptRow> }
       }
-      if (!rows.some(row => row.command_id === key)) return { key, prior: [] }
+      if (!rows.some(row => row.commandId === key)) return { key, prior: [] as ReadonlyArray<ReceiptRow> }
       // A legacy raw ID can equal a new encoded key; keep both commands independently addressable.
       key = `${baseKey}:${++suffix}`
-      rows =
-        yield* sql`SELECT command_id, fingerprint, payload, promotion_payload FROM workspace_command_receipt WHERE command_id = ${key}`
+      rows = yield* findReceiptsByKey(key).pipe(storedData)
     }
   })
 
   const replayReceipt = Effect.fnUntraced(function* (kind: ReceiptKind, command: { readonly commandId: string }) {
     const { prior } = yield* lookupReceipt(command.commandId)
     if (!prior[0]) return undefined
-    if (!matchesReceipt(String(prior[0].fingerprint), kind, command))
+    if (!matchesReceipt(prior[0].fingerprint, kind, command))
       return yield* Effect.fail(safeError('command-conflict', 'Command ID was already used with different input'))
-    const receipt = yield* decodeJson(commandReceiptSchema)(String(prior[0].payload))
+    const receipt = yield* decodeCommandReceipt(prior[0].payload).pipe(storedData)
     return { ...receipt, replayed: true }
   })
 
