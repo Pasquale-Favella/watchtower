@@ -7,7 +7,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import { AgentDriverError, type AgentSessionContext } from '@/core/ports/agent-driver.js'
+import type { AgentSessionContext } from '@/core/ports/agent-driver.js'
 import { acquireLoopbackMcp } from '@/platform/mcp/loopback-endpoint.js'
 import {
   type WorkspaceBrowserInput,
@@ -69,8 +69,13 @@ const actions: readonly WorkspaceBrowserOperation[] = [
   'upload',
 ]
 
-function browserError(message: string): AgentDriverError {
-  return new AgentDriverError({ code: 'invalid-state', message })
+/** A browser tool refusal. Its fixed message is the tool result the agent reads, so it stays author-written text. */
+export class BrowserToolError extends Schema.TaggedError<BrowserToolError>()('BrowserToolError', {
+  message: Schema.String,
+}) {}
+
+function browserError(message: string): BrowserToolError {
+  return new BrowserToolError({ message })
 }
 
 /** Resolve symlinks as well as lexical traversal before handing files to Chromium. */
@@ -290,7 +295,6 @@ export const acquireBrowserMcp = Effect.fn('acquireBrowserMcp')(function* (
     createServer: signal => createBrowserMcpServer({ ...scope, signal, control }),
     runRequest,
     release: () => scope.manager.releaseAgent(scope.context.taskId, scope.context.sessionId),
-    startFailure: 'The Workspace browser connection could not start.',
   })
   return { ...scope.context, mcpEndpoints: [{ name: 'watchtower-browser' as const, ...endpoint }] }
 })

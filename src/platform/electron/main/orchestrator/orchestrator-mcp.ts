@@ -6,8 +6,7 @@ import type * as Scope from 'effect/Scope'
 
 import type { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import type { DelegationCallerScope, DelegationService } from '@/core/application/commands/delegation-service.js'
-import type { AgentMcpEndpoint } from '@/core/ports/agent-driver.js'
-import { AgentDriverError } from '@/core/ports/agent-driver.js'
+import type { AgentDriverFailure, AgentMcpEndpoint } from '@/core/ports/agent-driver.js'
 import { acquireLoopbackMcp } from '@/platform/mcp/loopback-endpoint.js'
 import { ChatMessageError } from '@/shared/schemas/chat-messages.js'
 import {
@@ -394,11 +393,10 @@ export const acquireOrchestratorMcp = Effect.fn('acquireOrchestratorMcp')(functi
   readonly delegations: DelegationService['Service']
   readonly chats: ChatMessageService['Service']
   readonly run: OrchestrationRunner
-}): Effect.fn.Return<AgentMcpEndpoint, AgentDriverError, Scope.Scope> {
+}): Effect.fn.Return<AgentMcpEndpoint, AgentDriverFailure, Scope.Scope> {
   const endpoint = yield* acquireLoopbackMcp({
     createServer: signal => createOrchestratorMcpServer({ ...scope, signal }),
     runRequest: request => scope.run(request),
-    startFailure: 'The orchestration connection could not start.',
   })
   return { name: 'watchtower-orchestrator' as const, ...endpoint }
 })

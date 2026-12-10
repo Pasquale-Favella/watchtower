@@ -52,13 +52,13 @@ import {
   shutdownBudget,
 } from '@/core/application/execution/shutdown-budget.js'
 import type {
-  AgentDriverError,
+  AgentDriverFailure,
   AgentDriverSession,
   AgentSessionContext,
   DeliveryOutcome,
   UnsupportedAgentOperation,
 } from '@/core/ports/agent-driver.js'
-import { agentDriverAccessModes, AgentDriverError as PromptContentError } from '@/core/ports/agent-driver.js'
+import { agentDriverAccessModes, InvalidDriverStateError } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
 import { type HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
@@ -116,7 +116,7 @@ export interface ExecutionServiceOptions {
   readonly enrichPrompt?: (
     claim: DispatchClaim,
     store: WorkspaceStore['Service'],
-  ) => Effect.Effect<string, AgentDriverError | ExecutionServiceError>
+  ) => Effect.Effect<string, AgentDriverFailure | ExecutionServiceError>
   /**
    * Registers a live driver connection for the length of its session, so sign-in, sign-out and runtime removal can stop
    * it (`stop` closes the connection and resolves once it is closed). A failure refuses the session.
@@ -125,14 +125,14 @@ export interface ExecutionServiceOptions {
     connectionId: string,
     driverId: string,
     stop: Effect.Effect<void, unknown>,
-  ) => Effect.Effect<void, AgentDriverError, Scope.Scope>
+  ) => Effect.Effect<void, AgentDriverFailure, Scope.Scope>
   /** Acquires ephemeral task-scoped session capabilities in the driver's connection scope. */
   readonly prepareSession?: (
     context: AgentSessionContext,
-  ) => Effect.Effect<AgentSessionContext, AgentDriverError, Scope.Scope>
+  ) => Effect.Effect<AgentSessionContext, AgentDriverFailure, Scope.Scope>
   readonly resolveAttachments?: (
     references: readonly PromptAttachment[],
-  ) => Effect.Effect<readonly ResolvedPromptAttachment[], AgentDriverError>
+  ) => Effect.Effect<readonly ResolvedPromptAttachment[], AgentDriverFailure>
   readonly ownerEpoch: number
   readonly closeDeadlineMs?: number | undefined
   /** The target model's context window in tokens, when the connection catalog reports it. Absent keeps the default budget. */
@@ -198,13 +198,13 @@ export class ExecutionService extends Context.Service<
     ) => Effect.Effect<CommandReceipt, WorkspaceStoreError | ExecutionServiceError>
     readonly interrupt: (
       runId: AgentRunId,
-    ) => Effect.Effect<void, WorkspaceStoreError | AgentDriverError | UnsupportedAgentOperation>
+    ) => Effect.Effect<void, WorkspaceStoreError | AgentDriverFailure | UnsupportedAgentOperation>
     readonly respond: (
       command: RecordRequestResponseCommand,
-    ) => Effect.Effect<CommandReceipt, WorkspaceStoreError | AgentDriverError | UnsupportedAgentOperation>
+    ) => Effect.Effect<CommandReceipt, WorkspaceStoreError | AgentDriverFailure | UnsupportedAgentOperation>
     readonly steer: (
       command: RecordSteerCommand,
-    ) => Effect.Effect<CommandReceipt, WorkspaceStoreError | AgentDriverError | UnsupportedAgentOperation>
+    ) => Effect.Effect<CommandReceipt, WorkspaceStoreError | AgentDriverFailure | UnsupportedAgentOperation>
     readonly enqueueFollowUp: (
       command: EnqueueFollowUpCommand,
     ) => Effect.Effect<FollowUpReceipt, WorkspaceStoreError | ExecutionServiceError>
@@ -276,11 +276,12 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
 
     function resolveAttachments(
       references?: readonly PromptAttachment[],
-    ): Effect.Effect<readonly ResolvedPromptAttachment[], AgentDriverError> {
+    ): Effect.Effect<readonly ResolvedPromptAttachment[], AgentDriverFailure> {
       if (!references?.length) return Effect.succeed([])
       if (input.resolveAttachments) return input.resolveAttachments(references)
       return Effect.fail(
-        new PromptContentError({ code: 'invalid-state', message: 'Attachment resolution is unavailable.' }),
+        // Attachment resolution is not wired in this composition.
+        new InvalidDriverStateError({ operation: 'submit' }),
       )
     }
 
@@ -898,7 +899,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
 
     const respond = Effect.fn('ExecutionService.respond')(function* (
       command: RecordRequestResponseCommand,
-    ): Effect.fn.Return<CommandReceipt, WorkspaceStoreError | AgentDriverError | UnsupportedAgentOperation> {
+    ): Effect.fn.Return<CommandReceipt, WorkspaceStoreError | AgentDriverFailure | UnsupportedAgentOperation> {
       if (command.ownerEpoch !== parsedOptions.ownerEpoch)
         return yield* new WorkspaceStoreError({ code: 'stale-epoch', message: 'Response owner epoch is stale' })
       const state = workers.get(command.runId)
@@ -917,7 +918,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
 
     const steer = Effect.fn('ExecutionService.steer')(function* (
       command: RecordSteerCommand,
-    ): Effect.fn.Return<CommandReceipt, WorkspaceStoreError | AgentDriverError | UnsupportedAgentOperation> {
+    ): Effect.fn.Return<CommandReceipt, WorkspaceStoreError | AgentDriverFailure | UnsupportedAgentOperation> {
       if (command.ownerEpoch !== parsedOptions.ownerEpoch)
         return yield* new WorkspaceStoreError({ code: 'stale-epoch', message: 'Steering owner epoch is stale' })
       const state = workers.get(command.runId)
@@ -1073,14 +1074,14 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
     ): Effect.fn.Return<
       void,
       | WorkspaceStoreError
-      | import('@/core/ports/agent-driver.js').AgentDriverError
+      | import('@/core/ports/agent-driver.js').AgentDriverFailure
       | import('@/core/ports/agent-driver.js').UnsupportedAgentOperation
     > {
       return yield* runOwnedControl(
         Effect.uninterruptibleMask(restoreNative =>
           Effect.gen(function* () {
             const state = workers.get(runId)
-            let failure: Cause.Cause<WorkspaceStoreError | AgentDriverError | UnsupportedAgentOperation> | undefined
+            let failure: Cause.Cause<WorkspaceStoreError | AgentDriverFailure | UnsupportedAgentOperation> | undefined
             const held = state
               ? yield* Effect.exit(store.holdQueuedFollowUps(state.claim.conversationId, parsedOptions.ownerEpoch))
               : Exit.void

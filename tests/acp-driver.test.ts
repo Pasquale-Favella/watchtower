@@ -16,7 +16,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it } from 'vitest'
 
-import { AgentDriver, AgentDriverError } from '../src/core/ports/agent-driver.js'
+import { AgentDriver, DriverDisconnectedError } from '../src/core/ports/agent-driver.js'
 import {
   acpSpawnEnvironment,
   layerAcpAgentDriver,
@@ -432,7 +432,7 @@ function makeFakeAcp(mode: PromptMode = 'events', allowLoad = false): FakeAcpSta
   const transport: JsonRpcTransport = {
     input: Stream.fromReadableStream({
       evaluate: () => agentToClient.readable,
-      onError: error => new AgentDriverError({ code: 'disconnected', message: String(error) }),
+      onError: error => new DriverDisconnectedError({ operation: 'connect' }),
     }),
     write: bytes =>
       Effect.tryPromise({
@@ -442,7 +442,7 @@ function makeFakeAcp(mode: PromptMode = 'events', allowLoad = false): FakeAcpSta
           }
           return clientWriter.write(bytes)
         },
-        catch: () => new AgentDriverError({ code: 'disconnected', message: 'fixture transport closed' }),
+        catch: () => new DriverDisconnectedError({ operation: 'close' }),
       }),
     close: () =>
       Effect.sync(() => {
@@ -928,7 +928,7 @@ describe('generic ACP driver', () => {
             ),
           ),
         ),
-      ).rejects.toMatchObject({ _tag: 'AgentDriverError', code: 'invalid-state' })
+      ).rejects.toMatchObject({ _tag: 'InvalidDriverStateError', driver: 'acp' })
       expect(spawned).toEqual([])
     },
   )
@@ -1365,7 +1365,7 @@ describe('generic ACP driver', () => {
     expect(result.seen).toContain('requestResolved')
     expect(result.accepted.nativeSessionId).toBe('native-1')
     expect(fake.permissionOutcomes).toEqual([{ outcome: 'selected', optionId: 'allow-once' }])
-    expect(result.duplicate._tag).toBe('AgentDriverError')
+    expect(result.duplicate._tag).toBe('InvalidDriverStateError')
   })
 
   it('resolves denial as cancelled when the agent offers no one-time rejection', async () => {
@@ -1851,7 +1851,7 @@ describe('generic ACP driver', () => {
         }),
       ),
     )
-    expect(result.second._tag).toBe('AgentDriverError')
+    expect(result.second._tag).toBe('InvalidDriverStateError')
     expect(result.callsBeforeNativeSettled).toBe(1)
     expect(fake.promptCalls).toHaveLength(1)
   })
@@ -1882,8 +1882,8 @@ describe('generic ACP driver', () => {
         }),
       ),
     )
-    expect(result.failed._tag).toBe('AgentDriverError')
-    expect(result.next._tag).toBe('AgentDriverError')
+    expect(result.failed._tag).toBe('DriverDisconnectedError')
+    expect(result.next._tag).toBe('DriverDisconnectedError')
     expect(fake.closeCalls).toHaveLength(1)
     expect(fake.cancelCalls.length).toBeGreaterThan(0)
   })
@@ -1907,7 +1907,7 @@ describe('generic ACP driver', () => {
         }),
       ),
     )
-    expect(result._tag).toBe('AgentDriverError')
+    expect(result._tag).toBe('InvalidDriverStateError')
   })
 
   it('closes an opened native session when the requested catalog selection is invalid', async () => {
@@ -1924,7 +1924,7 @@ describe('generic ACP driver', () => {
       ),
     )
     expect(result.failed._tag).toBe('UnsupportedAgentOperation')
-    expect(result.reopened._tag).toBe('AgentDriverError')
+    expect(result.reopened._tag).toBe('DriverDisconnectedError')
     expect(fake.closeCalls).toHaveLength(1)
   })
 
@@ -2183,7 +2183,7 @@ describe('generic ACP driver', () => {
       ),
     )
     expect(result.failed._tag).toBe('UnsupportedAgentOperation')
-    expect(result.reopened._tag).toBe('AgentDriverError')
+    expect(result.reopened._tag).toBe('DriverDisconnectedError')
     expect(fake.closeCalls).toHaveLength(1)
   })
 })

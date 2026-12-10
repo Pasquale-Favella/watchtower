@@ -25,13 +25,24 @@ import {
   AgentDriver,
   type AgentDriverConnection,
   type AgentDriverConnectOptions,
-  AgentDriverError,
+  type AgentDriverFailure,
+  type AgentDriverOperation,
   type AgentDriverSession,
   type AgentSessionContext,
   type AgentTurnInput,
+  AuthenticationRequiredError,
+  DriverDisconnectedError,
+  DriverTimeoutError,
+  DriverUnavailableError,
+  InvalidDriverStateError,
+  isAgentDriverFailure,
+  isAuthenticationRequiredError,
   type NativeSessionReference,
+  OutcomeUncertainError,
+  ProtocolError,
   UnsupportedAgentOperation,
 } from '@/core/ports/agent-driver.js'
+import { driverFailures } from '@/infrastructure/agent-harnesses/drivers/driver-failure.js'
 import { attachmentText } from '@/infrastructure/agent-harnesses/drivers/prompt-content.js'
 import {
   makeRunChannel,
@@ -217,14 +228,7 @@ const deferred = <A>() => {
   }
 }
 
-const sanitizedMessage = (error: unknown): string => {
-  if (error instanceof Error)
-    return error.name === 'Error' ? 'Claude Agent SDK operation failed.' : `Claude Agent SDK ${error.name}.`
-  return 'Claude Agent SDK operation failed.'
-}
-
-const makeError = (code: ConstructorParameters<typeof AgentDriverError>[0]['code'], message: string) =>
-  new AgentDriverError({ code, message })
+const driverFailure = driverFailures(DRIVER_ID)
 
 const todoInputSchema = Schema.Struct({
   todos: Schema.Array(
@@ -323,7 +327,7 @@ const idlePrompt = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({
 const probeClaudeCatalog = (
   sdk: ClaudeAgentSdk,
   launch: ClaudeLaunchOptions,
-): Effect.Effect<AgentCatalogProbe, AgentDriverError> =>
+): Effect.Effect<AgentCatalogProbe, AgentDriverFailure> =>
   Effect.acquireUseRelease(
     Effect.try({
       try: () => {
@@ -341,19 +345,19 @@ const probeClaudeCatalog = (
         })
         return { probe, abortController }
       },
-      catch: () => makeError('driver-unavailable', 'Claude models could not be read.'),
+      catch: error => driverFailure(DriverUnavailableError, 'probeCatalog', error),
     }),
     ({ probe }) =>
       Effect.all(
         [
           Effect.tryPromise({
             try: () => probe.supportedModels(),
-            catch: () => makeError('protocol-error', 'Claude models could not be read.'),
+            catch: error => driverFailure(ProtocolError, 'probeCatalog', error),
           }),
           // The account is extra: models still list when the CLI cannot report it.
           Effect.tryPromise({
             try: () => probe.accountInfo(),
-            catch: () => makeError('protocol-error', 'Claude account could not be read.'),
+            catch: error => driverFailure(ProtocolError, 'probeCatalog', error),
           }).pipe(Effect.option),
         ],
         { concurrency: 'unbounded' },
@@ -362,7 +366,7 @@ const probeClaudeCatalog = (
         Effect.flatMap(result =>
           result._tag === 'Some'
             ? Effect.succeed(result.value)
-            : Effect.fail(makeError('timeout', 'Claude models could not be read in time.')),
+            : Effect.fail(driverFailure(DriverTimeoutError, 'probeCatalog')),
         ),
         Effect.map(([models, account]) => ({
           models: claudeModelChoices(models, 240),
@@ -385,7 +389,7 @@ const probeClaudePromptCommands = (
   sdk: ClaudeAgentSdk,
   workspacePath: string,
   launch: ClaudeLaunchOptions,
-): Effect.Effect<AgentPromptCatalog['commands'], AgentDriverError> =>
+): Effect.Effect<AgentPromptCatalog['commands'], AgentDriverFailure> =>
   Effect.acquireUseRelease(
     Effect.try({
       try: () => {
@@ -406,18 +410,18 @@ const probeClaudePromptCommands = (
         })
         return { probe, abortController }
       },
-      catch: () => makeError('driver-unavailable', 'Claude slash commands could not be read.'),
+      catch: error => driverFailure(DriverUnavailableError, 'discoverPromptCatalog', error),
     }),
     ({ probe }) =>
       Effect.tryPromise({
         try: () => probe.initializationResult(),
-        catch: () => makeError('protocol-error', 'Claude slash commands could not be read.'),
+        catch: error => driverFailure(ProtocolError, 'discoverPromptCatalog', error),
       }).pipe(
         Effect.timeoutOption(`${CATALOG_PROBE_TIMEOUT_MS} millis`),
         Effect.flatMap(result =>
           result._tag === 'Some'
             ? Effect.succeed(result.value.commands)
-            : Effect.fail(makeError('timeout', 'Claude slash command discovery timed out.')),
+            : Effect.fail(driverFailure(DriverTimeoutError, 'discoverPromptCatalog')),
         ),
         Effect.map(commands => [
           { name: 'compact', description: 'Compact this conversation to free up context.' },
@@ -494,12 +498,13 @@ const makeSession = (
   id: () => string,
   launch: ClaudeLaunchOptions,
   catalogEfforts?: ReadonlyMap<string, ReadonlySet<ClaudeEffortLevel>>,
-): Effect.Effect<AgentDriverSession, AgentDriverError> =>
+): Effect.Effect<AgentDriverSession, AgentDriverFailure> =>
   Effect.gen(function* () {
+    const operation: AgentDriverOperation = native ? 'loadSession' : 'openSession'
     const nativeSessionId = native?.nativeSessionId ?? freshNativeSessionId ?? id()
     const apiKey = launch.env?.ANTHROPIC_API_KEY || undefined
     if (context.modeId !== undefined && context.modeId !== LEGACY_DEFAULT_MODE && !isClaudeEffort(context.modeId)) {
-      return yield* makeError('invalid-state', 'The requested Claude effort level is not supported by this driver.')
+      return yield* driverFailure(InvalidDriverStateError, operation)
     }
     const supportedEfforts = context.modelId ? catalogEfforts?.get(context.modelId) : undefined
     if (
@@ -508,7 +513,7 @@ const makeSession = (
       supportedEfforts !== undefined &&
       !supportedEfforts.has(context.modeId)
     ) {
-      return yield* makeError('invalid-state', 'The selected Claude model does not support this effort level.')
+      return yield* driverFailure(InvalidDriverStateError, operation)
     }
     const runtimeContext = yield* Effect.context()
     const runPromise = Effect.runPromiseWith(runtimeContext)
@@ -529,7 +534,7 @@ const makeSession = (
     let streamMessageId: string | undefined
     const closed = { value: false }
     const currentRunId = { value: undefined as AgentRunId | undefined }
-    const pumpFailure = { value: undefined as AgentDriverError | undefined }
+    const pumpFailure = { value: undefined as AgentDriverFailure | undefined }
     const queryOptions = modeOptions(context, native, nativeSessionId, launch)
 
     const prompt: AsyncIterable<SDKUserMessage> = {
@@ -548,17 +553,17 @@ const makeSession = (
       },
     }
 
-    const emit = (runId: AgentRunId | undefined, event: AgentDriverEvent): Effect.Effect<void, AgentDriverError> =>
+    const emit = (runId: AgentRunId | undefined, event: AgentDriverEvent): Effect.Effect<void, AgentDriverFailure> =>
       Effect.gen(function* () {
         if (!runId) return
         const run = runs.get(runId)
         if (!run || run.terminal) return
         const offered = yield* offerRunEvent(run.channel, event)
         if (offered === 'bytes-exceeded') {
-          return yield* makeError('disconnected', 'Claude event buffering limit was reached; the session was stopped.')
+          return yield* driverFailure(DriverDisconnectedError, 'events')
         }
         if (offered !== 'offered') {
-          return yield* makeError('disconnected', 'Claude event count limit was reached; the session was stopped.')
+          return yield* driverFailure(DriverDisconnectedError, 'events')
         }
       })
 
@@ -568,7 +573,7 @@ const makeSession = (
       field: 'input' | 'output',
       text: string,
       append = false,
-    ): Effect.fn.Return<void, AgentDriverError> {
+    ): Effect.fn.Return<void, AgentDriverFailure> {
       const content = boundedText(text, MAX_TOOL_CONTENT_BYTES)
       for (let offset = 0; offset < Math.max(1, content.length); offset += TOOL_TEXT_CHUNK_SIZE) {
         yield* emit(runId, {
@@ -585,7 +590,7 @@ const makeSession = (
       toolCallId: string,
       name: string,
       input: unknown,
-    ): Effect.fn.Return<void, AgentDriverError> {
+    ): Effect.fn.Return<void, AgentDriverFailure> {
       const encoded = encodeToolInput(input, MAX_TOOL_CONTENT_BYTES)
       if (encoded !== undefined) yield* emitToolText(runId, toolCallId, 'input', encoded)
       if (name !== 'TodoWrite') return
@@ -614,7 +619,7 @@ const makeSession = (
       name: string,
       input: unknown,
       streaming: boolean,
-    ): Effect.fn.Return<void, AgentDriverError> {
+    ): Effect.fn.Return<void, AgentDriverFailure> {
       if (!runId) return
       activeTools.set(toolCallId, runId)
       if (isClaudeOrchestratorTool(name)) orchestrationToolIds.add(toolCallId)
@@ -631,12 +636,15 @@ const makeSession = (
       if (!inline || name === 'TodoWrite') yield* emitToolInput(runId, toolCallId, name, input)
     })
 
-    const startRun = (runId: AgentRunId): Effect.Effect<RunQueue, AgentDriverError> =>
+    const startRun = (
+      runId: AgentRunId,
+      operation: AgentDriverOperation,
+    ): Effect.Effect<RunQueue, AgentDriverFailure> =>
       Effect.gen(function* () {
         const existing = runs.get(runId)
         if (existing) return existing
         if (runs.size >= MAX_TRACKED_RUNS) {
-          return yield* makeError('invalid-state', 'Too many undrained Claude event streams are open.')
+          return yield* driverFailure(InvalidDriverStateError, operation)
         }
         const channel = yield* makeRunChannel(CLAUDE_RUN_CHANNEL_LIMITS)
         const run: RunQueue = {
@@ -799,21 +807,18 @@ const makeSession = (
 
     const query = yield* Effect.try({
       try: () => sdk.query({ prompt, options: queryOptions }),
-      catch: () => makeError('driver-unavailable', 'Claude Agent SDK could not start a session.'),
+      catch: error => driverFailure(DriverUnavailableError, operation, error),
     })
 
-    const processMessage = (message: SDKMessage): Effect.Effect<void, AgentDriverError> =>
+    const processMessage = (message: SDKMessage): Effect.Effect<void, AgentDriverFailure> =>
       Effect.gen(function* () {
         if (message.type === 'system' && message.subtype === 'init') {
           if (message.session_id !== nativeSessionId) {
-            const error = makeError('protocol-error', 'Claude resumed an unexpected native session.')
+            const error = driverFailure(ProtocolError, 'events')
             return yield* error
           }
           if (apiKey !== undefined && !isOurApiKeyAuth(message)) {
-            const error = makeError(
-              'authentication-required',
-              'Claude Agent SDK did not authenticate with ANTHROPIC_API_KEY.',
-            )
+            const error = driverFailure(AuthenticationRequiredError, 'events')
             return yield* error
           }
           return
@@ -821,7 +826,7 @@ const makeSession = (
 
         const sessionIdFromMessage = sdkMessageSessionId(message)
         if (sessionIdFromMessage && sessionIdFromMessage !== nativeSessionId) {
-          return yield* makeError('protocol-error', 'Claude Agent SDK emitted an event for a different native session.')
+          return yield* driverFailure(ProtocolError, 'events')
         }
 
         if (message.type === 'system' && message.subtype === 'task_started') {
@@ -1013,12 +1018,7 @@ const makeSession = (
         if (message.type === 'assistant') {
           if (message.parent_tool_use_id !== null) return
           if (message.error === 'authentication_failed')
-            return yield* makeError(
-              'authentication-required',
-              apiKey === undefined
-                ? 'Claude Code is not signed in. Run `claude auth login`, or set ANTHROPIC_API_KEY.'
-                : 'Claude Agent SDK rejected ANTHROPIC_API_KEY.',
-            )
+            return yield* driverFailure(AuthenticationRequiredError, 'events')
           const runId = currentRunId.value
           const run = runId ? runs.get(runId) : undefined
           if (run && !run.started) {
@@ -1092,20 +1092,18 @@ const makeSession = (
       while (!closed.value) {
         const next = yield* Effect.tryPromise({
           try: () => query.next(),
-          catch: () => makeError('disconnected', 'Claude Agent SDK stream disconnected.'),
+          catch: error => driverFailure(DriverDisconnectedError, 'events', error),
         })
         if (next.done) {
           closed.value = true
           yield* Queue.shutdown(inputQueue)
-          const failure = makeError('disconnected', 'Claude Agent SDK stream ended before a terminal result.')
+          const failure = driverFailure(DriverDisconnectedError, 'events')
           for (const request of pending.values()) request.decision.reject(failure)
           pending.clear()
           for (const run of runs.values()) {
             if (!run.terminal) {
               if (run.acceptance && !run.acceptance.settled) {
-                run.acceptance.reject(
-                  makeError('outcome-uncertain', 'Claude stream ended before delivery was confirmed.'),
-                )
+                run.acceptance.reject(driverFailure(OutcomeUncertainError, 'submit'))
               }
               run.terminal = true
               yield* Queue.fail(run.channel.queue, failure)
@@ -1122,7 +1120,7 @@ const makeSession = (
     }).pipe(
       Effect.catch(error =>
         Effect.gen(function* () {
-          const failure = error instanceof AgentDriverError ? error : makeError('disconnected', sanitizedMessage(error))
+          const failure = isAgentDriverFailure(error) ? error : driverFailure(DriverDisconnectedError, 'events', error)
           pumpFailure.value = failure
           closed.value = true
           yield* Queue.shutdown(inputQueue)
@@ -1132,9 +1130,7 @@ const makeSession = (
             if (!run.terminal) {
               if (run.acceptance && !run.acceptance.settled) {
                 run.acceptance.reject(
-                  failure.code === 'authentication-required'
-                    ? failure
-                    : makeError('outcome-uncertain', 'Claude stream failed before delivery was confirmed.'),
+                  isAuthenticationRequiredError(failure) ? failure : driverFailure(OutcomeUncertainError, 'submit'),
                 )
               }
               run.terminal = true
@@ -1181,16 +1177,15 @@ const makeSession = (
       capabilities,
       accessReport,
       events: (runId: AgentRunId, afterCursor?: string) => {
-        if (afterCursor !== undefined)
-          return Stream.fail(makeError('protocol-error', 'Claude Agent SDK does not expose replay cursors.'))
+        if (afterCursor !== undefined) return Stream.fail(driverFailure(ProtocolError, 'events'))
         if (recentRunIds.has(runId) && !runs.has(runId)) {
-          return Stream.fail(makeError('invalid-state', 'The event stream for this completed run was already drained.'))
+          return Stream.fail(driverFailure(InvalidDriverStateError, 'events'))
         }
         return Stream.unwrap(
-          startRun(runId).pipe(
+          startRun(runId, 'events').pipe(
             Effect.flatMap(run => {
               if (run.streamClaimed) {
-                return Effect.fail(makeError('invalid-state', 'A Claude run event stream can only be consumed once.'))
+                return Effect.fail(driverFailure(InvalidDriverStateError, 'events'))
               }
               run.streamClaimed = true
               return Effect.succeed(
@@ -1211,26 +1206,24 @@ const makeSession = (
       },
       submit: (input: AgentTurnInput) =>
         Effect.gen(function* () {
-          if (closed.value) return yield* pumpFailure.value ?? makeError('disconnected', 'Claude session is closed.')
+          if (closed.value) return yield* pumpFailure.value ?? driverFailure(DriverDisconnectedError, 'submit')
           const previousActive = [...runs.entries()].some(
             ([activeRunId, run]) => activeRunId !== input.runId && !run.terminal,
           )
-          if (previousActive) return yield* makeError('invalid-state', 'Claude session already has an active run.')
+          if (previousActive) return yield* driverFailure(InvalidDriverStateError, 'submit')
           if (input.attachmentIds.length > 0)
             return yield* new UnsupportedAgentOperation({
               operation: 'submit',
               message: 'Claude SDK attachment transport is not implemented in this driver.',
             })
           if (input.messages.length === 0 || input.messages.some(message => message.role !== 'user')) {
-            return yield* makeError('invalid-state', 'Claude SDK only accepts non-empty user-only turn content.')
+            return yield* driverFailure(InvalidDriverStateError, 'submit')
           }
           const text = input.messages.map(message => message.content).join('\n')
-          if (!text.trim()) return yield* makeError('invalid-state', 'Claude SDK requires a non-empty user message.')
-          if (recentRunIds.has(input.runId))
-            return yield* makeError('invalid-state', 'A recently completed run ID cannot be reused.')
-          const run = runs.get(input.runId) ?? (yield* startRun(input.runId))
-          if (run.submitted)
-            return yield* makeError('invalid-state', 'A run ID can only be submitted once per native session.')
+          if (!text.trim()) return yield* driverFailure(InvalidDriverStateError, 'submit')
+          if (recentRunIds.has(input.runId)) return yield* driverFailure(InvalidDriverStateError, 'submit')
+          const run = runs.get(input.runId) ?? (yield* startRun(input.runId, 'submit'))
+          if (run.submitted) return yield* driverFailure(InvalidDriverStateError, 'submit')
           const acceptance = deferred<NativeAcceptance>()
           run.acceptance = acceptance
           const uuid = randomUUID()
@@ -1270,8 +1263,7 @@ const makeSession = (
             uuid,
           }
           const offered = yield* Queue.offer(inputQueue, nativeMessage)
-          if (!offered)
-            return yield* pumpFailure.value ?? makeError('disconnected', 'Claude SDK input queue is closed.')
+          if (!offered) return yield* pumpFailure.value ?? driverFailure(DriverDisconnectedError, 'submit')
           run.submitted = true
           recentRunIds.add(input.runId)
           recentRunOrder.push(input.runId)
@@ -1285,22 +1277,18 @@ const makeSession = (
                 const timer = setTimeout(() => reject(new Error('acceptance timeout')), CONTROL_TIMEOUT_MS)
                 acceptance.promise.then(resolve, reject).finally(() => clearTimeout(timer))
               }),
-            catch: error =>
-              error instanceof AgentDriverError
-                ? error
-                : makeError('outcome-uncertain', 'Claude SDK did not confirm whether the prompt was accepted.'),
+            catch: error => (isAgentDriverFailure(error) ? error : driverFailure(OutcomeUncertainError, 'submit')),
           })
           return { ...accepted }
         }),
       interrupt: (runId: AgentRunId, expectedNativeTurnId?: string) =>
         Effect.gen(function* () {
-          if (expectedNativeTurnId !== undefined)
-            return yield* makeError('invalid-state', 'Claude SDK does not expose a native turn ID for this run.')
+          if (expectedNativeTurnId !== undefined) return yield* driverFailure(InvalidDriverStateError, 'interrupt')
           const run = runs.get(runId)
           if (!run || run.terminal) return { acknowledged: false, termination: 'unknown' as const }
           const receipt = yield* Effect.tryPromise({
             try: () => query.interrupt(),
-            catch: () => makeError('disconnected', 'Claude SDK interrupt request failed.'),
+            catch: error => driverFailure(DriverDisconnectedError, 'interrupt', error),
           })
           return { acknowledged: receipt !== undefined, termination: 'unknown' as const }
         }),
@@ -1358,8 +1346,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
           const executablePath = override
             ? resolveInstalledClaudeExecutable(process.platform, () => null, undefined, undefined, override)
             : resolveExecutable()
-          if (override && !executablePath)
-            return yield* makeError('driver-unavailable', 'The configured binary path is not executable.')
+          if (override && !executablePath) return yield* driverFailure(DriverUnavailableError, 'connect')
           const extraArgs = runtime?.args.length ? claudeExtraArgs(runtime.args) : undefined
           const launch: ClaudeLaunchOptions = {
             env: runtime
@@ -1385,7 +1372,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
                 const environment = yield* claudeCatalogEnvironmentConfig.pipe(Effect.orDie)
                 const catalog = yield* Effect.tryPromise({
                   try: () => discoverClaudePromptCatalog(workspacePath, environment),
-                  catch: () => makeError('protocol-error', 'Claude skill catalog could not be read.'),
+                  catch: error => driverFailure(ProtocolError, 'discoverPromptCatalog', error),
                 })
                 const commands = yield* probeClaudePromptCommands(sdk, workspacePath, launch)
                 return normalizeAgentPromptCatalog({ ...catalog, commands: [...commands, ...catalog.commands] })
@@ -1405,9 +1392,8 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
               ),
             openSession: context =>
               Effect.gen(function* () {
-                if (connectionClosed) return yield* makeError('disconnected', 'Claude connection is closed.')
-                if (context.generation < 1)
-                  return yield* makeError('invalid-state', 'Session generation must be positive.')
+                if (connectionClosed) return yield* driverFailure(DriverDisconnectedError, 'openSession')
+                if (context.generation < 1) return yield* driverFailure(InvalidDriverStateError, 'openSession')
                 const nativeSessionId = id()
                 return yield* makeSession(
                   childScope,
@@ -1423,12 +1409,9 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
               }),
             loadSession: (context, native) =>
               Effect.gen(function* () {
-                if (connectionClosed) return yield* makeError('disconnected', 'Claude connection is closed.')
+                if (connectionClosed) return yield* driverFailure(DriverDisconnectedError, 'loadSession')
                 if (!native.nativeSessionId || native.generation !== context.generation) {
-                  return yield* makeError(
-                    'invalid-state',
-                    'Claude resume requires the exact native session ID and matching generation.',
-                  )
+                  return yield* driverFailure(InvalidDriverStateError, 'loadSession')
                 }
                 return yield* makeSession(
                   childScope,
@@ -1447,8 +1430,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
                 connectionClosed = true
                 const close = Scope.close(childScope, Exit.succeed(undefined))
                 const completed = yield* Effect.timeoutOption(close, `${Math.max(0, deadlineMs)} millis`)
-                if (completed._tag === 'None')
-                  return yield* makeError('timeout', 'Claude sessions did not close before the connection deadline.')
+                if (completed._tag === 'None') return yield* driverFailure(DriverTimeoutError, 'close')
               }),
           }
 

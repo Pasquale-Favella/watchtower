@@ -13,7 +13,11 @@ import { ExecutionServiceError } from '@/core/application/commands/execution-ser
 import { ScratchProjectInsideGitError } from '@/core/application/commands/scratch-checkouts.js'
 import { WorkspaceProjectSetup } from '@/core/application/commands/workspace-project-setup.js'
 import { WorkspaceProjects } from '@/core/application/commands/workspace-projects.js'
-import { AgentDriverError, UnsupportedAgentOperation } from '@/core/ports/agent-driver.js'
+import {
+  type AgentDriverFailureTag,
+  isAgentDriverFailure,
+  isUnsupportedAgentOperation,
+} from '@/core/ports/agent-driver.js'
 import { HarnessConnectionResolutionError } from '@/core/ports/harness-connections.js'
 import { WorkspaceCheckouts } from '@/core/ports/workspace-checkouts.js'
 import { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
@@ -89,15 +93,17 @@ const connectionResolutionCodes = {
   'unsupported-secret-reference': 'invalid-request',
 } as const satisfies Record<HarnessConnectionResolutionError['code'], WorkspaceCode>
 
-const agentDriverCodes = {
-  'driver-unavailable': 'unavailable',
-  'authentication-required': 'unavailable',
-  'protocol-error': 'failed',
-  disconnected: 'unavailable',
-  'invalid-state': 'failed',
-  timeout: 'failed',
-  'outcome-uncertain': 'failed',
-} as const satisfies Record<AgentDriverError['code'], WorkspaceCode>
+/** Every driver failure kind and its wire code. The wire codes are the contract the renderer reads; they predate the
+ *  tagged failures and must not change. */
+export const agentDriverFailureCodes = {
+  DriverUnavailableError: 'unavailable',
+  AuthenticationRequiredError: 'unavailable',
+  ProtocolError: 'failed',
+  DriverDisconnectedError: 'unavailable',
+  InvalidDriverStateError: 'failed',
+  DriverTimeoutError: 'failed',
+  OutcomeUncertainError: 'failed',
+} as const satisfies Record<AgentDriverFailureTag, WorkspaceCode>
 
 const checkoutResolverCodes = {
   'path-missing': 'path-missing',
@@ -133,8 +139,8 @@ function expectedFailure(error: unknown): WorkspaceRpcError | undefined {
   if (Schema.is(ConnectionInspectionError)(error)) return failure(connectionInspectionCodes[error.message])
   if (Schema.is(ExecutionServiceError)(error)) return failure(executionCodes[error.reason])
   if (Schema.is(HarnessConnectionResolutionError)(error)) return failure(connectionResolutionCodes[error.code])
-  if (Schema.is(AgentDriverError)(error)) return failure(agentDriverCodes[error.code])
-  if (Schema.is(UnsupportedAgentOperation)(error)) return failure('invalid-request')
+  if (isAgentDriverFailure(error)) return failure(agentDriverFailureCodes[error._tag])
+  if (isUnsupportedAgentOperation(error)) return failure('invalid-request')
   if (Schema.is(CheckoutResolverError)(error)) return failure(checkoutResolverCodes[error.code])
   return undefined
 }
