@@ -364,6 +364,7 @@ describe('typed SQL access in owned SQLite stores (ADR 0053)', () => {
     for (const file of [
       'src/infrastructure/sqlite/workspace/__boundary-probe.ts',
       'src/infrastructure/sqlite/workspace/coach-chats.ts',
+      'src/infrastructure/sqlite/workspace/tasks.ts',
       'src/infrastructure/sqlite/__boundary-probe.ts',
     ]) {
       expect(await errorRules(inlineDecode, file)).toContain('no-restricted-syntax')
@@ -375,7 +376,7 @@ describe('typed SQL access in owned SQLite stores (ADR 0053)', () => {
     for (const file of [
       'src/infrastructure/sqlite/sql-schema-support.ts',
       'src/infrastructure/sqlite/workspace/store-support.ts',
-      'src/infrastructure/sqlite/workspace/tasks.ts',
+      'src/infrastructure/sqlite/workspace/worker-recovery.ts',
       'src/infrastructure/provider-adapters/__boundary-probe.ts',
     ]) {
       expect(await errorRules(inlineDecode, file)).not.toContain('no-restricted-syntax')

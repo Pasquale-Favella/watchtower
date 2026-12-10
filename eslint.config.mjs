@@ -194,13 +194,10 @@ const SQL_SCHEMA_PENDING = [
   'src/infrastructure/sqlite/workspace/follow-up-rows.ts',
   'src/infrastructure/sqlite/workspace/follow-ups.ts',
   'src/infrastructure/sqlite/workspace/outbox.ts',
-  'src/infrastructure/sqlite/workspace/project-reads.ts',
-  'src/infrastructure/sqlite/workspace/projects.ts',
   'src/infrastructure/sqlite/workspace/prompt-conversation-search.ts',
   'src/infrastructure/sqlite/workspace/read-paging.ts',
   'src/infrastructure/sqlite/workspace/runtime-intents.ts',
   'src/infrastructure/sqlite/workspace/side-chats.ts',
-  'src/infrastructure/sqlite/workspace/tasks.ts',
   'src/infrastructure/sqlite/workspace/worker-recovery.ts',
 ]
 const SQL_SCHEMA_SYNTAX_BANS = [

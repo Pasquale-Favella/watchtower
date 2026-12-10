@@ -1,12 +1,17 @@
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { matchesReceipt, receiptFingerprint, type Receipts } from '@/infrastructure/sqlite/workspace/receipts.js'
 import {
+  decodeInput,
   decodeJson,
   encode,
+  payloadColumn,
   safeError,
+  storedData,
   type WorkspaceStoreContext,
 } from '@/infrastructure/sqlite/workspace/store-support.js'
 import { taskSchema } from '@/shared/schemas/workspace.js'
@@ -20,16 +25,64 @@ import {
   taskMutationReceiptSchema,
 } from '@/shared/schemas/workspace-store.js'
 
+const decodeCreateTask = decodeInput(createTaskCommandSchema, 'Task creation data is invalid')
+const decodeRenameTask = decodeInput(renameTaskCommandSchema, 'Task rename data is invalid')
+const decodeSetTaskArchived = decodeInput(setTaskArchivedCommandSchema, 'Task archive data is invalid')
+// Revalidates a Task after an in-memory change; a failure stays unmapped (database-unavailable), as before.
+const decodeTask = Schema.decodeEffect(taskSchema)
+
+// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
+// `json_extract` yields whatever the payload holds (null, a number or text); only the number 1 marks Coach.
+const projectCoachRow = Schema.Struct({ coach: Schema.NullOr(Schema.Union([Schema.Number, Schema.String])) })
+// `archived` has no CHECK constraint, so it is read as the stored number and compared, never coerced.
+const archivableTaskRow = Schema.Struct({ archived: Schema.Number, payload: Schema.fromJsonString(taskSchema) })
+// Descendant payloads are decoded only for the rows that change, so a stored row this command skips cannot fail it.
+const descendantTaskRow = Schema.Struct({ id: Schema.String, archived: Schema.Number, payload: Schema.String })
+
 export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'lookupReceipt'>) {
   const { sql, guard } = ctx
   const { lookupReceipt } = deps
 
+  const findProjectCoach = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: projectCoachRow,
+    execute: projectId => sql`
+      SELECT json_extract(payload, '$.isCoach') AS coach
+      FROM workspace_project WHERE id = ${projectId}
+    `,
+  })
+
+  const findTask = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: payloadColumn(taskSchema),
+    execute: taskId => sql`SELECT payload FROM workspace_task WHERE id = ${taskId}`,
+  })
+
+  const findArchivableTask = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: archivableTaskRow,
+    execute: taskId => sql`SELECT archived, payload FROM workspace_task WHERE id = ${taskId}`,
+  })
+
+  // Delegated Tasks follow their parent into and out of the archive, at every depth.
+  const findDescendantTasks = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: descendantTaskRow,
+    execute: taskId => sql`
+      WITH RECURSIVE descendants(id) AS (
+        SELECT child_task_id FROM workspace_delegation WHERE parent_task_id = ${taskId}
+        UNION
+        SELECT d.child_task_id FROM workspace_delegation d JOIN descendants ON d.parent_task_id = descendants.id
+      )
+      SELECT t.id, t.archived, t.payload FROM workspace_task t JOIN descendants ON descendants.id = t.id
+      WHERE t.id <> ${taskId}
+    `,
+  })
+
   const createTask = (command: Parameters<WorkspaceStore['Service']['createTask']>[0]) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(createTaskCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Task creation data is invalid')),
-        )
+        yield* decodeCreateTask(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const commandId = command.commandId ?? `internal:createTask:${command.task.id}`
@@ -39,13 +92,10 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
               return { ...(yield* decodeJson(taskCreationReceiptSchema)(String(prior[0].payload))), replayed: true }
             }
-            const projects = yield* sql`
-              SELECT json_extract(payload, '$.isCoach') AS coach
-              FROM workspace_project WHERE id = ${command.task.projectId}
-            `
-            if (!projects[0]) return yield* safeError('not-found', 'Project does not exist')
+            const project = yield* findProjectCoach(command.task.projectId)
+            if (Option.isNone(project)) return yield* safeError('not-found', 'Project does not exist')
             const { sideChat, ...task } = command.task
-            if (projects[0].coach === 1) {
+            if (project.value.coach === 1) {
               if (sideChat) return yield* safeError('membership-conflict', 'Coach chats cannot have side chats')
               const existing = yield* sql`SELECT 1 FROM workspace_task WHERE project_id = ${task.projectId} LIMIT 1`
               if (existing.length > 0)
@@ -69,9 +119,7 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
   const renameTask: WorkspaceStore['Service']['renameTask'] = (command: RenameTaskCommand) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(renameTaskCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Task rename data is invalid')),
-        )
+        yield* decodeRenameTask(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const { key, prior } = yield* lookupReceipt(command.commandId)
@@ -85,10 +133,10 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
               return { ...(yield* decodeJson(taskMutationReceiptSchema)(String(prior[0].payload))), replayed: true }
             }
-            const rows = yield* sql`SELECT payload FROM workspace_task WHERE id = ${command.taskId}`
-            if (!rows[0]) return yield* safeError('not-found', 'Task was not found')
-            const task = yield* decodeJson(taskSchema)(String(rows[0].payload))
-            const updatedTask = yield* Schema.decodeUnknownEffect(taskSchema)({
+            const row = yield* findTask(command.taskId).pipe(storedData)
+            if (Option.isNone(row)) return yield* safeError('not-found', 'Task was not found')
+            const task = row.value.payload
+            const updatedTask = yield* decodeTask({
               ...task,
               title: command.title,
               updatedAt: command.updatedAt,
@@ -110,9 +158,7 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
   const setTaskArchived: WorkspaceStore['Service']['setTaskArchived'] = (command: SetTaskArchivedCommand) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(setTaskArchivedCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Task archive data is invalid')),
-        )
+        yield* decodeSetTaskArchived(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const fingerprintCommand = { taskId: command.taskId, archived: command.archived }
@@ -122,21 +168,12 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
               return { ...(yield* decodeJson(taskMutationReceiptSchema)(String(prior[0].payload))), replayed: true }
             }
-            const rows = yield* sql`SELECT archived, payload FROM workspace_task WHERE id = ${command.taskId}`
-            if (!rows[0]) return yield* safeError('not-found', 'Task was not found')
-            const task = yield* decodeJson(taskSchema)(String(rows[0].payload))
-            // Delegated Tasks follow their parent into and out of the archive, at every depth.
-            const descendantRows = yield* sql`
-              WITH RECURSIVE descendants(id) AS (
-                SELECT child_task_id FROM workspace_delegation WHERE parent_task_id = ${command.taskId}
-                UNION
-                SELECT d.child_task_id FROM workspace_delegation d JOIN descendants ON d.parent_task_id = descendants.id
-              )
-              SELECT t.id, t.archived, t.payload FROM workspace_task t JOIN descendants ON descendants.id = t.id
-              WHERE t.id <> ${command.taskId}
-            `
-            const descendantIds = descendantRows.map(row => String(row.id))
-            if (command.archived && Number(rows[0].archived) === 0) {
+            const row = yield* findArchivableTask(command.taskId).pipe(storedData)
+            if (Option.isNone(row)) return yield* safeError('not-found', 'Task was not found')
+            const { archived, payload: task } = row.value
+            const descendantRows = yield* findDescendantTasks(command.taskId)
+            const descendantIds = descendantRows.map(descendant => descendant.id)
+            if (command.archived && archived === 0) {
               const activeRuns = yield* sql`
                 SELECT r.id FROM workspace_agent_run r
                 LEFT JOIN workspace_dispatch_intent i ON i.run_id = r.id
@@ -154,7 +191,7 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
                     : 'A Task with an active or unresolved Run cannot be archived',
                 )
             }
-            const updatedTask = yield* Schema.decodeUnknownEffect(taskSchema)({
+            const updatedTask = yield* decodeTask({
               ...task,
               status: command.archived ? 'archived' : 'open',
               archivedAt: command.archived ? command.updatedAt : null,
@@ -162,15 +199,15 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
             })
             yield* sql`UPDATE workspace_task SET archived = ${command.archived ? 1 : 0}, payload = ${encode(updatedTask)} WHERE id = ${command.taskId}`
             for (const row of descendantRows) {
-              if (Number(row.archived) === (command.archived ? 1 : 0)) continue
-              const descendant = yield* decodeJson(taskSchema)(String(row.payload))
-              const updatedDescendant = yield* Schema.decodeUnknownEffect(taskSchema)({
+              if (row.archived === (command.archived ? 1 : 0)) continue
+              const descendant = yield* decodeJson(taskSchema)(row.payload)
+              const updatedDescendant = yield* decodeTask({
                 ...descendant,
                 status: command.archived ? 'archived' : 'open',
                 archivedAt: command.archived ? command.updatedAt : null,
                 updatedAt: command.updatedAt,
               })
-              yield* sql`UPDATE workspace_task SET archived = ${command.archived ? 1 : 0}, payload = ${encode(updatedDescendant)} WHERE id = ${String(row.id)}`
+              yield* sql`UPDATE workspace_task SET archived = ${command.archived ? 1 : 0}, payload = ${encode(updatedDescendant)} WHERE id = ${row.id}`
             }
             const result = {
               commandId: command.commandId,

@@ -1,14 +1,19 @@
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import type { Outbox } from '@/infrastructure/sqlite/workspace/outbox.js'
 import type { ProjectReads } from '@/infrastructure/sqlite/workspace/project-reads.js'
 import { matchesReceipt, receiptFingerprint, type Receipts } from '@/infrastructure/sqlite/workspace/receipts.js'
 import {
+  decodeInput,
   decodeJson,
   encode,
+  payloadColumn,
   safeError,
+  storedData,
   type WorkspaceStoreContext,
 } from '@/infrastructure/sqlite/workspace/store-support.js'
 import {
@@ -30,12 +35,80 @@ import {
   registerProjectCommandSchema,
 } from '@/shared/schemas/workspace-store.js'
 
+const decodeConvertDirectoryProject = decodeInput(
+  convertDirectoryProjectCommandSchema,
+  'Git conversion data is invalid',
+)
+const decodeRegisterProject = decodeInput(registerProjectCommandSchema, 'Project registration data is invalid')
+const decodeRegisterCheckout = decodeInput(registerCheckoutCommandSchema, 'Checkout registration data is invalid')
+// Normalize a validated command's project and checkout; a failure stays unmapped (database-unavailable), as before.
+const decodeProject = Schema.decodeEffect(projectSchema)
+const decodeCheckout = Schema.decodeEffect(workspaceCheckoutSchema)
+
+// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
+// Main checkout candidates keep their payload as text: the count is checked before the one survivor is decoded.
+const checkoutPayloadTextRow = Schema.Struct({ payload: Schema.String })
+const conversationProjectRow = Schema.Struct({ projectId: Schema.String })
+
 export function makeProjects(
   ctx: WorkspaceStoreContext,
   deps: Pick<Receipts, 'lookupReceipt'> & Pick<ProjectReads, 'getProject'> & Pick<Outbox, 'enqueueFollowUpPump'>,
 ) {
   const { sql, guard, fs, path } = ctx
   const { lookupReceipt, getProject, enqueueFollowUpPump } = deps
+
+  const findProject = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: payloadColumn(projectSchema),
+    execute: projectId => sql`SELECT payload FROM workspace_project WHERE id = ${projectId}`,
+  })
+
+  const findReusableProject = SqlSchema.findOneOption({
+    Request: Schema.Struct({ repositoryIdentity: Schema.NullOr(Schema.String), path: Schema.String }),
+    Result: payloadColumn(projectSchema),
+    execute: ({ repositoryIdentity, path }) => sql`
+      SELECT p.id, p.payload FROM workspace_project p
+      WHERE json_extract(p.payload, '$.archivedAt') IS NULL AND (
+        json_extract(p.payload, '$.repositoryIdentity') = ${repositoryIdentity}
+        OR EXISTS (
+          SELECT 1 FROM workspace_checkout c
+          WHERE c.project_id = p.id
+            AND json_extract(c.payload, '$.kind') IN ('main', 'directory')
+            AND json_extract(c.payload, '$.scratchConversationId') IS NULL
+            AND (${repositoryIdentity} IS NULL OR json_extract(c.payload, '$.kind') = 'directory')
+            AND json_extract(c.payload, '$.archivedAt') IS NULL
+            AND json_extract(c.payload, '$.path') = ${path}
+        )
+      )
+      ORDER BY (json_extract(p.payload, '$.repositoryIdentity') = ${repositoryIdentity}) DESC, p.id
+      LIMIT 1`,
+  })
+
+  const findActiveMainCheckouts = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: checkoutPayloadTextRow,
+    execute: projectId =>
+      sql`SELECT payload FROM workspace_checkout WHERE project_id = ${projectId} AND json_extract(payload, '$.kind') IN ('main', 'directory') AND json_extract(payload, '$.scratchConversationId') IS NULL AND json_extract(payload, '$.archivedAt') IS NULL ORDER BY id LIMIT 2`,
+  })
+
+  const findConversationProject = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: conversationProjectRow,
+    execute: conversationId => sql`
+      SELECT t.project_id AS "projectId" FROM workspace_conversation c JOIN workspace_task t ON t.id = c.task_id
+      WHERE c.id = ${conversationId}
+    `,
+  })
+
+  const findChatFolderCheckout = SqlSchema.findOneOption({
+    Request: Schema.Struct({ projectId: Schema.String, conversationId: Schema.String }),
+    Result: payloadColumn(workspaceCheckoutSchema),
+    execute: ({ projectId, conversationId }) => sql`
+      SELECT payload FROM workspace_checkout
+      WHERE project_id = ${projectId} AND json_extract(payload, '$.scratchConversationId') = ${conversationId}
+      LIMIT 1
+    `,
+  })
 
   const reserveGitInitialization: WorkspaceStore['Service']['reserveGitInitialization'] = (path, reservationId) =>
     guard(
@@ -129,9 +202,7 @@ export function makeProjects(
   const convertDirectoryProject = (input: ConvertDirectoryProjectCommand) =>
     guard(
       Effect.gen(function* () {
-        const command = yield* Schema.decodeUnknownEffect(convertDirectoryProjectCommandSchema)(input).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Git conversion data is invalid')),
-        )
+        const command = yield* decodeConvertDirectoryProject(input)
         const { commandId, projectId, repository } = command
         return yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -158,9 +229,7 @@ export function makeProjects(
   const registerNewOrExistingProject = ({ prepareDirectory, ...registration }: RegisterProjectWithPreparation) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(registerProjectCommandSchema)(registration).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Project registration data is invalid')),
-        )
+        yield* decodeRegisterProject(registration)
         const { project: requestedProject } = registration
         const scratch = requestedProject.isScratch || requestedProject.id === 'workspace-scratch-project'
         const coach = requestedProject.isCoach || requestedProject.id === 'workspace-coach-project'
@@ -209,35 +278,23 @@ export function makeProjects(
               managed ? { scratch, coach, projectId: requestedProject.id } : undefined,
             )
 
-            const existing = yield* sql`
-              SELECT p.id, p.payload FROM workspace_project p
-              WHERE json_extract(p.payload, '$.archivedAt') IS NULL AND (
-                json_extract(p.payload, '$.repositoryIdentity') = ${repositoryIdentity}
-                OR EXISTS (
-                  SELECT 1 FROM workspace_checkout c
-                  WHERE c.project_id = p.id
-                    AND json_extract(c.payload, '$.kind') IN ('main', 'directory')
-                    AND json_extract(c.payload, '$.scratchConversationId') IS NULL
-                    AND (${repositoryIdentity} IS NULL OR json_extract(c.payload, '$.kind') = 'directory')
-                    AND json_extract(c.payload, '$.archivedAt') IS NULL
-                    AND json_extract(c.payload, '$.path') = ${command.mainCheckout.path}
-                )
-              )
-              ORDER BY (json_extract(p.payload, '$.repositoryIdentity') = ${repositoryIdentity}) DESC, p.id
-              LIMIT 1`
-            let project = yield* Schema.decodeUnknownEffect(projectSchema)(command.project)
-            let mainCheckout = yield* Schema.decodeUnknownEffect(workspaceCheckoutSchema)({
+            // Both decode failures and query failures end as database-unavailable, so decoding the command's own
+            // values before the lookup keeps every outcome of the lookup's eager row decode unchanged.
+            let project = yield* decodeProject(command.project)
+            let mainCheckout = yield* decodeCheckout({
               ...command.mainCheckout,
               projectId: project.id,
             })
-            if (existing[0]) {
-              project = yield* decodeJson(projectSchema)(String(existing[0].payload))
+            const existing = yield* findReusableProject({ repositoryIdentity, path: command.mainCheckout.path }).pipe(
+              storedData,
+            )
+            if (Option.isSome(existing)) {
+              project = existing.value.payload
               if (!matchesMembership(project)) return yield* membershipConflict
-              const checkouts =
-                yield* sql`SELECT payload FROM workspace_checkout WHERE project_id = ${project.id} AND json_extract(payload, '$.kind') IN ('main', 'directory') AND json_extract(payload, '$.scratchConversationId') IS NULL AND json_extract(payload, '$.archivedAt') IS NULL ORDER BY id LIMIT 2`
+              const checkouts = yield* findActiveMainCheckouts(project.id)
               if (checkouts.length !== 1)
                 return yield* safeError('membership-conflict', 'Repository has no unambiguous active main checkout')
-              mainCheckout = yield* decodeJson(workspaceCheckoutSchema)(String(checkouts[0].payload))
+              mainCheckout = yield* decodeJson(workspaceCheckoutSchema)(checkouts[0].payload)
               // Never relocate an existing project implicitly; active sessions may still own its old path.
               if (mainCheckout.path !== command.mainCheckout.path)
                 return yield* safeError(
@@ -258,7 +315,7 @@ export function makeProjects(
               yield* sql`INSERT INTO workspace_project (id, payload) VALUES (${project.id}, ${encode(project)})`
               yield* sql`INSERT INTO workspace_checkout (id, project_id, payload) VALUES (${mainCheckout.id}, ${project.id}, ${encode(mainCheckout)})`
             }
-            const result = { commandId, project, mainCheckout, replayed: false, reused: existing.length > 0 }
+            const result = { commandId, project, mainCheckout, replayed: false, reused: Option.isSome(existing) }
             yield* sql`INSERT INTO workspace_command_receipt (command_id, fingerprint, payload) VALUES (${commandKey}, ${receiptFingerprint('registerProject', command)}, ${encode(result)})`
             return result
           }),
@@ -269,9 +326,7 @@ export function makeProjects(
   const registerCheckout = (command: Parameters<WorkspaceStore['Service']['registerCheckout']>[0]) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(registerCheckoutCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Checkout registration data is invalid')),
-        )
+        yield* decodeRegisterCheckout(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const { key: commandKey, prior } = yield* lookupReceipt(command.commandId)
@@ -283,22 +338,19 @@ export function makeProjects(
                 replayed: true,
               }
             }
-            const projects = yield* sql`SELECT payload FROM workspace_project WHERE id = ${command.checkout.projectId}`
-            if (!projects[0]) return yield* safeError('not-found', 'Project was not found')
-            const project = yield* decodeJson(projectSchema)(String(projects[0].payload))
+            const projectRow = yield* findProject(command.checkout.projectId).pipe(storedData)
+            if (Option.isNone(projectRow)) return yield* safeError('not-found', 'Project was not found')
+            const project = projectRow.value.payload
             if (project.archivedAt)
               return yield* safeError('membership-conflict', 'Archived projects take no checkouts')
             if (command.checkout.kind === 'directory' && !project.isScratch)
               return yield* safeError('membership-conflict', 'Chat folders require the No project context')
-            let checkout = yield* Schema.decodeUnknownEffect(workspaceCheckoutSchema)(command.checkout)
+            let checkout = yield* decodeCheckout(command.checkout)
             const owner = checkout.scratchConversationId
             let reused = false
             if (owner) {
-              const membership = yield* sql`
-                SELECT t.project_id FROM workspace_conversation c JOIN workspace_task t ON t.id = c.task_id
-                WHERE c.id = ${owner}
-              `
-              if (membership[0]?.project_id !== project.id)
+              const membership = yield* findConversationProject(owner)
+              if (Option.getOrUndefined(membership)?.projectId !== project.id)
                 return yield* safeError(
                   'membership-conflict',
                   'Chat folder must belong to a Conversation in this Project',
@@ -315,13 +367,11 @@ export function makeProjects(
               const info = yield* fs.stat(folder).pipe(Effect.mapError(() => invalidPath))
               if (root !== mainCheckout.path || folder !== checkout.path || info.type !== 'Directory')
                 return yield* invalidPath
-              const existing = yield* sql`
-                SELECT payload FROM workspace_checkout
-                WHERE project_id = ${project.id} AND json_extract(payload, '$.scratchConversationId') = ${owner}
-                LIMIT 1
-              `
-              if (existing[0]) {
-                checkout = yield* decodeJson(workspaceCheckoutSchema)(String(existing[0].payload))
+              const existing = yield* findChatFolderCheckout({ projectId: project.id, conversationId: owner }).pipe(
+                storedData,
+              )
+              if (Option.isSome(existing)) {
+                checkout = existing.value.payload
                 reused = true
               }
             }
