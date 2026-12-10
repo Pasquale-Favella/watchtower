@@ -189,10 +189,7 @@ const SQL_SCHEMA_PENDING = [
   'src/infrastructure/sqlite/workspace/dispatch-ownership.ts',
   'src/infrastructure/sqlite/workspace/dispatch.ts',
   'src/infrastructure/sqlite/workspace/execution-records.ts',
-  'src/infrastructure/sqlite/workspace/project-reads.ts',
-  'src/infrastructure/sqlite/workspace/projects.ts',
   'src/infrastructure/sqlite/workspace/runtime-intents.ts',
-  'src/infrastructure/sqlite/workspace/tasks.ts',
 ]
 const SQL_SCHEMA_SYNTAX_BANS = [
   {
