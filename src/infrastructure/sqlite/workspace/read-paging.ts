@@ -1,9 +1,8 @@
 import * as Effect from 'effect/Effect'
 import * as Predicate from 'effect/Predicate'
-import * as Schema from 'effect/Schema'
 
 import { fingerprint } from '@/infrastructure/sqlite/workspace/receipts.js'
-import { encode, safeError } from '@/infrastructure/sqlite/workspace/store-support.js'
+import { decodeInput, encode, safeError } from '@/infrastructure/sqlite/workspace/store-support.js'
 import {
   WORKSPACE_STORE_READ_BYTE_CAPACITY,
   workspaceEntityPageOptionsSchema,
@@ -13,10 +12,11 @@ import {
   WorkspaceStoreError,
 } from '@/shared/schemas/workspace-store.js'
 
+const decodeReadPageOptions = decodeInput(workspaceReadPageOptionsSchema, 'Workspace read cursor or limit is invalid')
+
 export const decodeReadOptions = (options: WorkspaceReadPageOptions = {}) =>
-  Schema.decodeUnknownEffect(workspaceReadPageOptionsSchema)(options).pipe(
+  decodeReadPageOptions(options).pipe(
     Effect.map(options => ({ afterPosition: options.afterPosition ?? 0, limit: options.limit ?? 20 })),
-    Effect.mapError(() => safeError('invalid-data', 'Workspace read cursor or limit is invalid')),
   )
 
 export function boundedItems<A>(items: ReadonlyArray<A>, byteBudget: number, atLeastOne = false): Array<A> {
@@ -82,10 +82,11 @@ export function summarize<A extends object>(
   }
 }
 
+const decodeEntityPage = decodeInput(workspaceEntityPageOptionsSchema, 'Workspace entity cursor or limit is invalid')
+
 export const decodeEntityPageOptions = (options: unknown) =>
-  Schema.decodeUnknownEffect(workspaceEntityPageOptionsSchema)(options ?? {}).pipe(
+  decodeEntityPage(options ?? {}).pipe(
     Effect.map(value => ({ afterId: value.afterId ?? '', limit: value.limit ?? 20 })),
-    Effect.mapError(() => safeError('invalid-data', 'Workspace entity cursor or limit is invalid')),
   )
 
 export const appendEntityPageItem = Effect.fnUntraced(function* <A extends { readonly id: string }>(
