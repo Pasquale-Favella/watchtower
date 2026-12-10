@@ -125,7 +125,7 @@ Effect.context())` then `Effect.runPromiseWith(context)` (main runtime, ACP
   `src/infrastructure/sqlite/sql-schema-support.ts` has `mapSchemaError`,
   `mapNoSuchElement` and `decodeInputWith`; the workspace store wraps them as
   `orInvalidData`, `storedData`, `orNotFound` and `decodeInput`. No inline
-  `Schema.decodeUnknown*` in SQL modules (lint, with a shrinking allowlist).
+  `Schema.decodeUnknown*` in SQL modules (lint; only the helper homes are exempt).
   Reference: `src/infrastructure/sqlite/workspace/coach-chats.ts`; conventions
   in `src/infrastructure/sqlite/workspace/AGENTS.md`.
 

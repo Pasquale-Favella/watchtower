@@ -50,8 +50,11 @@ stable when modules change. Domain rules come from ADR 0039 (Run ownership, epoc
 
 ## Typed SQL access (ADR 0053)
 
-Reference module: `coach-chats.ts`. Modules not migrated yet are listed in `SQL_SCHEMA_PENDING` in
-`eslint.config.mjs`; a slice that migrates a module removes it from that list in the same change.
+Reference module: `coach-chats.ts`. Every owned-store module is migrated; the lint rule in `eslint.config.mjs`
+exempts only the two helper homes (`sql-schema-support.ts`, `workspace/store-support.ts`).
+
+Connection settings shared by both owned stores live in `../owned-store.ts` (`busy_timeout`, `temp_store=MEMORY`,
+`DamagedDatabase` for SQLITE_CORRUPT/NOTADB on open).
 
 - Every statement whose rows are read is a `SqlSchema` query (`findAll`, `findOne`, `findOneOption`,
   `findNonEmpty` from `effect/sql/SqlSchema`). Row schemas are module-level constants; the queries are built once

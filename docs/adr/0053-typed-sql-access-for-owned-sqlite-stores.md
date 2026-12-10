@@ -60,7 +60,7 @@ scope: they tolerate foreign schemas and keep their lenient row decoding.
 - One way to read a row, with the error mapping visible at the call site
   (`findCoachChat(undefined).pipe(orInvalidData('Coach chat identity is invalid'))`). `coach-chats.ts` is the
   reference module.
-- The migration happens module by module; each slice removes its files from the lint allowlist.
+- The migration happened module by module and is complete: the lint rule exempts only the two helper homes. `ledger-ingest-live.ts` keeps its single raw read because its port allows only `SqlError`.
 - SQL stays hand-written SQLite, so schema typing remains in Effect Schema and the migrations stay hand-written.
 
 Revisit Drizzle (or another typed query builder) when any of these holds: drizzle-orm 1.0 is generally available, the

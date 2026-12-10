@@ -180,8 +180,6 @@ const SQL_SCHEMA_HELPERS = [
   'src/infrastructure/sqlite/workspace/store-support.ts',
 ]
 // Not migrated to SqlSchema yet. Shrinks with each migration slice; never grows.
-const SQL_SCHEMA_PENDING = [
-]
 const SQL_SCHEMA_SYNTAX_BANS = [
   {
     selector: "MemberExpression[object.name='Schema'][property.name=/^decodeUnknown/]",
@@ -566,11 +564,9 @@ export default tseslint.config(
 
   {
     // Typed SQL access (ADR 0053): owned SQLite stores read rows through `SqlSchema` queries and validate untyped
-    // input with the helpers below, never with an inline `Schema.decodeUnknown*`. The two helper homes are exempt;
-    // SQL_SCHEMA_PENDING lists the modules not migrated yet. Remove a file from it in the change that migrates it;
-    // never add one.
+    // input with the helpers below, never with an inline `Schema.decodeUnknown*`. The two helper homes are exempt.
     files: ['src/infrastructure/sqlite/**/*.ts'],
-    ignores: [...SQL_SCHEMA_HELPERS, ...SQL_SCHEMA_PENDING],
+    ignores: SQL_SCHEMA_HELPERS,
     rules: { 'no-restricted-syntax': ['error', ...SQL_SCHEMA_SYNTAX_BANS] },
   },
 

@@ -372,11 +372,10 @@ describe('typed SQL access in owned SQLite stores (ADR 0053)', () => {
     }
   })
 
-  it('exempts the helper homes, the pending modules and code outside the owned stores', async () => {
+  it('exempts the helper homes and code outside the owned stores', async () => {
     for (const file of [
       'src/infrastructure/sqlite/sql-schema-support.ts',
       'src/infrastructure/sqlite/workspace/store-support.ts',
-      'src/infrastructure/sqlite/workspace/worker-recovery.ts',
       'src/infrastructure/provider-adapters/__boundary-probe.ts',
     ]) {
       expect(await errorRules(inlineDecode, file)).not.toContain('no-restricted-syntax')
