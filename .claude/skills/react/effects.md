@@ -16,7 +16,7 @@ Ask *why* the code runs, not *when*.
 4. Should one field change when a prop changes? Store less (an id, then derive). Otherwise adjust it during render behind a previous-value guard.
 5. Does it read a value that changes outside React? Use the store's hook: atom data through a feature store hook, anything else through `useSyncExternalStore`.
 6. Does it run once per window load? Put it in `initializeRendererWindow` / `renderer-root.tsx` or a pinned atom, not in a component Effect.
-7. Does it remote-read over RPC? Use `useRemoteQuery` (see effect-atoms.md), not fetch-in-Effect.
+7. Does it remote-read over RPC? Use a query atom or slot read through a feature hook (`useRemote`, see effect-atoms.md), not fetch-in-Effect.
 8. Is it focusing, scrolling, measuring or observing a DOM node this component renders? Use a callback ref (Part 1, "Focus, scroll, measure, observe").
 9. Is it keeping a real external system in sync while the component is on screen (xterm, window listener, timer, pdf.js, a third-party widget)? Only then use `useEffect` with a cleanup, inside a purpose-named hook.
 
@@ -66,7 +66,7 @@ export function ConversationComposer(props: Props) {
 Lint: `react-hooks/set-state-in-effect`.
 
 **Adjust part of the state during render, guarded.**
-If a single field must follow a prop, compare it with a stored previous value and set the state during render, for this component only. A good repo example is `src/renderer/features/workspace/right-panel/WorkspaceRightPanel.tsx` (it adds `activeSurface` to `mountedSurfaces` during render, and the guard ends the loop).
+If a single field must follow a prop, compare it with a stored previous value and set the state during render, for this component only. A good repo example is `RightPanel.Root` in `src/renderer/features/workspace/right-panel/RightPanel.tsx` (it adds the active surface to its `mounted` set during render, and the `has` guard ends the loop).
 **Why:** React re-renders immediately, before children render or the DOM commits. An Effect paints first. An unguarded set during render loops forever.
 ```tsx
 const [prevSource, setPrevSource] = useState(source)
@@ -204,7 +204,7 @@ const opened = useEffectEvent(setBytes)
 const failed = useEffectEvent(setError)
 useEffect(() => loadBytes(source, bytes => opened(bytes), message => failed(message)), [source])
 ```
-For RPC reads, do not write this at all: use `useRemoteQuery`, which already drops superseded responses (effect-atoms.md).
+For RPC reads, do not write this at all: read a query slot with `useRemote`, which already drops superseded responses (effect-atoms.md).
 Lint: `watchtower-effect/no-async-effect` (error) forbids the inline form. Stale-result checks: by hand.
 
 **No `mounted.current` flags.**
