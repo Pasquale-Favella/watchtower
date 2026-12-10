@@ -138,7 +138,7 @@ export function makeSideChats(
               return yield* Effect.fail(safeError('invalid-transition', 'Side chat bring-back requires a claimed Run'))
             const consumed = yield* storedData(findConsumedBringBack(runId))
             if (Option.isSome(consumed)) return consumed.value.payload
-            const pending = yield* pendingBringBackFor(String(row.conversation_id))
+            const pending = yield* pendingBringBackFor(row.conversationId)
             if (!pending) return null
             const next: SideChatBringBackRecord = {
               ...pending,

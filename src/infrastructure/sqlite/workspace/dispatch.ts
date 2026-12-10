@@ -1,5 +1,7 @@
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { completeAgentGoalTurn, startAgentGoalTurn, transitionAgentRun } from '@/core/domain/execution/lifecycle.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
@@ -7,10 +9,12 @@ import type { Delegations } from '@/infrastructure/sqlite/workspace/delegations.
 import type { DispatchOwnership } from '@/infrastructure/sqlite/workspace/dispatch-ownership.js'
 import {
   appendEvent,
+  decodeEventRow,
   decodeRun,
-  decodeStoredEvent,
   decodeWorkerEpoch,
+  executionEventRow,
   persistRun,
+  storedEventError,
   transition,
 } from '@/infrastructure/sqlite/workspace/execution-records.js'
 import type { Projects } from '@/infrastructure/sqlite/workspace/projects.js'
@@ -22,9 +26,13 @@ import {
 } from '@/infrastructure/sqlite/workspace/receipts.js'
 import type { SideChats } from '@/infrastructure/sqlite/workspace/side-chats.js'
 import {
+  decodeInput,
   decodeJson,
   encode,
+  orInvalidData,
+  payloadColumn,
   safeError,
+  storedData,
   timestampSchema,
   type WorkspaceStoreContext,
 } from '@/infrastructure/sqlite/workspace/store-support.js'
@@ -33,6 +41,7 @@ import {
   agentConfigValuesSchema,
   type AgentDriverEvent,
   type AgentRun,
+  agentRunSchema,
   type AgentRunStatus,
   DEFAULT_AGENT_ACCESS_MODE,
 } from '@/shared/schemas/execution.js'
@@ -51,6 +60,103 @@ import {
   workspaceExecutionEventSchema,
 } from '@/shared/schemas/workspace-store.js'
 
+// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
+// Payload columns that are validated after membership checks stay JSON text and are decoded where the checks expect.
+const beginMembershipRow = Schema.Struct({
+  taskProject: Schema.String,
+  archived: Schema.Number,
+  conversationTask: Schema.String,
+  checkoutProject: Schema.String,
+  checkoutOwner: Schema.NullOr(Schema.String),
+  sideChatCheckout: Schema.NullOr(Schema.String),
+  delegatedCheckout: Schema.NullOr(Schema.String),
+})
+const sessionContextRow = Schema.Struct({
+  taskId: Schema.String,
+  conversationId: Schema.String,
+  checkoutId: Schema.String,
+  generation: Schema.Number,
+})
+const knownSessionRow = Schema.Struct({ id: Schema.String, ...sessionContextRow.fields })
+const boundSessionRow = Schema.Struct({
+  ...knownSessionRow.fields,
+  driverId: Schema.String,
+  connectionId: Schema.String,
+})
+const workerEpochsRow = Schema.Struct({
+  retiredEpoch: Schema.NullOr(Schema.String),
+  allocatedEpoch: Schema.NullOr(Schema.String),
+})
+const claimIntentRow = Schema.Struct({
+  taskId: Schema.String,
+  provisionalSessionId: Schema.String,
+  conversationId: Schema.String,
+  driverId: Schema.String,
+  connectionId: Schema.String,
+  checkoutId: Schema.String,
+  generation: Schema.Number,
+  prompt: Schema.String,
+  modelId: Schema.NullOr(Schema.String),
+  modeId: Schema.NullOr(Schema.String),
+  requestedNativeSessionId: Schema.NullOr(Schema.String),
+  state: Schema.String,
+  attachments: Schema.String,
+  accessMode: Schema.String,
+  configValues: Schema.String,
+  runPayload: Schema.String,
+  runTaskId: Schema.String,
+  runCheckoutId: Schema.String,
+  runGeneration: Schema.Number,
+  projectId: Schema.String,
+  archived: Schema.Number,
+  checkoutProjectId: Schema.String,
+  checkoutPayload: Schema.String,
+})
+const intentGenerationRow = Schema.Struct({ generation: Schema.Number })
+const acknowledgedIntentRow = Schema.Struct({
+  state: Schema.String,
+  ownerEpoch: Schema.NullOr(Schema.Number),
+  nativeSessionId: Schema.NullOr(Schema.String),
+  nativeTurnId: Schema.NullOr(Schema.String),
+})
+const failingIntentRow = Schema.Struct({
+  state: Schema.String,
+  ownerEpoch: Schema.NullOr(Schema.Number),
+  runPayload: Schema.String,
+})
+const retiredEpochRow = Schema.Struct({ retiredEpoch: Schema.Number })
+const driverEventIdentityRow = Schema.Struct({ fingerprint: Schema.String, sequence: Schema.Number })
+const stateRow = Schema.Struct({ state: Schema.String })
+const savedReceiptSchema = Schema.Struct({
+  commandId: Schema.String,
+  runId: Schema.String,
+  acceptedAt: Schema.String,
+  replayed: Schema.Boolean,
+})
+const nativeSessionKey = Schema.Struct({
+  driverId: Schema.String,
+  connectionId: Schema.String,
+  nativeSessionId: Schema.String,
+})
+const requestKey = Schema.Struct({ runId: Schema.String, requestId: Schema.String })
+
+const decodeBeginRun = decodeInput(beginRunCommandSchema, 'Run command data is invalid')
+const decodeNativeSessionBinding = decodeInput(nativeSessionBindingSchema, 'Native session binding is invalid')
+const decodeDriverEventCommand = decodeInput(recordDriverEventCommandSchema, 'Driver event command is invalid')
+const decodeHandoffCommand = decodeInput(
+  recordConversationHandoffCommandSchema,
+  'Conversation handoff metadata is invalid',
+)
+const decodeDispatchFailure = decodeInput(dispatchFailureCommandSchema, 'Dispatch failure command is invalid')
+const decodeStoredAccessMode = decodeInput(agentAccessModeSchema, 'Stored access mode failed validation')
+const decodeCommittedDriverEvent = decodeInput(
+  workspaceExecutionEventSchema,
+  'Committed driver event failed validation',
+)
+const decodeProjectId = Schema.decodeEffect(projectIdSchema)
+const decodeAgentSessionId = Schema.decodeEffect(agentSessionIdSchema)
+const decodeTimestamp = Schema.decodeEffect(timestampSchema)
+
 export function makeDispatch(
   ctx: WorkspaceStoreContext,
   deps: Pick<Receipts, 'lookupReceipt'> &
@@ -68,12 +174,178 @@ export function makeDispatch(
     releaseSideChatBringBacks,
   } = deps
 
+  // Queries are built once per store, over its connection.
+  const findBeginMembership = SqlSchema.findOneOption({
+    Request: Schema.Struct({ taskId: Schema.String, conversationId: Schema.String, checkoutId: Schema.String }),
+    Result: beginMembershipRow,
+    execute: ({ taskId, conversationId, checkoutId }) => sql`
+        SELECT t.project_id AS "taskProject", t.archived, c.task_id AS "conversationTask",
+          w.project_id AS "checkoutProject",
+          json_extract(w.payload, '$.scratchConversationId') AS "checkoutOwner",
+          CASE WHEN t.side_chat = 1 THEN json_extract(c.payload, '$.inheritedCheckoutId') END AS "sideChatCheckout",
+          (SELECT r.checkout_id FROM workspace_delegation d
+            JOIN workspace_agent_run r ON r.id = d.parent_run_id
+            WHERE d.child_conversation_id = c.id AND d.child_task_id = t.id
+              AND json_extract(d.payload, '$.isolation') = 'shared'
+              AND json_extract(d.payload, '$.checkoutId') = r.checkout_id) AS "delegatedCheckout"
+        FROM workspace_task t
+        JOIN workspace_conversation c ON c.id = ${conversationId}
+        JOIN workspace_checkout w ON w.id = ${checkoutId}
+        WHERE t.id = ${taskId}
+      `,
+  })
+
+  const findSessionContext = SqlSchema.findOneOption({
+    Request: nativeSessionKey,
+    Result: sessionContextRow,
+    execute: ({ driverId, connectionId, nativeSessionId }) => sql`
+        SELECT task_id AS "taskId", conversation_id AS "conversationId", checkout_id AS "checkoutId", generation
+        FROM workspace_agent_session
+        WHERE driver_id = ${driverId} AND connection_id = ${connectionId}
+          AND native_session_id = ${nativeSessionId}
+      `,
+  })
+
+  const findRetrySource = SqlSchema.findOneOption({
+    Request: Schema.Struct({ runId: Schema.String, taskId: Schema.String }),
+    Result: payloadColumn(agentRunSchema),
+    execute: ({ runId, taskId }) =>
+      sql`SELECT payload FROM workspace_agent_run WHERE id = ${runId} AND task_id = ${taskId}`,
+  })
+
+  const findWorkerEpochs = SqlSchema.findOneOption({
+    Request: Schema.Void,
+    Result: workerEpochsRow,
+    execute: () =>
+      sql`SELECT CAST(retired_epoch AS TEXT) AS "retiredEpoch", CAST(allocated_epoch AS TEXT) AS "allocatedEpoch" FROM workspace_worker_epoch WHERE singleton = 1`,
+  })
+
+  const findRetiredEpoch = SqlSchema.findOneOption({
+    Request: Schema.Void,
+    Result: retiredEpochRow,
+    execute: () => sql`SELECT retired_epoch AS "retiredEpoch" FROM workspace_worker_epoch WHERE singleton = 1`,
+  })
+
+  const findClaimIntent = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: claimIntentRow,
+    execute: runId => sql`
+              SELECT i.task_id AS "taskId", i.provisional_session_id AS "provisionalSessionId",
+                i.conversation_id AS "conversationId", i.driver_id AS "driverId", i.connection_id AS "connectionId",
+                i.checkout_id AS "checkoutId", i.generation, i.prompt, i.model_id AS "modelId", i.mode_id AS "modeId",
+                i.requested_native_session_id AS "requestedNativeSessionId", i.state, i.attachments,
+                i.access_mode AS "accessMode", i.config_values AS "configValues",
+                r.payload AS "runPayload", r.task_id AS "runTaskId",
+                r.checkout_id AS "runCheckoutId", r.generation AS "runGeneration",
+                t.project_id AS "projectId", t.archived,
+                c.project_id AS "checkoutProjectId", c.payload AS "checkoutPayload"
+              FROM workspace_dispatch_intent i
+              JOIN workspace_agent_run r ON r.id = i.run_id
+              JOIN workspace_task t ON t.id = r.task_id
+              JOIN workspace_checkout c ON c.id = r.checkout_id
+              WHERE i.run_id = ${runId}
+            `,
+  })
+
+  const findKnownSession = SqlSchema.findOneOption({
+    Request: nativeSessionKey,
+    Result: knownSessionRow,
+    execute: ({ driverId, connectionId, nativeSessionId }) =>
+      sql`SELECT id, task_id AS "taskId", conversation_id AS "conversationId", checkout_id AS "checkoutId", generation FROM workspace_agent_session WHERE driver_id = ${driverId} AND connection_id = ${connectionId} AND native_session_id = ${nativeSessionId}`,
+  })
+
+  const findBoundSession = SqlSchema.findOneOption({
+    Request: nativeSessionKey,
+    Result: boundSessionRow,
+    execute: ({ driverId, connectionId, nativeSessionId }) => sql`
+      SELECT id, task_id AS "taskId", conversation_id AS "conversationId", checkout_id AS "checkoutId", generation,
+        driver_id AS "driverId", connection_id AS "connectionId"
+      FROM workspace_agent_session
+      WHERE driver_id = ${driverId} AND connection_id = ${connectionId}
+        AND native_session_id = ${nativeSessionId}
+    `,
+  })
+
+  const findIntentGeneration = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: intentGenerationRow,
+    execute: runId => sql`SELECT generation FROM workspace_dispatch_intent WHERE run_id = ${runId}`,
+  })
+
+  const findAcknowledgedIntent = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: acknowledgedIntentRow,
+    execute: runId => sql`
+              SELECT state, owner_epoch AS "ownerEpoch", native_session_id AS "nativeSessionId",
+                native_turn_id AS "nativeTurnId"
+              FROM workspace_dispatch_intent WHERE run_id = ${runId}
+            `,
+  })
+
+  const findDriverEventIdentity = SqlSchema.findOneOption({
+    Request: Schema.Struct({ runId: Schema.String, eventId: Schema.String }),
+    Result: driverEventIdentityRow,
+    execute: ({ runId, eventId }) => sql`
+              SELECT fingerprint, sequence FROM workspace_driver_event_identity
+              WHERE run_id = ${runId} AND event_id = ${eventId}
+            `,
+  })
+
+  const findEvent = SqlSchema.findOneOption({
+    Request: Schema.Number,
+    Result: executionEventRow,
+    execute: sequence => sql`
+                SELECT sequence, schema_version AS "schemaVersion", kind, run_id AS "runId", task_id AS "taskId",
+                  generation, occurred_at AS "occurredAt", payload
+                FROM workspace_execution_event WHERE sequence = ${sequence}
+              `,
+  })
+
+  const findHandoffEvent = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: executionEventRow,
+    execute: runId => sql`
+              SELECT sequence, schema_version AS "schemaVersion", kind, run_id AS "runId", task_id AS "taskId",
+                generation, occurred_at AS "occurredAt", payload
+              FROM workspace_execution_event WHERE run_id = ${runId} AND kind = 'contextHandoff'
+              ORDER BY sequence LIMIT 1
+            `,
+  })
+
+  const findRequestState = SqlSchema.findOneOption({
+    Request: requestKey,
+    Result: stateRow,
+    execute: ({ runId, requestId }) => sql`
+                SELECT state FROM workspace_driver_request_state
+                WHERE run_id = ${runId} AND request_id = ${requestId}
+              `,
+  })
+
+  const findResponseIntent = SqlSchema.findOneOption({
+    Request: requestKey,
+    Result: payloadColumn(requestResponseIntentSchema),
+    execute: ({ runId, requestId }) =>
+      sql`SELECT payload FROM workspace_request_response_intent WHERE run_id = ${runId} AND request_id = ${requestId}`,
+  })
+
+  const findFailingIntent = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: failingIntentRow,
+    execute: runId => sql`
+              SELECT i.state, i.owner_epoch AS "ownerEpoch", r.payload AS "runPayload"
+              FROM workspace_dispatch_intent i
+              JOIN workspace_agent_run r ON r.id = i.run_id
+              WHERE i.run_id = ${runId}
+            `,
+  })
+
+  /** A stored event row; a row that fails its schema is reported like an event that fails validation. */
+  const loadEvent = (sequence: number) => findEvent(sequence).pipe(orInvalidData(storedEventError))
+
   const beginRun = (command: BeginRunCommand) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(beginRunCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Run command data is invalid')),
-        )
+        yield* decodeBeginRun(command)
         const receipt = yield* sql.withTransaction(
           Effect.gen(function* () {
             const commandFingerprint = receiptFingerprint('beginRun', command)
@@ -83,47 +355,22 @@ export function makeDispatch(
                 return yield* Effect.fail(
                   safeError('command-conflict', 'Command ID was already used with different input'),
                 )
-              const saved = yield* decodeJson(
-                Schema.Struct({
-                  commandId: Schema.String,
-                  runId: Schema.String,
-                  acceptedAt: Schema.String,
-                  replayed: Schema.Boolean,
-                }),
-              )(String(prior[0].payload))
+              const saved = yield* decodeJson(savedReceiptSchema)(String(prior[0].payload))
               return { ...saved, replayed: true } as CommandReceipt
             }
 
-            const rows = yield* sql`
-        SELECT t.project_id AS task_project, t.archived, c.task_id AS conversation_task,
-          w.project_id AS checkout_project,
-          json_extract(w.payload, '$.scratchConversationId') AS checkout_owner,
-          CASE WHEN t.side_chat = 1 THEN json_extract(c.payload, '$.inheritedCheckoutId') END AS side_chat_checkout,
-          (SELECT r.checkout_id FROM workspace_delegation d
-            JOIN workspace_agent_run r ON r.id = d.parent_run_id
-            WHERE d.child_conversation_id = c.id AND d.child_task_id = t.id
-              AND json_extract(d.payload, '$.isolation') = 'shared'
-              AND json_extract(d.payload, '$.checkoutId') = r.checkout_id) AS delegated_checkout
-        FROM workspace_task t
-        JOIN workspace_conversation c ON c.id = ${command.conversationId}
-        JOIN workspace_checkout w ON w.id = ${command.checkoutId}
-        WHERE t.id = ${command.taskId}
-      `
-            if (rows.length === 0)
+            const found = yield* findBeginMembership({
+              taskId: command.taskId,
+              conversationId: command.conversationId,
+              checkoutId: command.checkoutId,
+            })
+            if (Option.isNone(found))
               return yield* Effect.fail(safeError('not-found', 'Task, Conversation or checkout does not exist'))
-            const membership = rows[0] as {
-              task_project: string
-              archived: number
-              conversation_task: string
-              checkout_project: string
-              checkout_owner: string | null
-              side_chat_checkout: string | null
-              delegated_checkout: string | null
-            }
+            const membership = found.value
             if (
               membership.archived ||
-              membership.conversation_task !== command.taskId ||
-              membership.task_project !== membership.checkout_project
+              membership.conversationTask !== command.taskId ||
+              membership.taskProject !== membership.checkoutProject
             ) {
               return yield* Effect.fail(
                 safeError(
@@ -134,26 +381,25 @@ export function makeDispatch(
             }
 
             if (
-              membership.checkout_owner !== null &&
-              membership.checkout_owner !== command.conversationId &&
-              membership.side_chat_checkout !== command.checkoutId &&
-              membership.delegated_checkout !== command.checkoutId
+              membership.checkoutOwner !== null &&
+              membership.checkoutOwner !== command.conversationId &&
+              membership.sideChatCheckout !== command.checkoutId &&
+              membership.delegatedCheckout !== command.checkoutId
             )
               return yield* safeError('membership-conflict', 'Chat folder belongs to another Conversation')
 
             if (command.nativeSessionId) {
-              const knownSessions = yield* sql`
-        SELECT task_id, conversation_id, checkout_id, generation
-        FROM workspace_agent_session
-        WHERE driver_id = ${command.driverId} AND connection_id = ${command.connectionId}
-          AND native_session_id = ${command.nativeSessionId}
-      `
+              const knownSession = yield* findSessionContext({
+                driverId: command.driverId,
+                connectionId: command.connectionId,
+                nativeSessionId: command.nativeSessionId,
+              })
               if (
-                knownSessions[0] &&
-                (knownSessions[0].task_id !== command.taskId ||
-                  knownSessions[0].conversation_id !== command.conversationId ||
-                  knownSessions[0].checkout_id !== command.checkoutId ||
-                  Number(knownSessions[0].generation) !== command.generation)
+                Option.isSome(knownSession) &&
+                (knownSession.value.taskId !== command.taskId ||
+                  knownSession.value.conversationId !== command.conversationId ||
+                  knownSession.value.checkoutId !== command.checkoutId ||
+                  knownSession.value.generation !== command.generation)
               ) {
                 return yield* Effect.fail(
                   safeError('membership-conflict', 'Native session identity belongs to another execution context'),
@@ -180,13 +426,13 @@ export function makeDispatch(
               )
 
             const previous = command.retryOfRunId
-              ? yield* sql`SELECT payload FROM workspace_agent_run WHERE id = ${command.retryOfRunId} AND task_id = ${command.taskId}`
-              : []
-            if (command.retryOfRunId && previous.length === 0)
+              ? yield* findRetrySource({ runId: command.retryOfRunId, taskId: command.taskId }).pipe(storedData)
+              : Option.none()
+            if (command.retryOfRunId && Option.isNone(previous))
               return yield* Effect.fail(safeError('not-found', 'Retry source Run does not exist for this Task'))
             let attempt = 1
-            if (previous[0]) {
-              const previousRun = yield* decodeRun(String(previous[0].payload))
+            if (Option.isSome(previous)) {
+              const previousRun = previous.value.payload
               if (!['failed', 'interrupted', 'uncertain', 'recoveryRequired'].includes(previousRun.status))
                 return yield* Effect.fail(
                   safeError('invalid-transition', 'Only a terminal unsuccessful Run can be retried'),
@@ -240,10 +486,11 @@ export function makeDispatch(
         yield* decodeWorkerEpoch(ownerEpoch)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const worker =
-              yield* sql`SELECT CAST(retired_epoch AS TEXT) AS retired_epoch, CAST(allocated_epoch AS TEXT) AS allocated_epoch FROM workspace_worker_epoch WHERE singleton = 1`
-            const retiredEpoch = Number(worker[0]?.retired_epoch)
-            const allocatedEpoch = Number(worker[0]?.allocated_epoch)
+            const worker = Option.getOrUndefined(
+              yield* findWorkerEpochs(undefined).pipe(orInvalidData('Stored workspace owner epoch is invalid')),
+            )
+            const retiredEpoch = Number(worker?.retiredEpoch)
+            const allocatedEpoch = Number(worker?.allocatedEpoch)
             if (
               !Number.isSafeInteger(retiredEpoch) ||
               retiredEpoch < 0 ||
@@ -254,63 +501,57 @@ export function makeDispatch(
             // Keep the old caller-owned path only for databases that have never allocated an epoch here.
             if (ownerEpoch <= retiredEpoch || (allocatedEpoch > 0 && ownerEpoch !== allocatedEpoch))
               return yield* Effect.fail(safeError('stale-epoch', 'Worker epoch has already been retired'))
-            const rows = yield* sql`
-              SELECT i.*, r.payload AS run_payload, r.task_id AS run_task_id,
-                r.checkout_id AS run_checkout_id, r.generation AS run_generation,
-                t.project_id AS project_id, t.archived,
-                c.project_id AS checkout_project_id, c.payload AS checkout_payload
-              FROM workspace_dispatch_intent i
-              JOIN workspace_agent_run r ON r.id = i.run_id
-              JOIN workspace_task t ON t.id = r.task_id
-              JOIN workspace_checkout c ON c.id = r.checkout_id
-              WHERE i.run_id = ${runId}
-            `
-            if (!rows[0]) return yield* Effect.fail(safeError('not-found', 'Dispatch intent does not exist'))
-            const intent = rows[0] as Record<string, unknown>
+            const found = yield* findClaimIntent(runId)
+            if (Option.isNone(found))
+              return yield* Effect.fail(safeError('not-found', 'Dispatch intent does not exist'))
+            const intent = found.value
             if (intent.state !== 'pending')
               return yield* Effect.fail(safeError('admission-conflict', 'Dispatch intent is not pending'))
-            const current = yield* decodeRun(String(intent.run_payload))
+            const current = yield* decodeRun(intent.runPayload)
             if (
-              intent.task_id !== intent.run_task_id ||
-              intent.checkout_id !== intent.run_checkout_id ||
-              Number(intent.generation) !== Number(intent.run_generation) ||
-              current.generation !== Number(intent.generation) ||
+              intent.taskId !== intent.runTaskId ||
+              intent.checkoutId !== intent.runCheckoutId ||
+              intent.generation !== intent.runGeneration ||
+              current.generation !== intent.generation ||
               intent.archived ||
-              intent.project_id !== intent.checkout_project_id
+              intent.projectId !== intent.checkoutProjectId
             ) {
               return yield* Effect.fail(
                 safeError('membership-conflict', 'Dispatch Task and checkout membership is inconsistent'),
               )
             }
-            const checkout = yield* decodeJson(workspaceCheckoutSchema)(String(intent.checkout_payload))
-            const projectId = yield* Schema.decodeUnknownEffect(projectIdSchema)(intent.project_id).pipe(
-              Effect.mapError(() => safeError('invalid-data', 'Stored project identity failed validation')),
+            const checkout = yield* decodeJson(workspaceCheckoutSchema)(intent.checkoutPayload)
+            const projectId = yield* decodeProjectId(intent.projectId).pipe(
+              orInvalidData('Stored project identity failed validation'),
             )
-            if (checkout.id !== intent.checkout_id || checkout.projectId !== projectId)
+            if (checkout.id !== intent.checkoutId || checkout.projectId !== projectId)
               return yield* Effect.fail(
                 safeError('membership-conflict', 'Dispatch checkout payload does not match stored membership'),
               )
             yield* checkCheckoutAdmission(checkout.id)
-            const accessMode = yield* Schema.decodeUnknownEffect(agentAccessModeSchema)(intent.access_mode).pipe(
-              Effect.mapError(() => safeError('invalid-data', 'Stored access mode failed validation')),
-            )
-            const knownSessions = intent.requested_native_session_id
-              ? yield* sql`SELECT id, task_id, conversation_id, checkout_id, generation FROM workspace_agent_session WHERE driver_id = ${intent.driver_id} AND connection_id = ${intent.connection_id} AND native_session_id = ${intent.requested_native_session_id}`
-              : []
-            const knownSession = knownSessions[0]
+            const accessMode = yield* decodeStoredAccessMode(intent.accessMode)
+            const knownSession = intent.requestedNativeSessionId
+              ? Option.getOrUndefined(
+                  yield* findKnownSession({
+                    driverId: intent.driverId,
+                    connectionId: intent.connectionId,
+                    nativeSessionId: intent.requestedNativeSessionId,
+                  }),
+                )
+              : undefined
             if (
               knownSession &&
-              (knownSession.task_id !== intent.task_id ||
-                knownSession.conversation_id !== intent.conversation_id ||
-                knownSession.checkout_id !== intent.checkout_id ||
-                Number(knownSession.generation) !== Number(intent.generation))
+              (knownSession.taskId !== intent.taskId ||
+                knownSession.conversationId !== intent.conversationId ||
+                knownSession.checkoutId !== intent.checkoutId ||
+                knownSession.generation !== intent.generation)
             )
               return yield* Effect.fail(
                 safeError('membership-conflict', 'Native session does not match the claimed context'),
               )
             const agentSessionId = knownSession
-              ? yield* Schema.decodeUnknownEffect(agentSessionIdSchema)(knownSession.id).pipe(
-                  Effect.mapError(() => safeError('invalid-data', 'Stored native session identity is invalid')),
+              ? yield* decodeAgentSessionId(knownSession.id).pipe(
+                  orInvalidData('Stored native session identity is invalid'),
                 )
               : undefined
             const run = yield* transition(current, 'starting', claimedAt)
@@ -321,23 +562,23 @@ export function makeDispatch(
             return {
               runId,
               projectId,
-              taskId: String(intent.task_id),
-              conversationId: String(intent.conversation_id),
+              taskId: intent.taskId,
+              conversationId: intent.conversationId,
               ownerEpoch,
-              provisionalAgentSessionId: String(intent.provisional_session_id),
+              provisionalAgentSessionId: intent.provisionalSessionId,
               ...(agentSessionId ? { agentSessionId } : {}),
-              driverId: String(intent.driver_id),
-              connectionId: String(intent.connection_id),
-              checkoutId: String(intent.checkout_id),
+              driverId: intent.driverId,
+              connectionId: intent.connectionId,
+              checkoutId: intent.checkoutId,
               workspacePath: checkout.path,
-              generation: Number(intent.generation),
-              prompt: String(intent.prompt),
-              attachments: yield* decodeJson(promptAttachmentsSchema)(String(intent.attachments ?? '[]')),
-              modelId: intent.model_id as string | null,
-              modeId: intent.mode_id as string | null,
-              configValues: yield* decodeJson(agentConfigValuesSchema)(String(intent.config_values ?? '{}')),
+              generation: intent.generation,
+              prompt: intent.prompt,
+              attachments: yield* decodeJson(promptAttachmentsSchema)(intent.attachments),
+              modelId: intent.modelId,
+              modeId: intent.modeId,
+              configValues: yield* decodeJson(agentConfigValuesSchema)(intent.configValues),
               accessMode,
-              nativeSessionId: intent.requested_native_session_id as string | null,
+              nativeSessionId: intent.requestedNativeSessionId,
             } as DispatchClaim
           }),
         )
@@ -348,43 +589,40 @@ export function makeDispatch(
     runId: Parameters<WorkspaceStore['Service']['bindNativeSession']>[0],
     binding: Parameters<WorkspaceStore['Service']['bindNativeSession']>[1],
   ) {
-    yield* Schema.decodeUnknownEffect(nativeSessionBindingSchema)(binding).pipe(
-      Effect.mapError(() => safeError('invalid-data', 'Native session binding is invalid')),
-    )
+    yield* decodeNativeSessionBinding(binding)
     const { row, run } = yield* loadOwnedDispatch(runId, binding.ownerEpoch)
     if (row.state !== 'claimed' && row.state !== 'accepted')
       return yield* Effect.fail(safeError('invalid-transition', 'Native session cannot bind to this dispatch'))
-    if (binding.generation !== run.generation || binding.generation !== Number(row.generation))
+    if (binding.generation !== run.generation || binding.generation !== row.generation)
       return yield* Effect.fail(safeError('membership-conflict', 'Native session generation does not match the Run'))
-    if (row.requested_native_session_id && row.requested_native_session_id !== binding.nativeSessionId)
+    if (row.requestedNativeSessionId && row.requestedNativeSessionId !== binding.nativeSessionId)
       return yield* Effect.fail(safeError('membership-conflict', 'Native session does not match the requested session'))
-    if (row.native_session_id && row.native_session_id !== binding.nativeSessionId)
+    if (row.nativeSessionId && row.nativeSessionId !== binding.nativeSessionId)
       return yield* Effect.fail(safeError('membership-conflict', 'Native session identity changed during binding'))
 
-    const existing = yield* sql`
-      SELECT id, task_id, conversation_id, checkout_id, generation, driver_id, connection_id
-      FROM workspace_agent_session
-      WHERE driver_id = ${row.driver_id} AND connection_id = ${row.connection_id}
-        AND native_session_id = ${binding.nativeSessionId}
-    `
-    let sessionId = String(row.provisional_session_id)
-    if (existing[0]) {
-      const session = existing[0] as Record<string, unknown>
+    const existing = yield* findBoundSession({
+      driverId: row.driverId,
+      connectionId: row.connectionId,
+      nativeSessionId: binding.nativeSessionId,
+    })
+    let sessionId = row.provisionalSessionId
+    if (Option.isSome(existing)) {
+      const session = existing.value
       if (
-        session.task_id !== row.task_id ||
-        session.conversation_id !== row.conversation_id ||
-        session.checkout_id !== row.checkout_id ||
-        Number(session.generation) !== Number(row.generation) ||
-        session.driver_id !== row.driver_id ||
-        session.connection_id !== row.connection_id
+        session.taskId !== row.taskId ||
+        session.conversationId !== row.conversationId ||
+        session.checkoutId !== row.checkoutId ||
+        session.generation !== row.generation ||
+        session.driverId !== row.driverId ||
+        session.connectionId !== row.connectionId
       ) {
         return yield* Effect.fail(
           safeError('membership-conflict', 'Native session identity belongs to another execution context'),
         )
       }
-      sessionId = String(session.id)
+      sessionId = session.id
     } else {
-      yield* sql`INSERT INTO workspace_agent_session (id, task_id, conversation_id, checkout_id, generation, driver_id, connection_id, native_session_id, status) VALUES (${row.provisional_session_id}, ${row.task_id}, ${row.conversation_id}, ${row.checkout_id}, ${Number(row.generation)}, ${row.driver_id}, ${row.connection_id}, ${binding.nativeSessionId}, 'active')`
+      yield* sql`INSERT INTO workspace_agent_session (id, task_id, conversation_id, checkout_id, generation, driver_id, connection_id, native_session_id, status) VALUES (${row.provisionalSessionId}, ${row.taskId}, ${row.conversationId}, ${row.checkoutId}, ${row.generation}, ${row.driverId}, ${row.connectionId}, ${binding.nativeSessionId}, 'active')`
     }
     if (run.sessionId && run.sessionId !== sessionId)
       return yield* Effect.fail(safeError('membership-conflict', 'Agent Session changed during native session binding'))
@@ -394,7 +632,7 @@ export function makeDispatch(
       const associatedRun = { ...run, sessionId: sessionId as AgentRun['sessionId'] }
       yield* sql`UPDATE workspace_agent_run SET session_id = ${sessionId}, payload = ${encode(associatedRun)} WHERE id = ${runId}`
     }
-    if (!row.native_session_id)
+    if (!row.nativeSessionId)
       yield* sql`UPDATE workspace_dispatch_intent SET native_session_id = ${binding.nativeSessionId} WHERE run_id = ${runId}`
     return { row, run: run.sessionId ? run : { ...run, sessionId: sessionId as AgentRun['sessionId'] }, sessionId }
   })
@@ -418,29 +656,27 @@ export function makeDispatch(
         yield* decodeWorkerEpoch(acknowledgement.ownerEpoch)
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            const generationRows = yield* sql`SELECT generation FROM workspace_dispatch_intent WHERE run_id = ${runId}`
-            const intentRows = yield* sql`
-              SELECT state, owner_epoch, native_session_id, native_turn_id
-              FROM workspace_dispatch_intent WHERE run_id = ${runId}
-            `
-            const prior = intentRows[0] as Record<string, unknown> | undefined
-            if (!prior) return yield* Effect.fail(safeError('not-found', 'Dispatch intent does not exist'))
+            const intentGeneration = yield* findIntentGeneration(runId)
+            const found = yield* findAcknowledgedIntent(runId)
+            if (Option.isNone(found))
+              return yield* Effect.fail(safeError('not-found', 'Dispatch intent does not exist'))
+            const prior = found.value
             if (
               prior.state === 'settled' &&
-              Number(prior.owner_epoch) === acknowledgement.ownerEpoch &&
-              prior.native_session_id === acknowledgement.nativeSessionId &&
-              prior.native_turn_id === (acknowledgement.nativeTurnId ?? null)
+              prior.ownerEpoch === acknowledgement.ownerEpoch &&
+              prior.nativeSessionId === acknowledgement.nativeSessionId &&
+              prior.nativeTurnId === (acknowledgement.nativeTurnId ?? null)
             )
               return
             const binding = {
               ownerEpoch: acknowledgement.ownerEpoch,
               nativeSessionId: acknowledgement.nativeSessionId,
-              generation: Number(generationRows[0]?.generation),
+              generation: Number(Option.getOrUndefined(intentGeneration)?.generation),
               recordedAt: acknowledgement.acknowledgedAt,
             }
             const associated = yield* associateNativeSession(runId, binding)
             if (associated.row.state === 'accepted') {
-              const acceptedTurnId = associated.row.native_turn_id as string | null
+              const acceptedTurnId = associated.row.nativeTurnId
               if (acceptedTurnId === (acknowledgement.nativeTurnId ?? null)) return
               return yield* Effect.fail(
                 safeError('membership-conflict', 'Native acknowledgement changed after acceptance'),
@@ -451,9 +687,9 @@ export function makeDispatch(
               (current.nativeTurnId &&
                 acknowledgement.nativeTurnId &&
                 current.nativeTurnId !== acknowledgement.nativeTurnId) ||
-              (associated.row.native_turn_id &&
+              (associated.row.nativeTurnId &&
                 acknowledgement.nativeTurnId &&
-                associated.row.native_turn_id !== acknowledgement.nativeTurnId)
+                associated.row.nativeTurnId !== acknowledgement.nativeTurnId)
             )
               return yield* Effect.fail(
                 safeError('membership-conflict', 'Native turn identity changed during acknowledgement'),
@@ -495,36 +731,28 @@ export function makeDispatch(
   ) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(recordDriverEventCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Driver event command is invalid')),
-        )
+        yield* decodeDriverEventCommand(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const { row, run } = yield* loadOwnedDispatch(runId, command.ownerEpoch, true)
-            if (command.generation !== run.generation || command.generation !== Number(row.generation))
+            if (command.generation !== run.generation || command.generation !== row.generation)
               return yield* Effect.fail(
                 safeError('membership-conflict', 'Driver event generation does not match the Run'),
               )
 
             const eventFingerprint = fingerprint(command)
-            const prior = yield* sql`
-              SELECT fingerprint, sequence FROM workspace_driver_event_identity
-              WHERE run_id = ${runId} AND event_id = ${command.eventId}
-            `
-            if (prior[0]) {
-              if (prior[0].fingerprint !== eventFingerprint)
+            const prior = yield* findDriverEventIdentity({ runId, eventId: command.eventId })
+            if (Option.isSome(prior)) {
+              if (prior.value.fingerprint !== eventFingerprint)
                 return yield* Effect.fail(
                   safeError('command-conflict', 'Driver event ID was already used with different input'),
                 )
-              const savedRows = yield* sql`
-                SELECT sequence, schema_version, kind, run_id, task_id, generation, occurred_at, payload
-                FROM workspace_execution_event WHERE sequence = ${Number(prior[0].sequence)}
-              `
-              if (!savedRows[0])
+              const saved = yield* loadEvent(prior.value.sequence)
+              if (Option.isNone(saved))
                 return yield* Effect.fail(safeError('invalid-data', 'Committed driver event is missing'))
-              return yield* decodeStoredEvent(savedRows[0] as Record<string, unknown>)
+              return yield* decodeEventRow(saved.value)
             }
-            const boundButUnaccepted = row.state === 'claimed' && row.native_session_id !== null
+            const boundButUnaccepted = row.state === 'claimed' && row.nativeSessionId !== null
             if (row.state !== 'accepted' && !boundButUnaccepted) {
               if (run.status === 'completed' || run.status === 'failed' || run.status === 'interrupted')
                 return yield* Effect.fail(
@@ -538,7 +766,7 @@ export function makeDispatch(
               (event.kind === 'goalUpdated' ||
                 event.kind === 'goalTurnStarted' ||
                 event.kind === 'goalTurnCompleted') &&
-              (event.nativeSessionId !== row.session_native_session_id || event.generation !== run.generation)
+              (event.nativeSessionId !== row.sessionNativeSessionId || event.generation !== run.generation)
             ) {
               return yield* Effect.fail(
                 safeError('membership-conflict', 'Native goal event does not match the Run session and generation'),
@@ -552,24 +780,18 @@ export function makeDispatch(
                 safeError('invalid-transition', 'Terminal driver event arrived before native submission was accepted'),
               )
             if (event.kind === 'requestPending') {
-              const priorRequest = yield* sql`
-                SELECT state FROM workspace_driver_request_state
-                WHERE run_id = ${runId} AND request_id = ${event.request.requestId}
-              `
+              const priorRequest = yield* findRequestState({ runId, requestId: event.request.requestId })
               if (
                 event.request.runId !== run.id ||
                 event.request.generation !== run.generation ||
                 (event.request.sessionId !== undefined && event.request.sessionId !== run.sessionId) ||
-                priorRequest.length > 0
+                Option.isSome(priorRequest)
               ) {
                 return yield* Effect.fail(safeError('membership-conflict', 'Agent request does not belong to this Run'))
               }
             } else if (event.kind === 'requestResolved') {
-              const request = yield* sql`
-                SELECT state FROM workspace_driver_request_state
-                WHERE run_id = ${runId} AND request_id = ${event.requestId}
-              `
-              if (request[0]?.state !== 'pending')
+              const request = yield* findRequestState({ runId, requestId: event.requestId })
+              if (Option.getOrUndefined(request)?.state !== 'pending')
                 return yield* Effect.fail(
                   safeError('membership-conflict', 'Agent request response has no unresolved request in this Run'),
                 )
@@ -586,7 +808,7 @@ export function makeDispatch(
                     event.kind === 'turnFailed'
                   ? event.nativeTurnId
                   : undefined
-            const currentTurnId = run.nativeTurnId ?? (row.native_turn_id as string | null) ?? null
+            const currentTurnId = run.nativeTurnId ?? row.nativeTurnId ?? null
             if (event.kind === 'goalTurnStarted' && (run.goal?.status !== 'active' || currentTurnId !== null))
               return yield* Effect.fail(
                 safeError('invalid-transition', 'Native goal turn can start only after an active goal boundary'),
@@ -612,7 +834,7 @@ export function makeDispatch(
             if (
               suppliedTurnId &&
               ((currentTurnId && suppliedTurnId !== currentTurnId) ||
-                (row.native_turn_id && suppliedTurnId !== row.native_turn_id))
+                (row.nativeTurnId && suppliedTurnId !== row.nativeTurnId))
             ) {
               return yield* Effect.fail(safeError('membership-conflict', 'Driver event native turn ID changed'))
             }
@@ -711,10 +933,9 @@ export function makeDispatch(
                 UPDATE workspace_driver_request_state SET state = 'resolved'
                 WHERE run_id = ${runId} AND request_id = ${event.requestId} AND state = 'pending'
               `
-              const responses =
-                yield* sql`SELECT payload FROM workspace_request_response_intent WHERE run_id = ${runId} AND request_id = ${event.requestId}`
-              if (responses[0]) {
-                const response = yield* decodeJson(requestResponseIntentSchema)(String(responses[0].payload))
+              const stored = yield* findResponseIntent({ runId, requestId: event.requestId }).pipe(storedData)
+              if (Option.isSome(stored)) {
+                const response = stored.value.payload
                 yield* sql`UPDATE workspace_request_response_intent SET state = 'resolved', payload = ${encode({ ...response, state: 'resolved' })} WHERE run_id = ${runId} AND request_id = ${event.requestId}`
               }
             } else if (
@@ -748,7 +969,7 @@ export function makeDispatch(
               INSERT INTO workspace_driver_event_identity (run_id, event_id, fingerprint, sequence)
               VALUES (${runId}, ${command.eventId}, ${eventFingerprint}, ${sequence})
             `
-            return yield* Schema.decodeUnknownEffect(workspaceExecutionEventSchema)({
+            return yield* decodeCommittedDriverEvent({
               sequence,
               schemaVersion: 1,
               kind: 'driverEvent',
@@ -757,7 +978,7 @@ export function makeDispatch(
               generation: updatedRun.generation,
               occurredAt: command.occurredAt,
               data,
-            }).pipe(Effect.mapError(() => safeError('invalid-data', 'Committed driver event failed validation')))
+            })
           }),
         )
       }),
@@ -769,27 +990,19 @@ export function makeDispatch(
   ) =>
     guard(
       Effect.gen(function* () {
-        const decoded = yield* Schema.decodeUnknownEffect(recordConversationHandoffCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Conversation handoff metadata is invalid')),
-        )
+        const decoded = yield* decodeHandoffCommand(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const { row, run } = yield* loadOwnedDispatch(runId, decoded.ownerEpoch)
             if (row.state !== 'claimed' || run.sessionId != null)
               return yield* Effect.fail(safeError('invalid-transition', 'Context handoff must precede session startup'))
-            const prior = yield* sql`
-              SELECT sequence, schema_version, kind, run_id, task_id, generation, occurred_at, payload
-              FROM workspace_execution_event WHERE run_id = ${runId} AND kind = 'contextHandoff'
-              ORDER BY sequence LIMIT 1
-            `
-            if (prior[0]) return yield* decodeStoredEvent(prior[0] as Record<string, unknown>)
+            const prior = yield* findHandoffEvent(runId).pipe(orInvalidData(storedEventError))
+            if (Option.isSome(prior)) return yield* decodeEventRow(prior.value)
             const sequence = yield* appendEvent(run, 'contextHandoff', decoded.occurredAt, decoded.handoff)
-            const rows = yield* sql`
-              SELECT sequence, schema_version, kind, run_id, task_id, generation, occurred_at, payload
-              FROM workspace_execution_event WHERE sequence = ${sequence}
-            `
-            if (!rows[0]) return yield* Effect.fail(safeError('invalid-data', 'Committed handoff event is missing'))
-            return yield* decodeStoredEvent(rows[0] as Record<string, unknown>)
+            const committed = yield* loadEvent(sequence)
+            if (Option.isNone(committed))
+              return yield* Effect.fail(safeError('invalid-data', 'Committed handoff event is missing'))
+            return yield* decodeEventRow(committed.value)
           }),
         )
       }),
@@ -801,50 +1014,46 @@ export function makeDispatch(
   ) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(dispatchFailureCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Dispatch failure command is invalid')),
-        )
+        yield* decodeDispatchFailure(command)
         yield* decodeWorkerEpoch(command.ownerEpoch)
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            const intentRows = yield* sql`
-              SELECT i.state, i.owner_epoch, r.payload AS run_payload
-              FROM workspace_dispatch_intent i
-              JOIN workspace_agent_run r ON r.id = i.run_id
-              WHERE i.run_id = ${runId}
-            `
-            if (!intentRows[0]) return yield* Effect.fail(safeError('not-found', 'Dispatch intent does not exist'))
-            let row = intentRows[0] as Record<string, unknown>
+            const found = yield* findFailingIntent(runId)
+            if (Option.isNone(found))
+              return yield* Effect.fail(safeError('not-found', 'Dispatch intent does not exist'))
+            const intent = found.value
+            let state = intent.state
             let run: AgentRun
-            const pendingLaunchFailure = row.state === 'pending' && row.owner_epoch === null
+            const pendingLaunchFailure = intent.state === 'pending' && intent.ownerEpoch === null
             if (pendingLaunchFailure) {
               if (command.outcome !== 'failed' || command.reason !== 'launch-failed')
                 return yield* Effect.fail(
                   safeError('invalid-transition', 'Pending dispatch can only fail before launch'),
                 )
-              const worker = yield* sql`SELECT retired_epoch FROM workspace_worker_epoch WHERE singleton = 1`
-              if (command.ownerEpoch <= Number(worker[0]?.retired_epoch ?? 0))
+              const worker = yield* findRetiredEpoch(undefined)
+              const retiredEpoch = Option.match(worker, { onNone: () => 0, onSome: epoch => epoch.retiredEpoch })
+              if (command.ownerEpoch <= retiredEpoch)
                 return yield* Effect.fail(safeError('stale-epoch', 'Worker epoch has already been retired'))
-              run = yield* decodeRun(String(row.run_payload))
+              run = yield* decodeRun(intent.runPayload)
             } else {
               const owned = yield* loadOwnedDispatch(runId, command.ownerEpoch)
-              row = owned.row
+              state = owned.row.state
               run = owned.run
             }
             if (
-              ((row.state === 'failed' && run.status === 'failed') ||
-                (row.state === 'uncertain' && run.status === 'uncertain')) &&
+              ((state === 'failed' && run.status === 'failed') ||
+                (state === 'uncertain' && run.status === 'uncertain')) &&
               run.failure === command.reason
             ) {
               return
             }
             const definitePreSubmitFailure =
-              (row.state === 'pending' || row.state === 'claimed') &&
+              (state === 'pending' || state === 'claimed') &&
               command.outcome === 'failed' &&
               command.reason === 'launch-failed'
             const outcome = definitePreSubmitFailure ? 'failed' : 'uncertain'
             const terminalStatus = outcome === 'failed' ? 'failed' : 'uncertain'
-            if (row.state !== 'pending' && row.state !== 'claimed' && row.state !== 'accepted')
+            if (state !== 'pending' && state !== 'claimed' && state !== 'accepted')
               return yield* Effect.fail(safeError('invalid-transition', 'Dispatch can no longer be failed'))
             const failedRun = yield* transition(run, terminalStatus, command.occurredAt, {
               failure: command.reason,
@@ -882,9 +1091,7 @@ export function makeDispatch(
     guard(
       Effect.gen(function* () {
         yield* decodeWorkerEpoch(ownerEpoch)
-        yield* Schema.decodeUnknownEffect(timestampSchema)(requestedAt).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Interrupt request timestamp is invalid')),
-        )
+        yield* decodeTimestamp(requestedAt).pipe(orInvalidData('Interrupt request timestamp is invalid'))
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const { row, run } = yield* loadOwnedDispatch(runId, ownerEpoch)

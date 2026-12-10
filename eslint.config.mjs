@@ -186,10 +186,6 @@ const SQL_SCHEMA_PENDING = [
   'src/infrastructure/sqlite/ledger-repository-codec.ts',
   'src/infrastructure/sqlite/ledger-view-reads-live.ts',
   'src/infrastructure/sqlite/port.ts',
-  'src/infrastructure/sqlite/workspace/dispatch-ownership.ts',
-  'src/infrastructure/sqlite/workspace/dispatch.ts',
-  'src/infrastructure/sqlite/workspace/execution-records.ts',
-  'src/infrastructure/sqlite/workspace/runtime-intents.ts',
 ]
 const SQL_SCHEMA_SYNTAX_BANS = [
   {
