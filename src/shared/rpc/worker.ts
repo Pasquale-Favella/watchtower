@@ -50,6 +50,7 @@ export class WorkerRpcError extends Schema.TaggedError<WorkerRpcError>()('Worker
     'unsupported-schema-version',
     'invalid-stored-data',
     'database-unavailable',
+    'database-damaged',
     'database-access-denied',
     'database-query-invalid',
     'database-operation-failed',
