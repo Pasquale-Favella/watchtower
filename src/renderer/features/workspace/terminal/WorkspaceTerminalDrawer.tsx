@@ -21,7 +21,7 @@ import {
 import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { isMac } from '@/renderer/features/workspace/platform-labels'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 import {
   TERMINAL_MAX_PER_GROUP,
   type TerminalId,

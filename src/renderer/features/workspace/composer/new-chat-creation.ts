@@ -11,7 +11,7 @@ import type {
 import type { WorkspaceProjectRegistration } from '@/shared/schemas/workspace-projects.js'
 
 import type { WorkspaceCommandInput, WorkspaceRequest, WorkspaceResult } from '../lib.js'
-import type { useNewChatDraft } from '../new-chat-hooks.js'
+import type { useNewChatDraft } from '../new-chat/new-chat-hooks.js'
 import type { ReviewComment } from '../review/review-comments.js'
 import type { useReviewComments } from '../review/use-review-comments.js'
 import {
@@ -21,9 +21,9 @@ import {
 } from '../right-panel/right-panel-state.js'
 import type { useTerminalAdoption } from '../terminal/use-terminal-adoption.js'
 import { PREVIOUS_CHECKOUT_DRAWER } from '../terminal/use-terminal-group-context.js'
-import type { usePendingStart } from '../use-pending-start.js'
-import { transferDraftPanelContext } from '../use-workspace-panel-context.js'
-import type { useWorkspacePanelResources } from '../use-workspace-panel-resources.js'
+import type { usePendingStart } from '../pending-start/use-pending-start.js'
+import { transferDraftPanelContext } from '../panel-host/use-workspace-panel-context.js'
+import type { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
 import type { PromptAttachments } from './composer-types.js'
 
 /** Everything a new chat's first send fixed, kept so a failed creation retries with the same command ids. */

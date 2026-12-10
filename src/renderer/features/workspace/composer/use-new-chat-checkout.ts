@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 
-import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
+import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
-import type { CheckoutMode } from '../checkout-strip-state.js'
+import type { CheckoutMode } from './checkout-strip-state.js'
 import { useSwitchBranch, useWorkspaceBranches } from '../hooks.js'
 import { errorMessage } from './composer-errors.js'
 

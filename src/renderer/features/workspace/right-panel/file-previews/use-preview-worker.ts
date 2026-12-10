@@ -4,7 +4,7 @@ import * as Layer from 'effect/Layer'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { useCallback, useContext, useMemo } from 'react'
 
-import { runtime } from '@/renderer/app/renderer-runtime.js'
+import { runtime } from '@/renderer/platform/renderer-runtime.js'
 
 import { runWorkspaceOperation } from '../../workspace-operation.js'
 import {

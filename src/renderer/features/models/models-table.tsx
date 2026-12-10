@@ -1,18 +1,6 @@
 import { useMemo } from 'react'
 
-import { cn } from '@/renderer/shared/lib/utils'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import {
-  categoryLabel,
-  groupTaskRows,
-  isUnpriced,
-  providerTitle,
-  sumGroup,
-  type ModelTaskGroup,
-} from '@/renderer/shared/lib/models'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/renderer/components/ui/table'
-import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
-import type { ModelReportRow } from '@/shared/schemas/models.js'
 import {
   AddAliasButton,
   AliasLines,
@@ -24,6 +12,18 @@ import {
   NUM_CELL,
   OverrideLine,
 } from '@/renderer/features/models/table-parts'
+import {
+  categoryLabel,
+  groupTaskRows,
+  isUnpriced,
+  type ModelTaskGroup,
+  providerTitle,
+  sumGroup,
+} from '@/renderer/platform/lib/models'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
+import type { ModelReportRow } from '@/shared/schemas/models.js'
 
 /** Row-level pricing management: retarget/remove an alias per raw source,
  * edit/remove the Price override on the effective model. */

@@ -1,10 +1,10 @@
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
-import { useWorkspaceHotkeys } from './use-workspace-hotkeys.js'
-import { useSelectedWorkspaceProject, useWorkspaceNavigation } from './use-workspace-navigation.js'
-import { WorkspaceChatColumn } from './WorkspaceChatColumn.js'
-import { WorkspaceNewChat } from './WorkspaceNewChat.js'
-import { WorkspaceProjectDialog } from './WorkspaceProjectDialog.js'
+import { useWorkspaceHotkeys } from './navigation/use-workspace-hotkeys.js'
+import { useSelectedWorkspaceProject, useWorkspaceNavigation } from './navigation/use-workspace-navigation.js'
+import { WorkspaceChatColumn } from './conversation/WorkspaceChatColumn.js'
+import { WorkspaceNewChat } from './new-chat/WorkspaceNewChat.js'
+import { WorkspaceProjectDialog } from './projects/WorkspaceProjectDialog.js'
 
 export function WorkspaceView() {
   const { navigation, selectProject, selectTask, selectConversation } = useWorkspaceNavigation()

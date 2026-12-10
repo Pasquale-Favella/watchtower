@@ -1,7 +1,7 @@
 import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 import type { WorkspaceTaskReadPage } from '@/shared/schemas/workspace-store.js'
 
-import { appendUniquePage } from '../project-ui.js'
+import { appendUniquePage } from '../projects/project-ui.js'
 
 export type SidebarTaskPage = WorkspaceTaskReadPage
 export type SidebarTask = SidebarTaskPage['items'][number]

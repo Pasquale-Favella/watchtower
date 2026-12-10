@@ -3,9 +3,7 @@ import * as Schema from 'effect/Schema'
 
 import { AnalyticsProvider } from '@/renderer/app/AnalyticsProvider'
 import { AppRoot } from '@/renderer/app/AppRoot'
-import { setRouter } from '@/renderer/app/navigation'
 import { useLegacySettingsRedirect } from '@/renderer/app/use-legacy-settings-redirect'
-import { DashboardLayout } from '@/renderer/components/shell/dashboard-layout'
 import { CoachSkillsView } from '@/renderer/features/coach-skills/CoachSkillsView'
 import { CompareView } from '@/renderer/features/compare/CompareView'
 import { ModelsView } from '@/renderer/features/models/ModelsView'
@@ -14,8 +12,10 @@ import { OverviewView } from '@/renderer/features/overview/OverviewView'
 import { PullRequestsView } from '@/renderer/features/pull-requests/PullRequestsView'
 import { SessionsView } from '@/renderer/features/sessions/SessionsView'
 import { SessionView } from '@/renderer/features/sessions/SessionView'
+import { DashboardLayout } from '@/renderer/features/shell/dashboard-layout'
 import { SpendView } from '@/renderer/features/spend/SpendView'
 import { WorkspaceView } from '@/renderer/features/workspace/WorkspaceView'
+import { setRouter } from '@/renderer/platform/navigation'
 import { sessionDetailSearchSchema } from '@/shared/schemas/views.js'
 
 // Code-based route tree on memory history (ADR 0014): created once at module
@@ -94,7 +94,7 @@ export const router = createRouter({
   history: createMemoryHistory({ initialEntries: ['/workspace'] }),
 })
 
-// Navigation goes through app/navigation.ts (module-level, works during the
+// Navigation goes through platform/navigation.ts (module-level, works during the
 // splash) instead of importing the router there — keeps it headless-testable.
 setRouter((to, sourceId) => {
   void router.navigate({ to, search: sourceId === undefined ? {} : { sourceId } })

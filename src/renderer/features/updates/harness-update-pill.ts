@@ -1,4 +1,4 @@
-import { describeUpdateState, isUpdateInFlight } from '@/renderer/features/settings/harness-state'
+import { describeUpdateState, isUpdateInFlight } from '@/renderer/features/harnesses/public'
 import { nameOf } from '@/renderer/features/updates/update-everything'
 import type { HarnessMaintenanceRow } from '@/shared/schemas/harness-maintenance.js'
 import type { HarnessKind } from '@/shared/schemas/harness-settings.js'

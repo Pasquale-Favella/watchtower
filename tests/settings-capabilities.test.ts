@@ -12,12 +12,12 @@ import {
   SETTINGS_INFO_REQUEST,
 } from '../src/renderer/features/settings/capability-atoms.js'
 import { mountSettingsCapabilityWorkflow } from '../src/renderer/features/settings/capability-atoms.js'
-import { appliedLedgerGenerationAtom } from '../src/renderer/stores/atoms/config-change.js'
+import { appliedLedgerGenerationAtom } from '../src/renderer/platform/atoms/config-change-atoms.js'
 import {
   type AppLifecycleReadiness,
   applyLifecycleFrame,
   type LifecycleCursor,
-} from '../src/renderer/stores/atoms/rpc-lifecycle.js'
+} from '../src/renderer/platform/atoms/rpc-lifecycle.js'
 import type { AppLifecycleFrame } from '../src/shared/rpc/lifecycle.js'
 import type { FakeDbWorkerRequest } from './db-worker-fake.js'
 import { makeSettingsRpcTestClient } from './settings-rpc-test-helper.js'

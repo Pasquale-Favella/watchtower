@@ -1,6 +1,6 @@
 import { createContext, type RefObject, use } from 'react'
 
-import type { PromptInputHandle } from '../WorkspacePromptEditor.js'
+import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
 import type { AgentPickerControl } from './AgentPicker.js'
 import type { NativePromptCommand, PromptAttachments, SideChatCommands } from './composer-types.js'
 import type { usePromptIntake } from './use-prompt-intake.js'

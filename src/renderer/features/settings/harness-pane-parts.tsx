@@ -15,13 +15,13 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Textarea } from '@/renderer/components/ui/textarea'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon'
-import { cn } from '@/renderer/shared/lib/utils'
+import type { HarnessTone } from '@/renderer/features/harnesses/public'
+import { HarnessIcon } from '@/renderer/features/harnesses/public'
+import { HARNESS_TONE_LABELS, maskEmail, splitAuthEmail } from '@/renderer/features/harnesses/public'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 
 import { useDraft } from './harness-pane-hooks'
-import type { HarnessTone } from './harness-state'
-import { HARNESS_TONE_LABELS, maskEmail, splitAuthEmail } from './harness-state'
 
 const TONE_CLASSES: Record<HarnessTone, string> = {
   ready: 'bg-emerald-500',

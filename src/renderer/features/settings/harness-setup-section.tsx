@@ -2,6 +2,7 @@ import { Trash2 } from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
+import { useHarnessSettingsStore } from '@/renderer/features/harnesses/public'
 import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 
 import { HarnessAuthSection } from './harness-auth-section'
@@ -9,7 +10,7 @@ import { type ActionOutcome, useAction } from './harness-pane-hooks'
 import { ConfirmIconButton } from './harness-pane-parts'
 import { installActionLabel, installProgress, installStatusText, isInstallActive } from './harness-setup-logic'
 import { SettingsSection } from './settings-row'
-import { useHarnessInstallStore, useHarnessInstancesStore, useHarnessSettingsStore } from './use-settings-store'
+import { useHarnessInstallStore, useHarnessInstancesStore } from './use-settings-store'
 
 /**
  * What an instance needs before it can run, beyond its form: Antigravity's managed runtime and account, and the

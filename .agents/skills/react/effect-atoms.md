@@ -7,7 +7,7 @@ Every atom snippet below typechecked against `tsconfig.web.json` (Effect 4.0.5).
 
 ## Mental model
 
-- **An atom is a description, not a value.** Define it once at module level. Values live in the window registry (`src/renderer/app/renderer-runtime.ts`, `AtomRegistry.make`), provided only by `src/renderer/app/renderer-root.tsx`. `useAtomValue` is `useSyncExternalStore` over that registry: tear-free, render-pure.
+- **An atom is a description, not a value.** Define it once at module level. Values live in the window registry (`src/renderer/platform/renderer-runtime.ts`, `AtomRegistry.make`), provided only by `src/renderer/app/renderer-root.tsx`. `useAtomValue` is `useSyncExternalStore` over that registry: tear-free, render-pure.
 - **Kinds.** `Atom.make(value)` writable state; `Atom.make(get => …)` / `Atom.readable` derived; `runtime.atom(Effect | get => Effect)` gives `AsyncResult<A, E>`; `runtime.atom(Stream)` gives the latest element; `runtime.fn<Arg>()(…)` is a command whose value is the `AsyncResult` of the last run; `Atom.writable(read, write)` is a command/lens; `Atom.family(key => atom)` memoizes one atom per key.
 - **AsyncResult** is `Initial | Success | Failure`, each with `waiting`. A refresh keeps the old value with `waiting: true`; `Failure` keeps `previousSuccess`. Stale-while-revalidate needs no extra state.
 - **Lifetime = subscribers.** A node lives while something reads or mounts it. When the last reader leaves, its fiber is interrupted, its stream closed, its `get.addFinalizer` callbacks run. That is your effect cleanup.
@@ -24,7 +24,7 @@ Lint: `import-x/no-restricted-paths` + `no-restricted-syntax` in the `.tsx` bloc
 **Why:** a mirror lags one render and races invalidation (this was most of the old `react-hooks/set-state-in-effect` baseline).
 Lint: `react-hooks/set-state-in-effect` (error) and `react-you-might-not-need-an-effect/no-derived-state` catch the copy-in-effect form only.
 
-**Window-wide side effects belong to the root or a pinned atom.** Bootstrap, main-process event streams, preference hydration run in `initializeRendererWindow` / `renderer-root.tsx` or in Effect atoms mounted with `pinWindowAtom` (`src/renderer/stores/hooks/use-remote-query.ts`, released by `releaseWindowQueries` on dispose).
+**Window-wide side effects belong to the root or a pinned atom.** Bootstrap, main-process event streams, preference hydration run in `initializeRendererWindow` / `renderer-root.tsx` or in Effect atoms mounted with `pinWindowAtom` (`src/renderer/platform/hooks/use-remote-query.ts`, released by `releaseWindowQueries` on dispose).
 **Why:** survives StrictMode double-mount and section remounts; disposed exactly once.
 Lint: `watchtower-effect/no-run-outside-composition-root` (error) for imperative `Effect.run*`; `watchtower-effect/no-async-effect` (error) for async work inside an effect; the rest by hand.
 
@@ -38,7 +38,7 @@ Lint: `watchtower-effect/no-run-outside-composition-root` (error) for imperative
 | `useMemo`/effect computing from atom data | Derived atom: `Atom.readable(get => …)`, `Atom.mapResult` |
 | `pending` state + `lock` ref + try/finally | `runtime.fn` atom; `pending = result.waiting`; `useAtomSet(fn, { mode: 'promise' })` only when the caller sequences |
 | `setRevision(r => r + 1)` after a write | `reactivityKeys` + `Reactivity.invalidate` / `Reactivity.mutation`, or the slot's `refreshAtom`, or `useAtomRefresh` |
-| `useState` + `useEffect` hydrating from `localStorage` | `persistedAtom(key, schema, initial)` (`stores/atoms/persisted.ts`) |
+| `useState` + `useEffect` hydrating from `localStorage` | `persistedAtom(key, schema, initial)` (`platform/atoms/persisted.ts`) |
 | `useEffect` subscribing to IPC/main events | `runtime.atom(Stream…)` (latest) or `Stream.scan` (accumulate); keep alive with `useAtomMount` / `pinWindowAtom` |
 | `setInterval` polling, focus listener | `Atom.withRefresh('30 seconds')`, `Atom.refreshOnWindowFocus`, or `Stream.fromEffectSchedule` |
 | `setInterval(() => setNow(Date.now()))` per row | One ticking `nowAtom` (`get.setSelf` + `get.addFinalizer`) + derived family |
@@ -64,8 +64,8 @@ import * as Schedule from 'effect/Schedule'
 import * as Stream from 'effect/Stream'
 import { useContext, useEffect } from 'react'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
-import { pinWindowAtom, remoteOf, useRemote } from '@/renderer/stores/hooks/use-remote-query.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
+import { pinWindowAtom, remoteOf, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
 
 // Feature runtime: copy verbatim (`ApplicationClient.runtime.factory` in delegation/delegation-atoms.ts)
 const featureRuntime = ApplicationClient.runtime.factory(get =>
@@ -73,10 +73,10 @@ const featureRuntime = ApplicationClient.runtime.factory(get =>
 )
 ```
 
-**P1. Scoped analytical reads go through an RpcQuerySlot.** Build the slot with `createRpcQuerySlot({ key, query })` (`src/renderer/stores/atoms/rpc-query.ts`) and read it with `useRemote(slot, request | null, retain?, key?)` (`use-remote-query.ts`), which returns a `Remote<V>` (`shared/lib/remote.ts`: `Loading | Ready{data, refreshing, staleError} | Failed{error}`). Pass `null` to stay lazy. The slot holds one request identity: a new key hides old data, same-key refresh keeps it, superseded responses never land, and by default the slot is pinned for the window. `useRemoteQuery(slot, request, key)` is the older adapter returning `QuerySnapshot { data, error, status }`; most Analytics stores still use it, new code returns `Remote<V>`.
+**P1. Scoped analytical reads go through an RpcQuerySlot.** Build the slot with `createRpcQuerySlot({ key, query })` (`src/renderer/platform/atoms/rpc-query.ts`) and read it with `useRemote(slot, request | null, retain?, key?)` (`use-remote-query.ts`), which returns a `Remote<V>` (`platform/lib/remote.ts`: `Loading | Ready{data, refreshing, staleError} | Failed{error}`). Pass `null` to stay lazy. The slot holds one request identity: a new key hides old data, same-key refresh keeps it, superseded responses never land, and by default the slot is pinned for the window. `useRemoteQuery(slot, request, key)` is the older adapter returning `QuerySnapshot { data, error, status }`; most Analytics stores still use it, new code returns `Remote<V>`.
 **Why:** hand-rolled fetch-in-effect shows the previous scope's data under the new scope and misses `store:changed` invalidation.
 ```ts
-// features/overview/atoms.ts
+// features/overview/overview-atoms.ts
 const applicationOverviewQuery: OverviewQuery = (scope, selectionId) =>
   ApplicationClient.query('overview:query', { scope }, { serializationKey: selectionId, reactivityKeys: ['ledger', 'pricing'] })
 export const { overviewQuery } = createOverviewAtoms() // createRpcQuerySlot({ key: keyOfScope, query })
@@ -123,7 +123,7 @@ export const focusedInspectionAtom = featureRuntime.atom(get => {
     : Effect.flatMap(ApplicationClient, rpc => rpc('workspace:inspectConnection', { connectionId }))
 })
 ```
-Need the previous value inside the body: `get.self<AsyncResult…>()` (`src/renderer/features/compare/atoms.ts`).
+Need the previous value inside the body: `get.self<AsyncResult…>()` (`src/renderer/features/compare/compare-atoms.ts`).
 Lint: none — check by hand.
 
 **P4. Derived values are atoms, computed once for every reader.** `Atom.readable(get => …)` or `Atom.mapResult(source, f)`. A cheap field pick may use `useAtomValue(atom, a => a.count)`; anything that allocates (filter/map/sort) goes in a derived atom.
@@ -138,10 +138,10 @@ export const connectionIdsAtom = Atom.readable(get =>
   Option.match(AsyncResult.value(get(connectionsAtom)), { onNone: () => [], onSome: list => list.items.map(i => i.connectionId) }),
 )
 ```
-Repo precedents: `overviewScopeAtom` (`src/renderer/stores/atoms/scope.ts`), `unpricedModelsAtom` / `pricedModelsAtom` in `features/models/pricing-atoms.ts`.
+Repo precedents: `overviewScopeAtom` (`src/renderer/platform/atoms/scope-atoms.ts`), `unpricedModelsAtom` / `pricedModelsAtom` in `features/models/pricing-atoms.ts`.
 Lint: `react-hooks/use-memo` only checks useMemo shape; placement by hand.
 
-**P5. Fold AsyncResult in the hook, render plain data in the component.** Components cannot import `effect/reactivity`, so the hook returns plain data. Use the repo folds first: `remoteOf` (`use-remote-query.ts`; `AsyncResult` → `Remote<V>`, a failed refresh keeps the old value as `staleError`, `RpcClientError` reads as "Reconnecting"), rendered with `<RemoteBoundary>` (`components/RemoteBoundary.tsx`); `readInspection` (`inspection-family.ts`; keeps last value on failure). A command's pending state is `result.waiting` (`useWorkspaceCommand` in `workspace/hooks.ts`) or an `isolatedCommand` in-flight count (`stores/atoms/rpc-command.ts`). For typed branches use the builder.
+**P5. Fold AsyncResult in the hook, render plain data in the component.** Components cannot import `effect/reactivity`, so the hook returns plain data. Use the repo folds first: `remoteOf` (`use-remote-query.ts`; `AsyncResult` → `Remote<V>`, a failed refresh keeps the old value as `staleError`, `RpcClientError` reads as "Reconnecting"), rendered with `<RemoteBoundary>` (`components/blocks/RemoteBoundary.tsx`); `readInspection` (`inspection-family.ts`; keeps last value on failure). A command's pending state is `result.waiting` (`useWorkspaceCommand` in `workspace/hooks.ts`) or an `isolatedCommand` in-flight count (`platform/atoms/rpc-command.ts`). For typed branches use the builder.
 **Why:** three useStates for loading/error/data drift apart and miss `waiting`.
 ```ts
 export function useFocusedInspection() {
@@ -188,14 +188,14 @@ Lint: none — check by hand.
 **P7. Refresh after writes by key or by slot, never by a React counter.** Queries declare `reactivityKeys`; writers call `Reactivity.invalidate(keys)` inside the same runtime, or set a slot's `refreshAtom` (`capability-atoms.ts`: `get.registry.set(mcpStatusQuery.refreshAtom, undefined)`). A manual refresh button is `useAtomRefresh(atom)`. For a custom Effect atom, attach keys with the window runtime: `runtime.withReactivity(keys)(atom)` or `ApplicationClient.runtime.factory.withReactivity` (`compare/atoms.ts`).
 **Why:** the global `Atom.withReactivity` / `Atom.runtime` bind a different Reactivity instance; invalidations from `ApplicationClient` never reach them.
 ```ts
-import { runtime } from '@/renderer/app/renderer-runtime.js'
+import { runtime } from '@/renderer/platform/renderer-runtime.js'
 export const settingsInfoAtom = runtime.withReactivity(['ledger'])(
   ApplicationClient.runtime.atom(Effect.flatMap(ApplicationClient, rpc => rpc('settings:info', undefined))),
 )
 ```
 Lint: none — check by hand (`grep -n "Atom.withReactivity\|Atom.runtime" src/renderer` should stay empty).
 
-**P8. IPC and main-process events are Stream atoms.** `featureRuntime.atom(Stream…)` exposes the latest element; `Stream.scan(() => init, f)` accumulates (the initial value is a thunk in Effect 4). The stream starts with the first reader and is interrupted with the last. Background streams with no visible reader are mounted at the root: `subscribeToNavigation` (`src/renderer/stores/subscribe.ts`), `workspaceSubscriptionAtom` pinned in `workspace/hooks.ts`; reconnect/snapshot handling is `runRoleLifecycle` (`src/renderer/shared/lib/rpc-events.ts`).
+**P8. IPC and main-process events are Stream atoms.** `featureRuntime.atom(Stream…)` exposes the latest element; `Stream.scan(() => init, f)` accumulates (the initial value is a thunk in Effect 4). The stream starts with the first reader and is interrupted with the last. Background streams with no visible reader are mounted at the root: `subscribeToNavigation` (`src/renderer/platform/subscribe.ts`), `workspaceSubscriptionAtom` pinned in `workspace/hooks.ts`; reconnect/snapshot handling is `runRoleLifecycle` (`src/renderer/platform/lib/rpc-events.ts`).
 **Why:** `useEffect(() => { const off = on(cb); return off })` + setState drops events between unmount and remount, double-subscribes under StrictMode, and cannot be shared.
 ```ts
 export const shellEventCountAtom = featureRuntime.atom(
@@ -236,11 +236,11 @@ Lint: none — check by hand.
 **P10. Debounce with `Atom.debounce`, shared UI state with keepAlive + writable commands.** The input binds to the raw atom; requests follow the debounced one.
 **Why:** a `setTimeout` in an effect leaks on fast unmount and every consumer debounces separately; Context + useState re-renders the whole subtree.
 ```ts
-// stores/atoms/search.ts, consumed by usePaletteSearch (stores/hooks/use-search.ts)
+// platform/atoms/search-atoms.ts, consumed by usePaletteSearch (platform/hooks/use-search.ts)
 const searchTextAtom = Atom.keepAlive(Atom.make(''))
 const debouncedSearchTextAtom = Atom.debounce(searchTextAtom, 180)
 
-// stores/atoms/palette.ts
+// platform/atoms/palette-atoms.ts
 export const paletteOpenAtom = Atom.keepAlive(Atom.make(false))
 export const togglePaletteAtom = Atom.writable(
   get => get(paletteOpenAtom),
@@ -312,7 +312,7 @@ The sources (`ticks`, `windowFocus`, `documentVisible`) are injected through `cr
 
 **M4. Device panel** — `src/renderer/features/workspace/devices/use-workspace-devices.ts`: five useStates, latest-ref effect, `mounted` ref, 5 s `setInterval`, `lock` ref + `pending`, hand-written localStorage. After: list query with `Atom.withRefresh('5 seconds')` read only by the visible panel (P9); commands as fn atoms that refresh the list on success (P6, `pending = result.waiting`); selection as a keepAlive family keyed by `JSON.stringify([ownerKey, tabId])`, persisted from its writable.
 
-**M5. Ref-tracked refresh** — `src/renderer/features/workspace/connection-hooks.ts` (`seenList` variable + effect calling `registry.refresh` when the list key changes). After: the inspection atom `get`s a list-key atom so it re-runs by dependency.
+**M5. Ref-tracked refresh** — `src/renderer/features/workspace/connections/connection-hooks.ts` (`seenList` variable + effect calling `registry.refresh` when the list key changes). After: the inspection atom `get`s a list-key atom so it re-runs by dependency.
 
 ## Anti-patterns
 
@@ -350,11 +350,11 @@ The sources (`ticks`, `windowFocus`, `documentVisible`) are injected through `cr
 - https://react.dev/learn/reusing-logic-with-custom-hooks
 - `docs/adr/0036-effect-renderer-composition.md` (supersedes the runtime parts of ADR 0011), `docs/adr/0014-tanstack-router-navigation.md`
 - `docs/development.md`, `docs/architecture.md`, `docs/plans/effect-renderer-adoption.md`
-- `src/renderer/app/renderer-runtime.ts`, `src/renderer/app/renderer-root.tsx`, `src/renderer/shared/lib/application-rpc.ts`, `src/renderer/shared/lib/atom-rpc.ts`
-- `src/renderer/shared/lib/remote.ts`, `src/renderer/components/RemoteBoundary.tsx`, `src/renderer/stores/atoms/persisted.ts`, `src/renderer/stores/atoms/rpc-command.ts`
-- `src/renderer/features/workspace/pull-requests/{atoms,pull-request-refresh-atoms,use-pull-requests}.ts`, `src/renderer/features/workspace/right-panel/checkout-refresh-atoms.ts`
-- `src/renderer/stores/atoms/rpc-query.ts`, `src/renderer/stores/hooks/use-remote-query.ts`, `src/renderer/stores/atoms/{scope,palette,search}.ts`, `src/renderer/stores/subscribe.ts`
-- `src/renderer/features/workspace/{hooks,connection-atoms,connection-hooks}.ts`, `delegation/delegation-atoms.ts`, `model-picker/inspection-family.ts`, `src/renderer/features/settings/capability-atoms.ts`, `src/renderer/features/compare/atoms.ts`, `src/renderer/features/models/use-pricing-store.ts`
+- `src/renderer/platform/renderer-runtime.ts`, `src/renderer/app/renderer-root.tsx`, `src/renderer/platform/lib/application-rpc.ts`, `src/renderer/platform/lib/atom-rpc.ts`
+- `src/renderer/platform/lib/remote.ts`, `src/renderer/components/blocks/RemoteBoundary.tsx`, `src/renderer/platform/atoms/persisted.ts`, `src/renderer/platform/atoms/rpc-command.ts`
+- `src/renderer/features/workspace/pull-requests/{pull-request-atoms,pull-request-refresh-atoms,use-pull-requests}.ts`, `src/renderer/features/workspace/right-panel/checkout-refresh-atoms.ts`
+- `src/renderer/platform/atoms/rpc-query.ts`, `src/renderer/platform/hooks/use-remote-query.ts`, `src/renderer/platform/atoms/{scope,palette,search}-atoms.ts`, `src/renderer/platform/subscribe.ts`
+- `src/renderer/features/workspace/hooks.ts`, `connections/{connection-atoms,connection-hooks}.ts`, `delegation/delegation-atoms.ts`, `model-picker/inspection-family.ts`, `src/renderer/features/settings/capability-atoms.ts`, `src/renderer/features/compare/compare-atoms.ts`, `src/renderer/features/models/use-pricing-store.ts`
 - `eslint.config.mjs` (`.tsx` component block), `tests/lint-boundaries.test.ts`
 - `node_modules/effect/src/reactivity/{Atom,AsyncResult,AtomRpc,Reactivity}.ts`, `node_modules/@effect/atom-react/src/Hooks.ts`
 - Siblings: SKILL.md, effects.md, state-and-purity.md, react-19.md, lint.md

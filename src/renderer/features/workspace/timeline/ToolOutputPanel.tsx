@@ -1,10 +1,10 @@
 import { WrapTextIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
-import type { KeyedItem } from '@/renderer/components/occurrence-keys'
+import type { KeyedItem } from '@/renderer/platform/lib/occurrence-keys'
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import type { CopySource } from '../delegation/result-copy.js'
 import { CopyTextButton } from './MessageActions.js'

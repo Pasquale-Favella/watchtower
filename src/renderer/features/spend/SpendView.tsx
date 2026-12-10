@@ -2,10 +2,10 @@ import { useMemo } from 'react'
 import type { SankeyLinkProps, SankeyNodeProps } from 'recharts'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from 'recharts'
 
-import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/Panel'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { SegTabs } from '@/renderer/components/SegTabs'
-import { LoadingRegion, SkeletonBars, SkeletonCard } from '@/renderer/components/skeletons'
+import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/blocks/Panel'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
+import { LoadingRegion, SkeletonBars, SkeletonCard } from '@/renderer/components/blocks/skeletons'
 import {
   formatDayLabel,
   providerLabel,
@@ -15,11 +15,11 @@ import {
   stackedRows,
 } from '@/renderer/features/spend/lib'
 import { useSpendStore } from '@/renderer/features/spend/use-spend-store'
-import { isOtherNode, seriesColorForModel } from '@/renderer/shared/lib/modelSeries'
-import { motionClass } from '@/renderer/shared/lib/motion'
-import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import { cn } from '@/renderer/shared/lib/utils'
+import { isOtherNode, seriesColorForModel } from '@/renderer/platform/lib/modelSeries'
+import { motionClass } from '@/renderer/platform/lib/motion'
+import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { SpendDayEntry, SpendFlow } from '@/shared/schemas/spend.js'
 
 /** Projects have no model-series color, so segments cycle the theme's series

@@ -4,7 +4,7 @@ import {
   createInitialCheckoutPreparation,
   type InitialCheckoutChoice,
   initialWorktreeError,
-} from '@/renderer/features/workspace/initial-checkout.js'
+} from '@/renderer/features/workspace/composer/initial-checkout.js'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
 import { projectIdSchema, type WorkspaceCheckout, workspaceCheckoutIdSchema } from '@/shared/schemas/workspace.js'
 

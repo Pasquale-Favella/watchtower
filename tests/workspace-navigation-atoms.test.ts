@@ -5,12 +5,12 @@ import * as Schema from 'effect/Schema'
 import {
   updateWorkspaceNavigationAtom,
   workspaceNavigationAtom,
-} from '@/renderer/features/workspace/navigation-atoms.js'
+} from '@/renderer/features/workspace/navigation/navigation-atoms.js'
 import {
   defaultWorkspaceNavigationState,
   WORKSPACE_NAVIGATION_STORAGE_KEY,
-} from '@/renderer/features/workspace/workspace-navigation.js'
-import { type PersistedStorage, persistedStorageAtom } from '@/renderer/stores/atoms/persisted.js'
+} from '@/renderer/features/workspace/navigation/workspace-navigation.js'
+import { type PersistedStorage, persistedStorageAtom } from '@/renderer/platform/atoms/persisted.js'
 import { conversationIdSchema, projectIdSchema, taskIdSchema } from '@/shared/schemas/workspace.js'
 
 import { describe, expect, it } from './support/effect.js'

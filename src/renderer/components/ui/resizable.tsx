@@ -4,7 +4,7 @@ import { cva } from 'class-variance-authority'
 import type * as React from 'react'
 import { createContext, use, useMemo, useRef } from 'react'
 
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import {
   clampResizableSize,

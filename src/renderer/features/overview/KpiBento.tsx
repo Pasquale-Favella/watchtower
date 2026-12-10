@@ -1,13 +1,13 @@
-import { cn } from '@/renderer/shared/lib/utils'
+import { SkeletonBars } from '@/renderer/components/blocks/skeletons'
 import { Card } from '@/renderer/components/ui/card'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { SkeletonBars } from '@/renderer/components/skeletons'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import { navigateToSection } from '@/renderer/app/navigation'
-import type { OverviewPayload } from '@/shared/schemas/overview.js'
-import { Sparkline } from '@/renderer/features/overview/Sparkline'
 import { EfficiencyGauge } from '@/renderer/features/overview/EfficiencyGauge'
 import { formatChartDate, spendTrend } from '@/renderer/features/overview/lib'
+import { Sparkline } from '@/renderer/features/overview/Sparkline'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
+import { navigateToSection } from '@/renderer/platform/navigation'
+import type { OverviewPayload } from '@/shared/schemas/overview.js'
 
 function formatCount(unit: string): (v: number) => string {
   return (v: number) => `${Math.round(v).toLocaleString('en-US')} ${unit}`

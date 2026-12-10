@@ -4,7 +4,7 @@ import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections
 import type { SideChatBinding } from '@/shared/schemas/workspace-side-chats.js'
 
 import type { WorkspaceRequest } from '../lib.js'
-import type { PendingStartStore } from '../pending-start-state.js'
+import type { PendingStartStore } from '../pending-start/pending-start-state.js'
 
 /** The agent the parent composer would use, which a side chat's first Run starts with. */
 export interface SideChatAgent {

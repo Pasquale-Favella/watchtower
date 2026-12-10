@@ -4,13 +4,13 @@ import { type ComponentProps, type RefObject, useId, useMemo, useRef, useState }
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
-import { cn } from '@/renderer/shared/lib/utils'
+import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { DelegationStrip } from '../delegation/DelegationStrip.js'
 import { PermissionsChip } from '../model-picker/permissions.js'
-import { CheckoutStrip } from '../WorkspaceCheckoutStrip.js'
-import type { PromptInputHandle } from '../WorkspacePromptEditor.js'
+import { CheckoutStrip } from './WorkspaceCheckoutStrip.js'
+import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
 import { AgentPicker, type AgentPickerControl, type AgentPickerProps } from './AgentPicker.js'
 import {
   ComposerContext,

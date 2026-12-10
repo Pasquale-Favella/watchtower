@@ -3,10 +3,10 @@ import type * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { useCallback, useContext, useEffect, useId, useMemo } from 'react'
 
-import type { Remote, RemoteError } from '@/renderer/shared/lib/remote.js'
-import { isolatedCommand } from '@/renderer/stores/atoms/rpc-command.js'
-import type { RpcQuerySlot } from '@/renderer/stores/atoms/rpc-query.js'
-import { pinWindowAtom, remoteErrorOf, useRemote, useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query.js'
+import type { Remote, RemoteError } from '@/renderer/platform/lib/remote.js'
+import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
+import type { RpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
+import { pinWindowAtom, remoteErrorOf, useRemote, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
 import {
@@ -50,8 +50,8 @@ import {
   workspaceTasks,
   workspaceTasksForSidebar,
   workspaceTaskSnapshot,
-} from './atoms.js'
-import { conversationInstanceKey, type PayloadTarget } from './conversation-transcript.js'
+} from './workspace-atoms.js'
+import { conversationInstanceKey, type PayloadTarget } from './conversation/conversation-transcript.js'
 import { type WorkspaceCommandInput, type WorkspaceRequest, type WorkspaceResult } from './lib.js'
 import { WorkspaceQueryScopeContext } from './side-chat/scope-context.js'
 

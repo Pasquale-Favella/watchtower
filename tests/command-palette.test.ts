@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { shortcutForAction } from '../src/renderer/app/shortcuts.js'
 import {
   PALETTE_ACTIONS,
   PALETTE_ROWS,
   PALETTE_SECTIONS,
   rowFilterValue,
-} from '../src/renderer/components/shell/CommandPalette.js'
+} from '../src/renderer/features/shell/CommandPalette.js'
+import { shortcutForAction } from '../src/renderer/platform/shortcuts.js'
 
 describe('command palette rows (ADR 0028)', () => {
   it('lists every section plus refresh/toggleSidebar — and never itself', () => {

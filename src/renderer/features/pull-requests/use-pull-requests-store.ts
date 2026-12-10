@@ -1,7 +1,7 @@
-import { useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
-import { useScopeStore } from '@/renderer/stores/hooks/use-scope-store'
-import { pullRequestsQuery } from '@/renderer/features/pull-requests/atoms'
-import { keyOfScope } from '@/renderer/shared/lib/query-keys'
+import { pullRequestsQuery } from '@/renderer/features/pull-requests/pull-requests-atoms'
+import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { useScopeStore } from '@/renderer/platform/hooks/use-scope-store'
+import { keyOfScope } from '@/renderer/platform/lib/query-keys'
 
 export function usePullRequestsStore() {
   const { scope, provider, setProvider, detectedProviders } = useScopeStore()

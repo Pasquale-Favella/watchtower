@@ -1,11 +1,11 @@
 import { Check, Copy } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
+import { useCopyResultNotice } from '@/renderer/components/blocks/use-copy-result-notice'
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
-import { useCopyResultNotice } from '@/renderer/components/use-copy-result-notice'
-import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import type { HarnessAuthResponse } from '@/shared/schemas/harness-auth.js'
 import { type HarnessDriver, harnessDriverInfo } from '@/shared/schemas/harness-drivers.js'
 

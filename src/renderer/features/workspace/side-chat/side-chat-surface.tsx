@@ -1,6 +1,6 @@
 import { MessagesSquare } from 'lucide-react'
 
-import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
+import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import type { ConversationId, TaskId } from '@/shared/schemas/workspace.js'
 
 import { type RightPanelSurface, surfaceResource } from '../right-panel/right-panel-state.js'

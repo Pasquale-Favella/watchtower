@@ -8,7 +8,7 @@ import { analyticsHandlers, configHandlers } from '../src/platform/electron/main
 import { lifecycleHandlers, lifecycleLayer } from '../src/platform/electron/main/rpc/lifecycle.js'
 import { nativeHandlers, type NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
 import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
-import { ApplicationClient } from '../src/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient } from '../src/renderer/platform/lib/application-rpc.js'
 import { ApplicationRpcGroup } from '../src/shared/rpc/application.js'
 import type { OverviewScope } from '../src/shared/schemas/overview.js'
 import type { SkillsThresholds } from '../src/shared/schemas/skills.js'

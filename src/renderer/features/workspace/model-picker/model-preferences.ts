@@ -1,6 +1,6 @@
 import type { HarnessCustomModel } from '@/shared/schemas/harness-settings.js'
 
-import type { HarnessModelPreferences } from '../harness-preferences-hooks.js'
+import type { HarnessModelPreferences } from './harness-preferences-hooks.js'
 import type { CatalogView, ModelChoice } from './catalog.js'
 
 /** What the picker applies on top of the live catalog (Settings > Providers, ADR 0048). */

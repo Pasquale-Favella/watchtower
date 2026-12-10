@@ -1,6 +1,6 @@
 import { type RefObject, useRef } from 'react'
 
-import type { PromptInputHandle } from '../WorkspacePromptEditor.js'
+import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
 
 /**
  * Up and Down at the edge of an empty composer walk back through the Conversation's earlier prompts. Any edit that

@@ -10,7 +10,7 @@ import {
   readPayload,
   rememberPayload,
   wasPayloadReleased,
-} from '../src/renderer/features/workspace/payload-cache.js'
+} from '../src/renderer/features/workspace/conversation/payload-cache.js'
 
 const smallLimits = { maxEntryBytes: 8, maxBytes: 5, maxEntries: 2 }
 

@@ -4,10 +4,10 @@ import type { ConversationId } from '@/shared/schemas/workspace.js'
 
 import { useEnqueueFollowUp, useStartRun, useSteerRun } from '../hooks.js'
 import type { WorkspaceCommandInput, WorkspaceRequest } from '../lib.js'
-import { canClearCapturedDraft } from '../pending-start-state.js'
+import { canClearCapturedDraft } from '../pending-start/pending-start-state.js'
 import { reviewCommentsIncludedInPrompt } from '../review/review-comments.js'
 import type { useReviewComments } from '../review/use-review-comments.js'
-import type { usePendingStart } from '../use-pending-start.js'
+import type { usePendingStart } from '../pending-start/use-pending-start.js'
 import { errorMessage } from './composer-errors.js'
 import type { PromptAttachments } from './composer-types.js'
 

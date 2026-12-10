@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PERIOD_VALUES } from '../src/renderer/shared/lib/settings-constants'
+
 import {
   formatBytes,
   parseRate,
   readStoredDefaultPeriod,
-  writeStoredDefaultPeriod,
   validatePricing,
+  writeStoredDefaultPeriod,
 } from '../src/renderer/features/settings/lib'
+import { DEFAULT_PERIOD_VALUES } from '../src/renderer/platform/lib/settings-constants'
 
 class FakeStorage {
   private store = new Map<string, string>()

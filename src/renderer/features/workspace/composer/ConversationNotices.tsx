@@ -2,8 +2,8 @@ import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import type { QueuedFollowUp } from '@/shared/schemas/workspace-store.js'
 
-import type { currentConversationRuns } from '../composer-state.js'
-import { PromptMessageContent } from '../PromptMessageContent.js'
+import type { currentConversationRuns } from './composer-state.js'
+import { PromptMessageContent } from '../prompt/PromptMessageContent.js'
 
 interface QueuedPrompt {
   readonly item: QueuedFollowUp

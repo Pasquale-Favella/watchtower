@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
 
-import { LoadingRegion, SkeletonLines, SkeletonPage } from '@/renderer/components/skeletons'
+import { LoadingRegion, SkeletonLines, SkeletonPage } from '@/renderer/components/blocks/skeletons'
 
 import { InspectionNotice } from '../inspection-ui.js'
 import { extendedFilePreviewKind } from './preview-types.js'

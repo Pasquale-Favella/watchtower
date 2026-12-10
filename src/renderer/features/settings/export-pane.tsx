@@ -1,6 +1,6 @@
 import { Download } from 'lucide-react'
 
-import { SegTabs } from '@/renderer/components/SegTabs'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Card } from '@/renderer/components/ui/card'
 import { Separator } from '@/renderer/components/ui/separator'

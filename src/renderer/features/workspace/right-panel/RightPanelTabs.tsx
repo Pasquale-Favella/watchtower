@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { surfacePanelId, surfaceTabId, useRightPanelContext } from './right-panel-context.js'
 import type { RightPanelSurface } from './right-panel-state.js'

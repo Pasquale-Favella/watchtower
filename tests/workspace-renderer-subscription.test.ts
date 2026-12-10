@@ -6,7 +6,7 @@ import { RpcClientDefect, RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it } from 'vitest'
 
-import { createWorkspaceAtoms } from '../src/renderer/features/workspace/atoms.js'
+import { createWorkspaceAtoms } from '../src/renderer/features/workspace/workspace-atoms.js'
 import { RendererConnection } from '../src/shared/rpc/reconnecting-protocol.js'
 import { type WorkspaceEventFrame, WorkspaceRpcError } from '../src/shared/rpc/workspace.js'
 import type { WorkspaceExecutionEvent } from '../src/shared/schemas/workspace-store.js'

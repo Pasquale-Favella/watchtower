@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { SegTabs } from '@/renderer/components/SegTabs'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import {
   Dialog,
@@ -14,8 +14,8 @@ import {
 import { Input } from '@/renderer/components/ui/input'
 import { ModelPickerCombobox, type ModelPickerGroup } from '@/renderer/features/models/model-picker'
 import { useQuickAddPricingStore } from '@/renderer/features/models/use-pricing-store'
-import { providerTitle } from '@/renderer/shared/lib/models'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+import { providerTitle } from '@/renderer/platform/lib/models'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 import type { ModelReportRow } from '@/shared/schemas/models.js'
 
 export type QuickAddTarget = {

@@ -4,11 +4,10 @@ import * as Reactivity from 'effect/reactivity/Reactivity'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Stream from 'effect/Stream'
 
-import { appliedLedgerGenerationAtom } from '@/renderer/stores/atoms/config-change'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
-import { refreshScanAtom } from '@/renderer/stores/atoms/scan'
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
-
+import { appliedLedgerGenerationAtom } from '@/renderer/platform/atoms/config-change-atoms'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
+import { refreshScanAtom } from '@/renderer/platform/atoms/scan-atoms'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import { ConfigRpcError } from '@/shared/rpc/errors.js'
 import { NativeRpcError } from '@/shared/rpc/native.js'
 

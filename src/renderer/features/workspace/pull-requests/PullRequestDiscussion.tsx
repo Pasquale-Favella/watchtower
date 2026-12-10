@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
-import { Markdown } from '@/renderer/components/Markdown'
-import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/skeletons'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
+import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type {

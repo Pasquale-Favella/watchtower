@@ -6,9 +6,9 @@ import {
   compareRequestKey,
   compareSelectionAtom,
   pairFromPayload,
-} from '@/renderer/features/compare/atoms'
-import { useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
-import { useScopeStore } from '@/renderer/stores/hooks/use-scope-store'
+} from '@/renderer/features/compare/compare-atoms'
+import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { useScopeStore } from '@/renderer/platform/hooks/use-scope-store'
 
 export function useCompareStore() {
   const { provider, setProvider, detectedProviders } = useScopeStore()

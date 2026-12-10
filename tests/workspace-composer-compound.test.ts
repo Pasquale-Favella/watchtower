@@ -17,7 +17,7 @@ import {
 } from '@/renderer/features/workspace/composer/Composer.js'
 import type { PromptAttachments } from '@/renderer/features/workspace/composer/composer-types.js'
 import { startSideChat } from '@/renderer/features/workspace/composer/side-chat-start.js'
-import { emptyPendingStartStore } from '@/renderer/features/workspace/pending-start-state.js'
+import { emptyPendingStartStore } from '@/renderer/features/workspace/pending-start/pending-start-state.js'
 import type { ConversationId, TaskId } from '@/shared/schemas/workspace.js'
 import type { SideChatBinding } from '@/shared/schemas/workspace-side-chats.js'
 

@@ -6,11 +6,10 @@ import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 
-import { configInvalidationRevisionAtom } from '@/renderer/stores/atoms/config-change'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
-import { isUnpriced } from '@/renderer/shared/lib/models'
-
+import { configInvalidationRevisionAtom } from '@/renderer/platform/atoms/config-change-atoms'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
+import { isUnpriced } from '@/renderer/platform/lib/models'
 import { configWriteReceiptSchema } from '@/shared/rpc/config.js'
 import type { ModelAlias, ModelReportRow, PriceOverride } from '@/shared/schemas/models.js'
 

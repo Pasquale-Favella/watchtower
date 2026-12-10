@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 
 import { accessModeConfig, type AccessModeOption } from './access-mode.js'

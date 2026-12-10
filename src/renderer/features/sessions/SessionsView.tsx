@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react'
 
-import { navigateToSession } from '@/renderer/app/navigation'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { type SegOption, SegTabs } from '@/renderer/components/SegTabs'
-import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { type SegOption, SegTabs } from '@/renderer/components/blocks/SegTabs'
+import { LoadingRegion, SkeletonRows } from '@/renderer/components/blocks/skeletons'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import type { SessionRow } from '@/renderer/features/sessions/drilldown'
 import {
@@ -14,10 +13,11 @@ import {
   summarizeSessions,
 } from '@/renderer/features/sessions/sessions-lib'
 import { useSessionsStore } from '@/renderer/features/sessions/use-sessions-store'
-import { motionClass } from '@/renderer/shared/lib/motion'
-import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import { cn } from '@/renderer/shared/lib/utils'
+import { motionClass } from '@/renderer/platform/lib/motion'
+import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
+import { navigateToSession } from '@/renderer/platform/navigation'
 
 const SORT_OPTIONS: SegOption[] = [
   { value: 'cost', label: 'Cost' },

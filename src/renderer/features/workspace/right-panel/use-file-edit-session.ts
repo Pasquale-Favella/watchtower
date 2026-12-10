@@ -7,7 +7,7 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Schema from 'effect/Schema'
 import { useCallback, useContext, useEffect, useMemo } from 'react'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type { CheckoutScope, FileContent, WriteFileRequest } from '@/shared/schemas/checkout-inspection.js'
 
 import { runWorkspaceOperation } from '../workspace-operation.js'

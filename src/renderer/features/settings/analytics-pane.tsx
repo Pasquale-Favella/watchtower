@@ -1,12 +1,12 @@
 import { ExternalLink, ShieldAlert, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
 import { Button } from '@/renderer/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { useSettingsGeneralStore } from '@/renderer/features/settings/use-settings-store'
-import { DEFAULT_PERIOD_OPTIONS } from '@/renderer/shared/lib/settings-constants'
-import { CADENCE_UI_OPTIONS } from '@/renderer/shared/lib/shell'
+import { DEFAULT_PERIOD_OPTIONS } from '@/renderer/platform/lib/settings-constants'
+import { CADENCE_UI_OPTIONS } from '@/renderer/platform/lib/shell'
 
 /** Settings › Analytics: display currency, default period and source refresh. */
 export function AnalyticsPane(): React.JSX.Element {

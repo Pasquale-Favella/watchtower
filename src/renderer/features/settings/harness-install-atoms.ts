@@ -3,8 +3,8 @@ import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
 import { runHarnessCommand } from '@/renderer/features/settings/harness-command'
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import type {
   HarnessInstallCancelInput,
   HarnessInstallDriverInput,

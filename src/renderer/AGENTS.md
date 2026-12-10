@@ -15,7 +15,7 @@ React 19.2 with the React Compiler, Effect atoms as the data layer (ADR 0036), s
 
 ## Remote state
 
-- A read reaches a component as `Remote<V>` (`shared/lib/remote.ts`): `Loading | Ready{data, refreshing, staleError}
+- A read reaches a component as `Remote<V>` (`platform/lib/remote.ts`): `Loading | Ready{data, refreshing, staleError}
 | Failed{error}`, built with `remoteOf` / `useRemote`. Render it with `<RemoteBoundary>` or a match on `_tag`; never
   parallel `loading`/`error`/`data` fields. `QuerySnapshot` / `useRemoteQuery` are the older adapter: do not add users.
 - Errors shown to the user are fixed messages; a dropped connection reads as "Reconnecting", not as the RPC error.
@@ -30,7 +30,7 @@ React 19.2 with the React Compiler, Effect atoms as the data layer (ADR 0036), s
 - Attach keys with the window runtime (`runtime.withReactivity`, `ApplicationClient.runtime.factory.withReactivity`),
   never the global `Atom.withReactivity`/`Atom.runtime`: they use another Reactivity instance.
 - Polling only where the source cannot notify (forge pull requests), as a Stream atom mounted while visible.
-- localStorage preferences are `persistedAtom(key, schema, initial)` (`stores/atoms/persisted.ts`), never hydrated
+- localStorage preferences are `persistedAtom(key, schema, initial)` (`platform/atoms/persisted.ts`), never hydrated
   from an Effect.
 
 ## Composition

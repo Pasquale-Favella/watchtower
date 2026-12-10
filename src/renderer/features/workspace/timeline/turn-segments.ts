@@ -1,4 +1,8 @@
-import type { ConversationAssistantTurn, ConversationRun, ConversationTurnBlock } from '../conversation-view.js'
+import type {
+  ConversationAssistantTurn,
+  ConversationRun,
+  ConversationTurnBlock,
+} from '../conversation/conversation-view.js'
 import { delegationStartId } from './delegation-tools.js'
 import { elapsedBetween, formatRunDuration } from './duration.js'
 import { planCopyText } from './plan-text.js'

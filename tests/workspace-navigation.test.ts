@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   defaultWorkspaceNavigationState,
   mergeWorkspaceNavigation,
-} from '@/renderer/features/workspace/workspace-navigation.js'
+} from '@/renderer/features/workspace/navigation/workspace-navigation.js'
 import { projectIdSchema, taskIdSchema } from '@/shared/schemas/workspace.js'
 
 describe('workspace navigation persistence', () => {

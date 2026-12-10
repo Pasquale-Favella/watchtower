@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { memo, useMemo, useRef, useState } from 'react'
 
-import { LoadingRegion, SkeletonCode } from '@/renderer/components/skeletons'
+import { LoadingRegion, SkeletonCode } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/renderer/components/ui/command'
 import {
@@ -37,7 +37,7 @@ import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { Switch } from '@/renderer/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
+import { useStableHandler } from '@/renderer/platform/hooks/use-stable-handler.js'
 import type { CheckoutScope, DiffSourceSelector } from '@/shared/schemas/checkout-inspection.js'
 
 import type { ReviewAnnotationGroup } from '../review/AnnotationComment.js'

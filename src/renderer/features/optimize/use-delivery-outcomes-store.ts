@@ -1,7 +1,6 @@
-import { useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
-import { yieldQuery } from '@/renderer/features/optimize/atoms'
-import { keyOfScope } from '@/renderer/shared/lib/query-keys'
-
+import { yieldQuery } from '@/renderer/features/optimize/optimize-atoms'
+import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { keyOfScope } from '@/renderer/platform/lib/query-keys'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
 
 export function useDeliveryOutcomesStore(scope: OverviewScope) {

@@ -4,6 +4,11 @@ import * as Schema from 'effect/Schema'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import {
+  appVerticalAtom,
+  lastAnalyticsDestinationAtom,
+  syncAppVerticalFromRouteAtom,
+} from '../src/renderer/platform/atoms/app-vertical-atoms.js'
+import {
   navigateToSection,
   navigateToSession,
   navigateToVertical,
@@ -12,13 +17,8 @@ import {
   sectionForPath,
   setRouter,
   setSettingsOpener,
-} from '../src/renderer/app/navigation.js'
-import { NAV_SECTIONS } from '../src/renderer/app/shortcuts.js'
-import {
-  appVerticalAtom,
-  lastAnalyticsDestinationAtom,
-  syncAppVerticalFromRouteAtom,
-} from '../src/renderer/stores/atoms/app-vertical.js'
+} from '../src/renderer/platform/navigation.js'
+import { NAV_SECTIONS } from '../src/renderer/platform/shortcuts.js'
 import { ROUTES, SECTIONS } from '../src/shared/schemas/navigation.js'
 import { sessionDetailSearchSchema } from '../src/shared/schemas/views.js'
 

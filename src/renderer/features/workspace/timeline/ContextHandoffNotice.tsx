@@ -1,9 +1,9 @@
 import { ArrowRightIcon, ArrowRightLeftIcon } from 'lucide-react'
 
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon.js'
+import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 
-import type { HandoffEndpoint } from '../conversation-view.js'
+import type { HandoffEndpoint } from '../conversation/conversation-view.js'
 
 /** A centered divider marking where a conversation's context moved to a new agent attempt. */
 export function ContextHandoffNotice({

@@ -6,7 +6,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { ForgeDiscovery } from '@/shared/rpc/source-control.js'
 import { type ForgeDefinition, normalizeForgeHost } from '@/shared/schemas/forges.js'
 import type {

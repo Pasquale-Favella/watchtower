@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
+
 import {
-  providerOptionsFromDetected,
   buildScopeCaption,
+  CADENCE_UI_OPTIONS,
+  providerOptionsFromDetected,
   resolveThemeMode,
   themeIsDark,
-  CADENCE_UI_OPTIONS,
-} from '../src/renderer/shared/lib/shell.js'
+} from '../src/renderer/platform/lib/shell.js'
 
 describe('providerOptionsFromDetected', () => {
   it('always includes "All providers" first', () => {

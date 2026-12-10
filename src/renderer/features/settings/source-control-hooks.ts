@@ -1,9 +1,9 @@
 import { RegistryContext, useAtomSet } from '@effect/atom-react'
 import { useContext, useEffect } from 'react'
 
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc.js'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query.js'
-import { useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query.js'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
+import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
 import type { SourceControlSettingsMutation } from '@/shared/schemas/source-control-settings.js'
 
 export type { SourceControlSettingsCommandResult } from './source-control-atoms.js'

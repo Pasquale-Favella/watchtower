@@ -3,11 +3,11 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import type { PromptAttachment, PromptContextSearchResult } from '@/shared/schemas/prompt-context.js'
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
-import { usePromptContextSearch } from '../prompt-context-hooks.js'
-import { commandPromptToken, type PromptTrigger, promptTrigger, skillPromptToken } from '../prompt-editor.js'
-import { type PromptMenuItem, searchPromptItems, slashPromptItems } from '../prompt-search.js'
-import { collectPromptInlineTokens } from '../prompt-tokens.js'
-import { useDebouncedFileTrigger } from '../use-debounced-file-trigger.js'
+import { usePromptContextSearch } from '../prompt/prompt-context-hooks.js'
+import { commandPromptToken, type PromptTrigger, promptTrigger, skillPromptToken } from '../prompt/prompt-editor.js'
+import { type PromptMenuItem, searchPromptItems, slashPromptItems } from '../prompt/prompt-search.js'
+import { collectPromptInlineTokens } from '../prompt/prompt-tokens.js'
+import { useDebouncedFileTrigger } from '../prompt/use-debounced-file-trigger.js'
 import type { NativePromptCommand, SideChatCommands } from './composer-types.js'
 
 /** What the composer's `@`, `/`, `$` and `#` menus search: the Project, checkout and agent it writes to. */

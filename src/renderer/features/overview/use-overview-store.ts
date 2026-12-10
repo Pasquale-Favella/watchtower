@@ -1,7 +1,7 @@
-import { useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
-import { useOverviewScope } from '@/renderer/stores/hooks/use-scope-store'
-import { overviewQuery } from '@/renderer/features/overview/atoms'
-import { keyOfScope } from '@/renderer/shared/lib/query-keys'
+import { overviewQuery } from '@/renderer/features/overview/overview-atoms'
+import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { useOverviewScope } from '@/renderer/platform/hooks/use-scope-store'
+import { keyOfScope } from '@/renderer/platform/lib/query-keys'
 
 export function useOverviewStore() {
   const scope = useOverviewScope()

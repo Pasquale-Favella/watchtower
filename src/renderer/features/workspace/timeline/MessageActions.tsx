@@ -3,7 +3,7 @@ import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { formatMessageTime } from './message-time.js'
 import { useCopyStatus } from './use-copy-status.js'

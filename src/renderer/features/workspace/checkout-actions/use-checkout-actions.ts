@@ -4,12 +4,17 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { useState } from 'react'
 
-import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { checkoutInspectionKey } from '../right-panel/checkout-refresh-atoms.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
-import { checkoutCommitAtom, checkoutStageAtom, checkoutStatusQueryAtom, checkoutUnstageAtom } from './atoms.js'
+import {
+  checkoutCommitAtom,
+  checkoutStageAtom,
+  checkoutStatusQueryAtom,
+  checkoutUnstageAtom,
+} from './checkout-actions-atoms.js'
 
 /** One toast slot for stage, unstage and commit, so a repeated failure updates the visible toast. */
 const CHECKOUT_ACTION_TOAST_ID = 'workspace:checkout:action'

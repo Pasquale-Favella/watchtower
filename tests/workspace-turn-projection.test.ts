@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { mergeConversationItems, projectConversation } from '../src/renderer/features/workspace/conversation-view.js'
+import {
+  mergeConversationItems,
+  projectConversation,
+} from '../src/renderer/features/workspace/conversation/conversation-view.js'
 import type { WorkspaceConversationPageItem, WorkspaceExecutionEvent } from '../src/shared/schemas/workspace-store.js'
 
 const event = (

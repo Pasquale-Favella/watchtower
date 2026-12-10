@@ -1,0 +1,488 @@
+import { type ComponentType, useMemo, useRef } from 'react'
+
+import { Button } from '@/renderer/components/ui/button'
+import { Popover } from '@/renderer/components/ui/popover'
+import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
+import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
+import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
+
+import { useWorkspaceAgentPreferences } from '../model-picker/agent-preferences.js'
+import type { AgentPickerControl } from '../composer/AgentPicker.js'
+import {
+  ComposerActions,
+  ComposerAgentPicker,
+  ComposerAttachmentNotice,
+  ComposerCheckoutStrip,
+  ComposerContextStrip,
+  ComposerInput,
+  ComposerPermissionsChip,
+  ComposerRoot,
+  ComposerSendButton,
+} from '../composer/Composer.js'
+import type { CreationIntent } from '../composer/new-chat-creation.js'
+import { useNewChatCheckout } from '../composer/use-new-chat-checkout.js'
+import { useNewChatCreation } from '../composer/use-new-chat-creation.js'
+import { useNewChatProjectPicker } from '../composer/use-new-chat-project-picker.js'
+import { shouldSubmitComposerKey } from '../composer/composer-state.js'
+import { configOptionsForModel, configValuesForOptions } from '../model-picker/config-values.js'
+import { useSelectedConnectionInspection, useWorkspaceConnections } from '../connections/connection-hooks.js'
+import { isDiffAvailable } from '../conversation/diff-availability.js'
+import { resolveAccessMode } from '../model-picker/access-mode.js'
+import { useNewChatDraft, useNewChatProject } from './new-chat-hooks.js'
+import { NEW_CHAT_DRAFT_MAX_LENGTH } from './new-chat-state.js'
+import { parseWorkspacePromptCommand } from '../prompt/prompt-command.js'
+import { usePromptAttachments } from '../prompt/prompt-context-hooks.js'
+import { attachmentPromptToken, filePromptToken, promptWithAttachments } from '../prompt/prompt-editor.js'
+import { promptWithReviewComments, reviewCommentsIncludedInPrompt } from '../review/review-comments.js'
+import { useReviewComments } from '../review/use-review-comments.js'
+import { useRightPanel } from '../right-panel/use-right-panel.js'
+import { useTerminalDrawer } from '../terminal/use-terminal-drawer.js'
+import { type TerminalExcerpt, WorkspaceTerminalDrawer } from '../terminal/WorkspaceTerminalDrawer.js'
+import { useAgentChoice } from '../model-picker/use-agent-choice.js'
+import { useComposerDraftRef } from '../composer/use-composer-draft-ref.js'
+import {
+  CONVERSATION_DETAILS_LANE_STYLE,
+  useConversationDetailsLayout,
+} from '../conversation-details/use-conversation-details-layout.js'
+import { useConversationDetailsVisibility } from '../conversation-details/use-conversation-details-visibility.js'
+import { useDraftPanelContext } from '../panel-host/use-workspace-panel-context.js'
+import { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
+import { WorkspaceChatHeader } from '../conversation/WorkspaceChatHeader.js'
+import { CheckoutStrip } from '../composer/WorkspaceCheckoutStrip.js'
+import { WorkspaceConversationDetails } from '../conversation-details/WorkspaceConversationDetails.js'
+import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
+import { WorkspacePanelHost } from '../panel-host/WorkspacePanelHost.js'
+import { WorkspaceProjectPicker } from '../projects/WorkspaceProjectPicker.js'
+import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
+
+type Props = {
+  readonly projectId: ProjectId | null
+  readonly onStarted: (projectId: ProjectId, taskId: TaskId, conversationId: ConversationId) => void
+  readonly onProjectChange?: (projectId: ProjectId | null) => void
+  readonly coach?: {
+    /** True while the first message is being created and admitted, so New chat cannot discard it mid-start. */
+    readonly onStartingChange: (starting: boolean) => void
+    /** Replaces the generic new-chat heading and renders above the composer; its controls seed the composer. */
+    readonly Welcome: ComponentType<{ readonly onSeed: (prompt: string) => void; readonly disabled: boolean }>
+  }
+}
+
+const projectRequest = (projectId: ProjectId | null): WorkspaceRequest<'workspace:getProject'> | null =>
+  projectId ? { projectId } : null
+
+export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach }: Props) {
+  const panelContext = useDraftPanelContext(projectId, !coach)
+  const projectReadRequest = useMemo(() => projectRequest(projectId), [projectId])
+  const project = useNewChatProject(projectReadRequest)
+  // Without a Project, or in a plain folder, there is no Git history to compare.
+  const diffAvailable = projectId !== null && isDiffAvailable(project.data)
+  const panel = useRightPanel(coach ? null : panelContext.key, { diffAvailable })
+  const terminal = useTerminalDrawer(panelContext.target, !coach)
+  const resources = useWorkspacePanelResources(panelContext.key, panel, undefined, !coach)
+  const { measureContainer, mode: detailsMode } = useConversationDetailsLayout()
+  const {
+    open: detailsOpen,
+    setOpen: setDetailsOpen,
+    toggle: toggleDetails,
+  } = useConversationDetailsVisibility(panelContext.key, detailsMode)
+  const newChatDraft = useNewChatDraft(Boolean(coach))
+  const { draft, setDraft } = newChatDraft
+  const attachments = usePromptAttachments(coach ? 'coach-new-chat' : 'new-chat')
+  const reviewComments = useReviewComments(panelContext.key)
+  const promptRef = useRef<PromptInputHandle>(null)
+  const agentPickerRef = useRef<AgentPickerControl>(null)
+  const {
+    connectionId,
+    setConnectionId,
+    modelId,
+    setModelId,
+    modeId,
+    setModeId,
+    configValues: rememberedConfigValues,
+    setConfigValue,
+    accessMode,
+    setAccessMode,
+  } = useWorkspaceAgentPreferences()
+  const connections = useWorkspaceConnections()
+  const selectedConnection = connections.data?.items.find(item => item.connectionId === connectionId) ?? null
+  // Only a detected connection is inspected; a remembered one that is gone stays idle.
+  const inspect = useSelectedConnectionInspection(selectedConnection ? connectionId : null)
+  const inspected = inspect.data?.connectionId === connectionId ? inspect.data : null
+  // The picker resolves the same choice from the same input, so what is submitted is what it shows.
+  const { resolved: agentChoice } = useAgentChoice({
+    connections: connections.data?.items ?? [],
+    connectionId,
+    modelId,
+    modeId,
+    inspection: inspected,
+  })
+  const capabilities = inspected?.capabilities
+  const configOptions = configOptionsForModel(
+    capabilities?.configOptions ?? [],
+    capabilities?.models.items.find(model => model.id === agentChoice.modelId),
+  )
+  const canSubmit = Boolean(
+    selectedConnection &&
+    inspected &&
+    inspected.driverId === selectedConnection.driverId &&
+    capabilities?.openSession.support === 'supported' &&
+    capabilities.submit.support === 'supported',
+  )
+  const access = resolveAccessMode(accessMode, inspected?.accessModes)
+  const attachmentBlocked = attachments.items.some(item =>
+    item.mediaType.startsWith('image/') ? !capabilities?.promptContent?.images : !capabilities?.promptContent?.files,
+  )
+  const selectedProject = project.data?.project.isScratch ? null : (project.data?.project ?? null)
+  const projectPicker = useNewChatProjectPicker(selectedProject, !coach)
+  const archivedProject = selectedProject?.archivedAt ? selectedProject : null
+  const gitProject = Boolean(
+    projectId && selectedProject && !archivedProject && project.data?.mainCheckout.kind !== 'directory',
+  )
+  const checkout = useNewChatCheckout(projectId, project.data?.mainCheckout.id, gitProject)
+  const draftRef = useComposerDraftRef(draft)
+  const creation = useNewChatCreation({
+    coach,
+    attachments,
+    reviewComments,
+    resources,
+    draftRef,
+    draft: newChatDraft,
+    currentProject: project.data,
+    onStarted,
+  })
+  const { intent, creating, starting, error, createAndStart } = creation
+
+  const writeDraft = (text: string): void => {
+    draftRef.current = text
+    setDraft(text)
+  }
+  const appendToDraft = (addition: string): void => {
+    writeDraft(`${draftRef.current}${draftRef.current ? '\n\n' : ''}${addition}`)
+    promptRef.current?.focus()
+  }
+  const addTerminalExcerpt = (excerpt: TerminalExcerpt & { readonly label: string }): void => {
+    appendToDraft(`${excerpt.label}, lines ${excerpt.lineStart}-${excerpt.lineEnd}:\n${excerpt.text}`)
+  }
+  const referencePath = (path: string): void => {
+    const text = draftRef.current
+    writeDraft(`${text}${text && !/\s$/.test(text) ? ' ' : ''}${filePromptToken(path)}`)
+    promptRef.current?.focus()
+  }
+  const addImage = async (image: WorkspaceImageContext): Promise<void> => {
+    const separator = image.dataUrl.indexOf(',')
+    const item = await attachments.importFile({
+      name: 'workspace-screenshot.png',
+      mediaType: 'image/png',
+      data: image.dataUrl.slice(separator + 1),
+      ...(image.annotation ? { annotation: image.annotation } : {}),
+    })
+    attachments.add(item)
+    appendToDraft(image.annotation ? attachmentPromptToken(item) : `${image.text}\n\n${attachmentPromptToken(item)}`)
+  }
+  const seedPrompt = (prompt: string) => {
+    const text = prompt.slice(0, NEW_CHAT_DRAFT_MAX_LENGTH)
+    if (promptRef.current) {
+      promptRef.current.setValue(text)
+      promptRef.current.focus()
+    } else {
+      writeDraft(text)
+    }
+  }
+
+  const submit = () => {
+    const promptCommand = parseWorkspacePromptCommand(draft, [])
+    if (promptCommand?.kind === 'model') {
+      writeDraft('')
+      agentPickerRef.current?.open(promptCommand.query)
+      return
+    }
+    if (promptCommand?.kind === 'clear') return
+    const prompt = promptWithReviewComments(promptWithAttachments(draft, attachments.items), reviewComments.items)
+    if (
+      !prompt ||
+      attachmentBlocked ||
+      !selectedConnection ||
+      !canSubmit ||
+      creating ||
+      starting ||
+      !projectReady ||
+      intent
+    )
+      return
+    const nextCreation: CreationIntent = {
+      commandId: crypto.randomUUID(),
+      projectId,
+      checkoutId: projectId ? (project.data?.mainCheckout.id ?? null) : null,
+      connectionId: selectedConnection.connectionId,
+      driverId: selectedConnection.driverId,
+      modelId: agentChoice.modelId || null,
+      modeId: agentChoice.modeId || null,
+      configValues: configValuesForOptions(configOptions, rememberedConfigValues),
+      accessMode: access.mode,
+      worktree:
+        projectId && checkout.mode === 'worktree'
+          ? { commandId: crypto.randomUUID(), baseBranch: checkout.shownBranch ?? 'HEAD' }
+          : null,
+      title: taskTitleFromPrompt(prompt),
+      prompt,
+      draftValue: draft,
+      attachments: [...attachments.items],
+      startCommandId: crypto.randomUUID(),
+      terminalTarget: panelContext.target,
+      panelKey: panelContext.key,
+      reviewComments: [...reviewCommentsIncludedInPrompt(prompt, reviewComments.items)],
+    }
+    createAndStart(nextCreation)
+  }
+
+  const projectReady =
+    projectId === null
+      ? true
+      : Boolean(
+          project.data && !project.error && project.data.project.id === projectId && !project.data.project.archivedAt,
+        )
+  const keyDown = (event: globalThis.KeyboardEvent) => {
+    if (!shouldSubmitComposerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.isComposing })) return
+    event.preventDefault()
+    submit()
+  }
+  const selectProject = (projectId: ProjectId | null) => {
+    onProjectChange?.(projectId)
+    promptRef.current?.focus()
+  }
+  const permissionsChip = (
+    <ComposerPermissionsChip size="xs" mode={access.mode} options={access.options} onChange={setAccessMode} />
+  )
+
+  return (
+    <Popover open={!coach && detailsOpen && detailsMode === 'popover'} onOpenChange={setDetailsOpen}>
+      {!coach && (
+        <WorkspaceChatHeader
+          project={selectedProject?.name ?? 'No project'}
+          title="New chat"
+          terminalOpen={terminal.open}
+          onToggleTerminal={terminal.toggle}
+          panelOpen={panel.open}
+          onTogglePanel={panel.toggle}
+          detailsOpen={detailsOpen}
+          detailsMode={detailsMode}
+          onToggleDetails={toggleDetails}
+        />
+      )}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div
+          ref={measureContainer}
+          className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${!coach && panel.maximized ? 'min-[980px]:hidden' : ''}`}
+        >
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div
+              className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+              style={!coach && detailsOpen && detailsMode === 'inline' ? CONVERSATION_DETAILS_LANE_STYLE : undefined}
+            >
+              <div className="flex min-h-0 flex-1 scrollbar-gutter-stable items-center-safe justify-center overflow-auto py-8 ps-4 pe-[calc(1rem+var(--chat-lane-inset-end,0px))]">
+                <section className="max-w-chat w-full" aria-label="New chat">
+                  {coach && <coach.Welcome onSeed={seedPrompt} disabled={creating || starting || Boolean(intent)} />}
+                  {!coach && (
+                    <div className="mb-8 flex flex-col items-center gap-2 text-center">
+                      {projectId && selectedProject && !archivedProject ? (
+                        <>
+                          <h2 className="flex w-full flex-wrap items-baseline justify-center gap-x-2 text-2xl font-normal tracking-tight sm:text-3xl">
+                            <span>What should we build in</span>
+                            <WorkspaceProjectPicker
+                              projectId={projectId}
+                              label={selectedProject.name}
+                              projects={projectPicker.projects}
+                              hasMore={projectPicker.hasMore}
+                              disabled={creating || starting}
+                              onSelect={selectProject}
+                              onLoadMore={projectPicker.loadMore}
+                              onRefresh={projectPicker.refresh}
+                            />
+                            <span>?</span>
+                          </h2>
+                          <button
+                            type="button"
+                            disabled={creating || starting}
+                            className="text-muted-foreground hover:text-foreground rounded text-sm outline-none focus-visible:ring-2"
+                            onClick={() => selectProject(null)}
+                          >
+                            or start without a project
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <h2 className="text-2xl font-normal tracking-tight sm:text-3xl">What should we work on?</h2>
+                          <div className="text-muted-foreground text-sm">
+                            <WorkspaceProjectPicker
+                              projectId={null}
+                              label="No project"
+                              projects={projectPicker.projects}
+                              hasMore={projectPicker.hasMore}
+                              disabled={creating || starting}
+                              onSelect={selectProject}
+                              onLoadMore={projectPicker.loadMore}
+                              onRefresh={projectPicker.refresh}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  <ComposerRoot
+                    scope={{ projectId, connectionId }}
+                    value={draft}
+                    onChange={writeDraft}
+                    onKeyDown={keyDown}
+                    maxLength={NEW_CHAT_DRAFT_MAX_LENGTH}
+                    attachments={attachments}
+                    mentions={coach ? 'no-files' : 'all'}
+                    inputRef={promptRef}
+                    agentPickerRef={agentPickerRef}
+                    reviewOwnerKey={coach ? undefined : panelContext.key}
+                    onOpenFile={coach ? undefined : panel.openFile}
+                    autoFocus
+                  >
+                    <ComposerInput>
+                      <ComposerAgentPicker
+                        connections={connections.data?.items ?? []}
+                        connectionId={connectionId}
+                        modelId={modelId}
+                        modeId={modeId}
+                        configValues={rememberedConfigValues}
+                        inspection={inspected}
+                        pending={inspect.pending}
+                        access={{ ...access, onChange: setAccessMode }}
+                        onConnectionChange={setConnectionId}
+                        onModelChange={id => {
+                          setModelId(id, inspected?.capabilities.configOptions ?? [])
+                          setModeId('')
+                        }}
+                        onModeChange={setModeId}
+                        onConfigValueChange={setConfigValue}
+                      />
+                      <ComposerActions>
+                        <ComposerSendButton
+                          disabled={
+                            !promptWithReviewComments(
+                              promptWithAttachments(draft, attachments.items),
+                              reviewComments.items,
+                            ) ||
+                            attachmentBlocked ||
+                            !canSubmit ||
+                            creating ||
+                            starting ||
+                            !projectReady ||
+                            Boolean(intent)
+                          }
+                          onClick={submit}
+                        />
+                      </ComposerActions>
+                    </ComposerInput>
+                    <ComposerContextStrip>
+                      {gitProject ? (
+                        <ComposerCheckoutStrip
+                          mode={checkout.mode}
+                          onModeChange={checkout.chooseMode}
+                          branch={checkout.shownBranch}
+                          branches={checkout.branches.data}
+                          pending={checkout.switchPending}
+                          disabled={creating || starting || checkout.switchPending}
+                          onBranchSelect={checkout.selectBranch}
+                          error={checkout.branches.error}
+                          trailing={permissionsChip}
+                        />
+                      ) : (
+                        <div className="ms-auto">{permissionsChip}</div>
+                      )}
+                    </ComposerContextStrip>
+                  </ComposerRoot>
+                  {attachmentBlocked && <ComposerAttachmentNotice />}
+                  {inspected && !canSubmit && (
+                    <p className="text-muted-foreground mt-3 text-center text-xs" role="status">
+                      This agent cannot start a conversation with the selected setup.
+                    </p>
+                  )}
+                  {(error || inspect.error) && (
+                    <div className="mt-3 flex items-center justify-center gap-2 text-sm" role="alert">
+                      <span className="text-destructive">{error ?? inspect.error}</span>
+                      {intent && !creating && (
+                        <Button type="button" size="sm" variant="outline" onClick={creation.retry}>
+                          Retry
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {(projectPicker.error || connections.error || project.error) && (
+                    <p className="text-destructive mt-3 text-center text-sm" role="alert">
+                      {projectPicker.error || connections.error || project.error}
+                    </p>
+                  )}
+                  {archivedProject && (
+                    <div className="mt-3 flex items-center justify-center gap-2 text-sm" role="status">
+                      <span>This Project is archived.</span>
+                      <Button type="button" size="sm" variant="outline" onClick={() => onProjectChange?.(null)}>
+                        Continue with No project
+                      </Button>
+                    </div>
+                  )}
+                </section>
+              </div>
+              {!coach && (
+                <WorkspaceConversationDetails
+                  open={detailsOpen}
+                  mode={detailsMode}
+                  projectId={projectReady ? (projectId ?? undefined) : undefined}
+                  checkoutId={project.data?.mainCheckout.id}
+                  workspacePath={project.data?.mainCheckout.path}
+                  isScratch={!selectedProject}
+                  onOpenFiles={() => panel.openSurface('files')}
+                  onOpenDiff={diffAvailable && checkout.mode === 'local' ? () => panel.openSurface('diff') : undefined}
+                  onOpenPullRequests={() => panel.openSurface('pull-requests')}
+                  checkoutControls={
+                    gitProject ? (
+                      <CheckoutStrip
+                        layout="details"
+                        workspacePath={project.data?.mainCheckout.path}
+                        mode={checkout.mode}
+                        onModeChange={checkout.chooseMode}
+                        branch={checkout.shownBranch}
+                        branches={checkout.branches.data}
+                        pending={checkout.switchPending}
+                        disabled={creating || starting || checkout.switchPending}
+                        onBranchSelect={checkout.selectBranch}
+                        error={checkout.branches.error}
+                      />
+                    ) : undefined
+                  }
+                />
+              )}
+            </div>
+            {!coach && (
+              <WorkspaceTerminalDrawer
+                target={panelContext.target}
+                open={terminal.open}
+                onOpenLink={url => resources.openBrowser(url)}
+                onAddToChat={addTerminalExcerpt}
+              />
+            )}
+          </div>
+        </div>
+        {!coach && (
+          <WorkspacePanelHost
+            projectId={projectReady ? (projectId ?? undefined) : undefined}
+            diffAvailable={diffAvailable}
+            panel={panel}
+            resources={resources}
+            ownerKey={panelContext.key}
+            terminalTarget={panelContext.target}
+            onToggleTerminal={terminal.toggle}
+            onAddImage={addImage}
+            onReferenceText={appendToDraft}
+            onReferencePath={referencePath}
+            onAddToChat={addTerminalExcerpt}
+          />
+        )}
+      </div>
+    </Popover>
+  )
+}

@@ -8,7 +8,7 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import { TerminalRpcError } from '@/shared/rpc/terminal.js'
 import {
   type DraftTerminalTarget,

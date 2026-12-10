@@ -1,11 +1,11 @@
 'use client'
 
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
 import * as React from 'react'
-import { DayPicker, getDefaultClassNames, type DayButton, type Locale } from 'react-day-picker'
+import { type DayButton, DayPicker, getDefaultClassNames, type Locale } from 'react-day-picker'
 
-import { cn } from '@/renderer/shared/lib/utils'
 import { Button, buttonVariants } from '@/renderer/components/ui/button'
-import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon } from 'lucide-react'
+import { cn } from '@/renderer/platform/lib/utils'
 
 // Module constants: React Compiler cannot compile a String.raw template whose cooked and raw values differ.
 const RTL_NEXT_ICON = String.raw`rtl:**:[.rdp-button\_next>svg]:rotate-180`

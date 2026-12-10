@@ -58,7 +58,7 @@ function stateProbePlugin() {
     enforce: 'post',
     transform(code, id) {
       const normalizedId = id.replaceAll('\\', '/')
-      if (!normalizedId.endsWith('/src/renderer/app/renderer-runtime.ts')) return null
+      if (!normalizedId.endsWith('/src/renderer/platform/renderer-runtime.ts')) return null
 
       return `${code}
 

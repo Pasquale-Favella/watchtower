@@ -1,8 +1,8 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 
-import { querySnapshot } from '@/renderer/stores/hooks/use-remote-query'
-import { useScanning } from '@/renderer/stores/hooks/use-scan-store'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+import { querySnapshot } from '@/renderer/platform/hooks/use-remote-query'
+import { useScanning } from '@/renderer/platform/hooks/use-scan-store'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 import { orbControls } from '@/renderer/orb/native-shell.js'
 import {

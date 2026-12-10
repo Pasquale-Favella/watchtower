@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useRef, useState } from 'react'
 
-import { Markdown } from '@/renderer/components/Markdown'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
 import {
@@ -19,18 +19,18 @@ import {
   QuestionnaireProgress,
   QuestionnaireSubmit,
   QuestionnaireTitle,
-} from '@/renderer/components/ui/questionnaire'
-import { cn } from '@/renderer/shared/lib/utils'
+} from '@/renderer/components/blocks/questionnaire'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { AgentRequest, AgentRequestDecision } from '@/shared/schemas/execution.js'
 
-import { questionAnswerLabels, questionDecision, type ResponseDeliveryState } from '../request-controls.js'
+import { questionAnswerLabels, questionDecision, type ResponseDeliveryState } from './request-controls.js'
 import {
   chooseQuestionOption,
   questionCustomAnswer,
   questionProgress,
   readQuestionDraft,
   setQuestionCustomAnswer,
-} from '../request-drawer-state.js'
+} from './request-drawer-state.js'
 import { useQuestionAutoAdvance, useQuestionDigitShortcuts, useQuestionDraftMemory } from './question-form-hooks.js'
 
 const AUTO_ADVANCE_MS = 200

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { activeGoalControl, parseWorkspacePromptCommand } from '@/renderer/features/workspace/prompt-command.js'
+import { activeGoalControl, parseWorkspacePromptCommand } from '@/renderer/features/workspace/prompt/prompt-command.js'
 
 describe('Workspace prompt commands', () => {
   it('recognizes clear without arguments and model queries', () => {

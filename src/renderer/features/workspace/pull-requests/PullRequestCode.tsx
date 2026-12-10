@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
 
-import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
-import { SegTabs } from '@/renderer/components/SegTabs'
-import { LoadingRegion, SkeletonCode } from '@/renderer/components/skeletons'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
+import { LoadingRegion, SkeletonCode } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { WorkspacePullRequestDetail } from '@/shared/schemas/workspace-pull-requests.js'
 

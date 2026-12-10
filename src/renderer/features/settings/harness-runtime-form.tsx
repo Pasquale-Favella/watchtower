@@ -3,13 +3,13 @@ import { useState } from 'react'
 import { Input } from '@/renderer/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Switch } from '@/renderer/components/ui/switch'
+import { configFieldSwitch, configFieldText, configSecretStored } from '@/renderer/features/harnesses/public'
 import type { HarnessConfigFormField, HarnessInstanceConfigView } from '@/shared/schemas/harness-driver-config.js'
 import { harnessConfigFormFields } from '@/shared/schemas/harness-driver-config.js'
 import type { HarnessDriver, HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
 import { DraftInput, DraftTextarea, InlineError } from './harness-pane-parts'
-import { configFieldSwitch, configFieldText, configSecretStored } from './harness-state'
 import {
   SettingsRow,
   SettingsRowContent,

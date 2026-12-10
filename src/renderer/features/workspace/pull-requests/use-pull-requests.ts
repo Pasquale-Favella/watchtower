@@ -8,9 +8,9 @@ import {
   selectSettingsGroupAtom,
   selectSettingsPaneAtom,
   setSettingsOpenAtom,
-} from '@/renderer/features/settings/dialog-atoms.js'
-import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
-import { openExternalAtom } from '@/renderer/shared/lib/native-capabilities.js'
+} from '@/renderer/platform/atoms/settings-dialog-atoms.js'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { openExternalAtom } from '@/renderer/platform/lib/native-capabilities.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
@@ -23,7 +23,7 @@ import {
   pullRequestListQueryAtom,
   type PullRequestReadAtom,
   pullRequestThreadsQueryAtom,
-} from './atoms.js'
+} from './pull-request-atoms.js'
 import type { PullRequestCommand, PullRequestInput } from './lib.js'
 import { pullRequestPollAtom, pullRequestsKey, refreshPullRequestsAtom } from './pull-request-refresh-atoms.js'
 

@@ -4,11 +4,11 @@ import { type ComponentProps, useId, useMemo, useRef, useState } from 'react'
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 import { CHAT_DRAG_TYPE, chatLinkToken, chatMentionTarget, readChatDragData } from '@/shared/chat-links.js'
 
-import { useWorkspaceConnections } from '../connection-hooks.js'
-import { useResolvePromptReference } from '../prompt-context-hooks.js'
+import { useWorkspaceConnections } from '../connections/connection-hooks.js'
+import { useResolvePromptReference } from '../prompt/prompt-context-hooks.js'
 import {
   commandPromptToken,
   continuePromptList,
@@ -18,13 +18,13 @@ import {
   promptTrigger,
   skillPromptToken,
   visiblePromptAttachments,
-} from '../prompt-editor.js'
-import { backspacePromptCodeFence, continuePromptCodeFence, indentPromptBlock } from '../prompt-markdown.js'
-import { promptSkillScopeLabel } from '../prompt-search.js'
-import { PromptAttachmentChip } from '../PromptAttachmentChip.js'
-import { PromptMentionResult } from '../PromptMentionResult.js'
+} from '../prompt/prompt-editor.js'
+import { backspacePromptCodeFence, continuePromptCodeFence, indentPromptBlock } from '../prompt/prompt-markdown.js'
+import { promptSkillScopeLabel } from '../prompt/prompt-search.js'
+import { PromptAttachmentChip } from '../prompt/PromptAttachmentChip.js'
+import { PromptMentionResult } from '../prompt/PromptMentionResult.js'
 import { ReviewCommentChips } from '../review/ReviewCommentChips.js'
-import { WorkspacePromptEditor } from '../WorkspacePromptEditor.js'
+import { WorkspacePromptEditor } from '../prompt/WorkspacePromptEditor.js'
 import { useComposer } from './composer-context.js'
 import { usePromptHistoryRecall } from './use-prompt-history-recall.js'
 import { usePromptMenu } from './use-prompt-menu.js'

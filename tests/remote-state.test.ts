@@ -9,11 +9,11 @@ import { RpcClientDefect, RpcClientError } from 'effect/rpc/RpcClientError'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { RemoteBoundary } from '../src/renderer/components/RemoteBoundary.js'
-import type { Remote } from '../src/renderer/shared/lib/remote.js'
-import { isolatedCommand } from '../src/renderer/stores/atoms/rpc-command.js'
-import { createRpcQuerySlot } from '../src/renderer/stores/atoms/rpc-query.js'
-import { querySnapshot, remoteOf, useRemoteQuery } from '../src/renderer/stores/hooks/use-remote-query.js'
+import { RemoteBoundary } from '../src/renderer/components/blocks/RemoteBoundary.js'
+import { isolatedCommand } from '../src/renderer/platform/atoms/rpc-command.js'
+import { createRpcQuerySlot } from '../src/renderer/platform/atoms/rpc-query.js'
+import { querySnapshot, remoteOf, useRemoteQuery } from '../src/renderer/platform/hooks/use-remote-query.js'
+import type { Remote } from '../src/renderer/platform/lib/remote.js'
 import { describe, expect, it } from './support/effect.js'
 
 const disconnected = () =>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { messageAttachmentLayout } from '@/renderer/features/workspace/message-attachment-layout.js'
-import { attachmentPromptToken } from '@/renderer/features/workspace/prompt-editor.js'
+import { messageAttachmentLayout } from '@/renderer/features/workspace/prompt/message-attachment-layout.js'
+import { attachmentPromptToken } from '@/renderer/features/workspace/prompt/prompt-editor.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
 
 const image: PromptAttachment = {

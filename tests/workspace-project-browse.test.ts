@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { browseDirectories } from '@/platform/electron/main/workspace/directory-browse.js'
-import { displayShortcut, displayShortcutText } from '@/renderer/app/shortcuts'
 import {
   ADD_ACTION_HINTS,
   ADD_ACTION_LABELS,
@@ -32,7 +31,8 @@ import {
   paletteMoveTarget,
   projectSources,
   resolveBrowseTarget,
-} from '@/renderer/features/workspace/project-browse-state.js'
+} from '@/renderer/features/workspace/projects/project-browse-state.js'
+import { displayShortcut, displayShortcutText } from '@/renderer/platform/shortcuts'
 
 const entry = (name: string) => ({ name, fullPath: `C:\\src\\${name}` })
 

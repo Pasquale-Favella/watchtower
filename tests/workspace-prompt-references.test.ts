@@ -13,7 +13,7 @@ import {
   searchMentionModels,
   searchMentionTasks,
 } from '@/platform/electron/main/workspace/prompt-references.js'
-import { collectPromptInlineTokens } from '@/renderer/features/workspace/prompt-tokens.js'
+import { collectPromptInlineTokens } from '@/renderer/features/workspace/prompt/prompt-tokens.js'
 import {
   agentRunIdSchema,
   conversationIdSchema,

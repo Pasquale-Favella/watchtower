@@ -302,4 +302,4 @@ Lint: none, check by hand.
 - `docs/adr/0036-effect-renderer-composition.md` (store hooks, no mirroring, React keeps interaction-local state)
 - `docs/development.md` (renderer state guidance, "Components retain local interaction state")
 - `eslint.config.mjs`, `tests/lint-boundaries.test.ts`
-- `src/renderer/app/renderer-root.tsx`, `src/renderer/features/workspace/WorkspaceView.tsx`, `src/renderer/features/workspace/WorkspaceConversation.tsx`, `src/renderer/features/workspace/side-chat/SideChatPane.tsx`, `src/renderer/features/workspace/right-panel/WorkspaceRightPanel.tsx`
+- `src/renderer/app/renderer-root.tsx`, `src/renderer/features/workspace/WorkspaceView.tsx`, `src/renderer/features/workspace/conversation/WorkspaceConversation.tsx`, `src/renderer/features/workspace/side-chat/SideChatPane.tsx`, `src/renderer/features/workspace/right-panel/WorkspaceRightPanel.tsx`

@@ -10,7 +10,7 @@ import {
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
-import { WorkspaceFileIcon } from '../WorkspaceFileIcon.js'
+import { WorkspaceFileIcon } from '../file-icons/WorkspaceFileIcon.js'
 import { useCheckoutDirectory } from './use-checkout-inspection.js'
 
 interface Props {

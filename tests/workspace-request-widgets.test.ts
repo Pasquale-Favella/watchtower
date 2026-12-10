@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { RequestToolDetails } from '../src/renderer/features/workspace/request-tool-details.js'
+import { RequestToolDetails } from '../src/renderer/features/workspace/requests/request-tool-details.js'
 import type { AgentRequest } from '../src/shared/schemas/execution.js'
 
 const baseRequest: AgentRequest = {

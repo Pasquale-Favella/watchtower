@@ -1,7 +1,7 @@
 import { type RefObject, useState } from 'react'
 
-import { type PromptStashEntry, readPromptStash, writePromptStash } from '../prompt-stash.js'
-import type { PromptInputHandle } from '../WorkspacePromptEditor.js'
+import { type PromptStashEntry, readPromptStash, writePromptStash } from '../prompt/prompt-stash.js'
+import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
 import type { PromptAttachments } from './composer-types.js'
 
 const PROMPT_STASH_STORAGE_KEY = 'watchtower.workspace.prompt-stash.v1'

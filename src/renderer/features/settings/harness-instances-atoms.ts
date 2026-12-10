@@ -1,6 +1,6 @@
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
-import { updateHarnessSettings } from '@/renderer/features/settings/harness-settings-atoms'
+import { updateHarnessSettings } from '@/renderer/features/harnesses/public'
 import { DEFAULT_INSTANCE_DRIVERS, type HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 import {
   type HarnessInstanceConfig,

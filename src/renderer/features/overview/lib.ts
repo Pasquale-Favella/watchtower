@@ -1,5 +1,4 @@
-import { formatConverted, type ActiveCurrency } from '@/renderer/shared/lib/currency'
-
+import { type ActiveCurrency, formatConverted } from '@/renderer/platform/lib/currency'
 import type { OverviewPayload } from '@/shared/schemas/overview.js'
 
 /** Overview helpers shared by its components and the background orb. */

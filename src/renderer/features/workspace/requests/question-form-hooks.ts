@@ -2,13 +2,13 @@ import { type RefObject, useCallback, useEffect, useEffectEvent, useRef } from '
 
 import type { AgentRequest } from '@/shared/schemas/execution.js'
 
-import type { ResponseDeliveryState } from '../request-controls.js'
+import type { ResponseDeliveryState } from './request-controls.js'
 import {
   digitShortcutIndex,
   forgetQuestionDraft,
   type QuestionDraft,
   rememberQuestionDraft,
-} from '../request-drawer-state.js'
+} from './request-drawer-state.js'
 
 function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && Boolean(target.closest('input, textarea, select, [contenteditable="true"]'))

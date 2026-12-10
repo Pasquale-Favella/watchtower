@@ -8,7 +8,7 @@ import {
   lastAnalyticsDestinationAtom,
   readStoredAppVertical,
   syncAppVerticalFromRouteAtom,
-} from '../src/renderer/stores/atoms/app-vertical.js'
+} from '../src/renderer/platform/atoms/app-vertical-atoms.js'
 
 describe('app vertical atoms', () => {
   it('starts in Workspace and remembers the Analytics return route independently', () => {
