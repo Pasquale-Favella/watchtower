@@ -30,15 +30,26 @@ import {
   AgentDriver,
   type AgentDriverConnection,
   type AgentDriverConnectOptions,
-  AgentDriverError,
+  type AgentDriverFailure,
+  type AgentDriverFailureClass,
+  type AgentDriverOperation,
   type AgentDriverSession,
   type AgentSessionContext,
   type AgentTurnInput,
   type DeliveryOutcome,
   type InterruptAcknowledgement,
+  AuthenticationRequiredError,
+  DriverDisconnectedError,
+  DriverTimeoutError,
+  DriverUnavailableError,
+  InvalidDriverStateError,
+  isAgentDriverFailure,
   type NativeSessionReference,
+  OutcomeUncertainError,
+  ProtocolError,
   UnsupportedAgentOperation,
 } from '@/core/ports/agent-driver.js'
+import { driverFailures } from '@/infrastructure/agent-harnesses/drivers/driver-failure.js'
 import { type JsonRpcTransport, spawnJsonRpcStdio } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { attachmentText } from '@/infrastructure/agent-harnesses/drivers/prompt-content.js'
 import {
@@ -143,7 +154,7 @@ export interface AcpDriverFactoryOptions {
 
 export type AcpTransportFactory = (
   options: AgentDriverConnectOptions,
-) => Effect.Effect<JsonRpcTransport, AgentDriverError, Scope.Scope>
+) => Effect.Effect<JsonRpcTransport, AgentDriverFailure, Scope.Scope>
 
 export interface AcpDriverDependencies {
   readonly transportFactory: AcpTransportFactory
@@ -156,7 +167,7 @@ type ConnectionRunner = <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
 interface AcpRunChannel {
   readonly runId: AgentRunId
   readonly events: RunChannel
-  failure?: AgentDriverError | undefined
+  failure?: AgentDriverFailure | undefined
   ended: boolean
   submitted: boolean
   consumerAttached: boolean
@@ -227,7 +238,7 @@ interface AcpSessionState {
   modelState?: AcpSessionModelState | undefined
   acceptRequests: boolean
   closed: boolean
-  poison: (error: AgentDriverError) => Effect.Effect<void>
+  poison: (error: AgentDriverFailure) => Effect.Effect<void>
 }
 
 interface AcpStateRef {
@@ -257,21 +268,22 @@ interface AcpConnectionState {
   transportClosed: boolean
 }
 
-function toDriverError(
+const driverFailure = driverFailures('acp')
+
+/** Classifies an ACP SDK rejection: the two JSON-RPC codes ACP defines map to their kind, anything else to `Fallback`. */
+function toDriverFailure(
+  operation: AgentDriverOperation,
   error: unknown,
-  fallback: ConstructorParameters<typeof AgentDriverError>[0]['code'] = 'protocol-error',
-): AgentDriverError {
-  if (error instanceof AgentDriverError) return error
-  if (error instanceof RequestError && error.code === -32000) {
-    return new AgentDriverError({ code: 'authentication-required', message: 'ACP agent requires authentication.' })
-  }
-  if (error instanceof RequestError && error.code === -32800) {
-    return new AgentDriverError({
-      code: 'disconnected',
-      message: 'ACP request was cancelled or the connection closed.',
-    })
-  }
-  return new AgentDriverError({ code: fallback, message: 'ACP operation failed before its outcome was confirmed.' })
+  Fallback: AgentDriverFailureClass = ProtocolError,
+): AgentDriverFailure {
+  if (isAgentDriverFailure(error)) return error
+  // -32000: the agent requires authentication.
+  if (error instanceof RequestError && error.code === -32000)
+    return driverFailure(AuthenticationRequiredError, operation, error)
+  // -32800: the request was cancelled or the connection closed.
+  if (error instanceof RequestError && error.code === -32800)
+    return driverFailure(DriverDisconnectedError, operation, error)
+  return driverFailure(Fallback, operation, error)
 }
 
 function unsupported(
@@ -446,7 +458,7 @@ function emptyEventChannel(runId: AgentRunId): Effect.Effect<AcpRunChannel, neve
   }))
 }
 
-function failChannel(channel: AcpRunChannel, error: AgentDriverError): Effect.Effect<void> {
+function failChannel(channel: AcpRunChannel, error: AgentDriverFailure): Effect.Effect<void> {
   return Effect.gen(function* () {
     if (channel.ended) return
     channel.failure = error
@@ -463,16 +475,10 @@ function endChannel(channel: AcpRunChannel): Effect.Effect<void> {
   })
 }
 
-function makeRunChannelStream(channel: AcpRunChannel): Stream.Stream<AgentDriverEvent, AgentDriverError> {
+function makeRunChannelStream(channel: AcpRunChannel): Stream.Stream<AgentDriverEvent, AgentDriverFailure> {
   return Stream.unwrap(
     Effect.sync(() => {
-      if (channel.consumerAttached)
-        return Stream.fail(
-          new AgentDriverError({
-            code: 'invalid-state',
-            message: 'ACP run events have a single application ingestor.',
-          }),
-        )
+      if (channel.consumerAttached) return Stream.fail(driverFailure(InvalidDriverStateError, 'events'))
       channel.consumerAttached = true
       return runChannelEvents(channel.events).pipe(
         Stream.ensuring(
@@ -492,9 +498,7 @@ function guardFrameSize(input: ReadableStream<Uint8Array>): ReadableStream<Uint8
       for (const byte of chunk) {
         if (byte === 10) frameBytes = 0
         else if (++frameBytes > MAX_FRAME_BYTES) {
-          controller.error(
-            new AgentDriverError({ code: 'protocol-error', message: 'ACP frame exceeded the configured byte limit.' }),
-          )
+          controller.error(driverFailure(ProtocolError, 'events'))
           return
         }
       }
@@ -507,10 +511,7 @@ function guardFrameSize(input: ReadableStream<Uint8Array>): ReadableStream<Uint8
 function recordReplay(state: AcpSessionState, event: AgentDriverEvent): void {
   const bytes = eventBytes(event)
   if (state.replay.length >= MAX_REPLAY_EVENTS || state.replayBytes + bytes > MAX_REPLAY_BYTES) {
-    throw new AgentDriverError({
-      code: 'protocol-error',
-      message: 'ACP session history replay exceeded its bounded buffer.',
-    })
+    throw driverFailure(ProtocolError, 'loadSession')
   }
   state.eventSequence += 1
   const cursor = `${REPLAY_CURSOR_PREFIX}${state.eventSequence}`
@@ -522,11 +523,14 @@ function recordReplay(state: AcpSessionState, event: AgentDriverEvent): void {
  * Records an event in the history replay while a session loads, otherwise offers it to the active run. An event past
  * the run's bounded buffer fails the run and poisons the connection.
  */
-function emitEvent(state: AcpSessionState, event: AgentDriverEvent): Effect.Effect<void, AgentDriverError> {
+function emitEvent(state: AcpSessionState, event: AgentDriverEvent): Effect.Effect<void, AgentDriverFailure> {
   return Effect.gen(function* () {
-    if (state.closed) return yield* new AgentDriverError({ code: 'disconnected', message: 'ACP session is closed.' })
+    if (state.closed) return yield* driverFailure(DriverDisconnectedError, 'events')
     if (state.replaying) {
-      yield* Effect.try({ try: () => recordReplay(state, event), catch: error => toDriverError(error) })
+      yield* Effect.try({
+        try: () => recordReplay(state, event),
+        catch: error => toDriverFailure('loadSession', error),
+      })
       return
     }
     const activeRun = state.activeRun
@@ -534,10 +538,7 @@ function emitEvent(state: AcpSessionState, event: AgentDriverEvent): Effect.Effe
     const channel = activeRun.channel
     const offered = yield* offerRunEvent(channel.events, event)
     if (offered === 'count-exceeded' || offered === 'bytes-exceeded') {
-      const error = new AgentDriverError({
-        code: 'protocol-error',
-        message: 'ACP event buffer exceeded its bounded capacity.',
-      })
+      const error = driverFailure(ProtocolError, 'events')
       yield* failChannel(channel, error)
       yield* state.poison(error)
       return yield* error
@@ -563,7 +564,7 @@ function selectSessionOptions(
     readonly models?: AcpSessionModelState | null
   },
   customModelIds: readonly string[] = [],
-): Effect.Effect<ReadonlyArray<SessionConfigOption>, AgentDriverError | UnsupportedAgentOperation> {
+): Effect.Effect<ReadonlyArray<SessionConfigOption>, AgentDriverFailure | UnsupportedAgentOperation> {
   return Effect.gen(function* () {
     let configOptions = optionsForSession(response)
     const sessionDefaults = configOptions
@@ -584,14 +585,14 @@ function selectSessionOptions(
               configId: configModel.id,
               value: context.modelId as never,
             }),
-          catch: error => toDriverError(error),
+          catch: error => toDriverFailure('openSession', error),
         })
         configOptions = updated.configOptions?.length ? updated.configOptions : configOptions
       } else if ((nativeModel || custom) && typeof client.unstable_setSessionModel === 'function') {
         yield* Effect.tryPromise({
           try: () =>
             client.unstable_setSessionModel({ sessionId: sessionId as never, modelId: context.modelId as never }),
-          catch: error => toDriverError(error),
+          catch: error => toDriverFailure('openSession', error),
         })
       } else {
         return yield* unsupported('openSession', 'Requested model is not present in the ACP session catalog.')
@@ -616,13 +617,13 @@ function selectSessionOptions(
               configId: configuredMode.id,
               value: context.modeId as never,
             }),
-          catch: error => toDriverError(error),
+          catch: error => toDriverFailure('openSession', error),
         })
         configOptions = updated.configOptions?.length ? updated.configOptions : configOptions
       } else if (nativeMode) {
         yield* Effect.tryPromise({
           try: () => client.setSessionMode({ sessionId: sessionId as never, modeId: context.modeId as never }),
-          catch: error => toDriverError(error),
+          catch: error => toDriverFailure('openSession', error),
         })
       } else {
         return yield* unsupported('openSession', 'Requested mode is not present in the ACP session catalog.')
@@ -638,7 +639,7 @@ function selectSessionOptions(
         }
         yield* Effect.tryPromise({
           try: () => client.setSessionMode({ sessionId: sessionId as never, modeId: value as never }),
-          catch: error => toDriverError(error),
+          catch: error => toDriverFailure('openSession', error),
         })
         continue
       }
@@ -652,7 +653,7 @@ function selectSessionOptions(
       }
       const updated = yield* Effect.tryPromise({
         try: () => client.setSessionConfigOption({ sessionId: sessionId as never, configId, value: value as never }),
-        catch: error => toDriverError(error),
+        catch: error => toDriverFailure('openSession', error),
       })
       if (updated.configOptions?.length) configOptions = updated.configOptions
     }
@@ -898,7 +899,10 @@ function releaseActiveRun(state: AcpSessionState, active: ActiveRun): Effect.Eff
   })
 }
 
-function closeAcpConnection(connection: AcpConnectionState, deadlineMs: number): Effect.Effect<void, AgentDriverError> {
+function closeAcpConnection(
+  connection: AcpConnectionState,
+  deadlineMs: number,
+): Effect.Effect<void, AgentDriverFailure> {
   return Effect.gen(function* () {
     if (connection.transportClosed) return
     connection.closed = true
@@ -912,21 +916,20 @@ function closeAcpConnection(connection: AcpConnectionState, deadlineMs: number):
         const result = yield* Effect.gen(function* () {
           yield* Effect.tryPromise({
             try: () => connection.connection.cancel({ sessionId: session.nativeSessionId as never }),
-            catch: error => toDriverError(error),
+            catch: error => toDriverFailure('close', error),
           }).pipe(Effect.ignore)
           yield* Effect.promise(() => active.completion)
         }).pipe(Effect.interruptible, Effect.timeoutOption(`${Math.max(0, deadlineMs)} millis`))
         if (result._tag === 'None') {
-          yield* failChannel(
-            active.channel,
-            new AgentDriverError({ code: 'timeout', message: 'ACP prompt did not drain before connection close.' }),
-          )
+          yield* failChannel(active.channel, driverFailure(DriverTimeoutError, 'close'))
         }
       }
       session.closed = true
     }
     connection.transportClosed = true
-    yield* connection.transport.close(deadlineMs).pipe(Effect.mapError(error => toDriverError(error, 'disconnected')))
+    yield* connection.transport
+      .close(deadlineMs)
+      .pipe(Effect.mapError(error => toDriverFailure('close', error, DriverDisconnectedError)))
   })
 }
 
@@ -935,8 +938,6 @@ function sessionInterface(
   connection: AcpConnectionState,
   state: AcpSessionState,
 ): AgentDriverSession {
-  const errorStream = (code: ConstructorParameters<typeof AgentDriverError>[0]['code'], message: string) =>
-    Stream.fail(new AgentDriverError({ code, message }))
   return {
     identity: state.identity,
     get capabilities() {
@@ -944,10 +945,8 @@ function sessionInterface(
     },
     events: (runId, afterCursor) => {
       if (afterCursor !== undefined) {
-        return errorStream(
-          'outcome-uncertain',
-          'ACP cannot resume a live turn from an event cursor; use the application event store.',
-        )
+        // ACP cannot resume a live turn from an event cursor; the application event store replays it.
+        return Stream.fail(driverFailure(OutcomeUncertainError, 'events'))
       }
       return Stream.unwrap(
         Effect.gen(function* () {
@@ -955,12 +954,7 @@ function sessionInterface(
           if (!channel) {
             const preparedCount = Array.from(state.queues.values()).filter(candidate => !candidate.submitted).length
             if (preparedCount >= MAX_PREPARED_CHANNELS) {
-              return Stream.fail(
-                new AgentDriverError({
-                  code: 'invalid-state',
-                  message: 'ACP prepared event channel limit has been reached.',
-                }),
-              )
+              return Stream.fail(driverFailure(InvalidDriverStateError, 'events'))
             }
             channel = yield* emptyEventChannel(runId)
             state.queues.set(runId, channel)
@@ -997,9 +991,10 @@ function sessionInterface(
               yield* emitEvent(state, { kind: 'turnInterrupted' }).pipe(Effect.ignore)
               yield* endChannel(active.channel)
             } else {
-              const error = toDriverError(
+              const error = toDriverFailure(
+                'submit',
                 promptError ?? new Error('ACP submit fiber ended before native prompt completion.'),
-                'outcome-uncertain',
+                OutcomeUncertainError,
               )
               yield* failChannel(active.channel, error)
             }
@@ -1009,21 +1004,11 @@ function sessionInterface(
         void connection.runPromise(finalize).catch(() => undefined)
       }
       const submitEffect = Effect.gen(function* () {
-        if (state.closed || connection.closed)
-          return yield* new AgentDriverError({ code: 'disconnected', message: 'ACP connection is closed.' })
-        if (input.runId.length === 0)
-          return yield* new AgentDriverError({ code: 'invalid-state', message: 'Run identity is required.' })
-        if (state.activeRun)
-          return yield* new AgentDriverError({
-            code: 'invalid-state',
-            message: 'This ACP session already has an active prompt.',
-          })
+        if (state.closed || connection.closed) return yield* driverFailure(DriverDisconnectedError, 'submit')
+        if (input.runId.length === 0) return yield* driverFailure(InvalidDriverStateError, 'submit')
+        if (state.activeRun) return yield* driverFailure(InvalidDriverStateError, 'submit')
         let channel = state.queues.get(input.runId)
-        if (channel?.submitted)
-          return yield* new AgentDriverError({
-            code: 'invalid-state',
-            message: 'An ACP Run ID cannot be submitted twice.',
-          })
+        if (channel?.submitted) return yield* driverFailure(InvalidDriverStateError, 'submit')
         const content = yield* mapPromptContent(input, state.liveCapabilities.promptContent?.images === true)
         const prompt = input.messages[0]?.content ?? ''
         const pendingGuidance = state.endpointInstructionsPending
@@ -1063,7 +1048,7 @@ function sessionInterface(
         )
         const result = yield* Effect.tryPromise({
           try: () => promptPromise as Promise<Awaited<ReturnType<ClientSideConnection['prompt']>>>,
-          catch: error => toDriverError(error),
+          catch: error => toDriverFailure('submit', error),
         }).pipe(
           Effect.tapError(error =>
             Effect.gen(function* () {
@@ -1091,10 +1076,10 @@ function sessionInterface(
         } else {
           const message = `ACP prompt stopped with ${result.stopReason}; this is not a successful completion.`
           yield* emitEvent(state, { kind: 'turnFailed', message })
-          const error = new AgentDriverError({ code: 'outcome-uncertain', message })
+          const error = driverFailure(OutcomeUncertainError, 'submit')
           yield* failChannel(channel, error)
           terminalRecorded = true
-          return yield* new AgentDriverError({ code: 'outcome-uncertain', message })
+          return yield* driverFailure(OutcomeUncertainError, 'submit')
         }
         terminalRecorded = true
         yield* endChannel(channel)
@@ -1122,22 +1107,16 @@ function sessionInterface(
       Effect.gen(function* () {
         const active = state.activeRun
         if (!active || active.id !== runId || state.closed) {
-          return yield* new AgentDriverError({
-            code: 'invalid-state',
-            message: 'There is no active ACP prompt for this Run.',
-          })
+          return yield* driverFailure(InvalidDriverStateError, 'interrupt')
         }
         if (expectedNativeTurnId !== undefined && active.nativeTurnId !== expectedNativeTurnId) {
-          return yield* new AgentDriverError({
-            code: 'invalid-state',
-            message: 'The expected ACP native turn is stale.',
-          })
+          return yield* driverFailure(InvalidDriverStateError, 'interrupt')
         }
         active.cancelRequested = true
         failPendingPermissions(state)
         yield* Effect.tryPromise({
           try: () => client.cancel({ sessionId: state.nativeSessionId as never }),
-          catch: error => toDriverError(error),
+          catch: error => toDriverFailure('interrupt', error),
         })
         return { acknowledged: true, termination: 'unknown' } satisfies InterruptAcknowledgement
       }),
@@ -1154,10 +1133,7 @@ function sessionInterface(
           pending.nativeSessionId !== state.nativeSessionId ||
           state.activeRun?.id !== runId
         ) {
-          return yield* new AgentDriverError({
-            code: 'invalid-state',
-            message: 'ACP permission request is stale or belongs to another Run.',
-          })
+          return yield* driverFailure(InvalidDriverStateError, 'respond')
         }
         if (
           pending.kind === 'question' &&
@@ -1165,36 +1141,21 @@ function sessionInterface(
           decision.kind !== 'cancel' &&
           decision.kind !== 'deny'
         ) {
-          return yield* new AgentDriverError({
-            code: 'invalid-state',
-            message: 'ACP elicitation needs answers, a denial, or a cancellation.',
-          })
+          return yield* driverFailure(InvalidDriverStateError, 'respond')
         }
         if (pending.kind === 'consent') {
           const response = consentResponse(decision)
-          if (!response)
-            return yield* new AgentDriverError({
-              code: 'invalid-state',
-              message: 'An MCP tool approval takes allow, decline or cancel.',
-            })
+          if (!response) return yield* driverFailure(InvalidDriverStateError, 'respond')
           pending.answered = true
           pending.resolve(response)
         } else if (pending.kind === 'permission') {
           const response = choosePermissionResponse(pending.options, decision)
-          if (!response)
-            return yield* new AgentDriverError({
-              code: 'invalid-state',
-              message: 'Decision does not match a current ACP permission option.',
-            })
+          if (!response) return yield* driverFailure(InvalidDriverStateError, 'respond')
           pending.answered = true
           pending.resolve(response)
         } else {
           const response = elicitationResponse(decision, pending.questions, pending.form)
-          if (!response)
-            return yield* new AgentDriverError({
-              code: 'invalid-state',
-              message: 'Answers do not match the current ACP elicitation schema.',
-            })
+          if (!response) return yield* driverFailure(InvalidDriverStateError, 'respond')
           pending.answered = true
           pending.resolve(response)
         }
@@ -1217,7 +1178,7 @@ function createConnection(
   options: AgentDriverConnectOptions,
   transport: JsonRpcTransport,
   clientVersion: string,
-): Effect.Effect<AgentDriverConnection, AgentDriverError, Scope.Scope> {
+): Effect.Effect<AgentDriverConnection, AgentDriverFailure, Scope.Scope> {
   return Effect.gen(function* () {
     // Captured once for the SDK callbacks; the connection Scope stays out so a callback never borrows it.
     const connectionScope = yield* Scope.Scope
@@ -1234,13 +1195,10 @@ function createConnection(
     const writable = new WritableStream<Uint8Array>({
       write: bytes => {
         if (bytes.byteLength > 8 * MAX_FRAME_BYTES) {
-          throw new AgentDriverError({
-            code: 'protocol-error',
-            message: 'ACP outgoing frame exceeded the configured byte limit.',
-          })
+          throw driverFailure(ProtocolError, 'connect')
         }
         return runPromise(transport.write(bytes)).catch(error => {
-          throw toDriverError(error, 'disconnected')
+          throw toDriverFailure('connect', error, DriverDisconnectedError)
         })
       },
     })
@@ -1253,13 +1211,10 @@ function createConnection(
           clientInfo: { name: 'watchtower', version: clientVersion },
           clientCapabilities: { elicitation: { form: {} } } as never,
         }),
-      catch: error => toDriverError(error, 'driver-unavailable'),
+      catch: error => toDriverFailure('connect', error, DriverUnavailableError),
     })
     if (initialized.protocolVersion !== PROTOCOL_VERSION) {
-      return yield* new AgentDriverError({
-        code: 'protocol-error',
-        message: 'ACP peer negotiated an unsupported protocol version.',
-      })
+      return yield* driverFailure(ProtocolError, 'connect')
     }
     const loadSessionSupported = initialized.agentCapabilities?.loadSession === true
     const browserMcpHttpSupported = initialized.agentCapabilities?.mcpCapabilities?.http === true
@@ -1291,7 +1246,7 @@ function createConnection(
      * Fails the active run and tears the connection down: the native session gets a short grace period to acknowledge
      * the cancel, then the transport closes. The teardown runs as a fiber of the connection scope.
      */
-    const poisonConnection = (session: AcpSessionState, error: AgentDriverError): Effect.Effect<void> =>
+    const poisonConnection = (session: AcpSessionState, error: AgentDriverFailure): Effect.Effect<void> =>
       Effect.suspend(() => {
         if (connectionState.closed) return Effect.void
         connectionState.closed = true
@@ -1331,10 +1286,7 @@ function createConnection(
         session.closed = true
         failPendingPermissions(session)
         if (session.activeRun) {
-          const error = new AgentDriverError({
-            code: 'disconnected',
-            message: 'ACP connection closed during a prompt.',
-          })
+          const error = driverFailure(DriverDisconnectedError, 'events')
           void runPromise(failChannel(session.activeRun.channel, error)).finally(() => {
             const active = session.activeRun
             if (active) {
@@ -1350,32 +1302,22 @@ function createConnection(
 
     const open = (context: AgentSessionContext, native?: NativeSessionReference) =>
       Effect.gen(function* () {
-        if (connectionState.closed)
-          return yield* new AgentDriverError({ code: 'disconnected', message: 'ACP connection is closed.' })
-        if (connectionState.session)
-          return yield* new AgentDriverError({
-            code: 'invalid-state',
-            message: 'An ACP connection owns one native session at a time.',
-          })
+        const operation: AgentDriverOperation = native ? 'loadSession' : 'openSession'
+        if (connectionState.closed) return yield* driverFailure(DriverDisconnectedError, operation)
+        if (connectionState.session) return yield* driverFailure(InvalidDriverStateError, operation)
         if (
           context.generation < 1 ||
           !Number.isInteger(context.generation) ||
           context.workspacePath.trim().length === 0
         ) {
-          return yield* new AgentDriverError({
-            code: 'invalid-state',
-            message: 'ACP session requires a valid generation and resolved workspace path.',
-          })
+          return yield* driverFailure(InvalidDriverStateError, operation)
         }
         if (native && !connectionState.loadSessionSupported) {
           return yield* unsupported('loadSession', 'The ACP agent did not advertise session/load.')
         }
         const restore = native !== undefined
         if (native && (native.nativeSessionId.trim().length === 0 || native.generation !== context.generation)) {
-          return yield* new AgentDriverError({
-            code: 'invalid-state',
-            message: 'ACP load requires the exact native session and current generation.',
-          })
+          return yield* driverFailure(InvalidDriverStateError, operation)
         }
         let state = native
           ? makeSessionState(
@@ -1394,11 +1336,7 @@ function createConnection(
         const response = yield* Effect.tryPromise({
           try: async () => {
             if (restore) {
-              if (typeof client.loadSession !== 'function')
-                throw new AgentDriverError({
-                  code: 'protocol-error',
-                  message: 'The negotiated ACP session/load method is unavailable.',
-                })
+              if (typeof client.loadSession !== 'function') throw driverFailure(ProtocolError, operation)
               const loaded = await client.loadSession({
                 sessionId: native.nativeSessionId as never,
                 cwd: context.workspacePath,
@@ -1411,7 +1349,7 @@ function createConnection(
               mcpServers: sessionMcpServers(context, connectionState.browserMcpHttpSupported),
             })
           },
-          catch: error => toDriverError(error),
+          catch: error => toDriverFailure(operation, error),
         }).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
@@ -1433,10 +1371,7 @@ function createConnection(
           modes: response.modes ?? connectionState.initializeModes,
         }
         if (native && response.sessionId !== native.nativeSessionId) {
-          return yield* new AgentDriverError({
-            code: 'protocol-error',
-            message: 'ACP loaded a different native session identity.',
-          })
+          return yield* driverFailure(ProtocolError, operation)
         }
         state ??= makeSessionState(
           context,
@@ -1524,10 +1459,7 @@ function createConnection(
       discoverPromptCatalog: workspacePath =>
         Effect.gen(function* () {
           if (connectionState.closed || connectionState.session)
-            return yield* new AgentDriverError({
-              code: 'invalid-state',
-              message: 'ACP prompt catalogs are discovered only on an idle connection.',
-            })
+            return yield* driverFailure(InvalidDriverStateError, 'discoverPromptCatalog')
           const probe = {
             earlyCommands: new Map<string, AgentPromptCatalog['commands']>(),
             waiters: new Map<string, (commands: AgentPromptCatalog['commands']) => void>(),
@@ -1535,7 +1467,7 @@ function createConnection(
           stateRef.promptCatalogProbe = probe
           const response = yield* Effect.tryPromise({
             try: () => client.newSession({ cwd: workspacePath, mcpServers: [] }),
-            catch: error => toDriverError(error),
+            catch: error => toDriverFailure('discoverPromptCatalog', error),
           })
           ;(stateRef.probes ??= new Set()).add(response.sessionId)
           const discovered = probe.earlyCommands.get(response.sessionId)
@@ -1547,7 +1479,7 @@ function createConnection(
                 const commands = probe.earlyCommands.get(response.sessionId)
                 if (commands) resolve(commands)
               }),
-            catch: error => toDriverError(error),
+            catch: error => toDriverFailure('discoverPromptCatalog', error),
           }).pipe(
             Effect.timeoutOption('3 seconds'),
             Effect.map(result => (Option.isSome(result) ? result.value : [])),
@@ -1564,13 +1496,10 @@ function createConnection(
       probeCatalog: () =>
         Effect.gen(function* () {
           if (connectionState.closed || connectionState.session)
-            return yield* new AgentDriverError({
-              code: 'invalid-state',
-              message: 'ACP catalogs are probed only on an idle connection.',
-            })
+            return yield* driverFailure(InvalidDriverStateError, 'probeCatalog')
           const response = yield* Effect.tryPromise({
             try: () => client.newSession({ cwd: tmpdir(), mcpServers: [] }),
-            catch: error => toDriverError(error),
+            catch: error => toDriverFailure('probeCatalog', error),
           })
           ;(stateRef.probes ??= new Set()).add(response.sessionId)
           const capabilities = sessionCapabilities({
@@ -1614,9 +1543,7 @@ export function makeAcpDriver(dependencies: AcpDriverDependencies): AgentDriver[
     accessModes: ['approval-required', 'auto-accept-edits', 'auto', 'full-access'],
     connect: options =>
       dependencies.transportFactory(options).pipe(
-        Effect.mapError(error =>
-          error instanceof AgentDriverError ? error : toDriverError(error, 'driver-unavailable'),
-        ),
+        Effect.mapError(error => toDriverFailure('connect', error, DriverUnavailableError)),
         Effect.flatMap(transport => createConnection(options, transport, dependencies.clientVersion ?? '0.0.0')),
       ),
   })
@@ -1638,12 +1565,7 @@ function defaultTransportFactory(
   return options => {
     const configuration = Schema.decodeUnknownResult(schema)(options.configuration ?? {})
     if (configuration._tag === 'Failure') {
-      return Effect.fail(
-        new AgentDriverError({
-          code: 'invalid-state',
-          message: 'ACP connection needs a valid command and JSON argument list.',
-        }),
-      )
+      return Effect.fail(driverFailure(InvalidDriverStateError, 'connect'))
     }
     const { command, argsJson = [], nodeRuntime } = configuration.success
     const runtime = options.runtime
@@ -1661,13 +1583,7 @@ function defaultTransportFactory(
         return spawnJsonRpcStdio(command, args, { cwd: runtime?.cwd, env, extendEnv: runtime === undefined })
       }),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.mapError(
-        () =>
-          new AgentDriverError({
-            code: 'driver-unavailable',
-            message: 'ACP process could not be started.',
-          }),
-      ),
+      Effect.mapError(() => driverFailure(DriverUnavailableError, 'connect')),
     )
   }
 }

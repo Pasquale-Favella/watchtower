@@ -10,7 +10,12 @@ import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { describe, expect, it } from 'vitest'
 
 import { WorkspaceProjects } from '@/core/application/commands/workspace-projects.js'
-import { type AgentCatalogProbe, AgentDriver, AgentDriverError } from '@/core/ports/agent-driver.js'
+import {
+  type AgentCatalogProbe,
+  AgentDriver,
+  type AgentDriverFailure,
+  DriverTimeoutError,
+} from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
 import { workspaceHandlers } from '@/platform/electron/main/rpc/workspace-handlers.js'
@@ -58,7 +63,7 @@ const inspectedCapabilities: AgentCapabilities = {
 }
 
 function makeInspectionRegistry(
-  close: () => Effect.Effect<void, AgentDriverError>,
+  close: () => Effect.Effect<void, AgentDriverFailure>,
   probe?: AgentCatalogProbe,
   capabilities: AgentCapabilities = inspectedCapabilities,
 ) {
@@ -356,9 +361,7 @@ describe('workspace connection catalog RPC', () => {
   })
 
   it('returns an explicit cleanup failure when the native connection cannot be closed', async () => {
-    const fixture = makeInspectionRegistry(() =>
-      Effect.fail(new AgentDriverError({ code: 'timeout', message: 'fixture cleanup failure' })),
-    )
+    const fixture = makeInspectionRegistry(() => Effect.fail(new DriverTimeoutError({ operation: 'close' })))
     const runtime = ManagedRuntime.make(
       workspaceHandlers().pipe(
         Layer.provideMerge(

@@ -22,7 +22,7 @@ import { DelegationService, type DelegationServiceOptions } from '@/core/applica
 import { ExecutionService, ExecutionServiceError } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
 import type { AgentMcpEndpoint, AgentSessionContext } from '@/core/ports/agent-driver.js'
-import { AgentDriverError } from '@/core/ports/agent-driver.js'
+import { type AgentDriverFailure, InvalidDriverStateError, isAgentDriverFailure } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
 import { HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
@@ -72,7 +72,7 @@ export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
     instanceId: string,
     driver: HarnessDriver,
     stop: Effect.Effect<void, unknown>,
-  ) => Effect.Effect<void, AgentDriverError, Scope.Scope>
+  ) => Effect.Effect<void, AgentDriverFailure, Scope.Scope>
   readonly resolveAttachments?: import('@/core/application/commands/execution-service.js').ExecutionServiceOptions['resolveAttachments']
   readonly loadConnections?: () => Effect.Effect<ReadonlyArray<HarnessConnection>, unknown>
   /** Loads the immutable execution definitions and their renderer-safe catalog rows together. */
@@ -145,7 +145,7 @@ export class WorkspaceHost extends Context.Service<
       request?: { readonly refresh?: boolean },
     ) => Effect.Effect<
       WorkspaceConnectionInspection,
-      WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverError,
+      WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverFailure,
       ChildProcessSpawner.ChildProcessSpawner
     >
     readonly discoverPromptCatalog?: (
@@ -153,7 +153,7 @@ export class WorkspaceHost extends Context.Service<
       workspacePath: string,
     ) => Effect.Effect<
       AgentPromptCatalog,
-      WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverError,
+      WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverFailure,
       ChildProcessSpawner.ChildProcessSpawner
     >
     /** Starts inspecting every connection in the background, so model choices are ready when a picker opens. */
@@ -431,7 +431,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             error instanceof WorkspaceHostError ||
             error instanceof ConnectionInspectionError ||
             error instanceof HarnessConnectionResolutionError ||
-            error instanceof AgentDriverError
+            isAgentDriverFailure(error)
               ? error
               : new WorkspaceHostError({ message: 'Provider prompt catalog could not be loaded.' }),
           ),
@@ -568,7 +568,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         } = {}
         const composeSession = (
           context: AgentSessionContext,
-        ): Effect.Effect<AgentSessionContext, AgentDriverError, Scope.Scope> =>
+        ): Effect.Effect<AgentSessionContext, AgentDriverFailure, Scope.Scope> =>
           Effect.gen(function* () {
             const prepared = options.prepareSession ? yield* options.prepareSession(context) : context
             // Coaching never delegates: a Coach session gets no orchestrator endpoint.
@@ -576,7 +576,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             const delegations = delegationBox.delegations
             const chats = delegationBox.chats
             if (!delegations || !chats)
-              return yield* new AgentDriverError({ code: 'invalid-state', message: 'Orchestration is not ready.' })
+              // Orchestration is not ready yet.
+              return yield* new InvalidDriverStateError({ operation: 'prepareSession' })
             const endpoint = yield* acquireOrchestratorMcp({
               caller: {
                 projectId: context.projectId,
@@ -610,8 +611,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                     Effect.gen(function* () {
                       const catalog = yield* getLaunchCatalog.pipe(
                         Effect.mapError(
-                          () =>
-                            new AgentDriverError({ code: 'invalid-state', message: 'The provider is unavailable.' }),
+                          // The provider is unavailable.
+                          error => new InvalidDriverStateError({ operation: 'connect', cause: error }),
                         ),
                       )
                       const row = catalog.rows.find(

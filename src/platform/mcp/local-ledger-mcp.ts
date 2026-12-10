@@ -43,7 +43,7 @@ export function localLedgerMcpLayer(
         if (result._tag === 'Failure') {
           yield* Scope.close(scope, Exit.fail(result.failure))
           yield* Effect.logError('mcp.start.failed').pipe(
-            Effect.annotateLogs({ event: 'mcp.start.failed', op: 'ledger-mcp', code: result.failure.code }),
+            Effect.annotateLogs({ event: 'mcp.start.failed', op: 'ledger-mcp', code: result.failure._tag }),
           )
           return null
         }

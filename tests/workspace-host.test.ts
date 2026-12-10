@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   AgentDriver,
   type AgentDriverConnection,
-  AgentDriverError,
+  AgentDriverFailure,
   type AgentDriverSession,
   type AgentSessionContext,
 } from '@/core/ports/agent-driver.js'
@@ -167,7 +167,7 @@ const beginCommand = (suffix: string) => ({
 const fakeRegistry = (
   submissions: Array<string>,
   closes: Array<string>,
-  nativeClose: Effect.Effect<void, AgentDriverError>,
+  nativeClose: Effect.Effect<void, AgentDriverFailure>,
   sessionOverrides: Partial<AgentDriverSession> = {},
   openedContexts: Array<AgentSessionContext> = [],
 ) =>

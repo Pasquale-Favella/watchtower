@@ -23,7 +23,11 @@ import {
   WorkspaceSideChats,
   WorkspaceSideChatsLive,
 } from '@/core/application/commands/workspace-side-chats.js'
-import { AgentDriverError, type AgentSessionContext } from '@/core/ports/agent-driver.js'
+import {
+  type AgentDriverFailure,
+  type AgentSessionContext,
+  InvalidDriverStateError,
+} from '@/core/ports/agent-driver.js'
 import type { CheckoutActions } from '@/core/ports/checkout-actions.js'
 import { CheckoutInspection } from '@/core/ports/checkout-inspection.js'
 import type { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
@@ -82,7 +86,7 @@ import {
   type MainServices,
   makeMainRuntime,
 } from '@/platform/electron/main/main-runtime.js'
-import { acquireBrowserMcp } from '@/platform/electron/main/preview/browser-mcp.js'
+import { acquireBrowserMcp, BrowserToolError } from '@/platform/electron/main/preview/browser-mcp.js'
 import {
   createElectronWorkspacePreviewManager,
   workspacePreviewWindow,
@@ -246,12 +250,13 @@ const workspaceHostLayer = Layer.effect(
     )
     const context = yield* Layer.buildWithScope(
       WorkspaceHostLive({
-        prepareSession: (context): Effect.Effect<AgentSessionContext, AgentDriverError, Scope.Scope> => {
+        prepareSession: (context): Effect.Effect<AgentSessionContext, AgentDriverFailure, Scope.Scope> => {
           // Coaching reads the usage ledger and nothing else: no browser, and the host adds no orchestrator.
           if (context.projectId === COACH_PROJECT_ID) {
             const worker = dbClient
             if (!worker)
-              return Effect.fail(new AgentDriverError({ code: 'invalid-state', message: 'The ledger is not ready.' }))
+              // The ledger worker is not ready yet.
+              return Effect.fail(new InvalidDriverStateError({ operation: 'prepareSession' }))
             return acquireLedgerMcp(createLedgerMcpQueries(worker), runPromise).pipe(
               Effect.map(endpoint => ({
                 ...context,
@@ -273,8 +278,7 @@ const workspaceHostLayer = Layer.effect(
                 const window = BrowserWindow.getAllWindows().find(
                   window => rendererRoles.get(window.webContents) === 'app',
                 )
-                if (!window)
-                  throw new AgentDriverError({ code: 'invalid-state', message: 'Open Workspace to use the browser.' })
+                if (!window) throw new BrowserToolError({ message: 'Open Workspace to use the browser.' })
                 return workspacePreviewWindow(manager, window.webContents)
               },
             },
@@ -314,10 +318,8 @@ const workspaceHostLayer = Layer.effect(
           enrichSideChatPrompt(claim.taskId, claim.prompt, claim.nativeSessionId).pipe(
             Effect.provideService(SideChatPersistence, sideChatStorage),
             Effect.provideService(WorkspaceStore, store),
-            Effect.mapError(
-              () =>
-                new AgentDriverError({ code: 'invalid-state', message: 'The side chat context could not be read.' }),
-            ),
+            // The side chat context could not be read.
+            Effect.mapError(error => new InvalidDriverStateError({ operation: 'submit', cause: error })),
             // Cited chats are named for the agent to read; an unreadable chat is marked unavailable, never fatal.
             Effect.flatMap(prompt => withChatReferences(prompt, store, chatReferenceFiles)),
           ),
@@ -327,11 +329,8 @@ const workspaceHostLayer = Layer.effect(
               createPromptAttachmentStore(join(app.getPath('userData'), 'workspace', 'attachments')).resolve(
                 references,
               ),
-            catch: () =>
-              new AgentDriverError({
-                code: 'invalid-state',
-                message: 'A saved attachment is missing or failed integrity validation.',
-              }),
+            // A saved attachment is missing or failed integrity validation.
+            catch: error => new InvalidDriverStateError({ operation: 'submit', cause: error }),
           }),
         filename: join(app.getPath('userData'), 'workspace.db'),
         prewarmConnections: true,
@@ -345,7 +344,7 @@ const workspaceHostLayer = Layer.effect(
         trackInstanceSession: (instanceId, driver, stop) =>
           setupActivity
             .trackSession(instanceId, driver, stop)
-            .pipe(Effect.mapError(error => new AgentDriverError({ code: 'invalid-state', message: error.message }))),
+            .pipe(Effect.mapError(error => new InvalidDriverStateError({ operation: 'connect', cause: error }))),
       }),
       scope,
     ).pipe(Effect.provideService(HarnessInstallationGate, installationGate))

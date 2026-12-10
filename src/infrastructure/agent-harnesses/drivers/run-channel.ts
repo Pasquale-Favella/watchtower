@@ -3,7 +3,7 @@ import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
 import * as Stream from 'effect/Stream'
 
-import type { AgentDriverError } from '@/core/ports/agent-driver.js'
+import type { AgentDriverFailure } from '@/core/ports/agent-driver.js'
 import type { AgentDriverEvent } from '@/shared/schemas/execution.js'
 
 /**
@@ -11,7 +11,7 @@ import type { AgentDriverEvent } from '@/shared/schemas/execution.js'
  * to and the application drains once. Each driver keeps its own overflow policy (which error, whether the session is
  * poisoned); this module only answers whether an event fits.
  */
-export type RunEventQueue = Queue.Queue<AgentDriverEvent, AgentDriverError | Cause.Done>
+export type RunEventQueue = Queue.Queue<AgentDriverEvent, AgentDriverFailure | Cause.Done>
 
 export interface RunChannelLimits {
   /** Queue capacity and the most events the channel holds. */
@@ -43,12 +43,15 @@ export type RunChannelOffer = 'offered' | 'count-exceeded' | 'bytes-exceeded' | 
 export const eventBytes = (event: unknown): number => new TextEncoder().encode(JSON.stringify(event)).byteLength
 
 export const makeRunChannel = (limits: RunChannelLimits): Effect.Effect<RunChannel> =>
-  Effect.map(Queue.bounded<AgentDriverEvent, AgentDriverError | Cause.Done>(limits.maxEvents), (queue): RunChannel => ({
-    queue,
-    limits,
-    pendingEvents: 0,
-    bufferedBytes: 0,
-  }))
+  Effect.map(
+    Queue.bounded<AgentDriverEvent, AgentDriverFailure | Cause.Done>(limits.maxEvents),
+    (queue): RunChannel => ({
+      queue,
+      limits,
+      pendingEvents: 0,
+      bufferedBytes: 0,
+    }),
+  )
 
 /**
  * Offers one event without suspending. A byte limit is checked before the count, and nothing is recorded unless the
@@ -73,7 +76,7 @@ export const offerRunEvent = (channel: RunChannel, event: AgentDriverEvent): Eff
   })
 
 /** The channel's events as a stream that releases each event's count and bytes once the consumer has processed it. */
-export const runChannelEvents = (channel: RunChannel): Stream.Stream<AgentDriverEvent, AgentDriverError> => {
+export const runChannelEvents = (channel: RunChannel): Stream.Stream<AgentDriverEvent, AgentDriverFailure> => {
   const events = Stream.fromQueue(channel.queue)
   const { limits } = channel
   if (limits.countEventsBy !== 'consumed' && limits.maxBufferedBytes === undefined) return events

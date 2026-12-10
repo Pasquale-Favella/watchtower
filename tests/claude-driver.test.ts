@@ -525,7 +525,7 @@ describe('Claude Agent SDK native driver', () => {
           expect(fakeCall(fake, 1).options).not.toHaveProperty('effort')
           const third = yield* driver.connect({ connectionId: 'connection' })
           const rejected = yield* third.openSession({ ...context, modeId: 'plan' }).pipe(Effect.flip)
-          expect(rejected).toMatchObject({ code: 'invalid-state' })
+          expect(rejected).toMatchObject({ _tag: 'InvalidDriverStateError', operation: 'openSession' })
         }).pipe(Effect.provide(layer)),
       ),
     )
@@ -579,7 +579,7 @@ describe('Claude Agent SDK native driver', () => {
           const unsupportedEffort = yield* connection
             .openSession({ ...context, modelId: 'haiku', modeId: 'high' })
             .pipe(Effect.flip)
-          expect(unsupportedEffort).toMatchObject({ code: 'invalid-state' })
+          expect(unsupportedEffort).toMatchObject({ _tag: 'InvalidDriverStateError', operation: 'openSession' })
           return catalog
         }).pipe(Effect.provide(layer)),
       ),
@@ -1498,7 +1498,7 @@ describe('Claude Agent SDK native driver', () => {
           }).pipe(Effect.provide(layer)),
         ),
       ),
-    ).rejects.toMatchObject({ code: 'authentication-required' })
+    ).rejects.toMatchObject({ _tag: 'AuthenticationRequiredError', driver: 'claude-agent-sdk' })
     expect(fake.calls[0]?.closed).toBe(true)
   })
 })

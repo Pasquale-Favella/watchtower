@@ -15,14 +15,23 @@ import {
   AgentDriver,
   type AgentDriverConnection,
   type AgentDriverConnectOptions,
-  AgentDriverError,
+  type AgentDriverFailure,
+  type AgentDriverOperation,
   type AgentDriverSession,
   type AgentMcpEndpoint,
   type AgentSessionContext,
   type AgentTurnInput,
+  DriverDisconnectedError,
+  DriverTimeoutError,
+  DriverUnavailableError,
+  InvalidDriverStateError,
+  isAgentDriverFailure,
   type NativeSessionReference,
+  OutcomeUncertainError,
+  ProtocolError,
   UnsupportedAgentOperation,
 } from '@/core/ports/agent-driver.js'
+import { driverFailures } from '@/infrastructure/agent-harnesses/drivers/driver-failure.js'
 import {
   JsonRpcClient,
   type JsonRpcEvent,
@@ -152,18 +161,18 @@ const discoverModels = Effect.fnUntraced(function* (client: JsonRpcClient): Effe
 const discoverPromptCatalog = Effect.fnUntraced(function* (
   client: JsonRpcClient,
   workspacePath: string,
-): Effect.fn.Return<AgentPromptCatalog, AgentDriverError> {
+): Effect.fn.Return<AgentPromptCatalog, AgentDriverFailure> {
   const response = yield* client.request('skills/list', { cwds: [workspacePath] }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(CodexSkillsList)),
     Effect.timeoutOption('5 seconds'),
     Effect.flatMap(
       Option.match({
-        onNone: () => Effect.fail(failure('timeout', 'Codex skill discovery timed out.')),
+        onNone: () => Effect.fail(failure(DriverTimeoutError, 'discoverPromptCatalog')),
         onSome: Effect.succeed,
       }),
     ),
     Effect.mapError(error =>
-      error instanceof AgentDriverError ? error : failure('protocol-error', 'Codex skill catalog could not be read.'),
+      isAgentDriverFailure(error) ? error : failure(ProtocolError, 'discoverPromptCatalog', error),
     ),
   )
   const requested = resolve(workspacePath)
@@ -370,8 +379,7 @@ const codexAccessReport = (policy: CodexAccessPolicy, response: unknown): AgentA
   return { status: 'confirmed' }
 }
 
-const failure = (code: ConstructorParameters<typeof AgentDriverError>[0]['code'], message: string) =>
-  new AgentDriverError({ code, message })
+const failure = driverFailures('codex-app-server')
 const getThreadId = (params: unknown): string | undefined =>
   decode(ThreadRef, params)?.threadId ??
   decode(RunNotification, params)?.threadId ??
@@ -448,7 +456,7 @@ export function codexAgentDriverConnect(options: AgentDriverConnectOptions) {
       command,
       ['app-server', '--stdio', ...shimLaunchArgs(command, runtime?.args ?? [])],
       env ? { env, extendEnv: false } : {},
-    ).pipe(Effect.mapError(() => failure('driver-unavailable', 'Codex App Server could not be started.')))
+    ).pipe(Effect.mapError(error => failure(DriverUnavailableError, 'connect', error)))
     return yield* codexAgentDriverFromTransport(options, server)
   })
 }
@@ -466,10 +474,10 @@ export function codexAgentDriverFromTransport(
         clientInfo: { name: 'watchtower', title: 'Watchtower', version: '0.1.0' },
         capabilities: {},
       })
-      .pipe(Effect.mapError(toDriverFailure))
+      .pipe(Effect.mapError(toDriverFailure('connect')))
     const info = decode(Initialized, initialize)
-    if (!info) return yield* failure('protocol-error', 'Codex returned an unsupported initialize response shape.')
-    yield* client.notify('initialized', {}).pipe(Effect.mapError(toDriverFailure))
+    if (!info) return yield* failure(ProtocolError, 'connect')
+    yield* client.notify('initialized', {}).pipe(Effect.mapError(toDriverFailure('connect')))
 
     const sessions = new Map<string, SessionState>()
     const requests = new Map<string, PendingRequest>()
@@ -487,7 +495,7 @@ export function codexAgentDriverFromTransport(
       loadSession: (context, native) => openSession(client, context, native, sessions, requests, connectionScope),
       close: deadlineMs =>
         Effect.flatMap(failActiveRuns(sessions, requests), () => client.close(deadlineMs)).pipe(
-          Effect.mapError(toDriverFailure),
+          Effect.mapError(toDriverFailure('close')),
         ),
     }
 
@@ -516,12 +524,11 @@ function openSession(
   sessions: Map<string, SessionState>,
   requests: Map<string, PendingRequest>,
   connectionScope: import('effect/Scope').Scope,
-): Effect.Effect<AgentDriverSession, AgentDriverError | UnsupportedAgentOperation> {
+): Effect.Effect<AgentDriverSession, AgentDriverFailure | UnsupportedAgentOperation> {
+  const operation = native ? 'loadSession' : 'openSession'
   return Effect.gen(function* () {
-    if (native && sessions.has(native.nativeSessionId))
-      return yield* failure('invalid-state', 'This Codex thread is already loaded by the connection.')
-    if (native && native.generation !== context.generation)
-      return yield* failure('invalid-state', 'Native session generation does not match the requested generation.')
+    if (native && sessions.has(native.nativeSessionId)) return yield* failure(InvalidDriverStateError, operation)
+    if (native && native.generation !== context.generation) return yield* failure(InvalidDriverStateError, operation)
     const policy = codexAccessPolicy(context.accessMode ?? DEFAULT_AGENT_ACCESS_MODE)
     const guidance = endpointInstructions('codex', context.mcpEndpoints)
     const instructions = guidance === undefined ? {} : { developerInstructions: guidance }
@@ -551,27 +558,20 @@ function openSession(
                 : {}),
             },
       )
-      .pipe(Effect.mapError(toDriverFailure))
+      .pipe(Effect.mapError(toDriverFailure(operation)))
     const resumed = native ? decode(ResumedThreadResponse, response) : undefined
     const thread = native ? resumed : decode(ThreadResponse, response)
-    if (!thread?.thread.id) return yield* failure('protocol-error', 'Codex returned an invalid thread response.')
-    if (resumed && resumed.cwd !== context.workspacePath)
-      return yield* failure('invalid-state', 'The resumed Codex thread belongs to a different workspace path.')
+    if (!thread?.thread.id) return yield* failure(ProtocolError, operation)
+    if (resumed && resumed.cwd !== context.workspacePath) return yield* failure(InvalidDriverStateError, operation)
     let persistedGoal: AgentGoalState | null = null
     if (native) {
-      persistedGoal = yield* readNativeGoal(client, thread.thread.id)
+      persistedGoal = yield* readNativeGoal(client, thread.thread.id, operation)
       if (persistedGoal?.status === 'active') {
-        yield* setNativeGoal(client, thread.thread.id, { status: 'paused' }).pipe(
-          Effect.mapError(error =>
-            failure(
-              'outcome-uncertain',
-              `Codex goal pause on session recovery could not be confirmed: ${error.message}`,
-            ),
-          ),
+        yield* setNativeGoal(client, thread.thread.id, { status: 'paused' }, operation).pipe(
+          Effect.mapError(error => failure(OutcomeUncertainError, operation, error)),
         )
-        persistedGoal = yield* readNativeGoal(client, thread.thread.id)
-        if (persistedGoal?.status !== 'paused')
-          return yield* failure('outcome-uncertain', 'The resumed Codex goal could not be confirmed paused.')
+        persistedGoal = yield* readNativeGoal(client, thread.thread.id, operation)
+        if (persistedGoal?.status !== 'paused') return yield* failure(OutcomeUncertainError, operation)
       }
     }
     const history = resumed
@@ -605,10 +605,8 @@ function openSession(
           message: 'Some native history entries were omitted by the configured replay bounds.',
         },
       })
-    if (native && thread.thread.id !== native.nativeSessionId)
-      return yield* failure('protocol-error', 'Codex resumed a different native thread than requested.')
-    if (sessions.has(thread.thread.id))
-      return yield* failure('invalid-state', 'This Codex thread is already loaded by the connection.')
+    if (native && thread.thread.id !== native.nativeSessionId) return yield* failure(ProtocolError, operation)
+    if (sessions.has(thread.thread.id)) return yield* failure(InvalidDriverStateError, operation)
     const eventLock = yield* Semaphore.make(1)
     const state: SessionState = {
       context,
@@ -628,10 +626,9 @@ function openSession(
       capabilities,
       accessReport: codexAccessReport(policy, response),
       events: (runId, afterCursor) => {
-        if (afterCursor)
-          return Stream.fail(failure('invalid-state', 'Codex live events cannot resume from an unrecognized cursor.'))
+        if (afterCursor) return Stream.fail(failure(InvalidDriverStateError, 'events'))
         return Stream.unwrap(
-          Effect.map(eventQueue(state, runId), channel =>
+          Effect.map(eventQueue(state, runId, 'events'), channel =>
             runChannelEvents(channel).pipe(Stream.ensuring(releaseDrainedRun(state, runId, channel))),
           ),
         )
@@ -682,13 +679,15 @@ function codexMcpConfig(
   )
 }
 
-function readNativeGoal(client: JsonRpcClient, threadId: string) {
+function readNativeGoal(client: JsonRpcClient, threadId: string, operation: AgentDriverOperation) {
   return Effect.gen(function* () {
-    const response = yield* client.request('thread/goal/get', { threadId }).pipe(Effect.mapError(toDriverFailure))
+    const response = yield* client
+      .request('thread/goal/get', { threadId })
+      .pipe(Effect.mapError(toDriverFailure(operation)))
     const decoded = decode(GoalResponse, response)
-    if (!decoded) return yield* failure('protocol-error', 'Codex returned an invalid thread goal response.')
+    if (!decoded) return yield* failure(ProtocolError, operation)
     const goal = normalizeNativeGoal(decoded.goal)
-    if (goal === undefined) return yield* failure('protocol-error', 'Codex returned an unsupported thread goal state.')
+    if (goal === undefined) return yield* failure(ProtocolError, operation)
     return goal
   })
 }
@@ -697,19 +696,19 @@ function setNativeGoal(
   client: JsonRpcClient,
   threadId: string,
   update: { readonly status: 'active' | 'paused'; readonly objective?: string; readonly tokenBudget?: number | null },
+  operation: AgentDriverOperation,
 ) {
   return Effect.gen(function* () {
-    yield* client.request('thread/goal/set', { threadId, ...update }).pipe(Effect.mapError(toDriverFailure))
-    return yield* readNativeGoal(client, threadId)
+    yield* client.request('thread/goal/set', { threadId, ...update }).pipe(Effect.mapError(toDriverFailure(operation)))
+    return yield* readNativeGoal(client, threadId, operation)
   })
 }
 
-function clearNativeGoal(client: JsonRpcClient, threadId: string) {
+function clearNativeGoal(client: JsonRpcClient, threadId: string, operation: AgentDriverOperation) {
   return Effect.gen(function* () {
-    yield* client.request('thread/goal/clear', { threadId }).pipe(Effect.mapError(toDriverFailure))
-    const goal = yield* readNativeGoal(client, threadId)
-    if (goal !== null)
-      return yield* failure('protocol-error', 'Codex did not confirm that the thread goal was cleared.')
+    yield* client.request('thread/goal/clear', { threadId }).pipe(Effect.mapError(toDriverFailure(operation)))
+    const goal = yield* readNativeGoal(client, threadId, operation)
+    if (goal !== null) return yield* failure(ProtocolError, operation)
     return null
   })
 }
@@ -723,9 +722,8 @@ function submit(
   connectionScope: import('effect/Scope').Scope,
 ) {
   return Effect.gen(function* () {
-    if (state.submittedRunIds.has(input.runId))
-      return yield* failure('invalid-state', 'This run ID has already been submitted to Codex.')
-    if (state.activeRun) return yield* failure('invalid-state', 'Codex already has an active run in this session.')
+    if (state.submittedRunIds.has(input.runId)) return yield* failure(InvalidDriverStateError, 'submit')
+    if (state.activeRun) return yield* failure(InvalidDriverStateError, 'submit')
     if (input.attachmentIds.length > 0)
       return yield* new UnsupportedAgentOperation({
         operation: 'submit',
@@ -740,14 +738,14 @@ function submit(
     const compactCommand = prompt === '/compact'
     const goalCommand = parseGoalCommand(prompt)
     if (prompt && /^\/compact(?:\s|$)/.test(prompt) && !compactCommand)
-      return yield* failure('invalid-state', 'Codex /compact does not accept arguments.')
+      return yield* failure(InvalidDriverStateError, 'submit')
     if (compactCommand && (input.attachmentIds.length > 0 || (input.attachments?.length ?? 0) > 0))
       return yield* new UnsupportedAgentOperation({
         operation: 'submit',
         message: 'Codex /compact does not accept attachments. Remove the attachments or send a regular message.',
       })
     if (goalCommand?.kind === 'set' && (!goalCommand.objective || goalCommand.objective.length > 4000))
-      return yield* failure('invalid-state', 'Codex goals must contain between 1 and 4,000 characters.')
+      return yield* failure(InvalidDriverStateError, 'submit')
     if (goalCommand && (input.attachmentIds.length > 0 || (input.attachments?.length ?? 0) > 0))
       return yield* new UnsupportedAgentOperation({
         operation: 'submit',
@@ -762,8 +760,8 @@ function submit(
         content.push({ type: 'image', url: `data:${attachment.mediaType};base64,${attachment.content}` })
       else content.push({ type: 'text', text: attachmentText(attachment) })
     }
-    if (content.length === 0) return yield* failure('invalid-state', 'A Codex turn requires at least one user message.')
-    const events = yield* eventQueue(state, input.runId)
+    if (content.length === 0) return yield* failure(InvalidDriverStateError, 'submit')
+    const events = yield* eventQueue(state, input.runId, 'submit')
     const run: ActiveRun = {
       id: input.runId,
       generation: state.context.generation,
@@ -818,25 +816,27 @@ function startGoalCommand(
     let goal: AgentGoalState | null
     switch (command.kind) {
       case 'set':
-        goal = yield* setNativeGoal(client, state.nativeSessionId, {
-          objective: command.objective,
-          status: 'active',
-        })
+        goal = yield* setNativeGoal(
+          client,
+          state.nativeSessionId,
+          { objective: command.objective, status: 'active' },
+          'submit',
+        )
         break
       case 'resume': {
-        const current = yield* readNativeGoal(client, state.nativeSessionId)
-        if (!current) return yield* failure('invalid-state', 'There is no Codex goal to resume.')
-        goal = yield* setNativeGoal(client, state.nativeSessionId, { status: 'active' })
+        const current = yield* readNativeGoal(client, state.nativeSessionId, 'submit')
+        if (!current) return yield* failure(InvalidDriverStateError, 'submit')
+        goal = yield* setNativeGoal(client, state.nativeSessionId, { status: 'active' }, 'submit')
         break
       }
       case 'pause':
-        goal = yield* setNativeGoal(client, state.nativeSessionId, { status: 'paused' })
+        goal = yield* setNativeGoal(client, state.nativeSessionId, { status: 'paused' }, 'submit')
         break
       case 'clear':
-        goal = yield* clearNativeGoal(client, state.nativeSessionId)
+        goal = yield* clearNativeGoal(client, state.nativeSessionId, 'submit')
         break
       case 'get':
-        goal = yield* readNativeGoal(client, state.nativeSessionId)
+        goal = yield* readNativeGoal(client, state.nativeSessionId, 'submit')
         break
     }
     state.goal = goal
@@ -848,8 +848,7 @@ function startGoalCommand(
       goal,
     })
     if (command.kind === 'set' || command.kind === 'resume') {
-      if (!goal || goal.status !== 'active')
-        return yield* failure('protocol-error', 'Codex did not confirm an active goal.')
+      if (!goal || goal.status !== 'active') return yield* failure(ProtocolError, 'submit')
       yield* state.eventLock.withPermit(
         Effect.sync(() => {
           run.acceptanceConfirmed = true
@@ -912,19 +911,19 @@ function startTurn(
       .pipe(
         Effect.mapError(error =>
           error.reason === 'closed' || error.reason === 'write-failed'
-            ? failure('outcome-uncertain', 'Codex may have accepted the turn before the connection closed.')
-            : toDriverFailure(error),
+            ? failure(OutcomeUncertainError, 'submit', error)
+            : toDriverFailure('submit')(error),
         ),
         Effect.tapError(error => failRun(client, state, run, error, requests)),
       )
     const turn = decode(TurnResponse, result)
     if (!turn) {
-      const error = failure('protocol-error', 'Codex returned an invalid turn response.')
+      const error = failure(ProtocolError, 'submit')
       yield* failRun(client, state, run, error, requests)
       return yield* error
     }
     if (run.nativeTurnId && run.nativeTurnId !== turn.turn.id) {
-      const error = failure('protocol-error', 'Codex returned a turn ID that conflicts with its native events.')
+      const error = failure(ProtocolError, 'submit')
       yield* failRun(client, state, run, error, requests)
       return yield* error
     }
@@ -990,27 +989,22 @@ function startCompact(
     const response = yield* client
       .requestAfterIncoming('thread/compact/start', { threadId: state.nativeSessionId })
       .pipe(
-        Effect.mapError(error =>
-          error.reason === 'closed' || error.reason === 'write-failed'
-            ? failure('outcome-uncertain', 'Codex may have accepted context compaction before the connection closed.')
-            : error.reason === 'request-failed'
-              ? failure('protocol-error', 'Codex rejected the context compaction operation.')
-              : toDriverFailure(error),
-        ),
-        Effect.tapError(error =>
-          failRun(
-            client,
-            state,
-            run,
-            error,
-            requests,
-            error.message === 'Codex rejected the context compaction operation.',
-          ),
-        ),
+        Effect.catch(error => {
+          const failed =
+            error.reason === 'closed' || error.reason === 'write-failed'
+              ? failure(OutcomeUncertainError, 'submit', error)
+              : error.reason === 'request-failed'
+                ? failure(ProtocolError, 'submit', error)
+                : toDriverFailure('submit')(error)
+          // A rejected compaction is a native terminal answer; any other failure leaves the native turn unknown.
+          return Effect.flatMap(failRun(client, state, run, failed, requests, error.reason === 'request-failed'), () =>
+            Effect.fail(failed),
+          )
+        }),
       )
     const compact = decode(CompactResponse, response)
     if (!compact) {
-      const error = failure('protocol-error', 'Codex returned an invalid context compaction response.')
+      const error = failure(ProtocolError, 'submit')
       yield* failRun(client, state, run, error, requests)
       return yield* error
     }
@@ -1019,10 +1013,7 @@ function startCompact(
     )
     const startedTurnId = eventTurnId ? getNativeTurnId(eventTurnId.params) : undefined
     if (compact.turn?.id && startedTurnId && compact.turn.id !== startedTurnId) {
-      const error = failure(
-        'protocol-error',
-        'Codex returned a compaction turn ID that conflicts with its native events.',
-      )
+      const error = failure(ProtocolError, 'submit')
       yield* failRun(client, state, run, error, requests)
       return yield* error
     }
@@ -1087,15 +1078,13 @@ function requestNativeInterrupt(client: JsonRpcClient, state: SessionState, run:
   })
 }
 
-function eventQueue(state: SessionState, runId: AgentRunId) {
+function eventQueue(state: SessionState, runId: AgentRunId, operation: AgentDriverOperation) {
   return state.eventLock.withPermit(
     Effect.gen(function* () {
       const existing = state.events.get(runId)
       if (existing) return existing
-      if (state.submittedRunIds.has(runId))
-        return yield* failure('invalid-state', 'Codex events for this completed run are no longer retained.')
-      if (state.events.size >= MAX_RETAINED_RUNS)
-        return yield* failure('invalid-state', 'This Codex session reached its retained run limit.')
+      if (state.submittedRunIds.has(runId)) return yield* failure(InvalidDriverStateError, operation)
+      if (state.events.size >= MAX_RETAINED_RUNS) return yield* failure(InvalidDriverStateError, operation)
       const events = yield* makeRunChannel(CODEX_RUN_CHANNEL_LIMITS)
       state.events.set(runId, events)
       return events
@@ -1117,18 +1106,13 @@ function releaseDrainedRun(state: SessionState, runId: AgentRunId, channel: RunC
 function interrupt(client: JsonRpcClient, state: SessionState, runId: AgentRunId, expected: string | undefined) {
   return Effect.gen(function* () {
     const run = state.runs.get(runId)
-    if (!run || state.activeRun?.id !== runId)
-      return yield* failure('invalid-state', 'There is no active Codex turn for this run.')
-    if (run.generation !== state.context.generation)
-      return yield* failure('invalid-state', 'The Codex goal belongs to a stale session generation.')
+    if (!run || state.activeRun?.id !== runId) return yield* failure(InvalidDriverStateError, 'interrupt')
+    if (run.generation !== state.context.generation) return yield* failure(InvalidDriverStateError, 'interrupt')
     if (run.goal?.status === 'active') {
-      const paused = yield* setNativeGoal(client, state.nativeSessionId, { status: 'paused' }).pipe(
-        Effect.mapError(error =>
-          failure('outcome-uncertain', `Codex goal pause could not be confirmed before stopping: ${error.message}`),
-        ),
+      const paused = yield* setNativeGoal(client, state.nativeSessionId, { status: 'paused' }, 'interrupt').pipe(
+        Effect.mapError(error => failure(OutcomeUncertainError, 'interrupt', error)),
       )
-      if (paused?.status !== 'paused')
-        return yield* failure('outcome-uncertain', 'Codex did not confirm that the active goal was paused.')
+      if (paused?.status !== 'paused') return yield* failure(OutcomeUncertainError, 'interrupt')
       run.goal = paused
       state.goal = paused
       yield* offerEvent(state, run, {
@@ -1150,11 +1134,10 @@ function interrupt(client: JsonRpcClient, state: SessionState, runId: AgentRunId
       run.cancelWanted = true
       return { acknowledged: false, termination: 'unknown' as const }
     }
-    if (expected && run.nativeTurnId !== expected)
-      return yield* failure('invalid-state', 'The expected Codex turn is stale.')
+    if (expected && run.nativeTurnId !== expected) return yield* failure(InvalidDriverStateError, 'interrupt')
     yield* client
       .request('turn/interrupt', { threadId: state.nativeSessionId, turnId: run.nativeTurnId })
-      .pipe(Effect.mapError(toMutationFailure))
+      .pipe(Effect.mapError(toMutationFailure('interrupt')))
     return { acknowledged: true, termination: 'unknown' as const }
   })
 }
@@ -1177,15 +1160,15 @@ function steer(
         run.generation !== state.context.generation ||
         run.goal?.status !== 'active'
       )
-        return yield* failure('invalid-state', 'There is no active Codex goal for this run.')
+        return yield* failure(InvalidDriverStateError, 'steer')
       if (expected && run.nativeTurnId && expected !== run.nativeTurnId)
-        return yield* failure('invalid-state', 'The expected Codex turn is stale.')
+        return yield* failure(InvalidDriverStateError, 'steer')
       const goal =
         goalControl.kind === 'pause'
-          ? yield* setNativeGoal(client, state.nativeSessionId, { status: 'paused' })
-          : yield* clearNativeGoal(client, state.nativeSessionId)
+          ? yield* setNativeGoal(client, state.nativeSessionId, { status: 'paused' }, 'steer')
+          : yield* clearNativeGoal(client, state.nativeSessionId, 'steer')
       if (goalControl.kind === 'pause' && goal?.status !== 'paused')
-        return yield* failure('outcome-uncertain', 'Codex did not confirm that the goal was paused.')
+        return yield* failure(OutcomeUncertainError, 'steer')
       state.goal = goal
       run.goal = goal
       yield* offerEvent(state, run, {
@@ -1198,7 +1181,7 @@ function steer(
         run.interruptRequested = true
         yield* client
           .request('turn/interrupt', { threadId: state.nativeSessionId, turnId: run.nativeTurnId })
-          .pipe(Effect.mapError(toMutationFailure))
+          .pipe(Effect.mapError(toMutationFailure('steer')))
       } else {
         yield* offerEvent(state, run, { kind: 'turnInterrupted' })
         run.terminal = true
@@ -1207,10 +1190,8 @@ function steer(
       }
       return { outcome: 'accepted' as const }
     }
-    if (!run?.nativeTurnId || state.activeRun?.id !== runId)
-      return yield* failure('invalid-state', 'There is no active Codex turn to steer.')
-    if (!expected || run.nativeTurnId !== expected)
-      return yield* failure('invalid-state', 'The expected Codex turn is stale.')
+    if (!run?.nativeTurnId || state.activeRun?.id !== runId) return yield* failure(InvalidDriverStateError, 'steer')
+    if (!expected || run.nativeTurnId !== expected) return yield* failure(InvalidDriverStateError, 'steer')
     yield* client
       .request('turn/steer', {
         threadId: state.nativeSessionId,
@@ -1224,7 +1205,7 @@ function steer(
           ),
         ],
       })
-      .pipe(Effect.mapError(toMutationFailure))
+      .pipe(Effect.mapError(toMutationFailure('steer')))
     return { outcome: 'accepted' as const }
   })
 }
@@ -1249,11 +1230,11 @@ function respond(
       state.activeRun?.id !== runId ||
       pending.nativeTurnId !== state.activeRun.nativeTurnId
     ) {
-      return yield* failure('invalid-state', 'The Codex request is stale or belongs to a different run.')
+      return yield* failure(InvalidDriverStateError, 'respond')
     }
     const result = responseFor(pending, decision)
-    if (!result) return yield* failure('invalid-state', 'This Codex request does not accept that decision.')
-    yield* client.respond(pending.nativeId, result).pipe(Effect.mapError(toDriverFailure))
+    if (!result) return yield* failure(InvalidDriverStateError, 'respond')
+    yield* client.respond(pending.nativeId, result).pipe(Effect.mapError(toDriverFailure('respond')))
     requests.delete(requestId)
     const run = state.runs.get(runId)
     if (run) yield* offerEvent(state, run, { kind: 'requestResolved', requestId, decision })
@@ -1280,12 +1261,7 @@ function failActiveRuns(sessions: Map<string, SessionState>, requests: Map<strin
     for (const state of sessions.values()) {
       const run = state.activeRun
       if (!run) continue
-      yield* state.eventLock.withPermit(
-        Queue.fail(
-          run.events.queue,
-          failure('disconnected', 'Codex App Server disconnected while the run was active.'),
-        ),
-      )
+      yield* state.eventLock.withPermit(Queue.fail(run.events.queue, failure(DriverDisconnectedError, 'events')))
       run.terminal = true
       state.activeRun = undefined
     }
@@ -1299,10 +1275,7 @@ function offerEvent(state: SessionState, run: ActiveRun, event: AgentDriverEvent
       if (run.overflowed) return
       const offered = yield* offerRunEvent(run.events, event)
       if (offered === 'bytes-exceeded' || offered === 'count-exceeded') {
-        yield* Queue.fail(
-          run.events.queue,
-          failure('protocol-error', 'Codex event queue exceeded its count or byte limit.'),
-        )
+        yield* Queue.fail(run.events.queue, failure(ProtocolError, 'events'))
         run.overflowed = true
       }
     }),
@@ -1320,10 +1293,7 @@ function bufferPreAcceptance(state: SessionState, run: ActiveRun, event: JsonRpc
       ) {
         if (!run.overflowed) {
           run.overflowed = true
-          yield* Queue.fail(
-            run.events.queue,
-            failure('protocol-error', 'Codex pre-accept event buffer exceeded its count or byte limit.'),
-          )
+          yield* Queue.fail(run.events.queue, failure(ProtocolError, 'events'))
         }
         return false
       }
@@ -1338,7 +1308,7 @@ function failRun(
   client: JsonRpcClient,
   state: SessionState,
   run: ActiveRun,
-  error: AgentDriverError,
+  error: AgentDriverFailure,
   requests?: Map<string, PendingRequest>,
   nativeTerminal = false,
 ) {
@@ -1448,12 +1418,12 @@ function handleEvent(
           status: turnStatus,
         })
         run.nativeTurnId = undefined
-        const goal = yield* readNativeGoal(client, state.nativeSessionId).pipe(
+        const goal = yield* readNativeGoal(client, state.nativeSessionId, 'events').pipe(
           Effect.catch(error => {
             return Effect.gen(function* () {
               yield* offerEvent(state, run, {
                 kind: 'nativeNotice',
-                message: `Codex goal status could not be confirmed after its native turn: ${error.message}`,
+                message: 'Codex goal status could not be confirmed after its native turn.',
               })
               return run.goal ?? null
             })
@@ -1514,14 +1484,7 @@ function handleEvent(
         }
         if (state.activeRun?.id !== run.id) return
         if (translated.kind === 'nativeNotice' && event.method === 'turn/completed') {
-          yield* failRun(
-            client,
-            state,
-            run,
-            failure('protocol-error', 'Codex ended a turn with an unrecognized status.'),
-            requests,
-            true,
-          )
+          yield* failRun(client, state, run, failure(ProtocolError, 'events'), requests, true)
           return
         }
         if (isTerminalEvent(translated)) {
@@ -1685,15 +1648,17 @@ function handleEvent(
   })
 }
 
-function toDriverFailure(error: JsonRpcFailure): AgentDriverError {
-  return failure(
-    error.reason === 'closed' ? 'disconnected' : 'protocol-error',
-    'Codex App Server protocol operation failed.',
-  )
+function toDriverFailure(operation: AgentDriverOperation) {
+  return (error: JsonRpcFailure): AgentDriverFailure =>
+    error.reason === 'closed'
+      ? failure(DriverDisconnectedError, operation, error)
+      : failure(ProtocolError, operation, error)
 }
 
-function toMutationFailure(error: JsonRpcFailure): AgentDriverError {
-  return error.reason === 'closed' || error.reason === 'write-failed'
-    ? failure('outcome-uncertain', 'Codex may have applied the requested mutation before the connection closed.')
-    : toDriverFailure(error)
+/** A mutation whose request may have reached Codex before the connection closed has an unknown outcome. */
+function toMutationFailure(operation: AgentDriverOperation) {
+  return (error: JsonRpcFailure): AgentDriverFailure =>
+    error.reason === 'closed' || error.reason === 'write-failed'
+      ? failure(OutcomeUncertainError, operation, error)
+      : toDriverFailure(operation)(error)
 }
