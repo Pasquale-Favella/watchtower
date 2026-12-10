@@ -6,6 +6,7 @@ import { SqlError } from 'effect/sql/SqlError'
 
 import { type LedgerExportData, ledgerExportDataSchema } from '@/core/analytics/projections/export-read-projections.js'
 import { LedgerExportReads } from '@/core/ports/ledger-export-reads.js'
+import { decodeMaterializedRows, rowSchemaOf } from '@/infrastructure/sqlite/ledger-repository-codec.js'
 import { SELECT_VIEW_ALIASES, SELECT_VIEW_OVERRIDES } from '@/infrastructure/sqlite/ledger-view-reads-live.js'
 
 const SELECT_EXPORT_SESSIONS = `
@@ -35,10 +36,19 @@ const SELECT_EXPORT_CALLS = `
   FROM ledger_call ORDER BY session_id ASC, turn_index ASC, call_index ASC, rowid ASC
 `
 
+const exportRows = ledgerExportDataSchema.fields
+
 export const LedgerExportReadsLive = Layer.effect(
   LedgerExportReads,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+
+    // The export materializes its rows in one transaction and decodes them after it commits.
+    const decodeSessions = decodeMaterializedRows(rowSchemaOf(exportRows.sessions))
+    const decodeTurns = decodeMaterializedRows(rowSchemaOf(exportRows.turns))
+    const decodeCalls = decodeMaterializedRows(rowSchemaOf(exportRows.calls))
+    const decodeAliases = decodeMaterializedRows(rowSchemaOf(exportRows.aliases))
+    const decodeOverrides = decodeMaterializedRows(rowSchemaOf(exportRows.overrides))
     const getExportData = Effect.fn('LedgerExportReads.getExportData')(function* (): Effect.fn.Return<
       LedgerExportData,
       SqlError | Schema.SchemaError
@@ -54,7 +64,13 @@ export const LedgerExportReadsLive = Layer.effect(
         }),
       )
 
-      return yield* Schema.decodeUnknownEffect(ledgerExportDataSchema)(rawRows)
+      return {
+        sessions: yield* decodeSessions(rawRows.sessions),
+        turns: yield* decodeTurns(rawRows.turns),
+        calls: yield* decodeCalls(rawRows.calls),
+        aliases: yield* decodeAliases(rawRows.aliases),
+        overrides: yield* decodeOverrides(rawRows.overrides),
+      }
     })
     return LedgerExportReads.of({
       getExportData,

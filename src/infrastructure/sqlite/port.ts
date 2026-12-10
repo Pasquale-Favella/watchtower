@@ -141,7 +141,7 @@ export function mapFileToLedgerRows(input: PortInput, pricing: ScanPricing = cap
 
   // Validate the assembled mapping at the seam before any ledger write: a bad
   // mapping fails loudly here, never as a silently corrupt ledger row.
-  return Schema.decodeUnknownSync(mappedFileSchema)({ source, session, turns, calls })
+  return Schema.decodeSync(mappedFileSchema)({ source, session, turns, calls })
 }
 
 function mapCallToLedgerRow(

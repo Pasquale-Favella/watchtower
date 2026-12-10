@@ -181,11 +181,6 @@ const SQL_SCHEMA_HELPERS = [
 ]
 // Not migrated to SqlSchema yet. Shrinks with each migration slice; never grows.
 const SQL_SCHEMA_PENDING = [
-  'src/infrastructure/sqlite/ledger-config-live.ts',
-  'src/infrastructure/sqlite/ledger-export-reads-live.ts',
-  'src/infrastructure/sqlite/ledger-repository-codec.ts',
-  'src/infrastructure/sqlite/ledger-view-reads-live.ts',
-  'src/infrastructure/sqlite/port.ts',
   'src/infrastructure/sqlite/workspace/conversation-reads.ts',
   'src/infrastructure/sqlite/workspace/delegations.ts',
   'src/infrastructure/sqlite/workspace/dispatch-ownership.ts',
