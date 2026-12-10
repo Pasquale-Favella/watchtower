@@ -355,3 +355,30 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
     expect(valueRules).toContain('no-restricted-imports')
   })
 })
+
+describe('typed SQL access in owned SQLite stores (ADR 0053)', () => {
+  const inlineDecode = `import * as Schema from 'effect/Schema'\nexport const probe = Schema.decodeUnknownEffect(Schema.String)\n`
+  const importedDecode = `import { decodeUnknownSync } from 'effect/Schema'\nexport const probe = decodeUnknownSync\n`
+
+  it('rejects inline Schema.decodeUnknown* in a migrated or new store module', async () => {
+    for (const file of [
+      'src/infrastructure/sqlite/workspace/__boundary-probe.ts',
+      'src/infrastructure/sqlite/workspace/coach-chats.ts',
+      'src/infrastructure/sqlite/__boundary-probe.ts',
+    ]) {
+      expect(await errorRules(inlineDecode, file)).toContain('no-restricted-syntax')
+      expect(await errorRules(importedDecode, file)).toContain('no-restricted-syntax')
+    }
+  })
+
+  it('exempts the helper homes, the pending modules and code outside the owned stores', async () => {
+    for (const file of [
+      'src/infrastructure/sqlite/sql-schema-support.ts',
+      'src/infrastructure/sqlite/workspace/store-support.ts',
+      'src/infrastructure/sqlite/workspace/tasks.ts',
+      'src/infrastructure/provider-adapters/__boundary-probe.ts',
+    ]) {
+      expect(await errorRules(inlineDecode, file)).not.toContain('no-restricted-syntax')
+    }
+  })
+})

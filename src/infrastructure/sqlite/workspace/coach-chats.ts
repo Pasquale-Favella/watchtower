@@ -1,57 +1,104 @@
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
-import { encode, safeError, type WorkspaceStoreContext } from '@/infrastructure/sqlite/workspace/store-support.js'
+import {
+  encode,
+  orInvalidData,
+  safeError,
+  type WorkspaceStoreContext,
+} from '@/infrastructure/sqlite/workspace/store-support.js'
 import type { AgentRun } from '@/shared/schemas/execution.js'
 import { agentRunIdSchema, type Task } from '@/shared/schemas/workspace.js'
 import { coachChatSchema } from '@/shared/schemas/workspace-store.js'
 
+// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
+const coachChatTargetRow = Schema.Struct({
+  projectId: Schema.String,
+  sideChat: Schema.BooleanFromBit,
+  coach: Schema.NullOr(Schema.String),
+})
+const taskIdRow = Schema.Struct({ id: Schema.String })
+const runIdRow = Schema.Struct({ id: agentRunIdSchema })
+
 export function makeCoachChats(ctx: WorkspaceStoreContext) {
   const { sql, guard } = ctx
 
-  const getCoachChat: WorkspaceStore['Service']['getCoachChat'] = () =>
-    guard(
-      Effect.gen(function* () {
-        const rows = yield* sql`
-          SELECT t.id AS "taskId", c.id AS "conversationId"
-          FROM workspace_task t
-          JOIN workspace_project p ON p.id = t.project_id
-          JOIN workspace_conversation c ON c.task_id = t.id
-          WHERE json_type(CASE WHEN json_valid(p.payload) THEN p.payload END, '$.isCoach') = 'true'
-            AND t.side_chat = 0
-          ORDER BY t.rowid, c.rowid
-          LIMIT 1
-        `
-        if (!rows[0]) return null
-        return yield* Schema.decodeUnknownEffect(coachChatSchema)(rows[0]).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Coach chat identity is invalid')),
-        )
-      }),
-    )
+  // Queries are built once per store, over its connection. A failed row decode is a SchemaError: map it to a
+  // fixed store error where the operation names one, otherwise `guard` reports database-unavailable.
+  const findCoachChat = SqlSchema.findOneOption({
+    Request: Schema.Void,
+    Result: coachChatSchema,
+    execute: () => sql`
+      SELECT t.id AS "taskId", c.id AS "conversationId"
+      FROM workspace_task t
+      JOIN workspace_project p ON p.id = t.project_id
+      JOIN workspace_conversation c ON c.task_id = t.id
+      WHERE json_type(CASE WHEN json_valid(p.payload) THEN p.payload END, '$.isCoach') = 'true'
+        AND t.side_chat = 0
+      ORDER BY t.rowid, c.rowid
+      LIMIT 1
+    `,
+  })
 
-  const findCoachChatTasks = Effect.fnUntraced(function* (taskId: Task['id']) {
-    const matches = yield* sql`
-      SELECT t.project_id, t.side_chat, json_type(p.payload, '$.isCoach') AS coach
+  const findCoachChatTarget = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: coachChatTargetRow,
+    execute: taskId => sql`
+      SELECT t.project_id AS "projectId", t.side_chat AS "sideChat", json_type(p.payload, '$.isCoach') AS coach
       FROM workspace_task t JOIN workspace_project p ON p.id = t.project_id
       WHERE t.id = ${taskId}
-    `
-    const target = matches[0]
-    if (!target) return []
-    if (target.coach !== 'true') return yield* safeError('membership-conflict', 'Task does not belong to Coach')
-    const tasks = yield* sql`
+    `,
+  })
+
+  const findChatTaskIds = SqlSchema.findAll({
+    Request: Schema.Struct({ taskId: Schema.String, projectId: Schema.String, sideChat: Schema.BooleanFromBit }),
+    Result: taskIdRow,
+    // The request is encoded before `execute`, so `sideChat` arrives as the stored 0/1.
+    execute: ({ taskId, projectId, sideChat }) => sql`
       WITH RECURSIVE chat_tasks(id) AS (
         SELECT id FROM workspace_task
         WHERE id = ${taskId}
-          OR (project_id = ${target.project_id} AND side_chat = 1 AND ${target.side_chat} = 0)
+          OR (project_id = ${projectId} AND side_chat = 1 AND ${sideChat} = 0)
         UNION
         SELECT child.id FROM chat_tasks parent
         JOIN workspace_delegation d ON d.parent_task_id = parent.id
-        JOIN workspace_task child ON child.id = d.child_task_id AND child.project_id = ${target.project_id}
+        JOIN workspace_task child ON child.id = d.child_task_id AND child.project_id = ${projectId}
       )
       SELECT id FROM chat_tasks
-    `
-    return tasks.map(row => String(row.id))
+    `,
+  })
+
+  const findLiveRunIds = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: runIdRow,
+    execute: taskId => sql`
+      SELECT id FROM workspace_agent_run
+      WHERE task_id = ${taskId} AND status IN ('queued', 'starting', 'running', 'awaitingInput', 'interruptRequested')
+    `,
+  })
+
+  const findCoachTaskIds = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: taskIdRow,
+    execute: () => sql`
+      SELECT t.id FROM workspace_task t JOIN workspace_project p ON p.id = t.project_id
+      WHERE json_type(CASE WHEN json_valid(p.payload) THEN p.payload END, '$.isCoach') = 'true'
+    `,
+  })
+
+  const getCoachChat: WorkspaceStore['Service']['getCoachChat'] = () =>
+    guard(findCoachChat(undefined).pipe(orInvalidData('Coach chat identity is invalid'), Effect.map(Option.getOrNull)))
+
+  const findCoachChatTasks = Effect.fnUntraced(function* (taskId: Task['id']) {
+    const target = yield* findCoachChatTarget(taskId)
+    if (Option.isNone(target)) return []
+    const { projectId, sideChat, coach } = target.value
+    if (coach !== 'true') return yield* safeError('membership-conflict', 'Task does not belong to Coach')
+    const tasks = yield* findChatTaskIds({ taskId, projectId, sideChat })
+    return tasks.map(row => row.id)
   })
 
   const assertCoachDependencies = Effect.fnUntraced(function* (taskIds: ReadonlyArray<string>) {
@@ -134,11 +181,7 @@ export function makeCoachChats(ctx: WorkspaceStoreContext) {
   const liveCoachRuns = Effect.fnUntraced(function* (taskIds: ReadonlyArray<string>) {
     const active: AgentRun['id'][] = []
     for (const taskId of taskIds) {
-      const rows = yield* sql`
-        SELECT id FROM workspace_agent_run
-        WHERE task_id = ${taskId} AND status IN ('queued', 'starting', 'running', 'awaitingInput', 'interruptRequested')
-      `
-      for (const row of rows) active.push(yield* Schema.decodeUnknownEffect(agentRunIdSchema)(row.id))
+      for (const row of yield* findLiveRunIds(taskId)) active.push(row.id)
     }
     return active
   })
@@ -220,11 +263,7 @@ export function makeCoachChats(ctx: WorkspaceStoreContext) {
     guard(
       sql.withTransaction(
         Effect.gen(function* () {
-          const tasks = yield* sql`
-            SELECT t.id FROM workspace_task t JOIN workspace_project p ON p.id = t.project_id
-            WHERE json_type(CASE WHEN json_valid(p.payload) THEN p.payload END, '$.isCoach') = 'true'
-          `
-          const taskIds = tasks.map(task => String(task.id))
+          const taskIds = (yield* findCoachTaskIds(undefined)).map(task => task.id)
           yield* assertCoachDependencies(taskIds)
           for (const id of taskIds) yield* deleteCoachTask(id)
         }),

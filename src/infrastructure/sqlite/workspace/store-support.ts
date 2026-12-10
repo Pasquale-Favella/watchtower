@@ -4,6 +4,7 @@ import type * as Path from 'effect/Path'
 import * as Schema from 'effect/Schema'
 import * as SqlClient from 'effect/sql/SqlClient'
 
+import { decodeInputWith, mapNoSuchElement, mapSchemaError } from '@/infrastructure/sqlite/sql-schema-support.js'
 import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
 export const safeError = (code: ConstructorParameters<typeof WorkspaceStoreError>[0]['code'], message: string) =>
@@ -30,13 +31,24 @@ export const decodeJson =
 export const payloadColumn = <S extends Schema.Constraint>(schema: S) =>
   Schema.Struct({ payload: Schema.fromJsonString(schema) })
 
+/**
+ * Turns a `SchemaError` (a `SqlSchema` query whose rows fail their schema) into `invalid-data` with a fixed
+ * message: `findCoachChatRow().pipe(orInvalidData('Coach chat identity is invalid'))`. Other failures pass through.
+ */
+export const orInvalidData = (message: string) => mapSchemaError(() => safeError('invalid-data', message))
+
+/** Turns the `NoSuchElementError` of `SqlSchema.findOne` into `not-found` with a fixed message. */
+export const orNotFound = (message: string) => mapNoSuchElement(() => safeError('not-found', message))
+
 /** A stored row that fails its schema raises the same invalid-data error as {@link decodeJson}; database errors pass through. */
-export const storedData = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, Exclude<E, Schema.SchemaError> | WorkspaceStoreError, R> =>
-  Effect.mapError(effect, error =>
-    Schema.isSchemaError(error) ? safeError('invalid-data', 'Stored workspace data failed validation') : error,
-  ) as Effect.Effect<A, Exclude<E, Schema.SchemaError> | WorkspaceStoreError, R>
+export const storedData = orInvalidData('Stored workspace data failed validation')
+
+/**
+ * A module-level decoder for untyped input (commands, page options) that fails with `invalid-data` and a fixed
+ * message: `const decodeRenameTask = decodeInput(renameTaskCommandSchema, 'Task rename data is invalid')`.
+ */
+export const decodeInput = <S extends Schema.Constraint>(schema: S, message: string) =>
+  decodeInputWith(() => safeError('invalid-data', message))(schema)
 
 /** Runs an operation on the workspace connection and hides every non-domain failure behind a fixed error. */
 export type WorkspaceStoreGuard = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, WorkspaceStoreError>

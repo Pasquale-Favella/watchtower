@@ -119,6 +119,16 @@ operation, cause}`. Provider adapters do not define their own database errors.
 Effect.context())` then `Effect.runPromiseWith(context)` (main runtime, ACP
   driver callbacks). A layer never calls the runtime that is building it.
 
+- **Typed SQL access** (ADR 0053): every query of an owned SQLite store
+  (`src/infrastructure/sqlite/**`) is an `effect/sql/SqlSchema` function with
+  camelCase SQL aliases, built once per store construction over its `sql`.
+  `src/infrastructure/sqlite/sql-schema-support.ts` has `mapSchemaError`,
+  `mapNoSuchElement` and `decodeInputWith`; the workspace store wraps them as
+  `orInvalidData`, `storedData`, `orNotFound` and `decodeInput`. No inline
+  `Schema.decodeUnknown*` in SQL modules (lint, with a shrinking allowlist).
+  Reference: `src/infrastructure/sqlite/workspace/coach-chats.ts`; conventions
+  in `src/infrastructure/sqlite/workspace/AGENTS.md`.
+
 Folder-level invariants live next to the code:
 `src/infrastructure/agent-harnesses/drivers/AGENTS.md`,
 `src/core/application/execution/AGENTS.md`,

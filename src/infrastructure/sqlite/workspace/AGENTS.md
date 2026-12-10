@@ -48,6 +48,32 @@ stable when modules change. Domain rules come from ADR 0039 (Run ownership, epoc
 - `last_error` holds a fixed code (`outboxFailureCodeSchema`), never handler text.
 - Steer, request response and dispatch keep their own intent tables (ADR 0039); do not move them into the outbox.
 
+## Typed SQL access (ADR 0053)
+
+Reference module: `coach-chats.ts`. Modules not migrated yet are listed in `SQL_SCHEMA_PENDING` in
+`eslint.config.mjs`; a slice that migrates a module removes it from that list in the same change.
+
+- Every statement whose rows are read is a `SqlSchema` query (`findAll`, `findOne`, `findOneOption`,
+  `findNonEmpty` from `effect/sql/SqlSchema`). Row schemas are module-level constants; the queries are built once
+  inside `makeX(ctx)`, closing over `ctx.sql`, so module functions keep `R = never`. A query without input uses
+  `Request: Schema.Void` and is called with `undefined`.
+- Alias columns to camelCase in SQL (`t.project_id AS "projectId"`) and decode the row as is: no `String(row.x)`,
+  no hand mapping. Use `findOneOption` (or `findOne` with `orNotFound`) instead of `rows[0]` checks.
+  `Schema.BooleanFromBit` reads 0/1 columns (and encodes a boolean request field back to 0/1);
+  `Schema.fromJsonString(schema)` reads JSON text columns.
+- No inline `Schema.decodeUnknown*` in this folder (lint: `no-restricted-syntax`). Map failures at the call site
+  with the helpers from `store-support.ts`:
+  - `orInvalidData(message)`: `SchemaError` → `invalid-data` with that fixed message;
+  - `storedData`: the same with "Stored workspace data failed validation";
+  - `orNotFound(message)`: `NoSuchElementError` of `findOne` → `not-found`;
+  - `decodeInput(schema, message)`: a module-level decoder for untyped input (commands, page options) failing with
+    `invalid-data`.
+- For a value that is already typed, use `Schema.decodeEffect`. An unmapped `SchemaError` becomes
+  `database-unavailable` through `guard`; leave one unmapped only where the operation did not map it before.
+- Writes and existence probes (`SELECT 1 ... LIMIT 1`) stay plain `sql` templates; use `SqlSchema.void` when the
+  request needs encoding.
+- A migration slice changes no behaviour: same SQL, same error codes and messages, same persisted formats.
+
 ## Payload decoding
 
 - JSON payload columns are read through `decodeJson(schema)` or, in `SqlSchema` queries, `payloadColumn(schema)`

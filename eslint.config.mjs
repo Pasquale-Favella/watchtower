@@ -172,6 +172,49 @@ const COMPONENT_SYNTAX_BANS = [
   },
 ]
 
+// ── Typed SQL access (ADR 0053). Inline Schema.decodeUnknown* is banned in the
+// owned SQLite stores; rows decode through SqlSchema, untyped input through
+// decodeInput (workspace/store-support.ts). ──
+const SQL_SCHEMA_HELPERS = [
+  'src/infrastructure/sqlite/sql-schema-support.ts',
+  'src/infrastructure/sqlite/workspace/store-support.ts',
+]
+// Not migrated to SqlSchema yet. Shrinks with each migration slice; never grows.
+const SQL_SCHEMA_PENDING = [
+  'src/infrastructure/sqlite/ledger-config-live.ts',
+  'src/infrastructure/sqlite/ledger-export-reads-live.ts',
+  'src/infrastructure/sqlite/ledger-repository-codec.ts',
+  'src/infrastructure/sqlite/ledger-view-reads-live.ts',
+  'src/infrastructure/sqlite/port.ts',
+  'src/infrastructure/sqlite/workspace/conversation-reads.ts',
+  'src/infrastructure/sqlite/workspace/delegations.ts',
+  'src/infrastructure/sqlite/workspace/dispatch-ownership.ts',
+  'src/infrastructure/sqlite/workspace/dispatch.ts',
+  'src/infrastructure/sqlite/workspace/execution-records.ts',
+  'src/infrastructure/sqlite/workspace/follow-up-rows.ts',
+  'src/infrastructure/sqlite/workspace/follow-ups.ts',
+  'src/infrastructure/sqlite/workspace/outbox.ts',
+  'src/infrastructure/sqlite/workspace/project-reads.ts',
+  'src/infrastructure/sqlite/workspace/projects.ts',
+  'src/infrastructure/sqlite/workspace/prompt-conversation-search.ts',
+  'src/infrastructure/sqlite/workspace/read-paging.ts',
+  'src/infrastructure/sqlite/workspace/runtime-intents.ts',
+  'src/infrastructure/sqlite/workspace/side-chats.ts',
+  'src/infrastructure/sqlite/workspace/tasks.ts',
+  'src/infrastructure/sqlite/workspace/worker-recovery.ts',
+]
+const SQL_SCHEMA_SYNTAX_BANS = [
+  {
+    selector: "MemberExpression[object.name='Schema'][property.name=/^decodeUnknown/]",
+    message:
+      'Read rows with a SqlSchema query (findAll/findOne/findOneOption) and map failures with orInvalidData/storedData; validate untyped input with decodeInput. See ADR 0053.',
+  },
+  {
+    selector: "ImportDeclaration[source.value='effect/Schema'] ImportSpecifier[imported.name=/^decodeUnknown/]",
+    message: 'Read rows with a SqlSchema query and validate untyped input with decodeInput. See ADR 0053.',
+  },
+]
+
 export default tseslint.config(
   {
     ignores: [
@@ -540,6 +583,16 @@ export default tseslint.config(
         },
       ],
     },
+  },
+
+  {
+    // Typed SQL access (ADR 0053): owned SQLite stores read rows through `SqlSchema` queries and validate untyped
+    // input with the helpers below, never with an inline `Schema.decodeUnknown*`. The two helper homes are exempt;
+    // SQL_SCHEMA_PENDING lists the modules not migrated yet. Remove a file from it in the change that migrates it;
+    // never add one.
+    files: ['src/infrastructure/sqlite/**/*.ts'],
+    ignores: [...SQL_SCHEMA_HELPERS, ...SQL_SCHEMA_PENDING],
+    rules: { 'no-restricted-syntax': ['error', ...SQL_SCHEMA_SYNTAX_BANS] },
   },
 
   // ── Prettier owns formatting: disable conflicting stylistic rules last ──
