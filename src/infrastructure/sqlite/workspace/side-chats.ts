@@ -8,7 +8,7 @@ import { appendEvent } from '@/infrastructure/sqlite/workspace/execution-records
 import type { Outbox } from '@/infrastructure/sqlite/workspace/outbox.js'
 import { receiptKey } from '@/infrastructure/sqlite/workspace/receipts.js'
 import {
-  decodeJson,
+  decodeInput,
   encode,
   payloadColumn,
   safeError,
@@ -26,6 +26,14 @@ import {
   sideChatBringBackRecordSchema,
 } from '@/shared/schemas/workspace-store.js'
 
+const bringBackRow = payloadColumn(sideChatBringBackRecordSchema)
+const decodeBringBackRecord = decodeInput(sideChatBringBackRecordSchema, 'Side chat bring-back data is invalid')
+const decodeConsumeCommand = decodeInput(
+  consumeSideChatBringBackCommandSchema,
+  'Side chat bring-back command is invalid',
+)
+const decodeDeleteCommand = decodeInput(deleteSideChatTaskCommandSchema, 'Side chat delete command is invalid')
+
 export function makeSideChats(
   ctx: WorkspaceStoreContext,
   deps: Pick<DispatchOwnership, 'loadOwnedDispatch'> & Pick<Outbox, 'enqueueFollowUpPump'>,
@@ -34,16 +42,36 @@ export function makeSideChats(
   const { loadOwnedDispatch, enqueueFollowUpPump } = deps
 
   // Side chat bring-back: a pending transfer on the parent Conversation, consumed by its next Run.
-  const decodeBringBack = decodeJson(sideChatBringBackRecordSchema)
 
   const writeBringBack = (record: SideChatBringBackRecord) =>
     sql`UPDATE workspace_side_chat_bring_back SET status = ${record.status}, payload = ${encode(record)}, consumed_run_id = ${record.consumedRunId} WHERE id = ${record.id}`
 
   const findPendingBringBack = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: payloadColumn(sideChatBringBackRecordSchema),
+    Result: bringBackRow,
     execute: parentConversationId =>
       sql`SELECT payload FROM workspace_side_chat_bring_back WHERE parent_conversation_id = ${parentConversationId} AND status = 'pending'`,
+  })
+
+  const findConsumedBringBacks = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: bringBackRow,
+    execute: runId =>
+      sql`SELECT payload FROM workspace_side_chat_bring_back WHERE consumed_run_id = ${runId} AND status = 'consumed'`,
+  })
+
+  const findConsumedBringBack = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: bringBackRow,
+    execute: runId =>
+      sql`SELECT payload FROM workspace_side_chat_bring_back WHERE consumed_run_id = ${runId} AND status = 'consumed' LIMIT 1`,
+  })
+
+  const findPendingBringBacksOfSideChat = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: bringBackRow,
+    execute: sideChatId =>
+      sql`SELECT payload FROM workspace_side_chat_bring_back WHERE side_chat_id = ${sideChatId} AND status = 'pending'`,
   })
 
   const pendingBringBackFor = Effect.fnUntraced(function* (parentConversationId: string) {
@@ -54,11 +82,9 @@ export function makeSideChats(
   // A pre-submit failure never reached the driver, so its consumed bring-back waits for the next Run. The release owes a
   // follow-up pump, so a queued follow-up of the parent that is free to run carries it.
   const releaseSideChatBringBacks = Effect.fnUntraced(function* (runId: string) {
-    const rows =
-      yield* sql`SELECT payload FROM workspace_side_chat_bring_back WHERE consumed_run_id = ${runId} AND status = 'consumed'`
+    const rows = yield* storedData(findConsumedBringBacks(runId))
     let released = false
-    for (const row of rows) {
-      const record = yield* decodeBringBack(String(row.payload))
+    for (const { payload: record } of rows) {
       const pending = yield* pendingBringBackFor(record.parentConversationId)
       released ||= !pending
       yield* writeBringBack(
@@ -93,9 +119,7 @@ export function makeSideChats(
   const recordSideChatBringBack = (record: SideChatBringBackRecord) =>
     guard(
       Effect.gen(function* () {
-        const decoded = yield* Schema.decodeUnknownEffect(sideChatBringBackRecordSchema)(record).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Side chat bring-back data is invalid')),
-        )
+        const decoded = yield* decodeBringBackRecord(record)
         const outcome: SideChatBringBackOutcome = yield* sql.withTransaction(
           recordSideChatBringBackInTransaction(decoded),
         )
@@ -106,17 +130,14 @@ export function makeSideChats(
   const consumeSideChatBringBack = (runId: AgentRunId, command: ConsumeSideChatBringBackCommand) =>
     guard(
       Effect.gen(function* () {
-        const decoded = yield* Schema.decodeUnknownEffect(consumeSideChatBringBackCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Side chat bring-back command is invalid')),
-        )
+        const decoded = yield* decodeConsumeCommand(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const { row, run } = yield* loadOwnedDispatch(runId, decoded.ownerEpoch)
             if (row.state !== 'claimed')
               return yield* Effect.fail(safeError('invalid-transition', 'Side chat bring-back requires a claimed Run'))
-            const consumed =
-              yield* sql`SELECT payload FROM workspace_side_chat_bring_back WHERE consumed_run_id = ${runId} AND status = 'consumed' LIMIT 1`
-            if (consumed[0]) return yield* decodeBringBack(String(consumed[0].payload))
+            const consumed = yield* storedData(findConsumedBringBack(runId))
+            if (Option.isSome(consumed)) return consumed.value.payload
             const pending = yield* pendingBringBackFor(String(row.conversation_id))
             if (!pending) return null
             const next: SideChatBringBackRecord = {
@@ -143,9 +164,7 @@ export function makeSideChats(
   const deleteSideChatTask = (command: DeleteSideChatTaskCommand) =>
     guard(
       Effect.gen(function* () {
-        const decoded = yield* Schema.decodeUnknownEffect(deleteSideChatTaskCommandSchema)(command).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Side chat delete command is invalid')),
-        )
+        const decoded = yield* decodeDeleteCommand(command)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const id = decoded.sideTaskId
@@ -174,10 +193,8 @@ export function makeSideChats(
               // The side chat's createTask receipt would otherwise replay a Task that no longer exists.
               yield* sql`DELETE FROM workspace_command_receipt WHERE command_id = ${receiptKey(`create-${decoded.sideChatId}`)}`
             }
-            const pending =
-              yield* sql`SELECT payload FROM workspace_side_chat_bring_back WHERE side_chat_id = ${decoded.sideChatId} AND status = 'pending'`
-            for (const row of pending) {
-              const record = yield* decodeBringBack(String(row.payload))
+            const pending = yield* storedData(findPendingBringBacksOfSideChat(decoded.sideChatId))
+            for (const { payload: record } of pending) {
               yield* writeBringBack({ ...record, status: 'cancelled' })
             }
             return true
