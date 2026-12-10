@@ -5,6 +5,7 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import type { DispatchOwnership } from '@/infrastructure/sqlite/workspace/dispatch-ownership.js'
 import { appendEvent } from '@/infrastructure/sqlite/workspace/execution-records.js'
+import type { Outbox } from '@/infrastructure/sqlite/workspace/outbox.js'
 import { receiptKey } from '@/infrastructure/sqlite/workspace/receipts.js'
 import {
   decodeJson,
@@ -25,9 +26,12 @@ import {
   sideChatBringBackRecordSchema,
 } from '@/shared/schemas/workspace-store.js'
 
-export function makeSideChats(ctx: WorkspaceStoreContext, deps: Pick<DispatchOwnership, 'loadOwnedDispatch'>) {
+export function makeSideChats(
+  ctx: WorkspaceStoreContext,
+  deps: Pick<DispatchOwnership, 'loadOwnedDispatch'> & Pick<Outbox, 'enqueueFollowUpPump'>,
+) {
   const { sql, guard } = ctx
-  const { loadOwnedDispatch } = deps
+  const { loadOwnedDispatch, enqueueFollowUpPump } = deps
 
   // Side chat bring-back: a pending transfer on the parent Conversation, consumed by its next Run.
   const decodeBringBack = decodeJson(sideChatBringBackRecordSchema)
@@ -47,19 +51,23 @@ export function makeSideChats(ctx: WorkspaceStoreContext, deps: Pick<DispatchOwn
     return Option.isSome(row) ? row.value.payload : null
   })
 
-  // A pre-submit failure never reached the driver, so its consumed bring-back waits for the next Run.
+  // A pre-submit failure never reached the driver, so its consumed bring-back waits for the next Run. The release owes a
+  // follow-up pump, so a queued follow-up of the parent that is free to run carries it.
   const releaseSideChatBringBacks = Effect.fnUntraced(function* (runId: string) {
     const rows =
       yield* sql`SELECT payload FROM workspace_side_chat_bring_back WHERE consumed_run_id = ${runId} AND status = 'consumed'`
+    let released = false
     for (const row of rows) {
       const record = yield* decodeBringBack(String(row.payload))
       const pending = yield* pendingBringBackFor(record.parentConversationId)
+      released ||= !pending
       yield* writeBringBack(
         pending
           ? { ...record, status: 'superseded', consumedRunId: null, consumedAt: null }
           : { ...record, status: 'pending', consumedRunId: null, consumedAt: null },
       )
     }
+    if (released) yield* enqueueFollowUpPump('bring-back-released')
   })
 
   const recordSideChatBringBackInTransaction = Effect.fnUntraced(function* (decoded: SideChatBringBackRecord) {

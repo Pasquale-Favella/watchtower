@@ -10,6 +10,7 @@ import {
   persistRun,
   transition,
 } from '@/infrastructure/sqlite/workspace/execution-records.js'
+import type { Outbox } from '@/infrastructure/sqlite/workspace/outbox.js'
 import type { SideChats } from '@/infrastructure/sqlite/workspace/side-chats.js'
 import {
   decodeJson,
@@ -26,22 +27,36 @@ import {
 
 export function makeWorkerRecovery(
   ctx: WorkspaceStoreContext,
-  deps: Pick<Delegations, 'loadDelegation' | 'saveDelegation' | 'syncDelegationLiveState'> &
-    Pick<SideChats, 'releaseSideChatBringBacks'>,
+  deps: Pick<Delegations, 'enqueueWake' | 'loadDelegation' | 'saveDelegation' | 'syncDelegationLiveState'> &
+    Pick<SideChats, 'releaseSideChatBringBacks'> &
+    Pick<Outbox, 'releaseRetiredOutboxClaims'>,
 ) {
   const { sql, guard } = ctx
-  const { loadDelegation, saveDelegation, syncDelegationLiveState, releaseSideChatBringBacks } = deps
+  const {
+    enqueueWake,
+    loadDelegation,
+    saveDelegation,
+    syncDelegationLiveState,
+    releaseSideChatBringBacks,
+    releaseRetiredOutboxClaims,
+  } = deps
 
   // Promotion removes a wake from the follow-up queue, so a promoted wake Run that never launched leaves its wake owed but
   // no longer queued. The wake stays `pending`; counting the lost delivery gives recovery a new command id, so its
-  // re-enqueue is not swallowed by the stored receipt of the first one.
-  const recordLostWakeDelivery = Effect.fnUntraced(function* (runId: string, parentTaskId: string) {
+  // re-enqueue is not swallowed by the stored receipt of the first one. The re-delivery is owed through the outbox.
+  const recordLostWakeDelivery = Effect.fnUntraced(function* (
+    runId: string,
+    parentTaskId: string,
+    recoveredAt: string,
+  ) {
     const messages =
       yield* sql`SELECT delegation_id FROM workspace_message WHERE run_id = ${runId} AND origin = 'delegation' AND delegation_id IS NOT NULL`
     for (const message of messages) {
       const record = yield* loadDelegation(String(message.delegation_id))
-      if (!record || record.parentTaskId !== parentTaskId || record.wakeState !== 'pending') continue
+      if (!record || record.parentTaskId !== parentTaskId || record.wakeState !== 'pending' || !record.settledAt)
+        continue
       yield* saveDelegation({ ...record, wakeAttempts: (record.wakeAttempts ?? 0) + 1 })
+      yield* enqueueWake(record.id, record.settledAt, recoveredAt)
     }
   })
 
@@ -61,7 +76,7 @@ export function makeWorkerRecovery(
       yield* persistRun(failedRun)
       yield* syncDelegationLiveState(failedRun)
       yield* sql`UPDATE workspace_dispatch_intent SET state = 'failed', owner_epoch = ${replacedEpoch} WHERE run_id = ${runId}`
-      yield* recordLostWakeDelivery(runId, failedRun.taskId)
+      yield* recordLostWakeDelivery(runId, failedRun.taskId, recoveredAt)
       yield* releaseSideChatBringBacks(runId)
       yield* appendEvent(failedRun, 'runFailed', recoveredAt, { reason: 'launch-failed' })
     }
@@ -216,6 +231,8 @@ export function makeWorkerRecovery(
             const recoveredCount =
               previousEpoch === 0 ? 0 : yield* recoverWorkerInTransaction(previousEpoch, recoveredAt)
             if (previousEpoch > 0) yield* failUnclaimedDispatches(previousEpoch, recoveredAt)
+            // Outbox rows an older owner claimed but never settled run again under this one.
+            yield* releaseRetiredOutboxClaims(ownerEpoch)
             return yield* Schema.decodeUnknownEffect(ownerEpochAcquisitionSchema)({ ownerEpoch, recoveredCount }).pipe(
               Effect.mapError(() => safeError('invalid-data', 'Workspace owner epoch acquisition failed validation')),
             )

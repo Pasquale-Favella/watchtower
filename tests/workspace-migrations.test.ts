@@ -137,4 +137,71 @@ describe('workspace migrations', () => {
       expect(runtime.runSync(sql.unsafe('SELECT id FROM workspace_project'))).toEqual([{ id: 'project-1' }])
     })
   })
+
+  it('copies wakes still owed before the outbox into it, oldest first', async () => {
+    await withNativeSqliteRuntime(':memory:', runtime => {
+      const sql = runtime.runSync(SqlClient.SqlClient)
+      runtime.runSync(runSqliteMigrations(workspaceMigrations.slice(0, 19)))
+      const at = '2026-01-01T00:00:00.000Z'
+      runtime.runSync(
+        Effect.all([
+          sql.unsafe("INSERT INTO workspace_project (id, payload) VALUES ('project-1', '{}')"),
+          sql.unsafe(
+            "INSERT INTO workspace_checkout (id, project_id, payload) VALUES ('checkout-1', 'project-1', '{}')",
+          ),
+          sql.unsafe(
+            "INSERT INTO workspace_task (id, project_id, payload) VALUES ('task-parent', 'project-1', '{}'), ('task-a', 'project-1', '{}'), ('task-b', 'project-1', '{}'), ('task-c', 'project-1', '{}')",
+          ),
+          sql.unsafe(
+            "INSERT INTO workspace_conversation (id, task_id, payload) VALUES ('conversation-1', 'task-parent', '{}')",
+          ),
+          sql.unsafe(
+            `INSERT INTO workspace_agent_run (id, task_id, checkout_id, generation, status, submitted_at, payload) VALUES ('run-1', 'task-parent', 'checkout-1', 1, 'completed', '${at}', '{}')`,
+          ),
+        ]),
+      )
+      const delegation = (id: string, task: string, createdAt: string, wakeState: string, settledAt: string | null) =>
+        sql.unsafe(
+          `INSERT INTO workspace_delegation (id, command_id, parent_task_id, parent_conversation_id, parent_run_id, child_task_id, child_conversation_id, depth, status, wake_state, payload, created_at, settled_at)
+           VALUES (?, ?, 'task-parent', 'conversation-1', 'run-1', ?, 'conversation-1', 1, 'completed', ?, '{}', ?, ?)`,
+          [id, `command-${id}`, task, wakeState, createdAt, settledAt],
+        )
+      runtime.runSync(
+        Effect.all([
+          delegation('dlg-b', 'task-b', '2026-01-02T00:00:00.000Z', 'pending', '2026-01-03T00:00:00.000Z'),
+          delegation('dlg-a', 'task-a', '2026-01-01T00:00:00.000Z', 'pending', '2026-01-04T00:00:00.000Z'),
+          delegation('dlg-c', 'task-c', '2026-01-01T00:00:00.000Z', 'delivered', '2026-01-02T00:00:00.000Z'),
+        ]),
+      )
+
+      runtime.runSync(runSqliteMigrations(workspaceMigrations))
+
+      expect(
+        runtime.runSync(
+          sql.unsafe(
+            'SELECT id, kind, payload, status, attempts, available_at, dedupe_key FROM workspace_effect_outbox',
+          ),
+        ),
+      ).toEqual([
+        {
+          id: 1,
+          kind: 'delegation.wake',
+          payload: '{"_tag":"delegation.wake","delegationId":"dlg-a","settledAt":"2026-01-04T00:00:00.000Z"}',
+          status: 'pending',
+          attempts: 0,
+          available_at: 0,
+          dedupe_key: 'delegation.wake:dlg-a',
+        },
+        {
+          id: 2,
+          kind: 'delegation.wake',
+          payload: '{"_tag":"delegation.wake","delegationId":"dlg-b","settledAt":"2026-01-03T00:00:00.000Z"}',
+          status: 'pending',
+          attempts: 0,
+          available_at: 0,
+          dedupe_key: 'delegation.wake:dlg-b',
+        },
+      ])
+    })
+  })
 })

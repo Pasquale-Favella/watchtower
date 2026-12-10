@@ -5,6 +5,7 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { delegationStatusFromRun, isSettledDelegationStatus } from '@/core/domain/delegation/status.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import type { Outbox } from '@/infrastructure/sqlite/workspace/outbox.js'
 import { boundedItems } from '@/infrastructure/sqlite/workspace/read-paging.js'
 import { matchesReceipt, receiptFingerprint, type Receipts } from '@/infrastructure/sqlite/workspace/receipts.js'
 import {
@@ -42,9 +43,20 @@ const decodeDelegationPayloads = Schema.decodeUnknownEffect(Schema.Array(payload
 const decodeDelegationRows = (rows: ReadonlyArray<unknown>) =>
   storedData(Effect.map(decodeDelegationPayloads(rows), decoded => decoded.map(row => row.payload)))
 
-export function makeDelegations(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'lookupReceipt'>) {
+export function makeDelegations(
+  ctx: WorkspaceStoreContext,
+  deps: Pick<Receipts, 'lookupReceipt'> & Pick<Outbox, 'enqueueOutboxEffect'>,
+) {
   const { sql, guard } = ctx
-  const { lookupReceipt } = deps
+  const { lookupReceipt, enqueueOutboxEffect } = deps
+
+  /** One pending wake entry per Delegation; the handler reads the record, so a later request adds nothing. */
+  const enqueueWake = (delegationId: string, settledAt: string, occurredAt: string) =>
+    enqueueOutboxEffect(
+      { _tag: 'delegation.wake', delegationId: delegationId as DelegationRecord['id'], settledAt },
+      occurredAt,
+      `delegation.wake:${delegationId}`,
+    )
 
   // Delegation rows keep hot columns (status, wake state, settlement) in step with the decoded payload.
   const ACTIVE_PARENT_STATUSES = ['starting', 'running', 'awaitingInput']
@@ -240,6 +252,10 @@ export function makeDelegations(ctx: WorkspaceStoreContext, deps: Pick<Receipts,
             if (!current) return yield* Effect.fail(safeError('not-found', 'Delegation was not found'))
             // Settlement is written once; a replayed terminal event returns the stored outcome.
             if (current.settledAt !== null) return current
+            const wakeState =
+              command.wakeState === undefined || current.wakeState === 'disposed'
+                ? current.wakeState
+                : command.wakeState
             const next: DelegationRecord = {
               ...current,
               status: command.status,
@@ -247,8 +263,12 @@ export function makeDelegations(ctx: WorkspaceStoreContext, deps: Pick<Receipts,
               resultTruncated: command.resultTruncated,
               pendingRequest: null,
               settledAt: command.occurredAt,
+              wakeState,
             }
             yield* saveDelegation(next)
+            // The wake commits with the settlement, so a crash between the two cannot lose it (ADR 0052).
+            if (command.wakeState === 'pending' && wakeState === 'pending')
+              yield* enqueueWake(next.id, command.occurredAt, command.occurredAt)
             return next
           }),
         )
@@ -390,6 +410,7 @@ export function makeDelegations(ctx: WorkspaceStoreContext, deps: Pick<Receipts,
     )
 
   return {
+    enqueueWake,
     loadDelegation,
     saveDelegation,
     syncDelegationLiveState,

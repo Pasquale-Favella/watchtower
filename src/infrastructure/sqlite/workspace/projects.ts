@@ -2,6 +2,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import type { Outbox } from '@/infrastructure/sqlite/workspace/outbox.js'
 import type { ProjectReads } from '@/infrastructure/sqlite/workspace/project-reads.js'
 import { matchesReceipt, receiptFingerprint, type Receipts } from '@/infrastructure/sqlite/workspace/receipts.js'
 import {
@@ -31,10 +32,10 @@ import {
 
 export function makeProjects(
   ctx: WorkspaceStoreContext,
-  deps: Pick<Receipts, 'lookupReceipt'> & Pick<ProjectReads, 'getProject'>,
+  deps: Pick<Receipts, 'lookupReceipt'> & Pick<ProjectReads, 'getProject'> & Pick<Outbox, 'enqueueFollowUpPump'>,
 ) {
   const { sql, guard, fs, path } = ctx
-  const { lookupReceipt, getProject } = deps
+  const { lookupReceipt, getProject, enqueueFollowUpPump } = deps
 
   const reserveGitInitialization: WorkspaceStore['Service']['reserveGitInitialization'] = (path, reservationId) =>
     guard(
@@ -54,10 +55,15 @@ export function makeProjects(
       ),
     )
 
+  // A follow-up queued while the folder was being claimed waited for this release, so the release owes a pump.
   const releaseGitInitialization: WorkspaceStore['Service']['releaseGitInitialization'] = (path, reservationId) =>
     guard(
-      sql`DELETE FROM workspace_git_initialization WHERE path = ${path} AND reservation_id = ${reservationId}`.pipe(
-        Effect.asVoid,
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const released =
+            yield* sql`DELETE FROM workspace_git_initialization WHERE path = ${path} AND reservation_id = ${reservationId} RETURNING path`
+          if (released.length > 0) yield* enqueueFollowUpPump('git-initialized')
+        }),
       ),
     )
 

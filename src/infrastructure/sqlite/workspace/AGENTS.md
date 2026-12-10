@@ -31,6 +31,23 @@ stable when modules change. Domain rules come from ADR 0039 (Run ownership, epoc
 - Event-producing writes append through `execution-records.ts` so sequences stay monotonic; readers page by sequence
   and high watermark.
 
+## Effect outbox (ADR 0052)
+
+- `outbox.ts` owns `workspace_effect_outbox`. A command that owes a side effect after commit calls
+  `enqueueOutboxEffect` (or a helper built on it: `enqueueWake`, `enqueueFollowUpPump`) inside its own transaction,
+  never in a second one. New entries are due at once (`available_at = 0`); only the dispatcher's clock sets later times.
+- Every public operation that can reach an enqueue must be listed in `OUTBOX_WRITES`
+  (`src/platform/electron/main/workspace/outbox-signal.ts`), which signals the dispatcher after the RPC reply.
+  `tests/workspace-outbox-signal.test.ts` counts the enqueue call sites per module and fails until both are updated.
+- `dedupe_key` is unique among pending rows only. Use it when one pending entry covers every identical request
+  (`followUp.pump`, `delegation.wake:<id>`); a claimed row never blocks a new request.
+- Claim and settle accept only the current owner epoch (same rule as `claimDispatch`). `acquireOwnerEpoch` releases
+  rows a retired epoch left `claimed` and drops `done` rows, in its own transaction. There are no time leases.
+- The payload union (`src/shared/schemas/workspace-outbox.ts`) is a stored format: add tags and optional fields only.
+  A row the current version cannot decode is settled `dead` (`invalid-payload`) by the claim, not handed out.
+- `last_error` holds a fixed code (`outboxFailureCodeSchema`), never handler text.
+- Steer, request response and dispatch keep their own intent tables (ADR 0039); do not move them into the outbox.
+
 ## Payload decoding
 
 - JSON payload columns are read through `decodeJson(schema)` or, in `SqlSchema` queries, `payloadColumn(schema)`
@@ -47,5 +64,4 @@ stable when modules change. Domain rules come from ADR 0039 (Run ownership, epoc
 
 - Store tests open a real temporary database through `WorkspaceStoreLive` (`tests/delegation-store.test.ts`). New
   tests use `it.effect` from `tests/support/effect.ts`.
-- The proposed workspace effect outbox (ADR 0052) would change how intents are stored; until it is accepted, keep the
-  current per-intent tables and their state names.
+- Outbox tests seed rows through a second connection on the same file (`tests/workspace-outbox-store.test.ts`).

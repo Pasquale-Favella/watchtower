@@ -17,6 +17,22 @@ no imports from `infrastructure` or `platform` (lint enforces it).
 - The follow-up pump is one key (`FOLLOW_UP_PUMP`) on this coordinator; it only wakes while `canPumpFollowUps`.
 - Tests drive it with `it.effect`, `TestClock` and `Deferred`s (`tests/keyed-run-coordinator.test.ts`), never sleeps.
 
+## Outbox dispatcher (`outbox-dispatcher.ts`, ADR 0052)
+
+- One dispatcher per owner epoch, built by the host in the execution owner's scope. It drains one key on a keyed run
+  coordinator, so wakes fold and are never lost. It never polls: drains run on `wake` (the post-commit signal from the
+  main-side store adapter, and once at startup) and on one `FiberHandle` timer armed at the earliest pending
+  `availableAt`. Do not add a periodic loop.
+- Handlers are registered per kind (`OutboxHandlers` is exhaustive over the payload union). A handler must be
+  idempotent: after a crash or a stop its entry runs again. Make it act through a command keyed by a deterministic
+  command id (the delegation wake reuses `delegation-wake:<id>[:<childRunId>][:retry-n]`).
+- A failure is retried on `outboxBackoffMs` and given up after `OUTBOX_MAX_ATTEMPTS`; an interrupted handler leaves its
+  entry claimed for the next owner. A failed claim or settlement re-arms the timer on the same backoff.
+- Callers never wake the dispatcher themselves; the adapter does it for every operation in `OUTBOX_WRITES`.
+- The host stops the dispatcher before `stopAll`, within `shutdownBudget(...).forcedFiberMs`. Quit never waits for the
+  outbox to empty.
+- Tests: `drain` waits until nothing due is left; drive retries with `TestClock` (`tests/outbox-dispatcher.test.ts`).
+
 ## Execution phase (`execution-phase.ts`)
 
 - The service's life is one `ExecutionLifecycle` ref: `Accepting` → `Stopping{admissionExpired, workerScopeClosed}`
@@ -51,3 +67,6 @@ no imports from `infrastructure` or `platform` (lint enforces it).
 - Per-key mutual exclusion uses `makeKeyedMutex` (it drops idle keys); background control fibers live in the
   service's `FiberSet`/worker scope so `stopAll` can interrupt them.
 - Wakes, bring-backs and follow-ups share the follow-up queue's hold rule; see ADR 0044 before adding a new origin.
+- A Delegation's wake is decided under its lock and passed to `settleDelegation` (`wakeState`), which owes it as a
+  `delegation.wake` outbox entry in the same transaction. `DelegationCoordinator.deliverWake` is the handler; recovery
+  no longer replays wakes.

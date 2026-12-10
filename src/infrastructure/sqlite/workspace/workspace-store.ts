@@ -17,6 +17,7 @@ import { makeDispatchOwnership } from '@/infrastructure/sqlite/workspace/dispatc
 import { makeFollowUpRows } from '@/infrastructure/sqlite/workspace/follow-up-rows.js'
 import { makeFollowUps } from '@/infrastructure/sqlite/workspace/follow-ups.js'
 import { workspaceMigrations } from '@/infrastructure/sqlite/workspace/migrations/registry.js'
+import { makeOutbox } from '@/infrastructure/sqlite/workspace/outbox.js'
 import { makeProjectReads } from '@/infrastructure/sqlite/workspace/project-reads.js'
 import { makeProjects } from '@/infrastructure/sqlite/workspace/projects.js'
 import { searchPromptConversations } from '@/infrastructure/sqlite/workspace/prompt-conversation-search.js'
@@ -47,17 +48,18 @@ const makeService = Effect.gen(function* () {
   const ctx: WorkspaceStoreContext = { sql, fs, path, guard: makeGuard(sql) }
   const { guard } = ctx
   const receipts = makeReceipts(ctx)
-  const delegations = makeDelegations(ctx, receipts)
+  const outbox = makeOutbox(ctx)
+  const delegations = makeDelegations(ctx, { ...receipts, ...outbox })
   const followUpRows = makeFollowUpRows(ctx)
   const projectReads = makeProjectReads(ctx, followUpRows)
   const conversationReads = makeConversationReads(ctx)
-  const projects = makeProjects(ctx, { ...receipts, ...projectReads })
+  const projects = makeProjects(ctx, { ...receipts, ...projectReads, ...outbox })
   const tasks = makeTasks(ctx, receipts)
   const coachChats = makeCoachChats(ctx)
   const dispatchOwnership = makeDispatchOwnership(ctx)
-  const sideChats = makeSideChats(ctx, dispatchOwnership)
+  const sideChats = makeSideChats(ctx, { ...dispatchOwnership, ...outbox })
   const dispatch = makeDispatch(ctx, { ...receipts, ...projects, ...delegations, ...dispatchOwnership, ...sideChats })
-  const workerRecovery = makeWorkerRecovery(ctx, { ...delegations, ...sideChats })
+  const workerRecovery = makeWorkerRecovery(ctx, { ...delegations, ...sideChats, ...outbox })
   const runtimeIntents = makeRuntimeIntents(ctx, { ...receipts, ...dispatchOwnership })
   const followUps = makeFollowUps(ctx, { ...receipts, ...followUpRows, ...dispatch })
 
@@ -125,6 +127,9 @@ const makeService = Effect.gen(function* () {
     reopenDelegation: delegations.reopenDelegation,
     requestDelegationCancel: delegations.requestDelegationCancel,
     listDueDelegationWakes: delegations.listDueDelegationWakes,
+    claimOutboxEffects: outbox.claimOutboxEffects,
+    settleOutboxEffect: outbox.settleOutboxEffect,
+    readOutboxDueAt: outbox.readOutboxDueAt,
   })
 })
 

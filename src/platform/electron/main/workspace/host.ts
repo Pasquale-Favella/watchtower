@@ -21,6 +21,8 @@ import { ChatMessageService } from '@/core/application/commands/chat-message-ser
 import { DelegationService, type DelegationServiceOptions } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService, ExecutionServiceError } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
+import { makeOutboxDispatcher, type OutboxDispatcher } from '@/core/application/execution/outbox-dispatcher.js'
+import { shutdownBudget } from '@/core/application/execution/shutdown-budget.js'
 import type { AgentMcpEndpoint, AgentSessionContext } from '@/core/ports/agent-driver.js'
 import { AgentDriverError } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
@@ -42,6 +44,7 @@ import {
   inspectWorkspaceConnection,
 } from '@/platform/electron/main/workspace/connection-inspection.js'
 import { withEventWatermark } from '@/platform/electron/main/workspace/event-watermark.js'
+import { withOutboxSignal } from '@/platform/electron/main/workspace/outbox-signal.js'
 import type { WorkspaceWorkerSupervisorOptions } from '@/platform/electron/main/workspace/supervisor.js'
 import {
   WorkspaceWorkerSupervisor,
@@ -109,6 +112,7 @@ interface OwnedExecution {
   readonly ownerEpoch: number
   readonly service: Execution
   readonly delegations: DelegationService['Service']
+  readonly outbox: OutboxDispatcher
   readonly scope: Scope.Closeable
   readonly leases: Set<Fiber.Fiber<unknown, unknown>>
   retiring: boolean
@@ -132,7 +136,6 @@ export class WorkspaceHost extends Context.Service<
       E | WorkspaceHostError | WorkspaceStoreError | ExecutionServiceError | HarnessConnectionResolutionError,
       R | ChildProcessSpawner.ChildProcessSpawner
     >
-    readonly wakeQueuedFollowUps?: Effect.Effect<void>
     /** Lazy catalog read that does not open the workspace worker or acquire ExecutionService. */
     readonly listConnections?: Effect.Effect<ReadonlyArray<WorkspaceConnection>, WorkspaceHostError>
     readonly invalidateConnections?: Effect.Effect<void>
@@ -175,10 +178,13 @@ function unavailableStore(message = 'Workspace storage is unavailable.'): Worksp
 const closedExecution = () =>
   new ExecutionServiceError({ reason: 'service-stopped', message: UNAVAILABLE, nativeCleanup: 'unconfirmed' })
 
-/** A Delegation still active, or a wake still pending, means the last app session ended before its recovery ran. */
+/**
+ * A Delegation still active, or an outbox entry still owed (a wake, a follow-up pump), means the last app session ended
+ * before its recovery ran.
+ */
 const delegationRecoveryDue = (store: WorkspaceStore['Service']) =>
-  Effect.all([store.listDelegations({ activeOnly: true, limit: 1 }), store.listDueDelegationWakes(1)]).pipe(
-    Effect.map(([active, wakes]) => active.items.length > 0 || wakes.length > 0),
+  Effect.all([store.listDelegations({ activeOnly: true, limit: 1 }), store.readOutboxDueAt()]).pipe(
+    Effect.map(([active, outboxDueAt]) => active.items.length > 0 || outboxDueAt !== null),
     Effect.catch(() => Effect.succeed(true)),
   )
 
@@ -215,12 +221,21 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       let opening: Deferred.Deferred<SupervisorContext, WorkspaceStoreError> | undefined
       let queuedRecoveryEpoch: number | undefined
       let stopped = false
+      /** The current execution owner's outbox; store writes made through the host signal it after they commit. */
+      let outboxDispatcher: OutboxDispatcher | undefined
+      const signalOutbox = Effect.suspend(() => outboxDispatcher?.wake ?? Effect.void)
+      const adaptStore = (store: WorkspaceStore['Service']) =>
+        withOutboxSignal(withEventWatermark(store, advanceEventWatermark(store)), signalOutbox)
 
       const retireExecution = Effect.fn('WorkspaceHost.retireExecution')(function* () {
         const owned = execution
         if (!owned) return
         if (owned.retirementFailure) return yield* owned.retirementFailure
         const startedAt = yield* Clock.currentTimeMillis
+        // The outbox stops first, inside the forced-fiber share of the shutdown budget, so no handler starts work the
+        // execution service is about to refuse. An entry it interrupts stays claimed; the next owner releases it.
+        if (outboxDispatcher === owned.outbox) outboxDispatcher = undefined
+        yield* owned.outbox.stop.pipe(Effect.timeoutOption(shutdownBudget(closeDeadlineMs).forcedFiberMs))
         const shutdown = yield* Effect.exit(owned.service.stopAll())
         owned.retiring = true
         const remainingMs = Math.max(1, closeDeadlineMs - ((yield* Clock.currentTimeMillis) - startedAt))
@@ -544,7 +559,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         yield* initialCatalog.resolveContext
         const layers = Layer.mergeAll(
           IdGeneratorLive,
-          Layer.succeed(WorkspaceStore, withEventWatermark(owner.store, advanceEventWatermark(owner.store))),
+          Layer.succeed(WorkspaceStore, adaptStore(owner.store)),
           Layer.succeed(CheckoutResolver, checkoutResolver),
           Layer.succeed(AgentDriverRegistry, driverRegistry),
           Layer.succeed(
@@ -686,12 +701,25 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         delegationBox.coordinator = Context.get(delegationContext, DelegationCoordinator)
         delegationBox.delegations = Context.get(delegationContext, DelegationService)
         delegationBox.chats = Context.get(delegationContext, ChatMessageService)
-        // Settle children whose Runs ended while the app was closed, and deliver wakes that were due.
-        yield* delegationBox.coordinator.recover(ownerEpoch).pipe(Effect.catch(() => Effect.void))
+        const coordinator = delegationBox.coordinator
+        const outbox = yield* makeOutboxDispatcher({
+          store: owner.store,
+          ownerEpoch,
+          handlers: {
+            'delegation.wake': effect => coordinator.deliverWake(effect.delegationId, effect.settledAt),
+            'followUp.pump': () => service.wakeQueuedFollowUps(),
+          },
+        }).pipe(Scope.provide(serviceScope))
+        outboxDispatcher = outbox
+        // Settle children whose Runs ended while the app was closed; their wakes are enqueued as outbox entries.
+        yield* coordinator.recover(ownerEpoch).pipe(Effect.catch(() => Effect.void))
+        // The startup sweep: entries the last owner left owed, released to this one by acquireOwnerEpoch.
+        yield* outbox.wake
         execution = {
           ownerEpoch,
           service,
           delegations: delegationBox.delegations,
+          outbox,
           scope: serviceScope,
           leases: new Set(),
           retiring: false,
@@ -711,10 +739,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
               getSupervisor().pipe(
                 Effect.flatMap(context => {
                   const service = Context.get(context, WorkspaceWorkerSupervisor).store
-                  const operation: unknown = Reflect.get(
-                    withEventWatermark(service, advanceEventWatermark(service)),
-                    key,
-                  )
+                  const operation: unknown = Reflect.get(adaptStore(service), key)
                   if (typeof operation !== 'function')
                     return Effect.fail(
                       new WorkspaceStoreError({ code: 'invalid-data', message: 'Unknown workspace operation.' }),
@@ -844,10 +869,6 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         store,
         ensureOpen,
         withExecution,
-        wakeQueuedFollowUps: Effect.suspend(() => {
-          if (!execution || execution.retiring) return Effect.void
-          return execution.service.wakeQueuedFollowUps().pipe(Effect.ignore)
-        }),
         listConnections: getConnectionCatalog.pipe(Effect.map(catalog => catalog.rows)),
         invalidateConnections,
         reInspectConnections,

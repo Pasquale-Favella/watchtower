@@ -205,7 +205,15 @@ _Avoid_: handoff, spawn
 
 **Delegation wake**:
 A message queued into the parent Conversation when a Delegated Task settles. It carries the Delegated Task's result as data for the parent Agent to read.
+The settlement owes it through the Effect outbox.
 _Avoid_: notification, callback
+
+**Effect outbox**:
+The workspace store's record of side effects a committed change still owes, such as queuing a Delegation wake or
+running the follow-up pump (ADR 0052). An entry is written in the same transaction as the change, executed after
+commit by the current owner, retried until it succeeds, and may run twice after a crash, so every effect is
+idempotent. Native steering and request responses are not outbox effects: they are never retried.
+_Avoid_: job queue, task queue, event bus
 
 **Orchestration tools**:
 The in-app MCP tools an Agent Run uses to list delegation targets, start Delegated Tasks, read their status and cancel them, and to list, read, message and wait for other chats. The server is bound to one Agent Run by a bearer credential.
