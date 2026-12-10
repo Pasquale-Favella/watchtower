@@ -94,7 +94,7 @@ const processBoundaryZones = [
 
 // ── Renderer layering. Every directory under src/renderer/features is a
 // feature; each one exposes what other features (and the orb windows) may use
-// through its public.ts. Derived from the tree, so a new feature is covered
+// through its public.ts (data, hooks) and public-ui.ts (components). Derived from the tree, so a new feature is covered
 // without editing this file. ──
 const RENDERER_FEATURES = readdirSync(`${import.meta.dirname}/src/renderer/features`, { withFileTypes: true })
   .filter(entry => entry.isDirectory())
@@ -114,14 +114,14 @@ const rendererLayerZones = [
   ...RENDERER_FEATURES.map(name => ({
     target: featureDir(name),
     from: RENDERER_FEATURES.filter(other => other !== name).map(featureDir),
-    except: ['./public.ts'],
-    message: 'Import another feature only through its public.ts.',
+    except: ['./public.ts', './public-ui.ts'],
+    message: 'Import another feature only through its public.ts (data, hooks) or public-ui.ts (components).',
   })),
   {
     target: 'src/renderer/orb',
     from: RENDERER_FEATURES.map(featureDir),
-    except: ['./public.ts'],
-    message: 'Import a feature only through its public.ts.',
+    except: ['./public.ts', './public-ui.ts'],
+    message: 'Import a feature only through its public.ts (data, hooks) or public-ui.ts (components).',
   },
 ]
 

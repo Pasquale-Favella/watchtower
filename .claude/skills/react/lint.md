@@ -75,7 +75,7 @@ They are separate rule ids on purpose: suppressions count per file and rule id (
 - `no-restricted-syntax` (`COMPONENT_SYNTAX_BANS`): the renderer bans plus no import of `@effect/atom-react` or `effect/reactivity/*`.
 - Fix: import the feature store hook (`use-*-store.ts`, `hooks.ts`) that returns values and commands; atom plumbing lives in that `.ts` hook (ADR 0036).
 - Pinned by `tests/lint-boundaries.test.ts` (describe "process boundaries"): store hooks over atoms; React 18 APIs and render-time atoms; effects out of components and async out of effects; `<Ctx.Provider>`; react-hooks disables. Any change to a ban needs its probe there, and every new ban needs a new probe.
-- Renderer layering (`renderer-boundaries/no-restricted-paths`, all of `src/renderer/**`, error): `components/` and `platform/` import neither `features/`, `app/` nor `orb/`; features import neither window root (`app/`, `orb/`); a feature imports another feature, and `orb/` imports a feature, only through that feature's `public.ts`. Feature folders are read from the tree, so a new feature is covered automatically. Pinned by the "layers the renderer" probe.
+- Renderer layering (`renderer-boundaries/no-restricted-paths`, all of `src/renderer/**`, error): `components/` and `platform/` import neither `features/`, `app/` nor `orb/`; features import neither window root (`app/`, `orb/`); a feature imports another feature, and `orb/` imports a feature, only through that feature's `public.ts` (data, hooks) or `public-ui.ts` (components; kept apart so a hook import never pulls a feature's UI into another chunk). Feature folders are read from the tree, so a new feature is covered automatically. Pinned by the "layers the renderer" probe.
 
 ## 2. When a rule fires
 

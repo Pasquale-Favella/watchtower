@@ -11,7 +11,7 @@ React 19.2 with the React Compiler, Effect atoms as the data layer (ADR 0036), s
 - No `useEffect` in `.tsx` (`watchtower-effect/no-effect-in-component`) and never an Effect to load data: remote
   reads are query atoms or `RpcQuerySlot`s, events are Stream atoms, commands are `runtime.fn` atoms. The few
   legitimate Effects (pinning, imperative widgets, observers) live in named hooks.
-- Cross-feature imports go through the feature's `public.ts` once it has one; the renderer boundary lint is tightening.
+- Cross-feature imports go through the feature's `public.ts` (data, hooks) or `public-ui.ts` (components), enforced as a lint error. Never export a component from `public.ts`: a hook importer would pull the whole UI (and its workers) along.
 
 ## Remote state
 

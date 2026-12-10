@@ -12,8 +12,8 @@ import {
   AlertDialogTitle,
 } from '@/renderer/components/ui/alert-dialog.js'
 import { Button } from '@/renderer/components/ui/button.js'
-import { WorkspaceChatColumn } from '@/renderer/features/workspace/public.js'
-import { WorkspaceNewChat } from '@/renderer/features/workspace/public.js'
+import { WorkspaceChatColumn } from '@/renderer/features/workspace/public-ui.js'
+import { WorkspaceNewChat } from '@/renderer/features/workspace/public-ui.js'
 
 import { useCoachChat, useCoachChatStarting, useDiscardCoachChat, useSetCoachChatStarting } from './coach-chat-hooks.js'
 import { CoachWelcome } from './CoachWelcome.js'

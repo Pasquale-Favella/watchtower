@@ -34,7 +34,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/u
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store'
 import { HarnessUpdatePill, UpdateRestartNotice } from '@/renderer/features/updates/public'
 import { SidebarUpdateButton } from '@/renderer/features/updates/public'
-import { WorkspaceSidebar } from '@/renderer/features/workspace/public'
+import { WorkspaceSidebar } from '@/renderer/features/workspace/public-ui'
 import { PERIOD_LABELS } from '@/renderer/platform/lib/settings-constants'
 import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
 import { useAppVerticalStore } from '@/renderer/platform/hooks/use-app-vertical-store'

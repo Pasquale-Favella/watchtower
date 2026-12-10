@@ -1,7 +1,8 @@
 import { harnessLifecycleHandler } from '@/renderer/features/harnesses/public'
 import { settingsLifecycleHandler } from '@/renderer/features/settings/public'
 import { updatesLifecycleHandler } from '@/renderer/features/updates/public'
-import { workspaceConnectionsLifecycleHandler } from '@/renderer/features/workspace/public'
+// Imported from its module, not the workspace public barrel: the bootstrap path must not pull in the workspace UI and its workers.
+import { workspaceConnectionsLifecycleHandler } from '@/renderer/features/workspace/connections/connection-lifecycle'
 import { type AppLifecycleHandler, registerAppLifecycleHandler } from '@/renderer/platform/atoms/rpc-lifecycle'
 
 import { resetLedgerQueries } from './reset-ledger'
