@@ -1,0 +1,10 @@
+{"dir":"out","note":"Client handshake.","frame":{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"watchtower","version":"test"},"clientCapabilities":{"elicitation":{"form":{}}}}}}
+{"dir":"in","delayMs":212,"frame":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false,"promptCapabilities":{"image":false,"audio":false,"embeddedContext":true}},"agentInfo":{"name":"replay-agent","title":"Replay Agent","version":"1.4.0"},"authMethods":[]}}}
+{"dir":"out","frame":{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"C:/workspace/project","mcpServers":[]}}}
+{"dir":"in","delayMs":388,"frame":{"jsonrpc":"2.0","id":1,"result":{"sessionId":"sess_01JDREPLAY7F3A"}}}
+{"dir":"out","frame":{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"sess_01JDREPLAY7F3A","prompt":[{"type":"text","text":"Refactor the parser module."}]}}}
+{"dir":"in","delayMs":510,"frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess_01JDREPLAY7F3A","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reading the parser first."}}}}}
+{"dir":"in","delayMs":80,"frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess_01JDREPLAY7F3A","update":{"sessionUpdate":"tool_call","toolCallId":"call_07","title":"Read src/parser.ts","kind":"read","status":"in_progress","rawInput":{"path":"src/parser.ts"},"locations":[{"path":"src/parser.ts"}]}}}}
+{"dir":"out","note":"The user stops the run while the read is in flight.","frame":{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess_01JDREPLAY7F3A"}}}
+{"dir":"in","delayMs":30,"frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess_01JDREPLAY7F3A","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_07","status":"failed"}}}}
+{"dir":"in","delayMs":15,"frame":{"jsonrpc":"2.0","id":2,"result":{"stopReason":"cancelled"}}}
