@@ -1,4 +1,4 @@
-// The ledger schema a fresh database reaches after every migration in `ledger-initialization.ts`, captured from
+// The ledger schema a fresh database reaches after every migration in `ledger/migrations/registry.ts`, captured from
 // `sqlite_master` (SQL with whitespace collapsed) and the migration journal. A migration change that alters either is a
 // schema change for every user: update this fixture in the same change, on purpose.
 export const ledgerSchemaSnapshot = [

@@ -8,6 +8,7 @@ import * as Path from 'effect/Path'
 import * as SqlClient from 'effect/sql/SqlClient'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { configureOwnedStoreConnection, recogniseDamagedDatabase } from '@/infrastructure/sqlite/owned-store.js'
 import { runSqliteMigrations, UnsupportedLedgerSchemaVersion } from '@/infrastructure/sqlite/sqlite-migrations.js'
 import { makeCoachChats } from '@/infrastructure/sqlite/workspace/coach-chats.js'
 import { makeConversationReads } from '@/infrastructure/sqlite/workspace/conversation-reads.js'
@@ -36,6 +37,7 @@ const makeService = Effect.gen(function* () {
   yield* sql.unsafe('PRAGMA foreign_keys = ON')
   yield* sql.unsafe('PRAGMA journal_mode = WAL')
   yield* sql.unsafe('PRAGMA synchronous = FULL')
+  yield* configureOwnedStoreConnection
   yield* runSqliteMigrations(workspaceMigrations).pipe(
     Effect.mapError(error =>
       error instanceof UnsupportedLedgerSchemaVersion
@@ -133,9 +135,19 @@ const makeService = Effect.gen(function* () {
   })
 })
 
+/** The store over a SQL client the caller provides; `WorkspaceStoreLive` opens that client on a file. */
+export const WorkspaceStoreFromSqlClient = Layer.effect(WorkspaceStore, makeService)
+
 export const WorkspaceStoreLive = (options: { readonly filename: string }) => {
   const sqlLayer = Sqlite.SqliteClient.layer({ filename: options.filename })
-  return Layer.effect(WorkspaceStore, makeService).pipe(
+  return WorkspaceStoreFromSqlClient.pipe(
     Layer.provide(Layer.mergeAll(sqlLayer, NodeFileSystem.layer, NodePath.layer)),
+    // A file that is not a readable SQLite database fails opening or migrating it; name it instead of a driver error.
+    Layer.catchCause(cause =>
+      Layer.effect(
+        WorkspaceStore,
+        Effect.failCause(cause).pipe(Effect.mapError(recogniseDamagedDatabase('workspace', options.filename))),
+      ),
+    ),
   )
 }

@@ -7,6 +7,7 @@ import { CurrencyCommandValidationError } from '@/core/application/commands/curr
 import { LedgerConfigValidationError } from '@/core/application/commands/ledger-config-commands.js'
 import { ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { UnsupportedLedgerSchemaVersion } from '@/infrastructure/sqlite/ledger-initialization.js'
+import { DamagedDatabase } from '@/infrastructure/sqlite/owned-store.js'
 
 export type WorkerRpcFallbackCode = Extract<
   WorkerRpcError['code'],
@@ -25,6 +26,7 @@ export class DbWorkerShuttingDownError extends Schema.TaggedError<DbWorkerShutti
 
 function classifyFailure(error: unknown): WorkerRpcError['code'] | undefined {
   if (error instanceof UnsupportedLedgerSchemaVersion) return 'unsupported-schema-version'
+  if (error instanceof DamagedDatabase) return 'database-damaged'
   if (Schema.isSchemaError(error)) return 'invalid-stored-data'
   if (error instanceof LedgerConfigValidationError || error instanceof CurrencyCommandValidationError) {
     return 'invalid-request'
