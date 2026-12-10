@@ -54,9 +54,88 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
   Promise/Node API needs one, at the edge.
 - Recurring and retrying work uses `Schedule`/`Effect.sleep` on the Clock, so
   TestClock controls it. Never `setTimeout` or `Date.now()` in Effect code.
-- Files that hold state (settings, caches, manifests) are written through the
-  shared atomic write helper (temp file in the same directory, then rename), not
-  with an in-place `writeFile`.
+- Files that hold state (settings, caches, manifests) are written with
+  `writeFileAtomic` (`src/infrastructure/filesystem/atomic-write.ts`): temp file
+  in the same directory, mode preserved, synced, renamed, with a retry for a
+  briefly locked file on Windows and cleanup on failure or interruption. Never an
+  in-place `writeFile`, never `writeFileSync` on the Electron main thread.
+- Cancellation is interruption. A scan or job runs in a fiber the owner can
+  interrupt (`FiberHandle` for "one at a time", `FiberSet` for "many, all
+  stopped together", `FiberMap` for "one per key"); `AbortSignal` appears only
+  inside `Effect.tryPromise({ try: signal => ... })` for native I/O. Do not add
+  `signal` parameters to ports or provider contracts.
+- Do not keep fibers in a `Set<Fiber>` or forked with `forkDetach`: use the
+  Fiber collections above, created in the owning Scope, so closing it interrupts
+  them.
+
+## Shared building blocks
+
+Use these before writing a new variant; each replaced several copies.
+
+- **`rpcBoundary`** (`src/platform/electron/main/rpc/rpc-boundary.ts`): the one
+  error boundary for main-process RPC handlers. `expected` maps a domain error to
+  its wire error (exhaustive, by tag/code, never by message text); defects and
+  unmapped failures are logged with their cause and cross as the safe generic
+  error; interruption propagates unless `interrupted` maps it. Wrap a handler
+  with `boundary.effect` / `boundary.stream`.
+- **`ErrorReporter`** (`main/rpc/error-reporter.ts`): defects that escape a
+  handler's boundary are reported to the Operational log as a code only. Mark an
+  expected error with `ErrorReporter.ignore` instead of swallowing it.
+- **`IdGenerator`** (`src/core/ports/id-generator.ts`): `randomUuid`,
+  `randomHex`, `derivedKey(seed)`. Core never imports `node:crypto`. Derived keys
+  are persisted in command ids: the derivation and the seed formats never change.
+- **`AppConfig`** (`src/infrastructure/config/app-config.ts`): the isolate's
+  startup configuration read once through `Config` (`paths`, `Redacted`
+  `secrets`, `features`). Read the section you need from the service; never read
+  `process.env` in new code. Tests use `AppConfig.layerWithValues`.
+- **`makeProviderSqlite(provider)`**
+  (`src/infrastructure/provider-adapters/provider-sqlite.ts`): open/acquire,
+  `query`, `rows(schema)` (drops rows that do not decode), `hasTables`,
+  `withDatabase`, all failing with one `ProviderDatabaseError{provider,
+operation, cause}`. Provider adapters do not define their own database errors.
+- **`SupervisedRpcWorker.make`** (`src/platform/electron/workers/supervised-rpc-worker.ts`):
+  one supervised worker client: generation in a ref, bounded calls (`capacity`,
+  `overflow`), respawn on a `Schedule`, an `events` Stream, a `status`
+  `SubscriptionRef`, and a drain finalizer. New worker clients use it instead of
+  a hand-written Promise class.
+- **`LifecycleEvents`** (`src/platform/electron/main/lifecycle-events.ts`): the
+  main isolate's lifecycle topic (an unbounded `PubSub` with early replay).
+  Stores and adapters `publish` into it as a dependency; do not add
+  `on*Change` callbacks or `runSync` bridges. `publishUnsafe` is only for
+  sources outside Effect.
+- **`RendererRpcFibers`** (`main/renderer-rpc-fibers.ts`): a `FiberSet` owning
+  each window's RPC server fiber; a disconnect interrupts its own, quit
+  interrupts all.
+- **Keyed run coordinator**
+  (`src/core/application/execution/keyed-run-coordinator.ts`): per-key
+  background drains where a wake during a drain re-runs instead of being lost
+  (`wake/run/interrupt/awaitIdle`). Use it for "process this key's work until
+  idle" instead of flags and ad hoc fibers; see
+  `src/core/application/execution/AGENTS.md`.
+- **One phase value, not flags**: a lifecycle with several states is a
+  `Data.TaggedEnum` in one `Ref`/`SubscriptionRef` (`ExecutionPhase`), moving
+  forward only.
+- **Context capture at a composition seam**: `Context.omit(Scope.Scope)(yield*
+Effect.context())` then `Effect.runPromiseWith(context)` (main runtime, ACP
+  driver callbacks). A layer never calls the runtime that is building it.
+
+Folder-level invariants live next to the code:
+`src/infrastructure/agent-harnesses/drivers/AGENTS.md`,
+`src/core/application/execution/AGENTS.md`,
+`src/infrastructure/sqlite/workspace/AGENTS.md`, `src/renderer/AGENTS.md`.
+
+## Renderer data layer
+
+The renderer side of the same rules (ADR 0036; details in
+`.claude/skills/react/effect-atoms.md`):
+
+- A remote read reaches components as `Remote<V>` (`Loading | Ready | Failed`),
+  rendered with `<RemoteBoundary>`; `QuerySnapshot`/`useRemoteQuery` is the
+  older adapter.
+- Invalidation is by reactivity key (`Reactivity.invalidate`,
+  `Reactivity.mutation`) in the window runtime, never a React revision counter.
+- Commands are `runtime.fn` atoms; pending comes from `waiting`.
+- localStorage preferences are `persistedAtom(key, schema, initial)`.
 
 ## Tests
 
@@ -73,9 +152,12 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
   `TestClock.adjust`, and wait for a background loop to park with
   `observeSleeps(sleeps => ... sleeps.awaitSleep(interval))`.
 - The ratchets in `scripts/lint/test-ratchets.json` cap, per test file, manual
-  `Effect.run*` calls, polling loops and real-time timers. They only go down:
-  after migrating a file run `node scripts/lint/test-ratchets.mjs --write` (it
-  refuses to raise a budget).
+  `Effect.run*` calls (`no-manual-effect-runtime-in-tests`), polling loops
+  (`no-polling-loop-in-tests`) and real-time timers
+  (`no-real-time-wait-in-tests`). A file not listed has a budget of zero, so new
+  tests start clean. Budgets only go down: after migrating a file run
+  `node scripts/lint/test-ratchets.mjs --write` (it refuses to raise a budget);
+  never edit the JSON by hand.
 
 ## Before you push
 
@@ -86,7 +168,10 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
   only at the RPC boundary?
 - Is every forked fiber owned by a scope, and does cancelling the caller
   interrupt it?
-- Does any new state file go through the atomic write helper?
+- Does any new state file go through `writeFileAtomic`?
+- Does a new RPC handler go through `rpcBoundary`, and a new worker client
+  through `SupervisedRpcWorker`?
+- Is cancellation fiber interruption, with no new `AbortSignal` parameter?
 - Are new `run*` calls only at a composition root, and new tests on
   `it.effect` with no sleeps or polling?
 - `npm run typecheck`, `npm run lint`, `npm run lint:effect` and the touched

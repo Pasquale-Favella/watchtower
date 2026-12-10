@@ -23,7 +23,7 @@ react.dev pages now track 19.3 canary and drop badges: an API whose sandbox pins
 ## How these fit the atom data layer
 
 **Atoms own remote data; React 19 APIs own UI timing.**
-Reads go through `useRemoteQuery` / feature hooks, commands through `useAtomSet(atom, { mode: 'promise' })` pinned with `pinWindowAtom`. Use transitions, Actions and optimistic state to wrap those promise-returning commands, not to fetch.
+Reads go through feature hooks returning `Remote<V>` (`useRemote`; `useRemoteQuery` is the older `QuerySnapshot` adapter), commands through `useAtomSet(atom, { mode: 'promise' })` pinned with `pinWindowAtom`. Use transitions, Actions and optimistic state to wrap those promise-returning commands, not to fetch.
 **Why:** a second fetch path (`use(fetch())`, router loader, effect + state) does not see `store:changed` invalidation and shows stale data.
 Lint: `import-x/no-restricted-paths` + `no-restricted-syntax` keep atoms out of `.tsx`; the rest is by hand.
 
@@ -216,7 +216,7 @@ Lint: none — check by hand.
 Hidden children keep React and DOM state (drafts, scroll, xterm buffer), get `display: none`, re-render at low priority, and **have their Effects cleaned up**; showing them re-runs the Effects.
 **Why:** `cond &&` loses state on every toggle; `display: none` keeps listeners, timers and polls running while invisible.
 ```tsx
-// today: WorkspaceRightPanel.tsx
+// today: RightPanel.Surface (right-panel/RightPanel.tsx)
 <div style={{ display: visible ? 'flex' : 'none' }} inert={!visible}>{body}</div>
 // with Activity
 <Activity mode={visible ? 'visible' : 'hidden'}>
@@ -225,8 +225,8 @@ Hidden children keep React and DOM state (drafts, scroll, xterm buffer), get `di
 ```
 Lint: none — check by hand.
 
-**Opportunity, not convention: `WorkspaceRightPanel`.**
-`right-panel/WorkspaceRightPanel.tsx` keeps visited surfaces mounted with a `mountedSurfaces` set (line 98, adjusted during render at 119-121) and hides them with `display: none` (line 295). That is the case Activity was stabilised for. Before migrating, audit each surface: `renderSurface(surface, visible)` already passes `visible`, and terminal, browser preview and device surfaces own external resources (xterm, webview, polling) whose Effects would be torn down and rebuilt on every hide.
+**Opportunity, not convention: the compound `RightPanel`.**
+`right-panel/RightPanel.tsx` keeps visited surfaces mounted: `RightPanel.Root` holds a `mounted` set that it extends during render behind a `has` guard, `RightPanel.Surfaces` renders every visited surface, and `RightPanel.Surface` hides the inactive ones with `display: none` and `inert`. That is the case Activity was stabilised for. Before migrating, audit each surface: every `RightPanelSurfaceDefinition.render(surface, visible)` already receives `visible`, and terminal, browser preview and device surfaces own external resources (xterm, webview, polling) whose Effects would be torn down and rebuilt on every hide.
 **Why:** a surface that opens its connection in an Effect without a cheap re-create path will reconnect on each tab switch.
 Lint: none — check by hand.
 
@@ -247,7 +247,7 @@ Inside a component it creates a new type each render and remounts the subtree. R
 Lint: `react-hooks/static-components` for component types created in render; `lazy` coverage unverified.
 
 **`useId` is for accessibility attributes only.**
-Not list keys, not cache keys, not atom family keys. Call once and suffix for related elements (`${idPrefix}-panel-${surface}` in `WorkspaceRightPanel.tsx`). React 19.2 ids look like `_r_1_` and are valid in CSS selectors and `url(#id)`, so `.replace(/:/g, '')` (still in `features/overview/Sparkline.tsx`) is no longer needed.
+Not list keys, not cache keys, not atom family keys. Call once and suffix for related elements (`surfacePanelId(idPrefix, surface)` / `surfaceTabId` in `right-panel/right-panel-context.ts`, with `idPrefix = useId()` in `RightPanel.Root`). React 19.2 ids look like `_r_1_` and are valid in CSS selectors and `url(#id)`, so `.replace(/:/g, '')` (still in `features/overview/Sparkline.tsx`) is no longer needed.
 **Why:** the id "may change during rendering" before mount; keys from it remount rows.
 Lint: none — check by hand.
 
@@ -283,7 +283,7 @@ const label = useMemo(() => provider.toUpperCase(), [provider])
 const label = provider.toUpperCase()
 // GOOD: identity feeds a slot request
 const request = useMemo(() => (scope ? { ...scope, number } : null), [scope, number])
-const query = useRemoteQuery(pullRequestQuery, request, key)
+const remote = useRemote(detailSlot, request) // the request object is the slot's argument
 ```
 Lint: `react-hooks/use-memo`, `exhaustive-deps`, `preserve-manual-memoization` (error).
 
@@ -342,8 +342,8 @@ After `npx electron-vite build`, `out/renderer/assets/*.js` contains about 650 `
 - https://react.dev/blog/2025/10/01/react-19-2
 - docs/adr/0014-tanstack-router-navigation.md, docs/adr/0036-effect-renderer-composition.md
 - electron.vite.config.ts, eslint.config.mjs, package.json
-- src/renderer/features/workspace/right-panel/WorkspaceRightPanel.tsx
+- src/renderer/features/workspace/right-panel/RightPanel.tsx, right-panel/right-panel-context.ts, right-panel/surface-registry.ts
 - src/renderer/features/workspace/attachment-preview.tsx, right-panel/FilePanel.tsx, right-panel/file-previews/ExtendedFilePreview.tsx
 - src/renderer/features/workspace/pull-requests/PullRequestDiscussion.tsx
-- src/renderer/stores/hooks/use-remote-query.ts, src/renderer/stores/atoms/rpc-query.ts
+- src/renderer/stores/hooks/use-remote-query.ts, src/renderer/stores/atoms/rpc-query.ts, src/renderer/shared/lib/remote.ts
 - node_modules/@effect/atom-react/dist/Hooks.d.ts (`useAtomSuspense`)
