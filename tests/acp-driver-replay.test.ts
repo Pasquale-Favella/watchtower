@@ -1,10 +1,11 @@
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { AgentDriverError } from '../src/core/ports/agent-driver.js'
+import { ProtocolError } from '../src/core/ports/agent-driver.js'
 import { makeAcpDriver } from '../src/infrastructure/agent-harnesses/drivers/acp/driver.js'
 import type { AgentDriverEvent } from '../src/shared/schemas/execution.js'
 import {
@@ -157,12 +158,9 @@ describe('ACP driver transcript replay', () => {
       const streamed = yield* Fiber.join(collecting)
       yield* replay.awaitComplete
 
-      const failure = new AgentDriverError({
-        code: 'protocol-error',
-        message: 'ACP operation failed before its outcome was confirmed.',
-      })
-      expect(submitted).toEqual(Exit.fail(failure))
-      expect(streamed).toEqual(Exit.fail(failure))
+      const failureOf = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined)
+      expect(failureOf(submitted)).toBeInstanceOf(ProtocolError)
+      expect(failureOf(streamed)).toBeInstanceOf(ProtocolError)
       expect(events).toEqual([{ kind: 'turnStarted' }, { kind: 'textDelta', text: 'Let me look' }])
     }),
   )
