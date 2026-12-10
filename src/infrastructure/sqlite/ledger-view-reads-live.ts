@@ -1,7 +1,9 @@
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as SqlClient from 'effect/sql/SqlClient'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 import { SqlError } from 'effect/sql/SqlError'
 
 import type { DateRange } from '@/core/domain/observations/types.js'
@@ -10,6 +12,7 @@ import {
   type OverviewReadData,
   overviewReadDataSchema,
 } from '@/core/analytics/projections/overview-read-projections.js'
+import { decodeMaterializedRows, rowSchemaOf } from '@/infrastructure/sqlite/ledger-repository-codec.js'
 import { candidateTimestampBounds } from '@/infrastructure/sqlite/scoped-snapshot-sql.js'
 import { type LedgerViewData, ledgerViewDataSchema } from '@/core/analytics/projections/view-read-projections.js'
 
@@ -135,10 +138,42 @@ const SELECT_OVERVIEW_DATA_START_TURNS = `
 `
 const SELECT_OVERVIEW_MODELS = 'SELECT DISTINCT model FROM ledger_call ORDER BY model ASC'
 
+const firstTimestampRow = Schema.Struct({ firstTimestamp: Schema.NullOr(Schema.String) })
+const modelRow = Schema.Struct({ model: Schema.String })
+const viewRows = ledgerViewDataSchema.fields
+const overviewRows = overviewReadDataSchema.fields
+
 export const LedgerViewReadsLive = Layer.effect(
   LedgerViewReads,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+
+    // Both reads materialize their rows in one transaction and decode them after it commits.
+    const decodeViewSessions = decodeMaterializedRows(rowSchemaOf(viewRows.sessions))
+    const decodeViewTurns = decodeMaterializedRows(rowSchemaOf(viewRows.turns))
+    const decodeViewCalls = decodeMaterializedRows(rowSchemaOf(viewRows.calls))
+    const decodeViewAliases = decodeMaterializedRows(rowSchemaOf(viewRows.aliases))
+    const decodeViewOverrides = decodeMaterializedRows(rowSchemaOf(viewRows.overrides))
+    const decodeOverviewSessions = decodeMaterializedRows(rowSchemaOf(overviewRows.sessions))
+    const decodeOverviewTurns = decodeMaterializedRows(rowSchemaOf(overviewRows.turns))
+    const decodeOverviewCalls = decodeMaterializedRows(rowSchemaOf(overviewRows.calls))
+    const decodeOverviewAliases = decodeMaterializedRows(rowSchemaOf(overviewRows.aliases))
+    const decodeOverviewOverrides = decodeMaterializedRows(rowSchemaOf(overviewRows.overrides))
+    const decodeModels = decodeMaterializedRows(modelRow)
+
+    // The data-start probes return one aggregate row; the first decides whether the second runs.
+    const findFirstCallTimestamp = SqlSchema.findOneOption({
+      Request: Schema.Void,
+      Result: firstTimestampRow,
+      execute: () => sql.unsafe(SELECT_OVERVIEW_DATA_START_CALLS),
+    })
+    const findFirstTurnTimestamp = SqlSchema.findOneOption({
+      Request: Schema.Void,
+      Result: firstTimestampRow,
+      execute: () => sql.unsafe(SELECT_OVERVIEW_DATA_START_TURNS),
+    })
+    const firstTimestamp = (row: Option.Option<typeof firstTimestampRow.Type>): string | null =>
+      Option.match(row, { onNone: () => null, onSome: ({ firstTimestamp }) => firstTimestamp })
     const getViewData = Effect.fn('LedgerViewReads.getViewData')(function* (): Effect.fn.Return<
       LedgerViewData,
       SqlError | Schema.SchemaError
@@ -154,7 +189,13 @@ export const LedgerViewReadsLive = Layer.effect(
         }),
       )
 
-      return yield* Schema.decodeUnknownEffect(ledgerViewDataSchema)(rawRows)
+      return {
+        sessions: yield* decodeViewSessions(rawRows.sessions),
+        turns: yield* decodeViewTurns(rawRows.turns),
+        calls: yield* decodeViewCalls(rawRows.calls),
+        aliases: yield* decodeViewAliases(rawRows.aliases),
+        overrides: yield* decodeViewOverrides(rawRows.overrides),
+      }
     })
 
     const getOverviewData = Effect.fn('LedgerViewReads.getOverviewData')(function* (
@@ -174,27 +215,24 @@ export const LedgerViewReadsLive = Layer.effect(
             : yield* sql.unsafe(SELECT_OVERVIEW_CALLS)
           const aliases = yield* sql.unsafe(SELECT_VIEW_ALIASES)
           const overrides = yield* sql.unsafe(SELECT_VIEW_OVERRIDES)
-          const callMinRows = yield* sql.unsafe(SELECT_OVERVIEW_DATA_START_CALLS)
-          const callMin = (callMinRows[0] as { firstTimestamp: string | null } | undefined)?.firstTimestamp ?? null
-          const dataStartTimestamp = callMin
-            ? callMin
-            : ((
-                (yield* sql.unsafe(SELECT_OVERVIEW_DATA_START_TURNS))[0] as
-                  { firstTimestamp: string | null } | undefined
-              )?.firstTimestamp ?? null)
+          const callMin = firstTimestamp(yield* findFirstCallTimestamp(undefined))
+          const dataStartTimestamp = callMin ? callMin : firstTimestamp(yield* findFirstTurnTimestamp(undefined))
           const models = yield* sql.unsafe(SELECT_OVERVIEW_MODELS)
-          return {
-            sessions,
-            turns,
-            calls,
-            aliases,
-            overrides,
-            lifetime: { dataStartTimestamp, models: models.map(row => (row as { model: string }).model) },
-          }
+          return { sessions, turns, calls, aliases, overrides, dataStartTimestamp, models }
         }),
       )
 
-      return yield* Schema.decodeUnknownEffect(overviewReadDataSchema)(rawRows)
+      return {
+        sessions: yield* decodeOverviewSessions(rawRows.sessions),
+        turns: yield* decodeOverviewTurns(rawRows.turns),
+        calls: yield* decodeOverviewCalls(rawRows.calls),
+        aliases: yield* decodeOverviewAliases(rawRows.aliases),
+        overrides: yield* decodeOverviewOverrides(rawRows.overrides),
+        lifetime: {
+          dataStartTimestamp: rawRows.dataStartTimestamp,
+          models: (yield* decodeModels(rawRows.models)).map(row => row.model),
+        },
+      }
     })
     return LedgerViewReads.of({
       getViewData,

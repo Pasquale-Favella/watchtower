@@ -39,6 +39,21 @@ describe('measurement SQL extraction', () => {
     )
   })
 
+  it('follows a read to the statement of the SqlSchema query it calls', () => {
+    const source = [
+      'const SELECT_SOURCES = `SELECT id FROM ledger_source`',
+      'const findSources = SqlSchema.findAll({',
+      '  Request: Schema.Void,',
+      '  Result: sourceRow,',
+      '  execute: () => sql.unsafe(SELECT_SOURCES),',
+      '})',
+      "const read = Effect.fn('LedgerQueries.getSources')(function* () {",
+      '  return yield* findSources(undefined)',
+      '})',
+    ].join('\n')
+    expect(extractReadSql(source, 'getSources')).toBe('SELECT id FROM ledger_source')
+  })
+
   it('ignores an unrelated call that repeats the tracing label', () => {
     const source = [
       "const label = decorate('LedgerQueries.getCalls')(() => sql`DELETE FROM ledger_call`)",

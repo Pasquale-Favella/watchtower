@@ -76,8 +76,28 @@ function extractReadSql(source, name) {
     throw new Error(`unsupported SQL expression in ${name}: ${node.getText(file)}`)
   }
 
+  // A read built on an `effect/sql/SqlSchema` query (ADR 0053) calls a const bound to `SqlSchema.findAll({ execute })`
+  // outside its span; the statement is read from that declaration.
+  function sqlSchemaQuery(identifier) {
+    const declarations = constants.get(identifier) ?? []
+    const queries = declarations.filter(
+      initializer => ts.isCallExpression(initializer) && /^SqlSchema\.\w+$/.test(initializer.expression.getText(file)),
+    )
+    if (queries.length === 0) return undefined
+    if (declarations.length !== 1) throw new Error(`ambiguous SqlSchema query in ${name}: ${identifier}`)
+    return queries[0]
+  }
+
   const queries = []
+  const followed = new Set()
   function findQuery(node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !followed.has(node.expression.text)) {
+      const query = sqlSchemaQuery(node.expression.text)
+      if (query) {
+        followed.add(node.expression.text)
+        findQuery(query)
+      }
+    }
     if (
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&

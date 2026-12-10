@@ -181,11 +181,6 @@ const SQL_SCHEMA_HELPERS = [
 ]
 // Not migrated to SqlSchema yet. Shrinks with each migration slice; never grows.
 const SQL_SCHEMA_PENDING = [
-  'src/infrastructure/sqlite/ledger-config-live.ts',
-  'src/infrastructure/sqlite/ledger-export-reads-live.ts',
-  'src/infrastructure/sqlite/ledger-repository-codec.ts',
-  'src/infrastructure/sqlite/ledger-view-reads-live.ts',
-  'src/infrastructure/sqlite/port.ts',
 ]
 const SQL_SCHEMA_SYNTAX_BANS = [
   {
