@@ -1,14 +1,21 @@
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
-import { decodeEventData, decodeStoredEvent } from '@/infrastructure/sqlite/workspace/execution-records.js'
+import { decodeEventData } from '@/infrastructure/sqlite/workspace/execution-records.js'
 import { decodeEntityPageOptions, summarize } from '@/infrastructure/sqlite/workspace/read-paging.js'
 import { fingerprint } from '@/infrastructure/sqlite/workspace/receipts.js'
 import {
+  decodeInput,
   decodeJson,
   encode,
+  orInvalidData,
+  orNotFound,
+  payloadColumn,
   safeError,
+  storedData,
   type WorkspaceStoreContext,
 } from '@/infrastructure/sqlite/workspace/store-support.js'
 import { chatMessageSenderSchema } from '@/shared/schemas/chat-messages.js'
@@ -23,6 +30,7 @@ import {
   workspaceCheckoutSchema,
 } from '@/shared/schemas/workspace.js'
 import {
+  recordDriverEventCommandSchema,
   WORKSPACE_STORE_READ_BYTE_CAPACITY,
   workspaceConversationMessageSchema,
   type WorkspaceConversationPageItem,
@@ -32,6 +40,7 @@ import {
   workspaceConversationReadSchema,
   workspaceEventPageOptionsSchema,
   type WorkspaceExecutionEvent,
+  workspaceExecutionEventSchema,
   workspaceNativeAgentSessionSchema,
   workspacePayloadPageOptionsSchema,
   type WorkspacePendingRuntimeRequest,
@@ -41,31 +50,125 @@ import {
   WorkspaceStoreError,
 } from '@/shared/schemas/workspace-store.js'
 
-const decodeNativeSession = Effect.fnUntraced(function* (row: Record<string, unknown>) {
-  return yield* Schema.decodeUnknownEffect(workspaceNativeAgentSessionSchema)({
-    id: row.id,
-    taskId: row.task_id,
-    conversationId: row.conversation_id,
-    checkoutId: row.checkout_id,
-    driverId: row.driver_id,
-    connectionId: row.connection_id,
-    nativeSessionId: row.native_session_id,
-    generation: Number(row.generation),
-    status: row.status,
-    ...(row.capabilities ? { capabilities: yield* decodeJson(agentCapabilitiesSchema)(String(row.capabilities)) } : {}),
-  }).pipe(Effect.mapError(() => safeError('invalid-data', 'Stored native Agent Session failed validation')))
+// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
+// They type the columns only; the stored documents are validated after the row, in the same order as before
+// (payload JSON first, then the assembled record), so every failure keeps its message.
+const eventColumns = {
+  sequence: Schema.Number,
+  schemaVersion: Schema.Number,
+  kind: Schema.String,
+  runId: Schema.String,
+  taskId: Schema.String,
+  generation: Schema.Number,
+  occurredAt: Schema.String,
+  payload: Schema.String,
+}
+const eventRow = Schema.Struct(eventColumns)
+type EventRow = typeof eventRow.Type
+const conversationItemRow = Schema.Struct({
+  ...eventColumns,
+  messageId: Schema.NullOr(Schema.String),
+  messageContent: Schema.NullOr(Schema.String),
+  messageCreatedAt: Schema.NullOr(Schema.String),
+  messageAttachments: Schema.NullOr(Schema.String),
+  messageOrigin: Schema.NullOr(Schema.String),
+  messageChatSender: Schema.NullOr(Schema.String),
+  messageDelegation: Schema.NullOr(Schema.String),
+})
+type ConversationItemRow = typeof conversationItemRow.Type
+const nativeSessionRow = Schema.Struct({
+  id: Schema.String,
+  taskId: Schema.String,
+  conversationId: Schema.String,
+  checkoutId: Schema.String,
+  driverId: Schema.String,
+  connectionId: Schema.String,
+  nativeSessionId: Schema.String,
+  generation: Schema.Number,
+  status: Schema.String,
+  capabilities: Schema.NullOr(Schema.String),
+})
+type NativeSessionRow = typeof nativeSessionRow.Type
+const userMessageRow = Schema.Struct({
+  id: Schema.String,
+  content: Schema.String,
+  createdAt: Schema.String,
+  attachments: Schema.NullOr(Schema.String),
+})
+const pendingRequestRow = Schema.Struct({
+  runId: Schema.String,
+  taskId: Schema.String,
+  sequence: Schema.NullOr(Schema.Number),
+  payload: Schema.NullOr(Schema.String),
+})
+const taskRow = Schema.Struct({ projectId: Schema.String, payload: Schema.fromJsonString(taskSchema) })
+const conversationRow = Schema.Struct({
+  taskId: Schema.String,
+  payload: Schema.fromJsonString(workspaceConversationReadSchema),
+})
+/** The payload of a `driverEvent` event, as `decodeEventData` reads it. */
+const driverEventPayload = Schema.Struct({
+  eventId: recordDriverEventCommandSchema.fields.eventId,
+  event: agentDriverEventSchema,
+})
+const highRow = Schema.Struct({ high: Schema.Number })
+const totalRow = Schema.Struct({ total: Schema.Number })
+
+// Untyped input and records assembled from several columns, each failing with its fixed message.
+const decodePayloadPageOptions = decodeInput(
+  workspacePayloadPageOptionsSchema,
+  'Workspace payload reference or cursor is invalid',
+)
+const decodeEventPageOptions = decodeInput(workspaceEventPageOptionsSchema, 'Event cursor or page limit is invalid')
+const decodePendingRequestPageOptions = decodeInput(
+  workspacePendingRuntimeRequestPageOptionsSchema,
+  'Pending request cursor or limit is invalid',
+)
+const decodeConversationPageOptions = decodeInput(
+  workspaceConversationPageOptionsSchema,
+  'Conversation cursor or page limit is invalid',
+)
+const validateStoredEvent = decodeInput(workspaceExecutionEventSchema, 'Stored workspace event failed validation')
+const validateNativeSession = decodeInput(
+  workspaceNativeAgentSessionSchema,
+  'Stored native Agent Session failed validation',
+)
+const validateConversationItem = decodeInput(
+  workspaceConversationPageItemSchema,
+  'Stored Conversation message failed validation',
+)
+
+const decodeStoredEvent = Effect.fnUntraced(function* (row: EventRow) {
+  const data = yield* decodeEventData(row.kind, row.payload)
+  return yield* validateStoredEvent({
+    sequence: row.sequence,
+    schemaVersion: row.schemaVersion,
+    kind: row.kind,
+    runId: row.runId,
+    taskId: row.taskId,
+    generation: row.generation,
+    occurredAt: row.occurredAt,
+    data,
+  })
+})
+
+const decodeNativeSession = Effect.fnUntraced(function* (row: NativeSessionRow) {
+  const { capabilities, ...session } = row
+  return yield* validateNativeSession({
+    ...session,
+    ...(capabilities ? { capabilities: yield* decodeJson(agentCapabilitiesSchema)(capabilities) } : {}),
+  })
 })
 
 /** Wake messages carry their origin and a bounded summary of the Delegated Task; ordinary messages add nothing. */
-/** Wake messages carry their origin and a bounded summary of the Delegated Task; ordinary messages add nothing. */
-const messageOriginFields = Effect.fnUntraced(function* (row: Record<string, unknown>) {
-  if (row.message_origin === 'chat' && row.message_chat_sender != null)
+const messageOriginFields = Effect.fnUntraced(function* (row: ConversationItemRow) {
+  if (row.messageOrigin === 'chat' && row.messageChatSender != null)
     return {
       origin: 'chat' as const,
-      chatSender: yield* decodeJson(chatMessageSenderSchema)(String(row.message_chat_sender)),
+      chatSender: yield* decodeJson(chatMessageSenderSchema)(row.messageChatSender),
     }
-  if (row.message_origin !== 'delegation' || row.message_delegation == null) return {}
-  const record = yield* decodeJson(delegationRecordSchema)(String(row.message_delegation))
+  if (row.messageOrigin !== 'delegation' || row.messageDelegation == null) return {}
+  const record = yield* decodeJson(delegationRecordSchema)(row.messageDelegation)
   return {
     origin: 'delegation' as const,
     delegation: {
@@ -77,81 +180,253 @@ const messageOriginFields = Effect.fnUntraced(function* (row: Record<string, unk
   }
 })
 
+/** One page item: the summarized event and, for a queued Run, the user message that started it. */
+const decodeConversationItem = Effect.fnUntraced(function* (row: ConversationItemRow) {
+  const storedEvent = yield* decodeStoredEvent(row)
+  const event = summarize(storedEvent, 'event', String(storedEvent.sequence))
+  const userMessage =
+    row.messageId === null
+      ? undefined
+      : {
+          id: row.messageId,
+          content: row.messageContent,
+          attachments: yield* decodeJson(promptAttachmentsSchema)(row.messageAttachments ?? '[]'),
+          createdAt: row.messageCreatedAt,
+          ...(yield* messageOriginFields(row)),
+        }
+  return yield* validateConversationItem({
+    event,
+    ...(userMessage ? { userMessage: summarize(userMessage, 'message', userMessage.id) } : {}),
+  })
+})
+
 export function makeConversationReads(ctx: WorkspaceStoreContext) {
   const { sql, guard } = ctx
 
+  // Queries are built once per store, over its connection.
+  const findTask = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: taskRow,
+    execute: taskId => sql`SELECT project_id AS "projectId", payload FROM workspace_task WHERE id = ${taskId}`,
+  })
+
+  // A payload reference carries the sequence as text; SQLite compares it with the integer column as before.
+  const findEvent = SqlSchema.findOneOption({
+    Request: Schema.Union([Schema.Number, Schema.String]),
+    Result: eventRow,
+    execute: sequence => sql`
+      SELECT sequence, schema_version AS "schemaVersion", kind, run_id AS "runId", task_id AS "taskId", generation,
+        occurred_at AS "occurredAt", payload
+      FROM workspace_execution_event WHERE sequence = ${sequence}
+    `,
+  })
+
+  const findUserMessage = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: userMessageRow,
+    execute: id => sql`
+      SELECT id, content, created_at AS "createdAt", attachments
+      FROM workspace_message WHERE id = ${id} AND role = 'user'
+    `,
+  })
+
+  const findNativeSession = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: nativeSessionRow,
+    execute: id => sql`
+      SELECT id, task_id AS "taskId", conversation_id AS "conversationId", checkout_id AS "checkoutId",
+        driver_id AS "driverId", connection_id AS "connectionId", native_session_id AS "nativeSessionId", generation,
+        status, capabilities
+      FROM workspace_agent_session WHERE id = ${id} AND native_session_id IS NOT NULL
+    `,
+  })
+
+  const findNativeSessions = SqlSchema.findAll({
+    Request: Schema.Struct({ taskId: Schema.String, afterId: Schema.String, limit: Schema.Number }),
+    Result: nativeSessionRow,
+    execute: ({ taskId, afterId, limit }) => sql`
+      SELECT id, task_id AS "taskId", conversation_id AS "conversationId", checkout_id AS "checkoutId",
+        driver_id AS "driverId", connection_id AS "connectionId", native_session_id AS "nativeSessionId", generation,
+        status, capabilities
+      FROM workspace_agent_session
+      WHERE task_id = ${taskId} AND native_session_id IS NOT NULL AND id > ${afterId}
+      ORDER BY id LIMIT ${limit}
+    `,
+  })
+
+  const countNativeSessions = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: totalRow,
+    execute: taskId => sql`
+      SELECT COUNT(*) AS total FROM workspace_agent_session WHERE task_id = ${taskId} AND native_session_id IS NOT NULL
+    `,
+  })
+
+  /** The payload document of a workspace entity, by table. */
+  const entityPayload = <A>(
+    table: 'workspace_project' | 'workspace_checkout' | 'workspace_task' | 'workspace_conversation',
+    schema: Schema.Schema<A>,
+  ) => {
+    const find = SqlSchema.findOne({
+      Request: Schema.String,
+      Result: payloadColumn(schema),
+      execute: id => sql`SELECT payload FROM ${sql(table)} WHERE id = ${id}`,
+    })
+    return (id: string) =>
+      find(id).pipe(
+        storedData,
+        orNotFound('Workspace entity does not exist'),
+        Effect.map(row => row.payload),
+      )
+  }
+  const findProjectPayload = entityPayload('workspace_project', projectSchema)
+  const findCheckoutPayload = entityPayload('workspace_checkout', workspaceCheckoutSchema)
+  const findTaskPayload = entityPayload('workspace_task', taskSchema)
+  const findConversationPayload = entityPayload('workspace_conversation', workspaceConversationReadSchema)
+
+  const findHighWatermark = SqlSchema.findOneOption({
+    Request: Schema.Void,
+    Result: highRow,
+    execute: () =>
+      sql`SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'workspace_execution_event'), 0) AS high`,
+  })
+  const latestSequence = findHighWatermark(undefined).pipe(
+    Effect.map(row => Option.match(row, { onNone: () => 0, onSome: ({ high }) => high })),
+  )
+
+  const findPendingRequest = SqlSchema.findOneOption({
+    Request: Schema.Struct({ taskId: Schema.String, afterSequence: Schema.Number }),
+    Result: pendingRequestRow,
+    execute: ({ taskId, afterSequence }) => sql`
+      SELECT s.run_id AS "runId", r.task_id AS "taskId", e.sequence, e.payload
+      FROM workspace_driver_request_state s
+      JOIN workspace_agent_run r ON r.id = s.run_id
+      LEFT JOIN workspace_execution_event e ON e.sequence = (
+        SELECT MAX(p.sequence) FROM workspace_execution_event p
+        WHERE p.run_id = s.run_id AND p.kind = 'driverEvent'
+          AND CASE WHEN json_valid(p.payload) THEN json_extract(p.payload, '$.event.kind') = 'requestPending'
+            AND json_extract(p.payload, '$.event.request.requestId') = s.request_id ELSE 0 END
+      )
+      WHERE s.state = 'pending' AND r.task_id = ${taskId} AND (e.sequence > ${afterSequence} OR e.sequence IS NULL)
+      ORDER BY e.sequence LIMIT 1
+    `,
+  })
+
+  const countPendingRequests = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: totalRow,
+    execute: taskId => sql`
+      SELECT COUNT(*) AS total FROM workspace_driver_request_state s JOIN workspace_agent_run r ON r.id = s.run_id
+      WHERE s.state = 'pending' AND r.task_id = ${taskId}
+    `,
+  })
+
+  const conversationItemRequest = Schema.Struct({
+    conversationId: Schema.String,
+    sequence: Schema.Number,
+    highWatermark: Schema.Number,
+  })
+
+  const findConversationItemAfter = SqlSchema.findOneOption({
+    Request: conversationItemRequest,
+    Result: conversationItemRow,
+    execute: ({ conversationId, sequence, highWatermark }) => sql`
+      SELECT e.sequence, e.schema_version AS "schemaVersion", e.kind, e.run_id AS "runId", e.task_id AS "taskId",
+        e.generation, e.occurred_at AS "occurredAt", e.payload, m.id AS "messageId", m.content AS "messageContent",
+        m.created_at AS "messageCreatedAt", m.attachments AS "messageAttachments", m.origin AS "messageOrigin",
+        m.chat_sender AS "messageChatSender", d.payload AS "messageDelegation"
+      FROM workspace_execution_event e
+      JOIN workspace_dispatch_intent i ON i.run_id = e.run_id
+      LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued'
+      LEFT JOIN workspace_delegation d ON d.id = m.delegation_id
+      WHERE i.conversation_id = ${conversationId} AND e.sequence > ${sequence} AND e.sequence <= ${highWatermark}
+      ORDER BY e.sequence LIMIT 1
+    `,
+  })
+
+  const findConversationItemAtOrBefore = SqlSchema.findOneOption({
+    Request: conversationItemRequest,
+    Result: conversationItemRow,
+    execute: ({ conversationId, sequence, highWatermark }) => sql`
+      SELECT e.sequence, e.schema_version AS "schemaVersion", e.kind, e.run_id AS "runId", e.task_id AS "taskId",
+        e.generation, e.occurred_at AS "occurredAt", e.payload, m.id AS "messageId", m.content AS "messageContent",
+        m.created_at AS "messageCreatedAt", m.attachments AS "messageAttachments", m.origin AS "messageOrigin",
+        m.chat_sender AS "messageChatSender", d.payload AS "messageDelegation"
+      FROM workspace_execution_event e
+      JOIN workspace_dispatch_intent i ON i.run_id = e.run_id
+      LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued'
+      LEFT JOIN workspace_delegation d ON d.id = m.delegation_id
+      WHERE i.conversation_id = ${conversationId} AND e.sequence <= ${sequence} AND e.sequence <= ${highWatermark}
+      ORDER BY e.sequence DESC LIMIT 1
+    `,
+  })
+
+  const findConversation = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: conversationRow,
+    execute: conversationId =>
+      sql`SELECT task_id AS "taskId", payload FROM workspace_conversation WHERE id = ${conversationId}`,
+  })
+
+  // An event row whose columns have the wrong type fails like an event that fails its schema.
+  const storedEventRow = orInvalidData('Stored workspace event failed validation')
+
   const requireTask = Effect.fnUntraced(function* (taskId: string) {
-    const rows = yield* sql`SELECT id, project_id, payload FROM workspace_task WHERE id = ${taskId}`
-    if (!rows[0]) return yield* Effect.fail(safeError('not-found', 'Task does not exist'))
-    const task = yield* decodeJson(taskSchema)(String(rows[0].payload))
-    if (task.id !== taskId || task.projectId !== rows[0].project_id)
+    const row = yield* findTask(taskId).pipe(storedData, orNotFound('Task does not exist'))
+    if (row.payload.id !== taskId || row.payload.projectId !== row.projectId)
       return yield* Effect.fail(safeError('invalid-data', 'Stored Task identity failed validation'))
-    return task
+    return row.payload
   })
 
   const readWorkspacePayload: WorkspaceStore['Service']['readWorkspacePayload'] = (reference, afterOffset, limit) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(workspacePayloadPageOptionsSchema)({ reference, afterOffset, limit }).pipe(
-          Effect.mapError(() => safeError('invalid-data', 'Workspace payload reference or cursor is invalid')),
-        )
+        yield* decodePayloadPageOptions({ reference, afterOffset, limit })
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             let value: unknown
             switch (reference.kind) {
               case 'event': {
-                const rows =
-                  yield* sql`SELECT sequence, schema_version, kind, run_id, task_id, generation, occurred_at, payload FROM workspace_execution_event WHERE sequence = ${reference.id}`
-                if (!rows[0]) return yield* Effect.fail(safeError('not-found', 'Workspace event does not exist'))
-                value = yield* decodeStoredEvent(rows[0])
+                const row = yield* findEvent(reference.id).pipe(storedEventRow)
+                if (Option.isNone(row))
+                  return yield* Effect.fail(safeError('not-found', 'Workspace event does not exist'))
+                value = yield* decodeStoredEvent(row.value)
                 break
               }
               case 'message': {
-                const rows =
-                  yield* sql`SELECT id, content, created_at, attachments FROM workspace_message WHERE id = ${reference.id} AND role = 'user'`
-                if (!rows[0]) return yield* Effect.fail(safeError('not-found', 'Conversation message does not exist'))
-                value = yield* Schema.decodeUnknownEffect(workspaceConversationMessageSchema)({
-                  id: rows[0].id,
-                  content: rows[0].content,
-                  attachments: yield* decodeJson(promptAttachmentsSchema)(String(rows[0].attachments ?? '[]')),
-                  createdAt: rows[0].created_at,
-                }).pipe(
-                  Effect.mapError(() => safeError('invalid-data', 'Stored Conversation message failed validation')),
+                const row = yield* findUserMessage(reference.id).pipe(
+                  orInvalidData('Stored Conversation message failed validation'),
+                  orNotFound('Conversation message does not exist'),
                 )
+                const attachments = yield* decodeJson(promptAttachmentsSchema)(row.attachments ?? '[]')
+                value = yield* Schema.decodeEffect(workspaceConversationMessageSchema)({
+                  id: row.id,
+                  content: row.content,
+                  attachments,
+                  createdAt: row.createdAt,
+                }).pipe(orInvalidData('Stored Conversation message failed validation'))
                 break
               }
               case 'agentSession': {
-                const rows =
-                  yield* sql`SELECT * FROM workspace_agent_session WHERE id = ${reference.id} AND native_session_id IS NOT NULL`
-                if (!rows[0]) return yield* Effect.fail(safeError('not-found', 'Agent Session does not exist'))
-                value = yield* decodeNativeSession(rows[0])
+                const row = yield* findNativeSession(reference.id).pipe(
+                  orInvalidData('Stored native Agent Session failed validation'),
+                  orNotFound('Agent Session does not exist'),
+                )
+                value = yield* decodeNativeSession(row)
                 break
               }
-              default: {
-                const tables = {
-                  project: 'workspace_project',
-                  checkout: 'workspace_checkout',
-                  task: 'workspace_task',
-                  conversation: 'workspace_conversation',
-                } as const
-                const rows =
-                  yield* sql`SELECT id, payload FROM ${sql(tables[reference.kind])} WHERE id = ${reference.id}`
-                if (!rows[0]) return yield* Effect.fail(safeError('not-found', 'Workspace entity does not exist'))
-                switch (reference.kind) {
-                  case 'project':
-                    value = yield* decodeJson(projectSchema)(String(rows[0].payload))
-                    break
-                  case 'checkout':
-                    value = yield* decodeJson(workspaceCheckoutSchema)(String(rows[0].payload))
-                    break
-                  case 'task':
-                    value = yield* decodeJson(taskSchema)(String(rows[0].payload))
-                    break
-                  case 'conversation':
-                    value = yield* decodeJson(workspaceConversationReadSchema)(String(rows[0].payload))
-                    break
-                }
-              }
+              case 'project':
+                value = yield* findProjectPayload(reference.id)
+                break
+              case 'checkout':
+                value = yield* findCheckoutPayload(reference.id)
+                break
+              case 'task':
+                value = yield* findTaskPayload(reference.id)
+                break
+              case 'conversation':
+                value = yield* findConversationPayload(reference.id)
+                break
             }
             if (fingerprint(value) !== reference.digest)
               return yield* Effect.fail(safeError('invalid-data', 'Workspace payload reference is stale'))
@@ -173,29 +448,21 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
   const pageEvents: WorkspaceStore['Service']['pageEvents'] = (afterSequence, limit, throughSequence) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(workspaceEventPageOptionsSchema)({
-          afterSequence,
-          limit,
-          throughSequence,
-        }).pipe(Effect.mapError(() => safeError('invalid-data', 'Event cursor or page limit is invalid')))
+        yield* decodeEventPageOptions({ afterSequence, limit, throughSequence })
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const high =
-              yield* sql`SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'workspace_execution_event'), 0) AS high`
-            const latestSequence = Number(high[0]?.high ?? 0)
-            if (throughSequence !== undefined && throughSequence > latestSequence)
+            const latest = yield* latestSequence
+            if (throughSequence !== undefined && throughSequence > latest)
               return yield* Effect.fail(safeError('invalid-data', 'Event high watermark is invalid'))
-            const highWatermark = throughSequence ?? latestSequence
+            const highWatermark = throughSequence ?? latest
             const events: Array<WorkspaceExecutionEvent> = []
             let cursor = afterSequence
             let encodedBytes = 1024
             for (let index = 0; index < limit && cursor < highWatermark; index += 1) {
-              const rows =
-                yield* sql`SELECT sequence, schema_version, kind, run_id, task_id, generation, occurred_at, payload FROM workspace_execution_event WHERE sequence = ${cursor + 1}`
-              const row = rows[0] as Record<string, unknown> | undefined
+              const row = yield* findEvent(cursor + 1).pipe(storedEventRow)
               // Purges remove the event and its identities. A missing allocated sequence still occupies a feed slot.
-              const event: WorkspaceExecutionEvent = row
-                ? summarize(yield* decodeStoredEvent(row), 'event', String(row.sequence))
+              const event: WorkspaceExecutionEvent = Option.isSome(row)
+                ? summarize(yield* decodeStoredEvent(row.value), 'event', String(row.value.sequence))
                 : {
                     sequence: cursor + 1,
                     schemaVersion: 1,
@@ -232,14 +499,14 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             yield* requireTask(taskId)
-            const counts =
-              yield* sql`SELECT COUNT(*) AS total FROM workspace_agent_session WHERE task_id = ${taskId} AND native_session_id IS NOT NULL`
-            const rows =
-              yield* sql`SELECT * FROM workspace_agent_session WHERE task_id = ${taskId} AND native_session_id IS NOT NULL AND id > ${afterId} ORDER BY id LIMIT ${limit + 1}`
+            const total = yield* countNativeSessions(taskId)
+            const rows = yield* findNativeSessions({ taskId, afterId, limit: limit + 1 }).pipe(
+              orInvalidData('Stored native Agent Session failed validation'),
+            )
             const items = []
             let bytes = 1024
             for (const row of rows.slice(0, limit)) {
-              const item = summarize(yield* decodeNativeSession(row), 'agentSession', String(row.id))
+              const item = summarize(yield* decodeNativeSession(row), 'agentSession', row.id)
               const size = Buffer.byteLength(encode(item), 'utf8') + 1
               if (bytes + size > WORKSPACE_STORE_READ_BYTE_CAPACITY) break
               items.push(item)
@@ -248,7 +515,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
             const truncated = rows.length > items.length
             return {
               items,
-              total: Number(counts[0]?.total ?? 0),
+              total: Option.match(total, { onNone: () => 0, onSome: row => row.total }),
               truncated,
               nextAfterId: truncated ? (items.at(-1)?.id ?? null) : null,
             }
@@ -264,26 +531,24 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
   ) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(workspacePendingRuntimeRequestPageOptionsSchema)({
-          afterSequence,
-          limit,
-        }).pipe(Effect.mapError(() => safeError('invalid-data', 'Pending request cursor or limit is invalid')))
+        yield* decodePendingRequestPageOptions({ afterSequence, limit })
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             yield* requireTask(taskId)
-            let rows =
-              yield* sql`SELECT s.run_id, r.task_id, e.sequence, e.payload FROM workspace_driver_request_state s JOIN workspace_agent_run r ON r.id = s.run_id LEFT JOIN workspace_execution_event e ON e.sequence = (SELECT MAX(p.sequence) FROM workspace_execution_event p WHERE p.run_id = s.run_id AND p.kind = 'driverEvent' AND CASE WHEN json_valid(p.payload) THEN json_extract(p.payload, '$.event.kind') = 'requestPending' AND json_extract(p.payload, '$.event.request.requestId') = s.request_id ELSE 0 END) WHERE s.state = 'pending' AND r.task_id = ${taskId} AND (e.sequence > ${afterSequence} OR e.sequence IS NULL) ORDER BY e.sequence LIMIT 1`
-            const countRows =
-              yield* sql`SELECT COUNT(*) AS total FROM workspace_driver_request_state s JOIN workspace_agent_run r ON r.id = s.run_id WHERE s.state = 'pending' AND r.task_id = ${taskId}`
-            const total = Number(countRows[0]?.total ?? 0)
+            let next = yield* findPendingRequest({ taskId, afterSequence })
+            const totalRow = yield* countPendingRequests(taskId)
+            const total = Option.match(totalRow, { onNone: () => 0, onSome: row => row.total })
             const items: Array<WorkspacePendingRuntimeRequest> = []
             let cursor = afterSequence
             let hasMore = false
             let bytes = 512
-            for (let index = 0; index < limit && rows[0]; index += 1) {
-              const row = rows[0] as Record<string, unknown>
-              const data = yield* decodeEventData('driverEvent', String(row.payload))
-              const request = yield* Schema.decodeUnknownEffect(agentDriverEventSchema)(data.event).pipe(
+            for (let index = 0; index < limit && Option.isSome(next); index += 1) {
+              const row = next.value
+              // A pending request without its requestPending event has no payload to read.
+              if (row.payload === null)
+                return yield* Effect.fail(safeError('invalid-data', 'Stored workspace data failed validation'))
+              const data = yield* decodeJson(driverEventPayload)(row.payload)
+              const request = yield* Schema.decodeEffect(agentDriverEventSchema)(data.event).pipe(
                 Effect.flatMap(event =>
                   event.kind === 'requestPending'
                     ? Effect.succeed(event.request)
@@ -295,21 +560,20 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                     : safeError('invalid-data', 'Pending request event failed validation'),
                 ),
               )
-              if (request.runId !== row.run_id)
+              if (request.runId !== row.runId)
                 return yield* Effect.fail(
                   safeError('invalid-data', 'Stored pending request membership failed validation'),
                 )
-              const storedItem = yield* Schema.decodeUnknownEffect(workspacePendingRuntimeRequestSchema)({
-                runId: row.run_id,
-                taskId: row.task_id,
-                sequence: Number(row.sequence),
+              const storedItem = yield* Schema.decodeEffect(workspacePendingRuntimeRequestSchema)({
+                runId: row.runId,
+                taskId: row.taskId,
+                sequence: row.sequence ?? 0,
                 request,
-              }).pipe(Effect.mapError(() => safeError('invalid-data', 'Stored pending request failed validation')))
-              const eventRows =
-                yield* sql`SELECT sequence, schema_version, kind, run_id, task_id, generation, occurred_at, payload FROM workspace_execution_event WHERE sequence = ${storedItem.sequence}`
-              if (!eventRows[0])
+              }).pipe(orInvalidData('Stored pending request failed validation'))
+              const eventRow = yield* findEvent(storedItem.sequence).pipe(storedEventRow)
+              if (Option.isNone(eventRow))
                 return yield* Effect.fail(safeError('invalid-data', 'Stored pending request event is missing'))
-              const sourceEvent = yield* decodeStoredEvent(eventRows[0])
+              const sourceEvent = yield* decodeStoredEvent(eventRow.value)
               const summarizedRequest = summarize(storedItem.request, 'event', String(storedItem.sequence))
               const item = summarizedRequest.payloadRef
                 ? {
@@ -331,20 +595,19 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
               items.push(item)
               bytes += itemBytes
               cursor = item.sequence
-              const nextRows =
-                yield* sql`SELECT s.run_id, r.task_id, e.sequence, e.payload FROM workspace_driver_request_state s JOIN workspace_agent_run r ON r.id = s.run_id LEFT JOIN workspace_execution_event e ON e.sequence = (SELECT MAX(p.sequence) FROM workspace_execution_event p WHERE p.run_id = s.run_id AND p.kind = 'driverEvent' AND CASE WHEN json_valid(p.payload) THEN json_extract(p.payload, '$.event.kind') = 'requestPending' AND json_extract(p.payload, '$.event.request.requestId') = s.request_id ELSE 0 END) WHERE s.state = 'pending' AND r.task_id = ${taskId} AND (e.sequence > ${cursor} OR e.sequence IS NULL) ORDER BY e.sequence LIMIT 1`
-              if (index + 1 >= limit || !nextRows[0]) {
-                hasMore = !!nextRows[0]
+              const following = yield* findPendingRequest({ taskId, afterSequence: cursor })
+              if (index + 1 >= limit || Option.isNone(following)) {
+                hasMore = Option.isSome(following)
                 break
               }
-              rows = nextRows
+              next = following
             }
-            return yield* Schema.decodeUnknownEffect(workspacePendingRuntimeRequestPageSchema)({
+            return yield* Schema.decodeEffect(workspacePendingRuntimeRequestPageSchema)({
               items,
               total,
               nextAfterSequence: hasMore ? cursor : null,
               hasMore,
-            }).pipe(Effect.mapError(() => safeError('invalid-data', 'Pending request page failed validation')))
+            }).pipe(orInvalidData('Pending request page failed validation'))
           }),
         )
       }),
@@ -359,26 +622,19 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
   ) =>
     guard(
       Effect.gen(function* () {
-        yield* Schema.decodeUnknownEffect(workspaceConversationPageOptionsSchema)({
-          afterSequence,
-          limit,
-          throughSequence,
-          ...paging,
-        }).pipe(Effect.mapError(() => safeError('invalid-data', 'Conversation cursor or page limit is invalid')))
+        yield* decodeConversationPageOptions({ afterSequence, limit, throughSequence, ...paging })
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const conversations =
-              yield* sql`SELECT id, task_id, payload FROM workspace_conversation WHERE id = ${conversationId}`
-            if (!conversations[0]) return yield* Effect.fail(safeError('not-found', 'Conversation does not exist'))
-            const conversation = yield* decodeJson(workspaceConversationReadSchema)(String(conversations[0].payload))
-            if (conversation.id !== conversationId || conversation.taskId !== conversations[0].task_id)
+            const stored = yield* findConversation(conversationId).pipe(
+              storedData,
+              orNotFound('Conversation does not exist'),
+            )
+            if (stored.payload.id !== conversationId || stored.payload.taskId !== stored.taskId)
               return yield* Effect.fail(safeError('invalid-data', 'Stored Conversation membership failed validation'))
-            const highs =
-              yield* sql`SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'workspace_execution_event'), 0) AS high`
-            const latestSequence = Number(highs[0]?.high ?? 0)
-            if (throughSequence !== undefined && throughSequence > latestSequence)
+            const latest = yield* latestSequence
+            if (throughSequence !== undefined && throughSequence > latest)
               return yield* Effect.fail(safeError('invalid-data', 'Conversation high watermark is invalid'))
-            const highWatermark = throughSequence ?? latestSequence
+            const highWatermark = throughSequence ?? latest
             const items: Array<WorkspaceConversationPageItem> = []
             let hasMore = false
             let bytes = 1024
@@ -386,30 +642,13 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
               let beforeSequence = paging.beforeSequence ?? highWatermark
               for (let index = 0; index < limit; index += 1) {
                 if (beforeSequence < 1) break
-                const rows =
-                  yield* sql`SELECT e.sequence, e.schema_version, e.kind, e.run_id, e.task_id, e.generation, e.occurred_at, e.payload, m.id AS message_id, m.content AS message_content, m.created_at AS message_created_at, m.attachments AS message_attachments, m.origin AS message_origin, m.chat_sender AS message_chat_sender, d.payload AS message_delegation FROM workspace_execution_event e JOIN workspace_dispatch_intent i ON i.run_id = e.run_id LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued' LEFT JOIN workspace_delegation d ON d.id = m.delegation_id WHERE i.conversation_id = ${conversationId} AND e.sequence <= ${beforeSequence} AND e.sequence <= ${highWatermark} ORDER BY e.sequence DESC LIMIT 1`
-                const row = rows[0] as Record<string, unknown> | undefined
-                if (!row) break
-                const storedEvent = yield* decodeStoredEvent(row)
-                const event = summarize(storedEvent, 'event', String(storedEvent.sequence))
-                const userMessage =
-                  row.message_id === null || row.message_id === undefined
-                    ? undefined
-                    : {
-                        id: row.message_id,
-                        content: row.message_content,
-                        attachments: yield* decodeJson(promptAttachmentsSchema)(
-                          String(row.message_attachments ?? '[]'),
-                        ),
-                        createdAt: row.message_created_at,
-                        ...(yield* messageOriginFields(row)),
-                      }
-                const item = yield* Schema.decodeUnknownEffect(workspaceConversationPageItemSchema)({
-                  event,
-                  ...(userMessage ? { userMessage: summarize(userMessage, 'message', String(userMessage.id)) } : {}),
-                }).pipe(
-                  Effect.mapError(() => safeError('invalid-data', 'Stored Conversation message failed validation')),
-                )
+                const row = yield* findConversationItemAtOrBefore({
+                  conversationId,
+                  sequence: beforeSequence,
+                  highWatermark,
+                }).pipe(storedEventRow)
+                if (Option.isNone(row)) break
+                const item = yield* decodeConversationItem(row.value)
                 const itemBytes = Buffer.byteLength(encode(item), 'utf8') + 1
                 if (bytes + itemBytes > WORKSPACE_STORE_READ_BYTE_CAPACITY) {
                   if (items.length === 0)
@@ -421,7 +660,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                 }
                 items.push(item)
                 bytes += itemBytes
-                beforeSequence = event.sequence - 1
+                beforeSequence = item.event.sequence - 1
               }
               const lastItem = items.at(-1)
               const nextBeforeSequence = lastItem === undefined ? null : lastItem.event.sequence - 1
@@ -431,37 +670,22 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                 hasMore = more.length > 0
               }
               items.reverse()
-              return yield* Schema.decodeUnknownEffect(workspaceConversationPageSchema)({
+              return yield* Schema.decodeEffect(workspaceConversationPageSchema)({
                 items,
                 highWatermark,
                 nextAfterSequence: null,
                 nextBeforeSequence: hasMore ? nextBeforeSequence : null,
                 hasMore,
-              }).pipe(Effect.mapError(() => safeError('invalid-data', 'Conversation page failed validation')))
+              }).pipe(orInvalidData('Conversation page failed validation'))
             }
 
             let cursor = afterSequence
             for (let index = 0; index < limit; index += 1) {
-              const rows =
-                yield* sql`SELECT e.sequence, e.schema_version, e.kind, e.run_id, e.task_id, e.generation, e.occurred_at, e.payload, m.id AS message_id, m.content AS message_content, m.created_at AS message_created_at, m.attachments AS message_attachments, m.origin AS message_origin, m.chat_sender AS message_chat_sender, d.payload AS message_delegation FROM workspace_execution_event e JOIN workspace_dispatch_intent i ON i.run_id = e.run_id LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued' LEFT JOIN workspace_delegation d ON d.id = m.delegation_id WHERE i.conversation_id = ${conversationId} AND e.sequence > ${cursor} AND e.sequence <= ${highWatermark} ORDER BY e.sequence LIMIT 1`
-              const row = rows[0] as Record<string, unknown> | undefined
-              if (!row) break
-              const storedEvent = yield* decodeStoredEvent(row)
-              const event = summarize(storedEvent, 'event', String(storedEvent.sequence))
-              const userMessage =
-                row.message_id === null || row.message_id === undefined
-                  ? undefined
-                  : {
-                      id: row.message_id,
-                      content: row.message_content,
-                      attachments: yield* decodeJson(promptAttachmentsSchema)(String(row.message_attachments ?? '[]')),
-                      createdAt: row.message_created_at,
-                      ...(yield* messageOriginFields(row)),
-                    }
-              const item = yield* Schema.decodeUnknownEffect(workspaceConversationPageItemSchema)({
-                event,
-                ...(userMessage ? { userMessage: summarize(userMessage, 'message', String(userMessage.id)) } : {}),
-              }).pipe(Effect.mapError(() => safeError('invalid-data', 'Stored Conversation message failed validation')))
+              const row = yield* findConversationItemAfter({ conversationId, sequence: cursor, highWatermark }).pipe(
+                storedEventRow,
+              )
+              if (Option.isNone(row)) break
+              const item = yield* decodeConversationItem(row.value)
               const itemBytes = Buffer.byteLength(encode(item), 'utf8') + 1
               if (bytes + itemBytes > WORKSPACE_STORE_READ_BYTE_CAPACITY) {
                 if (items.length === 0)
@@ -473,19 +697,19 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
               }
               items.push(item)
               bytes += itemBytes
-              cursor = event.sequence
+              cursor = item.event.sequence
             }
             if (!hasMore && cursor < highWatermark) {
               const more =
                 yield* sql`SELECT 1 AS found FROM workspace_execution_event e JOIN workspace_dispatch_intent i ON i.run_id = e.run_id WHERE i.conversation_id = ${conversationId} AND e.sequence > ${cursor} AND e.sequence <= ${highWatermark} LIMIT 1`
               hasMore = more.length > 0
             }
-            return yield* Schema.decodeUnknownEffect(workspaceConversationPageSchema)({
+            return yield* Schema.decodeEffect(workspaceConversationPageSchema)({
               items,
               highWatermark,
               nextAfterSequence: hasMore ? cursor : null,
               hasMore,
-            }).pipe(Effect.mapError(() => safeError('invalid-data', 'Conversation page failed validation')))
+            }).pipe(orInvalidData('Conversation page failed validation'))
           }),
         )
       }),
