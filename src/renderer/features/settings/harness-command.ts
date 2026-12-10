@@ -2,8 +2,8 @@ import * as Effect from 'effect/Effect'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 
-import type { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
-import { runIsolatedCommand } from '@/renderer/stores/atoms/rpc-command'
+import { runIsolatedCommand } from '@/renderer/platform/atoms/rpc-command'
+import type { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 
 /** What a Harness setup command resolves with; it never rejects on an RPC failure. */
 export type HarnessCommandResult<A> =

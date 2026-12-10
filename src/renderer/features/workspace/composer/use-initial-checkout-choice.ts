@@ -2,9 +2,9 @@ import { useState } from 'react'
 
 import type { WorkspaceCheckout } from '@/shared/schemas/workspace.js'
 
-import type { CheckoutMode } from '../checkout-strip-state.js'
+import type { CheckoutMode } from './checkout-strip-state.js'
 import { useCreateWorktree } from '../hooks.js'
-import { createInitialCheckoutPreparation, type InitialCheckoutChoice } from '../initial-checkout.js'
+import { createInitialCheckoutPreparation, type InitialCheckoutChoice } from './initial-checkout.js'
 import { useExclusiveTask } from './use-exclusive-task.js'
 
 /**

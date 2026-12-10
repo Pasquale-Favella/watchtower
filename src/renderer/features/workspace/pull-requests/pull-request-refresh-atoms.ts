@@ -3,7 +3,7 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 
-import { runtime } from '@/renderer/app/renderer-runtime.js'
+import { runtime } from '@/renderer/platform/renderer-runtime.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { windowFocusEvents } from '../window-focus-events.js'

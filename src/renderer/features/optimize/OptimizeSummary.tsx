@@ -1,9 +1,8 @@
 import { Info } from 'lucide-react'
 
 import { healthBar, healthClass } from '@/renderer/features/optimize/lib'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import { cn } from '@/renderer/shared/lib/utils'
-
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { OptimizePayload } from '@/shared/schemas/optimize.js'
 
 type OptimizeSummaryProps = { payload: OptimizePayload }

@@ -64,17 +64,18 @@ They are separate rule ids on purpose: suppressions count per file and rule id (
 - `@eslint-react`, cherry-picked (its presets would double-report against react-hooks), all `error`: `no-missing-key`, `jsx-no-key-after-spread`, `no-array-index-key`, `no-nested-lazy-component-declarations`, `no-unstable-context-value`, `no-unstable-default-props`, `web-api-no-leaked-{event-listener,interval,timeout,resize-observer}`, `dom-no-missing-button-type`, `dom-no-unsafe-target-blank`.
 - Type-aware (parser project `tsconfig.web.json`; `__boundary-probe.*` excluded), all `error`: `@typescript-eslint/no-floating-promises`, `no-misused-promises`, `switch-exhaustiveness-check`, `@eslint-react/no-leaked-conditional-rendering` (`{count && <X/>}`). `no-floating-promises` keeps `ignoreVoid: true`, so `void load()` passes.
 - `no-restricted-imports` (error): `electron` and every Node builtin, bare and `node:`-prefixed (ADR 0005). Reach main through `window.api` / the RPC hooks.
-- `no-restricted-syntax` (error), from `RENDERER_SYNTAX_BANS`: `forwardRef`; `React.FC` / `FunctionComponent`; `Atom.make|family|fn|readable|writable|map|keepAlive|runtime` inside a component or `use*` function; `AtomRegistry.make` outside `app/renderer-runtime.ts`; `<X.Provider>` (exempt: vendored `components/ui/**`, which keep upstream shape).
+- `no-restricted-syntax` (error), from `RENDERER_SYNTAX_BANS`: `forwardRef`; `React.FC` / `FunctionComponent`; `Atom.make|family|fn|readable|writable|map|keepAlive|runtime` inside a component or `use*` function; `AtomRegistry.make` outside `platform/renderer-runtime.ts`; `<X.Provider>` (exempt: vendored `components/ui/**`, which keep upstream shape).
 - `react-refresh/only-export-components` and `simple-import-sort/*` are the warn-first scaffold set: run `npm run lint:fix` on files you touch.
 - Repo-wide on `src/**`: `import-x/no-restricted-paths` process zones; `effect/no-import-from-barrel-package` (import `effect/Option`, never `effect`).
 - Disable discipline (`src/**`): `@eslint-community/eslint-comments` `require-description`, `no-unlimited-disable`, `no-restricted-disable` for `react-hooks/*`; `reportUnusedDisableDirectives: 'error'` so stale directives fail.
 
 ### 1.5 Component boundary (files `src/renderer/**/*.tsx` except `app/renderer-root.tsx`)
 
-- `import-x/no-restricted-paths`: a `.tsx` may not import `**/atoms.ts`, `**/*-atoms.ts`, `stores/atoms/**`, `app/renderer-runtime.ts`, `stores/hooks/use-remote-query.ts`, `shared/lib/application-rpc.ts`, `shared/lib/atom-rpc.ts`.
+- `import-x/no-restricted-paths`: a `.tsx` may not import `**/atoms.ts`, `**/*-atoms.ts`, `platform/atoms/**`, `platform/renderer-runtime.ts`, `platform/hooks/use-remote-query.ts`, `platform/lib/application-rpc.ts`, `platform/lib/atom-rpc.ts`.
 - `no-restricted-syntax` (`COMPONENT_SYNTAX_BANS`): the renderer bans plus no import of `@effect/atom-react` or `effect/reactivity/*`.
 - Fix: import the feature store hook (`use-*-store.ts`, `hooks.ts`) that returns values and commands; atom plumbing lives in that `.ts` hook (ADR 0036).
 - Pinned by `tests/lint-boundaries.test.ts` (describe "process boundaries"): store hooks over atoms; React 18 APIs and render-time atoms; effects out of components and async out of effects; `<Ctx.Provider>`; react-hooks disables. Any change to a ban needs its probe there, and every new ban needs a new probe.
+- Renderer layering (`renderer-boundaries/no-restricted-paths`, all of `src/renderer/**`, error): `components/` and `platform/` import neither `features/`, `app/` nor `orb/`; features import neither window root (`app/`, `orb/`); a feature imports another feature, and `orb/` imports a feature, only through that feature's `public.ts`. Feature folders are read from the tree, so a new feature is covered automatically. Pinned by the "layers the renderer" probe.
 
 ## 2. When a rule fires
 
@@ -136,7 +137,7 @@ Promoting a scaffold warn (`react-refresh/only-export-components`, `simple-impor
 ### 4.2 Flat config does not merge rule options. Build arrays from shared constants.
 
 **WARNING:** when two blocks match a file and both set `no-restricted-syntax` (or `no-restricted-imports`), the later block's array replaces the earlier one. A new block setting either rule for `src/renderer/**/*.tsx` silently deletes the atom-import bans, and only `tests/lint-boundaries.test.ts` would notice.
-Add a ban as a constant (`BAN_*`) in `eslint.config.mjs` and append it to `RENDERER_SYNTAX_BANS` (all renderer files) or `COMPONENT_SYNTAX_BANS` (`.tsx` only, which spreads the first). Exemptions filter the array: `components/ui/**` drops `BAN_CONTEXT_PROVIDER`, `app/renderer-runtime.ts` drops `BAN_REGISTRY_MAKE`; `renderer-root.tsx` is excluded from the component block and keeps its `@effect/atom-react` import. Add a probe to `tests/lint-boundaries.test.ts` for every ban: the BAD form fails, the GOOD form passes.
+Add a ban as a constant (`BAN_*`) in `eslint.config.mjs` and append it to `RENDERER_SYNTAX_BANS` (all renderer files) or `COMPONENT_SYNTAX_BANS` (`.tsx` only, which spreads the first). Exemptions filter the array: `components/ui/**` drops `BAN_CONTEXT_PROVIDER`, `platform/renderer-runtime.ts` drops `BAN_REGISTRY_MAKE`; `renderer-root.tsx` is excluded from the component block and keeps its `@effect/atom-react` import. Add a probe to `tests/lint-boundaries.test.ts` for every ban: the BAD form fails, the GOOD form passes.
 **Do not use `no-restricted-imports` for an effect ban.** `{ name: 'react', importNames: ['useEffect'] }` misses `React.useEffect` and forces the `.tsx` block to restate the electron/Node ban it would otherwise replace; that is why `no-effect-in-component` is a plugin rule.
 
 ### 4.3 Looked at and not adopted

@@ -1,8 +1,8 @@
 import type { HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
-import type { AgentChoice } from '../agent-preferences.js'
-import { selectHarnessModelPreferences } from '../harness-preferences-hooks.js'
+import type { AgentChoice } from './agent-preferences.js'
+import { selectHarnessModelPreferences } from './harness-preferences-hooks.js'
 import { type CatalogView, type EffortChoice, knownModels, type ModelChoice } from './catalog.js'
 import { type ConnectionIdentity, connectionIdentity, connectionInstanceId } from './connection-identity.js'
 import { withCustomModels, withModelPreferences } from './model-preferences.js'

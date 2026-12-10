@@ -5,7 +5,7 @@ import type * as React from 'react'
 import { Button } from '@/renderer/components/ui/button'
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/renderer/components/ui/field'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 /** A titled settings card: an uppercase heading with an optional action, over a bordered list of rows. */
 function SettingsSection({

@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { acquireElectronUpdates, configureElectronUpdater } from '../src/platform/electron/main/electron-updates.js'
 import { createQuitCoordinator } from '../src/platform/electron/main/quit-coordinator.js'
-import { releasePageUrl } from '../src/renderer/features/settings/updates.js'
+import { releasePageUrl } from '../src/renderer/features/updates/updates.js'
 
 const library = vi.hoisted(() => ({ updater: {} }))
 vi.mock('electron-updater', () => ({

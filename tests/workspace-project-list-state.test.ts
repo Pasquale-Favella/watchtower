@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { hasNoUserProjects } from '@/renderer/features/workspace/project-list-state.js'
+import { hasNoUserProjects } from '@/renderer/features/workspace/projects/project-list-state.js'
 import type { ProjectId } from '@/shared/schemas/workspace.js'
 import type { WorkspaceProjectReadPage } from '@/shared/schemas/workspace-store.js'
 

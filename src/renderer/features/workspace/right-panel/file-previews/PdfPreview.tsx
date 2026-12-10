@@ -5,7 +5,7 @@ import { GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { useRef, useState } from 'react'
 
-import { LoadingRegion, SkeletonPage } from '@/renderer/components/skeletons'
+import { LoadingRegion, SkeletonPage } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 
 import { InspectionNotice } from '../inspection-ui.js'

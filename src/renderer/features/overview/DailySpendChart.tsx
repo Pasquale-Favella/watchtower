@@ -1,7 +1,7 @@
 import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from 'recharts'
 
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/renderer/components/ui/chart'
-import { cn } from '@/renderer/shared/lib/utils'
+import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from '@/renderer/components/ui/chart'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { OverviewDailyEntry } from '@/shared/schemas/overview.js'
 
 /** Single-series daily-spend bar chart config (shadcn `ChartContainer`). The

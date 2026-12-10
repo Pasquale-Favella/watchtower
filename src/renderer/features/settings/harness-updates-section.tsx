@@ -1,12 +1,17 @@
-import { CopyCommandButton } from '@/renderer/components/CopyCommandButton'
+import { CopyCommandButton } from '@/renderer/components/blocks/CopyCommandButton'
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
-import { cn } from '@/renderer/shared/lib/utils'
+import {
+  describeUpdateState,
+  type HarnessInstanceItem,
+  isUpdateInFlight,
+  supportsMaintenance,
+} from '@/renderer/features/harnesses/public'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
 import { InfoRow, InlineError } from './harness-pane-parts'
-import { describeUpdateState, type HarnessInstanceItem, isUpdateInFlight, supportsMaintenance } from './harness-state'
 import { SettingsSection } from './settings-row'
 
 const CLAUDE_SDK_HINT =

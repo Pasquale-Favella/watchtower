@@ -47,7 +47,7 @@ const query = useProjects(request)
 const [projects, setProjects] = useState<Project[]>([])
 useEffect(() => { if (query.data) setProjects(prev => appendUniquePage(prev, query.data)) }, [query.data])
 ```
-GOOD is an atom that owns the accumulation: the transcript's pages live in `conversationTranscriptAtom` (`features/workspace/atoms.ts`, pure state in `conversation-transcript.ts`), a driver atom runs the reads while mounted, and the component only asks for the next older page.
+GOOD is an atom that owns the accumulation: the transcript's pages live in `conversationTranscriptAtom` (`features/workspace/workspace-atoms.ts`, pure state in `conversation-transcript.ts`), a driver atom runs the reads while mounted, and the component only asks for the next older page.
 Lint: `react-hooks/set-state-in-effect`, `react-you-might-not-need-an-effect/no-derived-state`.
 
 **Store the id, derive the object.**
@@ -109,7 +109,7 @@ Lint: none. Check by hand.
 
 **One-time init lives at the window root.**
 Storage hydration, bootstrap and main-process subscriptions run in `initializeRendererWindow` / `src/renderer/app/renderer-root.tsx` or in a pinned atom. They do not run in `useEffect(..., [])` inside a component.
-**Why:** `[]` Effects run twice in dev and again on every remount (route change, `key`, `<Activity>`). Do not copy a hook that hydrates from `localStorage` in the Effect of every caller (`useWorkspaceNavigation` in `features/workspace/use-workspace-navigation.ts` still does).
+**Why:** `[]` Effects run twice in dev and again on every remount (route change, `key`, `<Activity>`). Do not copy a hook that hydrates from `localStorage` in the Effect of every caller (`useWorkspaceNavigation` in `features/workspace/navigation/use-workspace-navigation.ts` still does).
 Lint: none. Check by hand.
 
 **Lazy initial state uses the initializer.**
@@ -155,7 +155,7 @@ Setup says how to start syncing with the *current* props. Cleanup says how to st
 Lint: `react-hooks/exhaustive-deps`.
 
 **Cleanup mirrors setup.**
-Pair `addEventListener`/`removeEventListener`, `setInterval`/`clearInterval`, `observe`/`disconnect`, `new Terminal`/`dispose`, `showModal`/`close`. Idempotent setters need no cleanup. Good examples: `usePdfViewportWidth` in `src/renderer/features/workspace/right-panel/file-previews/use-pdf-preview.ts` (ResizeObserver), `src/renderer/features/workspace/terminal/use-terminal-pane.ts` (xterm plus observers disposed together), `src/renderer/stores/hooks/use-theme-effect.ts` (matchMedia listener).
+Pair `addEventListener`/`removeEventListener`, `setInterval`/`clearInterval`, `observe`/`disconnect`, `new Terminal`/`dispose`, `showModal`/`close`. Idempotent setters need no cleanup. Good examples: `usePdfViewportWidth` in `src/renderer/features/workspace/right-panel/file-previews/use-pdf-preview.ts` (ResizeObserver), `src/renderer/features/workspace/terminal/use-terminal-pane.ts` (xterm plus observers disposed together), `src/renderer/platform/hooks/use-media-query.ts` (matchMedia listener).
 **Why:** a missing cleanup gives two intervals ticking after a remount, duplicate key handlers, and leaked IPC subscriptions on every navigation.
 ```tsx
 useEffect(() => {
@@ -320,7 +320,7 @@ It is for CSS-in-JS libraries.
 Lint: none.
 
 **Read external mutable sources with `useSyncExternalStore`.**
-For matchMedia, `navigator.onLine`, or a module-level store outside Atom, use `useSyncExternalStore(subscribe, getSnapshot)` in a named hook. Do not mirror the value into `useState` from an Effect. Good examples: `src/renderer/features/workspace/terminal/terminal-command-queue.ts` (module-scope `subscribe`, cached snapshot with a shared `EMPTY`), `src/renderer/shared/hooks/use-mobile.ts` (matchMedia, formerly an Effect that called `setIsMobile` and started `undefined`), `timeline/use-elapsed.ts` (a clock).
+For matchMedia, `navigator.onLine`, or a module-level store outside Atom, use `useSyncExternalStore(subscribe, getSnapshot)` in a named hook. Do not mirror the value into `useState` from an Effect. Good examples: `src/renderer/features/workspace/terminal/terminal-command-queue.ts` (module-scope `subscribe`, cached snapshot with a shared `EMPTY`), `src/renderer/platform/hooks/use-mobile.ts` (matchMedia, formerly an Effect that called `setIsMobile` and started `undefined`), `timeline/use-elapsed.ts` (a clock).
 **Why:** the Effect version renders a guessed default first, can tear under concurrent rendering, and fails `set-state-in-effect`.
 ```ts
 const query = window.matchMedia('(max-width: 767px)')

@@ -12,11 +12,17 @@ import {
   SidebarMenuItem,
   SidebarProvider,
 } from '@/renderer/components/ui/sidebar'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
+import { useSettingsDialogStore } from '../../platform/hooks/use-settings-dialog-store'
+import {
+  SETTINGS_GROUP_LABELS,
+  SETTINGS_GROUPS,
+  SETTINGS_PANES,
+  type SettingsPane,
+} from '../../platform/lib/settings-dialog-navigation'
 import { AliasesPane } from './aliases-pane'
 import { AnalyticsPane } from './analytics-pane'
-import { SETTINGS_GROUP_LABELS, SETTINGS_GROUPS, SETTINGS_PANES, type SettingsPane } from './dialog-navigation'
 import { ExportPane } from './export-pane'
 import { GeneralPane } from './general-pane'
 import { HarnessesPane } from './harness-pane'
@@ -26,7 +32,6 @@ import { PrivacyPane } from './privacy-pane'
 import { ProvidersPane } from './providers-pane'
 import { SkillsPane } from './skills-pane'
 import { SourceControlPane } from './source-control-pane'
-import { useSettingsDialogStore } from './use-settings-dialog-store'
 import { WorkspacePane } from './workspace-pane'
 
 /** Panes that fill the dialog body and scroll their own regions; every other pane scrolls as a whole. */

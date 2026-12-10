@@ -4,7 +4,7 @@ import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { calculateSessionDetail } from '../src/core/analytics/projections/session-detail-calculation.js'
-import { createSessionsAtoms } from '../src/renderer/features/sessions/atoms.js'
+import { createSessionsAtoms } from '../src/renderer/features/sessions/sessions-atoms.js'
 import type { SessionDetail } from '../src/shared/schemas/views.js'
 import { makeAnalyticsRpcTestClient } from './analytics-rpc-test-helper.js'
 import { buildFixtureReport } from './fixtures/report.js'

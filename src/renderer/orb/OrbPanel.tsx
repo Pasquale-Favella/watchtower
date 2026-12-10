@@ -1,15 +1,15 @@
 import { ExternalLink, EyeOff, Power, RefreshCw } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import { displayShortcutForAction } from '@/renderer/app/shortcuts'
-import { DailySpendChart } from '@/renderer/features/overview/DailySpendChart'
-import { formatChartDate, formatChartValue, spendTrend } from '@/renderer/features/overview/lib'
-import { SkeletonBars } from '@/renderer/components/skeletons'
+import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
+import { DailySpendChart } from '@/renderer/features/overview/public'
+import { formatChartDate, formatChartValue, spendTrend } from '@/renderer/features/overview/public'
+import { SkeletonBars } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/renderer/components/ui/card'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { useOrbPanelStore } from '@/renderer/orb/panel-store'
 

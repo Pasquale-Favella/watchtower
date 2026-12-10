@@ -1,6 +1,6 @@
 import { ScanSearch } from 'lucide-react'
 
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
 import { Button } from '@/renderer/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Switch } from '@/renderer/components/ui/switch'
@@ -10,8 +10,8 @@ import {
   MERGE_METHOD_OPTIONS,
   type MergeMethod,
   useSourceControlPreferences,
-} from '@/renderer/features/workspace/source-control-preferences'
-import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
+} from '@/renderer/features/workspace/public'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import { FORGE_KINDS, forgeDefinition } from '@/shared/schemas/forges.js'
 
 import {

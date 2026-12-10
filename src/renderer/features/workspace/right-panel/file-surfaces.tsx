@@ -3,7 +3,7 @@ import { File, Files } from 'lucide-react'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/renderer/components/ui/dropdown-menu'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
-import type { WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { FilePanel, FilesTab } from './FilesTab.js'
 import { InspectionNotice } from './inspection-ui.js'
 import { surfaceResource } from './right-panel-state.js'

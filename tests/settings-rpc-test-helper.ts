@@ -8,7 +8,7 @@ import { analyticsHandlers, configHandlers } from '../src/platform/electron/main
 import { lifecycleHandlers, lifecycleLayer } from '../src/platform/electron/main/rpc/lifecycle.js'
 import type { NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
 import { nativeHandlers } from '../src/platform/electron/main/rpc/native-handlers.js'
-import { ApplicationClient } from '../src/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient } from '../src/renderer/platform/lib/application-rpc.js'
 import { ApplicationRpcGroup } from '../src/shared/rpc/application.js'
 import { ShellRpcGroup } from '../src/shared/rpc/shell.js'
 import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'

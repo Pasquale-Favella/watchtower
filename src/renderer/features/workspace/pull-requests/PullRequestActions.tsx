@@ -1,7 +1,7 @@
 import { MoreHorizontal } from 'lucide-react'
 import { useState } from 'react'
 
-import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,14 +21,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
-import { effectiveMergeMethod } from '@/renderer/features/settings/source-control-state.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type {
   WorkspacePullRequestDetail,
   WorkspacePullRequestReviewRequest,
 } from '@/shared/schemas/workspace-pull-requests.js'
 
-import { MERGE_METHOD_OPTIONS, type MergeMethod, useSourceControlPreferences } from '../source-control-preferences.js'
+import {
+  effectiveMergeMethod,
+  MERGE_METHOD_OPTIONS,
+  type MergeMethod,
+  useSourceControlPreferences,
+} from '../source-control-preferences.js'
 import { capitalize, forgeWording } from './pull-request-presentation.js'
 import { usePullRequestReviewDraft } from './use-pull-request-preferences.js'
 import { usePullRequestCommands } from './use-pull-requests.js'

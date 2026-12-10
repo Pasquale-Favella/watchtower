@@ -1,7 +1,6 @@
+import { ChevronDownIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
-import { ChevronDownIcon } from 'lucide-react'
-import { cn } from '@/renderer/shared/lib/utils'
 import { Button } from '@/renderer/components/ui/button'
 import {
   Combobox,
@@ -16,10 +15,11 @@ import {
   ComboboxTrigger,
   ComboboxValue,
 } from '@/renderer/components/ui/combobox'
-import { formatUsd } from '@/renderer/shared/lib/currency'
-import { providerTitle } from '@/renderer/shared/lib/models'
-import type { ModelAlias, ModelReportRow } from '@/shared/schemas/models.js'
 import { ModelDot } from '@/renderer/features/models/table-parts'
+import { formatUsd } from '@/renderer/platform/lib/currency'
+import { providerTitle } from '@/renderer/platform/lib/models'
+import { cn } from '@/renderer/platform/lib/utils'
+import type { ModelAlias, ModelReportRow } from '@/shared/schemas/models.js'
 
 /** Dedupes aliases by their priced target so each target appears once. */
 export function uniqueAliasTargets(aliases: ModelAlias[]): ModelAlias[] {

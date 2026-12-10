@@ -1,13 +1,13 @@
 import { Globe } from 'lucide-react'
 
-import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import type { WorkspacePreviewShortcut } from '@/shared/schemas/workspace-preview.js'
 
 import { type RightPanelSurface, surfaceLabel, surfaceResource } from '../right-panel/right-panel-state.js'
 import type { RightPanelSurfaceDefinition } from '../right-panel/surface-registry.js'
 import type { RightPanelControls } from '../right-panel/use-right-panel.js'
-import type { useWorkspacePanelResources } from '../use-workspace-panel-resources.js'
-import type { WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import type { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
+import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { WorkspaceBrowserPreview } from './WorkspaceBrowserPreview.js'
 
 /** Browser tabs: a native web view per tab, closed in the main process when its tab closes. */

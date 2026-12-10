@@ -4,13 +4,13 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Schema from 'effect/Schema'
 import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
-import { querySnapshot } from '@/renderer/stores/hooks/use-remote-query.js'
+import { querySnapshot } from '@/renderer/platform/hooks/use-remote-query.js'
 import { type DelegationId, delegationIdSchema, type DelegationRecord } from '@/shared/schemas/delegation.js'
 import { type ProjectId, type TaskId, taskIdSchema } from '@/shared/schemas/workspace.js'
 
-import { isRunActive } from '../composer-state.js'
+import { isRunActive } from '../composer/composer-state.js'
 import { useWorkspaceTasks, useWorkspaceTaskSnapshot } from '../hooks.js'
-import { useWorkspaceNavigation } from '../use-workspace-navigation.js'
+import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import {
   cancelDelegationAtom,

@@ -1,17 +1,17 @@
-import * as React from 'react'
 import { mergeProps } from '@base-ui/react/merge-props'
 import { useRender } from '@base-ui/react/use-render'
 import { cva, type VariantProps } from 'class-variance-authority'
+import { PanelLeftIcon } from 'lucide-react'
+import * as React from 'react'
 
-import { useIsMobile } from '@/renderer/shared/hooks/use-mobile'
-import { cn } from '@/renderer/shared/lib/utils'
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Separator } from '@/renderer/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/renderer/components/ui/sheet'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { PanelLeftIcon } from 'lucide-react'
+import { useIsMobile } from '@/renderer/platform/hooks/use-mobile'
+import { cn } from '@/renderer/platform/lib/utils'
 
 const SIDEBAR_COOKIE_NAME = 'sidebar_state'
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7

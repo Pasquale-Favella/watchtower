@@ -2,13 +2,13 @@ import { type ReactNode, type RefObject, useRef, useState } from 'react'
 
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
-import type { AgentChoice } from '../agent-preferences.js'
-import { useWorkspaceConnectionCatalog, type WorkspaceConnectionCatalog } from '../connection-hooks.js'
+import type { AgentChoice } from './agent-preferences.js'
+import { useWorkspaceConnectionCatalog, type WorkspaceConnectionCatalog } from '../connections/connection-hooks.js'
 import {
   useHarnessModelPreferences,
   useHarnessSettingsView,
   useToggleFavoriteModel,
-} from '../harness-preferences-hooks.js'
+} from './harness-preferences-hooks.js'
 import { agentSetupState } from './agent-setup-state.js'
 import { AgentSetupWelcome } from './agent-setup-welcome.js'
 import {

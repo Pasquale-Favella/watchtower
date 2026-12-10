@@ -5,8 +5,12 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { restartRpcQuery } from '../src/renderer/stores/atoms/rpc-query.js'
-import { createCompareAtoms, createCompareQuery, pairFromPayload } from '../src/renderer/features/compare/atoms.js'
+import {
+  createCompareAtoms,
+  createCompareQuery,
+  pairFromPayload,
+} from '../src/renderer/features/compare/compare-atoms.js'
+import { restartRpcQuery } from '../src/renderer/platform/atoms/rpc-query.js'
 import type { ComparePair, ComparePayload } from '../src/shared/schemas/compare.js'
 import type { OverviewScope } from '../src/shared/schemas/overview.js'
 import { makeAnalyticsRpcTestClient } from './analytics-rpc-test-helper.js'

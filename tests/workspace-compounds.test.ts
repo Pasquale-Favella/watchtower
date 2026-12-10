@@ -1,21 +1,21 @@
 import { type ComponentType, createElement as h, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '../src/renderer/components/Panel.js'
-import { ChatHeaderToggle, ChatHeaderToggleBadge } from '../src/renderer/features/workspace/chat-header.js'
+import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '../src/renderer/components/blocks/Panel.js'
+import { ChatHeaderToggle, ChatHeaderToggleBadge } from '../src/renderer/features/workspace/conversation/chat-header.js'
 import {
   ConversationDetailsDelegations,
   ConversationDetailsSections,
   ConversationDetailsWorkspace,
-} from '../src/renderer/features/workspace/conversation-details.js'
-import { defaultConversationDetailsItems } from '../src/renderer/features/workspace/conversation-details-items.js'
+} from '../src/renderer/features/workspace/conversation-details/conversation-details.js'
+import { defaultConversationDetailsItems } from '../src/renderer/features/workspace/conversation-details/conversation-details-items.js'
 import {
   ProjectPalette,
   ProjectPaletteFooter,
   ProjectPaletteHeader,
   ProjectPaletteInput,
   ProjectPaletteList,
-} from '../src/renderer/features/workspace/project-palette.js'
+} from '../src/renderer/features/workspace/projects/project-palette.js'
 import {
   RequestCard,
   RequestCardHeader,

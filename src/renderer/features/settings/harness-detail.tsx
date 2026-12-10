@@ -2,6 +2,15 @@ import { RotateCcw, Trash2 } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
+import {
+  commitConfigField,
+  formatVersionLabel,
+  type HarnessInstanceItem,
+  hasCustomSettings,
+  instanceIconUrl,
+  preferencesFromSettings,
+  withInstanceConfig,
+} from '@/renderer/features/harnesses/public'
 import type { HarnessConfigFormField } from '@/shared/schemas/harness-driver-config.js'
 import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 import {
@@ -31,15 +40,6 @@ import {
 } from './harness-pane-parts'
 import { HarnessRuntimeForm } from './harness-runtime-form'
 import { HarnessSetupSection } from './harness-setup-section'
-import {
-  commitConfigField,
-  formatVersionLabel,
-  type HarnessInstanceItem,
-  hasCustomSettings,
-  instanceIconUrl,
-  preferencesFromSettings,
-  withInstanceConfig,
-} from './harness-state'
 import { HarnessUpdatesSection } from './harness-updates-section'
 import {
   SettingsRow,

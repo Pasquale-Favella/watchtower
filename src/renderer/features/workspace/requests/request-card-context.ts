@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react'
 
 import type { AgentRequest, AgentRequestDecision } from '@/shared/schemas/execution.js'
 
-import type { ResponseDeliveryState } from '../request-controls.js'
+import type { ResponseDeliveryState } from './request-controls.js'
 
 /** What every part of one request card reads: the request, its queue position and whether it can still be answered. */
 export interface RequestCardContextValue {

@@ -2,11 +2,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { Markdown } from '@/renderer/components/Markdown'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import {
   PROMPT_MESSAGE_MARKDOWN_COMPONENTS,
   remarkPromptMessageReferences,
-} from '@/renderer/features/workspace/prompt-message-references.js'
+} from '@/renderer/features/workspace/prompt/prompt-message-references.js'
 
 describe('sent prompt references', () => {
   it('resolves annotation and file links only against the message attachments and leaves code alone', () => {

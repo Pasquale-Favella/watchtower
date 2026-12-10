@@ -2,9 +2,9 @@ import * as Effect from 'effect/Effect'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
-import { runIsolatedCommand } from '@/renderer/stores/atoms/rpc-command'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
+import { runIsolatedCommand } from '@/renderer/platform/atoms/rpc-command'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
 import type { SourceControlSettingsRpcError } from '@/shared/rpc/source-control.js'
 import type {
   SourceControlSettingsMutation,

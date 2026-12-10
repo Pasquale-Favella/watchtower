@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Maximize2, Minus, Plus, Scan, Shapes } from 
 import { useMemo, useRef, useState } from 'react'
 import { Streamdown } from 'streamdown'
 
-import { Markdown } from '@/renderer/components/Markdown'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { markdownRehypePlugins } from '@/renderer/components/markdown/markdown-rehype.js'
 import {
   isEmbeddedMarkdownImage,
@@ -14,12 +14,12 @@ import {
   type MarkdownNavigation,
   MarkdownNavigationContext,
 } from '@/renderer/components/markdown/MarkdownNavigation.js'
-import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
+import { LoadingRegion, SkeletonRows } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/renderer/components/ui/dialog'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 
-import { WorkspaceImageAnnotation, type WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import { WorkspaceImageAnnotation, type WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { CSV_COLUMN_LIMIT, CSV_PAGE_SIZE, type CsvPage } from './csv-preview-protocol.js'
 import { renderedFileKind } from './file-preview-kind.js'
 import { resolvePreviewReference } from './file-preview-reference.js'

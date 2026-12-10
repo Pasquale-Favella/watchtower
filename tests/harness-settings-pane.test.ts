@@ -4,7 +4,6 @@ import {
   acpRegistryIconUrlForAgent,
   resolveAcpRegistryIconUrl,
 } from '@/renderer/features/harnesses/acp-registry-icon-url.js'
-import { SETTINGS_PANES } from '@/renderer/features/settings/dialog-navigation.js'
 import {
   advisoryPresentation,
   applyModelOrder,
@@ -48,8 +47,9 @@ import {
   updateCandidates,
   visibleHarnessInstances,
   withInstanceConfig,
-} from '@/renderer/features/settings/harness-state.js'
-import { hexToHsv, hsvToHex, isHexColor } from '@/renderer/shared/lib/color.js'
+} from '@/renderer/features/harnesses/harness-state.js'
+import { hexToHsv, hsvToHex, isHexColor } from '@/renderer/platform/lib/color.js'
+import { SETTINGS_PANES } from '@/renderer/platform/lib/settings-dialog-navigation.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
 import { harnessConfigFormFields } from '@/shared/schemas/harness-driver-config.js'
 import type { HarnessMaintenanceRow, HarnessVersionAdvisory } from '@/shared/schemas/harness-maintenance.js'

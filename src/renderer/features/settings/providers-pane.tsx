@@ -1,12 +1,12 @@
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { LoadingRegion } from '@/renderer/components/skeletons'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Card } from '@/renderer/components/ui/card'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { PaneHeader } from '@/renderer/features/settings/pane-parts'
 import { useSettingsProvidersStore } from '@/renderer/features/settings/use-settings-store'
-import { providerTitle } from '@/renderer/shared/lib/models'
-import { seriesColorForModel } from '@/renderer/shared/lib/modelSeries'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+import { providerTitle } from '@/renderer/platform/lib/models'
+import { seriesColorForModel } from '@/renderer/platform/lib/modelSeries'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3'] as const
 

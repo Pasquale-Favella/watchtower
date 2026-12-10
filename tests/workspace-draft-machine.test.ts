@@ -7,15 +7,15 @@ import {
   updateWorkspaceDraftAtom,
   workspaceComposerPreferencesAtom,
   workspaceDraftsAtom,
-} from '@/renderer/features/workspace/draft-atoms.js'
+} from '@/renderer/features/workspace/drafts/draft-atoms.js'
 import {
   emptyWorkspaceDraftState,
   transitionWorkspaceDrafts,
   WORKSPACE_DRAFT_RETENTION_MS,
   type WorkspaceDraftEvent,
   type WorkspaceDraftState,
-} from '@/renderer/features/workspace/draft-machine.js'
-import { dispatchWorkspaceDrafts } from '@/renderer/features/workspace/draft-storage.js'
+} from '@/renderer/features/workspace/drafts/draft-machine.js'
+import { dispatchWorkspaceDrafts } from '@/renderer/features/workspace/drafts/draft-storage.js'
 import { conversationIdSchema } from '@/shared/schemas/workspace.js'
 
 import { describe, expect, it } from './support/effect.js'

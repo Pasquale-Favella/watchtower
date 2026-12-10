@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import type { WorkspaceProjectReadPage } from '@/shared/schemas/workspace-store.js'
 
 import type { WorkspaceRequest } from '../lib.js'
-import { useNewChatProjects } from '../new-chat-hooks.js'
+import { useNewChatProjects } from '../new-chat/new-chat-hooks.js'
 
 type ProjectItem = WorkspaceProjectReadPage['items'][number]
 

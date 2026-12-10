@@ -1,16 +1,16 @@
 import { useState } from 'react'
 
-import { Panel, PanelContent } from '@/renderer/components/Panel'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { SegTabs } from '@/renderer/components/SegTabs'
-import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
+import { Panel, PanelContent } from '@/renderer/components/blocks/Panel'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
+import { LoadingRegion, SkeletonRows } from '@/renderer/components/blocks/skeletons'
 import { DeliveryOutcomes } from '@/renderer/features/optimize/DeliveryOutcomes'
 import { OptimizeFindings } from '@/renderer/features/optimize/OptimizeFindings'
 import { OptimizeSummary } from '@/renderer/features/optimize/OptimizeSummary'
 import { useOptimizeStore } from '@/renderer/features/optimize/use-optimize-store'
-import { motionClass } from '@/renderer/shared/lib/motion'
-import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
-import { cn } from '@/renderer/shared/lib/utils'
+import { motionClass } from '@/renderer/platform/lib/motion'
+import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
+import { cn } from '@/renderer/platform/lib/utils'
 
 type OptimizeTab = 'waste' | 'outcomes' | 'reverts'
 

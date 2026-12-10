@@ -80,3 +80,8 @@ export function useSourceControlPreferences() {
     resetMergeMethod: () => save(registry, { mergeMethod: DEFAULT_SOURCE_CONTROL_PREFERENCES.mergeMethod }),
   }
 }
+
+/** The merge method a pull request uses: the per-PR choice, else the configured default. */
+export function effectiveMergeMethod(chosen: MergeMethod | null, configured: MergeMethod): MergeMethod {
+  return chosen ?? configured
+}

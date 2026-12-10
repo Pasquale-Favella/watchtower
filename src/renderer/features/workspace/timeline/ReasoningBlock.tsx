@@ -1,7 +1,7 @@
 import { BrainIcon } from 'lucide-react'
 import { useState } from 'react'
 
-import { Markdown } from '@/renderer/components/Markdown'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { WatchtowerMascot } from '@/renderer/components/mascot/WatchtowerMascot'
 import {
   TraceCollapsible,
@@ -10,7 +10,7 @@ import {
   TraceIcon,
   TraceLine,
   TraceTitle,
-} from '@/renderer/components/ui/trace'
+} from '@/renderer/components/blocks/trace'
 
 import { CopyTextButton } from './MessageActions.js'
 

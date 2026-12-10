@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 
 import { createPromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
-import { promptContextAttachmentIsReferenced } from '@/renderer/features/workspace/prompt-editor.js'
+import { promptContextAttachmentIsReferenced } from '@/renderer/features/workspace/prompt/prompt-editor.js'
 
 it('captures local skill aliases and nested command names with their immutable context', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'watchtower-local-invocations-'))

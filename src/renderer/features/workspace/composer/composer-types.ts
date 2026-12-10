@@ -1,4 +1,4 @@
-import type { usePromptAttachments } from '../prompt-context-hooks.js'
+import type { usePromptAttachments } from '../prompt/prompt-context-hooks.js'
 
 /** The attachment store a composer edits: one Conversation's, or a new chat's. */
 export type PromptAttachments = ReturnType<typeof usePromptAttachments>

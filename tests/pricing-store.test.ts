@@ -15,8 +15,8 @@ import {
   KNOWN_MODELS_REQUEST,
   PRICING_REQUEST,
 } from '../src/renderer/features/models/pricing-atoms.js'
-import { configInvalidationRevisionAtom } from '../src/renderer/stores/atoms/config-change.js'
-import { querySnapshot } from '../src/renderer/stores/hooks/use-remote-query.js'
+import { configInvalidationRevisionAtom } from '../src/renderer/platform/atoms/config-change-atoms.js'
+import { querySnapshot } from '../src/renderer/platform/hooks/use-remote-query.js'
 import { ApplicationRpcGroup } from '../src/shared/rpc/application.js'
 import type { ModelReportRow, ModelsPayload } from '../src/shared/schemas/models.js'
 import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'

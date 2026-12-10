@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { projectConversationView } from '@/renderer/features/workspace/conversation-view'
+import { projectConversationView } from '@/renderer/features/workspace/conversation/conversation-view'
 import type { AgentDriverEvent } from '@/shared/schemas/execution'
 import type { WorkspaceConversationPageItem, WorkspaceExecutionEvent } from '@/shared/schemas/workspace-store'
 

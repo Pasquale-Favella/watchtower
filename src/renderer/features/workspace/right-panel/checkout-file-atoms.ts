@@ -3,7 +3,7 @@ import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Atom from 'effect/reactivity/Atom'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type { CheckoutScope, FileContent } from '@/shared/schemas/checkout-inspection.js'
 
 const runtime = ApplicationClient.runtime.factory(get =>

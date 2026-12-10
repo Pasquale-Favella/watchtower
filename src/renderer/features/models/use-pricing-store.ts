@@ -1,8 +1,6 @@
 import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useContext, useEffect } from 'react'
 
-import { pinWindowAtom, useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
-
 import {
   aliasesPricingCommands,
   KNOWN_MODELS_REQUEST,
@@ -16,6 +14,7 @@ import {
   quickAddPricingCommands,
   unpricedModelsAtom,
 } from '@/renderer/features/models/pricing-atoms'
+import { pinWindowAtom, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
 
 /** Pricing state and commands consumed by the aliases settings pane. */
 export function useAliasPricingStore() {

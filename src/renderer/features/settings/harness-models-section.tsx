@@ -5,11 +5,6 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
-import type { HarnessCustomModel } from '@/shared/schemas/harness-settings.js'
-
-import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InlineError } from './harness-pane-parts'
 import {
   buildModelList,
   checkCustomModel,
@@ -25,7 +20,12 @@ import {
   removeCustomModel,
   toggleSlug,
   upsertCustomModel,
-} from './harness-state'
+} from '@/renderer/features/harnesses/public'
+import { cn } from '@/renderer/platform/lib/utils'
+import type { HarnessCustomModel } from '@/shared/schemas/harness-settings.js'
+
+import { type ActionOutcome, useAction } from './harness-pane-hooks'
+import { InlineError } from './harness-pane-parts'
 import { SettingsSection } from './settings-row'
 import type { HarnessDiscoveredModels } from './use-settings-store'
 

@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
 import { ReviewCommentsProvider } from '../review/ReviewCommentsProvider.js'
-import type { WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { useDiffSurface } from './diff-surface.js'
 import { useFileSurfaces } from './file-surfaces.js'
 import { checkoutScope, surfaceKind } from './right-panel-state.js'

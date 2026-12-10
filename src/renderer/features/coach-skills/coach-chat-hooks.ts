@@ -1,10 +1,10 @@
 import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useCallback, useContext, useEffect } from 'react'
 
-import { useWorkspaceEvents } from '@/renderer/features/workspace/hooks.js'
-import { useErrorToast } from '@/renderer/shared/lib/error-toast.js'
-import { restartRpcQuery } from '@/renderer/stores/atoms/rpc-query.js'
-import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query.js'
+import { useWorkspaceEvents } from '@/renderer/features/workspace/public.js'
+import { restartRpcQuery } from '@/renderer/platform/atoms/rpc-query.js'
+import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
+import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import type { TaskId } from '@/shared/schemas/workspace.js'
 
 import {

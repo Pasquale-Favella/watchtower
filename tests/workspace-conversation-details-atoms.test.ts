@@ -1,18 +1,18 @@
 import { AtomRegistry } from 'effect/reactivity'
 import { describe, expect, it } from 'vitest'
 
-import { CONVERSATION_DETAILS_ITEMS_STORAGE_KEY } from '../src/renderer/features/workspace/conversation-details-items.js'
+import { CONVERSATION_DETAILS_ITEMS_STORAGE_KEY } from '../src/renderer/features/workspace/conversation-details/conversation-details-items.js'
 import {
   conversationDetailsItemsAtom,
   hydrateConversationDetailsItems,
   resetConversationDetailsItemsAtom,
   setConversationDetailsItemVisibilityAtom,
-} from '../src/renderer/features/workspace/conversation-details-items-atoms.js'
+} from '../src/renderer/features/workspace/conversation-details/conversation-details-items-atoms.js'
 import {
   conversationDetailsVisibilityAtom,
   hydrateConversationDetailsVisibility,
   updateConversationDetailsVisibilityAtom,
-} from '../src/renderer/features/workspace/conversation-details-visibility-atoms.js'
+} from '../src/renderer/features/workspace/conversation-details/conversation-details-visibility-atoms.js'
 
 class MemoryStorage {
   readonly values = new Map<string, string>()

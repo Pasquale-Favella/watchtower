@@ -10,7 +10,7 @@ const hookQueries = vi.hoisted(() => ({
   values: [] as Array<{ data: unknown | null; error: string | null; status: 'loading' | 'ready' }>,
 }))
 
-vi.mock('../src/renderer/stores/hooks/use-remote-query.js', () => ({
+vi.mock('../src/renderer/platform/hooks/use-remote-query.js', () => ({
   pinWindowAtom: () => {},
   useRemoteQuery: () => hookQueries.values.shift()!,
 }))

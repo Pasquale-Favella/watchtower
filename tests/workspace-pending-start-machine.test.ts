@@ -7,8 +7,11 @@ import {
   type PendingStartRecord,
   type PendingStartStore,
   transitionPendingStart,
-} from '@/renderer/features/workspace/pending-start-machine.js'
-import { dispatchPendingStart, type PendingStartStorage } from '@/renderer/features/workspace/pending-start-state.js'
+} from '@/renderer/features/workspace/pending-start/pending-start-machine.js'
+import {
+  dispatchPendingStart,
+  type PendingStartStorage,
+} from '@/renderer/features/workspace/pending-start/pending-start-state.js'
 import { conversationIdSchema, taskIdSchema, workspaceCheckoutIdSchema } from '@/shared/schemas/workspace.js'
 
 import { describe, expect, it } from './support/effect.js'

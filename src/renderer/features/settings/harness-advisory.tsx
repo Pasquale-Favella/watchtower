@@ -1,21 +1,21 @@
 import { ArrowUpCircle, LoaderCircle } from 'lucide-react'
 
-import { CopyCommandButton } from '@/renderer/components/CopyCommandButton'
+import { CopyCommandButton } from '@/renderer/components/blocks/CopyCommandButton'
 import { Button } from '@/renderer/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
-import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
-
-import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InlineError } from './harness-pane-parts'
 import {
   advisoryPresentation,
   describeUpdateState,
   type HarnessInstanceItem,
   isUpdateInFlight,
   supportsMaintenance,
-} from './harness-state'
+} from '@/renderer/features/harnesses/public'
+import { cn } from '@/renderer/platform/lib/utils'
+import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
+
+import { type ActionOutcome, useAction } from './harness-pane-hooks'
+import { InlineError } from './harness-pane-parts'
 
 type AdvisoryItem = Pick<
   HarnessInstanceItem,

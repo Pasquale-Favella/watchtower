@@ -3,11 +3,11 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { useContext, useEffect, useRef, useState } from 'react'
 
-import { querySnapshot } from '@/renderer/stores/hooks/use-remote-query.js'
+import { querySnapshot } from '@/renderer/platform/hooks/use-remote-query.js'
 import type { ConversationId, TaskId } from '@/shared/schemas/workspace.js'
 import type { CreateSideChatRequest, SideChatBringBackReceipt } from '@/shared/schemas/workspace-side-chats.js'
 
-import { useWorkspaceDraft } from '../use-workspace-draft.js'
+import { useWorkspaceDraft } from '../drafts/use-workspace-draft.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import {
   bringBackSideChatAtom,

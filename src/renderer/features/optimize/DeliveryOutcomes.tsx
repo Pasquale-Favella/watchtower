@@ -1,13 +1,12 @@
 import { type ReactNode, useState } from 'react'
 
-import { navigateToSession } from '@/renderer/app/navigation'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { LoadingRegion, SkeletonRows } from '@/renderer/components/blocks/skeletons'
 import { useDeliveryOutcomesStore } from '@/renderer/features/optimize/use-delivery-outcomes-store'
-import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import { cn } from '@/renderer/shared/lib/utils'
-
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
+import { navigateToSession } from '@/renderer/platform/navigation'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
 import type { YieldCategory, YieldDetail, YieldPayload } from '@/shared/schemas/yield.js'
 

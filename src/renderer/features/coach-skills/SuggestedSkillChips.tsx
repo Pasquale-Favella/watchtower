@@ -1,6 +1,6 @@
-import { LoadingRegion, SkeletonPills } from '@/renderer/components/skeletons'
+import { LoadingRegion, SkeletonPills } from '@/renderer/components/blocks/skeletons'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 import { candidateKey, craftSkillPrompt } from './lib.js'
 import { useCoachSkillDetection } from './skill-detection-hooks.js'

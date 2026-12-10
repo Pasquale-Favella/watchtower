@@ -3,8 +3,8 @@ import { type Ref, useImperativeHandle, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/harnesses/harness-icon.js'
-import { cn } from '@/renderer/shared/lib/utils'
+import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { WorkspaceConnection, WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
@@ -13,8 +13,8 @@ import {
   configValueForOption,
   configValuesForOptions,
   isModelSpecificConfigOption,
-} from '../config-values.js'
-import { useHarnessSettingsView } from '../harness-preferences-hooks.js'
+} from '../model-picker/config-values.js'
+import { useHarnessSettingsView } from '../model-picker/harness-preferences-hooks.js'
 import type { AccessModeOption } from '../model-picker/access-mode.js'
 import { agentSetupState, agentTriggerFallbackLabel } from '../model-picker/agent-setup-state.js'
 import {
@@ -28,7 +28,7 @@ import { composerControlClass } from '../model-picker/composer-control.js'
 import { connectionIdentity } from '../model-picker/connection-identity.js'
 import { ModelPickerPanel } from '../model-picker/model-picker-panel.js'
 import { PermissionsFooter } from '../model-picker/permissions.js'
-import { useAgentChoice } from '../use-agent-choice.js'
+import { useAgentChoice } from '../model-picker/use-agent-choice.js'
 
 export interface AgentPickerControl {
   readonly open: (query?: string) => void

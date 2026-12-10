@@ -15,7 +15,7 @@ import type { DraftTerminalTarget, TerminalTarget } from '@/shared/schemas/termi
 import { type RightPanelSurface, surfaceLabel, surfaceResource } from '../right-panel/right-panel-state.js'
 import type { RightPanelSurfaceDefinition } from '../right-panel/surface-registry.js'
 import type { RightPanelControls } from '../right-panel/use-right-panel.js'
-import { useTerminalCloseConfirmation } from '../use-terminal-close-confirmation.js'
+import { useTerminalCloseConfirmation } from './use-terminal-close-confirmation.js'
 import { useTerminalGroupActions } from './use-terminal-group-actions.js'
 import { useTerminalGroupContext } from './use-terminal-group-context.js'
 import { type TerminalExcerpt, WorkspaceTerminalPanel } from './WorkspaceTerminalDrawer.js'

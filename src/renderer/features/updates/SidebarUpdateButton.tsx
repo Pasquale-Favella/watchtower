@@ -17,8 +17,8 @@ import { ReleaseNotesPopoverContent } from '@/renderer/features/updates/ReleaseN
 import { UpdateEverythingDialog } from '@/renderer/features/updates/UpdateEverythingDialog'
 import { UpdateStatusIcon } from '@/renderer/features/updates/UpdateStatusIcon'
 import { useSidebarUpdatesStore } from '@/renderer/features/updates/use-updates-store'
-import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
-import { cn } from '@/renderer/shared/lib/utils'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
+import { cn } from '@/renderer/platform/lib/utils'
 
 /**
  * The sidebar Update button: checks the app and the coding agents, then downloads,

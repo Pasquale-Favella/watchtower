@@ -4,7 +4,7 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 
 import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
-import { workspaceTask } from '../atoms.js'
+import { workspaceTask } from '../workspace-atoms.js'
 
 export function useSidebarDelegatedParent(projectId: ProjectId | null, taskId: TaskId | null): TaskId | undefined {
   const detail = Option.getOrUndefined(AsyncResult.value(useAtomValue(workspaceTask.resultAtom)))

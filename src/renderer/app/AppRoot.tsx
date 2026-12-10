@@ -1,16 +1,16 @@
 import { Outlet } from '@tanstack/react-router'
 
-import { AppSidebar } from '@/renderer/components/shell/app-sidebar'
-import { Onboarding } from '@/renderer/components/shell/Onboarding'
-import { SidebarToggleShortcut } from '@/renderer/components/shell/SidebarToggleShortcut'
-import { Splash } from '@/renderer/components/shell/splash/Splash'
+import { useAppBootstrap } from '@/renderer/app/use-app-bootstrap'
 import { SidebarInset, SidebarProvider } from '@/renderer/components/ui/sidebar'
 import { TooltipProvider } from '@/renderer/components/ui/tooltip'
 import { SettingsDialog } from '@/renderer/features/settings/SettingsView'
-import { useAppBootstrap } from '@/renderer/stores/hooks/use-app-bootstrap'
-import { useSyncAppVerticalFromRoute } from '@/renderer/stores/hooks/use-app-vertical-store'
-import { useSettingsHotkey } from '@/renderer/stores/hooks/use-settings-hotkey'
-import { useShellStore } from '@/renderer/stores/hooks/use-shell-store'
+import { useSettingsHotkey } from '@/renderer/features/settings/use-settings-hotkey'
+import { AppSidebar } from '@/renderer/features/shell/app-sidebar'
+import { Onboarding } from '@/renderer/features/shell/Onboarding'
+import { SidebarToggleShortcut } from '@/renderer/features/shell/SidebarToggleShortcut'
+import { Splash } from '@/renderer/features/shell/splash/Splash'
+import { useShellStore } from '@/renderer/features/shell/use-shell-store'
+import { useSyncAppVerticalFromRoute } from '@/renderer/platform/hooks/use-app-vertical-store'
 
 /** Owns window bootstrap and renders Splash until ledger hydration completes. */
 export function AppRoot() {

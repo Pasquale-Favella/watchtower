@@ -1,7 +1,7 @@
 import { Check, CircleArrowUp, Download, RefreshCw, RotateCw, TriangleAlert } from 'lucide-react'
 
 import type { UpdateButtonIcon } from '@/renderer/features/updates/update-button'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 const RING_RADIUS = 14
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS

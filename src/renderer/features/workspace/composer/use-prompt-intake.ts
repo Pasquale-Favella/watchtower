@@ -9,8 +9,8 @@ import {
 } from '@/shared/schemas/prompt-context.js'
 import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
-import { attachmentPromptToken, promptPasteUsesAttachment } from '../prompt-editor.js'
-import type { PromptInputHandle } from '../WorkspacePromptEditor.js'
+import { attachmentPromptToken, promptPasteUsesAttachment } from '../prompt/prompt-editor.js'
+import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
 import { errorMessage } from './composer-errors.js'
 import type { PromptAttachments } from './composer-types.js'
 

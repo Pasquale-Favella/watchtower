@@ -3,8 +3,8 @@ import { Smartphone } from 'lucide-react'
 import { surfaceLabel, surfaceResource } from '../right-panel/right-panel-state.js'
 import type { RightPanelSurfaceDefinition } from '../right-panel/surface-registry.js'
 import type { RightPanelControls } from '../right-panel/use-right-panel.js'
-import type { useWorkspacePanelResources } from '../use-workspace-panel-resources.js'
-import type { WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import type { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
+import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { WorkspaceDevicePanel } from './WorkspaceDevicePanel.js'
 
 /** Device tabs: an Android device or iOS simulator mirrored in the panel. */

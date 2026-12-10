@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
-import { withoutModelSpecificConfigValues } from '../config-values.js'
-import type { useWorkspaceDraft } from '../use-workspace-draft.js'
+import { withoutModelSpecificConfigValues } from '../model-picker/config-values.js'
+import type { useWorkspaceDraft } from '../drafts/use-workspace-draft.js'
 
 type DraftPreferences = ReturnType<typeof useWorkspaceDraft>
 type ConfigOptions = Parameters<typeof withoutModelSpecificConfigValues>[1]

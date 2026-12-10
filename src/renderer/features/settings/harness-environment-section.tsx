@@ -5,13 +5,6 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import type {
-  HarnessEnvironmentVariableInput,
-  HarnessEnvironmentVariableView,
-} from '@/shared/schemas/harness-settings.js'
-
-import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InlineError } from './harness-pane-parts'
 import {
   editEnvironmentDraftValue,
   emptyEnvironmentDraft,
@@ -22,7 +15,14 @@ import {
   reconcileEnvironmentDrafts,
   renameEnvironmentDraft,
   setDraftSensitive,
-} from './harness-state'
+} from '@/renderer/features/harnesses/public'
+import type {
+  HarnessEnvironmentVariableInput,
+  HarnessEnvironmentVariableView,
+} from '@/shared/schemas/harness-settings.js'
+
+import { type ActionOutcome, useAction } from './harness-pane-hooks'
+import { InlineError } from './harness-pane-parts'
 import { SettingsSection } from './settings-row'
 
 const ENCRYPTION_UNAVAILABLE =

@@ -8,6 +8,7 @@
 //
 // Vendored `.agents/` content and hand-authored root configuration files stay
 // excluded from lint and formatting as listed below.
+import { readdirSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import js from '@eslint/js'
 import globals from 'globals'
@@ -91,6 +92,39 @@ const processBoundaryZones = [
   },
 ]
 
+// ── Renderer layering. Every directory under src/renderer/features is a
+// feature; each one exposes what other features (and the orb windows) may use
+// through its public.ts. Derived from the tree, so a new feature is covered
+// without editing this file. ──
+const RENDERER_FEATURES = readdirSync(`${import.meta.dirname}/src/renderer/features`, { withFileTypes: true })
+  .filter(entry => entry.isDirectory())
+  .map(entry => entry.name)
+const featureDir = name => `src/renderer/features/${name}`
+const rendererLayerZones = [
+  {
+    target: ['src/renderer/components/**', 'src/renderer/platform/**'],
+    from: ['src/renderer/features/**', 'src/renderer/app/**', 'src/renderer/orb/**'],
+    message: 'Components and platform sit below features and the window roots: move the shared piece down instead.',
+  },
+  {
+    target: 'src/renderer/features/**',
+    from: ['src/renderer/app/**', 'src/renderer/orb/**'],
+    message: 'Features sit below the window roots: the composition root wires features, not the other way round.',
+  },
+  ...RENDERER_FEATURES.map(name => ({
+    target: featureDir(name),
+    from: RENDERER_FEATURES.filter(other => other !== name).map(featureDir),
+    except: ['./public.ts'],
+    message: 'Import another feature only through its public.ts.',
+  })),
+  {
+    target: 'src/renderer/orb',
+    from: RENDERER_FEATURES.map(featureDir),
+    except: ['./public.ts'],
+    message: 'Import a feature only through its public.ts.',
+  },
+]
+
 // ── Renderer syntax bans (react skill, lint.md 4.7). Flat config replaces rule
 // options per block, so every block that sets no-restricted-syntax spreads
 // these shared arrays instead of restating (and silently dropping) a ban. ──
@@ -113,7 +147,7 @@ const BAN_ATOM_IN_RENDER = {
 }
 const BAN_REGISTRY_MAKE = {
   selector: "CallExpression[callee.object.name='AtomRegistry'][callee.property.name='make']",
-  message: 'Only app/renderer-runtime.ts creates the Atom registry (ADR 0036).',
+  message: 'Only platform/renderer-runtime.ts creates the Atom registry (ADR 0036).',
 }
 const BAN_CONTEXT_PROVIDER = {
   selector: "JSXOpeningElement > JSXMemberExpression[property.name='Provider']",
@@ -365,11 +399,11 @@ export default tseslint.config(
             ...[
               'src/renderer/**/atoms.ts',
               'src/renderer/**/*-atoms.ts',
-              'src/renderer/stores/atoms/**',
-              'src/renderer/app/renderer-runtime.ts',
-              'src/renderer/stores/hooks/use-remote-query.ts',
-              'src/renderer/shared/lib/application-rpc.ts',
-              'src/renderer/shared/lib/atom-rpc.ts',
+              'src/renderer/platform/atoms/**',
+              'src/renderer/platform/renderer-runtime.ts',
+              'src/renderer/platform/hooks/use-remote-query.ts',
+              'src/renderer/platform/lib/application-rpc.ts',
+              'src/renderer/platform/lib/atom-rpc.ts',
             ].map(from => ({
               target: 'src/renderer/**',
               from,
@@ -390,38 +424,24 @@ export default tseslint.config(
     },
   },
   {
-    // Renderer layering, warn-first: components, stores and shared helpers sit
-    // below features and the app shell, so they must not import from them.
-    // The import-x plugin is registered again under its own namespace because a
-    // rule has one severity per file: reusing import-x/no-restricted-paths at
-    // "warn" would replace the process-boundary and atom zones above for these
-    // files. Promote to "error" once the existing imports have moved.
-    files: [
-      'src/renderer/components/**/*.{ts,tsx}',
-      'src/renderer/stores/**/*.{ts,tsx}',
-      'src/renderer/shared/**/*.{ts,tsx}',
-    ],
+    // Renderer layering (rendererLayerZones): components and platform sit below
+    // features, features below the window roots (app/, orb/), and features reach
+    // each other only through public.ts. The import-x plugin is registered again
+    // under its own namespace because flat config keeps one option set per rule:
+    // reusing import-x/no-restricted-paths would replace the process-boundary and
+    // atom zones above.
+    files: ['src/renderer/**/*.{ts,tsx}'],
     plugins: { 'renderer-boundaries': importX },
     rules: {
       'renderer-boundaries/no-restricted-paths': [
-        'warn',
-        {
-          basePath: import.meta.dirname,
-          zones: [
-            {
-              target: ['src/renderer/components/**', 'src/renderer/stores/**', 'src/renderer/shared/**'],
-              from: ['src/renderer/features/**', 'src/renderer/app/**'],
-              message:
-                'Components, stores and shared helpers sit below features and the app shell: move the shared piece down instead.',
-            },
-          ],
-        },
+        'error',
+        { basePath: import.meta.dirname, zones: rendererLayerZones },
       ],
     },
   },
   {
     // The renderer composition root is the one place that creates the registry.
-    files: ['src/renderer/app/renderer-runtime.ts'],
+    files: ['src/renderer/platform/renderer-runtime.ts'],
     rules: { 'no-restricted-syntax': ['error', ...RENDERER_SYNTAX_BANS.filter(ban => ban !== BAN_REGISTRY_MAKE)] },
   },
 

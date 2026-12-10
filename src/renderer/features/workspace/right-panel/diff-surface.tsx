@@ -1,6 +1,6 @@
 import { FileDiff } from 'lucide-react'
 
-import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
+import { useStableHandler } from '@/renderer/platform/hooks/use-stable-handler.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { DiffTab } from './DiffTab.js'

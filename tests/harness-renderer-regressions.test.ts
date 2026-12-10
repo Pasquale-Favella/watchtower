@@ -6,12 +6,7 @@ import * as AtomRpc from 'effect/reactivity/AtomRpc'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createHarnessMaintenanceAtoms } from '@/renderer/features/settings/harness-maintenance-atoms.js'
-import {
-  createSerialSettingsWriter,
-  WRITE_TARGET_MISSING_MESSAGE,
-  WRITE_TIMEOUT_MESSAGE,
-} from '@/renderer/features/settings/harness-pane-hooks.js'
+import { createHarnessMaintenanceAtoms } from '@/renderer/features/harnesses/harness-maintenance-atoms.js'
 import {
   editEnvironmentDraftValue,
   environmentDraftsToInput,
@@ -21,12 +16,17 @@ import {
   reconcileEnvironmentDrafts,
   resolveSelectedInstanceId,
   setDraftSensitive,
-} from '@/renderer/features/settings/harness-state.js'
+} from '@/renderer/features/harnesses/harness-state.js'
+import {
+  createSerialSettingsWriter,
+  WRITE_TARGET_MISSING_MESSAGE,
+  WRITE_TIMEOUT_MESSAGE,
+} from '@/renderer/features/settings/harness-pane-hooks.js'
 import { consumeProvidersFocus, providersFocusAtom } from '@/renderer/features/updates/harness-pill-atoms.js'
 import { summarizeHarnessUpdates } from '@/renderer/features/updates/update-everything.js'
-import { createFavoriteToggler } from '@/renderer/features/workspace/harness-preferences-hooks.js'
-import type { ApplicationClient } from '@/renderer/shared/lib/application-rpc.js'
-import { runIsolatedCommand } from '@/renderer/stores/atoms/rpc-command.js'
+import { createFavoriteToggler } from '@/renderer/features/workspace/model-picker/harness-preferences-hooks.js'
+import { runIsolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
+import type { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 import { HarnessMaintenanceRpcGroup } from '@/shared/rpc/harness-maintenance.js'
 import type { HarnessMaintenanceRow } from '@/shared/schemas/harness-maintenance.js'
 import type { HarnessKind, HarnessSettingsView } from '@/shared/schemas/harness-settings.js'
@@ -336,8 +336,9 @@ describe('Harness change events', () => {
   it('coalesces a burst into one revision bump and one connection re-list', async () => {
     vi.useFakeTimers()
     const { HARNESS_RUNTIME_DEBOUNCE_MS, harnessRuntimeRevisionAtom, invalidateWorkspaceConnections } =
-      await import('@/renderer/features/workspace/connection-atoms.js')
-    const { workspaceConnectionsQueryAtom } = await import('@/renderer/features/workspace/connection-atoms.js')
+      await import('@/renderer/features/workspace/connections/connection-atoms.js')
+    const { workspaceConnectionsQueryAtom } =
+      await import('@/renderer/features/workspace/connections/connection-atoms.js')
     const registry = AtomRegistry.make()
     const refresh = vi.spyOn(registry, 'refresh').mockImplementation(() => undefined)
     const revisions: number[] = []

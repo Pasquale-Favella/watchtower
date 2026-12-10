@@ -1,7 +1,7 @@
 import { useAtomValue } from '@effect/atom-react'
 import * as Atom from 'effect/reactivity/Atom'
 
-import { connectionInspectionAtom } from '../connection-atoms.js'
+import { connectionInspectionAtom } from '../connections/connection-atoms.js'
 import { catalogView, knownModels, type ModelChoice } from '../model-picker/catalog.js'
 import { readInspection } from '../model-picker/inspection-family.js'
 

@@ -4,9 +4,9 @@ import { useMemo } from 'react'
 
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
-import { connectionInspectionAtom } from '../connection-atoms.js'
-import type { WorkspaceConnectionCatalog } from '../connection-hooks.js'
-import { useHarnessSettingsView } from '../harness-preferences-hooks.js'
+import { connectionInspectionAtom } from '../connections/connection-atoms.js'
+import type { WorkspaceConnectionCatalog } from '../connections/connection-hooks.js'
+import { useHarnessSettingsView } from './harness-preferences-hooks.js'
 import { catalogView, connectionEffort, type ModelChoice } from './catalog.js'
 import { type CatalogReading, type FavoriteModel, favoriteModels, favoritesPending } from './favorites.js'
 import { readInspection } from './inspection-family.js'

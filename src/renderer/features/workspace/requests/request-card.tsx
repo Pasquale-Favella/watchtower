@@ -1,10 +1,10 @@
 import { CircleAlert } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useMemo } from 'react'
 
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { AgentRequest, AgentRequestDecision } from '@/shared/schemas/execution.js'
 
-import { requestLabel, type ResponseDeliveryState } from '../request-controls.js'
+import { requestLabel, type ResponseDeliveryState } from './request-controls.js'
 import { RequestCardContext, useRequestCard } from './request-card-context.js'
 
 /**

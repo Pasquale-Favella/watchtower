@@ -2,9 +2,9 @@ import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
 import { Check } from 'lucide-react'
 
-import { type Accent, ACCENT_OPTIONS, accentOption } from '@/renderer/shared/lib/appearance'
-import type { Theme } from '@/renderer/shared/lib/shell'
-import { cn } from '@/renderer/shared/lib/utils'
+import { type Accent, ACCENT_OPTIONS, accentOption } from '@/renderer/platform/lib/appearance'
+import type { Theme } from '@/renderer/platform/lib/shell'
+import { cn } from '@/renderer/platform/lib/utils'
 
 /** Fixed palettes so a thumbnail shows its own mode whatever the app is rendering. Mirrors `assets/main.css`. */
 const THUMBNAIL_PALETTES = {

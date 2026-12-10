@@ -7,10 +7,10 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 
-import { runtime } from '@/renderer/app/renderer-runtime.js'
+import { runtime } from '@/renderer/platform/renderer-runtime.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
-import { workspaceProjectionAtom } from '../atoms.js'
+import { workspaceProjectionAtom } from '../workspace-atoms.js'
 import { windowFocusEvents } from '../window-focus-events.js'
 
 /** Reactivity key shared by every checkout's inspection reads: window focus refreshes them all. */

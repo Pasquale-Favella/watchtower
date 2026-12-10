@@ -1,7 +1,7 @@
 import { useAtomValue } from '@effect/atom-react'
 import { useMemo } from 'react'
 
-import { querySnapshot } from '@/renderer/stores/hooks/use-remote-query.js'
+import { querySnapshot } from '@/renderer/platform/hooks/use-remote-query.js'
 
 import { type SidebarTaskPageRef, sidebarTaskPagesAtom, sidebarTaskPagesKey } from './sidebar-task-pages-atoms.js'
 

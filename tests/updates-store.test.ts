@@ -10,7 +10,7 @@ import {
   selectUpdateActivity,
   selectUpdateCommandVisible,
   selectUpdateStatus,
-} from '../src/renderer/features/settings/updates-atoms.js'
+} from '../src/renderer/features/updates/updates-atoms.js'
 import type { UpdateStatus } from '../src/shared/schemas/updates.js'
 import { makeSettingsRpcTestClient } from './settings-rpc-test-helper.js'
 

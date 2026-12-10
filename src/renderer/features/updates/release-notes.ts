@@ -1,4 +1,4 @@
-import { releasePageUrl, REPO_URL } from '@/renderer/features/settings/updates'
+import { releasePageUrl, REPO_URL } from '@/renderer/features/updates/updates'
 import type { UpdateStatus } from '@/shared/schemas/updates.js'
 
 /** What the "What's new" popover and dialog show for the update the app has found (never raw HTML). */

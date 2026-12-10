@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 
-import { LoadingRegion } from '@/renderer/components/skeletons'
+import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Card } from '@/renderer/components/ui/card'
 import { Input } from '@/renderer/components/ui/input'
@@ -12,11 +12,11 @@ import {
   type ModelPickerGroup,
   uniqueAliasTargets,
   usagePickerItem,
-} from '@/renderer/features/models/model-picker'
-import { useOverridePricingStore } from '@/renderer/features/models/use-pricing-store'
+} from '@/renderer/features/models/public'
+import { useOverridePricingStore } from '@/renderer/features/models/public'
 import { validatePricing } from '@/renderer/features/settings/lib'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
 

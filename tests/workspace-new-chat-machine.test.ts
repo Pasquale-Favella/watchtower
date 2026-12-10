@@ -3,8 +3,8 @@ import {
   NEW_CHAT_DRAFT_RETENTION_MS,
   type NewChatDraftEvent,
   transitionNewChatDraft,
-} from '@/renderer/features/workspace/new-chat-machine.js'
-import { dispatchNewChatDraft } from '@/renderer/features/workspace/new-chat-state.js'
+} from '@/renderer/features/workspace/new-chat/new-chat-machine.js'
+import { dispatchNewChatDraft } from '@/renderer/features/workspace/new-chat/new-chat-state.js'
 
 import { describe, expect, it } from './support/effect.js'
 

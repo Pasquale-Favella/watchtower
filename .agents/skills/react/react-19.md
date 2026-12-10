@@ -274,7 +274,7 @@ Lint: none.
 Lint: none — check by hand.
 
 **New code: no manual memoization, except identity for an external system.**
-Write plain values and functions; the compiler memoizes them with the dependencies it infers. Write `useMemo`/`useCallback` only when the identity itself feeds something outside React's render: an Effect or subscription dependency, an atom family key or store hook argument, a function a custom hook returns for consumers' deps, a callback ref, or an input a third-party widget compares by identity (the diff `CodeView` items/options/renderers, `LegendList` `extraData`, `Markdown` plugin arrays). `useStableHandler` (`shared/hooks/use-stable-handler.ts`) stays for a handler whose identity must never change; the compiler cannot express that.
+Write plain values and functions; the compiler memoizes them with the dependencies it infers. Write `useMemo`/`useCallback` only when the identity itself feeds something outside React's render: an Effect or subscription dependency, an atom family key or store hook argument, a function a custom hook returns for consumers' deps, a callback ref, or an input a third-party widget compares by identity (the diff `CodeView` items/options/renderers, `LegendList` `extraData`, `Markdown` plugin arrays). `useStableHandler` (`platform/hooks/use-stable-handler.ts`) stays for a handler whose identity must never change; the compiler cannot express that.
 **Why:** the compiler's cache is an optimisation it may regroup; a value whose identity drives an external system should say so in code.
 ```tsx
 // BAD: compiled component, identity only reaches render
@@ -343,7 +343,7 @@ After `npx electron-vite build`, `out/renderer/assets/*.js` contains about 650 `
 - docs/adr/0014-tanstack-router-navigation.md, docs/adr/0036-effect-renderer-composition.md
 - electron.vite.config.ts, eslint.config.mjs, package.json
 - src/renderer/features/workspace/right-panel/WorkspaceRightPanel.tsx
-- src/renderer/features/workspace/attachment-preview.tsx, right-panel/FilePanel.tsx, right-panel/file-previews/ExtendedFilePreview.tsx
+- src/renderer/features/workspace/prompt/attachment-preview.tsx, right-panel/FilePanel.tsx, right-panel/file-previews/ExtendedFilePreview.tsx
 - src/renderer/features/workspace/pull-requests/PullRequestDiscussion.tsx
-- src/renderer/stores/hooks/use-remote-query.ts, src/renderer/stores/atoms/rpc-query.ts
+- src/renderer/platform/hooks/use-remote-query.ts, src/renderer/platform/atoms/rpc-query.ts
 - node_modules/@effect/atom-react/dist/Hooks.d.ts (`useAtomSuspense`)

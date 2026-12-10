@@ -1,7 +1,7 @@
 import { LoaderCircle, Plus, RefreshCw, ServerCrash } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
 import { Button } from '@/renderer/components/ui/button'
 import {
   Empty,
@@ -14,24 +14,6 @@ import {
 import { ScrollArea } from '@/renderer/components/ui/scroll-area'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { summarizeHarnessUpdates } from '@/renderer/features/updates/update-everything'
-import { useProvidersFocus } from '@/renderer/features/updates/use-providers-navigation'
-import { useTick } from '@/renderer/shared/hooks/use-tick'
-import { cn } from '@/renderer/shared/lib/utils'
-import {
-  type HarnessDriver,
-  type HarnessInstanceId,
-  isDefaultInstanceId,
-  isHarnessKind,
-} from '@/shared/schemas/harness-drivers.js'
-import { type HarnessKind, listHarnessInstances } from '@/shared/schemas/harness-settings.js'
-
-import { AddHarnessDialog } from './harness-add-dialog'
-import { registryAgentToRelease } from './harness-add-dialog-logic'
-import { VersionAdvisoryButton } from './harness-advisory'
-import { HarnessDetail } from './harness-detail'
-import { type ActionOutcome, type SettingsWriteRequest, useAction, useSerialSettingsWrites } from './harness-pane-hooks'
-import { InlineError, InstanceIcon } from './harness-pane-parts'
 import {
   describeUpdateState,
   formatLastChecked,
@@ -46,16 +28,32 @@ import {
   updateAllTooltip,
   updateCandidates,
   visibleHarnessInstances,
-} from './harness-state'
-import { ConfirmRemove } from './pane-parts'
+} from '@/renderer/features/harnesses/public'
 import {
-  useAcpRegistryUninstallStore,
-  useHarnessInstallStore,
-  useHarnessInstancesStore,
   useHarnessMaintenanceStore,
   useHarnessRowsStore,
   useHarnessSettingsStore,
-} from './use-settings-store'
+} from '@/renderer/features/harnesses/public'
+import { summarizeHarnessUpdates } from '@/renderer/features/updates/public'
+import { useProvidersFocus } from '@/renderer/features/updates/public'
+import { useTick } from '@/renderer/platform/hooks/use-tick'
+import { cn } from '@/renderer/platform/lib/utils'
+import {
+  type HarnessDriver,
+  type HarnessInstanceId,
+  isDefaultInstanceId,
+  isHarnessKind,
+} from '@/shared/schemas/harness-drivers.js'
+import { type HarnessKind, listHarnessInstances } from '@/shared/schemas/harness-settings.js'
+
+import { AddHarnessDialog } from './harness-add-dialog'
+import { registryAgentToRelease } from './harness-add-dialog-logic'
+import { VersionAdvisoryButton } from './harness-advisory'
+import { HarnessDetail } from './harness-detail'
+import { type ActionOutcome, type SettingsWriteRequest, useAction, useSerialSettingsWrites } from './harness-pane-hooks'
+import { InlineError, InstanceIcon } from './harness-pane-parts'
+import { ConfirmRemove } from './pane-parts'
+import { useAcpRegistryUninstallStore, useHarnessInstallStore, useHarnessInstancesStore } from './use-settings-store'
 
 const NO_DRIVERS: ReadonlySet<HarnessDriver> = new Set()
 const MANAGED_RUNTIME_DRIVERS: ReadonlySet<HarnessDriver> = new Set<HarnessDriver>(['antigravity'])

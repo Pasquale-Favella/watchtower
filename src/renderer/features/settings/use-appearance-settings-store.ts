@@ -1,14 +1,14 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 
-import { preferencesAtom, setPreferencesAtom } from '@/renderer/features/settings/preferences-atoms'
+import { preferencesAtom, setPreferencesAtom } from '@/renderer/platform/atoms/preferences-atoms'
 import {
   PREFERS_DARK_QUERY,
   PREFERS_REDUCED_MOTION_QUERY,
   useMediaQuery,
-} from '@/renderer/shared/hooks/use-media-query'
-import type { Appearance } from '@/renderer/shared/lib/appearance'
-import { defaultPreferences } from '@/renderer/shared/lib/preferences'
-import { themeIsDark } from '@/renderer/shared/lib/shell'
+} from '@/renderer/platform/hooks/use-media-query'
+import type { Appearance } from '@/renderer/platform/lib/appearance'
+import { defaultPreferences } from '@/renderer/platform/lib/preferences'
+import { themeIsDark } from '@/renderer/platform/lib/shell'
 
 const DEFAULT_APPEARANCE: Appearance = {
   theme: defaultPreferences.theme,

@@ -2,8 +2,8 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { useStableHandler } from '@/renderer/platform/hooks/use-stable-handler.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type {
   CheckoutCommitList,
   CheckoutScope,

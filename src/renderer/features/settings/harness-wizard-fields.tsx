@@ -7,17 +7,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/renderer/components/ui/switch'
 import { Textarea } from '@/renderer/components/ui/textarea'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
-import { DEFAULT_ANTIGRAVITY_AUTH_METHOD, type HarnessConfigFormField } from '@/shared/schemas/harness-driver-config.js'
-
-import { type ConfigDraft } from './harness-add-dialog-logic'
 import {
   editEnvironmentDraftValue,
   emptyEnvironmentDraft,
   type EnvironmentDraft,
   renameEnvironmentDraft,
   setDraftSensitive,
-} from './harness-state'
+} from '@/renderer/features/harnesses/public'
+import { cn } from '@/renderer/platform/lib/utils'
+import { DEFAULT_ANTIGRAVITY_AUTH_METHOD, type HarnessConfigFormField } from '@/shared/schemas/harness-driver-config.js'
+
+import { type ConfigDraft } from './harness-add-dialog-logic'
 
 const MONO_KEYS: ReadonlySet<string> = new Set(['binaryPath', 'homePath', 'commandPath'])
 

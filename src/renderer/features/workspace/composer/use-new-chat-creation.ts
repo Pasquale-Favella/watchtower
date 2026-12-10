@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react'
 
 import { useCreateTask, useCreateWorktree, useStartRun } from '../hooks.js'
-import { useEnsureCoachProject, useEnsureScratchProject } from '../new-chat-hooks.js'
+import { useEnsureCoachProject, useEnsureScratchProject } from '../new-chat/new-chat-hooks.js'
 import { useTerminalAdoption } from '../terminal/use-terminal-adoption.js'
-import { usePendingStart } from '../use-pending-start.js'
+import { usePendingStart } from '../pending-start/use-pending-start.js'
 import { type CreationIntent, type NewChatCreationDeps, runNewChatCreation } from './new-chat-creation.js'
 
 type NewChatCreationInput = Pick<

@@ -5,8 +5,8 @@ import { Button } from '@/renderer/components/ui/button'
 import { ResizableHandle, ResizablePanel } from '@/renderer/components/ui/resizable'
 import { Sheet, SheetContent, SheetTitle } from '@/renderer/components/ui/sheet'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { showErrorToast } from '@/renderer/shared/lib/error-toast.js'
-import { cn } from '@/renderer/shared/lib/utils'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { closePanelSurfaces } from './close-panel-surfaces.js'
 import {

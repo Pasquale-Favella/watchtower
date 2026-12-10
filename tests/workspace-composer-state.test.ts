@@ -15,7 +15,7 @@ import {
   shouldSubmitComposerKey,
   targetSelectionError,
   validateResumeSelection,
-} from '@/renderer/features/workspace/composer-state.js'
+} from '@/renderer/features/workspace/composer/composer-state.js'
 import type { AgentRun } from '@/shared/schemas/execution.js'
 import {
   agentRunIdSchema,

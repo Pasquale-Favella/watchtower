@@ -9,7 +9,7 @@ import {
 import type { JsonRpcTransport } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { ledgerInstructions } from '@/infrastructure/agent-harnesses/ledger-instructions.js'
 import { orchestratorGuidance } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
-import { projectConversationView } from '@/renderer/features/workspace/conversation-view.js'
+import { projectConversationView } from '@/renderer/features/workspace/conversation/conversation-view.js'
 import type { WorkspaceConversationPageItem } from '@/shared/schemas/workspace-store.js'
 
 const encoder = new TextEncoder()

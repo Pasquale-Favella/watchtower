@@ -14,7 +14,7 @@ import {
   currencyOptionsAtom,
   setCadenceAtom,
   setCurrencyAtom,
-} from '@/renderer/features/settings/atoms'
+} from '@/renderer/platform/atoms/settings-atoms'
 import {
   clearDataAtom,
   getMcpConnectionAtom,
@@ -59,37 +59,13 @@ import {
   selectHarnessInstances,
   upsertHarnessInstance,
 } from '@/renderer/features/settings/harness-instances-atoms'
-import {
-  checkHarnessVersions,
-  HARNESS_MAINTENANCE_REQUEST,
-  type HarnessMaintenanceCheckRequest,
-  harnessMaintenanceQuery,
-  updateHarness,
-} from '@/renderer/features/settings/harness-maintenance-atoms'
-import { harnessRowsAtom } from '@/renderer/features/settings/harness-rows-atoms'
-import {
-  HARNESS_SETTINGS_REQUEST,
-  harnessSettingsQuery,
-  refreshHarnessesAtom,
-  updateHarnessSettings,
-} from '@/renderer/features/settings/harness-settings-atoms'
-import { preferencesAtom, setPreferencesAtom } from '@/renderer/features/settings/preferences-atoms'
-import {
-  canRequestUpdate,
-  checkForUpdatesAtom,
-  downloadUpdateAtom,
-  installUpdateAtom,
-  loadUpdateStatusAtom,
-  selectUpdateActivity,
-  selectUpdateCommandVisible,
-  selectUpdateError,
-  selectUpdateStatus,
-  updatesMachineAtom,
-} from '@/renderer/features/settings/updates-atoms'
-import { useWorkspaceConnectionCatalog, useWorkspaceConnections } from '@/renderer/features/workspace/connection-hooks'
-import { connectionForInstance } from '@/renderer/features/workspace/model-picker/connection-identity'
-import { scanStateAtom } from '@/renderer/stores/atoms/scan'
-import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
+import { HARNESS_SETTINGS_REQUEST, harnessSettingsQuery } from '@/renderer/features/harnesses/public'
+import { useHarnessSettingsStore } from '@/renderer/features/harnesses/public'
+import { preferencesAtom, setPreferencesAtom } from '@/renderer/platform/atoms/preferences-atoms'
+import { useWorkspaceConnectionCatalog, useWorkspaceConnections } from '@/renderer/features/workspace/public'
+import { connectionForInstance } from '@/renderer/features/workspace/public'
+import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms'
+import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
 import type {
   AcpRegistryPrepareInput,
   AcpRegistrySearchInput,
@@ -102,7 +78,7 @@ import type {
 } from '@/shared/schemas/harness-auth.js'
 import type { HarnessDriver, HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 import type { HarnessInstallCancelInput } from '@/shared/schemas/harness-install.js'
-import type { HarnessInstanceConfig, HarnessSettingsMutation } from '@/shared/schemas/harness-settings.js'
+import type { HarnessInstanceConfig } from '@/shared/schemas/harness-settings.js'
 
 const fdaNeededAtom = Atom.make(get => get(scanStateAtom).fdaNeeded)
 
@@ -164,25 +140,6 @@ export function useSettingsExportStore() {
   }
 }
 
-export function useSettingsUpdatesStore() {
-  const machine = useAtomValue(updatesMachineAtom)
-  return {
-    status: selectUpdateStatus(machine),
-    activity: selectUpdateActivity(machine),
-    error: selectUpdateError(machine),
-    loadFailed: machine.state === 'load-error',
-    canCheck: canRequestUpdate(machine, 'check'),
-    canDownload: canRequestUpdate(machine, 'download'),
-    canInstall: canRequestUpdate(machine, 'install'),
-    showDownload: selectUpdateCommandVisible(machine, 'download'),
-    showInstall: selectUpdateCommandVisible(machine, 'install'),
-    check: useAtomSet(checkForUpdatesAtom),
-    download: useAtomSet(downloadUpdateAtom),
-    install: useAtomSet(installUpdateAtom),
-    load: useAtomSet(loadUpdateStatusAtom),
-  }
-}
-
 export function useSettingsMcpStore() {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -198,51 +155,6 @@ export function useSettingsMcpStore() {
     clearConnection,
     regenerateToken: useAtomSet(regenerateMcpTokenAtom, { mode: 'promise' }),
   }
-}
-
-/** Settings > Providers: the renderer-safe Harness Settings view and its commands (ADR 0048). */
-export function useHarnessSettingsStore() {
-  const registry = useContext(RegistryContext)
-  useEffect(() => {
-    pinWindowAtom(registry, refreshHarnessesAtom)
-  }, [registry])
-  const update = useCallback((patch: HarnessSettingsMutation) => updateHarnessSettings(registry, patch), [registry])
-  const reload = useAtomSet(harnessSettingsQuery.refreshAtom)
-  const reloadSettings = useCallback(() => reload(), [reload])
-  return {
-    settings: useRemoteQuery(harnessSettingsQuery, HARNESS_SETTINGS_REQUEST, () => 'harness-settings'),
-    /** Re-reads the settings view, so a failed load can be retried. */
-    reload: reloadSettings,
-    /** Resolves `{ ok, settings }` or `{ ok: false, message }`; never rejects on RPC failure. Writes may overlap. */
-    update,
-    /** Re-detects and re-probes every Harness. */
-    refresh: useAtomSet(refreshHarnessesAtom, { mode: 'promise' }),
-  }
-}
-
-/** Harness Maintenance rows (version advisory, update state) and the explicit check/update commands. */
-export function useHarnessMaintenanceStore() {
-  const registry = useContext(RegistryContext)
-  const check = useCallback(
-    (request: HarnessMaintenanceCheckRequest) => checkHarnessVersions(registry, request),
-    [registry],
-  )
-  const update = useCallback(
-    (request: { readonly instanceId: HarnessInstanceId }) => updateHarness(registry, request),
-    [registry],
-  )
-  return {
-    rows: useRemoteQuery(harnessMaintenanceQuery, HARNESS_MAINTENANCE_REQUEST, () => 'harness-maintenance'),
-    /** `check({})` checks every detected Harness; `check({ instanceId })` one. Each call resolves with its own result. */
-    check,
-    /** Each call resolves with its own result, so several Harnesses can update at once. */
-    update,
-  }
-}
-
-/** Lifecycle Harness rows (status, auth, version, binary path in use); null until the first snapshot. */
-export function useHarnessRowsStore() {
-  return useAtomValue(harnessRowsAtom)
 }
 
 export interface HarnessDiscoveredModels {

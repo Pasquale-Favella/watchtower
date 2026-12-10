@@ -1,8 +1,8 @@
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
+import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
-import { useWorkspaceAgentPreferences } from '@/renderer/features/workspace/agent-preferences'
-import { useWorkspaceConnections } from '@/renderer/features/workspace/connection-hooks'
-import { accessModeConfig, resolveAccessMode } from '@/renderer/features/workspace/model-picker/access-mode'
+import { useWorkspaceAgentPreferences } from '@/renderer/features/workspace/public'
+import { useWorkspaceConnections } from '@/renderer/features/workspace/public'
+import { accessModeConfig, resolveAccessMode } from '@/renderer/features/workspace/public'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 
 const NO_DEFAULT_CONNECTION = 'no-default-connection'

@@ -4,7 +4,7 @@ import {
   type InitialCheckoutState,
   initialCheckoutState,
   transitionInitialCheckout,
-} from '@/renderer/features/workspace/initial-checkout-machine.js'
+} from '@/renderer/features/workspace/composer/initial-checkout-machine.js'
 import { projectIdSchema, type WorkspaceCheckout, workspaceCheckoutIdSchema } from '@/shared/schemas/workspace.js'
 
 import { describe, expect, it } from './support/effect.js'

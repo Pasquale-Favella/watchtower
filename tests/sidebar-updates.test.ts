@@ -1,7 +1,7 @@
 import * as Schema from 'effect/Schema'
 import { describe, expect, it } from 'vitest'
 
-import { mergeHarnessEntries } from '@/renderer/features/settings/harness-state.js'
+import { mergeHarnessEntries } from '@/renderer/features/harnesses/harness-state.js'
 import { resolveHarnessPill } from '@/renderer/features/updates/harness-update-pill.js'
 import { formatAppLastChecked, formatReleaseDate, releaseNotesView } from '@/renderer/features/updates/release-notes.js'
 import { resolveUpdateButton, type UpdateButtonInput } from '@/renderer/features/updates/update-button.js'

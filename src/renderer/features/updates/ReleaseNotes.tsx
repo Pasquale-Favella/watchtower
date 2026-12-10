@@ -1,9 +1,9 @@
 import { ExternalLink } from 'lucide-react'
 
-import { Markdown } from '@/renderer/components/Markdown'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
 import type { ReleaseNotesView } from '@/renderer/features/updates/release-notes'
-import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 
 /** The release notes as markdown text (HTML is skipped by the renderer) with a link to the release page. */
 export function ReleaseNotesBody({ notes }: { readonly notes: ReleaseNotesView }): React.JSX.Element {

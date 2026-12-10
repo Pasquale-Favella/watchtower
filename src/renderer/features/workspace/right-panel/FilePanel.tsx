@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 
-import { LoadingRegion, SkeletonCode, SkeletonLines } from '@/renderer/components/skeletons'
+import { LoadingRegion, SkeletonCode, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import {
   DropdownMenu,
@@ -27,8 +27,8 @@ import type { CheckoutEditor } from '@/shared/rpc/checkout-navigation.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
-import { useMarkdownImageLoader } from '../markdown-navigation-hooks.js'
-import type { WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import { useMarkdownImageLoader } from '../conversation/markdown-navigation-hooks.js'
+import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { ExplorerPane } from './ExplorerPane.js'
 import { renderedFileKind } from './file-preview-kind.js'
 import { extendedFilePreviewKind } from './file-previews/preview-types.js'

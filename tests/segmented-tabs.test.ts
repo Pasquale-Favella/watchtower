@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { SegTabs } from '../src/renderer/components/SegTabs.js'
+import { SegTabs } from '../src/renderer/components/blocks/SegTabs.js'
 import {
   SettingsRow,
   SettingsRowContent,

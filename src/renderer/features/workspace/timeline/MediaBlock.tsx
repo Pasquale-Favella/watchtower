@@ -2,13 +2,13 @@ import { FileIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import { MarkdownImage, MarkdownLink } from '@/renderer/components/markdown/MarkdownMedia'
-import { LoadingRegion } from '@/renderer/components/skeletons'
+import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context'
 
-import { AttachmentPreview } from '../attachment-preview.js'
-import { PromptAttachmentChip } from '../PromptAttachmentChip.js'
-import { usePromptAttachmentSource } from '../use-prompt-attachment-source.js'
+import { AttachmentPreview } from '../prompt/attachment-preview.js'
+import { PromptAttachmentChip } from '../prompt/PromptAttachmentChip.js'
+import { usePromptAttachmentSource } from '../prompt/use-prompt-attachment-source.js'
 
 export function MediaBlock({
   mediaType,
