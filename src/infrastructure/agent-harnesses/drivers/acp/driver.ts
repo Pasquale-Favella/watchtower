@@ -36,12 +36,12 @@ import {
   type AgentDriverSession,
   type AgentSessionContext,
   type AgentTurnInput,
-  type DeliveryOutcome,
-  type InterruptAcknowledgement,
   AuthenticationRequiredError,
+  type DeliveryOutcome,
   DriverDisconnectedError,
   DriverTimeoutError,
   DriverUnavailableError,
+  type InterruptAcknowledgement,
   InvalidDriverStateError,
   isAgentDriverFailure,
   type NativeSessionReference,
@@ -49,7 +49,7 @@ import {
   ProtocolError,
   UnsupportedAgentOperation,
 } from '@/core/ports/agent-driver.js'
-import { driverFailures } from '@/infrastructure/agent-harnesses/drivers/driver-failure.js'
+import { driverFailures, unsupportedOperations } from '@/infrastructure/agent-harnesses/drivers/driver-failure.js'
 import { type JsonRpcTransport, spawnJsonRpcStdio } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { attachmentText } from '@/infrastructure/agent-harnesses/drivers/prompt-content.js'
 import {
@@ -60,6 +60,10 @@ import {
   runChannelEvents,
   type RunChannelLimits,
 } from '@/infrastructure/agent-harnesses/drivers/run-channel.js'
+import {
+  recordedTransport,
+  type TranscriptFiles,
+} from '@/infrastructure/agent-harnesses/drivers/transcript-recording.js'
 import { endpointInstructions, withAcpInstructions } from '@/infrastructure/agent-harnesses/ledger-instructions.js'
 import {
   isReadOnlyOrchestratorToolTitle,
@@ -150,6 +154,8 @@ export interface AcpDriverFactoryOptions {
   readonly scrubEnvironment?: ReadonlyArray<string>
   /** Explicitly retain named inherited API-key variables that are scrubbed by default. */
   readonly preserveEnvironment?: ReadonlyArray<string>
+  /** Development transcript recording; absent (the default) records nothing. */
+  readonly transcripts?: TranscriptFiles | undefined
 }
 
 export type AcpTransportFactory = (
@@ -286,12 +292,7 @@ function toDriverFailure(
   return driverFailure(Fallback, operation, error)
 }
 
-function unsupported(
-  operation: ConstructorParameters<typeof UnsupportedAgentOperation>[0]['operation'],
-  message: string,
-) {
-  return new UnsupportedAgentOperation({ operation, message })
-}
+const unsupported = unsupportedOperations('acp')
 
 /**
  * Answers an MCP tool approval by the Run's access mode, as tool permissions are: orchestration tools outside
@@ -595,7 +596,7 @@ function selectSessionOptions(
           catch: error => toDriverFailure('openSession', error),
         })
       } else {
-        return yield* unsupported('openSession', 'Requested model is not present in the ACP session catalog.')
+        return yield* unsupported('openSession', 'model-not-in-catalog')
       }
     }
     if (context.modeId) {
@@ -626,16 +627,16 @@ function selectSessionOptions(
           catch: error => toDriverFailure('openSession', error),
         })
       } else {
-        return yield* unsupported('openSession', 'Requested mode is not present in the ACP session catalog.')
+        return yield* unsupported('openSession', 'mode-not-in-catalog')
       }
     }
     for (const [configId, value] of Object.entries(context.configValues ?? {})) {
       if (HIDDEN_CONFIG_CATEGORIES.has(configOptions.find(option => option.id === configId)?.category ?? '')) {
-        return yield* unsupported('openSession', 'Requested ACP configuration option is managed by access policy.')
+        return yield* unsupported('openSession', 'option-managed-by-access-policy')
       }
       if (configId === 'acp-session-mode') {
         if (!response.modes?.availableModes.some(mode => mode.id === value)) {
-          return yield* unsupported('openSession', 'Requested ACP mode is not present in the session catalog.')
+          return yield* unsupported('openSession', 'mode-not-in-catalog')
         }
         yield* Effect.tryPromise({
           try: () => client.setSessionMode({ sessionId: sessionId as never, modeId: value as never }),
@@ -649,7 +650,7 @@ function selectSessionOptions(
         const known = option ?? sessionDefaults.find(candidate => candidate.id === configId)
         const modelBound = known ? known.category === 'thought_level' : MODEL_EFFORT_CONFIG_ID.test(configId)
         if (context.modelId && modelBound) continue
-        return yield* unsupported('openSession', 'Requested ACP configuration is not present in the session catalog.')
+        return yield* unsupported('openSession', 'option-not-in-catalog')
       }
       const updated = yield* Effect.tryPromise({
         try: () => client.setSessionConfigOption({ sessionId: sessionId as never, configId, value: value as never }),
@@ -666,20 +667,13 @@ function mapPromptContent(
   images: boolean,
 ): Effect.Effect<Array<ContentBlock>, UnsupportedAgentOperation> {
   if (input.attachmentIds.length > 0) {
-    return Effect.fail(
-      unsupported('submit', 'ACP attachments need a content resolver; attachment IDs cannot be sent as text.'),
-    )
+    return Effect.fail(unsupported('submit', 'attachment-ids-unsupported'))
   }
   if (input.messages.length !== 1 || input.messages[0]?.role !== 'user') {
-    return Effect.fail(
-      unsupported(
-        'submit',
-        'ACP accepts one user message per prompt; conversation history must remain in the loaded native session.',
-      ),
-    )
+    return Effect.fail(unsupported('submit', 'transcript-replay-unsupported'))
   }
   if (!images && input.attachments?.some(item => item.mediaType.startsWith('image/')))
-    return Effect.fail(unsupported('submit', 'This ACP agent did not advertise image input.'))
+    return Effect.fail(unsupported('submit', 'image-input-not-advertised'))
   const content: ContentBlock[] = [{ type: 'text', text: input.messages[0].content }]
   for (const attachment of input.attachments ?? []) {
     if (attachment.mediaType.startsWith('image/'))
@@ -1120,7 +1114,7 @@ function sessionInterface(
         })
         return { acknowledged: true, termination: 'unknown' } satisfies InterruptAcknowledgement
       }),
-    steer: () => Effect.fail(unsupported('steer', 'ACP has no standard operation for steering an active prompt.')),
+    steer: () => Effect.fail(unsupported('steer', 'no-native-operation')),
     respond: (runId, requestId, generation, decision) =>
       Effect.gen(function* () {
         const pending = state.permissions.get(requestId)
@@ -1170,7 +1164,7 @@ function sessionInterface(
               record => ({ cursor: record.cursor, replay: true, event: record.event }) satisfies AgentReconcileEvent,
             ),
           )
-        : Stream.fail(unsupported('reconcile', 'This ACP agent did not advertise session/load.')),
+        : Stream.fail(unsupported('reconcile', 'session-load-not-advertised')),
   }
 }
 
@@ -1313,7 +1307,7 @@ function createConnection(
           return yield* driverFailure(InvalidDriverStateError, operation)
         }
         if (native && !connectionState.loadSessionSupported) {
-          return yield* unsupported('loadSession', 'The ACP agent did not advertise session/load.')
+          return yield* unsupported('loadSession', 'session-load-not-advertised')
         }
         const restore = native !== undefined
         if (native && (native.nativeSessionId.trim().length === 0 || native.generation !== context.generation)) {
@@ -1609,8 +1603,12 @@ export const layerAcpAgentDriver = (factoryOptions: AcpDriverFactoryOptions = {}
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       const scrub = new Set(factoryOptions.scrubEnvironment ?? ACP_SCRUBBED_ENVIRONMENT)
       for (const name of factoryOptions.preserveEnvironment ?? []) scrub.delete(name)
+      const spawn = defaultTransportFactory(spawner, [...scrub], factoryOptions.runtimeExecutable)
+      const transcripts = factoryOptions.transcripts
       return makeAcpDriver({
-        transportFactory: defaultTransportFactory(spawner, [...scrub], factoryOptions.runtimeExecutable),
+        transportFactory: transcripts
+          ? options => Effect.flatMap(spawn(options), transport => recordedTransport(transport, transcripts, 'acp'))
+          : spawn,
       })
     }),
   )

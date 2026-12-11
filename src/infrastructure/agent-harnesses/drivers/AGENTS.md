@@ -39,14 +39,24 @@ editing; ADR 0042 covers access-mode reports on resumed sessions, ADR 0044 the o
 - SDK and transport callbacks run outside Effect. Capture the context once when the connection is built
   (`Context.omit(Scope.Scope)(yield* Effect.context())`, then `Effect.runPromiseWith`) and run callbacks with it, so
   logs and spans reach the runtime. Never use a context-less `Effect.runPromise` in a driver.
-- Timeouts are `Effect.timeoutOption` / `Effect.timeout` on the Clock, not `Promise.race` + `setTimeout`.
-  (The Claude `canUseTool` acceptance wait still has one; it is a tracked follow-up, do not copy it.)
+- Timeouts are `Effect.timeoutOption` / `Effect.timeout` on the Clock, not `Promise.race` + `setTimeout`. A
+  promise-shaped SDK callback (Claude `canUseTool`) runs one Effect through the captured context and passes the SDK's
+  abort signal to `runPromiseWith`, so an abort is fiber interruption.
 - Connection resources live in the caller's Scope; `close(deadlineMs)` must finish within the deadline.
 
 ## Translators are pure
 
 - `*/translation.ts` and `acp/catalog.ts` map native messages to `AgentDriverEvent`s and catalogs. They take data
-  and return data: no I/O, no Effect services, no mutable driver state. Keep state (active run, tool maps, request
-  maps) in `driver.ts` and unit-test translators directly (`tests/*-translation.test.ts`).
+  and return data: no I/O, no Effect services, no mutable driver state. Keep channels, deferreds and request maps in
+  `driver.ts` and unit-test translators directly (`tests/*-translation.test.ts`).
+- Where mapping needs memory, the translator is a fold: Claude `translateClaudeMessage(state, message)` and Codex
+  `reduceCodexTurn` / `reviewCodexRequest` return the next state and the driver's work as data (events to offer,
+  acceptance, turn end, reject). `driver.ts` only performs that work; it does not decide it.
+
+## Transcript recording
+
+- `transcript-recording.ts` wraps the replay seams (JSON-RPC transport, Claude SDK) when
+  `WATCHTOWER_DRIVER_TRANSCRIPTS_DIR` is set; `registry.ts` is the only place that turns it on. Off by default, scrubbed,
+  best effort. Format and usage: `tests/support/replay/README.md`.
 - Decode native payloads with Schema and drop or bound what does not fit. Free-form native text never goes into an
   error `message`; errors carry fixed messages per code (see `docs/agents/effect-services.md`).

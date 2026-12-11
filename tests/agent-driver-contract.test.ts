@@ -106,7 +106,8 @@ describe('agent driver contract', () => {
       Effect.fail(
         new UnsupportedAgentOperation({
           operation: 'steer',
-          message: 'driver does not expose steering',
+          reason: 'no-native-operation',
+          driver: 'acp',
         }),
       ).pipe(Effect.flip),
     )

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import * as Effect from 'effect/Effect'
 import type * as FileSystem from 'effect/FileSystem'
+import * as Schema from 'effect/Schema'
 import type { SaveDialogOptions } from 'electron'
 
 import { saveSkill } from '@/core/application/commands/save-skill.js'
@@ -36,6 +37,16 @@ export interface NativeApplicationPorts {
 
 export type NativeApplicationServices = FileSystem.FileSystem | FileWriter | LocalLedgerMcp | AppUpdates | DbWorker
 
+/** The local ledger MCP endpoint could not be started, so there is no connection to hand out. An expected outcome:
+ *  the endpoint logs its own start failure. */
+export class LedgerMcpUnavailableError extends Schema.TaggedError<LedgerMcpUnavailableError>()(
+  'LedgerMcpUnavailableError',
+  {},
+) {
+  override get message(): string {
+    return 'The ledger MCP server is unavailable.'
+  }
+}
 function connectionDetails(endpoint: LedgerMcpEndpoint): LedgerMcpConnection {
   const server = ledgerHttp(endpoint)
   const headers = Object.fromEntries(server.headers.map(header => [header.name, header.value]))
@@ -83,7 +94,7 @@ export function createNativeApplicationCapabilities(
       yield* ready
       const local = yield* LocalLedgerMcp
       const server = yield* local.connection(ledgerQueries)
-      if (!server) return yield* Effect.fail(new Error('Ledger MCP server unavailable'))
+      if (!server) return yield* new LedgerMcpUnavailableError()
       return connectionDetails(server)
     }),
     regenerateLedgerMcpToken: Effect.fn('nativeApplication.regenerateLedgerMcpToken')(function* () {

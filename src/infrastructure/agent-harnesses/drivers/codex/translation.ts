@@ -1,12 +1,24 @@
 import * as Schema from 'effect/Schema'
 
-import { isCodexOrchestratorTool, orchestrationReference } from '@/infrastructure/agent-harnesses/orchestration.js'
-import type { AgentDriverEvent, AgentRequestDecision, AgentToolMetadata } from '@/shared/schemas/execution.js'
+import type { JsonRpcId } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
+import {
+  isCodexOrchestratorTool,
+  orchestrationReference,
+  ORCHESTRATOR_MCP_SERVER,
+} from '@/infrastructure/agent-harnesses/orchestration.js'
+import type {
+  AgentDriverEvent,
+  AgentGoalState,
+  AgentRequestDecision,
+  AgentToolMetadata,
+} from '@/shared/schemas/execution.js'
+import type { AgentRunId, AgentSessionId } from '@/shared/schemas/workspace.js'
 
 /**
  * Protocol translation for the Codex App Server driver: the native notification and request schemas, and pure
- * mappings from them to driver events and tool metadata, and from driver decisions back to native responses. The
- * process, the JSON-RPC client and run state stay in driver.ts.
+ * mappings from them to driver events and tool metadata, and from driver decisions back to native responses.
+ * `reduceCodexTurn` and `reviewCodexRequest` decide what a notification or server request does to the active run and
+ * return it as data; the process, the JSON-RPC client, channels and the run maps stay in driver.ts.
  */
 
 export const ItemNotification = Schema.Struct({
@@ -505,4 +517,352 @@ function codexToolDetails(
 
 export function isTerminalEvent(event: AgentDriverEvent): boolean {
   return event.kind === 'turnCompleted' || event.kind === 'turnInterrupted' || event.kind === 'turnFailed'
+}
+
+/** Events above this size (or tool output above `MAX_INLINE_TOOL_OUTPUT_BYTES`) are split. Mirrors the run channel. */
+export const MAX_CODEX_EVENT_BYTES = 64 * 1024
+const MAX_INLINE_TOOL_OUTPUT_BYTES = 16000
+const TOOL_OUTPUT_CHUNK_SIZE = 8192
+/** Native requests held at once across a connection; more are refused. */
+export const MAX_PENDING_NATIVE_REQUESTS = 128
+
+const GoalNotification = Schema.Struct({
+  threadId: Schema.String,
+  goal: Schema.optional(Schema.NullOr(Schema.Unknown)),
+})
+const GoalClearedNotification = Schema.Struct({ threadId: Schema.String })
+
+/** A thread goal notification: the raw native goal to normalize, or the goal cleared. */
+export type CodexGoalNotification =
+  { readonly _tag: 'GoalUpdated'; readonly nativeGoal: unknown } | { readonly _tag: 'GoalCleared' }
+
+export function codexGoalNotification(method: string, params: unknown): CodexGoalNotification | undefined {
+  if (method === 'thread/goal/updated') {
+    const notification = decode(GoalNotification, params)
+    return notification ? { _tag: 'GoalUpdated', nativeGoal: notification.goal } : undefined
+  }
+  if (method === 'thread/goal/cleared')
+    return decode(GoalClearedNotification, params) ? { _tag: 'GoalCleared' } : undefined
+  return undefined
+}
+
+/** The active run's turn fields the reducer reads and moves. */
+export interface CodexTurnState {
+  /** The native turn the run follows; set by the first notification that names one. */
+  readonly nativeTurnId: string | undefined
+  /** The thread goal while the run pursues one; its native turns then come and go inside the run. */
+  readonly goal: AgentGoalState | null | undefined
+}
+
+export interface CodexTurnContext {
+  readonly nativeSessionId: string
+  readonly generation: number
+}
+
+/** What one turn notification does to the active run. */
+export type CodexTurnStep =
+  /** Another turn's notification, or one a goal run does not follow. Nothing changes. */
+  | { readonly _tag: 'Ignore' }
+  /** Offer the events in order, then: keep the run open, end it (a terminal event was emitted), or fail it because
+   *  Codex ended the turn with a status the driver does not know (never inferred as success). */
+  | {
+      readonly _tag: 'Emit'
+      readonly events: ReadonlyArray<AgentDriverEvent>
+      readonly end: 'open' | 'terminal' | 'unrecognized-status'
+    }
+  /** A goal run's native turn ended: offer the event, then re-read the goal to settle the run. */
+  | {
+      readonly _tag: 'GoalTurnEnded'
+      readonly event: AgentDriverEvent
+      readonly nativeTurnId: string
+      readonly status: 'completed' | 'interrupted' | 'failed'
+    }
+
+const TERMINAL_TURN_METHODS = new Set(['turn/completed', 'turn/interrupted', 'turn/failed'])
+
+/** Large tool output goes as `toolUpdated` chunks before the completion, so no single event outgrows the channel. */
+function chunkedToolCompletion(event: AgentDriverEvent): ReadonlyArray<AgentDriverEvent> {
+  if (
+    event.kind !== 'toolCompleted' ||
+    event.output === undefined ||
+    (new TextEncoder().encode(event.output).byteLength <= MAX_INLINE_TOOL_OUTPUT_BYTES &&
+      new TextEncoder().encode(JSON.stringify(event)).byteLength <= MAX_CODEX_EVENT_BYTES)
+  )
+    return [event]
+  const { output, ...completed } = event
+  const events: AgentDriverEvent[] = []
+  for (let offset = 0; offset < output.length; offset += TOOL_OUTPUT_CHUNK_SIZE)
+    events.push({
+      kind: 'toolUpdated',
+      toolCallId: completed.toolCallId,
+      output: output.slice(offset, offset + TOOL_OUTPUT_CHUNK_SIZE),
+      append: offset > 0,
+    })
+  events.push(completed)
+  return events
+}
+
+/**
+ * Folds one turn notification (already known to belong to the active, accepted run) into the run's turn state.
+ * `nativeTurnId` is the turn the notification names, if any.
+ */
+export function reduceCodexTurn(
+  state: CodexTurnState,
+  method: string,
+  params: unknown,
+  nativeTurnId: string | undefined,
+  context: CodexTurnContext,
+): { readonly state: CodexTurnState; readonly step: CodexTurnStep } {
+  const ignore = { state, step: { _tag: 'Ignore' } } as const
+  if (state.goal?.status === 'active' && method === 'turn/started') {
+    if (!nativeTurnId || state.nativeTurnId) return ignore
+    return {
+      state: { ...state, nativeTurnId },
+      step: {
+        _tag: 'Emit',
+        events: [
+          {
+            kind: 'goalTurnStarted',
+            nativeSessionId: context.nativeSessionId,
+            generation: context.generation,
+            nativeTurnId,
+          },
+        ],
+        end: 'open',
+      },
+    }
+  }
+  if (state.goal && TERMINAL_TURN_METHODS.has(method)) {
+    if (!nativeTurnId || nativeTurnId !== state.nativeTurnId) return ignore
+    const status =
+      method === 'turn/interrupted'
+        ? 'interrupted'
+        : method === 'turn/failed'
+          ? 'failed'
+          : decode(TurnStateNotification, params)?.turn?.status
+    if (status !== 'completed' && status !== 'interrupted' && status !== 'failed') return ignore
+    return {
+      state: { ...state, nativeTurnId: undefined },
+      step: {
+        _tag: 'GoalTurnEnded',
+        nativeTurnId,
+        status,
+        event: {
+          kind: 'goalTurnCompleted',
+          nativeSessionId: context.nativeSessionId,
+          generation: context.generation,
+          nativeTurnId,
+          status,
+        },
+      },
+    }
+  }
+  if (nativeTurnId && state.nativeTurnId && nativeTurnId !== state.nativeTurnId) return ignore
+  const turnId = nativeTurnId ?? state.nativeTurnId
+  const next = turnId === state.nativeTurnId ? state : { ...state, nativeTurnId: turnId }
+  const translated = notificationEvent(method, params, turnId)
+  if (!translated) return { state: next, step: { _tag: 'Emit', events: [], end: 'open' } }
+  return {
+    state: next,
+    step: {
+      _tag: 'Emit',
+      events: chunkedToolCompletion(translated),
+      end:
+        translated.kind === 'nativeNotice' && method === 'turn/completed'
+          ? 'unrecognized-status'
+          : isTerminalEvent(translated)
+            ? 'terminal'
+            : 'open',
+    },
+  }
+}
+
+/**
+ * How a goal run continues after one of its native turns ended and the goal was re-read: `undefined` while the goal
+ * stays active (and no interrupt was asked), otherwise the run's terminal event.
+ */
+export function codexGoalSettlement(
+  goal: AgentGoalState | null,
+  turnStatus: 'completed' | 'interrupted' | 'failed',
+  interruptRequested: boolean,
+  nativeTurnId: string,
+): AgentDriverEvent | undefined {
+  if (goal?.status === 'active' && !interruptRequested) return undefined
+  if (goal?.status === 'complete') return { kind: 'turnCompleted', nativeTurnId }
+  if (
+    goal?.status === 'blocked' ||
+    goal?.status === 'usageLimited' ||
+    goal?.status === 'budgetLimited' ||
+    turnStatus === 'failed'
+  )
+    return { kind: 'turnFailed', nativeTurnId, message: `Codex goal ended with status ${goal?.status ?? turnStatus}.` }
+  return { kind: 'turnInterrupted', nativeTurnId }
+}
+
+/** A native request held until the user answers it. */
+export interface CodexPendingRequest extends CodexPendingAnswer {
+  readonly nativeId: JsonRpcId
+  readonly runId: AgentRunId
+  readonly generation: number
+  readonly threadId: string
+  readonly nativeTurnId: string
+}
+
+/** The active run a server request is reviewed against. */
+export interface CodexRequestRun {
+  readonly id: AgentRunId
+  readonly generation: number
+  readonly nativeTurnId: string | undefined
+  readonly failed: boolean
+}
+
+export type CodexRequestReview =
+  /** Refuse the request; never infer approval. */
+  | { readonly _tag: 'Reject' }
+  /** Hold the request and show the user the card. */
+  | {
+      readonly _tag: 'Pending'
+      readonly requestId: string
+      readonly pending: CodexPendingRequest
+      readonly event: AgentDriverEvent
+    }
+
+const SUPPORTED_REQUEST_METHODS = new Set([
+  'item/commandExecution/requestApproval',
+  'item/fileChange/requestApproval',
+  'item/permissions/requestApproval',
+  'item/tool/requestUserInput',
+])
+
+/** Decides whether a Codex server request can be shown for the active run, and builds the held request and its card. */
+export function reviewCodexRequest(input: {
+  readonly method: string
+  readonly nativeId: JsonRpcId
+  readonly details: Schema.Schema.Type<typeof RequestDetails>
+  readonly session: { readonly nativeSessionId: string; readonly sessionId: AgentSessionId }
+  readonly run: CodexRequestRun
+  readonly pendingCount: number
+}): CodexRequestReview {
+  const { method, nativeId, details, session, run } = input
+  const elicitation = method === ELICITATION_METHOD ? approvalElicitation(details) : undefined
+  if (
+    run.failed ||
+    (!SUPPORTED_REQUEST_METHODS.has(method) && elicitation === undefined) ||
+    !run.nativeTurnId ||
+    // An elicitation may arrive without a turn; it then belongs to the thread's active Run.
+    (elicitation
+      ? details.turnId != null && details.turnId !== run.nativeTurnId
+      : details.turnId !== run.nativeTurnId) ||
+    (method === 'item/permissions/requestApproval' &&
+      Schema.decodeUnknownOption(PermissionRequestDetails)(details.permissions)._tag !== 'Some') ||
+    input.pendingCount >= MAX_PENDING_NATIVE_REQUESTS
+  )
+    return { _tag: 'Reject' }
+  const requestId = `${session.nativeSessionId}:${String(nativeId)}`
+  const questionOptions = new Map(
+    (details.questions ?? []).map(question => [
+      question.id,
+      new Map(
+        (question.options ?? []).flatMap((option, optionIndex) => [
+          [`${option.label}:${optionIndex}`, option.label],
+          [option.label, option.label],
+        ]),
+      ),
+    ]),
+  )
+  const pending: CodexPendingRequest = {
+    nativeId,
+    runId: run.id,
+    generation: run.generation,
+    threadId: session.nativeSessionId,
+    nativeTurnId: run.nativeTurnId,
+    method,
+    ...(method === 'item/permissions/requestApproval' ? { permissions: details.permissions } : {}),
+    questionOptions,
+    customQuestionIds: new Set(
+      (details.questions ?? [])
+        .filter(question => question.isOther === true || !question.options?.length)
+        .map(question => question.id),
+    ),
+  }
+  const questionRequest = method === 'item/tool/requestUserInput'
+  const permissionRequest = method === 'item/permissions/requestApproval'
+  const questions = questionRequest
+    ? (details.questions ?? []).map(question => ({
+        id: question.id,
+        prompt: question.question,
+        header: question.header,
+        allowCustomAnswer: question.isOther === true || !question.options?.length,
+        ...(question.isSecret !== undefined ? { isSecret: question.isSecret } : {}),
+        multiSelect: question.multiSelect ?? false,
+        options: (question.options ?? []).map((option, optionIndex) => ({
+          id: `${option.label}:${optionIndex}`,
+          label: option.label,
+          description: option.description,
+        })),
+      }))
+    : []
+  const requestTool = elicitation
+    ? {
+        category: elicitation.serverName === ORCHESTRATOR_MCP_SERVER ? ('delegation' as const) : ('mcp' as const),
+        description: boundedNativeText(
+          elicitation.params ? `${elicitation.message}\n${elicitation.params}` : elicitation.message,
+          2048,
+        ),
+      }
+    : codexRequestTool(method, details)
+  const allowOnce = {
+    id: 'allow-once',
+    label: 'Allow once',
+    scope: 'once' as const,
+    kind: 'allow' as const,
+    decision: { kind: 'approve' as const, optionId: 'allow-once' },
+  }
+  const declineAndCancel = [
+    { id: 'decline', label: 'Decline', kind: 'deny' as const, decision: { kind: 'deny' as const } },
+    { id: 'cancel', label: 'Cancel turn', kind: 'deny' as const, decision: { kind: 'cancel' as const } },
+  ]
+  const approvalOptions = questionRequest
+    ? undefined
+    : elicitation
+      ? [allowOnce, ...declineAndCancel]
+      : [
+          allowOnce,
+          {
+            id: 'allow-session',
+            label: 'Allow for this session',
+            scope: 'session' as const,
+            kind: 'allowAlways' as const,
+            decision: { kind: 'approve' as const, optionId: 'allow-session' },
+          },
+          ...declineAndCancel,
+        ]
+  return {
+    _tag: 'Pending',
+    requestId,
+    pending,
+    event: {
+      kind: 'requestPending',
+      request: {
+        requestId,
+        runId: run.id,
+        generation: run.generation,
+        kind: questionRequest ? 'question' : 'approval',
+        prompt:
+          elicitation?.message ??
+          details.prompt ??
+          details.reason ??
+          (typeof details.command === 'string'
+            ? details.command
+            : (details.command?.join(' ') ??
+              (permissionRequest ? 'Codex requests additional permissions.' : 'Codex requests permission.'))),
+        ...(details.itemId ? { toolCallId: details.itemId } : {}),
+        ...(requestTool ? { tool: requestTool } : {}),
+        ...(approvalOptions ? { options: approvalOptions } : {}),
+        questions,
+        sessionId: session.sessionId,
+        nativeRequestId: String(nativeId),
+      },
+    },
+  }
 }

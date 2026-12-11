@@ -39,15 +39,24 @@ const operationFailed = () => new NativeRpcError({ code: 'operation-failed', mes
 
 /** A db-worker request that failed with its own typed error. The worker logs its failures where they happen, so here
  *  they are an expected outcome of the call. */
-const isWorkerFailure = (error: unknown): boolean =>
-  typeof error === 'object' && error !== null && '_tag' in error && error._tag === 'DbWorkerRequestError'
+const isWorkerFailure = (error: unknown): boolean => hasTag(error, 'DbWorkerRequestError')
 
-/** Every failure crosses as the one fixed, secret-free wire error. Worker failures are expected and not logged; any
- *  other failure (a dialog, the updater, the ledger MCP endpoint) and every defect is logged with its cause.
+/** `LedgerMcpUnavailableError` from the capability owner: the local endpoint did not start and logged why itself.
+ *  Matched by tag so this boundary does not load the capability owner's dependencies. */
+const isLedgerMcpUnavailable = (error: unknown): boolean => hasTag(error, 'LedgerMcpUnavailableError')
+
+function hasTag(error: unknown, tag: string): boolean {
+  return typeof error === 'object' && error !== null && '_tag' in error && error._tag === tag
+}
+
+/** Every failure crosses as the one fixed, secret-free wire error. Worker failures and an unavailable ledger MCP
+ *  endpoint are expected and not logged; any other failure (a dialog, the updater) and every defect is logged with
+ *  its cause.
  *  Interruption remains interruption so closing a caller can cancel its scoped operation. */
 const boundary = rpcBoundary({
   op: 'rpc.native',
-  expected: (error: unknown) => (isWorkerFailure(error) ? operationFailed() : undefined),
+  expected: (error: unknown) =>
+    isWorkerFailure(error) || isLedgerMcpUnavailable(error) ? operationFailed() : undefined,
   unexpected: operationFailed,
 })
 

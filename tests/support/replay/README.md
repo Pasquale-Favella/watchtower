@@ -67,7 +67,20 @@ on scope exit) are not asserted.
 
 ## Recording a real transcript
 
-Capture at the same seam the replay plugs into, so the fixture contains exactly what the driver saw:
+The drivers can record their own traffic. This is a development tool and is off by default: set
+`WATCHTOWER_DRIVER_TRANSCRIPTS_DIR` to a directory before starting the app (`npm run dev`), and the agent driver registry
+wraps each driver seam with `src/infrastructure/agent-harnesses/drivers/transcript-recording.ts`. The variable is read
+once, through `AppConfig.features.driverTranscriptsDir`; without it nothing is wrapped and nothing is written.
+
+- One file per connection for ACP (`acp-<time>-<id>.ndjson`) and Codex (`codex-...`), one per `query()` for Claude
+  (`claude-...`, catalog probes included), created with mode `0600`.
+- Frames are scrubbed before they reach the disk: string values under credential-like keys (`authorization`, `token`,
+  `secret`, `password`, `api key`, `cookie`, `credential`), bearer tokens, `sk-`/GitHub token and JWT shapes,
+  and the home directory, which becomes `~`. Scrubbing is a safety net, not a review: read the file before committing it.
+- Recording is best effort. A file that cannot be created or written records nothing and never affects the driver.
+
+The wrappers follow the rules below, which also describe how to capture by hand at the same seam the replay plugs into,
+so the fixture contains exactly what the driver saw:
 
 - ACP and Codex: wrap the `JsonRpcTransport` the driver gets (the ACP `transportFactory` or the transport passed to
   `codexAgentDriverFromTransport`). Write each line read from `input` as `{"dir":"in","frame":...}` and each line passed
@@ -78,7 +91,8 @@ Capture at the same seam the replay plugs into, so the fixture contains exactly 
 
 Then, before committing the file under `tests/fixtures/transcripts/<driver>/<scenario>.ndjson`:
 
-1. Remove secrets and personal data: tokens, API keys, account emails, absolute home paths, MCP endpoint tokens.
+1. Remove secrets and personal data the scrubber cannot recognise: account emails, names, private repository content,
+   and anything else that should not be public.
 2. Make the session context match the test's: the workspace path, the access mode, the client version (`test` for ACP).
 3. Keep the ids the driver generated as recorded; the replay binds them. Ids the agent chose (sessions, tool calls,
    its own request ids) are compared literally.
