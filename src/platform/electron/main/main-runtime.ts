@@ -12,6 +12,7 @@ import * as Option from 'effect/Option'
 import { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner'
 import * as Scope from 'effect/Scope'
 
+import type { FileWriter } from '@/core/ports/file-writer.js'
 import { HarnessLaunchers } from '@/core/ports/harness-launchers.js'
 import { HarnessInstallationGate, HarnessMaintenance } from '@/core/ports/harness-maintenance.js'
 import { HarnessMaintenanceEvents } from '@/core/ports/harness-maintenance-events.js'
@@ -42,6 +43,7 @@ import { prepareHarnessInventory } from '@/infrastructure/agent-harnesses/runtim
 import { HarnessProbe, HarnessSnapshot, harnessSnapshotLayer } from '@/infrastructure/agent-harnesses/snapshot.js'
 import { AppConfig, EnvFromAppConfig } from '@/infrastructure/config/app-config.js'
 import { defaultCacheDir, Env } from '@/infrastructure/config/environment.js'
+import { FileWriterLive } from '@/infrastructure/filesystem/file-writer-live.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import {
   OperationalLog,
@@ -66,6 +68,7 @@ import type { HarnessMaintenanceRows } from '@/shared/schemas/harness-maintenanc
 /** Stable services available through the Electron main isolate's one runtime. */
 export type MainServices =
   | NodePlatformServices
+  | FileWriter
   | HttpFetch
   | Env
   | AppConfig
@@ -127,7 +130,7 @@ export interface MainRuntimeOverrides {
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>
 }
 
-type MainBaseServices = NodePlatformServices | HttpFetch | Env | AppConfig | OperationalLog
+type MainBaseServices = NodePlatformServices | FileWriter | HttpFetch | Env | AppConfig | OperationalLog
 
 /** Shared main-process dependencies with no Electron or harness state. */
 function mainLive(
@@ -140,6 +143,7 @@ function mainLive(
   const appConfig = AppConfig.layer(cacheDir).pipe(Layer.provide(config))
   return Layer.mergeAll(
     platform,
+    FileWriterLive.pipe(Layer.provide(platform)),
     HttpFetch.layer.pipe(Layer.provide(FetchHttpClient.layer)),
     EnvFromAppConfig.pipe(Layer.provideMerge(appConfig)),
     OperationalLog.layer,

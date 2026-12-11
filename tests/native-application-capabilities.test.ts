@@ -10,6 +10,7 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import type { SaveDialogOptions } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { FileWriterLive } from '../src/infrastructure/filesystem/file-writer-live.js'
 import type { NativeApplicationServices } from '../src/platform/electron/main/application/native-capabilities.js'
 import {
   createNativeApplicationCapabilities,
@@ -82,6 +83,7 @@ const ledgerQueries = {} as LedgerMcpQueries
 function serviceLayer(local = fakeLocal(), updates = fakeUpdates().service, worker = unexpectedWorker) {
   return Layer.mergeAll(
     NodeFileSystem.layer,
+    FileWriterLive.pipe(Layer.provide(NodeFileSystem.layer)),
     Layer.succeed(LocalLedgerMcp, local),
     Layer.succeed(AppUpdates, updates),
     fakeDbWorker(worker),

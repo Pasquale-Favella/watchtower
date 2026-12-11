@@ -5,7 +5,6 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { writeCacheTempFileEffect } from '../src/infrastructure/ingestion/cache-file-write.js'
 import { emptyCache, loadCacheEffect, saveCacheEffect } from '../src/infrastructure/ingestion/session-cache.js'
 
 type Hook = (fs: FileSystem.FileSystem) => FileSystem.FileSystem
@@ -46,12 +45,8 @@ describe('session cache owned filesystem Effects', () => {
     const exit = await Effect.runPromise(
       Effect.gen(function* () {
         const written = yield* Deferred.make<boolean>()
-        const program = Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem
-          return yield* writeCacheTempFileEffect(fs, join(cacheDir, 'pending.tmp'), '{}')
-        })
         const fiber = yield* Effect.forkChild(
-          withFileSystem(program, fs => ({
+          withFileSystem(saveCacheEffect(emptyCache()), fs => ({
             ...fs,
             open: (path, options) =>
               Effect.gen(function* () {

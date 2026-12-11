@@ -5,6 +5,7 @@ import type * as FileSystem from 'effect/FileSystem'
 import type { SaveDialogOptions } from 'electron'
 
 import { saveSkill } from '@/core/application/commands/save-skill.js'
+import type { FileWriter } from '@/core/ports/file-writer.js'
 import { exportCsvZip } from '@/platform/electron/main/application/export-csv-zip.js'
 import { exportStamp } from '@/platform/electron/main/export-zip.js'
 import type { NativeRpcCapabilities } from '@/platform/electron/main/rpc/native-handlers.js'
@@ -33,7 +34,7 @@ export interface NativeApplicationPorts {
   ) => Promise<{ readonly canceled: boolean; readonly filePath?: string }>
 }
 
-export type NativeApplicationServices = FileSystem.FileSystem | LocalLedgerMcp | AppUpdates | DbWorker
+export type NativeApplicationServices = FileSystem.FileSystem | FileWriter | LocalLedgerMcp | AppUpdates | DbWorker
 
 function connectionDetails(endpoint: LedgerMcpEndpoint): LedgerMcpConnection {
   const server = ledgerHttp(endpoint)
@@ -95,7 +96,7 @@ export function createNativeApplicationCapabilities(
     saveSkill: Effect.fn('nativeApplication.saveSkill')(function* (input): Effect.fn.Return<
       SkillsSaveResult,
       unknown,
-      FileSystem.FileSystem
+      FileWriter
     > {
       const picked = yield* Effect.tryPromise({
         try: () =>
