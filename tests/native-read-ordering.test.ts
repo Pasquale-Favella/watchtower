@@ -49,19 +49,22 @@ describe('native read ordering evidence', () => {
       client.onEvent(event => events.push(event))
       await client.ready
 
-      const firstRead = client.request('store:views')
+      const firstRead = client.call({ tag: 'store:views', payload: undefined })
       await vi.waitFor(() => expect(events.some(isReadOrderingMarker)).toBe(true))
       const snapshotEvent = events.find(isReadOrderingMarker)
       expect(snapshotEvent).toBeDefined()
       const snapshotEventIndex = events.indexOf(snapshotEvent!)
       expect(snapshotEvent?.event).toBe('scan:progress')
 
-      const configWrite = client.request('models:setPrice', 'demo-model', 10, 20)
+      const configWrite = client.call({
+        tag: 'models:setPrice',
+        payload: { model: 'demo-model', inputPricePerMillion: 10, outputPricePerMillion: 20 },
+      })
       await expect(configWrite).resolves.toEqual({ ok: true })
       const configEventIndex = events.findIndex(event => event.event === 'config:changed')
       expect(configEventIndex).toBeGreaterThanOrEqual(0)
 
-      const repeatedRead = client.request('store:views')
+      const repeatedRead = client.call({ tag: 'store:views', payload: undefined })
       expect(repeatedRead).toBe(firstRead)
       const refreshedPayload = await repeatedRead
 

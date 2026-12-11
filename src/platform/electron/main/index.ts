@@ -549,8 +549,8 @@ app.whenReady().then(async () => {
   // requests simply queue on its port until its synchronous init finishes.
   // AppConfig read the environment once through the main runtime's
   // ConfigProvider. Its paths become the sync snapshot the provider seams read,
-  // and its resolved cache directory goes to the worker so both isolates use
-  // the same cache root.
+  // and the worker receives the same paths, so both isolates share one snapshot
+  // without the worker reading the environment again.
   const appConfig = await mainRuntime.runPromise(AppConfig)
   initAppPaths(appConfig.paths)
   const appPathSnapshot = appConfig.paths
@@ -558,7 +558,7 @@ app.whenReady().then(async () => {
   const fibers = await mainRuntime.runPromise(RendererRpcFibers)
   rendererRpc = fibers
   const db = new DbWorkerClient(
-    { dbPath: join(dataDir, 'ledger.db'), dataDir, cacheDir: appPathSnapshot.cacheDir },
+    { dbPath: join(dataDir, 'ledger.db'), dataDir, cacheDir: appPathSnapshot.cacheDir, appPaths: appPathSnapshot },
     join(__dirname, 'db-worker.js'),
   )
   relayWorkerEvents(db, lifecycle)

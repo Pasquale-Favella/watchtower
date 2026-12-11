@@ -2,12 +2,7 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 
 import { DbWorker, DbWorkerRequestError, makeDbWorkerRpc } from '../src/platform/electron/workers/db-worker.js'
-import {
-  DB_WORKER_TAGS,
-  type DbWorkerCall,
-  legacyWorkerCall,
-  readFlightKey,
-} from '../src/platform/electron/workers/rpc-operations.js'
+import { DB_WORKER_TAGS, type DbWorkerCall, readFlightKey } from '../src/platform/electron/workers/rpc-operations.js'
 import { WorkerRpcError } from '../src/shared/rpc/worker.js'
 import { fakeDbWorker } from './db-worker-fake.js'
 import { makeControlledDbWorker, overviewCall } from './db-worker-transport-helper.js'
@@ -19,30 +14,6 @@ describe('typed db-worker calls', () => {
     expect(DB_WORKER_TAGS).toContain('worker:shutdown')
     expect(DB_WORKER_TAGS).not.toContain('worker:events')
     expect(DB_WORKER_TAGS).not.toContain('worker:ready')
-  })
-
-  it('translates positional legacy requests into decoded typed calls', () => {
-    expect(legacyWorkerCall('store:session', ['session-1', 42])).toEqual({
-      tag: 'store:session',
-      payload: { sessionId: 'session-1', sourceId: 42 },
-    })
-    expect(legacyWorkerCall('models:setPrice', ['model', 1, 2])).toEqual({
-      tag: 'models:setPrice',
-      payload: { model: 'model', inputPricePerMillion: 1, outputPricePerMillion: 2 },
-    })
-    expect(legacyWorkerCall('shutdown', [])).toEqual({ tag: 'worker:shutdown', payload: undefined })
-    expect(legacyWorkerCall('scan:start', [])).toEqual({ tag: 'scan:start', payload: {} })
-  })
-
-  it('refuses an unknown operation or a payload its schema rejects as invalid-request', () => {
-    for (const call of [
-      legacyWorkerCall('unknown:op', []),
-      legacyWorkerCall('toString', []),
-      legacyWorkerCall('overview:query', [{ period: 'forever' }]),
-    ]) {
-      expect(call).toBeInstanceOf(WorkerRpcError)
-      expect(call).toMatchObject({ code: 'invalid-request' })
-    }
   })
 
   it('keys a coalescible read by its tag and payload, and never a write', () => {
@@ -113,19 +84,20 @@ describe('DbWorkerClient typed entry points', () => {
     }),
   )
 
-  it.effect('translates a legacy request before supervision and refuses an invalid one locally', () =>
+  it.effect('sends a cancellable typed read and refuses a write before it reaches the worker', () =>
     Effect.gen(function* () {
       const { client, transport } = yield* echoClient
-      const result = yield* Effect.promise(() => client.request('models:addAlias', 'raw', 'known'))
-      expect(result).toEqual({ tag: 'models:addAlias', payload: { model: 'raw', aliasOf: 'known' } })
+      const signal = new AbortController().signal
+      const result = yield* Effect.promise(() => client.callRead(overviewCall('week'), signal))
+      expect(result).toEqual(overviewCall('week'))
       const refused = yield* Effect.promise(() =>
-        client.request('not:an-op').then(
+        client.callRead({ tag: 'models:removeAlias', payload: { model: 'raw' } }, signal).then(
           () => null,
-          error => error,
+          (error: unknown) => error,
         ),
       )
-      expect(refused).toMatchObject({ _tag: 'WorkerRpcError', code: 'invalid-request' })
-      expect(transport.calls).toHaveLength(1)
+      expect(refused).toMatchObject({ message: 'operation is not a database worker read' })
+      expect(transport.calls.map(call => call.tag)).toEqual(['overview:query'])
     }),
   )
 })

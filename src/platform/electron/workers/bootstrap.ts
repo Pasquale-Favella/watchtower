@@ -63,9 +63,12 @@ export function dbWorkerServerProgram(
 ): Effect.Effect<never, unknown> {
   return Effect.scoped(
     Effect.gen(function* () {
-      const appPaths = yield* readAppPathsEffect(init.cacheDir).pipe(
-        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })),
-      )
+      // Main passes its AppConfig paths; only a fixture without them reads the environment here.
+      const appPaths =
+        init.appPaths ??
+        (yield* readAppPathsEffect(init.cacheDir).pipe(
+          Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })),
+        ))
       yield* Effect.sync(() => initAppPaths(appPaths))
 
       const protocol = yield* RpcServer.makeProtocolWorkerRunner.pipe(Effect.provide(NodeWorkerRunner.layer))
@@ -80,6 +83,10 @@ export function dbWorkerServerProgram(
         },
       })
 
+      // The built-in server span stays off: it would run on this program's default
+      // tracer, which drops it. Each request is traced instead inside the worker
+      // runtime (`DbWorkerContext.dispatchEffect`), whose Operational tracer files
+      // `rpc.worker.<tag>` at debug like the main RpcInstrumentation spans.
       return yield* RpcServer.make(WorkerRpcGroup, { disableTracing: true }).pipe(
         Effect.provideService(RpcServer.Protocol, protocol),
         Effect.provide(handlers),

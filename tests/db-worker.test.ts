@@ -113,6 +113,23 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
     }
   })
 
+  it('traces each request in an rpc.worker server span filed at debug by the worker tracer', async () => {
+    dir = tempDataDir()
+    const init = { dbPath: join(dir, 'ledger.db'), dataDir: dir, cacheDir: join(dir, 'cache') }
+    const spans: Array<Record<string, unknown>> = []
+    const sink: OperationalLogSink = {
+      emit: (level, event, fields) => {
+        if (event === 'effect.span') spans.push({ level, ...fields })
+      },
+    }
+    runtime = openEngineRuntime(init.dbPath, sink)
+    ctx = new DbWorkerContext(init, event => events.push(event), { runtime })
+    await ctx.dispatch('currency:list', [])
+    expect(spans.filter(span => span['op'] === 'rpc.worker.currency:list')).toEqual([
+      expect.objectContaining({ level: 'debug', kind: 'server' }),
+    ])
+  })
+
   it('reports an unscanned status on a fresh ledger', async () => {
     const status = (await open().dispatch('store:status', [])) as { scanned: boolean }
     expect(status.scanned).toBe(false)
