@@ -4,6 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 const readerHooks = vi.hoisted(() => ({
@@ -41,7 +42,6 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { calculateCost } from '../src/infrastructure/pricing/models.js'
 import { createQwenProvider } from '../src/infrastructure/provider-adapters/qwen.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
@@ -111,14 +111,16 @@ describe('Qwen Effect provider', () => {
     await writeFile(join(secondChats, 'second.jsonl'), '{}')
 
     const provider = createQwenProvider(projects)
-    const effectSources = await Effect.runPromise(nativeDiscovery(provider)().pipe(Effect.provide(Env.layer)))
+    const effectSources = await Effect.runPromise(nativeDiscovery(provider)().pipe(Effect.provide(ambientAppConfig)))
     expect(effectSources).toEqual([
       { path: join(firstChats, 'first.jsonl'), project: 'repo', provider: 'qwen' },
       { path: join(secondChats, 'second.jsonl'), project: 'plain', provider: 'qwen' },
     ])
     await expect(discoverProviderSessions(provider)).resolves.toEqual(effectSources)
     await expect(
-      Effect.runPromise(nativeDiscovery(createQwenProvider(join(root, 'missing')))().pipe(Effect.provide(Env.layer))),
+      Effect.runPromise(
+        nativeDiscovery(createQwenProvider(join(root, 'missing')))().pipe(Effect.provide(ambientAppConfig)),
+      ),
     ).resolves.toEqual([])
   })
 
@@ -273,7 +275,7 @@ describe('Qwen Effect provider', () => {
     })
     readerHooks.onReaddirStarted = markStarted
     readerHooks.releaseReaddir = () => undefined
-    const fiber = Effect.runFork(nativeDiscovery(createQwenProvider(projects))().pipe(Effect.provide(Env.layer)))
+    const fiber = Effect.runFork(nativeDiscovery(createQwenProvider(projects))().pipe(Effect.provide(ambientAppConfig)))
     await started
 
     let settled = false

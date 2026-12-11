@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const reads = vi.hoisted(() => ({
   home: '',
   paths: [] as string[],
@@ -37,7 +39,6 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import {
   createDevinProvider,
   createDevinScanReads,
@@ -120,7 +121,7 @@ describe('per-scan provider read capabilities', () => {
 
     const firstReads = await Effect.runPromise(createDevinScanReads())
     await Effect.runPromise(
-      discover(provider).pipe(Effect.provideService(DevinScanReads, firstReads), Effect.provide(Env.layer)),
+      discover(provider).pipe(Effect.provideService(DevinScanReads, firstReads), Effect.provide(ambientAppConfig)),
     )
     await Effect.runPromise(
       collect(provider.createSessionParser(source, new Set())).pipe(Effect.provideService(DevinScanReads, firstReads)),
@@ -129,7 +130,7 @@ describe('per-scan provider read capabilities', () => {
 
     const secondReads = await Effect.runPromise(createDevinScanReads())
     await Effect.runPromise(
-      discover(provider).pipe(Effect.provideService(DevinScanReads, secondReads), Effect.provide(Env.layer)),
+      discover(provider).pipe(Effect.provideService(DevinScanReads, secondReads), Effect.provide(ambientAppConfig)),
     )
     expect(reads.paths.filter(path => path === configPath)).toHaveLength(2)
   })
@@ -154,7 +155,7 @@ describe('per-scan provider read capabilities', () => {
 
     const firstReads = await makeScan()
     const found = await Effect.runPromise(
-      discover(provider).pipe(Effect.provideService(KiroScanReads, firstReads), Effect.provide(Env.layer)),
+      discover(provider).pipe(Effect.provideService(KiroScanReads, firstReads), Effect.provide(ambientAppConfig)),
     )
     expect(found).toContainEqual({ path: sessionPath, project: 'project', provider: 'kiro' })
     const [source] = found
@@ -166,7 +167,7 @@ describe('per-scan provider read capabilities', () => {
 
     const secondReads = await makeScan()
     await Effect.runPromise(
-      discover(provider).pipe(Effect.provideService(KiroScanReads, secondReads), Effect.provide(Env.layer)),
+      discover(provider).pipe(Effect.provideService(KiroScanReads, secondReads), Effect.provide(ambientAppConfig)),
     )
     expect(reads.paths.filter(path => path === companionPath)).toHaveLength(2)
   })

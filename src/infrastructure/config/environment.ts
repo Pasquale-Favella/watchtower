@@ -1,7 +1,5 @@
 import * as Config from 'effect/Config'
-import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
-import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import { homedir } from 'os'
@@ -10,30 +8,21 @@ import { join } from 'path'
 /**
  * Two config seams with two different consumers, one file (ADR 0032).
  *
- * 1. `Env` — the **Effect**-only Config service (Wave 3 gateway seam + Wave 4
- *    TTL seam). The live layer resolves `AI_GATEWAY_API_KEY` /
- *    `VERCEL_OIDC_TOKEN` and `WATCHTOWER_PRICING_TTL_HOURS` once per layer
- *    provisioning via Effect `Config` and stores the result as plain values.
- *    Effects read `yield* Env` — they never touch `process.env` directly, so
- *    tests substitute the fake layer with no env mutation and the Effect Clock
- *    (`TestClock`) governs timeouts downstream without interference.
- *    `Env` is for values an Effect consumer can ACTUALLY read. A field no
- *    Effect consumer reads is dead weight here, not a config value.
+ * 1. `AppConfig` (`app-config.ts`) — the **Effect** config service. Effects
+ *    read `yield* AppConfig` and its `secrets` (`AI_GATEWAY_API_KEY` /
+ *    `VERCEL_OIDC_TOKEN`) and `features` (`WATCHTOWER_PRICING_TTL_HOURS`, …)
+ *    sections; they never touch `process.env` directly, so tests substitute a
+ *    fake layer with no env mutation. It replaced the narrower `Env` service.
  *
  *    (pricing-correctness, TTL default.) The Wave 4 TTL parser returned
  *    `Infinity` for absent / unparseable / non-positive input, on the reading
  *    that "unset" meant "the operator opted out of expiry". It meant the
  *    opposite in practice: `Infinity` was the value NOBODY set, so the default
  *    install shipped a pricing cache that could never go stale, and the only
- *    way out was the manual `pricing:refresh` IPC. A machine observed during
- *    that work had a four-day-old cache and no `WATCHTOWER_PRICING_TTL_HOURS`,
- *    so it could not revalidate on its own. The parser now returns a finite
- *    `DEFAULT_PRICING_CACHE_TTL_MS`, and the `Infinity` opt-out is GONE: no
- *    caller in the repo set it and no doc asked for it, so carrying the branch
- *    only left a permanent way for the default install to rot. The cost of
- *    expiry is bounded — `loadPricingEffect` never fails and falls back to the
- *    bundled snapshot (ADR 0010), so an offline machine that loses an expired
- *    cache degrades to shipped prices for that launch instead of throwing.
+ *    way out was the manual `pricing:refresh` IPC. The parser now returns a
+ *    finite `DEFAULT_PRICING_CACHE_TTL_MS`, and the `Infinity` opt-out is
+ *    GONE. The cost of expiry is bounded — `loadPricingEffect` never fails and
+ *    falls back to the bundled snapshot (ADR 0010).
  *
  * 2. `appPaths()` — the **sync** startup snapshot for the ~25 provider-home /
  *    platform-path `process.env` readers. Those readers sit on sync discovery /
@@ -48,7 +37,7 @@ import { join } from 'path'
  * Both seams are built from the small `Config` pieces at the bottom of this file
  * (`pathsConfig`, `gatewayKeyConfig`, `pricingCacheTtlConfig`, …). `AppConfig`
  * (`app-config.ts`) composes the same pieces into the main isolate's one
- * startup config service, and `Env` is a view of it there.
+ * startup config service.
  *
  * Persisted settings stay in the ledger's `LedgerConfig` port — this file is
  * env-only by design (locked: #148 §5.2, restated in `docs/architecture.md`).
@@ -98,7 +87,7 @@ const MS_PER_HOUR: number = 60 * 60 * 1000
  * The on-disk pricing cache (`<cacheDir>/litellm-pricing.json`) is revalidated
  * at most this often. Overridden by `WATCHTOWER_PRICING_TTL_HOURS` (hours, any
  * positive number); consumed by `loadPricingEffect` in
- * `src/infrastructure/pricing/models.ts` as `Env.pricingCacheTtlMs`.
+ * `src/infrastructure/pricing/models.ts` as `AppConfig.features.pricingCacheTtlMs`.
  *
  * 24 hours, deliberately, and it is the same interval the FX rates already use
  * (ADR 0009 caches them "for 24 hours"), so a launch re-fetches at most once a
@@ -123,7 +112,7 @@ export const DEFAULT_PRICING_CACHE_TTL_MS: number = 24 * MS_PER_HOUR
 /**
  * Pure TTL parser: one raw string in, milliseconds out. No I/O, no env read, no
  * `Effect` — the live layer is the only thing that touches `Config`, and
- * `Env.layerWithValues` stays the seam tests inject.
+ * `AppConfig.layerWithValues` stays the seam tests inject.
  *
  * Anything that is not a positive, finite number of hours — absent, empty,
  * unparseable, zero, negative, `Infinity` spelled out — resolves to
@@ -526,7 +515,7 @@ export function resolvePlatformPaths(read: EnvReader): PlatformPaths {
 // today; there is no second source of truth.
 //
 // `initAppPaths` REPLACES the record wholesale (deterministic re-init so tests
-// can re-init per case, mirroring `Env.layerWithValues` fakes). It is
+// can re-init per case, mirroring `AppConfig.layerWithValues` fakes). It is
 // write-once at boot in production: the main isolate initializes from the
 // value the reader already resolved (the documented `WATCHTOWER_CACHE_DIR`
 // override, else `join(dataDir, 'cache')`), the worker initializes from
@@ -678,45 +667,3 @@ export const featuresConfig: Config.Config<FeatureToggles> = Config.all({
     Config.map(value => value?.trim() || undefined),
   ),
 })
-
-/**
- * Exactly the two Effect-reachable values. `codexHome` /
- * `cursorCacheSuppressWrites` were carried here in Wave 8 and are removed: their
- * only readers are sync discovery paths, so no `yield* Env` consumer existed
- * and the fields were dead weight. They live in `AppPaths` now.
- *
- * `pricingCacheTtlMs` arrives from the live layer through
- * {@link resolvePricingCacheTtlMs}, so the live default is
- * {@link DEFAULT_PRICING_CACHE_TTL_MS} and not `Infinity`; the two fakes below
- * pin their own value because they bypass the parser on purpose.
- */
-export class Env extends Context.Service<
-  Env,
-  {
-    readonly vercelGatewayApiKey: Redacted.Redacted<string> | null
-    readonly pricingCacheTtlMs: number
-  }
->()('watchtower/env/Env') {
-  /** The pieces cannot fail (see "Config pieces"), so a failure here is a defect. */
-  static readonly layer: Layer.Layer<Env> = Layer.effect(
-    Env,
-    Effect.map(Config.all({ secrets: secretsConfig, features: featuresConfig }), ({ secrets, features }) =>
-      Env.of({ vercelGatewayApiKey: secrets.vercelGatewayApiKey, pricingCacheTtlMs: features.pricingCacheTtlMs }),
-    ).pipe(Effect.orDie),
-  )
-
-  static readonly layerWithValues = (values: Env['Service']): Layer.Layer<Env> => Layer.succeed(Env, Env.of(values))
-
-  /**
-   * The gateway-key-only convenience fake, for consumers that never touch the
-   * pricing cache. Its `Infinity` is a hand-pinned value, NOT the default: a
-   * gateway-key consumer does not want expiry semantics either way, and
-   * threading the real default through here would couple this fake to a number
-   * it has no reason to assert on.
-   */
-  static readonly layerWithGatewayKey = (vercelGatewayApiKey: string | null): Layer.Layer<Env> =>
-    Env.layerWithValues({
-      vercelGatewayApiKey: vercelGatewayApiKey === null ? null : Redacted.make(vercelGatewayApiKey),
-      pricingCacheTtlMs: Infinity,
-    })
-}

@@ -5,7 +5,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { createLingTaiTuiProvider } from '../src/infrastructure/provider-adapters/lingtai-tui.js'
 import type {
   ParsedProviderCall,
@@ -13,7 +13,7 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import { ambientAppConfig } from './support/app-config.js'
 
 const tempDirs: string[] = []
 
@@ -45,7 +45,7 @@ function makeAgent(home: string, folder: string, manifest: unknown, lines: strin
 
 function nativeDiscovery(provider: Provider): Promise<SessionSource[]> {
   if (!provider.discoverSessionsEffect) throw new Error('LingTai native discovery is unavailable')
-  return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer)))
+  return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig)))
 }
 
 function nativeCalls(parser: SessionParser): Promise<ParsedProviderCall[]> {

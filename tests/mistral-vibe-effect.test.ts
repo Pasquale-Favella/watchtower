@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const hooks = vi.hoisted(() => ({ readerEvents: [] as string[] }))
 
 vi.mock('fs', async importOriginal => {
@@ -23,7 +25,6 @@ vi.mock('fs', async importOriginal => {
 
 import { mkdir, writeFile } from 'node:fs/promises'
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createMistralVibeProvider } from '../src/infrastructure/provider-adapters/mistral-vibe.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
@@ -47,7 +48,7 @@ async function writeSession(path: string, metadata: unknown, messages: string[])
 
 function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Mistral Vibe Effect discovery is unavailable')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 function parser(path: string, seen = new Set<string>()): SessionParser {

@@ -3,11 +3,11 @@
  *
  * The db-worker isolate used to have NO composition root: `context.ts` provided
  * layers inside each call site (`performScan`, `startBackgroundFx`,
- * `currency:set`, `pricing:refresh`), so `Env.layer` was rebuilt on every scan
+ * `currency:set`, `pricing:refresh`), so `ambientAppConfig` was rebuilt on every scan
  * and nothing was a memoised singleton. The consequences were measurable and
  * are what this file pins:
  *
- *  1. `Env.layer` is constructed EXACTLY ONCE per worker lifetime — proven with
+ *  1. `ambientAppConfig` is constructed EXACTLY ONCE per worker lifetime — proven with
  *     a counting fake layer, not asserted. This is `ManagedRuntime`'s memoised
  *     build, so the property is worth proving rather than assuming.
  *  2. `context.ts` builds no service layers at its call sites. Its one service
@@ -21,7 +21,7 @@
  *  4. the operational Effect logger is installed in a production root (F14: it was
  *     referenced only by `tests/operational-log.test.ts`).
  *
- * Fakes come from the existing seams — `Env.layerWithValues`,
+ * Fakes come from the existing seams — `appConfigWithValues`,
  * `HttpFetch.layerWithFetch`, `OperationalLog.layerWithSink`,
  * `FxRates.layerWithRates` — so no `process.env` is mutated anywhere in this
  * file.
@@ -43,7 +43,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ExportFiles } from '../src/core/ports/export-files.js'
 import { GatewayReports } from '../src/core/ports/gateway-reports.js'
 import { CommandRunner } from '../src/core/ports/process.js'
-import { Env } from '../src/infrastructure/config/environment.js'
+import { AppConfig } from '../src/infrastructure/config/app-config.js'
+import { appPaths } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { OperationalLog, type OperationalLogSink } from '../src/infrastructure/logging/operational-log.js'
 import { NodePlatformLive } from '../src/infrastructure/platform/platform-live.js'
@@ -57,6 +58,7 @@ import {
 } from '../src/infrastructure/runtime/engine-runtime.js'
 import { LedgerConfig, LedgerIngest, LedgerQueries } from '../src/infrastructure/sqlite/ledger-repository.js'
 import { DbWorkerContext } from '../src/platform/electron/workers/context.js'
+import { appConfigWithValues } from './support/app-config.js'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -145,7 +147,7 @@ function worker<Overrides extends EngineOverrides = never>(layerFor?: () => Laye
   return ctx
 }
 
-describe('WorkerLive: Env is constructed once per worker lifetime', () => {
+describe('WorkerLive: AppConfig is constructed once per worker lifetime', () => {
   it('the worker GatewayReports adapter captures substituted HTTP and environment services once', async () => {
     const dir = tempDir()
     const builds: string[] = []
@@ -153,10 +155,14 @@ describe('WorkerLive: Env is constructed once per worker lifetime', () => {
     const results = [{ day: '2026-01-05', model: 'test-model', total_cost: 2 }]
     const overrides = Layer.mergeAll(
       Layer.effect(
-        Env,
+        AppConfig,
         Effect.sync(() => {
           builds.push('env')
-          return Env.of({ vercelGatewayApiKey: Redacted.make('root-test-key'), pricingCacheTtlMs: Infinity })
+          return AppConfig.of({
+            paths: appPaths(),
+            secrets: { vercelGatewayApiKey: Redacted.make('root-test-key') },
+            features: { pricingCacheTtlMs: Infinity },
+          })
         }),
       ),
       HttpFetch.layerWithFetch((async (_input, init) => {
@@ -186,13 +192,17 @@ describe('WorkerLive: Env is constructed once per worker lifetime', () => {
     }
   })
 
-  it('a counting Env layer is built exactly once no matter how many arms run', async () => {
+  it('a counting AppConfig layer is built exactly once no matter how many arms run', async () => {
     let builds = 0
     const countingEnv = Layer.effect(
-      Env,
+      AppConfig,
       Effect.sync(() => {
         builds += 1
-        return Env.of({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })
+        return AppConfig.of({
+          paths: appPaths(),
+          secrets: { vercelGatewayApiKey: null },
+          features: { pricingCacheTtlMs: Infinity },
+        })
       }),
     )
     const ctx = worker(() =>
@@ -213,7 +223,7 @@ describe('WorkerLive: Env is constructed once per worker lifetime', () => {
     // already built here — once, for the whole worker lifetime.
     expect(builds).toBe(1)
     // Every subsequent arm reuses that instance. This is the memoisation the
-    // old per-call `Effect.provide` could not provide: it rebuilt `Env` on
+    // old per-call `Effect.provide` could not provide: it rebuilt the config on
     // every scan, every FX tick, and every FX/currency dispatch.
     await ctx.dispatch('cadence:get', [])
     await ctx.dispatch('cadence:set', ['5m'])
@@ -232,19 +242,19 @@ describe('WorkerLive: Env is constructed once per worker lifetime', () => {
     const services: Layer.Layer<EngineServices, SqlError, never> = live
     const resolved = await Effect.runPromise(
       Effect.gen(function* () {
-        const env = yield* Env
+        const config = yield* AppConfig
         const log = yield* OperationalLog
         const http = yield* HttpFetch
         const rates = yield* FxRates
         return {
-          gateway: env.vercelGatewayApiKey,
-          ttl: env.pricingCacheTtlMs,
+          gateway: config.secrets.vercelGatewayApiKey,
+          ttl: config.features.pricingCacheTtlMs,
           services: [log, http, rates].length,
         }
       }).pipe(Effect.provide(services)),
     )
     removeTempDir(dir)
-    // `Env`'s two live values are env-derived, so assert their TYPES and the
+    // The two live config values are env-derived, so assert their TYPES and the
     // real parser default rather than a value this test cannot control without
     // mutating `process.env` (which no test here may do).
     expect(typeof resolved.ttl).toBe('number')
@@ -270,7 +280,7 @@ describe('WorkerLive: a substituted layer reaches a dispatch arm', () => {
     const writes: string[] = []
     const ctx = worker(() =>
       Layer.mergeAll(
-        Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
+        appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
         OperationalLog.layer,
         HttpFetch.layerWithFetch(okFetch({ rates: { EUR: 0.9 } })),
         // Currency writes resolve FxRates from the worker graph, so replacing
@@ -297,7 +307,7 @@ describe('WorkerLive: a substituted layer reaches a dispatch arm', () => {
     const seen: string[] = []
     const ctx = worker(() =>
       Layer.mergeAll(
-        Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
+        appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
         OperationalLog.layer,
         HttpFetch.layerWithFetch(((input: RequestInfo | URL) => {
           seen.push(String(input))
@@ -325,7 +335,7 @@ describe('WorkerLive: a substituted layer reaches a dispatch arm', () => {
     const { sink, records } = recordingSink()
     const ctx = worker(() =>
       Layer.mergeAll(
-        Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
+        appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
         OperationalLog.layerWithSink(sink),
         HttpFetch.layerWithFetch(okFetch({})),
         FxRates.layerWithRates({
@@ -503,7 +513,7 @@ describe('F12/ADR 0032 §A3: WorkerLive supplies the three ledger ports', () => 
       const ports = await runtime.runPromise(
         Effect.gen(function* () {
           const [env, log, http, rates, ing, qry, cfg] = yield* Effect.all([
-            Env,
+            AppConfig,
             OperationalLog,
             HttpFetch,
             FxRates,
@@ -566,7 +576,7 @@ describe('F12/ADR 0032 §A3: WorkerLive supplies the three ledger ports', () => 
     })
     const ctx = worker(() =>
       Layer.mergeAll(
-        Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
+        appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
         OperationalLog.layer,
         HttpFetch.layerWithFetch(okFetch({})),
         // The three ports are substitutable at the SAME seam as every other

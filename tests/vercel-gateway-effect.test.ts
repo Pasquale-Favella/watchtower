@@ -6,7 +6,7 @@ import * as TestClock from 'effect/testing/TestClock'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { DateRange } from '../src/core/domain/observations/types.js'
-import { Env, resolveGatewayKey } from '../src/infrastructure/config/environment.js'
+import { resolveGatewayKey } from '../src/infrastructure/config/environment.js'
 import { HttpFetch, worstCaseRetryWindowMs } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import type { SessionParser } from '../src/infrastructure/provider-adapters/types.js'
@@ -17,6 +17,7 @@ import {
 } from '../src/infrastructure/provider-adapters/vercel-gateway.js'
 import { deferred } from './helpers/deferred.js'
 import { runEffectTest, runWithTestClockWindow } from './helpers/run-effect-test.js'
+import { appConfigWithGatewayKey, appConfigWithValues } from './support/app-config.js'
 
 const RANGE: DateRange = {
   start: new Date('2026-01-01T00:00:00.000Z'),
@@ -36,7 +37,7 @@ function runEffect(dateRange: DateRange, fetchImpl: typeof fetch, gatewayKey: st
   return Effect.runPromise(
     fetchVercelGatewayReportEffect(dateRange).pipe(
       Effect.provide(HttpFetch.layerWithFetch(fetchImpl)),
-      Effect.provide(Env.layerWithGatewayKey(gatewayKey)),
+      Effect.provide(appConfigWithGatewayKey(gatewayKey)),
     ),
   )
 }
@@ -100,7 +101,7 @@ describe('fetchVercelGatewayReportEffect (Effect-native gateway boundary)', () =
       fetchVercelGatewayReportEffect(RANGE).pipe(
         Effect.provide(HttpFetch.layerWithFetch(fakeJsonFetch(200, { results }))),
         Effect.provide(
-          Env.layerWithValues({
+          appConfigWithValues({
             vercelGatewayApiKey: Redacted.make('test-key'),
             pricingCacheTtlMs: Infinity,
           }),
@@ -144,7 +145,7 @@ describe('fetchVercelGatewayReportEffect (Effect-native gateway boundary)', () =
         return yield* runWithTestClockWindow(
           fetchVercelGatewayReportEffect(RANGE).pipe(
             Effect.provide(HttpFetch.layerWithFetch(neverFetch())),
-            Effect.provide(Env.layerWithGatewayKey('test-key')),
+            Effect.provide(appConfigWithGatewayKey('test-key')),
           ),
           yield* worstCaseRetryWindowMs(8_000),
         )
@@ -200,14 +201,14 @@ describe('Vercel Gateway native discovery', () => {
 
   it('no-key returns [] with zero fetch and zero process.env mutation', async () => {
     const rows = await runWithGuardedFetch(() =>
-      Effect.runPromise(vercelGateway.discoverSessionsEffect().pipe(Effect.provide(Env.layerWithGatewayKey(null)))),
+      Effect.runPromise(vercelGateway.discoverSessionsEffect().pipe(Effect.provide(appConfigWithGatewayKey(null)))),
     )
     expect(rows).toEqual([])
   })
 
-  it('keyed discovery returns the gateway source via fake Env layer', async () => {
+  it('keyed discovery returns the gateway source via fake AppConfig layer', async () => {
     const rows = await Effect.runPromise(
-      vercelGateway.discoverSessionsEffect().pipe(Effect.provide(Env.layerWithGatewayKey('test-key'))),
+      vercelGateway.discoverSessionsEffect().pipe(Effect.provide(appConfigWithGatewayKey('test-key'))),
     )
     expect(rows).toEqual([
       { path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' },
@@ -222,7 +223,7 @@ describe('Vercel Gateway native parser stream', () => {
     const fetchReport = (range: DateRange) =>
       fetchVercelGatewayReportEffect(range).pipe(
         Effect.provide(HttpFetch.layerWithFetch(fetcher)),
-        Effect.provide(Env.layerWithGatewayKey('standalone-key')),
+        Effect.provide(appConfigWithGatewayKey('standalone-key')),
       )
     const parser = vercelGateway.createSessionParser(
       { path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' },
@@ -238,7 +239,7 @@ describe('Vercel Gateway native parser stream', () => {
     expect(parsed[0]).toMatchObject({ model: 'openai/gpt-4o', costUSD: 1.5, timestamp: '2026-01-05T12:00:00.000Z' })
     await expect(
       Effect.runPromise(
-        vercelGateway.discoverSessionsEffect().pipe(Effect.provide(Env.layerWithGatewayKey('standalone-key'))),
+        vercelGateway.discoverSessionsEffect().pipe(Effect.provide(appConfigWithGatewayKey('standalone-key'))),
       ),
     ).resolves.toEqual([{ path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' }])
   })

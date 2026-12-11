@@ -511,7 +511,7 @@ export class DbWorkerContext {
       /** Pricing-table live refresh. NOTE: the pricing table is module-level
        * in-memory state (pipeline/models.ts), so the refresh MUST run on the
        * thread that scans — this worker — or it would update a copy nothing
-       * reads. `HttpFetch` and `Env` come from the worker runtime, so a test can
+       * reads. `HttpFetch` and `AppConfig` come from the worker runtime, so a test can
        * substitute either without touching this arm; the `{ok:true}` /
        * `{ok:false, error}` envelopes are unchanged. */
       case 'pricing:refresh': {

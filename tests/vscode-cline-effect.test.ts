@@ -7,13 +7,13 @@ import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createClineProvider } from '../src/infrastructure/provider-adapters/cline.js'
 import { createIBMBobProvider } from '../src/infrastructure/provider-adapters/ibm-bob.js'
 import { createKiloCodeProvider } from '../src/infrastructure/provider-adapters/kilo-code.js'
 import { createRooCodeProvider } from '../src/infrastructure/provider-adapters/roo-code.js'
 import type { Provider, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { createClineParser } from '../src/infrastructure/provider-adapters/vscode-cline-parser.js'
+import { ambientAppConfig } from './support/app-config.js'
 
 const tempDirs: string[] = []
 
@@ -38,7 +38,7 @@ function makeTask(baseDir: string, taskId: string, messages: unknown[], history:
 
 function nativeDiscovery(provider: Provider): Promise<SessionSource[]> {
   if (!provider.discoverSessionsEffect) throw new Error(`${provider.name} has no native discovery`)
-  return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer)))
+  return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig)))
 }
 
 describe('VS Code Cline family Effect provider', () => {
@@ -82,8 +82,8 @@ describe('VS Code Cline family Effect provider', () => {
     const stream = parser.parseStream(Effect.sync(onUnparsedCall))
     expect(calculateCost).not.toHaveBeenCalled()
     expect(seen).toEqual(new Set())
-    const calls = await Effect.runPromise(Stream.runCollect(stream).pipe(Effect.provide(Env.layer))).then(result =>
-      Array.from(result),
+    const calls = await Effect.runPromise(Stream.runCollect(stream).pipe(Effect.provide(ambientAppConfig))).then(
+      result => Array.from(result),
     )
 
     expect(calls).toEqual([
@@ -168,7 +168,7 @@ describe('VS Code Cline family Effect provider', () => {
     if (!parser.parseStream) throw new Error('Cline parser has no native Stream')
 
     const exit = await Effect.runPromiseExit(
-      Stream.runCollect(parser.parseStream(Effect.sync(onUnparsedCall))).pipe(Effect.provide(Env.layer)),
+      Stream.runCollect(parser.parseStream(Effect.sync(onUnparsedCall))).pipe(Effect.provide(ambientAppConfig)),
     )
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
@@ -198,7 +198,9 @@ describe('VS Code Cline family Effect provider', () => {
     )
     if (!parser.parseStream) throw new Error('Cline parser has no native Stream')
 
-    const exit = await Effect.runPromiseExit(Stream.runCollect(parser.parseStream()).pipe(Effect.provide(Env.layer)))
+    const exit = await Effect.runPromiseExit(
+      Stream.runCollect(parser.parseStream()).pipe(Effect.provide(ambientAppConfig)),
+    )
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBe(pricingError)
   })

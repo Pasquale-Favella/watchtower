@@ -1,9 +1,9 @@
 import * as Effect from 'effect/Effect'
 import type * as FileSystem from 'effect/FileSystem'
 
-import type { Env } from '@/infrastructure/config/environment.js'
-import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { isScanAbortedError, type ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import type { AppConfig } from '@/infrastructure/config/app-config.js'
+import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { claude } from '@/infrastructure/provider-adapters/claude.js'
 import { cline } from '@/infrastructure/provider-adapters/cline.js'
 import { codebuff } from '@/infrastructure/provider-adapters/codebuff.js'
@@ -158,7 +158,7 @@ const warnedDiscoveryFailures = new Set<string>()
 export const safeDiscoverSessionsEffect = Effect.fnUntraced(function* (
   provider: DiscoverableProvider<FileSystem.FileSystem>,
   context: DiscoveryContext = {},
-): Effect.fn.Return<SessionSource[], ScanAbortedError, Env | FileSystem.FileSystem> {
+): Effect.fn.Return<SessionSource[], ScanAbortedError, AppConfig | FileSystem.FileSystem> {
   const discovered = yield* Effect.result(provider.discoverSessionsEffect(context))
   if (discovered._tag === 'Success') return discovered.success
   if (isScanAbortedError(discovered.failure)) return yield* Effect.fail(discovered.failure)
@@ -175,7 +175,7 @@ export const discoverAllSessionsEffect = Effect.fnUntraced(function* (
   // the helper. Defaults to the real registry.
   providerList?: DiscoverableProvider<FileSystem.FileSystem>[],
   context: DiscoveryContext = {},
-): Effect.fn.Return<SessionSource[], Error, Env | FileSystem.FileSystem> {
+): Effect.fn.Return<SessionSource[], Error, AppConfig | FileSystem.FileSystem> {
   const allProviders = providerList ?? (yield* getAllProvidersEffect())
   const filtered =
     providerFilter && providerFilter !== 'all' ? allProviders.filter(p => p.name === providerFilter) : allProviders

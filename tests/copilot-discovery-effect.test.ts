@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const fileHooks = vi.hoisted(() => ({ oversizePath: null as string | null, readPaths: [] as string[] }))
 
 vi.mock('fs/promises', async importOriginal => {
@@ -25,7 +27,7 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { appPaths, Env } from '../src/infrastructure/config/environment.js'
+import { appPaths } from '../src/infrastructure/config/environment.js'
 import { createCopilotProvider } from '../src/infrastructure/provider-adapters/copilot.js'
 import type { Provider, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 
@@ -43,7 +45,7 @@ afterEach(() => {
 
 function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Copilot Effect discovery is unavailable')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 async function makeFile(path: string, contents = ''): Promise<void> {

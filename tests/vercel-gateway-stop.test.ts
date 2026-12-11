@@ -11,12 +11,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import type { DateRange } from '../src/core/domain/observations/types.js'
 import { GatewayReports } from '../src/core/ports/gateway-reports.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import { vercelGateway } from '../src/infrastructure/provider-adapters/vercel-gateway.js'
 import { GatewayReportsLive } from '../src/infrastructure/services/gateway-reports-live.js'
 import { deferred } from './helpers/deferred.js'
+import { appConfigWithGatewayKey } from './support/app-config.js'
 
 const RANGE: DateRange = {
   start: new Date('2026-01-01T00:00:00.000Z'),
@@ -91,7 +91,7 @@ function localFetch(serverUrl: string) {
 }
 
 function gatewayRuntime(fetchImpl: typeof fetch): ManagedRuntime.ManagedRuntime<GatewayReports, never> {
-  const dependencies = Layer.mergeAll(HttpFetch.layerWithFetch(fetchImpl), Env.layerWithGatewayKey('test-key'))
+  const dependencies = Layer.mergeAll(HttpFetch.layerWithFetch(fetchImpl), appConfigWithGatewayKey('test-key'))
   return ManagedRuntime.make(GatewayReportsLive.pipe(Layer.provideMerge(dependencies)))
 }
 

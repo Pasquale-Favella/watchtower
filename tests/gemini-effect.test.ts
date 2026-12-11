@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import { ambientAppConfig } from './support/app-config.js'
 
 const nativeIo = vi.hoisted(() => ({
   onReadStarted: undefined as (() => void) | undefined,
@@ -297,7 +297,7 @@ describe('Gemini Effect provider', () => {
     await writeFile(join(chats, 'other.json'), '{}')
 
     const sources = await Effect.runPromise(
-      nativeDiscovery(createGeminiProvider(root))().pipe(Effect.provide(Env.layer)),
+      nativeDiscovery(createGeminiProvider(root))().pipe(Effect.provide(ambientAppConfig)),
     )
 
     expect(sources).toEqual([

@@ -1,12 +1,12 @@
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Effect from 'effect/Effect'
 
-import { Env } from '../../src/infrastructure/config/environment.js'
+import type { DateRange, ProjectSummary } from '../../src/core/domain/observations/types.js'
 import { HttpFetch } from '../../src/infrastructure/ingestion/fetch-utils.js'
 import { type DeltaHandler, parseAllSessionsEffect } from '../../src/infrastructure/ingestion/parser.js'
 import type { ProviderScanServices } from '../../src/infrastructure/provider-adapters/types.js'
-import type { DateRange, ProjectSummary } from '../../src/core/domain/observations/types.js'
 import type { ScanDelta } from '../../src/shared/schemas/scan.js'
+import { ambientAppConfig } from '../support/app-config.js'
 
 type PromiseDeltaHandler = (delta: ScanDelta, pricing?: Parameters<DeltaHandler>[1]) => void | Promise<void>
 
@@ -42,7 +42,7 @@ export function runParseAllSessionsForTest(
 
   return Effect.runPromise(
     parseAllSessionsEffect(dateRange, providerFilter, nativeDelta, onUnparsed, services).pipe(
-      Effect.provide(Env.layer),
+      Effect.provide(ambientAppConfig),
       Effect.provide(HttpFetch.layerWithFetch(globalThis.fetch)),
       Effect.provide(NodeFileSystem.layer),
     ),

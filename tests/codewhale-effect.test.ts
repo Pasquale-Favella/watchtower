@@ -6,6 +6,8 @@ import { Cause, Effect, Exit, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const nativeIo = vi.hoisted(() => ({
   opens: [] as string[],
   prefixReads: [] as string[],
@@ -70,7 +72,7 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { createCodeWhaleProvider } from '../src/infrastructure/provider-adapters/codewhale.js'
 import type {
   Provider,
@@ -78,7 +80,6 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
 
@@ -122,7 +123,7 @@ async function writeSession(path: string, metadata: Record<string, unknown>, mes
 function nativeDiscovery(provider: Provider): (context?: ProviderScanContext) => Effect.Effect<SessionSource[], Error> {
   const discover = provider.discoverSessionsEffect
   if (!discover) throw new Error('CodeWhale native discovery is unavailable')
-  return context => discover(context).pipe(Effect.provide(Env.layer))
+  return context => discover(context).pipe(Effect.provide(ambientAppConfig))
 }
 
 function nativeStream(parser: SessionParser): NonNullable<SessionParser['parseStream']> {

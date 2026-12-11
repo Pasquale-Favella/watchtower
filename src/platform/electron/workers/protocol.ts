@@ -23,7 +23,7 @@ export interface DbWorkerData {
    * The worker installs it as its path snapshot instead of reading the
    * environment again. Absent only in tests and fixtures, which fall back to a
    * local read rooted at `cacheDir`. Secrets and feature switches are not
-   * carried: the worker reads them from its own environment (`Env.layer`). */
+   * carried: the worker reads them from its own environment (`AppConfig.layerWithPaths`). */
   appPaths?: AppPaths
 }
 

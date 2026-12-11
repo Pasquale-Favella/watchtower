@@ -1,10 +1,10 @@
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 
-import type { Env } from '@/infrastructure/config/environment.js'
+import type { ProjectSummary } from '@/core/domain/observations/types.js'
+import type { AppConfig } from '@/infrastructure/config/app-config.js'
 import { acquireCacheRefreshLockEffect, type RefreshLockHandle } from '@/infrastructure/ingestion/cache-refresh-lock.js'
 import type { SessionCache } from '@/infrastructure/ingestion/session-cache.js'
-import type { ProjectSummary } from '@/core/domain/observations/types.js'
 
 export type CacheRefreshParseOptions = {
   readonly readOnly?: boolean
@@ -16,7 +16,7 @@ type CacheRefreshCoordinatorOptions = {
   readonly parse: (
     cache: SessionCache,
     options: CacheRefreshParseOptions,
-  ) => Effect.Effect<ProjectSummary[], Error, Env | FileSystem.FileSystem>
+  ) => Effect.Effect<ProjectSummary[], Error, AppConfig | FileSystem.FileSystem>
   readonly loadLatest: () => Effect.Effect<SessionCache, Error, FileSystem.FileSystem>
   readonly isRefreshFallbackError: (error: Error) => boolean
 }
@@ -24,7 +24,7 @@ type CacheRefreshCoordinatorOptions = {
 /** Own the warm-cache lock, authoritative reload, fallback parse, and release. */
 export const coordinateCacheRefreshEffect = Effect.fnUntraced(function* (
   options: CacheRefreshCoordinatorOptions,
-): Effect.fn.Return<ProjectSummary[], Error, Env | FileSystem.FileSystem> {
+): Effect.fn.Return<ProjectSummary[], Error, AppConfig | FileSystem.FileSystem> {
   const { priorSnapshot, parse, loadLatest, isRefreshFallbackError } = options
   return yield* Effect.uninterruptibleMask(restore =>
     restore(acquireCacheRefreshLockEffect()).pipe(

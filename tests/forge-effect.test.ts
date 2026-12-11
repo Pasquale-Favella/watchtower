@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const nativeDb = vi.hoisted(() => ({
   closed: 0,
   queryError: undefined as Error | undefined,
@@ -40,14 +42,13 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { createForgeProvider } from '../src/infrastructure/provider-adapters/forge.js'
 import type {
   ProviderScanContext,
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 let directory = ''
@@ -95,7 +96,7 @@ function nativeDiscovery(path: string, context?: ProviderScanContext) {
   const provider = createForgeProvider(path)
   const discover = provider.discoverSessionsEffect
   if (!discover) throw new Error('Forge native discovery is unavailable')
-  return discover(context).pipe(Effect.provide(Env.layer))
+  return discover(context).pipe(Effect.provide(ambientAppConfig))
 }
 
 function assistant(callId: string, model = 'fixture-model'): unknown {

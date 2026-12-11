@@ -5,6 +5,8 @@ import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const hooks = vi.hoisted(() => ({
   afterRead: undefined as (() => void) | undefined,
   finalized: false,
@@ -24,7 +26,6 @@ vi.mock('../src/infrastructure/ingestion/fs-utils.js', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createOmpProvider, createPiProvider } from '../src/infrastructure/provider-adapters/pi.js'
 import type { ProviderScanContext, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
@@ -62,7 +63,7 @@ async function collect(source: SessionSource, provider = createPiProvider(root))
 function discover(provider: ReturnType<typeof createPiProvider>, context?: ProviderScanContext) {
   const discoverEffect = provider.discoverSessionsEffect
   if (!discoverEffect) throw new Error('Pi provider is missing native discovery')
-  return Effect.runPromise(discoverEffect(context).pipe(Effect.provide(Env.layer)))
+  return Effect.runPromise(discoverEffect(context).pipe(Effect.provide(ambientAppConfig)))
 }
 
 describe('Pi and OMP Effect workflows', () => {

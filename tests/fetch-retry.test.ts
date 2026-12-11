@@ -32,13 +32,7 @@ import type { SqlError } from 'effect/sql/SqlError'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { Env } from '../src/infrastructure/config/environment.js'
-import {
-  type ActiveCurrency,
-  FX_CACHE_TTL_MS,
-  FxRates,
-  refreshFxRateWithRates,
-} from '../src/infrastructure/pricing/fx.js'
+import type { DateRange } from '../src/core/domain/observations/types.js'
 import {
   fetchJsonWithRetry,
   HttpFetch,
@@ -49,13 +43,19 @@ import {
   worstCaseRetryWindowMs,
 } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
+import {
+  type ActiveCurrency,
+  FX_CACHE_TTL_MS,
+  FxRates,
+  refreshFxRateWithRates,
+} from '../src/infrastructure/pricing/fx.js'
 import { PricingRefreshError, refreshPricingNowEffect } from '../src/infrastructure/pricing/models.js'
 import {
   fetchVercelGatewayReportEffect,
   type ReportRow,
 } from '../src/infrastructure/provider-adapters/vercel-gateway.js'
-import type { DateRange } from '../src/core/domain/observations/types.js'
 import type { CurrencyRate } from '../src/shared/schemas/ledger.js'
+import { appConfigWithGatewayKey, appConfigWithValues } from './support/app-config.js'
 
 const RANGE: DateRange = {
   start: new Date('2026-01-01T00:00:00.000Z'),
@@ -307,7 +307,7 @@ describe('response body transport participates in the shared retry policy', () =
       const rows = yield* joinAfterAdvance(
         fetchVercelGatewayReportEffect(RANGE).pipe(
           Effect.provide(HttpFetch.layerWithFetch(down.fetch)),
-          Effect.provide(Env.layerWithGatewayKey('test-key')),
+          Effect.provide(appConfigWithGatewayKey('test-key')),
         ),
         RETRY_ENVELOPE_MS,
       )
@@ -466,7 +466,7 @@ describe('refreshPricingNowEffect + transient retry', () => {
           .pipe(Effect.provide(NodeFileSystem.layer))
           .pipe(
             Effect.provide(HttpFetch.layerWithFetch(down.fetch)),
-            Effect.provide(Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
+            Effect.provide(appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
             Effect.flip,
           ),
         RETRY_ENVELOPE_MS,
@@ -484,7 +484,7 @@ describe('refreshPricingNowEffect + transient retry', () => {
         .pipe(Effect.provide(NodeFileSystem.layer))
         .pipe(
           Effect.provide(HttpFetch.layerWithFetch(down.fetch)),
-          Effect.provide(Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
+          Effect.provide(appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
           Effect.flip,
         ),
     )
@@ -500,7 +500,7 @@ describe('refreshPricingNowEffect + transient retry', () => {
         .pipe(Effect.provide(NodeFileSystem.layer))
         .pipe(
           Effect.provide(HttpFetch.layerWithFetch(bad.fetch)),
-          Effect.provide(Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
+          Effect.provide(appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
           Effect.flip,
         ),
     )
@@ -521,7 +521,7 @@ describe('fetchVercelGatewayReportEffect + transient retry', () => {
       joinAfterAdvance(
         fetchVercelGatewayReportEffect(RANGE).pipe(
           Effect.provide(HttpFetch.layerWithFetch(down.fetch)),
-          Effect.provide(Env.layerWithGatewayKey('test-key')),
+          Effect.provide(appConfigWithGatewayKey('test-key')),
         ),
         RETRY_ENVELOPE_MS,
       ).pipe(Effect.provide(TestClock.layer())),
@@ -538,7 +538,7 @@ describe('fetchVercelGatewayReportEffect + transient retry', () => {
     const rows = await Effect.runPromise(
       fetchVercelGatewayReportEffect(RANGE).pipe(
         Effect.provide(HttpFetch.layerWithFetch(down.fetch)),
-        Effect.provide(Env.layerWithGatewayKey('test-key')),
+        Effect.provide(appConfigWithGatewayKey('test-key')),
       ),
     )
     expect(down.calls()).toBe(1)
@@ -551,7 +551,7 @@ describe('fetchVercelGatewayReportEffect + transient retry', () => {
     const rows: ReportRow[] = await Effect.runPromise(
       fetchVercelGatewayReportEffect(RANGE).pipe(
         Effect.provide(HttpFetch.layerWithFetch(bad.fetch)),
-        Effect.provide(Env.layerWithGatewayKey('test-key')),
+        Effect.provide(appConfigWithGatewayKey('test-key')),
       ),
     )
     expect(bad.calls()).toBe(1)
@@ -570,7 +570,7 @@ describe('fetchVercelGatewayReportEffect + transient retry', () => {
       joinAfterAdvance(
         fetchVercelGatewayReportEffect(RANGE).pipe(
           Effect.provide(HttpFetch.layerWithFetch(flaky)),
-          Effect.provide(Env.layerWithGatewayKey('test-key')),
+          Effect.provide(appConfigWithGatewayKey('test-key')),
         ),
         RETRY_ENVELOPE_MS,
       ).pipe(Effect.provide(TestClock.layer())),
@@ -626,7 +626,7 @@ describe('the timeout reason is retried, then degrades exactly as it did before'
           .pipe(Effect.provide(NodeFileSystem.layer))
           .pipe(
             Effect.provide(HttpFetch.layerWithFetch(hang.fetch)),
-            Effect.provide(Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
+            Effect.provide(appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
             Effect.flip,
           ),
         2_000,
@@ -643,7 +643,7 @@ describe('the timeout reason is retried, then degrades exactly as it did before'
       joinAfterAdvance(
         fetchVercelGatewayReportEffect(RANGE).pipe(
           Effect.provide(HttpFetch.layerWithFetch(hang.fetch)),
-          Effect.provide(Env.layerWithGatewayKey('test-key')),
+          Effect.provide(appConfigWithGatewayKey('test-key')),
         ),
         25_000,
       ).pipe(Effect.provide(TestClock.layer())),

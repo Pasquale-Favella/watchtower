@@ -8,6 +8,8 @@ import { Cause, Effect, Exit, Fiber, Option, Stream } from 'effect'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const sqliteState = vi.hoisted(() => ({
   closeCount: 0,
   openError: undefined as Error | undefined,
@@ -43,7 +45,7 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { type AppPaths, Env } from '../src/infrastructure/config/environment.js'
+import { type AppPaths } from '../src/infrastructure/config/environment.js'
 import { createGooseProvider, getGooseDbPath } from '../src/infrastructure/provider-adapters/goose.js'
 import type { ParsedProviderCall, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
 
@@ -114,7 +116,7 @@ function nativeStream(value: SessionParser): NonNullable<SessionParser['parseStr
 function nativeDiscovery(provider: ReturnType<typeof createGooseProvider>) {
   const discover = provider.discoverSessionsEffect
   if (!discover) throw new Error('Goose native discovery is unavailable')
-  return discover().pipe(Effect.provide(Env.layer))
+  return discover().pipe(Effect.provide(ambientAppConfig))
 }
 
 function pricing(calculateCost: ScanPricing['calculateCost']): ScanPricing {

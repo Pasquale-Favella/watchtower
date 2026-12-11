@@ -6,13 +6,13 @@ import * as Stream from 'effect/Stream'
 import { afterEach, vi } from 'vitest'
 
 import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import { discoverAllSessionsEffect, safeDiscoverSessionsEffect } from '../src/infrastructure/provider-adapters/index.js'
 import type { Provider, ProviderScanContext, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
 import { deferred } from './helpers/deferred.js'
+import { appConfigWithGatewayKey } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 function provider(name: string, discoverSessionsEffect: Provider['discoverSessionsEffect']): Provider {
@@ -30,7 +30,7 @@ afterEach(() => {
   takeQueuedLogRecords()
 })
 
-const discoveryEnv = Env.layerWithGatewayKey(null)
+const discoveryEnv = appConfigWithGatewayKey(null)
 
 const isInterrupted = (exit: Exit.Exit<unknown, unknown>): boolean =>
   Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)

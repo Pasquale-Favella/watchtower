@@ -6,12 +6,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { afterEach } from 'vitest'
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import { estimateTokensFromChars } from '../src/core/ingestion/parsers/token-estimate.js'
 import { setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createQuickdeskProvider } from '../src/infrastructure/provider-adapters/quickdesk.js'
 import type { ParsedProviderCall, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { estimateTokensFromChars } from '../src/core/ingestion/parsers/token-estimate.js'
+import { ambientAppConfig } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 const directories: string[] = []
@@ -99,7 +99,7 @@ describe('QuickDesk Effect provider', () => {
 
     const discovered = await providerAt(root).discoverSessionsEffect?.()
     if (!discovered) throw new Error('QuickDesk provider did not provide discoverSessionsEffect')
-    const sources = await Effect.runPromise(discovered.pipe(Effect.provide(Env.layer)))
+    const sources = await Effect.runPromise(discovered.pipe(Effect.provide(ambientAppConfig)))
 
     expect(sources.map(source => [source.project, source.sourceId, source.path])).toEqual([
       ['first-profile', 'metrics', join(first, 'metrics', 'metrics-2026-01-01.jsonl')],
@@ -129,7 +129,7 @@ describe('QuickDesk Effect provider', () => {
 
       const discovered = await providerAt(root).discoverSessionsEffect?.()
       if (!discovered) throw new Error('QuickDesk provider did not provide discoverSessionsEffect')
-      const sources = await Effect.runPromise(discovered.pipe(Effect.provide(Env.layer)))
+      const sources = await Effect.runPromise(discovered.pipe(Effect.provide(ambientAppConfig)))
 
       expect(sources).toEqual([
         {

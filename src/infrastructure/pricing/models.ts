@@ -5,11 +5,6 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { join } from 'path'
 
-import { type AppPaths, Env, resolveCacheDir } from '@/infrastructure/config/environment.js'
-import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
-import snapshotData from '@/infrastructure/pricing/data/litellm-snapshot.json'
-import fallbackData from '@/infrastructure/pricing/data/pricing-fallback.json'
-import { DEFAULT_FETCH_TIMEOUT_MS, fetchJsonWithRetry, HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import { getShortModelName as getShortModelNamePure } from '@/core/domain/pricing/model-names.js'
 import {
   calculateCostResult,
@@ -27,13 +22,19 @@ import {
   type RepricedCall,
   type UnpricedModelUsage,
 } from '@/core/domain/pricing/pricing-calculation.js'
-import { warnAboutUnknownModel } from '@/infrastructure/pricing/pricing-diagnostics.js'
+import { createScanPricing, type ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import {
   isProxiedPath as isProxiedPathPure,
   normalizeProxyPath as normalizeProxyPathPure,
   type ProxyPathConfig,
 } from '@/core/domain/sessions/proxy-paths.js'
-import { createScanPricing, type ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, resolveCacheDir } from '@/infrastructure/config/environment.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
+import { DEFAULT_FETCH_TIMEOUT_MS, fetchJsonWithRetry, HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
+import snapshotData from '@/infrastructure/pricing/data/litellm-snapshot.json'
+import fallbackData from '@/infrastructure/pricing/data/pricing-fallback.json'
+import { warnAboutUnknownModel } from '@/infrastructure/pricing/pricing-diagnostics.js'
 
 export type { ModelCosts } from '@/core/domain/pricing/pricing-calculation.js'
 export type { ConfigRatePair, PricingConfigLookup } from '@/core/domain/pricing/pricing-calculation.js'
@@ -84,7 +85,7 @@ const LITELLM_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/mode
 const WEB_SEARCH_COST = 0.01
 
 // Named removal (Wave 4 TTL seam): `getPricingCacheTtlMs` deleted — its
-// single caller `parseCachedPricingPayload` now takes `ttlMs` via `Env`
+// single caller `parseCachedPricingPayload` now takes `ttlMs` via `AppConfig`
 // (`pricingCacheTtlMs`); no sync caller remains. TTL parsing lives in
 // `resolvePricingCacheTtlMs` (`src/infrastructure/config/environment.ts`), which now defaults to a
 // finite `DEFAULT_PRICING_CACHE_TTL_MS` rather than disabling expiry (ADR 0033).
@@ -1001,7 +1002,7 @@ function writeThroughPricingCache(pricing: Map<string, ModelCosts>): void {
 const loadCachedPricingEffect = Effect.fn('loadCachedPricingEffect')(function* (): Effect.fn.Return<
   Map<string, ModelCosts> | null,
   never,
-  Env | FileSystem.FileSystem
+  AppConfig | FileSystem.FileSystem
 > {
   const fs = yield* FileSystem.FileSystem
   const raw = yield* Effect.uninterruptible(fs.readFileString(getCachePath(), 'utf-8')).pipe(
@@ -1010,7 +1011,7 @@ const loadCachedPricingEffect = Effect.fn('loadCachedPricingEffect')(function* (
   if (raw === null) {
     return null
   }
-  const { pricingCacheTtlMs } = yield* Env
+  const { pricingCacheTtlMs } = (yield* AppConfig).features
   const nowMs = yield* Clock.currentTimeMillis
   return parseCachedPricingPayload(raw, pricingCacheTtlMs, nowMs)
 })
@@ -1098,7 +1099,7 @@ const fetchAndCachePricingEffect = Effect.fn('fetchAndCachePricingEffect')(funct
  */
 export const loadPricingEffect = Effect.fn('loadPricingEffect')(function* (
   options: PricingEffectOptions = {},
-): Effect.fn.Return<void, never, HttpFetch | Env | FileSystem.FileSystem> {
+): Effect.fn.Return<void, never, HttpFetch | AppConfig | FileSystem.FileSystem> {
   const cached = yield* loadCachedPricingEffect()
   if (cached) {
     yield* Effect.sync(() => writeThroughPricingCache(cached))

@@ -7,6 +7,7 @@ import { Cause, Deferred, Effect, Exit, Fiber, type FileSystem } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
+import { ambientAppConfig } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 const homes = vi.hoisted(() => ({ home: '' }))
@@ -21,7 +22,7 @@ vi.mock('fs/promises', async importOriginal => {
   return { ...actual, stat: vi.fn(actual.stat), readdir: vi.fn(actual.readdir) }
 })
 
-import { appPaths, Env, initAppPaths } from '../src/infrastructure/config/environment.js'
+import { appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
 import {
   antigravity,
   discoverAntigravitySessionsEffect,
@@ -91,7 +92,7 @@ describe('Antigravity Effect discovery', () => {
       })
 
       const nativeSources = yield* withProviderFileSystem(
-        nativeDiscovery(antigravity)().pipe(Effect.provide(Env.layer)),
+        nativeDiscovery(antigravity)().pipe(Effect.provide(ambientAppConfig)),
       )
       expect(nativeSources.map(source => source.path)).toEqual([
         join(conversationDir, 'conversation.pb'),
@@ -150,7 +151,7 @@ describe('Antigravity Effect discovery', () => {
         return await vi.importActual<typeof import('fs/promises')>('fs/promises').then(fs => fs.stat(file))
       })
       const discovery = yield* withProviderFileSystem(
-        nativeDiscovery(antigravity)().pipe(Effect.provide(Env.layer)),
+        nativeDiscovery(antigravity)().pipe(Effect.provide(ambientAppConfig)),
       ).pipe(Effect.forkChild)
       yield* Deferred.await(started)
       const interrupting = yield* Fiber.interrupt(discovery).pipe(Effect.forkChild)

@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HarnessInfo } from '../src/infrastructure/agent-harnesses/detect.js'
 import { type ProbeChild, probeHarness } from '../src/infrastructure/agent-harnesses/probe.js'
 import { HarnessSnapshot } from '../src/infrastructure/agent-harnesses/snapshot.js'
-import { Env } from '../src/infrastructure/config/environment.js'
+import { AppConfig } from '../src/infrastructure/config/app-config.js'
 import {
   closeOperationalLog,
   initOperationalLog,
@@ -112,7 +112,7 @@ describe('main-owned harness snapshot', () => {
     }
   })
 
-  it('uses one Config provider for Env and harness discovery', async () => {
+  it('uses one Config provider for AppConfig and harness discovery', async () => {
     const detect = vi.fn(async () => [])
     const runtime = makeRuntime(
       { clientVersion: 'test', appPath: '/app', onHarnessChange: () => {} },
@@ -126,14 +126,16 @@ describe('main-owned harness snapshot', () => {
     )
     const env = await runtime.runPromise(
       Effect.gen(function* () {
-        const values = yield* Env
+        const values = yield* AppConfig
         const snapshot = yield* HarnessSnapshot
         yield* snapshot.list()
         return values
       }),
     )
-    expect(env.vercelGatewayApiKey === null ? null : Redacted.value(env.vercelGatewayApiKey)).toBe('fixture-key')
-    expect(env.pricingCacheTtlMs).toBe(2 * 60 * 60 * 1000)
+    expect(env.secrets.vercelGatewayApiKey === null ? null : Redacted.value(env.secrets.vercelGatewayApiKey)).toBe(
+      'fixture-key',
+    )
+    expect(env.features.pricingCacheTtlMs).toBe(2 * 60 * 60 * 1000)
     expect(detect).toHaveBeenCalledWith('')
   })
 

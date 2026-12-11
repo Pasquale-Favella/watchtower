@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const nativeIo = vi.hoisted(() => ({
   home: '',
   reads: [] as string[],
@@ -73,7 +75,6 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { MAX_SESSION_FILE_BYTES } from '../src/infrastructure/ingestion/fs-utils.js'
 import { createDevinProvider } from '../src/infrastructure/provider-adapters/devin.js'
 import type {
@@ -164,7 +165,7 @@ function source(path: string): SessionSource {
 
 function discovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Devin provider did not expose native discovery')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 function parser(value: SessionParser): NonNullable<SessionParser['parseStream']> {

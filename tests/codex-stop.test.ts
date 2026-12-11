@@ -7,6 +7,8 @@ import { Cause, Effect, Exit, Fiber, FileSystem, PlatformError, Stream } from 'e
 import * as Scope from 'effect/Scope'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const hooks = vi.hoisted(() => ({
   statCalls: 0,
   readCalls: 0,
@@ -71,7 +73,7 @@ vi.mock('fs/promises', async importOriginal => {
 
 import { writeFile } from 'node:fs/promises'
 
-import { appPaths, Env, initAppPaths } from '../src/infrastructure/config/environment.js'
+import { appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
 import { flushCodexCacheEffect, lookupCachedCodexResultsEffect } from '../src/infrastructure/ingestion/codex-cache.js'
 import { createCodexProvider } from '../src/infrastructure/provider-adapters/codex.js'
 import type { SessionParser } from '../src/infrastructure/provider-adapters/types.js'
@@ -401,7 +403,7 @@ describe('Codex scan cancellation', () => {
 
     const discover = createCodexProvider(codexHome).discoverSessionsEffect
     if (!discover) throw new Error('Codex Effect discovery is unavailable')
-    const fiber = Effect.runFork(withCacheFileSystem(discover().pipe(Effect.provide(Env.layer))))
+    const fiber = Effect.runFork(withCacheFileSystem(discover().pipe(Effect.provide(ambientAppConfig))))
     await started
     await Effect.runPromise(Fiber.interrupt(fiber))
 

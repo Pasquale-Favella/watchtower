@@ -5,7 +5,6 @@ import { dirname, join } from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createOpenDesignProvider } from '../src/infrastructure/provider-adapters/open-design.js'
 import type {
   ParsedProviderCall,
@@ -14,6 +13,7 @@ import type {
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { ambientAppConfig } from './support/app-config.js'
 
 let root = ''
 
@@ -54,7 +54,7 @@ async function collect(parser: SessionParser): Promise<ParsedProviderCall[]> {
 
 function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Open Design provider did not expose native discovery')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 describe('Open Design native discovery', () => {

@@ -2,8 +2,8 @@ import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Effect from 'effect/Effect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
+import { ambientAppConfig } from './support/app-config.js'
 const hooks = vi.hoisted(() => ({
   events: [] as string[],
   discovered: vi.fn(),
@@ -76,7 +76,7 @@ describe('parser Effect workflow', () => {
 
     const result = await Effect.runPromise(
       parseAllSessionsEffect().pipe(
-        Effect.provide(Env.layer),
+        Effect.provide(ambientAppConfig),
         Effect.provide(HttpFetch.layerWithFetch(globalThis.fetch)),
         Effect.provide(NodeFileSystem.layer),
       ),
