@@ -27,25 +27,12 @@ export const SELECT_PRICE_OVERRIDES = `
 const displayCurrencyRow = Schema.Struct({ code: Schema.String })
 const refreshCadenceRow = Schema.Struct({ value: Schema.String })
 const ledgerMcpConfigRow = Schema.Struct({ startupMode: ledgerMcpStartupModeSchema })
-// `source` is read as text and narrowed below: a row whose source is no longer a skills source matches no
-// candidate, so it is left out rather than failing the read.
 const skillDismissalRow = Schema.Struct({
-  source: Schema.String,
+  source: skillsSourceSchema,
   name: Schema.String,
   reason: Schema.String,
   created: Schema.String,
 })
-const isSkillsSource = Schema.is(skillsSourceSchema)
-
-// These ports expose only SqlError, and every singleton read already falls back to its default when the row is
-// absent: a stored value that fails its schema falls back the same way instead of crossing the port.
-const orDefault =
-  <A>(fallback: A) =>
-  <E>(effect: Effect.Effect<Option.Option<A>, E>): Effect.Effect<A, Exclude<E, Schema.SchemaError>> =>
-    effect.pipe(
-      Effect.catchIf(Schema.isSchemaError, () => Effect.succeedNone),
-      Effect.map(Option.getOrElse(() => fallback)),
-    ) as Effect.Effect<A, Exclude<E, Schema.SchemaError>>
 
 export const LedgerConfigLive = Layer.effect(
   LedgerConfig,
@@ -134,30 +121,29 @@ export const LedgerConfigLive = Layer.effect(
       return Option.getOrNull(yield* findCurrencyRate(code))
     })
 
+    // An absent singleton row reads as its default; a stored row that fails its schema fails the read.
     const getDisplayCurrency = Effect.fn('LedgerConfig.getDisplayCurrency')(function* () {
-      return yield* findDisplayCurrency(undefined).pipe(Effect.map(Option.map(row => row.code)), orDefault('USD'))
+      const row = yield* findDisplayCurrency(undefined)
+      return Option.isSome(row) ? row.value.code : 'USD'
     })
 
     const getRefreshCadence = Effect.fn('LedgerConfig.getRefreshCadence')(function* () {
-      return yield* findRefreshCadence(undefined).pipe(
-        Effect.map(Option.map(row => row.value)),
-        orDefault(DEFAULT_CADENCE),
-      )
+      const row = yield* findRefreshCadence(undefined)
+      return Option.isSome(row) ? row.value.value : DEFAULT_CADENCE
     })
 
+    // Product behaviour: a mode this version does not know (written by a newer build, or damaged) starts the ledger
+    // MCP server on demand, the safe default, instead of failing the settings read.
     const getLedgerMcpStartupMode = Effect.fn('LedgerConfig.getLedgerMcpStartupMode')(function* () {
-      return yield* findLedgerMcpConfig(undefined).pipe(
-        Effect.map(Option.map(row => row.startupMode)),
-        orDefault<LedgerMcpStartupMode>('on-demand'),
+      const row = yield* findLedgerMcpConfig(undefined).pipe(
+        Effect.catchIf(Schema.isSchemaError, () => Effect.succeedNone),
       )
+      return Option.isSome(row) ? row.value.startupMode : ('on-demand' satisfies LedgerMcpStartupMode)
     })
 
     const getSkillDismissals = Effect.fn('LedgerConfig.getSkillDismissals')(function* () {
-      // Every column is TEXT NOT NULL, so only a non-text value can fail the row schema: a defect, not a port error.
-      const rows = yield* findSkillDismissals(undefined).pipe(Effect.catchIf(Schema.isSchemaError, Effect.die))
-      return rows.flatMap((row): SkillsDismissal[] =>
-        isSkillsSource(row.source) ? [{ ...row, source: row.source }] : [],
-      )
+      const rows: ReadonlyArray<SkillsDismissal> = yield* findSkillDismissals(undefined)
+      return [...rows]
     })
 
     const setCurrencyRate = Effect.fn('LedgerConfig.setCurrencyRate')(function* (rate: CurrencyRate) {

@@ -99,22 +99,3 @@ export const decodeEventRow = Effect.fnUntraced(function* ({ payload, ...columns
   const data = yield* decodeEventData(columns.kind, payload)
   return yield* decodeExecutionEvent({ ...columns, data })
 })
-
-/**
- * Builds the stored event of an untyped snake_case `workspace_execution_event` row. Kept for the modules that do not
- * read events through {@link executionEventRow} yet; new readers use {@link decodeEventRow}.
- */
-export const decodeStoredEvent = (row: Record<string, unknown>) =>
-  Effect.gen(function* () {
-    const data = yield* decodeEventData(row.kind, String(row.payload))
-    return yield* decodeExecutionEvent({
-      sequence: Number(row.sequence),
-      schemaVersion: Number(row.schema_version),
-      kind: row.kind,
-      runId: row.run_id,
-      taskId: row.task_id,
-      generation: Number(row.generation),
-      occurredAt: row.occurred_at,
-      data,
-    })
-  })

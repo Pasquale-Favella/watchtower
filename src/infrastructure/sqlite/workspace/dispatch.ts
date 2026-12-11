@@ -124,7 +124,6 @@ const failingIntentRow = Schema.Struct({
   ownerEpoch: Schema.NullOr(Schema.Number),
   runPayload: Schema.String,
 })
-const retiredEpochRow = Schema.Struct({ retiredEpoch: Schema.Number })
 const driverEventIdentityRow = Schema.Struct({ fingerprint: Schema.String, sequence: Schema.Number })
 const stateRow = Schema.Struct({ state: Schema.String })
 const savedReceiptSchema = Schema.Struct({
@@ -162,7 +161,7 @@ export function makeDispatch(
   deps: Pick<Receipts, 'lookupReceipt'> &
     Pick<Projects, 'checkCheckoutAdmission'> &
     Pick<Delegations, 'syncDelegationLiveState'> &
-    Pick<DispatchOwnership, 'loadOwnedDispatch'> &
+    Pick<DispatchOwnership, 'loadOwnedDispatch' | 'readRetiredEpoch'> &
     Pick<SideChats, 'releaseSideChatBringBacks'>,
 ) {
   const { sql, guard } = ctx
@@ -171,6 +170,7 @@ export function makeDispatch(
     checkCheckoutAdmission,
     syncDelegationLiveState,
     loadOwnedDispatch,
+    readRetiredEpoch,
     releaseSideChatBringBacks,
   } = deps
 
@@ -218,12 +218,6 @@ export function makeDispatch(
     Result: workerEpochsRow,
     execute: () =>
       sql`SELECT CAST(retired_epoch AS TEXT) AS "retiredEpoch", CAST(allocated_epoch AS TEXT) AS "allocatedEpoch" FROM workspace_worker_epoch WHERE singleton = 1`,
-  })
-
-  const findRetiredEpoch = SqlSchema.findOneOption({
-    Request: Schema.Void,
-    Result: retiredEpochRow,
-    execute: () => sql`SELECT retired_epoch AS "retiredEpoch" FROM workspace_worker_epoch WHERE singleton = 1`,
   })
 
   const findClaimIntent = SqlSchema.findOneOption({
@@ -351,11 +345,11 @@ export function makeDispatch(
             const commandFingerprint = receiptFingerprint('beginRun', command)
             const { key: commandKey, prior } = yield* lookupReceipt(command.commandId)
             if (prior[0]) {
-              if (!matchesReceipt(String(prior[0].fingerprint), 'beginRun', command))
+              if (!matchesReceipt(prior[0].fingerprint, 'beginRun', command))
                 return yield* Effect.fail(
                   safeError('command-conflict', 'Command ID was already used with different input'),
                 )
-              const saved = yield* decodeJson(savedReceiptSchema)(String(prior[0].payload))
+              const saved = yield* decodeJson(savedReceiptSchema)(prior[0].payload)
               return { ...saved, replayed: true } as CommandReceipt
             }
 
@@ -1030,8 +1024,7 @@ export function makeDispatch(
                 return yield* Effect.fail(
                   safeError('invalid-transition', 'Pending dispatch can only fail before launch'),
                 )
-              const worker = yield* findRetiredEpoch(undefined)
-              const retiredEpoch = Option.match(worker, { onNone: () => 0, onSome: epoch => epoch.retiredEpoch })
+              const retiredEpoch = yield* readRetiredEpoch()
               if (command.ownerEpoch <= retiredEpoch)
                 return yield* Effect.fail(safeError('stale-epoch', 'Worker epoch has already been retired'))
               run = yield* decodeRun(intent.runPayload)

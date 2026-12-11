@@ -88,9 +88,9 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
             const commandId = command.commandId ?? `internal:createTask:${command.task.id}`
             const { key: commandKey, prior } = yield* lookupReceipt(commandId)
             if (prior[0]) {
-              if (!matchesReceipt(String(prior[0].fingerprint), 'createTask', command))
+              if (!matchesReceipt(prior[0].fingerprint, 'createTask', command))
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
-              return { ...(yield* decodeJson(taskCreationReceiptSchema)(String(prior[0].payload))), replayed: true }
+              return { ...(yield* decodeJson(taskCreationReceiptSchema)(prior[0].payload)), replayed: true }
             }
             const project = yield* findProjectCoach(command.task.projectId)
             if (Option.isNone(project)) return yield* safeError('not-found', 'Project does not exist')
@@ -125,13 +125,13 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
             const { key, prior } = yield* lookupReceipt(command.commandId)
             if (prior[0]) {
               if (
-                !matchesReceipt(String(prior[0].fingerprint), 'renameTask', {
+                !matchesReceipt(prior[0].fingerprint, 'renameTask', {
                   taskId: command.taskId,
                   title: command.title,
                 })
               )
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
-              return { ...(yield* decodeJson(taskMutationReceiptSchema)(String(prior[0].payload))), replayed: true }
+              return { ...(yield* decodeJson(taskMutationReceiptSchema)(prior[0].payload)), replayed: true }
             }
             const row = yield* findTask(command.taskId).pipe(storedData)
             if (Option.isNone(row)) return yield* safeError('not-found', 'Task was not found')
@@ -164,9 +164,9 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
             const fingerprintCommand = { taskId: command.taskId, archived: command.archived }
             const { key, prior } = yield* lookupReceipt(command.commandId)
             if (prior[0]) {
-              if (!matchesReceipt(String(prior[0].fingerprint), 'setTaskArchived', fingerprintCommand))
+              if (!matchesReceipt(prior[0].fingerprint, 'setTaskArchived', fingerprintCommand))
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
-              return { ...(yield* decodeJson(taskMutationReceiptSchema)(String(prior[0].payload))), replayed: true }
+              return { ...(yield* decodeJson(taskMutationReceiptSchema)(prior[0].payload)), replayed: true }
             }
             const row = yield* findArchivableTask(command.taskId).pipe(storedData)
             if (Option.isNone(row)) return yield* safeError('not-found', 'Task was not found')

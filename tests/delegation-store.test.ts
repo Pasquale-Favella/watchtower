@@ -443,7 +443,7 @@ describe('delegation store', () => {
         }),
         store,
       )
-      expect((await run(store.listDueDelegationWakes(10), store)).map(item => item.id)).toEqual(['dlg-1'])
+      expect(await run(store.getDelegation('dlg-1'), store)).toMatchObject({ wakeState: 'pending' })
       const read = await run(store.markDelegationRead('dlg-1', ts), store)
       expect(read.resultReadAt).toBe(ts)
     })
@@ -539,7 +539,6 @@ describe('delegation store', () => {
         status: 'failed',
       })
       expect(await run(store.getDelegation('dlg-1'), store)).toMatchObject({ wakeState: 'pending', wakeAttempts: 1 })
-      expect((await run(store.listDueDelegationWakes(10), store)).map(item => item.id)).toEqual(['dlg-1'])
       // The receipt of the promoted wake still answers its own id, but the next delivery has an id of its own.
       expect(await run(store.enqueueFollowUp(wake), store)).toMatchObject({ replayed: true })
       expect((await run(store.listQueuedFollowUps(parentConversation.id, { limit: 10 }), store)).items).toHaveLength(0)

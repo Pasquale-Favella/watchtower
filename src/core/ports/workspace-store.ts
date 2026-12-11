@@ -22,7 +22,6 @@ import type {
   ConvertDirectoryProjectCommand,
   CreateDelegationCommand,
   CreateTaskCommand,
-  DelegationCursor,
   DelegationQuery,
   DelegationReceipt,
   DeleteSideChatTaskCommand,
@@ -290,11 +289,6 @@ export class WorkspaceStore extends Context.Service<
     readonly settleOutboxEffect: (command: SettleOutboxEffectCommand) => Effect.Effect<void, WorkspaceStoreError>
     /** When the earliest pending outbox entry is due, or null when nothing is owed. */
     readonly readOutboxDueAt: () => Effect.Effect<number | null, WorkspaceStoreError>
-    /** Pending wakes oldest first, after the cursor. A page can hold fewer than `limit` rows when results are large. */
-    readonly listDueDelegationWakes: (
-      limit: number,
-      after?: DelegationCursor,
-    ) => Effect.Effect<ReadonlyArray<DelegationRecord>, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}
 

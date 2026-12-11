@@ -78,7 +78,6 @@ const listRequest = Schema.Struct({
   beforeId: nullableText,
   limit: Schema.Number,
 })
-const dueWakesRequest = Schema.Struct({ afterCreatedAt: nullableText, afterId: nullableText, limit: Schema.Number })
 
 export function makeDelegations(
   ctx: WorkspaceStoreContext,
@@ -221,11 +220,11 @@ export function makeDelegations(
           Effect.gen(function* () {
             const { key: commandKey, prior } = yield* lookupReceipt(command.commandId)
             if (prior[0]) {
-              if (!matchesReceipt(String(prior[0].fingerprint), 'createDelegation', command))
+              if (!matchesReceipt(prior[0].fingerprint, 'createDelegation', command))
                 return yield* Effect.fail(
                   safeError('command-conflict', 'Command ID was already used with different input'),
                 )
-              const saved = yield* decodeJson(delegationReceiptSchema)(String(prior[0].payload))
+              const saved = yield* decodeJson(delegationReceiptSchema)(prior[0].payload)
               return { ...saved, replayed: true }
             }
             const parents = yield* findCreateParent(command.parentRunId)
@@ -297,17 +296,6 @@ export function makeDelegations(
         AND (${request.beforeCreatedAt} IS NULL OR (created_at, id) < (${request.beforeCreatedAt}, ${request.beforeId}))
       ORDER BY created_at DESC, id DESC
       LIMIT ${request.limit}
-    `,
-  })
-
-  const findDueDelegationWakes = SqlSchema.findAll({
-    Request: dueWakesRequest,
-    Result: delegationRow,
-    execute: ({ afterCreatedAt, afterId, limit }) => sql`
-      SELECT payload FROM workspace_delegation d
-      WHERE wake_state = 'pending' AND ${listedDelegations}
-        AND (${afterCreatedAt} IS NULL OR (created_at, id) > (${afterCreatedAt}, ${afterId}))
-      ORDER BY created_at, id LIMIT ${limit}
     `,
   })
 
@@ -478,21 +466,6 @@ export function makeDelegations(
       ),
     )
 
-  const listDueDelegationWakes: WorkspaceStore['Service']['listDueDelegationWakes'] = (limit, after) =>
-    guard(
-      Effect.gen(function* () {
-        const rows = yield* storedData(
-          findDueDelegationWakes({ afterCreatedAt: after?.createdAt ?? null, afterId: after?.id ?? null, limit }),
-        )
-        // Results are up to 16 Ki chars each, so the page is cut by size too; callers page until it is empty.
-        return boundedItems(
-          rows.map(row => row.payload),
-          WORKSPACE_STORE_READ_BYTE_CAPACITY,
-          true,
-        )
-      }),
-    )
-
   return {
     enqueueWake,
     loadDelegation,
@@ -508,7 +481,6 @@ export function makeDelegations(
     requestDelegationCancel,
     reopenDelegation,
     markDelegationRead,
-    listDueDelegationWakes,
   }
 }
 

@@ -280,7 +280,7 @@ export class DbWorkerContext {
   /** (Re)schedules the background scan in the worker scope from the persisted
    * cadence. Ticks remain delayed and fixed-rate; scan coalescing stays in
    * triggerBackgroundScanEffect. */
-  private scheduleCadenceEffect(): Effect.Effect<void, SqlError, LedgerConfig | ScanRequirements> {
+  private scheduleCadenceEffect(): Effect.Effect<void, SqlError | SchemaError, LedgerConfig | ScanRequirements> {
     const backgroundScope = this.backgroundScope
     const nextGeneration = (): { generation: number; previous: Fiber.Fiber<unknown, never> | null } => {
       const generation = ++this.cadenceGeneration

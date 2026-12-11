@@ -21,7 +21,7 @@ import { workspaceMigrations } from '@/infrastructure/sqlite/workspace/migration
 import { makeOutbox } from '@/infrastructure/sqlite/workspace/outbox.js'
 import { makeProjectReads } from '@/infrastructure/sqlite/workspace/project-reads.js'
 import { makeProjects } from '@/infrastructure/sqlite/workspace/projects.js'
-import { searchPromptConversations } from '@/infrastructure/sqlite/workspace/prompt-conversation-search.js'
+import { makePromptConversationSearch } from '@/infrastructure/sqlite/workspace/prompt-conversation-search.js'
 import { makeReceipts } from '@/infrastructure/sqlite/workspace/receipts.js'
 import { makeRuntimeIntents } from '@/infrastructure/sqlite/workspace/runtime-intents.js'
 import { makeSideChats } from '@/infrastructure/sqlite/workspace/side-chats.js'
@@ -64,9 +64,10 @@ const makeService = Effect.gen(function* () {
   const workerRecovery = makeWorkerRecovery(ctx, { ...delegations, ...sideChats, ...outbox })
   const runtimeIntents = makeRuntimeIntents(ctx, { ...receipts, ...dispatchOwnership })
   const followUps = makeFollowUps(ctx, { ...receipts, ...followUpRows, ...dispatch })
+  const promptConversationSearch = makePromptConversationSearch(ctx)
 
   return WorkspaceStore.of({
-    searchPromptConversations: request => guard(searchPromptConversations(sql, request)),
+    searchPromptConversations: request => guard(promptConversationSearch.searchPromptConversations(request)),
     registerProject: command =>
       '_tag' in command ? projects.convertDirectoryProject(command) : projects.registerNewOrExistingProject(command),
     checkUnmanagedProjectPath: path => guard(projects.checkProjectPathMembership(path)),
@@ -128,7 +129,6 @@ const makeService = Effect.gen(function* () {
     markDelegationRead: delegations.markDelegationRead,
     reopenDelegation: delegations.reopenDelegation,
     requestDelegationCancel: delegations.requestDelegationCancel,
-    listDueDelegationWakes: delegations.listDueDelegationWakes,
     claimOutboxEffects: outbox.claimOutboxEffects,
     settleOutboxEffect: outbox.settleOutboxEffect,
     readOutboxDueAt: outbox.readOutboxDueAt,

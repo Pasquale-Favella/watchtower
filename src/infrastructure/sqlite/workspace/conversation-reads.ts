@@ -4,7 +4,11 @@ import * as Schema from 'effect/Schema'
 import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
-import { decodeEventData } from '@/infrastructure/sqlite/workspace/execution-records.js'
+import {
+  decodeEventRow,
+  executionEventRow,
+  storedEventError,
+} from '@/infrastructure/sqlite/workspace/execution-records.js'
 import { decodeEntityPageOptions, summarize } from '@/infrastructure/sqlite/workspace/read-paging.js'
 import { fingerprint } from '@/infrastructure/sqlite/workspace/receipts.js'
 import {
@@ -40,7 +44,6 @@ import {
   workspaceConversationReadSchema,
   workspaceEventPageOptionsSchema,
   type WorkspaceExecutionEvent,
-  workspaceExecutionEventSchema,
   workspaceNativeAgentSessionSchema,
   workspacePayloadPageOptionsSchema,
   type WorkspacePendingRuntimeRequest,
@@ -53,20 +56,8 @@ import {
 // Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 // They type the columns only; the stored documents are validated after the row, in the same order as before
 // (payload JSON first, then the assembled record), so every failure keeps its message.
-const eventColumns = {
-  sequence: Schema.Number,
-  schemaVersion: Schema.Number,
-  kind: Schema.String,
-  runId: Schema.String,
-  taskId: Schema.String,
-  generation: Schema.Number,
-  occurredAt: Schema.String,
-  payload: Schema.String,
-}
-const eventRow = Schema.Struct(eventColumns)
-type EventRow = typeof eventRow.Type
 const conversationItemRow = Schema.Struct({
-  ...eventColumns,
+  ...executionEventRow.fields,
   messageId: Schema.NullOr(Schema.String),
   messageContent: Schema.NullOr(Schema.String),
   messageCreatedAt: Schema.NullOr(Schema.String),
@@ -128,7 +119,6 @@ const decodeConversationPageOptions = decodeInput(
   workspaceConversationPageOptionsSchema,
   'Conversation cursor or page limit is invalid',
 )
-const validateStoredEvent = decodeInput(workspaceExecutionEventSchema, 'Stored workspace event failed validation')
 const validateNativeSession = decodeInput(
   workspaceNativeAgentSessionSchema,
   'Stored native Agent Session failed validation',
@@ -137,20 +127,6 @@ const validateConversationItem = decodeInput(
   workspaceConversationPageItemSchema,
   'Stored Conversation message failed validation',
 )
-
-const decodeStoredEvent = Effect.fnUntraced(function* (row: EventRow) {
-  const data = yield* decodeEventData(row.kind, row.payload)
-  return yield* validateStoredEvent({
-    sequence: row.sequence,
-    schemaVersion: row.schemaVersion,
-    kind: row.kind,
-    runId: row.runId,
-    taskId: row.taskId,
-    generation: row.generation,
-    occurredAt: row.occurredAt,
-    data,
-  })
-})
 
 const decodeNativeSession = Effect.fnUntraced(function* (row: NativeSessionRow) {
   const { capabilities, ...session } = row
@@ -182,7 +158,7 @@ const messageOriginFields = Effect.fnUntraced(function* (row: ConversationItemRo
 
 /** One page item: the summarized event and, for a queued Run, the user message that started it. */
 const decodeConversationItem = Effect.fnUntraced(function* (row: ConversationItemRow) {
-  const storedEvent = yield* decodeStoredEvent(row)
+  const storedEvent = yield* decodeEventRow(row)
   const event = summarize(storedEvent, 'event', String(storedEvent.sequence))
   const userMessage =
     row.messageId === null
@@ -213,7 +189,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
   // A payload reference carries the sequence as text; SQLite compares it with the integer column as before.
   const findEvent = SqlSchema.findOneOption({
     Request: Schema.Union([Schema.Number, Schema.String]),
-    Result: eventRow,
+    Result: executionEventRow,
     execute: sequence => sql`
       SELECT sequence, schema_version AS "schemaVersion", kind, run_id AS "runId", task_id AS "taskId", generation,
         occurred_at AS "occurredAt", payload
@@ -369,7 +345,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
   })
 
   // An event row whose columns have the wrong type fails like an event that fails its schema.
-  const storedEventRow = orInvalidData('Stored workspace event failed validation')
+  const storedEventRow = orInvalidData(storedEventError)
 
   const requireTask = Effect.fnUntraced(function* (taskId: string) {
     const row = yield* findTask(taskId).pipe(storedData, orNotFound('Task does not exist'))
@@ -390,7 +366,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                 const row = yield* findEvent(reference.id).pipe(storedEventRow)
                 if (Option.isNone(row))
                   return yield* Effect.fail(safeError('not-found', 'Workspace event does not exist'))
-                value = yield* decodeStoredEvent(row.value)
+                value = yield* decodeEventRow(row.value)
                 break
               }
               case 'message': {
@@ -462,7 +438,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
               const row = yield* findEvent(cursor + 1).pipe(storedEventRow)
               // Purges remove the event and its identities. A missing allocated sequence still occupies a feed slot.
               const event: WorkspaceExecutionEvent = Option.isSome(row)
-                ? summarize(yield* decodeStoredEvent(row.value), 'event', String(row.value.sequence))
+                ? summarize(yield* decodeEventRow(row.value), 'event', String(row.value.sequence))
                 : {
                     sequence: cursor + 1,
                     schemaVersion: 1,
@@ -573,7 +549,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
               const eventRow = yield* findEvent(storedItem.sequence).pipe(storedEventRow)
               if (Option.isNone(eventRow))
                 return yield* Effect.fail(safeError('invalid-data', 'Stored pending request event is missing'))
-              const sourceEvent = yield* decodeStoredEvent(eventRow.value)
+              const sourceEvent = yield* decodeEventRow(eventRow.value)
               const summarizedRequest = summarize(storedItem.request, 'event', String(storedItem.sequence))
               const item = summarizedRequest.payloadRef
                 ? {

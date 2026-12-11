@@ -1,8 +1,8 @@
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import type * as SqlClient from 'effect/sql/SqlClient'
 import * as SqlSchema from 'effect/sql/SqlSchema'
 
+import type { WorkspaceStoreContext } from '@/infrastructure/sqlite/workspace/store-support.js'
 import {
   promptConversationMatchesSchema,
   type promptConversationSearchSchema,
@@ -17,9 +17,11 @@ const rowSchema = Schema.Struct({
   updatedAt: Schema.String,
 })
 
-/** The visible top-level Conversations other than the excluded one, with their display title. */
-const findCandidates = (sql: SqlClient.SqlClient) =>
-  SqlSchema.findAll({
+export function makePromptConversationSearch(ctx: WorkspaceStoreContext) {
+  const { sql } = ctx
+
+  /** The visible top-level Conversations other than the excluded one, with their display title. */
+  const findCandidates = SqlSchema.findAll({
     Request: Schema.String,
     Result: rowSchema,
     execute: excludeConversationId => sql`
@@ -37,31 +39,35 @@ const findCandidates = (sql: SqlClient.SqlClient) =>
     `,
   })
 
-/** Rank titles inside the storage worker; only the best eight identities cross its RPC boundary. */
-export const searchPromptConversations = Effect.fn('WorkspaceStore.searchPromptConversations')(function* (
-  sql: SqlClient.SqlClient,
-  request: Schema.Schema.Type<typeof promptConversationSearchSchema>,
-) {
-  const rows = yield* findCandidates(sql)(request.excludeConversationId ?? '')
-  const needle = normalizeSearchQuery(request.query)
-  const ranked: Array<{ readonly row: Schema.Schema.Type<typeof rowSchema>; readonly score: number }> = []
-  for (const row of rows) {
-    const score = needle ? scorePromptCommandMatch(row.title, undefined, needle) : 0
-    if (score === null) continue
-    ranked.push({ row, score })
-    ranked.sort(
-      (a, b) =>
-        a.score - b.score ||
-        b.row.updatedAt.localeCompare(a.row.updatedAt) ||
-        a.row.conversationId.localeCompare(b.row.conversationId),
+  /** Rank titles inside the storage worker; only the best eight identities cross its RPC boundary. */
+  const searchPromptConversations = Effect.fn('WorkspaceStore.searchPromptConversations')(function* (
+    request: Schema.Schema.Type<typeof promptConversationSearchSchema>,
+  ) {
+    const rows = yield* findCandidates(request.excludeConversationId ?? '')
+    const needle = normalizeSearchQuery(request.query)
+    const ranked: Array<{ readonly row: Schema.Schema.Type<typeof rowSchema>; readonly score: number }> = []
+    for (const row of rows) {
+      const score = needle ? scorePromptCommandMatch(row.title, undefined, needle) : 0
+      if (score === null) continue
+      ranked.push({ row, score })
+      ranked.sort(
+        (a, b) =>
+          a.score - b.score ||
+          b.row.updatedAt.localeCompare(a.row.updatedAt) ||
+          a.row.conversationId.localeCompare(b.row.conversationId),
+      )
+      if (ranked.length > 8) ranked.pop()
+    }
+    return yield* Schema.decodeEffect(promptConversationMatchesSchema)(
+      ranked.map(({ row }) => ({
+        conversationId: row.conversationId,
+        taskId: row.taskId,
+        title: row.title.slice(0, 512),
+      })),
     )
-    if (ranked.length > 8) ranked.pop()
-  }
-  return yield* Schema.decodeEffect(promptConversationMatchesSchema)(
-    ranked.map(({ row }) => ({
-      conversationId: row.conversationId,
-      taskId: row.taskId,
-      title: row.title.slice(0, 512),
-    })),
-  )
-})
+  })
+
+  return { searchPromptConversations }
+}
+
+export type PromptConversationSearch = ReturnType<typeof makePromptConversationSearch>

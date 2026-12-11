@@ -81,6 +81,10 @@ export function makeDispatchOwnership(ctx: WorkspaceStoreContext) {
     execute: () => sql`SELECT retired_epoch AS "retiredEpoch" FROM workspace_worker_epoch WHERE singleton = 1`,
   })
 
+  /** The highest retired worker epoch, 0 before any worker retired. Shared with `dispatch.ts`. */
+  const readRetiredEpoch = () =>
+    findRetiredEpoch(undefined).pipe(Effect.map(Option.match({ onNone: () => 0, onSome: row => row.retiredEpoch })))
+
   const decodeProjectId = Schema.decodeEffect(projectIdSchema)
 
   const loadOwnedDispatch = (runId: string, ownerEpoch: number, requireSession = false) =>
@@ -89,8 +93,7 @@ export function makeDispatchOwnership(ctx: WorkspaceStoreContext) {
       const owned = yield* findOwnedDispatch(runId)
       if (Option.isNone(owned)) return yield* Effect.fail(safeError('not-found', 'Dispatch intent does not exist'))
       const row = owned.value
-      const retired = yield* findRetiredEpoch(undefined)
-      const retiredEpoch = Option.match(retired, { onNone: () => 0, onSome: worker => worker.retiredEpoch })
+      const retiredEpoch = yield* readRetiredEpoch()
       if (ownerEpoch <= retiredEpoch || row.ownerEpoch !== ownerEpoch)
         return yield* Effect.fail(safeError('stale-epoch', 'Operation does not belong to the current worker epoch'))
 
@@ -129,7 +132,7 @@ export function makeDispatchOwnership(ctx: WorkspaceStoreContext) {
       return { row, run, checkout }
     })
 
-  return { loadOwnedDispatch }
+  return { loadOwnedDispatch, readRetiredEpoch }
 }
 
 export type DispatchOwnership = ReturnType<typeof makeDispatchOwnership>
