@@ -11,11 +11,11 @@ import { createLedgerMcpQueries } from '@/platform/mcp/query-api.js'
 it('authenticates ledger MCP requests and closes the listener with its scope', async () => {
   const scope = { period: 'lifetime' }
   const result = { scope, range: { startMs: 0, endMs: 1 }, sessions: 2, calls: 3, providers: ['claude'] }
-  const request = vi.fn().mockResolvedValue(result)
+  const call = vi.fn().mockResolvedValue(result)
   const endpoint = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const endpoint = yield* acquireLedgerMcp(createLedgerMcpQueries({ request }), Effect.runPromise)
+        const endpoint = yield* acquireLedgerMcp(createLedgerMcpQueries({ call }), Effect.runPromise)
         yield* Effect.promise(async () => {
           expect((await fetch(endpoint.url)).status).toBe(401)
           const authorization = `Bearer ${endpoint.token}`
@@ -28,7 +28,7 @@ it('authenticates ledger MCP requests and closes the listener with its scope', a
             expect(tools.map(tool => tool.name)).toContain('ledger_scope')
             const response = await client.callTool({ name: 'ledger_scope', arguments: { scope } })
             expect(response.content).toEqual([{ type: 'text', text: JSON.stringify(result, null, 2) }])
-            expect(request).toHaveBeenCalledExactlyOnceWith('ledger-mcp:scope', scope)
+            expect(call).toHaveBeenCalledExactlyOnceWith({ tag: 'ledger-mcp:scope', payload: { scope } })
           } finally {
             await client.close()
           }
@@ -41,7 +41,7 @@ it('authenticates ledger MCP requests and closes the listener with its scope', a
 })
 
 it('gives stdio harnesses the ledger tools, resources, and prompts over the same endpoint', async () => {
-  const queries = createLedgerMcpQueries({ request: vi.fn() })
+  const queries = createLedgerMcpQueries({ call: vi.fn() })
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {

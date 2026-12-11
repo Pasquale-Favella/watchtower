@@ -7,7 +7,7 @@ import { createLedgerMcpQueries } from '@/platform/mcp/query-api.js'
 
 it('starts Local MCP on demand, shares concurrent connections, and invalidates copied credentials on rotation', async () => {
   const runtime = ManagedRuntime.make(localLedgerMcpLayer(Effect.runPromise))
-  const queries = createLedgerMcpQueries({ request: async () => undefined })
+  const queries = createLedgerMcpQueries({ call: async () => undefined as never })
   try {
     const local = await runtime.runPromise(LocalLedgerMcp)
     expect(await runtime.runPromise(local.status())).toBeNull()

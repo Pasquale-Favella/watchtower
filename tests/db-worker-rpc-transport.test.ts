@@ -88,7 +88,7 @@ describe('supervisor-owned worker RPC transport', () => {
 
       await Effect.runPromise(Scope.close(scope, Exit.void))
       await waitForCounter(counters, 2)
-      await expect(worker.request('scan:active')).resolves.toBe(false)
+      await expect(worker.call({ tag: 'scan:active', payload: undefined })).resolves.toBe(false)
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void))
       await client.close()

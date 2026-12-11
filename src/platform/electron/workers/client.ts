@@ -8,7 +8,7 @@ import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 
-import { WORKER_REQUEST_CAPACITY, WorkerRpcError } from '@/shared/rpc/worker.js'
+import { WORKER_REQUEST_CAPACITY } from '@/shared/rpc/worker.js'
 import { logCodeFor } from '@/infrastructure/logging/operational-log.js'
 import { type DbWorkerRpc, makeDbWorkerRpc } from '@/platform/electron/workers/db-worker.js'
 import type { DbWorkerData, DbWorkerEvent } from '@/platform/electron/workers/protocol.js'
@@ -16,7 +16,6 @@ import {
   type DbWorkerCall,
   type DbWorkerResult,
   type DbWorkerTag,
-  legacyWorkerCall,
   readFlightKey,
   sendWorkerCall,
 } from '@/platform/electron/workers/rpc-operations.js'
@@ -25,10 +24,10 @@ import { nextRespawnAttempt, respawnBackoffDelayForAttempt } from '@/platform/el
 
 /**
  * Main-side handle to the db-worker thread (ADR 0023). `rpc` exposes one typed
- * method per worker operation; `call` is its Promise form, and
- * `request(op, ...args)` remains the positional compatibility entry for the
- * ledger MCP query adapter. Every form becomes one typed `DbWorkerCall` before
- * any supervision applies; typed failures retain their safe codes. Ordered
+ * method per worker operation; `call` is its Promise form, and `callRead` is a
+ * cancellable read for the ledger MCP query adapter. Every form is one typed
+ * `DbWorkerCall` before any supervision applies; typed failures retain their
+ * safe codes. Ordered
  * worker events arrive on `onEvent` before related replies settle.
  *
  * Robustness policy:
@@ -406,20 +405,14 @@ export class DbWorkerClient {
     })
   }
 
-  /** A scoped read has its own RPC so cancelling it leaves other callers' reads intact. */
-  requestRead(op: string, args: unknown[], signal: AbortSignal): Promise<unknown> {
-    const call = legacyWorkerCall(op, args)
-    if (call instanceof WorkerRpcError) return Promise.reject(call)
-    if (readFlightKey(call) === null) return Promise.reject(new Error('operation is not a database worker read'))
-    return this.admitOrdinaryRequest(() => Effect.runPromise(this.stableReadEffect(call), { signal }))
-  }
-
-  /** Positional compatibility entry: translates `op` and its arguments into
-   * one decoded typed call, then behaves exactly as `call`. */
-  request(op: string, ...args: unknown[]): Promise<unknown> {
-    const call = legacyWorkerCall(op, args)
-    if (call instanceof WorkerRpcError) return Promise.reject(call)
-    return this.dispatch(call)
+  /** A cancellable read has its own flight, so aborting it leaves other callers' reads intact. */
+  callRead<Tag extends DbWorkerTag>(call: DbWorkerCall<Tag>, signal: AbortSignal): Promise<DbWorkerResult<Tag>> {
+    if (readFlightKey(call as DbWorkerCall) === null)
+      return Promise.reject(new Error('operation is not a database worker read'))
+    // The transport decoded the result with the success codec of this tag.
+    return this.admitOrdinaryRequest(() =>
+      Effect.runPromise(this.stableReadEffect(call as DbWorkerCall), { signal }),
+    ) as Promise<DbWorkerResult<Tag>>
   }
 
   /** Invoke one typed worker operation. Identical pure reads (same tag and

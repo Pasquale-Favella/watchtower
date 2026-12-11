@@ -372,12 +372,31 @@ export class DbWorkerContext {
     >
   }
 
-  /** Typed operation entry for the worker RPC handlers: one arm per operation
-   * of the worker group; queries and ledger configuration have their own
-   * selectors. The switch is exhaustive over `DbWorkerCall`. */
+  /** Typed operation entry for the worker RPC handlers. Each request runs in a
+   * `rpc.worker.<tag>` server span on the worker runtime, whose Operational
+   * tracer files it at `debug` like the main RpcInstrumentation spans (packaged
+   * builds drop it). Shutdown is not traced: it disposes that runtime. */
   dispatchEffect(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
     if (this.closed && call.tag !== 'worker:shutdown') return Effect.fail(DbWorkerShuttingDownError.make())
+    if (call.tag === 'worker:shutdown') return this.operation(call)
+    const op = `rpc.worker.${call.tag}`
+    return this.provideRuntime(
+      Effect.withSpan(
+        Effect.suspend(() => this.operation(call)),
+        op,
+        {
+          kind: 'server',
+          attributes: { 'rpc.group': 'worker', 'rpc.method': call.tag },
+          captureStackTrace: false,
+        },
+      ),
+    )
+  }
 
+  /** One arm per operation of the worker group; queries and ledger
+   * configuration have their own selectors. The switch is exhaustive over
+   * `DbWorkerCall`. */
+  private operation(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
     if (isLedgerQueryCall(call)) {
       return this.provideRuntime(
         ledgerQueryRequest(call).pipe(

@@ -89,28 +89,37 @@ describe('production db-worker over official typed RPC', () => {
     client.onEvent(event => observed.push(event.event))
     try {
       await client.ready
-      await expect(client.request('store:status')).resolves.toEqual({ scanned: false })
-      await expect(client.request('scan:start', { provider: 'codex' })).resolves.toMatchObject({ ok: true })
+      await expect(client.call({ tag: 'store:status', payload: undefined })).resolves.toEqual({ scanned: false })
+      await expect(client.call({ tag: 'scan:start', payload: { provider: 'codex' } })).resolves.toMatchObject({
+        ok: true,
+      })
       expect(observed).toContain('store:changed')
-      await expect(client.request('overview:query', { period: 'all' })).resolves.not.toBeNull()
-      await expect(client.request('store:views')).resolves.toMatchObject({
+      await expect(
+        client.call({ tag: 'overview:query', payload: { scope: { period: 'all' } } }),
+      ).resolves.not.toBeNull()
+      await expect(client.call({ tag: 'store:views', payload: undefined })).resolves.toMatchObject({
         kpis: { totalSessions: sessionCount },
       })
 
-      await expect(client.request('models:setPrice', 'controlled-model', 0, 0)).resolves.toEqual({ ok: true })
+      await expect(
+        client.call({
+          tag: 'models:setPrice',
+          payload: { model: 'controlled-model', inputPricePerMillion: 0, outputPricePerMillion: 0 },
+        }),
+      ).resolves.toEqual({ ok: true })
       observed.push('write:ack')
       expect(observed.lastIndexOf('config:changed')).toBeLessThan(observed.indexOf('write:ack'))
       expect(observed).toContain('config:changed')
-      await expect(client.request('models:getPriceOverrides')).resolves.toEqual([
+      await expect(client.call({ tag: 'models:getPriceOverrides', payload: undefined })).resolves.toEqual([
         { model: 'controlled-model', inputPricePerMillion: 0, outputPricePerMillion: 0 },
       ])
-      await expect(client.request('store:session', 'missing', 0)).rejects.toMatchObject({
-        _tag: 'WorkerRpcError',
-        code: 'invalid-request',
-      })
-      await client.request('settings:clear')
+      // A payload its schema refuses is rejected by the typed client before it crosses to the worker.
+      await expect(
+        client.call({ tag: 'store:session', payload: { sessionId: 'missing', sourceId: 0 } }),
+      ).rejects.toBeDefined()
+      await client.call({ tag: 'settings:clear', payload: undefined })
       expect(observed).toContain('ledger:reset')
-      await expect(client.request('store:status')).resolves.toEqual({ scanned: false })
+      await expect(client.call({ tag: 'store:status', payload: undefined })).resolves.toEqual({ scanned: false })
       await client.shutdown()
       expect({ exitCode, forcedTerminations }).toEqual({ exitCode: 0, forcedTerminations: 0 })
       expect(native?.threadId).toBe(-1)

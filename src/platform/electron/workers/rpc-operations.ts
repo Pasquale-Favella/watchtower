@@ -82,8 +82,8 @@ const noPayload = () => undefined
 const scope = (args: ReadonlyArray<unknown>) => ({ scope: args[0] })
 const model = (args: ReadonlyArray<unknown>) => ({ model: args[0] })
 
-/** Positional compatibility for the remaining string callers (the ledger MCP
- * query adapter). Typed callers build a {@link DbWorkerCall} directly. */
+/** Positional operation table behind the worker context's local test facade.
+ * Production callers build a {@link DbWorkerCall} directly. */
 const legacyOperations: Readonly<Record<string, LegacyOperation>> = {
   'store:views': { tag: 'store:views', payload: noPayload },
   'store:projects': { tag: 'store:projects', payload: noPayload },
@@ -134,30 +134,16 @@ const legacyOperations: Readonly<Record<string, LegacyOperation>> = {
   'currency:list': { tag: 'currency:list', payload: noPayload },
 }
 
-const invalidRequest = (): WorkerRpcError =>
-  new WorkerRpcError({ code: 'invalid-request', message: 'The database worker operation failed.' })
-
 /** Map one positional string request onto its tag and an undecoded payload,
- * or undefined for an unknown operation. */
+ * or undefined for an unknown operation. Only the worker context's local test
+ * facade (`DbWorkerContext.dispatch`) reads it; main-process callers send a
+ * typed {@link DbWorkerCall}. */
 export function legacyWorkerPayload(
   operation: string,
   args: ReadonlyArray<unknown>,
 ): { readonly tag: DbWorkerTag; readonly payload: unknown } | undefined {
   const entry = Object.hasOwn(legacyOperations, operation) ? legacyOperations[operation] : undefined
   return entry && { tag: entry.tag, payload: entry.payload(args) }
-}
-
-/** Translate one positional string request into a decoded typed call. An
- * unknown operation or a payload its schema rejects fails as `invalid-request`
- * before anything reaches the worker. */
-export function legacyWorkerCall(operation: string, args: ReadonlyArray<unknown>): DbWorkerCall | WorkerRpcError {
-  const raw = legacyWorkerPayload(operation, args)
-  const rpc = raw && WorkerRpcGroup.requests.get(raw.tag)
-  if (!raw || !rpc) return invalidRequest()
-  const decoded = Schema.decodeUnknownResult(rpc.payloadSchema)(raw.payload)
-  if (decoded._tag === 'Failure') return invalidRequest()
-  // The payload was decoded by the codec registered under this very tag.
-  return { tag: raw.tag, payload: decoded.success } as DbWorkerCall
 }
 
 /** Dispatch one typed call to the generated client of a worker generation. */

@@ -43,6 +43,8 @@ export function workspaceWorkerServerProgram(init: unknown): Effect.Effect<never
         ? workspaceWorkerRpcServerLayer({ store, onShutdown })
         : damagedWorkspaceWorkerRpcServerLayer(onShutdown)
 
+      // Tracing stays off: this isolate has no Operational log sink or tracer, so a
+      // request span would be built and dropped by the native tracer.
       return yield* RpcServer.make(WorkspaceWorkerRpcGroup, {
         concurrency: WORKSPACE_WORKER_REQUEST_CAPACITY,
         disableTracing: true,
