@@ -155,13 +155,61 @@ export const isAgentDriverFailure = Schema.is(AgentDriverFailure)
 export const isAuthenticationRequiredError = Schema.is(AuthenticationRequiredError)
 export const isOutcomeUncertainError = Schema.is(OutcomeUncertainError)
 
+/** Why a session cannot do an operation. Bounded, so the message is a fixed sentence per reason. */
+export const UnsupportedAgentOperationReason = Schema.Literals([
+  /** The protocol or SDK has no native operation for it (steering, event replay). */
+  'no-native-operation',
+  /** The agent did not advertise the capability (ACP `session/load`). */
+  'session-load-not-advertised',
+  /** The agent did not advertise image input. */
+  'image-input-not-advertised',
+  /** Attachment ids need a content transport the driver does not have. */
+  'attachment-ids-unsupported',
+  /** The input carries transcript history; the native session keeps its own. */
+  'transcript-replay-unsupported',
+  /** A native slash command (Codex `/compact`, `/goal`) that takes no attachments. */
+  'command-rejects-attachments',
+  /** The requested model is not in the session catalog. */
+  'model-not-in-catalog',
+  /** The requested mode is not in the session catalog. */
+  'mode-not-in-catalog',
+  /** The requested configuration option is not in the session catalog. */
+  'option-not-in-catalog',
+  /** The requested configuration option is owned by the access policy. */
+  'option-managed-by-access-policy',
+])
+export type UnsupportedAgentOperationReason = typeof UnsupportedAgentOperationReason.Type
+
+const unsupportedReasonText: Record<UnsupportedAgentOperationReason, string> = {
+  'no-native-operation': 'the agent protocol has no native operation for it',
+  'session-load-not-advertised': 'the agent did not advertise session loading',
+  'image-input-not-advertised': 'the agent did not advertise image input',
+  'attachment-ids-unsupported': 'attachment ids cannot be sent to this agent',
+  'transcript-replay-unsupported': 'the native session keeps its own history, so only one user message is accepted',
+  'command-rejects-attachments': 'this command does not accept attachments',
+  'model-not-in-catalog': 'the requested model is not in the session catalog',
+  'mode-not-in-catalog': 'the requested mode is not in the session catalog',
+  'option-not-in-catalog': 'the requested configuration is not in the session catalog',
+  'option-managed-by-access-policy': 'the requested configuration is managed by the access policy',
+}
+
+/**
+ * The session cannot do the operation at all; retrying will not help. Carries the same bounded attributes as a driver
+ * failure plus a reason code, and the message is derived from them.
+ */
 export class UnsupportedAgentOperation extends Schema.TaggedError<UnsupportedAgentOperation>()(
   'UnsupportedAgentOperation',
   {
     operation: Schema.Literals(['openSession', 'loadSession', 'submit', 'interrupt', 'steer', 'respond', 'reconcile']),
-    message: Schema.String,
+    reason: UnsupportedAgentOperationReason,
+    /** The driver id (`codex`, `claude`, `acp`); absent when raised outside a driver. */
+    driver: Schema.optional(Schema.String),
   },
-) {}
+) {
+  override get message(): string {
+    return `${subject(this.driver)} does not support this request (${this.operation}): ${unsupportedReasonText[this.reason]}.`
+  }
+}
 
 export const isUnsupportedAgentOperation = Schema.is(UnsupportedAgentOperation)
 

@@ -31,12 +31,11 @@ import {
   ProtocolError,
   UnsupportedAgentOperation,
 } from '@/core/ports/agent-driver.js'
-import { driverFailures } from '@/infrastructure/agent-harnesses/drivers/driver-failure.js'
+import { driverFailures, unsupportedOperations } from '@/infrastructure/agent-harnesses/drivers/driver-failure.js'
 import {
   JsonRpcClient,
   type JsonRpcEvent,
   JsonRpcFailure,
-  type JsonRpcId,
   spawnJsonRpcStdio,
 } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { attachmentText } from '@/infrastructure/agent-harnesses/drivers/prompt-content.js'
@@ -47,6 +46,10 @@ import {
   runChannelEvents,
   type RunChannelLimits,
 } from '@/infrastructure/agent-harnesses/drivers/run-channel.js'
+import {
+  recordedTransport,
+  type TranscriptFiles,
+} from '@/infrastructure/agent-harnesses/drivers/transcript-recording.js'
 import { endpointInstructions, LEDGER_MCP_SERVER } from '@/infrastructure/agent-harnesses/ledger-instructions.js'
 import { orchestrationAutoApproved, ORCHESTRATOR_MCP_SERVER } from '@/infrastructure/agent-harnesses/orchestration.js'
 import type {
@@ -65,18 +68,18 @@ import type { AgentRunId } from '@/shared/schemas/workspace.js'
 
 import { harnessSpawnEnvironment, shimLaunchArgs } from '../../runtime-settings.js'
 import {
-  approvalElicitation,
-  boundedNativeText,
-  codexRequestTool,
+  type CodexGoalNotification,
+  codexGoalNotification,
+  codexGoalSettlement,
+  type CodexPendingRequest,
   decode,
   DeltaNotification,
-  ELICITATION_METHOD,
-  isTerminalEvent,
   ItemNotification,
-  notificationEvent,
-  PermissionRequestDetails,
+  MAX_CODEX_EVENT_BYTES,
+  reduceCodexTurn,
   RequestDetails,
   responseFor,
+  reviewCodexRequest,
   TurnStateNotification,
 } from './translation.js'
 
@@ -223,11 +226,6 @@ const CompactResponse = Schema.Struct({
   ),
 })
 const GoalResponse = Schema.Struct({ goal: Schema.optional(Schema.NullOr(Schema.Unknown)) })
-const GoalNotification = Schema.Struct({
-  threadId: Schema.String,
-  goal: Schema.optional(Schema.NullOr(Schema.Unknown)),
-})
-const GoalClearedNotification = Schema.Struct({ threadId: Schema.String })
 const ThreadRef = Schema.Struct({
   threadId: Schema.String,
   turnId: Schema.optional(Schema.String),
@@ -270,9 +268,7 @@ const capabilities: AgentCapabilities = {
 }
 
 const MAX_REPLAY_EVENTS = 128
-const MAX_EVENT_TEXT_BYTES = 64 * 1024
-const TOOL_OUTPUT_CHUNK_SIZE = 8192
-const MAX_PENDING_NATIVE_REQUESTS = 128
+const MAX_EVENT_TEXT_BYTES = MAX_CODEX_EVENT_BYTES
 const MAX_RETAINED_RUNS = 8
 const MAX_RUN_ID_FENCES = 128
 const MAX_RUN_EVENTS = 64
@@ -284,17 +280,7 @@ const CODEX_RUN_CHANNEL_LIMITS: RunChannelLimits = {
   countEventsBy: 'queued',
 }
 
-interface PendingRequest {
-  readonly nativeId: JsonRpcId
-  readonly runId: AgentRunId
-  readonly generation: number
-  readonly threadId: string
-  readonly nativeTurnId: string
-  readonly method: string
-  readonly permissions?: unknown
-  readonly questionOptions: ReadonlyMap<string, ReadonlyMap<string, string>>
-  readonly customQuestionIds: ReadonlySet<string>
-}
+type PendingRequest = CodexPendingRequest
 
 interface ActiveRun {
   readonly id: AgentRunId
@@ -380,6 +366,7 @@ const codexAccessReport = (policy: CodexAccessPolicy, response: unknown): AgentA
 }
 
 const failure = driverFailures('codex-app-server')
+const unsupported = unsupportedOperations('codex-app-server')
 const getThreadId = (params: unknown): string | undefined =>
   decode(ThreadRef, params)?.threadId ??
   decode(RunNotification, params)?.threadId ??
@@ -447,7 +434,7 @@ function normalizeNativeGoal(value: unknown): AgentGoalState | null | undefined 
 }
 
 /** Native Codex App Server JSONL driver. The process and dispatcher belong to the caller's Scope. */
-export function codexAgentDriverConnect(options: AgentDriverConnectOptions) {
+export function codexAgentDriverConnect(options: AgentDriverConnectOptions, transcripts?: TranscriptFiles) {
   return Effect.gen(function* () {
     const command = options.configuration?.command ?? 'codex'
     const runtime = options.runtime
@@ -457,7 +444,8 @@ export function codexAgentDriverConnect(options: AgentDriverConnectOptions) {
       ['app-server', '--stdio', ...shimLaunchArgs(command, runtime?.args ?? [])],
       env ? { env, extendEnv: false } : {},
     ).pipe(Effect.mapError(error => failure(DriverUnavailableError, 'connect', error)))
-    return yield* codexAgentDriverFromTransport(options, server)
+    const transport = transcripts ? yield* recordedTransport(server, transcripts, 'codex') : server
+    return yield* codexAgentDriverFromTransport(options, transport)
   })
 }
 
@@ -504,18 +492,24 @@ export function codexAgentDriverFromTransport(
   })
 }
 
-export const codexAgentDriverLayer = Layer.effect(
-  AgentDriver,
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    return AgentDriver.of({
-      driverId: 'codex-app-server',
-      accessModes: ['approval-required', 'auto-accept-edits', 'full-access'],
-      connect: options =>
-        codexAgentDriverConnect(options).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
-    })
-  }),
-)
+/** The Codex driver; `transcripts` turns on development transcript recording (off by default). */
+export const makeCodexAgentDriverLayer = (options: { readonly transcripts?: TranscriptFiles | undefined } = {}) =>
+  Layer.effect(
+    AgentDriver,
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      return AgentDriver.of({
+        driverId: 'codex-app-server',
+        accessModes: ['approval-required', 'auto-accept-edits', 'full-access'],
+        connect: connectOptions =>
+          codexAgentDriverConnect(connectOptions, options.transcripts).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          ),
+      })
+    }),
+  )
+
+export const codexAgentDriverLayer = makeCodexAgentDriverLayer()
 
 function openSession(
   client: JsonRpcClient,
@@ -724,33 +718,20 @@ function submit(
   return Effect.gen(function* () {
     if (state.submittedRunIds.has(input.runId)) return yield* failure(InvalidDriverStateError, 'submit')
     if (state.activeRun) return yield* failure(InvalidDriverStateError, 'submit')
-    if (input.attachmentIds.length > 0)
-      return yield* new UnsupportedAgentOperation({
-        operation: 'submit',
-        message: 'Codex attachments are not supported by this driver slice.',
-      })
+    if (input.attachmentIds.length > 0) return yield* unsupported('submit', 'attachment-ids-unsupported')
     if (input.messages.some(message => message.role !== 'user'))
-      return yield* new UnsupportedAgentOperation({
-        operation: 'submit',
-        message: 'Assistant transcript replay is not accepted as turn input; Codex retains its own thread history.',
-      })
+      return yield* unsupported('submit', 'transcript-replay-unsupported')
     const prompt = input.messages.length === 1 ? input.messages[0]?.content.trim() : undefined
     const compactCommand = prompt === '/compact'
     const goalCommand = parseGoalCommand(prompt)
     if (prompt && /^\/compact(?:\s|$)/.test(prompt) && !compactCommand)
       return yield* failure(InvalidDriverStateError, 'submit')
     if (compactCommand && (input.attachmentIds.length > 0 || (input.attachments?.length ?? 0) > 0))
-      return yield* new UnsupportedAgentOperation({
-        operation: 'submit',
-        message: 'Codex /compact does not accept attachments. Remove the attachments or send a regular message.',
-      })
+      return yield* unsupported('submit', 'command-rejects-attachments')
     if (goalCommand?.kind === 'set' && (!goalCommand.objective || goalCommand.objective.length > 4000))
       return yield* failure(InvalidDriverStateError, 'submit')
     if (goalCommand && (input.attachmentIds.length > 0 || (input.attachments?.length ?? 0) > 0))
-      return yield* new UnsupportedAgentOperation({
-        operation: 'submit',
-        message: 'Codex /goal commands do not accept attachments.',
-      })
+      return yield* unsupported('submit', 'command-rejects-attachments')
     const content: CodexPromptContent[] = input.messages.map(message => ({
       type: 'text' as const,
       text: message.content,
@@ -1336,6 +1317,97 @@ function failRun(
   })
 }
 
+/** Ends the active run after its terminal event: forget its requests and end its channel. */
+function endRun(state: SessionState, run: ActiveRun, requests: Map<string, PendingRequest>) {
+  run.terminal = true
+  state.activeRun = undefined
+  for (const [requestId, pending] of requests) if (pending.runId === run.id) requests.delete(requestId)
+  return state.eventLock.withPermit(Queue.end(run.events.queue))
+}
+
+/** A thread goal changed outside a turn: remember it and tell the active run. */
+function applyGoalNotification(state: SessionState, notification: CodexGoalNotification) {
+  return Effect.gen(function* () {
+    const goal = notification._tag === 'GoalCleared' ? null : normalizeNativeGoal(notification.nativeGoal)
+    if (goal === undefined) return
+    state.goal = goal
+    const goalRun = state.activeRun
+    if (!goalRun) return
+    goalRun.goal = goal
+    yield* offerEvent(state, goalRun, {
+      kind: 'goalUpdated',
+      nativeSessionId: state.nativeSessionId,
+      generation: goalRun.generation,
+      goal,
+    })
+  })
+}
+
+/** A goal run's native turn ended: re-read the goal, report it, and end the run unless the goal goes on. */
+function settleGoalTurn(
+  client: JsonRpcClient,
+  state: SessionState,
+  run: ActiveRun,
+  requests: Map<string, PendingRequest>,
+  nativeTurnId: string,
+  turnStatus: 'completed' | 'interrupted' | 'failed',
+) {
+  return Effect.gen(function* () {
+    const goal = yield* readNativeGoal(client, state.nativeSessionId, 'events').pipe(
+      Effect.catch(() =>
+        offerEvent(state, run, {
+          kind: 'nativeNotice',
+          message: 'Codex goal status could not be confirmed after its native turn.',
+        }).pipe(Effect.as(run.goal ?? null)),
+      ),
+    )
+    run.goal = goal
+    state.goal = goal
+    yield* offerEvent(state, run, {
+      kind: 'goalUpdated',
+      nativeSessionId: state.nativeSessionId,
+      generation: run.generation,
+      goal,
+    })
+    const terminalEvent = codexGoalSettlement(goal, turnStatus, run.interruptRequested === true, nativeTurnId)
+    if (!terminalEvent) return
+    yield* offerEvent(state, run, terminalEvent)
+    yield* endRun(state, run, requests)
+  })
+}
+
+/** Applies one turn notification for the active run: the reducer decides, this function performs. */
+function applyTurnNotification(
+  client: JsonRpcClient,
+  state: SessionState,
+  run: ActiveRun,
+  requests: Map<string, PendingRequest>,
+  event: Extract<JsonRpcEvent, { _tag: 'Notification' }>,
+) {
+  return Effect.gen(function* () {
+    const reduced = reduceCodexTurn(
+      { nativeTurnId: run.nativeTurnId, goal: run.goal },
+      event.method,
+      event.params,
+      getNativeTurnId(event.params),
+      { nativeSessionId: state.nativeSessionId, generation: run.generation },
+    )
+    const step = reduced.step
+    if (step._tag === 'Ignore') return
+    if (reduced.state.nativeTurnId === undefined) delete run.nativeTurnId
+    else run.nativeTurnId = reduced.state.nativeTurnId
+    if (step._tag === 'GoalTurnEnded') {
+      yield* offerEvent(state, run, step.event)
+      return yield* settleGoalTurn(client, state, run, requests, step.nativeTurnId, step.status)
+    }
+    for (const driverEvent of step.events) yield* offerEvent(state, run, driverEvent)
+    if (step.end === 'open' || state.activeRun?.id !== run.id) return
+    if (step.end === 'unrecognized-status')
+      return yield* failRun(client, state, run, failure(ProtocolError, 'events'), requests, true)
+    yield* endRun(state, run, requests)
+  })
+}
+
 function handleEvent(
   client: JsonRpcClient,
   event: JsonRpcEvent,
@@ -1347,154 +1419,16 @@ function handleEvent(
     if (event._tag === 'Notification') {
       const threadId = getThreadId(event.params)
       const state = threadId ? sessions.get(threadId) : undefined
-      if (state && event.method === 'thread/goal/updated') {
-        const notification = decode(GoalNotification, event.params)
-        const goal = notification ? normalizeNativeGoal(notification.goal) : undefined
-        if (!notification || goal === undefined) return
-        state.goal = goal
-        const goalRun = state.activeRun
-        if (goalRun) {
-          goalRun.goal = goal
-          yield* offerEvent(state, goalRun, {
-            kind: 'goalUpdated',
-            nativeSessionId: state.nativeSessionId,
-            generation: goalRun.generation,
-            goal,
-          })
-        }
-        return
-      }
-      if (state && event.method === 'thread/goal/cleared') {
-        const notification = decode(GoalClearedNotification, event.params)
-        if (!notification) return
-        state.goal = null
-        const goalRun = state.activeRun
-        if (goalRun) {
-          goalRun.goal = null
-          yield* offerEvent(state, goalRun, {
-            kind: 'goalUpdated',
-            nativeSessionId: state.nativeSessionId,
-            generation: goalRun.generation,
-            goal: null,
-          })
-        }
-        return
-      }
+      const goalNotification = state ? codexGoalNotification(event.method, event.params) : undefined
+      if (state && goalNotification) return yield* applyGoalNotification(state, goalNotification)
+      if (state && (event.method === 'thread/goal/updated' || event.method === 'thread/goal/cleared')) return
       if (!state?.activeRun || state.activeRun.failed) return
       const run = state.activeRun
       if (!fromPreAcceptance && (!run.acceptanceConfirmed || run.replayingPreAcceptance)) {
         yield* bufferPreAcceptance(state, run, event)
         return
       }
-      const notificationTurnId = getNativeTurnId(event.params)
-      if (run.goal?.status === 'active' && event.method === 'turn/started') {
-        if (!notificationTurnId || run.nativeTurnId) return
-        run.nativeTurnId = notificationTurnId
-        yield* offerEvent(state, run, {
-          kind: 'goalTurnStarted',
-          nativeSessionId: state.nativeSessionId,
-          generation: run.generation,
-          nativeTurnId: notificationTurnId,
-        })
-        return
-      }
-      if (
-        run.goal &&
-        (event.method === 'turn/completed' || event.method === 'turn/interrupted' || event.method === 'turn/failed')
-      ) {
-        if (!notificationTurnId || notificationTurnId !== run.nativeTurnId) return
-        const turnStatus =
-          event.method === 'turn/interrupted'
-            ? 'interrupted'
-            : event.method === 'turn/failed'
-              ? 'failed'
-              : decode(TurnStateNotification, event.params)?.turn?.status
-        if (turnStatus !== 'completed' && turnStatus !== 'interrupted' && turnStatus !== 'failed') return
-        yield* offerEvent(state, run, {
-          kind: 'goalTurnCompleted',
-          nativeSessionId: state.nativeSessionId,
-          generation: run.generation,
-          nativeTurnId: notificationTurnId,
-          status: turnStatus,
-        })
-        run.nativeTurnId = undefined
-        const goal = yield* readNativeGoal(client, state.nativeSessionId, 'events').pipe(
-          Effect.catch(error => {
-            return Effect.gen(function* () {
-              yield* offerEvent(state, run, {
-                kind: 'nativeNotice',
-                message: 'Codex goal status could not be confirmed after its native turn.',
-              })
-              return run.goal ?? null
-            })
-          }),
-        )
-        run.goal = goal
-        state.goal = goal
-        yield* offerEvent(state, run, {
-          kind: 'goalUpdated',
-          nativeSessionId: state.nativeSessionId,
-          generation: run.generation,
-          goal,
-        })
-        if (goal?.status === 'active' && !run.interruptRequested) return
-        const terminalEvent: AgentDriverEvent =
-          goal?.status === 'complete'
-            ? { kind: 'turnCompleted', nativeTurnId: notificationTurnId }
-            : goal?.status === 'blocked' ||
-                goal?.status === 'usageLimited' ||
-                goal?.status === 'budgetLimited' ||
-                turnStatus === 'failed'
-              ? {
-                  kind: 'turnFailed',
-                  nativeTurnId: notificationTurnId,
-                  message: `Codex goal ended with status ${goal?.status ?? turnStatus}.`,
-                }
-              : { kind: 'turnInterrupted', nativeTurnId: notificationTurnId }
-        yield* offerEvent(state, run, terminalEvent)
-        run.terminal = true
-        state.activeRun = undefined
-        for (const [requestId, pending] of requests) if (pending.runId === run.id) requests.delete(requestId)
-        yield* state.eventLock.withPermit(Queue.end(run.events.queue))
-        return
-      }
-      if (notificationTurnId && run.nativeTurnId && notificationTurnId !== run.nativeTurnId) return
-      const nativeTurnId = notificationTurnId ?? run.nativeTurnId
-      if (nativeTurnId) run.nativeTurnId = nativeTurnId
-      const translated = notificationEvent(event.method, event.params, nativeTurnId)
-      if (translated) {
-        if (
-          translated.kind === 'toolCompleted' &&
-          translated.output !== undefined &&
-          (new TextEncoder().encode(translated.output).byteLength > 16000 ||
-            new TextEncoder().encode(JSON.stringify(translated)).byteLength > MAX_EVENT_TEXT_BYTES)
-        ) {
-          const { output, ...completed } = translated
-          for (let offset = 0; offset < output.length; offset += TOOL_OUTPUT_CHUNK_SIZE) {
-            yield* offerEvent(state, run, {
-              kind: 'toolUpdated',
-              toolCallId: completed.toolCallId,
-              output: output.slice(offset, offset + TOOL_OUTPUT_CHUNK_SIZE),
-              append: offset > 0,
-            })
-          }
-          yield* offerEvent(state, run, completed)
-        } else {
-          yield* offerEvent(state, run, translated)
-        }
-        if (state.activeRun?.id !== run.id) return
-        if (translated.kind === 'nativeNotice' && event.method === 'turn/completed') {
-          yield* failRun(client, state, run, failure(ProtocolError, 'events'), requests, true)
-          return
-        }
-        if (isTerminalEvent(translated)) {
-          run.terminal = true
-          state.activeRun = undefined
-          for (const [requestId, pending] of requests) if (pending.runId === run.id) requests.delete(requestId)
-          yield* state.eventLock.withPermit(Queue.end(run.events.queue))
-        }
-      }
-      return
+      return yield* applyTurnNotification(client, state, run, requests, event)
     }
 
     const details = decode(RequestDetails, event.params)
@@ -1508,143 +1442,31 @@ function handleEvent(
           .pipe(Effect.ignore)
       return
     }
-    const elicitation = details && event.method === ELICITATION_METHOD ? approvalElicitation(details) : undefined
-    const supportedMethod =
-      event.method === 'item/commandExecution/requestApproval' ||
-      event.method === 'item/fileChange/requestApproval' ||
-      event.method === 'item/permissions/requestApproval' ||
-      event.method === 'item/tool/requestUserInput' ||
-      elicitation !== undefined
-    if (
-      !details ||
-      !state ||
-      !run ||
-      run.failed ||
-      !supportedMethod ||
-      !run.nativeTurnId ||
-      // An elicitation may arrive without a turn; it then belongs to the thread's active Run.
-      (elicitation
-        ? details.turnId != null && details.turnId !== run.nativeTurnId
-        : details.turnId !== run.nativeTurnId) ||
-      (event.method === 'item/permissions/requestApproval' &&
-        Schema.decodeUnknownOption(PermissionRequestDetails)(details.permissions)._tag !== 'Some') ||
-      requests.size >= MAX_PENDING_NATIVE_REQUESTS
-    ) {
+    const review =
+      details && state && run
+        ? reviewCodexRequest({
+            method: event.method,
+            nativeId: event.id,
+            details,
+            session: { nativeSessionId: state.nativeSessionId, sessionId: state.context.sessionId },
+            run: {
+              id: run.id,
+              generation: run.generation,
+              nativeTurnId: run.nativeTurnId,
+              failed: run.failed === true,
+            },
+            pendingCount: requests.size,
+          })
+        : ({ _tag: 'Reject' } as const)
+    if (review._tag === 'Reject' || !state || !run) {
       // Never infer approval. An unknown approval remains unapproved and is rejected explicitly.
       yield* client
         .respondError(event.id, -32600, 'No active Watchtower run is available to review this request.')
         .pipe(Effect.ignore)
       return
     }
-    const requestId = `${state.nativeSessionId}:${String(event.id)}`
-    const questionOptions = new Map(
-      (details.questions ?? []).map(question => [
-        question.id,
-        new Map(
-          (question.options ?? []).flatMap((option, optionIndex) => [
-            [`${option.label}:${optionIndex}`, option.label],
-            [option.label, option.label],
-          ]),
-        ),
-      ]),
-    )
-    requests.set(requestId, {
-      nativeId: event.id,
-      runId: run.id,
-      generation: run.generation,
-      threadId: state.nativeSessionId,
-      nativeTurnId: run.nativeTurnId,
-      method: event.method,
-      ...(event.method === 'item/permissions/requestApproval' ? { permissions: details.permissions } : {}),
-      questionOptions,
-      customQuestionIds: new Set(
-        (details.questions ?? [])
-          .filter(question => question.isOther === true || !question.options?.length)
-          .map(question => question.id),
-      ),
-    })
-    const questionRequest = event.method === 'item/tool/requestUserInput'
-    const permissionRequest = event.method === 'item/permissions/requestApproval'
-    const questions = questionRequest
-      ? (details.questions ?? []).map(question => ({
-          id: question.id,
-          prompt: question.question,
-          header: question.header,
-          allowCustomAnswer: question.isOther === true || !question.options?.length,
-          ...(question.isSecret !== undefined ? { isSecret: question.isSecret } : {}),
-          multiSelect: question.multiSelect ?? false,
-          options: (question.options ?? []).map((option, optionIndex) => ({
-            id: `${option.label}:${optionIndex}`,
-            label: option.label,
-            description: option.description,
-          })),
-        }))
-      : []
-    const requestTool = elicitation
-      ? {
-          category: elicitation.serverName === ORCHESTRATOR_MCP_SERVER ? ('delegation' as const) : ('mcp' as const),
-          description: boundedNativeText(
-            elicitation.params ? `${elicitation.message}\n${elicitation.params}` : elicitation.message,
-            2048,
-          ),
-        }
-      : codexRequestTool(event.method, details)
-    const approvalOptions = questionRequest
-      ? undefined
-      : elicitation
-        ? [
-            {
-              id: 'allow-once',
-              label: 'Allow once',
-              scope: 'once' as const,
-              kind: 'allow' as const,
-              decision: { kind: 'approve' as const, optionId: 'allow-once' },
-            },
-            { id: 'decline', label: 'Decline', kind: 'deny' as const, decision: { kind: 'deny' as const } },
-            { id: 'cancel', label: 'Cancel turn', kind: 'deny' as const, decision: { kind: 'cancel' as const } },
-          ]
-        : [
-            {
-              id: 'allow-once',
-              label: 'Allow once',
-              scope: 'once' as const,
-              kind: 'allow' as const,
-              decision: { kind: 'approve' as const, optionId: 'allow-once' },
-            },
-            {
-              id: 'allow-session',
-              label: 'Allow for this session',
-              scope: 'session' as const,
-              kind: 'allowAlways' as const,
-              decision: { kind: 'approve' as const, optionId: 'allow-session' },
-            },
-            { id: 'decline', label: 'Decline', kind: 'deny' as const, decision: { kind: 'deny' as const } },
-            { id: 'cancel', label: 'Cancel turn', kind: 'deny' as const, decision: { kind: 'cancel' as const } },
-          ]
-    const pending: AgentDriverEvent = {
-      kind: 'requestPending',
-      request: {
-        requestId,
-        runId: run.id,
-        generation: run.generation,
-        kind: questionRequest ? 'question' : 'approval',
-        prompt:
-          elicitation?.message ??
-          details.prompt ??
-          details.reason ??
-          (typeof details.command === 'string'
-            ? details.command
-            : (details.command?.join(' ') ??
-              (permissionRequest ? 'Codex requests additional permissions.' : 'Codex requests permission.'))),
-        ...(details.itemId ? { toolCallId: details.itemId } : {}),
-        ...(requestTool ? { tool: requestTool } : {}),
-        ...(approvalOptions ? { options: approvalOptions } : {}),
-        questions,
-        sessionId: state.context.sessionId,
-        nativeRequestId: String(event.id),
-      },
-    }
-    yield* offerEvent(state, run, pending)
+    requests.set(review.requestId, review.pending)
+    yield* offerEvent(state, run, review.event)
   })
 }
 

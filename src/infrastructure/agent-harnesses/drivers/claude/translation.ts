@@ -1,16 +1,27 @@
+import type { PermissionResult, PermissionUpdate, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import * as Schema from 'effect/Schema'
 
 import type { AgentSessionContext } from '@/core/ports/agent-driver.js'
-import { isClaudeOrchestratorTool } from '@/infrastructure/agent-harnesses/orchestration.js'
-import type { AgentRequest, AgentToolMetadata } from '@/shared/schemas/execution.js'
+import { isClaudeOrchestratorTool, orchestrationReference } from '@/infrastructure/agent-harnesses/orchestration.js'
+import type {
+  AgentDriverEvent,
+  AgentRequest,
+  AgentRequestDecision,
+  AgentToolMetadata,
+} from '@/shared/schemas/execution.js'
 import type { AgentRunId } from '@/shared/schemas/workspace.js'
 
 /**
- * Protocol translation for the Claude Agent SDK driver: pure mappings from SDK tool calls and permission prompts to
- * driver events, request cards and tool metadata. The SDK query, its input queue and run state stay in driver.ts.
+ * Protocol translation for the Claude Agent SDK driver: pure mappings from SDK messages, tool calls and permission
+ * prompts to driver events, request cards and tool metadata. `translateClaudeMessage` folds one SDK message into the
+ * translation state and returns what the driver must do; the SDK query, its input queue, run channels and pending
+ * requests stay in driver.ts.
  */
 
 const MAX_TOOL_TEXT_BYTES = 8192
+/** Tool input and output text is bounded to this many bytes before it is chunked into events. */
+export const MAX_TOOL_CONTENT_BYTES = 128 * 1024
+const TOOL_TEXT_CHUNK_SIZE = 1000
 
 export const askUserQuestionSchema = Schema.Struct({
   questions: Schema.Array(
@@ -260,3 +271,512 @@ export const makeAskRequest = (
   questions: [],
   nativeRequestId,
 })
+
+const todoInputSchema = Schema.Struct({
+  todos: Schema.Array(
+    Schema.Struct({
+      content: Schema.String,
+      status: Schema.Literals(['pending', 'in_progress', 'completed']),
+    }),
+  ),
+})
+
+interface DelegateChild {
+  readonly id: string
+  readonly status: string
+  readonly message?: string
+}
+
+interface StreamedTool {
+  readonly id: string
+  readonly bytes: number
+  readonly truncated: boolean
+}
+
+/** What the translator remembers between SDK messages. Replaced, never mutated, by `translateClaudeMessage`. */
+export interface ClaudeTranslationState {
+  /** The run the SDK is working on: set when the SDK pulls or echoes its prompt, cleared when its turn ends. */
+  readonly currentRunId: AgentRunId | undefined
+  /** Runs that already reported `turnStarted`. */
+  readonly startedRunIds: ReadonlySet<AgentRunId>
+  /** Open tool calls and the run that owns each. */
+  readonly activeTools: ReadonlyMap<string, AgentRunId>
+  /** Open tool calls to the orchestration endpoint, whose result carries a delegation reference. */
+  readonly orchestrationToolIds: ReadonlySet<string>
+  /** Subagents started under each tool call. */
+  readonly delegateChildrenByTool: ReadonlyMap<string, ReadonlyMap<string, DelegateChild>>
+  /** Running subagent tasks, by SDK task id. */
+  readonly delegateTasks: ReadonlyMap<string, { readonly runId: AgentRunId; readonly toolCallId: string }>
+  /** Tool calls whose input is streaming, by content block index. */
+  readonly streamedTools: ReadonlyMap<number, StreamedTool>
+  /** The streamed assistant message, so deltas get a stable item id. */
+  readonly streamMessageId: string | undefined
+}
+
+export const initialClaudeTranslationState: ClaudeTranslationState = {
+  currentRunId: undefined,
+  startedRunIds: new Set(),
+  activeTools: new Map(),
+  orchestrationToolIds: new Set(),
+  delegateChildrenByTool: new Map(),
+  delegateTasks: new Map(),
+  streamedTools: new Map(),
+  streamMessageId: undefined,
+}
+
+/** Session facts the translator reads; it never changes them. */
+export interface ClaudeMessageContext {
+  readonly nativeSessionId: string
+  /** The session passed its own API key, so the SDK must report that key as its credential. */
+  readonly usesOwnApiKey: boolean
+  /** The run whose streamed prompt has this uuid, while the driver waits for the SDK to echo it. */
+  readonly runForUserMessage: (uuid: string) => AgentRunId | undefined
+}
+
+/** What the driver does for one SDK message, in order. */
+export type ClaudeMessageOutput =
+  /** Offer the event to the run's channel; no run means the event has no owner and is dropped. */
+  | { readonly _tag: 'Emit'; readonly runId: AgentRunId | undefined; readonly event: AgentDriverEvent }
+  /** The SDK echoed the run's prompt: confirm acceptance and forget the uuid. */
+  | { readonly _tag: 'Accepted'; readonly runId: AgentRunId; readonly userMessageUuid: string }
+  /** The run's turn ended (its terminal event was emitted): settle acceptance, requests and the channel. */
+  | { readonly _tag: 'TurnEnded'; readonly runId: AgentRunId }
+
+/** A message that ends the session: another native session's message, or a credential the session did not pass. */
+export type ClaudeMessageFailure = 'session-mismatch' | 'authentication-required'
+
+export interface ClaudeMessageTranslation {
+  readonly state: ClaudeTranslationState
+  readonly outputs: ReadonlyArray<ClaudeMessageOutput>
+  readonly failure?: ClaudeMessageFailure
+}
+
+const sdkMessageSessionId = (message: SDKMessage): string | undefined =>
+  'session_id' in message && typeof message.session_id === 'string' ? message.session_id : undefined
+
+const isOurApiKeyAuth = (message: SDKMessage): boolean =>
+  message.type === 'system' && message.subtype === 'init' && message.apiKeySource === 'ANTHROPIC_API_KEY'
+
+/** Tool text bounded and split into `toolUpdated` chunks. */
+function toolTextEvents(
+  toolCallId: string,
+  field: 'input' | 'output',
+  text: string,
+  append = false,
+): AgentDriverEvent[] {
+  const content = boundedText(text, MAX_TOOL_CONTENT_BYTES)
+  const events: AgentDriverEvent[] = []
+  for (let offset = 0; offset < Math.max(1, content.length); offset += TOOL_TEXT_CHUNK_SIZE) {
+    const chunk = content.slice(offset, offset + TOOL_TEXT_CHUNK_SIZE)
+    events.push({
+      kind: 'toolUpdated',
+      toolCallId,
+      ...(field === 'input' ? { input: chunk } : { output: chunk }),
+      append: append || offset > 0,
+    })
+  }
+  return events
+}
+
+/** The full tool input as chunks, and the plan when the tool is TodoWrite. */
+function toolInputEvents(toolCallId: string, name: string, input: unknown): AgentDriverEvent[] {
+  const events: AgentDriverEvent[] = []
+  const encoded = encodeToolInput(input, MAX_TOOL_CONTENT_BYTES)
+  if (encoded !== undefined) events.push(...toolTextEvents(toolCallId, 'input', encoded))
+  if (name !== 'TodoWrite') return events
+  const decoded = Schema.decodeUnknownOption(todoInputSchema)(input)
+  if (decoded._tag !== 'Some') return events
+  const entries: Extract<AgentDriverEvent, { kind: 'planUpdated' }>['entries'][number][] = []
+  for (const entry of decoded.value.todos) {
+    const next = {
+      content: boundedText(entry.content, 2048),
+      status: entry.status === 'in_progress' ? ('inProgress' as const) : entry.status,
+    }
+    if (new TextEncoder().encode(JSON.stringify([...entries, next])).byteLength > 8000) break
+    entries.push(next)
+  }
+  events.push({ kind: 'planUpdated', entries })
+  if (entries.length < decoded.value.todos.length)
+    events.push({
+      kind: 'nativeNotice',
+      message: 'The plan display was truncated because it exceeded the display limit.',
+    })
+  return events
+}
+
+/** Working copy of the state for one message; the caller sees only the finished value. */
+interface Draft {
+  currentRunId: AgentRunId | undefined
+  startedRunIds: Set<AgentRunId>
+  activeTools: Map<string, AgentRunId>
+  orchestrationToolIds: Set<string>
+  delegateChildrenByTool: Map<string, Map<string, DelegateChild>>
+  delegateTasks: Map<string, { readonly runId: AgentRunId; readonly toolCallId: string }>
+  streamedTools: Map<number, StreamedTool>
+  streamMessageId: string | undefined
+}
+
+const draftOf = (state: ClaudeTranslationState): Draft => ({
+  currentRunId: state.currentRunId,
+  startedRunIds: new Set(state.startedRunIds),
+  activeTools: new Map(state.activeTools),
+  orchestrationToolIds: new Set(state.orchestrationToolIds),
+  delegateChildrenByTool: new Map(
+    [...state.delegateChildrenByTool].map(([toolCallId, children]) => [toolCallId, new Map(children)]),
+  ),
+  delegateTasks: new Map(state.delegateTasks),
+  streamedTools: new Map(state.streamedTools),
+  streamMessageId: state.streamMessageId,
+})
+
+/**
+ * Folds one SDK message into the translation state. Returns the next state and the driver's work in order, or a
+ * failure that ends the session (then no output applies).
+ */
+export function translateClaudeMessage(
+  state: ClaudeTranslationState,
+  message: SDKMessage,
+  context: ClaudeMessageContext,
+): ClaudeMessageTranslation {
+  if (message.type === 'system' && message.subtype === 'init') {
+    if (message.session_id !== context.nativeSessionId) return { state, outputs: [], failure: 'session-mismatch' }
+    if (context.usesOwnApiKey && !isOurApiKeyAuth(message))
+      return { state, outputs: [], failure: 'authentication-required' }
+    return { state, outputs: [] }
+  }
+  const sessionIdFromMessage = sdkMessageSessionId(message)
+  if (sessionIdFromMessage && sessionIdFromMessage !== context.nativeSessionId)
+    return { state, outputs: [], failure: 'session-mismatch' }
+  if (message.type === 'assistant' && message.parent_tool_use_id === null && message.error === 'authentication_failed')
+    return { state, outputs: [], failure: 'authentication-required' }
+
+  const draft = draftOf(state)
+  const outputs: ClaudeMessageOutput[] = []
+  const emit = (runId: AgentRunId | undefined, ...events: AgentDriverEvent[]) => {
+    for (const event of events) outputs.push({ _tag: 'Emit', runId, event })
+  }
+  const markStarted = (runId: AgentRunId | undefined) => {
+    if (!runId || draft.startedRunIds.has(runId)) return
+    draft.startedRunIds.add(runId)
+    emit(runId, { kind: 'turnStarted' })
+  }
+  const startTool = (
+    runId: AgentRunId | undefined,
+    toolCallId: string,
+    name: string,
+    input: unknown,
+    streaming: boolean,
+  ) => {
+    if (!runId) return
+    draft.activeTools.set(toolCallId, runId)
+    if (isClaudeOrchestratorTool(name)) draft.orchestrationToolIds.add(toolCallId)
+    const encoded = encodeToolInput(input, MAX_TOOL_CONTENT_BYTES)
+    const initialInput = streaming && encoded === '{}' ? '' : encoded
+    const inline = initialInput === undefined || JSON.stringify(initialInput).length <= 6000
+    emit(runId, {
+      kind: 'toolStarted',
+      toolCallId,
+      name,
+      ...toolMetadata(name, input),
+      input: inline ? initialInput : '',
+    })
+    if (!inline || name === 'TodoWrite') emit(runId, ...toolInputEvents(toolCallId, name, input))
+  }
+  const finish = (): ClaudeMessageTranslation => ({ state: draft, outputs })
+
+  if (message.type === 'system' && message.subtype === 'task_started') {
+    if (message.ambient || message.skip_transcript || (message.task_type !== 'local_agent' && !message.subagent_type))
+      return finish()
+    const runId = message.tool_use_id ? draft.activeTools.get(message.tool_use_id) : draft.currentRunId
+    if (!runId) return finish()
+    const toolCallId = message.tool_use_id ?? `delegate:${message.task_id}`
+    const children = draft.delegateChildrenByTool.get(toolCallId) ?? new Map<string, DelegateChild>()
+    draft.delegateChildrenByTool.set(toolCallId, children)
+    children.set(message.task_id, {
+      id: message.task_id,
+      status: 'running',
+      message: boundedText(message.description, 1024),
+    })
+    draft.delegateTasks.set(message.task_id, { runId, toolCallId })
+    emit(runId, {
+      kind: 'toolUpdated',
+      toolCallId,
+      name: 'Delegated agent',
+      category: 'subagent',
+      delegate: { action: 'Agent', children: [...children.values()] },
+    })
+    return finish()
+  }
+  if (message.type === 'system' && (message.subtype === 'task_progress' || message.subtype === 'task_notification')) {
+    const task = draft.delegateTasks.get(message.task_id)
+    if (!task) return finish()
+    const children = draft.delegateChildrenByTool.get(task.toolCallId) ?? new Map<string, DelegateChild>()
+    draft.delegateChildrenByTool.set(task.toolCallId, children)
+    const status = message.subtype === 'task_progress' ? 'running' : message.status
+    const detail = message.subtype === 'task_progress' ? (message.summary ?? message.description) : message.summary
+    children.set(message.task_id, {
+      id: message.task_id,
+      status,
+      ...(detail ? { message: boundedText(detail, 1024) } : {}),
+    })
+    emit(task.runId, {
+      kind: 'toolUpdated',
+      toolCallId: task.toolCallId,
+      name: 'Delegated agent',
+      category: 'subagent',
+      delegate: { action: 'Agent', children: [...children.values()] },
+    })
+    if (message.subtype === 'task_notification') draft.delegateTasks.delete(message.task_id)
+    return finish()
+  }
+
+  const echoedUuid =
+    'user_message_uuid' in message && typeof message.user_message_uuid === 'string'
+      ? message.user_message_uuid
+      : undefined
+  if (echoedUuid) {
+    const acceptedRunId = context.runForUserMessage(echoedUuid)
+    if (acceptedRunId) {
+      outputs.push({ _tag: 'Accepted', runId: acceptedRunId, userMessageUuid: echoedUuid })
+      draft.currentRunId = acceptedRunId
+    }
+  }
+
+  if (message.type === 'stream_event') {
+    if (message.parent_tool_use_id !== null) return finish()
+    const event = message.event
+    const runId = draft.currentRunId
+    markStarted(runId)
+    if (event.type === 'message_start') {
+      draft.streamMessageId = event.message.id
+      draft.streamedTools.clear()
+    }
+    if (event.type === 'content_block_start' && event.content_block.type === 'tool_use' && runId) {
+      startTool(runId, event.content_block.id, event.content_block.name, event.content_block.input, true)
+      draft.streamedTools.set(event.index, { id: event.content_block.id, bytes: 0, truncated: false })
+    } else if (event.type === 'content_block_delta' && event.delta.type === 'input_json_delta') {
+      const tool = draft.streamedTools.get(event.index)
+      if (tool && !tool.truncated) {
+        const partial = event.delta.partial_json
+        const remaining = MAX_TOOL_CONTENT_BYTES - tool.bytes - 32
+        let next = partial
+        let truncated = false
+        if (new TextEncoder().encode(partial).byteLength > remaining) {
+          next = remaining >= 64 ? boundedText(partial, remaining) : '… [truncated]'
+          truncated = true
+        }
+        draft.streamedTools.set(event.index, {
+          id: tool.id,
+          bytes: tool.bytes + new TextEncoder().encode(next).byteLength,
+          truncated,
+        })
+        emit(runId, ...toolTextEvents(tool.id, 'input', next, true))
+      }
+    } else if (
+      event.type === 'content_block_delta' &&
+      event.delta.type === 'text_delta' &&
+      event.delta.text.length > 0
+    ) {
+      emit(runId, {
+        kind: 'textDelta',
+        text: event.delta.text,
+        itemId: `${draft.streamMessageId ?? runId}:${event.index}`,
+      })
+    } else if (
+      event.type === 'content_block_delta' &&
+      event.delta.type === 'thinking_delta' &&
+      event.delta.thinking.length > 0
+    ) {
+      emit(runId, {
+        kind: 'reasoningDelta',
+        text: event.delta.thinking,
+        itemId: `${draft.streamMessageId ?? runId}:${event.index}`,
+      })
+    }
+    if (event.type === 'content_block_stop') draft.streamedTools.delete(event.index)
+    return finish()
+  }
+
+  if (message.type === 'user') {
+    const content = Array.isArray(message.message.content) ? message.message.content : []
+    const structured = toolOutputDetails(
+      content.filter(block => block.type === 'tool_result').length === 1 ? message.tool_use_result : undefined,
+    )
+    for (const block of content) {
+      if (block.type !== 'tool_result') continue
+      const runId = draft.activeTools.get(block.tool_use_id) ?? draft.currentRunId
+      const output =
+        structured.output ??
+        (typeof block.content === 'string'
+          ? block.content
+          : Array.isArray(block.content)
+            ? block.content.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('\n')
+            : undefined)
+      if (output !== undefined) emit(runId, ...toolTextEvents(block.tool_use_id, 'output', output))
+      const orchestration = draft.orchestrationToolIds.has(block.tool_use_id)
+        ? orchestrationReference(output)
+        : undefined
+      draft.orchestrationToolIds.delete(block.tool_use_id)
+      emit(runId, {
+        kind: 'toolCompleted',
+        toolCallId: block.tool_use_id,
+        ...structured.metadata,
+        ...(orchestration ? { orchestration } : {}),
+        error:
+          block.is_error || (structured.metadata.exitCode !== undefined && structured.metadata.exitCode !== 0)
+            ? 'Tool execution failed.'
+            : undefined,
+      })
+      draft.activeTools.delete(block.tool_use_id)
+    }
+    return finish()
+  }
+
+  if (message.type === 'tool_progress') {
+    if (message.parent_tool_use_id !== null) return finish()
+    emit(draft.activeTools.get(message.tool_use_id) ?? draft.currentRunId, {
+      kind: 'toolUpdated',
+      toolCallId: message.tool_use_id,
+      durationMs: Math.max(0, message.elapsed_time_seconds * 1000),
+    })
+    return finish()
+  }
+
+  if (message.type === 'tool_use_summary') {
+    for (const toolCallId of message.preceding_tool_use_ids) {
+      emit(draft.activeTools.get(toolCallId) ?? draft.currentRunId, {
+        kind: 'toolUpdated',
+        toolCallId,
+        description: boundedText(message.summary, 2048),
+      })
+    }
+    return finish()
+  }
+
+  if (message.type === 'assistant') {
+    if (message.parent_tool_use_id !== null) return finish()
+    const runId = draft.currentRunId
+    markStarted(runId)
+    for (const block of message.message.content) {
+      if (block.type !== 'tool_use') continue
+      if (draft.activeTools.has(block.id)) {
+        emit(runId, {
+          kind: 'toolUpdated',
+          toolCallId: block.id,
+          name: block.name,
+          ...toolMetadata(block.name, block.input),
+        })
+        emit(runId, ...toolInputEvents(block.id, block.name, block.input))
+      } else {
+        startTool(runId, block.id, block.name, block.input, false)
+      }
+    }
+    return finish()
+  }
+
+  if (message.type === 'result') {
+    const runId = draft.currentRunId
+    if (!runId) return finish()
+    draft.streamedTools.clear()
+    draft.delegateTasks.clear()
+    draft.delegateChildrenByTool.clear()
+    draft.streamMessageId = undefined
+    emit(runId, {
+      kind: 'usageReported',
+      semantics: 'final',
+      scope: 'run',
+      inputTokens: message.usage.input_tokens,
+      outputTokens: message.usage.output_tokens,
+    })
+    if (message.stop_reason === 'interrupt') emit(runId, { kind: 'turnInterrupted' })
+    else if (message.subtype === 'success' && !message.is_error) emit(runId, { kind: 'turnCompleted' })
+    else emit(runId, { kind: 'turnFailed', message: 'Claude Agent SDK turn failed.' })
+    for (const [toolCallId, toolRunId] of draft.activeTools)
+      if (toolRunId === runId) draft.activeTools.delete(toolCallId)
+    draft.startedRunIds.delete(runId)
+    draft.currentRunId = undefined
+    outputs.push({ _tag: 'TurnEnded', runId })
+    return finish()
+  }
+
+  return finish()
+}
+
+/** The held `canUseTool` call a decision answers. */
+export interface ClaudeToolRequest {
+  readonly toolName: string
+  readonly toolInput: Record<string, unknown>
+  readonly toolUseID: string
+  readonly suggestions?: ReadonlyArray<PermissionUpdate>
+  /** Set when the tool is AskUserQuestion and its input decoded. */
+  readonly questions?: ParsedAskUserQuestion
+}
+
+/** The answer when the request could not reach the user or the run ended under it. Never an approval. */
+export const undeliveredPermissionResult: PermissionResult = {
+  behavior: 'deny',
+  message: 'The request could not be delivered to the user. Do not retry without explicit approval.',
+  interrupt: true,
+}
+
+/** The native `canUseTool` answer for the user's decision. Anything that does not fit the request is a denial. */
+export function permissionResultFor(request: ClaudeToolRequest, decision: AgentRequestDecision): PermissionResult {
+  const { toolName, toolInput, toolUseID } = request
+  if (decision.kind === 'approve') {
+    if (decision.optionId === 'allow-session') {
+      const updates: PermissionUpdate[] = request.suggestions?.length
+        ? request.suggestions.map(suggestion => ({ ...suggestion, destination: 'session' as const }))
+        : [{ type: 'addRules', rules: [{ toolName }], behavior: 'allow', destination: 'session' as const }]
+      return {
+        behavior: 'allow',
+        updatedInput: toolInput,
+        toolUseID,
+        decisionClassification: 'user_permanent',
+        updatedPermissions: updates,
+      }
+    }
+    if (decision.optionId !== undefined && decision.optionId !== 'allow-once')
+      return { behavior: 'deny', message: 'The selected approval option does not grant this action.' }
+    return { behavior: 'allow', updatedInput: toolInput, toolUseID, decisionClassification: 'user_temporary' }
+  }
+  if (decision.kind === 'answers' && toolName === 'AskUserQuestion') {
+    const parsedQuestions = request.questions
+    if (!parsedQuestions) return { behavior: 'deny', message: 'No valid question request is pending.' }
+    const nativeAnswers: Record<string, string | string[]> = {}
+    let valid = true
+    const answerIds = Object.keys(decision.answers)
+    if (
+      answerIds.length !== parsedQuestions.questions.length ||
+      answerIds.some(key => !parsedQuestions.questions.some((_, index) => key === `q${index}`))
+    )
+      return { behavior: 'deny', message: 'The supplied answers do not match the pending questions.' }
+    for (const [questionIndex, question] of parsedQuestions.questions.entries()) {
+      const answer = decision.answers[`q${questionIndex}`]
+      if (answer === undefined) {
+        valid = false
+        continue
+      }
+      const selections = Array.isArray(answer) ? answer : [answer]
+      if (question.multiSelect !== Array.isArray(answer) || selections.length === 0) valid = false
+      const labels = selections.flatMap(selection => {
+        const prefix = `q${questionIndex}-o`
+        if (!selection.startsWith(prefix)) return selection.trim() ? [selection] : []
+        const option = question.options[Number(selection.slice(prefix.length))]
+        return option ? [option.label] : []
+      })
+      if (labels.length !== selections.length) valid = false
+      nativeAnswers[question.question] = Array.isArray(answer) ? labels : (labels[0] ?? '')
+    }
+    if (!valid || Object.keys(nativeAnswers).length === 0)
+      return { behavior: 'deny', message: 'The supplied answers do not cover the pending questions.' }
+    return { behavior: 'allow', updatedInput: { questions: toolInput.questions, answers: nativeAnswers } }
+  }
+  return {
+    behavior: 'deny',
+    message:
+      decision.kind === 'deny'
+        ? (decision.reason ?? 'The user denied this action.')
+        : 'The user cancelled this request.',
+    interrupt: decision.kind === 'cancel',
+  }
+}

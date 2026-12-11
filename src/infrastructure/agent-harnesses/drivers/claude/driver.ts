@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import {
   type CanUseTool,
   type Options,
-  type PermissionUpdate,
+  type PermissionResult,
   type Query,
   query as sdkQuery,
   type SDKMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
@@ -40,9 +41,8 @@ import {
   type NativeSessionReference,
   OutcomeUncertainError,
   ProtocolError,
-  UnsupportedAgentOperation,
 } from '@/core/ports/agent-driver.js'
-import { driverFailures } from '@/infrastructure/agent-harnesses/drivers/driver-failure.js'
+import { driverFailures, unsupportedOperations } from '@/infrastructure/agent-harnesses/drivers/driver-failure.js'
 import { attachmentText } from '@/infrastructure/agent-harnesses/drivers/prompt-content.js'
 import {
   makeRunChannel,
@@ -57,10 +57,8 @@ import {
   LEDGER_MCP_SERVER,
 } from '@/infrastructure/agent-harnesses/ledger-instructions.js'
 import {
-  isClaudeOrchestratorTool,
   isClaudeReadOnlyOrchestratorTool,
   orchestrationAutoApproved,
-  orchestrationReference,
   ORCHESTRATOR_MCP_SERVER,
 } from '@/infrastructure/agent-harnesses/orchestration.js'
 import { hasOrchestratorEndpoint } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
@@ -88,18 +86,20 @@ import { type ClaudeEffortLevel, claudeModelChoices, isClaudeEffort } from './mo
 import {
   askUserQuestionSchema,
   boundedText,
+  type ClaudeMessageContext,
+  type ClaudeTranslationState,
   encodeToolInput,
+  initialClaudeTranslationState,
   makeAskRequest,
   type ParsedAskUserQuestion,
+  permissionResultFor,
   questionRequest,
-  toolMetadata,
-  toolOutputDetails,
+  translateClaudeMessage,
+  undeliveredPermissionResult,
 } from './translation.js'
 
 const DRIVER_ID = 'claude-agent-sdk'
 const EVENT_CAPACITY = 1024
-const MAX_TOOL_CONTENT_BYTES = 128 * 1024
-const TOOL_TEXT_CHUNK_SIZE = 1000
 const MAX_EVENT_TEXT_BYTES = 16_384
 const MAX_QUEUED_EVENT_BYTES = 512 * 1024
 const CLAUDE_RUN_CHANNEL_LIMITS: RunChannelLimits = {
@@ -110,7 +110,7 @@ const CLAUDE_RUN_CHANNEL_LIMITS: RunChannelLimits = {
 }
 const MAX_TRACKED_RUNS = 32
 const RECENT_RUN_ID_LIMIT = 128
-const CONTROL_TIMEOUT_MS = 30_000
+const CONTROL_TIMEOUT = '30 seconds'
 const EXECUTION_ENVIRONMENT_KEYS = [
   'HOME',
   'TMPDIR',
@@ -145,7 +145,8 @@ export interface ClaudeDriverDependencies {
   readonly executablePath?: (() => string | undefined) | undefined
 }
 
-const defaultSdk: ClaudeAgentSdk = { query: sdkQuery }
+/** The official SDK. */
+export const defaultClaudeSdk: ClaudeAgentSdk = { query: sdkQuery }
 
 const supported = (detail: string) => ({
   support: 'supported' as const,
@@ -186,7 +187,7 @@ interface RunQueue {
   terminal: boolean
   started: boolean
   submitted: boolean
-  acceptance?: ReturnType<typeof deferred<NativeAcceptance>>
+  acceptance?: Deferred.Deferred<NativeAcceptance, AgentDriverFailure>
 }
 
 interface NativeAcceptance {
@@ -197,53 +198,12 @@ interface NativeAcceptance {
 interface PendingRequest {
   readonly runId: AgentRunId
   readonly generation: number
-  readonly decision: ReturnType<typeof deferred<AgentRequestDecision>>
-  readonly toolInput: Record<string, unknown>
-  readonly suggestions?: ReadonlyArray<PermissionUpdate>
-}
-
-const deferred = <A>() => {
-  let settled = false
-  let resolve!: (value: A) => void
-  let reject!: (cause: unknown) => void
-  const promise = new Promise<A>((res, rej) => {
-    resolve = value => {
-      if (settled) return
-      settled = true
-      res(value)
-    }
-    reject = cause => {
-      if (settled) return
-      settled = true
-      rej(cause)
-    }
-  })
-  return {
-    promise,
-    resolve,
-    reject,
-    get settled() {
-      return settled
-    },
-  }
+  /** Fails (with any value) when the request can no longer be answered; the held callback then denies. */
+  readonly decision: Deferred.Deferred<AgentRequestDecision, unknown>
 }
 
 const driverFailure = driverFailures(DRIVER_ID)
-
-const todoInputSchema = Schema.Struct({
-  todos: Schema.Array(
-    Schema.Struct({
-      content: Schema.String,
-      status: Schema.Literals(['pending', 'in_progress', 'completed']),
-    }),
-  ),
-})
-
-const sdkMessageSessionId = (message: SDKMessage): string | undefined =>
-  'session_id' in message && typeof message.session_id === 'string' ? message.session_id : undefined
-
-const isOurApiKeyAuth = (message: SDKMessage): boolean =>
-  message.type === 'system' && message.subtype === 'init' && message.apiKeySource === 'ANTHROPIC_API_KEY'
+const unsupportedOperation = unsupportedOperations(DRIVER_ID)
 
 /** A given API key is passed alone; without one, the bundled CLI signs in with the user's Claude Code login. */
 const claudeProcessEnvironment = (apiKey: string | undefined): Record<string, string | undefined> => {
@@ -523,17 +483,9 @@ const makeSession = (
     const recentRunOrder: AgentRunId[] = []
     const pending = new Map<string, PendingRequest>()
     const messagesByUuid = new Map<string, AgentRunId>()
-    const activeTools = new Map<string, AgentRunId>()
-    const orchestrationToolIds = new Set<string>()
-    const delegateChildrenByTool = new Map<string, Map<string, { id: string; status: string; message?: string }>>()
-    const delegateTasks = new Map<
-      string,
-      { runId: AgentRunId; toolCallId: string; children: Map<string, { id: string; status: string; message?: string }> }
-    >()
-    const streamedTools = new Map<number, { readonly id: string; bytes: number; truncated: boolean }>()
-    let streamMessageId: string | undefined
+    /** The message translator's state; also read by `canUseTool` and written when the SDK pulls a prompt. */
+    let translation: ClaudeTranslationState = initialClaudeTranslationState
     const closed = { value: false }
-    const currentRunId = { value: undefined as AgentRunId | undefined }
     const pumpFailure = { value: undefined as AgentDriverFailure | undefined }
     const queryOptions = modeOptions(context, native, nativeSessionId, launch)
 
@@ -543,7 +495,8 @@ const makeSession = (
           next: async (): Promise<IteratorResult<SDKUserMessage>> => {
             try {
               const message = await runPromise(Queue.take(inputQueue))
-              if (typeof message.uuid === 'string') currentRunId.value = messagesByUuid.get(message.uuid)
+              if (typeof message.uuid === 'string')
+                translation = { ...translation, currentRunId: messagesByUuid.get(message.uuid) }
               return { done: false, value: message }
             } catch {
               return { done: true, value: undefined }
@@ -567,75 +520,6 @@ const makeSession = (
         }
       })
 
-    const emitToolText = Effect.fnUntraced(function* (
-      runId: AgentRunId | undefined,
-      toolCallId: string,
-      field: 'input' | 'output',
-      text: string,
-      append = false,
-    ): Effect.fn.Return<void, AgentDriverFailure> {
-      const content = boundedText(text, MAX_TOOL_CONTENT_BYTES)
-      for (let offset = 0; offset < Math.max(1, content.length); offset += TOOL_TEXT_CHUNK_SIZE) {
-        yield* emit(runId, {
-          kind: 'toolUpdated',
-          toolCallId,
-          [field]: content.slice(offset, offset + TOOL_TEXT_CHUNK_SIZE),
-          append: append || offset > 0,
-        })
-      }
-    })
-
-    const emitToolInput = Effect.fnUntraced(function* (
-      runId: AgentRunId | undefined,
-      toolCallId: string,
-      name: string,
-      input: unknown,
-    ): Effect.fn.Return<void, AgentDriverFailure> {
-      const encoded = encodeToolInput(input, MAX_TOOL_CONTENT_BYTES)
-      if (encoded !== undefined) yield* emitToolText(runId, toolCallId, 'input', encoded)
-      if (name !== 'TodoWrite') return
-      const decoded = Schema.decodeUnknownOption(todoInputSchema)(input)
-      if (decoded._tag !== 'Some') return
-      const entries: Extract<AgentDriverEvent, { kind: 'planUpdated' }>['entries'][number][] = []
-      for (const entry of decoded.value.todos) {
-        const next = {
-          content: boundedText(entry.content, 2048),
-          status: entry.status === 'in_progress' ? ('inProgress' as const) : entry.status,
-        }
-        if (new TextEncoder().encode(JSON.stringify([...entries, next])).byteLength > 8000) break
-        entries.push(next)
-      }
-      yield* emit(runId, { kind: 'planUpdated', entries })
-      if (entries.length < decoded.value.todos.length)
-        yield* emit(runId, {
-          kind: 'nativeNotice',
-          message: 'The plan display was truncated because it exceeded the display limit.',
-        })
-    })
-
-    const emitToolStart = Effect.fnUntraced(function* (
-      runId: AgentRunId | undefined,
-      toolCallId: string,
-      name: string,
-      input: unknown,
-      streaming: boolean,
-    ): Effect.fn.Return<void, AgentDriverFailure> {
-      if (!runId) return
-      activeTools.set(toolCallId, runId)
-      if (isClaudeOrchestratorTool(name)) orchestrationToolIds.add(toolCallId)
-      const encoded = encodeToolInput(input, MAX_TOOL_CONTENT_BYTES)
-      const initialInput = streaming && encoded === '{}' ? '' : encoded
-      const inline = initialInput === undefined || JSON.stringify(initialInput).length <= 6000
-      yield* emit(runId, {
-        kind: 'toolStarted',
-        toolCallId,
-        name,
-        ...toolMetadata(name, input),
-        input: inline ? initialInput : '',
-      })
-      if (!inline || name === 'TodoWrite') yield* emitToolInput(runId, toolCallId, name, input)
-    })
-
     const startRun = (
       runId: AgentRunId,
       operation: AgentDriverOperation,
@@ -658,33 +542,30 @@ const makeSession = (
         return run
       })
 
-    const canUseTool: CanUseTool = async (toolName, toolInput, options) => {
-      const runId = currentRunId.value
+    /** Holds one `canUseTool` call until the user decides. Runs under the session's captured context; an aborted
+     *  SDK signal interrupts it, and an interrupted or failed wait answers with a denial. */
+    const answerToolRequest = Effect.fnUntraced(function* (
+      toolName: string,
+      toolInput: Record<string, unknown>,
+      options: Parameters<CanUseTool>[2],
+    ): Effect.fn.Return<PermissionResult> {
+      const runId = translation.currentRunId
       if (!runId || closed.value || options.signal.aborted) {
         return {
           behavior: 'deny',
           message: 'This run is no longer active. Do not retry this tool unless the user asks.',
         }
       }
-      const requestId = id()
-      const wait = deferred<AgentRequestDecision>()
-      const request: PendingRequest = {
-        runId,
-        generation,
-        decision: wait,
-        toolInput,
-        ...(options.suggestions?.length ? { suggestions: options.suggestions } : {}),
-      }
-      pending.set(requestId, request)
       let parsedQuestions: ParsedAskUserQuestion | undefined
       if (toolName === 'AskUserQuestion') {
-        try {
-          parsedQuestions = Schema.decodeUnknownSync(askUserQuestionSchema)(toolInput)
-        } catch {
-          pending.delete(requestId)
+        const decoded = Schema.decodeUnknownOption(askUserQuestionSchema)(toolInput)
+        if (decoded._tag === 'None')
           return { behavior: 'deny', message: 'The question request was malformed and was not shown to the user.' }
-        }
+        parsedQuestions = decoded.value
       }
+      const requestId = id()
+      const decision = Deferred.makeUnsafe<AgentRequestDecision, unknown>()
+      pending.set(requestId, { runId, generation, decision })
       const title = boundedText(
         options.title ??
           `${toolName} requires your approval.\n${encodeToolInput(toolInput) ?? '[Tool input could not be rendered]'}`,
@@ -712,96 +593,30 @@ const makeSession = (
             toolInput,
             options.suppressAlwaysAllowRule !== true,
           )
-      try {
-        await runPromise(emit(runId, { kind: 'requestPending', request: event }))
-        const decision = await Promise.race([
-          wait.promise,
-          new Promise<never>((_, reject) =>
-            options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
-          ),
-        ])
-        await runPromise(emit(runId, { kind: 'requestResolved', requestId, decision }))
-        if (decision.kind === 'approve') {
-          if (decision.optionId === 'allow-session') {
-            const updates: PermissionUpdate[] = request.suggestions?.length
-              ? request.suggestions.map(suggestion => ({ ...suggestion, destination: 'session' as const }))
-              : [
-                  {
-                    type: 'addRules',
-                    rules: [{ toolName }],
-                    behavior: 'allow',
-                    destination: 'session' as const,
-                  },
-                ]
-            return {
-              behavior: 'allow',
-              updatedInput: toolInput,
-              toolUseID: options.toolUseID,
-              decisionClassification: 'user_permanent',
-              updatedPermissions: updates,
-            }
-          }
-          if (decision.optionId !== undefined && decision.optionId !== 'allow-once') {
-            return { behavior: 'deny', message: 'The selected approval option does not grant this action.' }
-          }
-          return {
-            behavior: 'allow',
-            updatedInput: toolInput,
+      return yield* Effect.gen(function* () {
+        yield* emit(runId, { kind: 'requestPending', request: event })
+        const answer = yield* Deferred.await(decision)
+        yield* emit(runId, { kind: 'requestResolved', requestId, decision: answer })
+        return permissionResultFor(
+          {
+            toolName,
+            toolInput,
             toolUseID: options.toolUseID,
-            decisionClassification: 'user_temporary',
-          }
-        }
-        if (decision.kind === 'answers' && toolName === 'AskUserQuestion') {
-          if (!parsedQuestions) return { behavior: 'deny', message: 'No valid question request is pending.' }
-          const nativeAnswers: Record<string, string | string[]> = {}
-          let valid = true
-          const answerIds = Object.keys(decision.answers)
-          if (
-            answerIds.length !== parsedQuestions.questions.length ||
-            answerIds.some(key => !parsedQuestions.questions.some((_, index) => key === `q${index}`))
-          ) {
-            return { behavior: 'deny', message: 'The supplied answers do not match the pending questions.' }
-          }
-          for (const [questionIndex, question] of parsedQuestions.questions.entries()) {
-            const answer = decision.answers[`q${questionIndex}`]
-            if (answer === undefined) {
-              valid = false
-              continue
-            }
-            const selections = Array.isArray(answer) ? answer : [answer]
-            if (question.multiSelect !== Array.isArray(answer) || selections.length === 0) valid = false
-            const labels = selections.flatMap(selection => {
-              const prefix = `q${questionIndex}-o`
-              if (!selection.startsWith(prefix)) return selection.trim() ? [selection] : []
-              const option = question.options[Number(selection.slice(prefix.length))]
-              return option ? [option.label] : []
-            })
-            if (labels.length !== selections.length) valid = false
-            nativeAnswers[question.question] = Array.isArray(answer) ? labels : (labels[0] ?? '')
-          }
-          if (!valid || Object.keys(nativeAnswers).length === 0) {
-            return { behavior: 'deny', message: 'The supplied answers do not cover the pending questions.' }
-          }
-          return { behavior: 'allow', updatedInput: { questions: toolInput.questions, answers: nativeAnswers } }
-        }
-        return {
-          behavior: 'deny',
-          message:
-            decision.kind === 'deny'
-              ? (decision.reason ?? 'The user denied this action.')
-              : 'The user cancelled this request.',
-          interrupt: decision.kind === 'cancel',
-        }
-      } catch {
-        return {
-          behavior: 'deny',
-          message: 'The request could not be delivered to the user. Do not retry without explicit approval.',
-          interrupt: true,
-        }
-      } finally {
-        pending.delete(requestId)
-      }
-    }
+            ...(options.suggestions?.length ? { suggestions: options.suggestions } : {}),
+            ...(parsedQuestions ? { questions: parsedQuestions } : {}),
+          },
+          answer,
+        )
+      }).pipe(
+        Effect.catch(() => Effect.succeed(undeliveredPermissionResult)),
+        Effect.ensuring(Effect.sync(() => pending.delete(requestId))),
+      )
+    })
+
+    const canUseTool: CanUseTool = (toolName, toolInput, options) =>
+      runPromise(answerToolRequest(toolName, toolInput, options), { signal: options.signal }).catch(
+        () => undeliveredPermissionResult,
+      )
 
     queryOptions.canUseTool = canUseTool
 
@@ -810,282 +625,79 @@ const makeSession = (
       catch: error => driverFailure(DriverUnavailableError, operation, error),
     })
 
+    const messageContext: ClaudeMessageContext = {
+      nativeSessionId,
+      usesOwnApiKey: apiKey !== undefined,
+      runForUserMessage: uuid => messagesByUuid.get(uuid),
+    }
+
+    /** Settles everything a finished turn leaves open: acceptance, pending requests, the prompt uuid, the channel. */
+    const endTurn = (runId: AgentRunId): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const run = runs.get(runId)
+        if (!run) return
+        if (run.acceptance)
+          Deferred.doneUnsafe(run.acceptance, Effect.fail(driverFailure(OutcomeUncertainError, 'submit')))
+        for (const [uuid, uuidRunId] of messagesByUuid) {
+          if (uuidRunId === runId) messagesByUuid.delete(uuid)
+        }
+        for (const [requestId, request] of pending) {
+          if (request.runId === runId) {
+            Deferred.doneUnsafe(request.decision, Effect.fail('turn-ended'))
+            pending.delete(requestId)
+          }
+        }
+        run.terminal = true
+        yield* Queue.end(run.channel.queue)
+      })
+
+    /** Applies one SDK message: the translator decides, this function performs. */
     const processMessage = (message: SDKMessage): Effect.Effect<void, AgentDriverFailure> =>
       Effect.gen(function* () {
-        if (message.type === 'system' && message.subtype === 'init') {
-          if (message.session_id !== nativeSessionId) {
-            const error = driverFailure(ProtocolError, 'events')
-            return yield* error
-          }
-          if (apiKey !== undefined && !isOurApiKeyAuth(message)) {
-            const error = driverFailure(AuthenticationRequiredError, 'events')
-            return yield* error
-          }
-          return
-        }
-
-        const sessionIdFromMessage = sdkMessageSessionId(message)
-        if (sessionIdFromMessage && sessionIdFromMessage !== nativeSessionId) {
-          return yield* driverFailure(ProtocolError, 'events')
-        }
-
-        if (message.type === 'system' && message.subtype === 'task_started') {
-          if (
-            message.ambient ||
-            message.skip_transcript ||
-            (message.task_type !== 'local_agent' && !message.subagent_type)
+        const step = translateClaudeMessage(translation, message, messageContext)
+        if (step.failure !== undefined)
+          return yield* driverFailure(
+            step.failure === 'session-mismatch' ? ProtocolError : AuthenticationRequiredError,
+            'events',
           )
-            return
-          const runId = message.tool_use_id ? activeTools.get(message.tool_use_id) : currentRunId.value
-          if (!runId) return
-          const toolCallId = message.tool_use_id ?? `delegate:${message.task_id}`
-          const children =
-            delegateChildrenByTool.get(toolCallId) ??
-            new Map<string, { id: string; status: string; message?: string }>()
-          delegateChildrenByTool.set(toolCallId, children)
-          children.set(message.task_id, {
-            id: message.task_id,
-            status: 'running',
-            message: boundedText(message.description, 1024),
-          })
-          delegateTasks.set(message.task_id, { runId, toolCallId, children })
-          yield* emit(runId, {
-            kind: 'toolUpdated',
-            toolCallId,
-            name: 'Delegated agent',
-            category: 'subagent',
-            delegate: { action: 'Agent', children: [...children.values()] },
-          })
-          return
-        }
-        if (
-          message.type === 'system' &&
-          (message.subtype === 'task_progress' || message.subtype === 'task_notification')
-        ) {
-          const task = delegateTasks.get(message.task_id)
-          if (!task) return
-          const status = message.subtype === 'task_progress' ? 'running' : message.status
-          const detail =
-            message.subtype === 'task_progress' ? (message.summary ?? message.description) : message.summary
-          task.children.set(message.task_id, {
-            id: message.task_id,
-            status,
-            ...(detail ? { message: boundedText(detail, 1024) } : {}),
-          })
-          yield* emit(task.runId, {
-            kind: 'toolUpdated',
-            toolCallId: task.toolCallId,
-            name: 'Delegated agent',
-            category: 'subagent',
-            delegate: { action: 'Agent', children: [...task.children.values()] },
-          })
-          if (message.subtype === 'task_notification') delegateTasks.delete(message.task_id)
-          return
-        }
-
-        const echoedUuid =
-          'user_message_uuid' in message && typeof message.user_message_uuid === 'string'
-            ? message.user_message_uuid
-            : undefined
-        if (echoedUuid) {
-          const acceptedRunId = messagesByUuid.get(echoedUuid)
-          if (acceptedRunId) {
-            const run = runs.get(acceptedRunId)
-            run?.acceptance?.resolve({ nativeSessionId, generation })
-            currentRunId.value = acceptedRunId
-            messagesByUuid.delete(echoedUuid)
-          }
-        }
-
-        if (message.type === 'stream_event') {
-          if (message.parent_tool_use_id !== null) return
-          const event = message.event
-          const runId = (echoedUuid ? messagesByUuid.get(echoedUuid) : undefined) ?? currentRunId.value
-          const run = runId ? runs.get(runId) : undefined
-          if (run && !run.started) {
-            run.started = true
-            yield* emit(runId, { kind: 'turnStarted' })
-          }
-          if (event.type === 'message_start') {
-            streamMessageId = event.message.id
-            streamedTools.clear()
-          }
-          if (event.type === 'content_block_start' && event.content_block.type === 'tool_use' && runId) {
-            yield* emitToolStart(
-              runId,
-              event.content_block.id,
-              event.content_block.name,
-              event.content_block.input,
-              true,
-            )
-            streamedTools.set(event.index, { id: event.content_block.id, bytes: 0, truncated: false })
-          } else if (event.type === 'content_block_delta' && event.delta.type === 'input_json_delta') {
-            const tool = streamedTools.get(event.index)
-            if (tool && !tool.truncated) {
-              const partial = event.delta.partial_json
-              const remaining = MAX_TOOL_CONTENT_BYTES - tool.bytes - 32
-              let next = partial
-              if (new TextEncoder().encode(partial).byteLength > remaining) {
-                next = remaining >= 64 ? boundedText(partial, remaining) : '… [truncated]'
-                tool.truncated = true
-              }
-              tool.bytes += new TextEncoder().encode(next).byteLength
-              yield* emitToolText(runId, tool.id, 'input', next, true)
+        // Committed before any event is offered, so a prompt pulled meanwhile updates the newest state.
+        translation = step.state
+        for (const output of step.outputs) {
+          switch (output._tag) {
+            case 'Emit':
+              yield* emit(output.runId, output.event)
+              break
+            case 'Accepted': {
+              const run = runs.get(output.runId)
+              if (run?.acceptance) Deferred.doneUnsafe(run.acceptance, Effect.succeed({ nativeSessionId, generation }))
+              messagesByUuid.delete(output.userMessageUuid)
+              break
             }
-          } else if (
-            event.type === 'content_block_delta' &&
-            event.delta.type === 'text_delta' &&
-            event.delta.text.length > 0
-          ) {
-            yield* emit(runId, {
-              kind: 'textDelta',
-              text: event.delta.text,
-              itemId: `${streamMessageId ?? runId}:${event.index}`,
-            })
-          } else if (
-            event.type === 'content_block_delta' &&
-            event.delta.type === 'thinking_delta' &&
-            event.delta.thinking.length > 0
-          ) {
-            yield* emit(runId, {
-              kind: 'reasoningDelta',
-              text: event.delta.thinking,
-              itemId: `${streamMessageId ?? runId}:${event.index}`,
-            })
+            case 'TurnEnded':
+              yield* endTurn(output.runId)
+              break
           }
-          if (event.type === 'content_block_stop') streamedTools.delete(event.index)
-          return
         }
+      })
 
-        if (message.type === 'user') {
-          const content = Array.isArray(message.message.content) ? message.message.content : []
-          const structured = toolOutputDetails(
-            content.filter(block => block.type === 'tool_result').length === 1 ? message.tool_use_result : undefined,
-          )
-          for (const block of content) {
-            if (block.type === 'tool_result') {
-              const runId = activeTools.get(block.tool_use_id) ?? currentRunId.value
-              const output =
-                structured.output ??
-                (typeof block.content === 'string'
-                  ? block.content
-                  : Array.isArray(block.content)
-                    ? block.content.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('\n')
-                    : undefined)
-              if (output !== undefined) yield* emitToolText(runId, block.tool_use_id, 'output', output)
-              const orchestration = orchestrationToolIds.has(block.tool_use_id)
-                ? orchestrationReference(output)
-                : undefined
-              orchestrationToolIds.delete(block.tool_use_id)
-              yield* emit(runId, {
-                kind: 'toolCompleted',
-                toolCallId: block.tool_use_id,
-                ...structured.metadata,
-                ...(orchestration ? { orchestration } : {}),
-                error:
-                  block.is_error || (structured.metadata.exitCode !== undefined && structured.metadata.exitCode !== 0)
-                    ? 'Tool execution failed.'
-                    : undefined,
-              })
-              activeTools.delete(block.tool_use_id)
-            }
-          }
-          return
-        }
-
-        if (message.type === 'tool_progress') {
-          if (message.parent_tool_use_id !== null) return
-          const runId = activeTools.get(message.tool_use_id) ?? currentRunId.value
-          yield* emit(runId, {
-            kind: 'toolUpdated',
-            toolCallId: message.tool_use_id,
-            durationMs: Math.max(0, message.elapsed_time_seconds * 1000),
-          })
-          return
-        }
-
-        if (message.type === 'tool_use_summary') {
-          for (const toolCallId of message.preceding_tool_use_ids) {
-            yield* emit(activeTools.get(toolCallId) ?? currentRunId.value, {
-              kind: 'toolUpdated',
-              toolCallId,
-              description: boundedText(message.summary, 2048),
-            })
-          }
-          return
-        }
-
-        if (message.type === 'assistant') {
-          if (message.parent_tool_use_id !== null) return
-          if (message.error === 'authentication_failed')
-            return yield* driverFailure(AuthenticationRequiredError, 'events')
-          const runId = currentRunId.value
-          const run = runId ? runs.get(runId) : undefined
-          if (run && !run.started) {
-            run.started = true
-            yield* emit(runId, { kind: 'turnStarted' })
-          }
-          for (const block of message.message.content) {
-            if (block.type === 'tool_use') {
-              if (activeTools.has(block.id)) {
-                yield* emit(runId, {
-                  kind: 'toolUpdated',
-                  toolCallId: block.id,
-                  name: block.name,
-                  ...toolMetadata(block.name, block.input),
-                })
-                yield* emitToolInput(runId, block.id, block.name, block.input)
-              } else {
-                yield* emitToolStart(runId, block.id, block.name, block.input, false)
-              }
-            }
-          }
-          return
-        }
-
-        if (message.type === 'result') {
-          const runId = currentRunId.value
-          if (!runId) return
-          streamedTools.clear()
-          delegateTasks.clear()
-          delegateChildrenByTool.clear()
-          streamMessageId = undefined
-          const usage = message.usage
-          yield* emit(runId, {
-            kind: 'usageReported',
-            semantics: 'final',
-            scope: 'run',
-            inputTokens: usage.input_tokens,
-            outputTokens: usage.output_tokens,
-          })
-          if (message.stop_reason === 'interrupt') {
-            yield* emit(runId, { kind: 'turnInterrupted' })
-          } else if (message.subtype === 'success' && !message.is_error) {
-            yield* emit(runId, { kind: 'turnCompleted' })
-          } else {
-            yield* emit(runId, { kind: 'turnFailed', message: 'Claude Agent SDK turn failed.' })
-          }
-          const run = runs.get(runId)
-          if (run?.acceptance && !run.acceptance.settled)
-            run.acceptance.reject(new Error('Turn ended before the SDK confirmed prompt acceptance.'))
-          if (run) {
-            for (const [toolCallId, toolRunId] of activeTools) {
-              if (toolRunId === runId) activeTools.delete(toolCallId)
-            }
-            for (const [uuid, uuidRunId] of messagesByUuid) {
-              if (uuidRunId === runId) messagesByUuid.delete(uuid)
-            }
-            for (const [requestId, request] of pending) {
-              if (request.runId === runId) {
-                request.decision.reject(new Error('Claude turn ended before the pending tool request was resolved.'))
-                pending.delete(requestId)
-              }
-            }
+    /** Ends the session after its message stream ended or failed. The query closes first, so nothing waiting on a run
+     *  (a submit awaiting acceptance, a held tool request) resumes while the SDK process is still open. */
+    const stopSession = (failure: AgentDriverFailure, acceptanceFailure: AgentDriverFailure) =>
+      Effect.gen(function* () {
+        closed.value = true
+        yield* Queue.shutdown(inputQueue)
+        query.close()
+        for (const request of pending.values()) Deferred.doneUnsafe(request.decision, Effect.fail(failure))
+        pending.clear()
+        for (const run of runs.values()) {
+          if (!run.terminal) {
+            if (run.acceptance) Deferred.doneUnsafe(run.acceptance, Effect.fail(acceptanceFailure))
             run.terminal = true
-            yield* Queue.end(run.channel.queue)
+            yield* Queue.fail(run.channel.queue, failure)
           }
-          if (currentRunId.value === runId) currentRunId.value = undefined
         }
+        messagesByUuid.clear()
+        translation = initialClaudeTranslationState
       })
 
     const pump = Effect.gen(function* () {
@@ -1094,55 +706,22 @@ const makeSession = (
           try: () => query.next(),
           catch: error => driverFailure(DriverDisconnectedError, 'events', error),
         })
-        if (next.done) {
-          closed.value = true
-          yield* Queue.shutdown(inputQueue)
-          const failure = driverFailure(DriverDisconnectedError, 'events')
-          for (const request of pending.values()) request.decision.reject(failure)
-          pending.clear()
-          for (const run of runs.values()) {
-            if (!run.terminal) {
-              if (run.acceptance && !run.acceptance.settled) {
-                run.acceptance.reject(driverFailure(OutcomeUncertainError, 'submit'))
-              }
-              run.terminal = true
-              yield* Queue.fail(run.channel.queue, failure)
-            }
-          }
-          messagesByUuid.clear()
-          activeTools.clear()
-          currentRunId.value = undefined
-          query.close()
-          return
-        }
+        if (next.done)
+          return yield* stopSession(
+            driverFailure(DriverDisconnectedError, 'events'),
+            driverFailure(OutcomeUncertainError, 'submit'),
+          )
         yield* processMessage(next.value)
       }
     }).pipe(
-      Effect.catch(error =>
-        Effect.gen(function* () {
-          const failure = isAgentDriverFailure(error) ? error : driverFailure(DriverDisconnectedError, 'events', error)
-          pumpFailure.value = failure
-          closed.value = true
-          yield* Queue.shutdown(inputQueue)
-          for (const request of pending.values()) request.decision.reject(failure)
-          pending.clear()
-          for (const run of runs.values()) {
-            if (!run.terminal) {
-              if (run.acceptance && !run.acceptance.settled) {
-                run.acceptance.reject(
-                  isAuthenticationRequiredError(failure) ? failure : driverFailure(OutcomeUncertainError, 'submit'),
-                )
-              }
-              run.terminal = true
-              yield* Queue.fail(run.channel.queue, failure)
-            }
-          }
-          messagesByUuid.clear()
-          activeTools.clear()
-          currentRunId.value = undefined
-          query.close()
-        }),
-      ),
+      Effect.catch(error => {
+        const failure = isAgentDriverFailure(error) ? error : driverFailure(DriverDisconnectedError, 'events', error)
+        pumpFailure.value = failure
+        return stopSession(
+          failure,
+          isAuthenticationRequiredError(failure) ? failure : driverFailure(OutcomeUncertainError, 'submit'),
+        )
+      }),
     )
 
     yield* Scope.provide(scope)(Effect.forkScoped(pump))
@@ -1151,12 +730,13 @@ const makeSession = (
       Effect.gen(function* () {
         closed.value = true
         yield* Queue.shutdown(inputQueue)
-        for (const request of pending.values()) request.decision.reject(new Error('Session closed'))
+        for (const request of pending.values()) Deferred.doneUnsafe(request.decision, Effect.fail('session-closed'))
         pending.clear()
-        for (const run of runs.values()) run.acceptance?.reject(new Error('Session closed'))
+        for (const run of runs.values())
+          if (run.acceptance)
+            Deferred.doneUnsafe(run.acceptance, Effect.fail(driverFailure(OutcomeUncertainError, 'submit')))
         messagesByUuid.clear()
-        activeTools.clear()
-        currentRunId.value = undefined
+        translation = initialClaudeTranslationState
         for (const runId of runs.keys()) yield* queueFailure(runId)
         query.close()
       }),
@@ -1211,11 +791,7 @@ const makeSession = (
             ([activeRunId, run]) => activeRunId !== input.runId && !run.terminal,
           )
           if (previousActive) return yield* driverFailure(InvalidDriverStateError, 'submit')
-          if (input.attachmentIds.length > 0)
-            return yield* new UnsupportedAgentOperation({
-              operation: 'submit',
-              message: 'Claude SDK attachment transport is not implemented in this driver.',
-            })
+          if (input.attachmentIds.length > 0) return yield* unsupportedOperation('submit', 'attachment-ids-unsupported')
           if (input.messages.length === 0 || input.messages.some(message => message.role !== 'user')) {
             return yield* driverFailure(InvalidDriverStateError, 'submit')
           }
@@ -1224,7 +800,7 @@ const makeSession = (
           if (recentRunIds.has(input.runId)) return yield* driverFailure(InvalidDriverStateError, 'submit')
           const run = runs.get(input.runId) ?? (yield* startRun(input.runId, 'submit'))
           if (run.submitted) return yield* driverFailure(InvalidDriverStateError, 'submit')
-          const acceptance = deferred<NativeAcceptance>()
+          const acceptance = Deferred.makeUnsafe<NativeAcceptance, AgentDriverFailure>()
           run.acceptance = acceptance
           const uuid = randomUUID()
           messagesByUuid.set(uuid, input.runId)
@@ -1271,15 +847,10 @@ const makeSession = (
             const expired = recentRunOrder.shift()
             if (expired !== undefined) recentRunIds.delete(expired)
           }
-          const accepted = yield* Effect.tryPromise({
-            try: () =>
-              new Promise<NativeAcceptance>((resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error('acceptance timeout')), CONTROL_TIMEOUT_MS)
-                acceptance.promise.then(resolve, reject).finally(() => clearTimeout(timer))
-              }),
-            catch: error => (isAgentDriverFailure(error) ? error : driverFailure(OutcomeUncertainError, 'submit')),
-          })
-          return { ...accepted }
+          // An echo that never comes leaves the outcome unknown: the prompt may already be with the SDK.
+          const accepted = yield* Deferred.await(acceptance).pipe(Effect.timeoutOption(CONTROL_TIMEOUT))
+          if (accepted._tag === 'None') return yield* driverFailure(OutcomeUncertainError, 'submit')
+          return { ...accepted.value }
         }),
       interrupt: (runId: AgentRunId, expectedNativeTurnId?: string) =>
         Effect.gen(function* () {
@@ -1292,37 +863,24 @@ const makeSession = (
           })
           return { acknowledged: receipt !== undefined, termination: 'unknown' as const }
         }),
-      steer: () =>
-        Effect.fail(
-          new UnsupportedAgentOperation({
-            operation: 'steer',
-            message: 'Claude Agent SDK does not support steering an in-progress turn.',
-          }),
-        ),
+      steer: () => Effect.fail(unsupportedOperation('steer', 'no-native-operation')),
       respond: (runId: AgentRunId, requestId: string, requestGeneration: number, decision: AgentRequestDecision) =>
         Effect.sync(() => {
           if (requestGeneration !== generation) return { outcome: 'failed' as const }
           const request = pending.get(requestId)
           if (!request || request.runId !== runId || request.generation !== generation)
             return { outcome: 'failed' as const }
-          if (request.decision.settled) return { outcome: 'failed' as const }
-          request.decision.resolve(decision)
+          if (!Deferred.doneUnsafe(request.decision, Effect.succeed(decision))) return { outcome: 'failed' as const }
           return { outcome: 'accepted' as const, nativeConfirmation: 'unconfirmed' as const }
         }),
-      reconcile: () =>
-        Stream.fail(
-          new UnsupportedAgentOperation({
-            operation: 'reconcile',
-            message: 'Claude Agent SDK query does not expose native event replay.',
-          }),
-        ),
+      reconcile: () => Stream.fail(unsupportedOperation('reconcile', 'no-native-operation')),
     } satisfies AgentDriverSession
 
     return activeSession
   })
 
 export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {}) => {
-  const sdk = dependencies.sdk ?? defaultSdk
+  const sdk = dependencies.sdk ?? defaultClaudeSdk
   // The host's ANTHROPIC_API_KEY, read through Config when a connection opens; it is unwrapped only to pass it on
   // to the Claude process.
   const apiKey: Effect.Effect<string | undefined> = dependencies.apiKey

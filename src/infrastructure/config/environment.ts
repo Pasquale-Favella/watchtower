@@ -667,9 +667,17 @@ export const secretsConfig: Config.Config<AppSecrets> = Config.all({ vercelGatew
 /** Behaviour switches read from the environment. */
 export interface FeatureToggles {
   readonly pricingCacheTtlMs: number
+  /** Development only: where agent drivers record replay transcripts (`WATCHTOWER_DRIVER_TRANSCRIPTS_DIR`). Unset by
+   *  default, and then nothing is recorded. */
+  readonly driverTranscriptsDir?: string | undefined
 }
 
-export const featuresConfig: Config.Config<FeatureToggles> = Config.all({ pricingCacheTtlMs: pricingCacheTtlConfig })
+export const featuresConfig: Config.Config<FeatureToggles> = Config.all({
+  pricingCacheTtlMs: pricingCacheTtlConfig,
+  driverTranscriptsDir: optionalEnvString('WATCHTOWER_DRIVER_TRANSCRIPTS_DIR').pipe(
+    Config.map(value => value?.trim() || undefined),
+  ),
+})
 
 /**
  * Exactly the two Effect-reachable values. `codexHome` /
