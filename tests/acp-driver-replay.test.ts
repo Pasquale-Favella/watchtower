@@ -158,7 +158,8 @@ describe('ACP driver transcript replay', () => {
       const streamed = yield* Fiber.join(collecting)
       yield* replay.awaitComplete
 
-      const failureOf = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined)
+      const failureOf = (exit: Exit.Exit<unknown, unknown>) =>
+        Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
       expect(failureOf(submitted)).toBeInstanceOf(ProtocolError)
       expect(failureOf(streamed)).toBeInstanceOf(ProtocolError)
       expect(events).toEqual([{ kind: 'turnStarted' }, { kind: 'textDelta', text: 'Let me look' }])
