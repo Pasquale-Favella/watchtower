@@ -555,6 +555,7 @@ describe('agent workspace domain schemas', () => {
         'workspace-worker:claimOutboxEffects',
         'workspace-worker:settleOutboxEffect',
         'workspace-worker:readOutboxDueAt',
+        'workspace-worker:countDeadOutboxEffects',
         'workspace-worker:shutdown',
       ].sort(),
     )

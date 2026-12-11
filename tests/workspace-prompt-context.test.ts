@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -101,6 +101,15 @@ describe('workspace prompt context', () => {
       mediaType: 'text/plain',
     })
     expect(await readFile(resolved.localPath!, 'utf8')).toBe('Original content')
+    // An intact copy is left alone; an edited one is restored from the snapshot.
+    const localPath = resolved.localPath ?? ''
+    const past = new Date('2020-01-01T00:00:00Z')
+    await utimes(localPath, past, past)
+    await store.resolve([reference])
+    expect((await stat(localPath)).mtimeMs).toBe(past.getTime())
+    await writeFile(localPath, 'Edited by an agent')
+    await store.resolve([reference])
+    expect(await readFile(localPath, 'utf8')).toBe('Original content')
     await expect(store.resolve([{ ...reference, name: 'other.md' }])).rejects.toThrow('integrity')
     const metadata = join(directory, 'assets', `${reference.id}.json`)
     await writeFile(metadata, JSON.stringify({ ...resolved, content: 'Tampered content' }))

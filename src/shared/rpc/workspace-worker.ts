@@ -74,7 +74,7 @@ import {
   workspaceTaskReadPageSchema,
 } from '@/shared/schemas/workspace-store.js'
 
-export const WORKSPACE_WORKER_PROTOCOL_VERSION = 22
+export const WORKSPACE_WORKER_PROTOCOL_VERSION = 23
 export const WORKSPACE_WORKER_REQUEST_CAPACITY = 64
 export const WORKSPACE_WORKER_REQUEST_BYTE_CAPACITY = WORKSPACE_STORE_COMMAND_BYTE_CAPACITY
 export const WORKSPACE_WORKER_RESPONSE_BYTE_CAPACITY = 4 * 1024 * 1024
@@ -403,5 +403,10 @@ export const WorkspaceWorkerRpcGroup = RpcGroup.make(
     error,
   }),
   Rpc.make('workspace-worker:readOutboxDueAt', { payload: Schema.Struct({}), success: outboxDueAtSchema, error }),
+  Rpc.make('workspace-worker:countDeadOutboxEffects', {
+    payload: Schema.Struct({}),
+    success: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    error,
+  }),
   Rpc.make('workspace-worker:shutdown', { success: Schema.Void, error }),
 )

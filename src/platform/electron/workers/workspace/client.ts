@@ -652,6 +652,10 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           ),
         readOutboxDueAt: () =>
           invoke('workspace-worker:readOutboxDueAt', {}, client => client['workspace-worker:readOutboxDueAt']({})),
+        countDeadOutboxEffects: () =>
+          invoke('workspace-worker:countDeadOutboxEffects', {}, client =>
+            client['workspace-worker:countDeadOutboxEffects']({}),
+          ),
         readTaskSnapshot: (taskId, runLimit): Effect.Effect<WorkspaceSnapshot, WorkspaceStoreError> => {
           const payload = { taskId, runLimit }
           return invoke('workspace-worker:readTaskSnapshot', payload, client =>

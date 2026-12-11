@@ -198,6 +198,7 @@ describe('workspace effect outbox store', () => {
           { id: 3, status: 'dead', attempts: 1, available_at: 0, claimed_by: ownerEpoch, last_error: 'handler-failed' },
         ])
         expect(yield* store.readOutboxDueAt()).toBe(2_000)
+        expect(yield* store.countDeadOutboxEffects()).toBe(1)
         expect((yield* store.claimOutboxEffects({ ownerEpoch, now: 1_999, limit: 100 })).entries).toEqual([])
         const retried = yield* store.claimOutboxEffects({ ownerEpoch, now: 2_000, limit: 100 })
         expect(retried.entries.map(entry => [entry.id, entry.attempts])).toEqual([[2, 2]])
@@ -259,6 +260,9 @@ describe('workspace effect outbox store', () => {
           [2, 'dead', 'invalid-payload'],
           [3, 'claimed', null],
         ])
+        // Dead rows outlive their owner, so a later owner still counts them.
+        yield* store.acquireOwnerEpoch(ts)
+        expect(yield* store.countDeadOutboxEffects()).toBe(2)
       }),
     ),
   )

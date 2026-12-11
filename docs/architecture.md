@@ -452,9 +452,10 @@ providers that need FileSystem with the worker's existing platform layer.
 read-only fallback and release. The parser retains canonical assembly and shared
 deduplication.
 
-The session, Codex and Cursor cache writers share `cache-file-write.ts` for
-staging and closing a file before publication. Expected filesystem close failures
-stay typed so existing cache fallbacks can recover. Operation failures,
+The session, Codex and Cursor cache writers publish through `writeFileAtomic`,
+which stages, syncs and closes a file before the rename. Expected filesystem close
+failures stay typed, and `cache-failure.ts` decides which of them existing cache
+fallbacks recover from. Operation failures,
 unexpected release defects and interruption keep their causes. Native handle
 tests check `EBADF` after close and before rename.
 

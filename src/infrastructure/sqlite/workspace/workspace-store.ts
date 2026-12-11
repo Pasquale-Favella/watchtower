@@ -132,6 +132,7 @@ const makeService = Effect.gen(function* () {
     claimOutboxEffects: outbox.claimOutboxEffects,
     settleOutboxEffect: outbox.settleOutboxEffect,
     readOutboxDueAt: outbox.readOutboxDueAt,
+    countDeadOutboxEffects: outbox.countDeadOutboxEffects,
   })
 })
 

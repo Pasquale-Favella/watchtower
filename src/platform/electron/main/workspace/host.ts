@@ -740,6 +740,11 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         delegationBox.delegations = Context.get(delegationContext, DelegationService)
         delegationBox.chats = Context.get(delegationContext, ChatMessageService)
         const coordinator = delegationBox.coordinator
+        // Dead entries persist, so the count starts from the store; an unreadable count keeps the last one.
+        yield* owner.store.countDeadOutboxEffects().pipe(
+          Effect.flatMap(count => SubscriptionRef.set(deadOutboxEntries, count)),
+          Effect.catch(() => Effect.void),
+        )
         const outbox = yield* makeOutboxDispatcher({
           store: owner.store,
           ownerEpoch,
