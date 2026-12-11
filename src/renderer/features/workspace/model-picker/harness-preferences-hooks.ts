@@ -4,7 +4,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import {
   HARNESS_SETTINGS_REQUEST,
   type HarnessSettingsCommandResult,
-  harnessSettingsQuery,
+  harnessSettingsSlot,
   updateHarnessSettings,
 } from '@/renderer/features/harnesses/public'
 import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
@@ -37,7 +37,7 @@ export const EMPTY_HARNESS_MODEL_PREFERENCES: HarnessModelPreferences = {
 
 /** Read-only Harness Settings view for the Workspace (null while loading or unavailable). */
 export function useHarnessSettingsView(): HarnessSettingsView | null {
-  return useRemoteQuery(harnessSettingsQuery, HARNESS_SETTINGS_REQUEST, () => 'harness-settings').data
+  return useRemoteQuery(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST, () => 'harness-settings').data
 }
 
 /** Pure selector, exported for tests and non-hook callers. `instanceId` names one Harness Instance (a connection's

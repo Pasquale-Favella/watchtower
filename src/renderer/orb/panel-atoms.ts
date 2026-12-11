@@ -40,29 +40,29 @@ export function createPanelAtoms(
   const querySlot = (scope: OverviewScope) =>
     createRpcQuerySlot({ key: keyOfScope, query: (_request, selectionId) => query(scope, selectionId) })
 
-  const orbTodayQuery = querySlot(ORB_SCOPES.today)
-  const orbRecentQuery = querySlot(ORB_SCOPES.recent)
+  const orbTodaySlot = querySlot(ORB_SCOPES.today)
+  const orbRecentSlot = querySlot(ORB_SCOPES.recent)
 
   const loadOrbOverviewAtom = remote.fn<undefined>()((_, get) =>
     Effect.gen(function* () {
-      get.set(orbTodayQuery.requestAtom, ORB_SCOPES.today)
-      get.set(orbRecentQuery.requestAtom, ORB_SCOPES.recent)
+      get.set(orbTodaySlot.requestAtom, ORB_SCOPES.today)
+      get.set(orbRecentSlot.requestAtom, ORB_SCOPES.recent)
       yield* Effect.all([
-        Effect.result(get.result(orbTodayQuery.resultAtom)),
-        Effect.result(get.result(orbRecentQuery.resultAtom)),
+        Effect.result(get.result(orbTodaySlot.resultAtom)),
+        Effect.result(get.result(orbRecentSlot.resultAtom)),
       ])
     }),
   )
 
   const orbOverviewLoadedAtom = Atom.keepAlive(
     Atom.readable(get => {
-      const today = get(orbTodayQuery.resultAtom)
-      const recent = get(orbRecentQuery.resultAtom)
+      const today = get(orbTodaySlot.resultAtom)
+      const recent = get(orbRecentSlot.resultAtom)
       return !AsyncResult.isInitial(today) && !AsyncResult.isInitial(recent)
     }),
   )
 
-  return { orbTodayQuery, orbRecentQuery, loadOrbOverviewAtom, orbOverviewLoadedAtom }
+  return { orbTodaySlot, orbRecentSlot, loadOrbOverviewAtom, orbOverviewLoadedAtom }
 }
 
 export function createPanelScanCommandAtoms<Service, RuntimeError>(
@@ -95,7 +95,7 @@ export function createPanelScanCommandAtoms<Service, RuntimeError>(
   return { startScanAtom, pendingAtom, errorAtom }
 }
 
-export const { orbTodayQuery, orbRecentQuery, loadOrbOverviewAtom, orbOverviewLoadedAtom } = createPanelAtoms()
+export const { orbTodaySlot, orbRecentSlot, loadOrbOverviewAtom, orbOverviewLoadedAtom } = createPanelAtoms()
 
 const startScanRpc = PanelRoleClient.mutation('scan:start')
 

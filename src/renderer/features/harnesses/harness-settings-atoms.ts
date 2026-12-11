@@ -19,7 +19,7 @@ const failureMessage = (error: HarnessSettingsRpcError | RpcClientError): string
   error instanceof RpcClientError ? 'Application connection unavailable. Reconnecting.' : error.message
 
 export function createHarnessSettingsAtoms(client: typeof ApplicationClient = ApplicationClient) {
-  const settingsQuery = createRpcQuerySlot({
+  const settingsSlot = createRpcQuerySlot({
     key: () => 'harness-settings',
     query: (_request: typeof HARNESS_SETTINGS_REQUEST, selectionId) =>
       client.query('harnessSettings:get', undefined, { serializationKey: selectionId }),
@@ -37,7 +37,7 @@ export function createHarnessSettingsAtoms(client: typeof ApplicationClient = Ap
             const result = yield* Effect.result(Effect.flatMap(client, rpc => rpc('harnessSettings:update', request)))
             if (result._tag === 'Failure')
               return { ok: false, message: failureMessage(result.failure) } satisfies HarnessSettingsCommandResult
-            get.registry.set(settingsQuery.refreshAtom, undefined)
+            get.registry.set(settingsSlot.refreshAtom, undefined)
             return { ok: true, settings: result.success } satisfies HarnessSettingsCommandResult
           }),
         ),
@@ -55,17 +55,17 @@ export function createHarnessSettingsAtoms(client: typeof ApplicationClient = Ap
 
   /** Written by the app lifecycle on `HarnessSettingsChanged`; re-reads the settings query. */
   const harnessSettingsChangedAtom = Atom.writable(
-    get => get(settingsQuery.resultAtom),
-    (context, _settings: HarnessSettingsView) => context.set(settingsQuery.refreshAtom, undefined),
+    get => get(settingsSlot.resultAtom),
+    (context, _settings: HarnessSettingsView) => context.set(settingsSlot.refreshAtom, undefined),
   )
 
-  return { settingsQuery, updateHarnessSettings, refreshHarnessesAtom, harnessSettingsChangedAtom }
+  return { settingsSlot, updateHarnessSettings, refreshHarnessesAtom, harnessSettingsChangedAtom }
 }
 
 const defaultHarnessSettingsAtoms = createHarnessSettingsAtoms()
 
 export const {
-  settingsQuery: harnessSettingsQuery,
+  settingsSlot: harnessSettingsSlot,
   updateHarnessSettings,
   refreshHarnessesAtom,
   harnessSettingsChangedAtom,

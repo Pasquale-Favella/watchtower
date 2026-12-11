@@ -3,7 +3,7 @@ import { ArrowLeft, ChevronDown, GitBranch, Link2, Tag } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { useMemo, useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
@@ -172,107 +172,108 @@ export function SessionView(): React.JSX.Element {
   const { sessionId } = useParams({ strict: false })
   const { sourceId } = useSearch({ from: '/analytics/dashboard/sessions/$sessionId' })
   const request = useMemo(() => (sessionId ? { sessionId, sourceId } : null), [sessionId, sourceId])
-  const { data: session, error: queryError, status, openExternal } = useSessionStore(request)
-  const error = queryError ?? (status === 'ready' && session === null ? 'Session not found.' : null)
+  const { session: remote, openExternal } = useSessionStore(request)
 
   // Owns its max-w-[1180px] column like every other section view (ADR 0014);
   // the router no longer wraps session detail in a width container. The
   // container always renders — error/loading/content all sit inside it.
   return (
     <div className="w-full max-w-[1180px] space-y-4">
-      {!session && error ? (
-        <QueryErrorNotice error={error} hasData={false} />
-      ) : !session ? (
-        <LoadingRegion label="Loading session…" className="flex flex-col gap-4">
-          <div className="flex items-center gap-3">
-            <Skeleton className="h-7 w-16 rounded-md" />
-            <div className="flex flex-col gap-1.5">
-              <Skeleton className="h-4 w-64" />
-              <Skeleton className="h-3 w-40" />
-            </div>
-          </div>
-          <div className="grid grid-cols-4 gap-3">
-            {METRIC_SKELETON_KEYS.map(key => (
-              <div key={key} className="bg-card rounded-lg border p-3">
-                <Skeleton className="h-3 w-14" />
-                <Skeleton className="mt-1.5 h-4 w-20" />
+      <RemoteBoundary
+        remote={remote}
+        loading={
+          <LoadingRegion label="Loading session…" className="flex flex-col gap-4">
+            <div className="flex items-center gap-3">
+              <Skeleton className="h-7 w-16 rounded-md" />
+              <div className="flex flex-col gap-1.5">
+                <Skeleton className="h-4 w-64" />
+                <Skeleton className="h-3 w-40" />
               </div>
-            ))}
-          </div>
-          <SkeletonCard title>
-            <SkeletonLines lines={6} />
-          </SkeletonCard>
-        </LoadingRegion>
-      ) : (
-        <>
-          <QueryErrorNotice error={queryError} hasData />
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="sm" onClick={() => navigateToSection('sessions')}>
-              <ArrowLeft className="h-4 w-4" /> Back
-            </Button>
-            <div>
-              <h2 className="text-lg font-semibold">{session.title || session.sessionId}</h2>
-              <p className="text-muted-foreground text-xs">
-                {session.project} · {session.provider} · {formatDate(session.firstTimestamp)}
-              </p>
             </div>
-          </div>
-
-          {session.prLinks.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {session.prLinks.map(pr => (
-                <a
-                  key={pr}
-                  href={pr}
-                  title={pr}
-                  onClick={event => openPr(event, pr, openExternal)}
-                  className="text-brand-text hover:bg-muted inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs"
-                >
-                  <Link2 className="h-3 w-3" />
-                  {pr.split('/').slice(-2).join('/')}
-                </a>
+            <div className="grid grid-cols-4 gap-3">
+              {METRIC_SKELETON_KEYS.map(key => (
+                <div key={key} className="bg-card rounded-lg border p-3">
+                  <Skeleton className="h-3 w-14" />
+                  <Skeleton className="mt-1.5 h-4 w-20" />
+                </div>
               ))}
             </div>
-          )}
+            <SkeletonCard title>
+              <SkeletonLines lines={6} />
+            </SkeletonCard>
+          </LoadingRegion>
+        }
+      >
+        {session => (
+          <>
+            <div className="flex items-center gap-3">
+              <Button variant="ghost" size="sm" onClick={() => navigateToSection('sessions')}>
+                <ArrowLeft className="h-4 w-4" /> Back
+              </Button>
+              <div>
+                <h2 className="text-lg font-semibold">{session.title || session.sessionId}</h2>
+                <p className="text-muted-foreground text-xs">
+                  {session.project} · {session.provider} · {formatDate(session.firstTimestamp)}
+                </p>
+              </div>
+            </div>
 
-          <div className="grid grid-cols-4 gap-3">
-            <Stat label="Cost" value={formatUsd(session.totalCostUSD)} />
-            <Stat label="Estimated" value={formatUsd(session.totalEstimatedCostUSD)} />
-            <Stat label="Calls" value={String(session.apiCalls)} />
-            <Stat label="Turns" value={String(session.turns.length)} />
-            <Stat label="Input tokens" value={session.totalInputTokens.toLocaleString()} />
-            <Stat label="Output tokens" value={session.totalOutputTokens.toLocaleString()} />
-            <Stat label="Cache read" value={session.totalCacheReadTokens.toLocaleString()} />
-            <Stat label="Cache write" value={session.totalCacheWriteTokens.toLocaleString()} />
-          </div>
+            {session.prLinks.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {session.prLinks.map(pr => (
+                  <a
+                    key={pr}
+                    href={pr}
+                    title={pr}
+                    onClick={event => openPr(event, pr, openExternal)}
+                    className="text-brand-text hover:bg-muted inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs"
+                  >
+                    <Link2 className="h-3 w-3" />
+                    {pr.split('/').slice(-2).join('/')}
+                  </a>
+                ))}
+              </div>
+            )}
 
-          {session.workingDirectory && (
+            <div className="grid grid-cols-4 gap-3">
+              <Stat label="Cost" value={formatUsd(session.totalCostUSD)} />
+              <Stat label="Estimated" value={formatUsd(session.totalEstimatedCostUSD)} />
+              <Stat label="Calls" value={String(session.apiCalls)} />
+              <Stat label="Turns" value={String(session.turns.length)} />
+              <Stat label="Input tokens" value={session.totalInputTokens.toLocaleString()} />
+              <Stat label="Output tokens" value={session.totalOutputTokens.toLocaleString()} />
+              <Stat label="Cache read" value={session.totalCacheReadTokens.toLocaleString()} />
+              <Stat label="Cache write" value={session.totalCacheWriteTokens.toLocaleString()} />
+            </div>
+
+            {session.workingDirectory && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">
+                    <Tag className="mr-1 inline h-4 w-4" />
+                    Working directory
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="font-mono text-xs">{session.workingDirectory}</CardContent>
+              </Card>
+            )}
+
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">
-                  <Tag className="mr-1 inline h-4 w-4" />
-                  Working directory
-                </CardTitle>
+                <CardTitle className="text-base">Timeline</CardTitle>
+                <CardDescription>Tap a turn to expand its assistant calls</CardDescription>
               </CardHeader>
-              <CardContent className="font-mono text-xs">{session.workingDirectory}</CardContent>
+              <CardContent className="space-y-2">
+                {withOccurrenceKeys(session.turns, turn => `${turn.timestamp}:${turn.category}`).map(
+                  ({ key, item: turn }) => (
+                    <Turn key={key} turn={turn} />
+                  ),
+                )}
+              </CardContent>
             </Card>
-          )}
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Timeline</CardTitle>
-              <CardDescription>Tap a turn to expand its assistant calls</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {withOccurrenceKeys(session.turns, turn => `${turn.timestamp}:${turn.category}`).map(
-                ({ key, item: turn }) => (
-                  <Turn key={key} turn={turn} />
-                ),
-              )}
-            </CardContent>
-          </Card>
-        </>
-      )}
+          </>
+        )}
+      </RemoteBoundary>
     </div>
   )
 }

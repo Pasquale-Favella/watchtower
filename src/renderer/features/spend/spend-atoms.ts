@@ -24,11 +24,11 @@ const applicationSpendQuery: SpendQuery = (scope, selectionId) =>
 
 export function createSpendAtoms(query: SpendQuery = applicationSpendQuery) {
   return {
-    spendQuery: createRpcQuerySlot({
+    spendSlot: createRpcQuerySlot({
       key: keyOfScope,
       query,
     }),
   }
 }
 
-export const { spendQuery } = createSpendAtoms()
+export const { spendSlot } = createSpendAtoms()

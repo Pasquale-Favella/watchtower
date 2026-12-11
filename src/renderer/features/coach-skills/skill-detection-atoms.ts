@@ -38,4 +38,4 @@ export function createCoachDetectionSlot(
   })
 }
 
-export const coachSkillDetection = createCoachDetectionSlot()
+export const coachSkillDetectionSlot = createCoachDetectionSlot()

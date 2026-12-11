@@ -29,6 +29,16 @@ export function remoteData<V>(remote: Remote<V>): V | null {
   return remote._tag === 'Ready' ? remote.data : null
 }
 
+/**
+ * Reads a nullable payload as `Remote<V>`: a ready `null` is still loading, or failed when the read carried an error
+ * (its stale error, else `missing`). This is how the older snapshot callers treated a null payload.
+ */
+export function remoteNonNull<V>(remote: Remote<V | null>, missing?: RemoteError): Remote<V> {
+  if (remote._tag !== 'Ready' || remote.data !== null) return remote as Remote<V>
+  const error = remote.staleError ?? missing ?? null
+  return error === null ? remoteLoading : { _tag: 'Failed', error }
+}
+
 /** The error to show: a failed first read, or a failed refresh behind stale data. */
 export function remoteError(remote: Remote<unknown>): RemoteError | null {
   if (remote._tag === 'Failed') return remote.error

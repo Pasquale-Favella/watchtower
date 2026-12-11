@@ -37,15 +37,15 @@ export function createOptimizeAtoms(
   yieldQuery: YieldQuery = applicationYieldQuery,
 ) {
   return {
-    optimizeQuery: createRpcQuerySlot({
+    optimizeSlot: createRpcQuerySlot({
       key: keyOfScope,
       query: optimizeQuery,
     }),
-    yieldQuery: createRpcQuerySlot({
+    yieldSlot: createRpcQuerySlot({
       key: keyOfScope,
       query: yieldQuery,
     }),
   }
 }
 
-export const { optimizeQuery, yieldQuery } = createOptimizeAtoms()
+export const { optimizeSlot, yieldSlot } = createOptimizeAtoms()

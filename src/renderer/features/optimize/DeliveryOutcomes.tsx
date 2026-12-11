@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { LoadingRegion, SkeletonRows } from '@/renderer/components/blocks/skeletons'
 import { useDeliveryOutcomesStore } from '@/renderer/features/optimize/use-delivery-outcomes-store'
 import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
@@ -204,20 +204,20 @@ export function DeliveryEvidence({ payload, revertsOnly = false }: DeliveryEvide
 }
 
 export function DeliveryOutcomes({ scope, revertsOnly = false }: DeliveryOutcomesProps): React.JSX.Element {
-  const { data: payload, error } = useDeliveryOutcomesStore(scope)
+  const outcomes = useDeliveryOutcomesStore(scope)
 
-  if (payload === null) {
-    if (error) return <QueryErrorNotice error={error} hasData={false} />
-    return (
-      <LoadingRegion label="Loading delivery evidence…">
-        <SkeletonRows rows={5} />
-      </LoadingRegion>
-    )
-  }
   return (
-    <>
-      <QueryErrorNotice error={error} hasData />
-      <DeliveryEvidence key={revertsOnly ? 'reverts' : 'outcomes'} payload={payload} revertsOnly={revertsOnly} />
-    </>
+    <RemoteBoundary
+      remote={outcomes}
+      loading={
+        <LoadingRegion label="Loading delivery evidence…">
+          <SkeletonRows rows={5} />
+        </LoadingRegion>
+      }
+    >
+      {payload => (
+        <DeliveryEvidence key={revertsOnly ? 'reverts' : 'outcomes'} payload={payload} revertsOnly={revertsOnly} />
+      )}
+    </RemoteBoundary>
   )
 }

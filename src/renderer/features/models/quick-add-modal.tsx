@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import {
@@ -14,6 +14,7 @@ import {
 import { Input } from '@/renderer/components/ui/input'
 import { ModelPickerCombobox, type ModelPickerGroup } from '@/renderer/features/models/model-picker'
 import { useQuickAddPricingStore } from '@/renderer/features/models/use-pricing-store'
+import { remoteData } from '@/renderer/platform/lib/remote'
 import { providerTitle } from '@/renderer/platform/lib/models'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 import type { ModelReportRow } from '@/shared/schemas/models.js'
@@ -53,8 +54,8 @@ export function QuickAddModal({
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const { formatUsd } = useCurrencyFormatter()
-  const { aliases: aliasesQuery, overrides: overridesQuery, addAlias, setOverride } = useQuickAddPricingStore()
-  const aliases = aliasesQuery.data
+  const { aliases: aliasesRemote, overrides: overridesRemote, addAlias, setOverride } = useQuickAddPricingStore()
+  const aliases = remoteData(aliasesRemote)
 
   // Existing aliases and overrides come from shared query slots. Config
   // changes invalidate them through the window's authoritative event path.
@@ -179,8 +180,8 @@ export function QuickAddModal({
           }}
         />
 
-        <QueryErrorNotice error={aliasesQuery.error} hasData={aliases !== null} />
-        <QueryErrorNotice error={overridesQuery.error} hasData={overridesQuery.data !== null} />
+        <RemoteNotice remote={aliasesRemote} />
+        <RemoteNotice remote={overridesRemote} />
 
         {mode === 'alias' ? (
           <div className="flex flex-col gap-1.5">

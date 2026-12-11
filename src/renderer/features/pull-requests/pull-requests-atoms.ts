@@ -23,11 +23,11 @@ const applicationPullRequestsQuery: PullRequestsQuery = (scope, selectionId) =>
 
 export function createPullRequestsAtoms(query: PullRequestsQuery = applicationPullRequestsQuery) {
   return {
-    pullRequestsQuery: createRpcQuerySlot({
+    pullRequestsSlot: createRpcQuerySlot({
       key: keyOfScope,
       query,
     }),
   }
 }
 
-export const { pullRequestsQuery } = createPullRequestsAtoms()
+export const { pullRequestsSlot } = createPullRequestsAtoms()

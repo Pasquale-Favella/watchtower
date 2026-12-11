@@ -9,13 +9,13 @@ import {
   checkHarnessVersions,
   HARNESS_MAINTENANCE_REQUEST,
   type HarnessMaintenanceCheckRequest,
-  harnessMaintenanceQuery,
+  harnessMaintenanceSlot,
   updateHarness,
 } from './harness-maintenance-atoms'
 import { harnessRowsAtom } from './harness-rows-atoms'
 import {
   HARNESS_SETTINGS_REQUEST,
-  harnessSettingsQuery,
+  harnessSettingsSlot,
   refreshHarnessesAtom,
   updateHarnessSettings,
 } from './harness-settings-atoms'
@@ -27,10 +27,10 @@ export function useHarnessSettingsStore() {
     pinWindowAtom(registry, refreshHarnessesAtom)
   }, [registry])
   const update = useCallback((patch: HarnessSettingsMutation) => updateHarnessSettings(registry, patch), [registry])
-  const reload = useAtomSet(harnessSettingsQuery.refreshAtom)
+  const reload = useAtomSet(harnessSettingsSlot.refreshAtom)
   const reloadSettings = useCallback(() => reload(), [reload])
   return {
-    settings: useRemoteQuery(harnessSettingsQuery, HARNESS_SETTINGS_REQUEST, () => 'harness-settings'),
+    settings: useRemoteQuery(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST, () => 'harness-settings'),
     /** Re-reads the settings view, so a failed load can be retried. */
     reload: reloadSettings,
     /** Resolves `{ ok, settings }` or `{ ok: false, message }`; never rejects on RPC failure. Writes may overlap. */
@@ -52,7 +52,7 @@ export function useHarnessMaintenanceStore() {
     [registry],
   )
   return {
-    rows: useRemoteQuery(harnessMaintenanceQuery, HARNESS_MAINTENANCE_REQUEST, () => 'harness-maintenance'),
+    rows: useRemoteQuery(harnessMaintenanceSlot, HARNESS_MAINTENANCE_REQUEST, () => 'harness-maintenance'),
     /** `check({})` checks every detected Harness; `check({ instanceId })` one. Each call resolves with its own result. */
     check,
     /** Each call resolves with its own result, so several Harnesses can update at once. */

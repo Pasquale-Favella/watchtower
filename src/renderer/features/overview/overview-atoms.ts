@@ -22,11 +22,11 @@ const applicationOverviewQuery: OverviewQuery = (scope, selectionId) =>
 
 export function createOverviewAtoms(query: OverviewQuery = applicationOverviewQuery) {
   return {
-    overviewQuery: createRpcQuerySlot({
+    overviewSlot: createRpcQuerySlot({
       key: keyOfScope,
       query,
     }),
   }
 }
 
-export const { overviewQuery } = createOverviewAtoms()
+export const { overviewSlot } = createOverviewAtoms()

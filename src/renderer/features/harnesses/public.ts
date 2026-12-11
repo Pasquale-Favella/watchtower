@@ -6,7 +6,7 @@ export { type HarnessMaintenanceUpdateResult, updateHarnessEffect } from './harn
 export {
   HARNESS_SETTINGS_REQUEST,
   type HarnessSettingsCommandResult,
-  harnessSettingsQuery,
+  harnessSettingsSlot,
   updateHarnessSettings,
 } from './harness-settings-atoms'
 export {

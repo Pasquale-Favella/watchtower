@@ -50,8 +50,8 @@ function setup(compare?: (scope: OverviewScope, pair?: ComparePair) => Promise<C
   const query = createCompareQuery(client.runtime, (scope, pair) =>
     Effect.flatMap(client, service => service('compare:view', pair === undefined ? { scope } : { scope, pair })),
   )
-  const { compareQuery } = createCompareAtoms(query)
-  return { registry, compareQuery }
+  const { compareSlot } = createCompareAtoms(query)
+  return { registry, compareSlot }
 }
 
 afterEach(() => {
@@ -60,7 +60,7 @@ afterEach(() => {
 
 async function settle(
   registry: AtomRegistry.AtomRegistry,
-  query: ReturnType<typeof createCompareAtoms>['compareQuery'],
+  query: ReturnType<typeof createCompareAtoms>['compareSlot'],
 ) {
   await vi.waitFor(() => {
     const result = registry.get(query.resultAtom)
@@ -72,22 +72,22 @@ async function settle(
 describe('native Compare query pair selection', () => {
   it('uses the server-selected pair for a same-selection refresh', async () => {
     const compare = vi.fn(async () => defaultPayload)
-    const { registry, compareQuery } = setup(compare)
+    const { registry, compareSlot } = setup(compare)
     const scope = { period: 'week' } satisfies OverviewScope
-    registry.set(compareQuery.requestAtom, { scope })
-    const unpin = compareQuery.pin(registry)
-    await settle(registry, compareQuery)
+    registry.set(compareSlot.requestAtom, { scope })
+    const unpin = compareSlot.pin(registry)
+    await settle(registry, compareSlot)
     expect(compare).toHaveBeenCalledExactlyOnceWith(scope, undefined)
-    expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareQuery.resultAtom)))).toEqual({
+    expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareSlot.resultAtom)))).toEqual({
       modelA: 'model-a',
       modelB: 'model-b',
     })
 
     unpin()
-    compareQuery.pin(registry)
-    registry.set(compareQuery.refreshAtom, undefined)
+    compareSlot.pin(registry)
+    registry.set(compareSlot.refreshAtom, undefined)
     await vi.waitFor(() => expect(compare).toHaveBeenCalledTimes(2))
-    await settle(registry, compareQuery)
+    await settle(registry, compareSlot)
     expect(compare).toHaveBeenNthCalledWith(2, scope, { modelA: 'model-a', modelB: 'model-b' })
   })
 
@@ -101,27 +101,27 @@ describe('native Compare query pair selection', () => {
       (scope: OverviewScope, pair?: ComparePair) =>
         new Promise<ComparePayload>(resolve => requests.push({ scope, pair, resolve })),
     )
-    const { registry, compareQuery } = setup(compare)
+    const { registry, compareSlot } = setup(compare)
     const scope = { period: 'lifetime' } satisfies OverviewScope
     const pairA = { modelA: 'model-a', modelB: 'model-b' }
     const pairB = { modelA: 'model-b', modelB: 'model-a' }
-    const unpin = compareQuery.pin(registry)
+    const unpin = compareSlot.pin(registry)
 
-    registry.set(compareQuery.requestAtom, { scope, pair: pairA })
+    registry.set(compareSlot.requestAtom, { scope, pair: pairA })
     await vi.waitFor(() => expect(requests).toHaveLength(1))
     requests[0]?.resolve(defaultPayload)
-    await settle(registry, compareQuery)
+    await settle(registry, compareSlot)
 
-    registry.set(compareQuery.requestAtom, { scope, pair: pairB })
+    registry.set(compareSlot.requestAtom, { scope, pair: pairB })
     await vi.waitFor(() => expect(requests).toHaveLength(2))
-    registry.set(compareQuery.requestAtom, { scope, pair: pairA })
+    registry.set(compareSlot.requestAtom, { scope, pair: pairA })
     await vi.waitFor(() => expect(requests).toHaveLength(3))
     requests[1]?.resolve(alternatePayload)
-    expect(registry.get(compareQuery.resultAtom)._tag).toBe('Initial')
+    expect(registry.get(compareSlot.resultAtom)._tag).toBe('Initial')
     requests[2]?.resolve(defaultPayload)
-    await settle(registry, compareQuery)
+    await settle(registry, compareSlot)
     expect(requests.map(({ pair }) => pair)).toEqual([pairA, pairB, pairA])
-    expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareQuery.resultAtom)))).toEqual(pairA)
+    expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareSlot.resultAtom)))).toEqual(pairA)
 
     unpin()
     registry.dispose()
@@ -133,15 +133,15 @@ describe('native Compare query pair selection', () => {
       calls += 1
       return calls === 1 ? Promise.resolve(defaultPayload) : Promise.reject(new Error('unavailable'))
     })
-    const { registry, compareQuery } = setup(compare)
+    const { registry, compareSlot } = setup(compare)
     const scope = { period: 'today' } satisfies OverviewScope
-    registry.set(compareQuery.requestAtom, { scope })
-    compareQuery.pin(registry)
-    await settle(registry, compareQuery)
+    registry.set(compareSlot.requestAtom, { scope })
+    compareSlot.pin(registry)
+    await settle(registry, compareSlot)
 
-    registry.set(compareQuery.refreshAtom, undefined)
-    await vi.waitFor(() => expect(registry.get(compareQuery.resultAtom)._tag).toBe('Failure'))
-    const result = registry.get(compareQuery.resultAtom)
+    registry.set(compareSlot.refreshAtom, undefined)
+    await vi.waitFor(() => expect(registry.get(compareSlot.resultAtom)._tag).toBe('Failure'))
+    const result = registry.get(compareSlot.resultAtom)
     expect(compare).toHaveBeenNthCalledWith(1, scope, undefined)
     expect(compare).toHaveBeenNthCalledWith(2, scope, { modelA: 'model-a', modelB: 'model-b' })
     expect(AsyncResult.isFailure(result)).toBe(true)
@@ -149,7 +149,7 @@ describe('native Compare query pair selection', () => {
       expect(Option.getOrThrow(result.previousSuccess).value).toEqual(defaultPayload)
       expect(String(result.cause)).toContain('AnalyticsRpcError')
     }
-    expect(registry.get(compareQuery.requestAtom)?.pair).toBeUndefined()
+    expect(registry.get(compareSlot.requestAtom)?.pair).toBeUndefined()
   })
 
   it('discards the prior scope default and reset starts a fresh server-selected request', async () => {
@@ -162,45 +162,45 @@ describe('native Compare query pair selection', () => {
       (scope: OverviewScope, pair?: ComparePair) =>
         new Promise<ComparePayload>(resolve => requests.push({ scope, pair, resolve })),
     )
-    const { registry, compareQuery } = setup(compare)
+    const { registry, compareSlot } = setup(compare)
     const firstScope = { period: 'week' } satisfies OverviewScope
     const nextScope = { period: 'today' } satisfies OverviewScope
-    registry.set(compareQuery.requestAtom, { scope: firstScope })
-    compareQuery.pin(registry)
+    registry.set(compareSlot.requestAtom, { scope: firstScope })
+    compareSlot.pin(registry)
     await vi.waitFor(() => expect(requests).toHaveLength(1))
     requests[0]?.resolve(defaultPayload)
-    await settle(registry, compareQuery)
+    await settle(registry, compareSlot)
 
-    registry.set(compareQuery.requestAtom, { scope: nextScope })
+    registry.set(compareSlot.requestAtom, { scope: nextScope })
     await vi.waitFor(() => expect(requests).toHaveLength(2))
     expect(requests.map(({ pair }) => pair)).toEqual([undefined, undefined])
     requests[1]?.resolve(alternatePayload)
-    await settle(registry, compareQuery)
-    expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareQuery.resultAtom)))).toEqual({
+    await settle(registry, compareSlot)
+    expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareSlot.resultAtom)))).toEqual({
       modelA: 'model-b',
       modelB: 'model-a',
     })
 
-    restartRpcQuery(registry, compareQuery)
+    restartRpcQuery(registry, compareSlot)
     await vi.waitFor(() => expect(requests).toHaveLength(3))
     expect(requests[2]?.scope).toEqual(nextScope)
     expect(requests[2]?.pair).toBeUndefined()
     requests[2]?.resolve(defaultPayload)
-    await settle(registry, compareQuery)
+    await settle(registry, compareSlot)
   })
 
   it('does not invent a pair for null payloads or failed first requests', async () => {
     const compare = vi.fn().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('unavailable'))
-    const { registry, compareQuery } = setup(compare)
+    const { registry, compareSlot } = setup(compare)
     const scope = { period: 'today' } satisfies OverviewScope
-    registry.set(compareQuery.requestAtom, { scope })
-    compareQuery.pin(registry)
-    await settle(registry, compareQuery)
-    expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareQuery.resultAtom)))).toBeUndefined()
-    registry.set(compareQuery.refreshAtom, undefined)
-    await vi.waitFor(() => expect(registry.get(compareQuery.resultAtom)._tag).toBe('Failure'))
+    registry.set(compareSlot.requestAtom, { scope })
+    compareSlot.pin(registry)
+    await settle(registry, compareSlot)
+    expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareSlot.resultAtom)))).toBeUndefined()
+    registry.set(compareSlot.refreshAtom, undefined)
+    await vi.waitFor(() => expect(registry.get(compareSlot.resultAtom)._tag).toBe('Failure'))
     expect(compare).toHaveBeenNthCalledWith(1, scope, undefined)
     expect(compare).toHaveBeenNthCalledWith(2, scope, undefined)
-    expect(registry.get(compareQuery.requestAtom)?.pair).toBeUndefined()
+    expect(registry.get(compareSlot.requestAtom)?.pair).toBeUndefined()
   })
 })

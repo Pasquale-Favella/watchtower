@@ -5,14 +5,15 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 import { QuickAddModal } from '../src/renderer/features/models/quick-add-modal.js'
+import type { Remote } from '../src/renderer/platform/lib/remote.js'
 
 const hookQueries = vi.hoisted(() => ({
-  values: [] as Array<{ data: unknown | null; error: string | null; status: 'loading' | 'ready' }>,
+  values: [] as Array<Remote<unknown>>,
 }))
 
 vi.mock('../src/renderer/platform/hooks/use-remote-query.js', () => ({
   pinWindowAtom: () => {},
-  useRemoteQuery: () => hookQueries.values.shift()!,
+  useRemote: () => hookQueries.values.shift()!,
 }))
 
 vi.mock('../src/renderer/components/ui/dialog.js', () => {
@@ -42,9 +43,15 @@ vi.mock('../src/renderer/features/models/model-picker.js', () => ({
     ),
 }))
 
-function renderQuickAdd(
-  queries: Array<{ data: unknown | null; error: string | null; status: 'loading' | 'ready' }>,
-): string {
+const failed = (message: string): Remote<unknown> => ({ _tag: 'Failed', error: { kind: 'failed', message } })
+const stale = (data: unknown, message: string): Remote<unknown> => ({
+  _tag: 'Ready',
+  data,
+  refreshing: false,
+  staleError: { kind: 'failed', message },
+})
+
+function renderQuickAdd(queries: Array<Remote<unknown>>): string {
   hookQueries.values = [...queries]
   const registry = AtomRegistry.make()
   try {
@@ -72,10 +79,7 @@ function renderQuickAdd(
 
 describe('QuickAddModal query errors', () => {
   it('shows a blocking error when pricing queries fail before any data loads', () => {
-    const markup = renderQuickAdd([
-      { data: null, error: 'Aliases are unavailable.', status: 'ready' },
-      { data: null, error: 'Overrides are unavailable.', status: 'ready' },
-    ])
+    const markup = renderQuickAdd([failed('Aliases are unavailable.'), failed('Overrides are unavailable.')])
 
     expect(markup).toContain('role="alert"')
     expect(markup).toContain('Aliases are unavailable.')
@@ -84,16 +88,11 @@ describe('QuickAddModal query errors', () => {
 
   it('keeps last good alias choices visible with a nonblocking refresh error', () => {
     const markup = renderQuickAdd([
-      {
-        data: [{ model: 'old-local-model', aliasOf: 'retained-target' }],
-        error: 'Aliases are unavailable.',
-        status: 'ready',
-      },
-      {
-        data: [{ model: 'retained-override', inputPricePerMillion: 1, outputPricePerMillion: 2 }],
-        error: 'Overrides are unavailable.',
-        status: 'ready',
-      },
+      stale([{ model: 'old-local-model', aliasOf: 'retained-target' }], 'Aliases are unavailable.'),
+      stale(
+        [{ model: 'retained-override', inputPricePerMillion: 1, outputPricePerMillion: 2 }],
+        'Overrides are unavailable.',
+      ),
     ])
 
     expect(markup).toContain('retained-target')

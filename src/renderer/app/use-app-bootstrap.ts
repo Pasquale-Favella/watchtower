@@ -4,7 +4,7 @@ import * as Stream from 'effect/Stream'
 import { useEffect } from 'react'
 
 import { registerAppLifecycleHandlers } from '@/renderer/app/lifecycle-handlers'
-import { coachSkillDetection } from '@/renderer/features/coach-skills/skill-detection-atoms.js'
+import { coachSkillDetectionSlot } from '@/renderer/features/coach-skills/skill-detection-atoms.js'
 import { mountSettingsCapabilityWorkflow } from '@/renderer/features/settings/capability-atoms'
 import { preferencesAtom } from '@/renderer/platform/atoms/preferences-atoms'
 import { appLifecycleReadinessAtom, appRpcLifecycleAtom } from '@/renderer/platform/atoms/rpc-lifecycle'
@@ -56,9 +56,9 @@ export const appBootstrapAtom = runtime(get =>
     const nextKey = `${next.skillsFrequency}\0${next.skillsSpread}`
     if (nextKey === thresholdKey) return
     thresholdKey = nextKey
-    const request = get.registry.get(coachSkillDetection.requestAtom)
+    const request = get.registry.get(coachSkillDetectionSlot.requestAtom)
     if (request)
-      get.registry.set(coachSkillDetection.requestAtom, {
+      get.registry.set(coachSkillDetectionSlot.requestAtom, {
         ...request,
         frequency: next.skillsFrequency,
         spread: next.skillsSpread,

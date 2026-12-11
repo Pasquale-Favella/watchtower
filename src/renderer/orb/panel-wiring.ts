@@ -12,7 +12,7 @@ import { RendererProtocolLayer } from '@/renderer/platform/lib/rpc-connection'
 
 import type { PanelLifecycleEvent, PanelLifecycleFrame } from '@/shared/rpc/lifecycle.js'
 import { registry, runtime } from '@/renderer/platform/renderer-runtime.js'
-import { orbRecentQuery, orbTodayQuery } from '@/renderer/orb/panel-atoms.js'
+import { orbRecentSlot, orbTodaySlot } from '@/renderer/orb/panel-atoms.js'
 import { PanelRoleClient } from '@/renderer/orb/panel-role-client.js'
 import { placementAtom } from '@/renderer/orb/placement-atoms.js'
 import {
@@ -58,8 +58,8 @@ export interface PanelQueryReset {
 
 const panelQueryReset: PanelQueryReset = {
   reset: owner => {
-    restartRpcQuery(owner, orbTodayQuery)
-    restartRpcQuery(owner, orbRecentQuery)
+    restartRpcQuery(owner, orbTodaySlot)
+    restartRpcQuery(owner, orbRecentSlot)
   },
 }
 

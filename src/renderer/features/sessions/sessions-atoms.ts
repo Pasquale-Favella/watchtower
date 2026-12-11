@@ -36,15 +36,15 @@ export function createSessionsAtoms(
   sessionDetailQuery: SessionDetailQuery = applicationSessionDetailQuery,
 ) {
   return {
-    sessionQuery: createRpcQuerySlot({
+    sessionSlot: createRpcQuerySlot({
       key: sessionRequestKey,
       query: sessionDetailQuery,
     }),
-    sessionRowsQuery: createRpcQuerySlot({
+    sessionRowsSlot: createRpcQuerySlot({
       key: keyOfScope,
       query: sessionRowsQuery,
     }),
   }
 }
 
-export const { sessionRowsQuery, sessionQuery } = createSessionsAtoms()
+export const { sessionRowsSlot, sessionSlot } = createSessionsAtoms()

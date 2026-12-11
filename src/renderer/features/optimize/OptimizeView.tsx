@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { Panel, PanelContent } from '@/renderer/components/blocks/Panel'
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { LoadingRegion, SkeletonRows } from '@/renderer/components/blocks/skeletons'
 import { DeliveryOutcomes } from '@/renderer/features/optimize/DeliveryOutcomes'
@@ -15,27 +15,29 @@ import { cn } from '@/renderer/platform/lib/utils'
 type OptimizeTab = 'waste' | 'outcomes' | 'reverts'
 
 export function OptimizeView(): React.JSX.Element {
-  const { data: payload, error, scope, provider, setProvider, detectedProviders } = useOptimizeStore()
+  const { optimize, scope, provider, setProvider, detectedProviders } = useOptimizeStore()
   const [tab, setTab] = useState<OptimizeTab>('waste')
   const providerOptions = providerOptionsFromDetected(detectedProviders)
 
   function renderContent(): React.JSX.Element {
     if (tab === 'outcomes' || tab === 'reverts')
       return <DeliveryOutcomes scope={scope} revertsOnly={tab === 'reverts'} />
-    if (payload === null) {
-      if (error) return <QueryErrorNotice error={error} hasData={false} />
-      return (
-        <LoadingRegion label="Loading Optimize findings…">
-          <SkeletonRows rows={6} />
-        </LoadingRegion>
-      )
-    }
     return (
-      <>
-        <QueryErrorNotice error={error} hasData />
-        <OptimizeSummary payload={payload} />
-        <OptimizeFindings findings={payload.findings} />
-      </>
+      <RemoteBoundary
+        remote={optimize}
+        loading={
+          <LoadingRegion label="Loading Optimize findings…">
+            <SkeletonRows rows={6} />
+          </LoadingRegion>
+        }
+      >
+        {payload => (
+          <>
+            <OptimizeSummary payload={payload} />
+            <OptimizeFindings findings={payload.findings} />
+          </>
+        )}
+      </RemoteBoundary>
     )
   }
 

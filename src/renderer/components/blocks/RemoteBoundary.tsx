@@ -14,6 +14,17 @@ export function RefreshFailedNotice({ message }: { readonly message: string }) {
 }
 
 /**
+ * The error of a read shown beside content that renders without it: the shared error panel when the first read failed,
+ * a refresh-failed notice when the data is stale, nothing otherwise.
+ */
+export function RemoteNotice({ remote }: { readonly remote: Remote<unknown> }) {
+  if (remote._tag === 'Failed') return <ErrorPanel message={remote.error.message} />
+  if (remote._tag === 'Ready' && remote.staleError !== null)
+    return <RefreshFailedNotice message={remote.staleError.message} />
+  return null
+}
+
+/**
  * Renders one remote read the same way everywhere: a labelled skeleton before the first value, the shared error panel
  * when the first read failed, and the data (with a refresh-failed notice when it is stale) once it is ready.
  */

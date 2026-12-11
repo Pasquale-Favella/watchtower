@@ -6,8 +6,8 @@ import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-forma
 
 import { orbControls } from '@/renderer/orb/native-shell.js'
 import {
-  orbRecentQuery,
-  orbTodayQuery,
+  orbRecentSlot,
+  orbTodaySlot,
   scanStartErrorAtom,
   scanStartPendingAtom,
   startScanAtom,
@@ -17,8 +17,8 @@ import { placementAtom } from '@/renderer/orb/placement-atoms.js'
 export function useOrbPanelStore() {
   const { currency, formatUsd } = useCurrencyFormatter()
   const placement = useAtomValue(placementAtom)
-  const today = querySnapshot(useAtomValue(orbTodayQuery.resultAtom))
-  const recent = querySnapshot(useAtomValue(orbRecentQuery.resultAtom))
+  const today = querySnapshot(useAtomValue(orbTodaySlot.resultAtom))
+  const recent = querySnapshot(useAtomValue(orbRecentSlot.resultAtom))
   const scanning = useScanning()
   const scanPending = useAtomValue(scanStartPendingAtom)
   const scanCommandError = useAtomValue(scanStartErrorAtom)

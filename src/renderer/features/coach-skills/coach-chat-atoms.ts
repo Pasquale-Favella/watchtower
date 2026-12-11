@@ -5,7 +5,7 @@ import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 
 export const coachChatRequest = {}
 export const coachChatKey = () => 'coach-chat'
-export const coachChatQuery = createRpcQuerySlot({
+export const coachChatSlot = createRpcQuerySlot({
   key: coachChatKey,
   query: (_: typeof coachChatRequest, serializationKey) =>
     ApplicationClient.query('workspace:getCoachChat', {}, { serializationKey }),

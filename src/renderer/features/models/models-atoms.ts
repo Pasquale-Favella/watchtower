@@ -23,11 +23,11 @@ const applicationModelsQuery: ModelsQuery = (scope, selectionId) =>
 
 export function createModelsAtoms(query: ModelsQuery = applicationModelsQuery) {
   return {
-    modelsQuery: createRpcQuerySlot({
+    modelsSlot: createRpcQuerySlot({
       key: keyOfScope,
       query,
     }),
   }
 }
 
-export const { modelsQuery } = createModelsAtoms()
+export const { modelsSlot } = createModelsAtoms()

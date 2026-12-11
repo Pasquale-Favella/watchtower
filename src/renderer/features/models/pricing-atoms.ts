@@ -31,9 +31,9 @@ const initialErrors: PricingCommandErrors = {
 const writeSemaphoreAtom = Atom.keepAlive(Atom.readable(() => Semaphore.makeUnsafe(1)))
 
 interface PricingCommandOptions {
-  readonly aliasesQuery: QueryInvalidationTarget
-  readonly overridesQuery: QueryInvalidationTarget
-  readonly knownModelsQuery: QueryInvalidationTarget
+  readonly aliasesSlot: QueryInvalidationTarget
+  readonly overridesSlot: QueryInvalidationTarget
+  readonly knownModelsSlot: QueryInvalidationTarget
   readonly commandErrorsAtom: Atom.Writable<PricingCommandErrors, PricingCommandErrors>
 }
 
@@ -69,7 +69,7 @@ const refreshAfterWrite = Effect.fnUntraced(function* (
   }
 
   const registry = get.registry
-  const activeQueries = [options.aliasesQuery, options.overridesQuery, options.knownModelsQuery].filter(
+  const activeQueries = [options.aliasesSlot, options.overridesSlot, options.knownModelsSlot].filter(
     query => registry.get(query.requestAtom) !== null,
   )
   yield* Effect.all(
@@ -118,12 +118,12 @@ const createPricingCommandAtoms = (client: PricingClient, options: PricingComman
 }
 
 export function createPricingAtoms(client: PricingClient = ApplicationClient) {
-  const aliasesQuery = createRpcQuerySlot({
+  const aliasesSlot = createRpcQuerySlot({
     key: () => 'aliases',
     query: (_request, selectionId) =>
       client.query('models:getAliases', undefined, { serializationKey: selectionId, reactivityKeys: ['pricing'] }),
   })
-  const overridesQuery = createRpcQuerySlot({
+  const overridesSlot = createRpcQuerySlot({
     key: () => 'overrides',
     query: (_request, selectionId) =>
       client.query('models:getPriceOverrides', undefined, {
@@ -131,7 +131,7 @@ export function createPricingAtoms(client: PricingClient = ApplicationClient) {
         reactivityKeys: ['pricing'],
       }),
   })
-  const knownModelsQuery = createRpcQuerySlot({
+  const knownModelsSlot = createRpcQuerySlot({
     key: () => 'known-models',
     query: (_request, selectionId) =>
       client.query(
@@ -145,24 +145,24 @@ export function createPricingAtoms(client: PricingClient = ApplicationClient) {
   })
   const commandErrorsAtom = Atom.keepAlive(Atom.make<PricingCommandErrors>(initialErrors))
   const commandAtoms = createPricingCommandAtoms(client, {
-    aliasesQuery,
-    overridesQuery,
-    knownModelsQuery,
+    aliasesSlot,
+    overridesSlot,
+    knownModelsSlot,
     commandErrorsAtom,
   })
 
   const { addAliasAtom, removeAliasAtom, setOverrideAtom, removeOverrideAtom } = commandAtoms
   const knownModelsAtom = Atom.readable<ModelReportRow[] | null>(get => {
-    const payload = AsyncResult.value(get(knownModelsQuery.resultAtom))
+    const payload = AsyncResult.value(get(knownModelsSlot.resultAtom))
     return Option.isSome(payload) ? (payload.value?.byModel ?? []) : null
   })
   const unpricedModelsAtom = Atom.readable(get => (get(knownModelsAtom) ?? []).filter(isUnpriced))
   const pricedModelsAtom = Atom.readable(get => (get(knownModelsAtom) ?? []).filter(model => model.costUSD > 0))
 
   return {
-    aliasesQuery,
-    overridesQuery,
-    knownModelsQuery,
+    aliasesSlot,
+    overridesSlot,
+    knownModelsSlot,
     commandErrorsAtom,
     addAliasAtom,
     removeAliasAtom,
@@ -180,9 +180,9 @@ const defaultPricingAtoms = createPricingAtoms()
 export function createPricingCommandFamily(
   client: PricingClient = ApplicationClient,
   options: PricingCommandOptions = {
-    aliasesQuery: defaultPricingAtoms.aliasesQuery,
-    overridesQuery: defaultPricingAtoms.overridesQuery,
-    knownModelsQuery: defaultPricingAtoms.knownModelsQuery,
+    aliasesSlot: defaultPricingAtoms.aliasesSlot,
+    overridesSlot: defaultPricingAtoms.overridesSlot,
+    knownModelsSlot: defaultPricingAtoms.knownModelsSlot,
     commandErrorsAtom: defaultPricingAtoms.commandErrorsAtom,
   },
 ) {
@@ -194,9 +194,9 @@ export const pricingPaneCommands = createPricingCommandFamily()
 export const quickAddPricingCommands = createPricingCommandFamily()
 
 export const {
-  aliasesQuery: pricingAliasesQuery,
-  overridesQuery: pricingOverridesQuery,
-  knownModelsQuery: pricingKnownModelsQuery,
+  aliasesSlot: pricingAliasesSlot,
+  overridesSlot: pricingOverridesSlot,
+  knownModelsSlot: pricingKnownModelsSlot,
   commandErrorsAtom: pricingCommandErrorsAtom,
   addAliasAtom,
   removeAliasAtom,

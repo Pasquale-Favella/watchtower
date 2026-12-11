@@ -58,7 +58,7 @@ type Save = { kind: 'idle' } | { kind: 'saving' } | { kind: 'failed'; message: s
 const [save, setSave] = useState<Save>({ kind: 'idle' })
 const isSaving = save.kind === 'saving'
 ```
-For remote data the feature hook already returns a `Remote<V>` (`platform/lib/remote.ts`: `Loading | Ready{data, refreshing, staleError} | Failed{error}`); render it with `<RemoteBoundary>` or switch on `_tag`, never rebuild `isLoading` in state. `QuerySnapshot` / `useRemoteQuery` are the older adapter still behind some Analytics stores: do not add users. Exhaustive switch: `const _never: never = save` in `default`.
+For remote data the feature hook already returns a `Remote<V>` (`platform/lib/remote.ts`: `Loading | Ready{data, refreshing, staleError} | Failed{error}`); render it with `<RemoteBoundary>` or switch on `_tag`, never rebuild `isLoading` in state. `QuerySnapshot` / `useRemoteQuery` are the older adapter still behind some workspace and settings stores: do not add users. Exhaustive switch: `const _never: never = save` in `default`.
 Lint: none, check by hand.
 
 **Store ids, not object copies.**
