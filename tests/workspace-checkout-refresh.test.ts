@@ -1,6 +1,7 @@
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
@@ -26,13 +27,20 @@ const setup = Effect.gen(function* () {
     Effect.sync(() => AtomRegistry.make()),
     registry => Effect.sync(() => registry.dispose()),
   )
-  const atoms = createCheckoutRefreshAtoms(Atom.context(), {
+  const factory = Atom.context()
+  const atoms = createCheckoutRefreshAtoms(factory, {
     windowFocus: Stream.fromQueue(focus),
     taskRuns: runs,
     settleDelay: 0,
   })
+  /** A read tagged like a checkout's inspection reads, counting its refreshes: 0 at first, one more per refresh. */
+  const revisionAtom = Atom.family((checkoutKey: string) =>
+    factory.withReactivity([CHECKOUT_INSPECTION_KEY, checkoutKey])(
+      Atom.readable(get => Option.match(get.self<number>(), { onNone: () => 0, onSome: revision => revision + 1 })),
+    ),
+  )
   const follow = (scope: CheckoutScope) => {
-    const atom = atoms.checkoutRevisionAtom(checkoutInspectionKey(scope))
+    const atom = revisionAtom(checkoutInspectionKey(scope))
     registry.mount(atom)
     return () => registry.get(atom)
   }
@@ -41,7 +49,7 @@ const setup = Effect.gen(function* () {
     Effect.gen(function* () {
       const reached = yield* Deferred.make<number>()
       const stop = registry.subscribe(
-        atoms.checkoutRevisionAtom(checkoutInspectionKey(scope)),
+        revisionAtom(checkoutInspectionKey(scope)),
         current => {
           if (current >= revision) Deferred.doneUnsafe(reached, Exit.succeed(current))
         },
@@ -49,7 +57,7 @@ const setup = Effect.gen(function* () {
       )
       return Deferred.await(reached).pipe(Effect.ensuring(Effect.sync(stop)))
     })
-  return { atoms, focus, registry, runs, follow, revisionReaches }
+  return { atoms, factory, focus, registry, runs, follow, revisionReaches }
 })
 
 describe('checkout refresh', () => {

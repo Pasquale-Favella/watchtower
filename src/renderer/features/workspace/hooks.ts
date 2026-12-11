@@ -83,6 +83,14 @@ function useWorkspaceQuery<Request, Value, Error>(slot: RpcQuerySlot<Request, Va
   return useRemoteQuery(selectedSlot, request)
 }
 
+/**
+ * Keeps the one-per-window subscription running without reading it, for hooks whose atoms follow the event projection
+ * on their own: the caller does not re-render on every workspace event.
+ */
+export function useWorkspaceSubscription(): void {
+  useWorkspaceLifetime()
+}
+
 /** Activates the one-per-window subscription; unmounting a view never interrupts a Run. */
 export function useWorkspaceEvents() {
   useWorkspaceLifetime()

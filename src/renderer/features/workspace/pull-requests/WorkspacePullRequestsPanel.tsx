@@ -1,12 +1,12 @@
 import { ArrowLeft, ExternalLink, GitPullRequest, Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
-import { Markdown } from '@/renderer/components/markdown/Markdown'
-import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { WorkspacePullRequestDetail } from '@/shared/schemas/workspace-pull-requests.js'
 
@@ -236,7 +236,7 @@ function PullRequestDetail(
 ): React.JSX.Element {
   const refresh = usePullRequestRefresh(props.scope, props.visible ?? true)
   const detail = usePullRequestDetail({ ...props.scope, number: props.number })
-  const commands = usePullRequestCommands()
+  const commands = usePullRequestCommands({ ...props.scope, number: props.number })
   const [tab, setTab] = useState('summary')
   const [path, setPath] = useState<string | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
