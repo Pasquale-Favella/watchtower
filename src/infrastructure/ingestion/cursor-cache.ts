@@ -9,7 +9,7 @@ import { join } from 'path'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { appPaths } from '@/infrastructure/config/environment.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
-import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-file-write.js'
+import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-failure.js'
 import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 
 // Bumped to 3 for the workspace-aware breakdown change: the cursor parser

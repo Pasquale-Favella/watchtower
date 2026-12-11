@@ -24,6 +24,7 @@ import {
 // Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 const workerEpochRow = Schema.Struct({ allocatedEpoch: Schema.Number, retiredEpoch: Schema.Number })
 const nextDueAtRow = Schema.Struct({ nextDueAt: Schema.NullOr(Schema.Number) })
+const deadCountRow = Schema.Struct({ count: Schema.Number })
 // The payload stays text here: a claimed row this version cannot read is given up, not a failed claim.
 const claimedEntryRow = Schema.Struct({
   id: Schema.Number,
@@ -65,6 +66,12 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
     Request: Schema.Void,
     Result: nextDueAtRow,
     execute: () => sql`SELECT MIN(available_at) AS "nextDueAt" FROM workspace_effect_outbox WHERE status = 'pending'`,
+  })
+
+  const findDeadCount = SqlSchema.findOne({
+    Request: Schema.Void,
+    Result: deadCountRow,
+    execute: () => sql`SELECT COUNT(*) AS "count" FROM workspace_effect_outbox WHERE status = 'dead'`,
   })
 
   const claimDueEntries = SqlSchema.findAll({
@@ -236,6 +243,9 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
   const readOutboxDueAt: WorkspaceStore['Service']['readOutboxDueAt'] = () =>
     guard(nextDueAt().pipe(Effect.flatMap(checkOutboxDueAt), storedData))
 
+  const countDeadOutboxEffects: WorkspaceStore['Service']['countDeadOutboxEffects'] = () =>
+    guard(findDeadCount(undefined).pipe(Effect.map(row => row.count)))
+
   return {
     enqueueOutboxEffect,
     enqueueFollowUpPump,
@@ -243,6 +253,7 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
     claimOutboxEffects,
     settleOutboxEffect,
     readOutboxDueAt,
+    countDeadOutboxEffects,
   }
 }
 

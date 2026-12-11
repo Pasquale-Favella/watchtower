@@ -1,5 +1,5 @@
 import { open, readlink } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
@@ -15,6 +15,7 @@ import {
   type CheckoutWriteFileRequest,
 } from '@/core/ports/checkout-inspection.js'
 import { CommandRunner } from '@/core/ports/process.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import {
   CHECKOUT_BRANCH_LIMIT,
   CHECKOUT_COMMIT_LIMIT,
@@ -715,30 +716,22 @@ const writeFile = Effect.fn('CheckoutInspection.writeFile')(function* (
     return yield* fail('conflict', 'The file changed before it could be saved')
   if (current.content === request.content) return current
   const metadata = yield* regularFileSize(target.absolute)
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      const temporary = yield* fs.makeTempFileScoped({
-        directory: dirname(target.absolute),
-        prefix: '.watchtower-save-',
-      })
-      yield* fs.writeFile(temporary, bytes)
-      yield* fs.chmod(temporary, metadata.mode)
-      const rechecked = yield* resolveContainedPath(root, request.path)
-      if (rechecked.absolute !== target.absolute)
-        return yield* fail('conflict', 'The file moved before it could be saved')
-      const latest = yield* readFile(runner, root, request.path, request)
-      if (latest.content !== request.expectedContent || latest.binary || latest.truncated)
-        return yield* fail('conflict', 'The file changed before it could be saved')
-      yield* fs.rename(temporary, target.absolute)
-      return yield* readFile(runner, root, request.path, request)
-    }),
-  ).pipe(
-    Effect.catch(error =>
-      error instanceof CheckoutInspectionError
-        ? Effect.fail(error)
-        : Effect.fail(fail('failed', 'The file could not be saved')),
-    ),
+  // Re-checked once the new content is staged and synced, just before the rename: a move or an outside edit since the
+  // first read fails the save as a conflict instead of being overwritten.
+  const unchanged = Effect.gen(function* () {
+    const rechecked = yield* resolveContainedPath(root, request.path)
+    if (rechecked.absolute !== target.absolute)
+      return yield* fail('conflict', 'The file moved before it could be saved')
+    const latest = yield* readFile(runner, root, request.path, request)
+    if (latest.content !== request.expectedContent || latest.binary || latest.truncated)
+      return yield* fail('conflict', 'The file changed before it could be saved')
+    return true
+  })
+  yield* writeFileAtomic(target.absolute, bytes, { mode: metadata.mode & 0o7777, commitIf: unchanged }).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.catchTag('AtomicWriteError', () => Effect.fail(fail('failed', 'The file could not be saved'))),
   )
+  return yield* readFile(runner, root, request.path, request)
 })
 
 /** Checkout review and serialized text saves. Callers pass canonical checkout paths. */

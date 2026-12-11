@@ -4,11 +4,11 @@ import * as Schema from 'effect/Schema'
 import { stat } from 'fs/promises'
 import { join } from 'path'
 
-import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { resolveCacheDir } from '@/infrastructure/config/environment.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
-import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-file-write.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-failure.js'
+import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 
 // v4: attribute MCP calls emitted as event_msg/mcp_tool_call_end (issue #478).
 // Recent Codex sessions cached under v3 dropped these, so force a re-parse.

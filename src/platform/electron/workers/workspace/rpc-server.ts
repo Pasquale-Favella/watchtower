@@ -489,6 +489,8 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       execute('workspace-worker:settleOutboxEffect', command, () => options.store.settleOutboxEffect(command), true),
     'workspace-worker:readOutboxDueAt': request =>
       execute('workspace-worker:readOutboxDueAt', request, () => options.store.readOutboxDueAt()),
+    'workspace-worker:countDeadOutboxEffects': request =>
+      execute('workspace-worker:countDeadOutboxEffects', request, () => options.store.countDeadOutboxEffects()),
     'workspace-worker:shutdown': () => Effect.flatMap(WorkspaceWorkerRpcState, state => state.shutdown()),
   })
 

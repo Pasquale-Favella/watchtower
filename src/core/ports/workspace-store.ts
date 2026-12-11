@@ -289,6 +289,8 @@ export class WorkspaceStore extends Context.Service<
     readonly settleOutboxEffect: (command: SettleOutboxEffectCommand) => Effect.Effect<void, WorkspaceStoreError>
     /** When the earliest pending outbox entry is due, or null when nothing is owed. */
     readonly readOutboxDueAt: () => Effect.Effect<number | null, WorkspaceStoreError>
+    /** How many outbox entries were given up (`dead`). Dead rows are kept, so this counts every one ever given up. */
+    readonly countDeadOutboxEffects: () => Effect.Effect<number, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}
 

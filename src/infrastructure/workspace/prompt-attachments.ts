@@ -134,7 +134,10 @@ export function createPromptAttachmentStore(directory: string) {
         'attachment',
     )
     const bytes = Buffer.from(value.content, value.mediaType === 'text/plain' ? 'utf8' : 'base64')
-    await writeFile(localPath, bytes, { mode: 0o600 })
+    // The copy is derived from the verified snapshot: it is written only when it is missing or no longer matches (an
+    // agent edited it, or an earlier write was cut short), so an intact copy is never truncated under a reader.
+    const existing = await readFile(localPath).catch(() => null)
+    if (existing === null || !existing.equals(bytes)) await writeFile(localPath, bytes, { mode: 0o600 })
     return { ...parsed, localPath }
   }
 
