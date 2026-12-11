@@ -9,6 +9,8 @@ import {
   type OutboxHandlers,
 } from '@/core/application/execution/outbox-dispatcher.js'
 import type { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { operationalLogLoggerLayerWithSink } from '@/infrastructure/logging/operational-log.js'
+import { sanitizeOperationalRecord } from '@/shared/logging.js'
 import type { WorkspaceOutboxEffect } from '@/shared/schemas/workspace-outbox.js'
 import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
@@ -164,6 +166,67 @@ describe('outbox dispatcher', () => {
       expect(outbox.rows[0]).toMatchObject({ status: 'dead', attempts: 2, lastError: 'handler-failed' })
       yield* TestClock.adjust('1 hour')
       expect(outbox.rows[0]?.attempts).toBe(2)
+    }),
+  )
+
+  it.effect('files one Operational log record per entry given up and reports it to the owner', () =>
+    Effect.gen(function* () {
+      const records: Array<Record<string, unknown>> = []
+      const reported: Array<unknown> = []
+      const outbox = fakeOutbox()
+      outbox.enqueue(pump)
+      const dispatcher = yield* dispatcherFor(outbox, {
+        maxAttempts: 1,
+        handlers: handlers({ 'followUp.pump': () => Effect.fail('broken') }),
+        onDead: entry => Effect.sync(() => reported.push(entry)),
+      })
+
+      yield* dispatcher.drain.pipe(
+        Effect.provide(
+          operationalLogLoggerLayerWithSink(
+            {
+              emit: (level, event, fields, context) =>
+                records.push({ level, ...sanitizeOperationalRecord(event, fields, context) }),
+            },
+            'main',
+          ),
+        ),
+      )
+      expect(reported).toEqual([{ id: 1, kind: 'followUp.pump', attempts: 1, lastError: 'handler-failed' }])
+      expect(records.filter(record => record['event'] === 'workspace.outbox.dead')).toEqual([
+        {
+          level: 'warn',
+          context: 'main',
+          event: 'workspace.outbox.dead',
+          kind: 'followUp.pump',
+          attempts: 1,
+          code: 'handler-failed',
+        },
+      ])
+    }),
+  )
+
+  it.effect('reports the rows the claim gave up as unreadable', () =>
+    Effect.gen(function* () {
+      const reported: Array<unknown> = []
+      let claims = 0
+      const dispatcher = yield* makeOutboxDispatcher({
+        ownerEpoch: 1,
+        handlers: handlers(),
+        onDead: entry => Effect.sync(() => reported.push(entry)),
+        store: {
+          claimOutboxEffects: () =>
+            Effect.sync(() =>
+              claims++ === 0
+                ? { entries: [], abandoned: [{ id: 7, kind: 'future.kind', attempts: 1 }], nextDueAt: null }
+                : { entries: [], nextDueAt: null },
+            ),
+          settleOutboxEffect: () => Effect.die('nothing to settle'),
+        },
+      })
+
+      yield* dispatcher.drain
+      expect(reported).toEqual([{ id: 7, kind: 'future.kind', attempts: 1, lastError: 'invalid-payload' }])
     }),
   )
 

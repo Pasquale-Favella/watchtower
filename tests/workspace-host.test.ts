@@ -28,7 +28,7 @@ import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
 import { NodePlatformLive } from '@/infrastructure/platform/platform-live.js'
 import { COACH_PROJECT_ID } from '@/platform/electron/main/workspace/coach-project.js'
 import type { WorkspaceHostOptions } from '@/platform/electron/main/workspace/host.js'
-import { WorkspaceHost, WorkspaceHostLive } from '@/platform/electron/main/workspace/host.js'
+import { WorkspaceConnections, WorkspaceHost, WorkspaceHostLive } from '@/platform/electron/main/workspace/host.js'
 import type { WorkspaceWorkerSupervisorOptions } from '@/platform/electron/main/workspace/supervisor.js'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { BeginRunCommand, CreateDelegationCommand } from '@/shared/schemas/workspace-store.js'
@@ -244,9 +244,11 @@ describe('lazy application WorkspaceHost', () => {
       await runtime.runPromise(host.withExecution(service => service.start(command)))
       const readRuns = async () => (await runtime.runPromise(host.store.readTaskSnapshot(input.task.id, 10))).runs
       await expect.poll(async () => (await readRuns()).find(run => run.id === command.runId)?.status).toBe('completed')
+      // The Run's worker reports its end once its store state is final.
+      await expect.poll(() => runtime.runPromise(SubscriptionRef.get(host.finishedRuns))).toBe(1)
 
       removed = true
-      await runtime.runPromise(host.invalidateConnections ?? Effect.die('The workspace host must expose invalidation.'))
+      await runtime.runPromise(Effect.flatMap(WorkspaceConnections, connections => connections.invalidate))
       const followUp = {
         ...command,
         commandId: 'follow-up',

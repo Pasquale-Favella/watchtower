@@ -9,6 +9,7 @@ import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as RpcServer from 'effect/rpc/RpcServer'
 import * as Scope from 'effect/Scope'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
@@ -79,6 +80,7 @@ import {
   harnessSettingsFilePersistence,
   harnessSettingsStoreLayer,
 } from '@/platform/electron/main/harness-settings-store.js'
+import { LedgerWorker } from '@/platform/electron/main/ledger-worker.js'
 import { LifecycleEvents, LifecycleRelayLive } from '@/platform/electron/main/lifecycle-events.js'
 import {
   capturePromiseRunner,
@@ -87,10 +89,7 @@ import {
   makeMainRuntime,
 } from '@/platform/electron/main/main-runtime.js'
 import { acquireBrowserMcp, BrowserToolError } from '@/platform/electron/main/preview/browser-mcp.js'
-import {
-  createElectronWorkspacePreviewManager,
-  workspacePreviewWindow,
-} from '@/platform/electron/main/preview/electron-preview.js'
+import { WorkspacePreviews, workspacePreviewWindow } from '@/platform/electron/main/preview/electron-preview.js'
 import { closeMainResources, createQuitCoordinator, settleWithin } from '@/platform/electron/main/quit-coordinator.js'
 import { RendererRpcFibers } from '@/platform/electron/main/renderer-rpc-fibers.js'
 import { acpRegistryHandlers } from '@/platform/electron/main/rpc/acp-registry-handlers.js'
@@ -125,7 +124,7 @@ import { withChatReferences } from '@/platform/electron/main/workspace/chat-refe
 import { resolveCheckoutPath } from '@/platform/electron/main/workspace/checkout-paths.js'
 import { COACH_PROJECT_ID, ensureCoachProject } from '@/platform/electron/main/workspace/coach-project.js'
 import { watchHarnessSettings } from '@/platform/electron/main/workspace/harness-refresh.js'
-import { WorkspaceHost, WorkspaceHostLive } from '@/platform/electron/main/workspace/host.js'
+import { WorkspaceConnections, WorkspaceHost, WorkspaceHostLive } from '@/platform/electron/main/workspace/host.js'
 import { withoutManagedProjectGit, withoutManagedRootGit } from '@/platform/electron/main/workspace/managed-roots.js'
 import { createPromptReferenceFiles } from '@/platform/electron/main/workspace/prompt-references.js'
 import {
@@ -162,8 +161,6 @@ import type { WorkspaceCheckout } from '@/shared/schemas/workspace.js'
 /** The delayed harness-snapshot detection fiber: started once the main window shows, interrupted on quit. */
 let harnessSnapshotStartup: Fiber.Fiber<void> | undefined
 let harnessSnapshotDisposed = false
-/** The data-plane handle, set once the worker is spawned (quit path). */
-let dbClient: DbWorkerClient | null = null
 const rendererRoles = new WeakMap<Electron.WebContents, RpcWindowRole>()
 /** Owns the renderer RPC server fibers; set once the app is ready (quit path). */
 let rendererRpc: RendererRpcFibers['Service'] | undefined
@@ -188,7 +185,7 @@ const appUpdatesLayer = Layer.unwrap(
   ),
 )
 
-const rendererLifecycleLayer = lifecycleLayer<AppUpdates | HarnessSnapshot>({
+const rendererLifecycleLayer = lifecycleLayer<AppUpdates | HarnessSnapshot | LedgerWorker>({
   epoch: randomUUID(),
   readSnapshot: {
     scanStatus: () => readWorkerSnapshot(worker => worker['store:status']()),
@@ -222,10 +219,11 @@ const workspaceCheckoutInspectionHandlers = Layer.unwrap(
 )
 
 // Only the inert host is acquired at boot. Its worker, database and drivers stay lazy.
-const workspaceHostLayer = Layer.effect(
-  WorkspaceHost,
+const workspaceHostLayer = Layer.effectContext(
   Effect.gen(function* () {
     const snapshot = yield* HarnessSnapshot
+    const ledger = yield* LedgerWorker
+    const previews = yield* WorkspacePreviews
     const sideChatStorage = yield* SideChatPersistence
     const chatReferenceFiles = createPromptReferenceFiles(
       join(app.getPath('userData'), 'workspace', PROMPT_REFERENCE_DIRECTORY),
@@ -253,23 +251,22 @@ const workspaceHostLayer = Layer.effect(
       WorkspaceHostLive({
         prepareSession: (context): Effect.Effect<AgentSessionContext, AgentDriverFailure, Scope.Scope> => {
           // Coaching reads the usage ledger and nothing else: no browser, and the host adds no orchestrator.
-          if (context.projectId === COACH_PROJECT_ID) {
-            const worker = dbClient
-            if (!worker)
-              // The ledger worker is not ready yet.
-              return Effect.fail(new InvalidDriverStateError({ operation: 'prepareSession' }))
-            return acquireLedgerMcp(createLedgerMcpQueries(worker), runPromise).pipe(
-              Effect.map(endpoint => ({
-                ...context,
-                mcpEndpoints: [
-                  ...(context.mcpEndpoints ?? []),
-                  ledgerMcpWithStdio(endpoint, process.execPath, join(__dirname, 'ledger-mcp-proxy.js')),
-                ],
-              })),
+          if (context.projectId === COACH_PROJECT_ID)
+            return Effect.flatMap(ledger.current, worker =>
+              Option.isNone(worker)
+                ? // The ledger worker is not ready yet.
+                  Effect.fail(new InvalidDriverStateError({ operation: 'prepareSession' }))
+                : acquireLedgerMcp(createLedgerMcpQueries(worker.value), runPromise).pipe(
+                    Effect.map(endpoint => ({
+                      ...context,
+                      mcpEndpoints: [
+                        ...(context.mcpEndpoints ?? []),
+                        ledgerMcpWithStdio(endpoint, process.execPath, join(__dirname, 'ledger-mcp-proxy.js')),
+                      ],
+                    })),
+                  ),
             )
-          }
-          const manager = workspacePreviewManager
-          if (!manager) return Effect.succeed(context)
+          const manager = previews.manager
           return acquireBrowserMcp(
             {
               manager,
@@ -349,24 +346,21 @@ const workspaceHostLayer = Layer.effect(
       }),
       scope,
     ).pipe(Effect.provideService(HarnessInstallationGate, installationGate))
-    const host = Context.get(context, WorkspaceHost)
+    const connections = Context.get(context, WorkspaceConnections)
     const settings = yield* HarnessSettingsStore
     const refreshHarnessSettings = yield* watchHarnessSettings({
       settings,
       snapshot,
-      invalidateConnections: host.invalidateConnections ?? Effect.void,
-      reInspectConnections: host.reInspectConnections ?? Effect.void,
+      invalidateConnections: connections.invalidate,
+      reInspectConnections: connections.reInspect,
       refreshPath: refreshHarnessPath(),
       publish: rows => lifecycle.publishUnsafe({ _tag: 'HarnessesChanged', rows }),
     })
     const services = yield* Effect.context<MainServices>()
     const refresh = refreshHarnessSettings.pipe(Effect.provide(Context.omit(Scope.Scope)(services)))
-    // Harness Maintenance runs this refresh after an update.
+    // Harness Maintenance runs this refresh after an update; the Harness Settings handlers read it there too.
     yield* (yield* HarnessSettingsRefresh).install(refresh)
-    return WorkspaceHost.of({
-      ...host,
-      refreshHarnessSettings: refresh,
-    })
+    return context
   }),
 ).pipe(Layer.provide(sideChatStorageLayer))
 const workspaceStoreLayer = Layer.effect(
@@ -405,6 +399,138 @@ const workspaceLayer = Layer.merge(WorkspaceProjectSetupLive, WorktreeCheckouts.
   Layer.provideMerge(WorktreeCheckouts.layer),
 )
 
+/** The application window's handlers. They hold no per-connection state, so they are built once (AppRpcHandlers). */
+const appHandlers = Layer.mergeAll(
+  workspaceHandlers<Effect.Services<ReturnType<typeof ensureScratchProject | typeof ensureCoachProject>>>({
+    attachments: createPromptAttachmentStore(join(app.getPath('userData'), 'workspace', 'attachments')),
+    promptReferences: createPromptReferenceFiles(
+      join(app.getPath('userData'), 'workspace', PROMPT_REFERENCE_DIRECTORY),
+    ),
+    chooseProjectDirectory: () =>
+      Effect.tryPromise({
+        try: async () => {
+          const selected = await dialog.showOpenDialog({
+            title: 'Open a Project',
+            properties: ['openDirectory'],
+          })
+          return selected.canceled ? null : (selected.filePaths[0] ?? null)
+        },
+        catch: error => error,
+      }),
+    prepareScratchProject: store => ensureScratchProject(store, join(app.getPath('userData'), 'workspace', 'scratch')),
+    prepareCoachProject: store => ensureCoachProject(store, join(app.getPath('userData'), 'workspace', 'coach')),
+  }),
+  Layer.unwrap(
+    Effect.map(WorkspaceHost, host =>
+      terminalHandlers({
+        resolveTaskCwd: (taskId, checkoutId) =>
+          resolveWorkspaceTerminalTaskCwd(taskId, checkoutId).pipe(
+            Effect.provideService(WorkspaceHost, host),
+            Effect.mapError(error =>
+              error instanceof TerminalRpcError
+                ? error
+                : new TerminalRpcError({
+                    code: 'cwd-unavailable',
+                    message: 'The Task checkout is unavailable.',
+                  }),
+            ),
+          ),
+        resolveDraftCwd: target =>
+          Effect.gen(function* () {
+            yield* host.ensureOpen
+            if (target.projectId) {
+              return yield* resolveCheckoutPath({
+                projectId: target.projectId,
+                ...(target.checkoutId ? { checkoutId: target.checkoutId } : {}),
+              })
+            }
+            const scratch = yield* ensureScratchProject(
+              host.store,
+              join(app.getPath('userData'), 'workspace', 'scratch'),
+            )
+            return scratch.mainCheckout.path
+          }).pipe(
+            Effect.provideService(WorkspaceHost, host),
+            Effect.mapError(
+              () =>
+                new TerminalRpcError({
+                  code: 'cwd-unavailable',
+                  message: 'The Task checkout is unavailable.',
+                }),
+            ),
+          ),
+      }),
+    ),
+  ),
+  workspaceCheckoutInspectionHandlers,
+  checkoutActionsHandlers({ resolveCheckoutPath: resolveGitCheckoutPath }),
+  checkoutNavigationHandlers({ resolveCheckoutPath: resolveRegisteredCheckoutPath }),
+  workspaceDeviceHandlers(),
+  // CommandRunner and the Node platform come from the main graph, so its overrides apply here too.
+  sourceControlHandlers,
+  workspacePullRequestHandlers({
+    resolveCheckoutPath: scope =>
+      resolveGitCheckoutPath(scope).pipe(
+        Effect.mapError(
+          () =>
+            new WorkspacePullRequestRpcError({
+              code: 'not-found',
+              message: pullRequestRpcMessages['not-found'],
+            }),
+        ),
+      ),
+  }),
+  workspaceSideChatHandlers,
+  workspaceDelegationHandlers,
+  Layer.unwrap(
+    Effect.map(
+      Effect.flatMap(HarnessSettingsRefresh, installed => installed.current),
+      refresh => harnessSettingsHandlers(Option.isSome(refresh) ? { refresh: refresh.value } : {}),
+    ),
+  ),
+  harnessMaintenanceHandlers(),
+  acpRegistryHandlers(),
+  harnessInstallHandlers(),
+  harnessAuthHandlers(),
+)
+
+/**
+ * The application handlers, built once on the first application connection in the scope of the main runtime and
+ * shared by every later one (a reload, a second window). Only the role and sender handlers are built per connection.
+ */
+class AppRpcHandlers extends Context.Service<
+  AppRpcHandlers,
+  { readonly context: Effect.Effect<Context.Context<Layer.Success<typeof appHandlers>>> }
+>()('watchtower/main/AppRpcHandlers') {}
+
+const appRpcHandlersLayer = Layer.effect(
+  AppRpcHandlers,
+  Effect.gen(function* () {
+    const scope = yield* Effect.scope
+    const services = yield* Effect.context<Layer.Services<typeof appHandlers>>()
+    const context = yield* Effect.cached(
+      Effect.uninterruptible(Layer.buildWithScope(appHandlers, scope)).pipe(Effect.provide(services)),
+    )
+    return AppRpcHandlers.of({ context })
+  }),
+)
+
+const ledgerWorkerLayer = LedgerWorker.layer(
+  Effect.gen(function* () {
+    const config = yield* AppConfig
+    const lifecycle = yield* LifecycleEvents
+    const dataDir = app.getPath('userData')
+    return yield* Effect.sync(() => {
+      const db = new DbWorkerClient(
+        { dbPath: join(dataDir, 'ledger.db'), dataDir, cacheDir: config.paths.cacheDir },
+        join(__dirname, 'db-worker.js'),
+      )
+      relayWorkerEvents(db, lifecycle)
+      return db
+    })
+  }),
+)
+
 const mainRuntime = makeMainRuntime(
   {
     clientVersion: app.getVersion(),
@@ -425,21 +551,36 @@ const mainRuntime = makeMainRuntime(
     }),
   },
   {},
-  Layer.mergeAll(
-    workspaceLayer,
-    backgroundShellLayer({
-      onRendererWindow: (window, role) => rendererRoles.set(window.webContents, role),
-      preloadPath: join(__dirname, '../preload/index.js'),
-      rendererUrl: desktop.rendererUrl,
-      rendererDir: join(__dirname, '../renderer'),
-      iconPath: app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png'),
-      createMainWindow: createWindow,
-      requestScan: () => void dbClient?.call({ tag: 'scan:start', payload: {} }).catch(() => {}),
-    }),
-    // The hub subscribes to the lifecycle topic as the graph builds; events published earlier are replayed to it.
-    LifecycleRelayLive.pipe(Layer.provideMerge(rendererLifecycleLayer)),
-    RendererRpcFibers.layer,
-    TerminalHostLive,
+  appRpcHandlersLayer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        workspaceLayer,
+        Layer.unwrap(
+          Effect.map(LedgerWorker, ledger =>
+            backgroundShellLayer({
+              onRendererWindow: (window, role) => rendererRoles.set(window.webContents, role),
+              preloadPath: join(__dirname, '../preload/index.js'),
+              rendererUrl: desktop.rendererUrl,
+              rendererDir: join(__dirname, '../renderer'),
+              iconPath: app.isPackaged
+                ? join(process.resourcesPath, 'icon.png')
+                : join(__dirname, '../../build/icon.png'),
+              createMainWindow: createWindow,
+              requestScan: () =>
+                void ledger
+                  .currentUnsafe()
+                  ?.call({ tag: 'scan:start', payload: {} })
+                  .catch(() => {}),
+            }),
+          ),
+        ),
+        // The hub subscribes to the lifecycle topic as the graph builds; events published earlier are replayed to it.
+        LifecycleRelayLive.pipe(Layer.provideMerge(rendererLifecycleLayer)),
+        RendererRpcFibers.layer,
+        TerminalHostLive,
+      ),
+    ),
+    Layer.provideMerge(Layer.merge(ledgerWorkerLayer, WorkspacePreviews.layer)),
   ),
 )
 /** Tray + floating orb + hide-on-close (set once the app is ready). */
@@ -457,8 +598,11 @@ app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
 })
 
-function readWorkerSnapshot<A>(read: (worker: DbWorkerRpc) => Effect.Effect<A, unknown>): Effect.Effect<A, Error> {
-  return Effect.suspend(() => (dbClient ? read(dbClient.rpc) : Effect.fail(undefined))).pipe(
+function readWorkerSnapshot<A>(
+  read: (worker: DbWorkerRpc) => Effect.Effect<A, unknown>,
+): Effect.Effect<A, Error, LedgerWorker> {
+  return Effect.flatMap(LedgerWorker, ledger => ledger.current).pipe(
+    Effect.flatMap(worker => (Option.isSome(worker) ? read(worker.value.rpc) : Effect.fail(undefined))),
     Effect.mapError(() => new Error('Data worker unavailable')),
   )
 }
@@ -533,13 +677,9 @@ function createWindow(): BrowserWindow {
   return mainWindow
 }
 
-let workspacePreviewManager: ReturnType<typeof createElectronWorkspacePreviewManager> | undefined
-
 app.whenReady().then(async () => {
   if (!hasInstanceLock) return
   const dataDir = app.getPath('userData')
-  const previews = createElectronWorkspacePreviewManager()
-  workspacePreviewManager = previews
   try {
     await initOperationalLog({ logDir: join(dataDir, 'logs'), isPackaged: app.isPackaged })
   } catch {
@@ -549,20 +689,15 @@ app.whenReady().then(async () => {
   // requests simply queue on its port until its synchronous init finishes.
   // AppConfig read the environment once through the main runtime's
   // ConfigProvider. Its paths become the sync snapshot the provider seams read,
-  // and its resolved cache directory goes to the worker so both isolates use
-  // the same cache root.
+  // and its resolved cache directory goes to the worker (LedgerWorker) so both
+  // isolates use the same cache root.
   const appConfig = await mainRuntime.runPromise(AppConfig)
   initAppPaths(appConfig.paths)
-  const appPathSnapshot = appConfig.paths
-  const lifecycle = await mainRuntime.runPromise(LifecycleEvents)
   const fibers = await mainRuntime.runPromise(RendererRpcFibers)
   rendererRpc = fibers
-  const db = new DbWorkerClient(
-    { dbPath: join(dataDir, 'ledger.db'), dataDir, cacheDir: appPathSnapshot.cacheDir },
-    join(__dirname, 'db-worker.js'),
-  )
-  relayWorkerEvents(db, lifecycle)
-  dbClient = db
+  const db = await mainRuntime.runPromise(Effect.flatMap(LedgerWorker, ledger => ledger.start))
+  const previews = (await mainRuntime.runPromise(WorkspacePreviews)).manager
+  const appRpc = await mainRuntime.runPromise(AppRpcHandlers)
   const dbWorker = DbWorkerLive(db.rpc)
   const ledgerQueries = createLedgerMcpQueries(db)
   const nativeCapabilities = createNativeApplicationCapabilities({
@@ -580,8 +715,8 @@ app.whenReady().then(async () => {
     },
     showSaveDialog: options => dialog.showSaveDialog(options),
   })
-  // Handler layers are defined once. Each connection still builds its own: the windows' handlers hold per-connection
-  // state (the native path search and the prompt reference index, the sender, the role).
+  // The application's handlers are built once (AppRpcHandlers). These are built per connection with the role and sender
+  // handlers, as before.
   const sharedHandlers = Layer.mergeAll(
     configHandlers(
       Effect.flatMap(LifecycleHub, hub => hub.currentConfigRevision),
@@ -589,99 +724,6 @@ app.whenReady().then(async () => {
     ),
     lifecycleHandlers,
     nativeHandlers(nativeCapabilities),
-  )
-  const appHandlers = Layer.mergeAll(
-    workspaceHandlers<Effect.Services<ReturnType<typeof ensureScratchProject | typeof ensureCoachProject>>>({
-      attachments: createPromptAttachmentStore(join(app.getPath('userData'), 'workspace', 'attachments')),
-      promptReferences: createPromptReferenceFiles(
-        join(app.getPath('userData'), 'workspace', PROMPT_REFERENCE_DIRECTORY),
-      ),
-      chooseProjectDirectory: () =>
-        Effect.tryPromise({
-          try: async () => {
-            const selected = await dialog.showOpenDialog({
-              title: 'Open a Project',
-              properties: ['openDirectory'],
-            })
-            return selected.canceled ? null : (selected.filePaths[0] ?? null)
-          },
-          catch: error => error,
-        }),
-      prepareScratchProject: store =>
-        ensureScratchProject(store, join(app.getPath('userData'), 'workspace', 'scratch')),
-      prepareCoachProject: store => ensureCoachProject(store, join(app.getPath('userData'), 'workspace', 'coach')),
-    }),
-    Layer.unwrap(
-      Effect.map(WorkspaceHost, host =>
-        terminalHandlers({
-          resolveTaskCwd: (taskId, checkoutId) =>
-            resolveWorkspaceTerminalTaskCwd(taskId, checkoutId).pipe(
-              Effect.provideService(WorkspaceHost, host),
-              Effect.mapError(error =>
-                error instanceof TerminalRpcError
-                  ? error
-                  : new TerminalRpcError({
-                      code: 'cwd-unavailable',
-                      message: 'The Task checkout is unavailable.',
-                    }),
-              ),
-            ),
-          resolveDraftCwd: target =>
-            Effect.gen(function* () {
-              yield* host.ensureOpen
-              if (target.projectId) {
-                return yield* resolveCheckoutPath({
-                  projectId: target.projectId,
-                  ...(target.checkoutId ? { checkoutId: target.checkoutId } : {}),
-                })
-              }
-              const scratch = yield* ensureScratchProject(
-                host.store,
-                join(app.getPath('userData'), 'workspace', 'scratch'),
-              )
-              return scratch.mainCheckout.path
-            }).pipe(
-              Effect.provideService(WorkspaceHost, host),
-              Effect.mapError(
-                () =>
-                  new TerminalRpcError({
-                    code: 'cwd-unavailable',
-                    message: 'The Task checkout is unavailable.',
-                  }),
-              ),
-            ),
-        }),
-      ),
-    ),
-    workspaceCheckoutInspectionHandlers,
-    checkoutActionsHandlers({ resolveCheckoutPath: resolveGitCheckoutPath }),
-    checkoutNavigationHandlers({ resolveCheckoutPath: resolveRegisteredCheckoutPath }),
-    workspaceDeviceHandlers(),
-    // CommandRunner and the Node platform come from the main graph, so its overrides apply here too.
-    sourceControlHandlers,
-    workspacePullRequestHandlers({
-      resolveCheckoutPath: scope =>
-        resolveGitCheckoutPath(scope).pipe(
-          Effect.mapError(
-            () =>
-              new WorkspacePullRequestRpcError({
-                code: 'not-found',
-                message: pullRequestRpcMessages['not-found'],
-              }),
-          ),
-        ),
-    }),
-    workspaceSideChatHandlers,
-    workspaceDelegationHandlers,
-    Layer.unwrap(
-      Effect.map(WorkspaceHost, host =>
-        harnessSettingsHandlers(host.refreshHarnessSettings ? { refresh: host.refreshHarnessSettings } : {}),
-      ),
-    ),
-    harnessMaintenanceHandlers(),
-    acpRegistryHandlers(),
-    harnessInstallHandlers(),
-    harnessAuthHandlers(),
   )
   disposeRendererRpc = registerElectronRpc({
     ipcMain,
@@ -728,10 +770,12 @@ app.whenReady().then(async () => {
       >
       switch (role) {
         case 'app':
-          program = RpcServer.make(ApplicationRpcGroup, options).pipe(
-            Effect.provide(Layer.merge(appHandlers, workspacePreviewHandlers(previews, sender))),
-            provideHandlers,
-          )
+          program = Effect.flatMap(appRpc.context, shared =>
+            RpcServer.make(ApplicationRpcGroup, options).pipe(
+              Effect.provide(workspacePreviewHandlers(previews, sender)),
+              Effect.provide(shared),
+            ),
+          ).pipe(provideHandlers)
           break
         case 'panel':
           program = RpcServer.make(PanelRpcGroup, options).pipe(provideHandlers)
@@ -807,7 +851,7 @@ const quitCoordinator = createQuitCoordinator({
   markQuitting: () => backgroundShell?.markQuitting(),
   cleanup: async () => {
     disposeRendererRpc?.()
-    workspacePreviewManager?.dispose()
+    await mainRuntime.runPromise(Effect.flatMap(WorkspacePreviews, previews => previews.dispose)).catch(() => {})
     if (rendererRpc) await settleWithin(mainRuntime.runPromise(rendererRpc.interruptAll), RENDERER_RPC_DRAIN_MS)
     await settleWithin(nativePromptPathSearch.dispose(), NATIVE_SEARCH_DISPOSE_MS)
     try {
@@ -816,7 +860,7 @@ const quitCoordinator = createQuitCoordinator({
           mainRuntime
             .runPromise(Effect.flatMap(LocalLedgerMcp, local => local.shutdown()))
             .finally(() => stopHarnessSnapshot()),
-        stopWorker: () => dbClient?.shutdown() ?? Promise.resolve(),
+        stopWorker: () => mainRuntime.runPromise(Effect.flatMap(LedgerWorker, ledger => ledger.shutdown)),
         disposeRuntime: () => mainRuntime.dispose(),
       })
     } catch (error) {

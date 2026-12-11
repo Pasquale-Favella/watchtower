@@ -136,35 +136,52 @@ export class WorkspaceHost extends Context.Service<
       E | WorkspaceHostError | WorkspaceStoreError | ExecutionServiceError | HarnessConnectionResolutionError,
       R | ChildProcessSpawner.ChildProcessSpawner
     >
-    /** Lazy catalog read that does not open the workspace worker or acquire ExecutionService. */
-    readonly listConnections?: Effect.Effect<ReadonlyArray<WorkspaceConnection>, WorkspaceHostError>
-    readonly invalidateConnections?: Effect.Effect<void>
-    readonly reInspectConnections?: Effect.Effect<void, WorkspaceHostError, ChildProcessSpawner.ChildProcessSpawner>
-    readonly refreshHarnessSettings?: Effect.Effect<void, unknown>
-    /** Already observed facts, read without starting a native catalog probe. */
-    readonly observedConnectionInspections?: Effect.Effect<ReadonlyArray<WorkspaceConnectionInspection>>
-    readonly inspectConnection?: (
-      connectionId: string,
-      request?: { readonly refresh?: boolean },
-    ) => Effect.Effect<
-      WorkspaceConnectionInspection,
-      WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverFailure,
-      ChildProcessSpawner.ChildProcessSpawner
-    >
-    readonly discoverPromptCatalog?: (
-      connectionId: string,
-      workspacePath: string,
-    ) => Effect.Effect<
-      AgentPromptCatalog,
-      WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverFailure,
-      ChildProcessSpawner.ChildProcessSpawner
-    >
-    /** Starts inspecting every connection in the background, so model choices are ready when a picker opens. */
-    readonly prewarmConnections?: Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner>
     readonly eventHighWatermark: SubscriptionRef.SubscriptionRef<number>
+    /** Counts Runs whose worker ended (settled, released or failed) in this host. A wait for a Run to stop reads it
+     *  before checking the store and waits for it to move, so no end is missed. */
+    readonly finishedRuns: SubscriptionRef.SubscriptionRef<number>
+    /** Outbox entries given up (settled `dead`) since this host started; each one is also an Operational log record. */
+    readonly deadOutboxEntries: SubscriptionRef.SubscriptionRef<number>
     readonly status: SubscriptionRef.SubscriptionRef<WorkspaceHostStatus>
   }
 >()('watchtower/platform/electron/WorkspaceHost') {}
+
+type ConnectionFailure =
+  WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverFailure
+
+/**
+ * The harness connection catalog and its inspections. Lazy: reading it opens neither the workspace worker nor
+ * ExecutionService.
+ */
+export class WorkspaceConnections extends Context.Service<
+  WorkspaceConnections,
+  {
+    readonly list: Effect.Effect<ReadonlyArray<WorkspaceConnection>, WorkspaceHostError>
+    /** Drops the catalog, the inspections and the prompt catalogs; the next read loads them again. */
+    readonly invalidate: Effect.Effect<void>
+    readonly reInspect: Effect.Effect<void, WorkspaceHostError, ChildProcessSpawner.ChildProcessSpawner>
+    /** Already observed facts, read without starting a native catalog probe. */
+    readonly observedInspections: Effect.Effect<ReadonlyArray<WorkspaceConnectionInspection>>
+    readonly inspect: (
+      connectionId: string,
+      request?: { readonly refresh?: boolean },
+    ) => Effect.Effect<WorkspaceConnectionInspection, ConnectionFailure, ChildProcessSpawner.ChildProcessSpawner>
+    /** Starts inspecting every connection in the background, so model choices are ready when a picker opens. A no-op
+     *  unless the host was built with `prewarmConnections`. */
+    readonly prewarm: Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner>
+  }
+>()('watchtower/platform/electron/WorkspaceConnections') {}
+
+/** The provider prompt catalog (skills, commands) of one connection in one workspace folder, cached per pair. */
+export class WorkspacePromptCatalogs extends Context.Service<
+  WorkspacePromptCatalogs,
+  {
+    readonly discover: (
+      connectionId: string,
+      workspacePath: string,
+    ) => Effect.Effect<AgentPromptCatalog, ConnectionFailure, ChildProcessSpawner.ChildProcessSpawner>
+  }
+>()('watchtower/platform/electron/WorkspacePromptCatalogs') {}
 
 export interface WorkspaceHostStatus {
   readonly state: 'not-started' | 'opening' | 'ready' | 'replacing' | 'unavailable' | 'stopped'
@@ -188,10 +205,9 @@ const delegationRecoveryDue = (store: WorkspaceStore['Service']) =>
     Effect.catch(() => Effect.succeed(true)),
   )
 
-/** The service itself is inert at acquisition. Its child application scope is opened on demand. */
+/** The services themselves are inert at acquisition. The host's child application scope is opened on demand. */
 export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
-  Layer.effect(
-    WorkspaceHost,
+  Layer.effectContext(
     Effect.gen(function* () {
       const appScope = yield* Scope.Scope
       const filesystem = yield* FileSystem.FileSystem
@@ -201,6 +217,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const gate = yield* Semaphore.make(1)
       const executionGate = yield* Semaphore.make(1)
       const eventHighWatermark = yield* SubscriptionRef.make(0)
+      const finishedRuns = yield* SubscriptionRef.make(0)
+      const deadOutboxEntries = yield* SubscriptionRef.make(0)
       const status = yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'not-started', ownerEpoch: undefined })
       const advanceEventWatermark = (store: WorkspaceStore['Service']) =>
         store.pageEvents(0, 1).pipe(
@@ -665,6 +683,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                 Effect.andThen(
                   Effect.suspend(() => (delegationBox.chats ? delegationBox.chats.runFinished(claim) : Effect.void)),
                 ),
+                // Last, once the Run's store state is final: waits for a Run to stop read the store again.
+                Effect.ensuring(SubscriptionRef.update(finishedRuns, count => count + 1)),
               ),
           }),
           serviceScope,
@@ -710,6 +730,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             'delegation.wake': effect => coordinator.deliverWake(effect.delegationId, effect.settledAt),
             'followUp.pump': () => service.wakeQueuedFollowUps(),
           },
+          onDead: () => SubscriptionRef.update(deadOutboxEntries, count => count + 1),
         }).pipe(Scope.provide(serviceScope))
         outboxDispatcher = outbox
         // Settle children whose Runs ended while the app was closed; their wakes are enqueued as outbox entries.
@@ -866,23 +887,32 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           if (Exit.isFailure(closed)) return yield* Effect.failCause(closed.cause)
         }),
       )
-      return WorkspaceHost.of({
-        store,
-        ensureOpen,
-        withExecution,
-        listConnections: getConnectionCatalog.pipe(Effect.map(catalog => catalog.rows)),
-        invalidateConnections,
-        reInspectConnections,
-        inspectConnection,
-        observedConnectionInspections: Effect.sync(() => [...observedInspections.values()]),
-        discoverPromptCatalog,
-        ...(options.prewarmConnections
-          ? {
-              prewarmConnections: reInspectConnections.pipe(Effect.ignore, Effect.forkIn(appScope), Effect.asVoid),
-            }
-          : {}),
-        eventHighWatermark,
-        status,
-      })
+      return Context.make(
+        WorkspaceHost,
+        WorkspaceHost.of({
+          store,
+          ensureOpen,
+          withExecution,
+          eventHighWatermark,
+          finishedRuns,
+          deadOutboxEntries,
+          status,
+        }),
+      ).pipe(
+        Context.add(
+          WorkspaceConnections,
+          WorkspaceConnections.of({
+            list: getConnectionCatalog.pipe(Effect.map(catalog => catalog.rows)),
+            invalidate: invalidateConnections,
+            reInspect: reInspectConnections,
+            inspect: inspectConnection,
+            observedInspections: Effect.sync(() => [...observedInspections.values()]),
+            prewarm: options.prewarmConnections
+              ? reInspectConnections.pipe(Effect.ignore, Effect.forkIn(appScope), Effect.asVoid)
+              : Effect.void,
+          }),
+        ),
+        Context.add(WorkspacePromptCatalogs, WorkspacePromptCatalogs.of({ discover: discoverPromptCatalog })),
+      )
     }),
   )

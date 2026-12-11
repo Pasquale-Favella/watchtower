@@ -122,6 +122,8 @@ describe('registered checkouts', () => {
           ensureOpen: Effect.void,
           withExecution: () => Effect.die('unused'),
           eventHighWatermark: yield* SubscriptionRef.make(0),
+          finishedRuns: yield* SubscriptionRef.make(0),
+          deadOutboxEntries: yield* SubscriptionRef.make(0),
           status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),
         })
       }),

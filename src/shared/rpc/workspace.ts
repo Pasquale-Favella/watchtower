@@ -102,6 +102,8 @@ export const workspaceStatusSchema = Schema.Struct({
   state: Schema.Literals(['not-started', 'opening', 'ready', 'replacing', 'unavailable', 'stopped']),
   ownerEpoch: Schema.NullOr(Store.workerEpochSchema),
   highWatermark: Store.workspaceEventPageSchema.fields.highWatermark,
+  /** Outbox entries given up since the app started; each also has a `workspace.outbox.dead` Operational log record. */
+  deadOutboxEntries: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 })
 
 /** Snapshot pages share one throughSequence; Events pages advance to later fixed watermarks.
