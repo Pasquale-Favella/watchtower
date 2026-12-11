@@ -1,8 +1,11 @@
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import * as SqlClient from 'effect/sql/SqlClient'
-import { SqlError } from 'effect/sql/SqlError'
+import type { SqlError } from 'effect/sql/SqlError'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import type { PortResult } from '@/shared/schemas/ledger.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
@@ -12,17 +15,28 @@ import { mapFileToLedgerRows, type PortInput } from '@/infrastructure/sqlite/por
 type SourceInput = ReturnType<typeof mapFileToLedgerRows>['source']
 type RunResult = { changes: number | bigint; lastInsertRowid: number | bigint }
 
+// `id` is the rowid alias (INTEGER PRIMARY KEY), so SQLite always stores an integer and the driver, which does not use
+// safe integers, reads it as a number. A row that still fails this schema is a stored-data failure the port reports.
+const sourceIdRow = Schema.Struct({ id: Schema.Number })
+const sourceKey = Schema.Struct({ provider: Schema.String, envFingerprint: Schema.String, filePath: Schema.String })
+
 export const LedgerIngestLive = Layer.effect(
   LedgerIngest,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+    const findSource = SqlSchema.findOneOption({
+      Request: sourceKey,
+      Result: sourceIdRow,
+      execute: ({ provider, envFingerprint, filePath }) =>
+        sql.unsafe('SELECT id FROM ledger_source WHERE provider = ? AND env_fingerprint = ? AND file_path = ?', [
+          provider,
+          envFingerprint,
+          filePath,
+        ]),
+    })
     const findSourceId = Effect.fnUntraced(function* (provider: string, envFingerprint: string, filePath: string) {
-      const rows = yield* sql.unsafe(
-        'SELECT id FROM ledger_source WHERE provider = ? AND env_fingerprint = ? AND file_path = ?',
-        [provider, envFingerprint, filePath],
-      )
-      const row = rows[0] as { id: number } | undefined
-      return row ? Number(row.id) : null
+      const row = yield* findSource({ provider, envFingerprint, filePath })
+      return Option.isSome(row) ? row.value.id : null
     })
 
     const upsertSource = Effect.fnUntraced(function* (
@@ -91,7 +105,7 @@ export const LedgerIngestLive = Layer.effect(
       provider: string,
       envFingerprint: string,
       filePath: string,
-    ): Effect.fn.Return<void, SqlError> {
+    ): Effect.fn.Return<void, SqlError | Schema.SchemaError> {
       const sourceId = yield* findSourceId(provider, envFingerprint, filePath)
       if (sourceId === null) return
       return yield* sql.withTransaction(
@@ -246,7 +260,7 @@ export const LedgerIngestLive = Layer.effect(
     const portIn = Effect.fn('LedgerIngest.portIn')(function* (
       input: PortInput,
       pricing?: ScanPricing,
-    ): Effect.fn.Return<PortResult, SqlError> {
+    ): Effect.fn.Return<PortResult, SqlError | Schema.SchemaError> {
       const { provider, envFingerprint, filePath, verdict, cachedFile, repoUrl, durable } = input
 
       if (verdict === 'unchanged') {

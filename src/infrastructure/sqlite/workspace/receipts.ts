@@ -142,13 +142,12 @@ export const validateCommandBytes = (command: unknown) =>
     ? Effect.void
     : Effect.fail(safeError('invalid-data', 'Workspace command exceeds the byte limit'))
 
-// A stored receipt as the command modules read it back. `promotion_payload` keeps its column name: the follow-up
-// module reads it under that name.
+// A stored receipt as the command modules read it back.
 const receiptRow = Schema.Struct({
   commandId: Schema.String,
   fingerprint: Schema.String,
   payload: Schema.String,
-  promotion_payload: Schema.NullOr(Schema.String),
+  promotionPayload: Schema.NullOr(Schema.String),
 })
 type ReceiptRow = typeof receiptRow.Type
 
@@ -163,14 +162,14 @@ export function makeReceipts(ctx: WorkspaceStoreContext) {
     Request: Schema.Struct({ key: Schema.String, legacyKey: Schema.String }),
     Result: receiptRow,
     execute: ({ key, legacyKey }) =>
-      sql`SELECT command_id AS "commandId", fingerprint, payload, promotion_payload FROM workspace_command_receipt WHERE command_id IN (${key}, ${legacyKey})`,
+      sql`SELECT command_id AS "commandId", fingerprint, payload, promotion_payload AS "promotionPayload" FROM workspace_command_receipt WHERE command_id IN (${key}, ${legacyKey})`,
   })
 
   const findReceiptsByKey = SqlSchema.findAll({
     Request: Schema.String,
     Result: receiptRow,
     execute: key =>
-      sql`SELECT command_id AS "commandId", fingerprint, payload, promotion_payload FROM workspace_command_receipt WHERE command_id = ${key}`,
+      sql`SELECT command_id AS "commandId", fingerprint, payload, promotion_payload AS "promotionPayload" FROM workspace_command_receipt WHERE command_id = ${key}`,
   })
 
   const lookupReceipt = Effect.fnUntraced(function* (commandId: string) {

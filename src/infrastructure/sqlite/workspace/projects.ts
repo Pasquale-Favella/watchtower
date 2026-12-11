@@ -208,9 +208,9 @@ export function makeProjects(
           Effect.gen(function* () {
             const { key: commandKey, prior } = yield* lookupReceipt(commandId)
             if (prior[0]) {
-              if (!matchesReceipt(String(prior[0].fingerprint), 'convertDirectoryProject', command))
+              if (!matchesReceipt(prior[0].fingerprint, 'convertDirectoryProject', command))
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
-              const receipt = yield* decodeJson(projectRegistrationReceiptSchema)(String(prior[0].payload))
+              const receipt = yield* decodeJson(projectRegistrationReceiptSchema)(prior[0].payload)
               return { ...receipt, replayed: true }
             }
             if (!repository) return yield* safeError('not-found', 'Git initialization receipt was not found')
@@ -249,7 +249,7 @@ export function makeProjects(
             const { key: commandKey, prior } = yield* lookupReceipt(commandId)
             const repositoryIdentity = requestedProject.repositoryIdentity ?? null
             if (prior[0]) {
-              const savedFingerprint = String(prior[0].fingerprint)
+              const savedFingerprint = prior[0].fingerprint
               const matches = matchesReceipt(savedFingerprint, 'registerProject', registration)
               // A directory registration remains replayable if a retry now resolves the same path as Git.
               const matchesDirectoryIntent =
@@ -261,7 +261,7 @@ export function makeProjects(
                 })
               if (!matches && !matchesDirectoryIntent)
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
-              const receipt = yield* decodeJson(projectRegistrationReceiptSchema)(String(prior[0].payload))
+              const receipt = yield* decodeJson(projectRegistrationReceiptSchema)(prior[0].payload)
               if (!matches && receipt.mainCheckout.kind !== 'directory')
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
               if (!matchesMembership(receipt.project)) return yield* membershipConflict
@@ -331,10 +331,10 @@ export function makeProjects(
           Effect.gen(function* () {
             const { key: commandKey, prior } = yield* lookupReceipt(command.commandId)
             if (prior[0]) {
-              if (!matchesReceipt(String(prior[0].fingerprint), 'registerCheckout', command))
+              if (!matchesReceipt(prior[0].fingerprint, 'registerCheckout', command))
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
               return {
-                ...(yield* decodeJson(checkoutRegistrationReceiptSchema)(String(prior[0].payload))),
+                ...(yield* decodeJson(checkoutRegistrationReceiptSchema)(prior[0].payload)),
                 replayed: true,
               }
             }

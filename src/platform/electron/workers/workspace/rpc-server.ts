@@ -475,10 +475,6 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
         () => options.store.markDelegationRead(delegationId, readAt),
         true,
       ),
-    'workspace-worker:listDueDelegationWakes': query =>
-      execute('workspace-worker:listDueDelegationWakes', query, () =>
-        options.store.listDueDelegationWakes(query.limit, query.after),
-      ),
     'workspace-worker:claimOutboxEffects': command =>
       execute('workspace-worker:claimOutboxEffects', command, () => options.store.claimOutboxEffects(command), true),
     'workspace-worker:settleOutboxEffect': command =>

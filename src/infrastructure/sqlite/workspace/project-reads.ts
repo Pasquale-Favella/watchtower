@@ -5,7 +5,7 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { decodeRun } from '@/infrastructure/sqlite/workspace/execution-records.js'
-import type { FollowUpRows } from '@/infrastructure/sqlite/workspace/follow-up-rows.js'
+import { type FollowUpRows, queuedFollowUpRow } from '@/infrastructure/sqlite/workspace/follow-up-rows.js'
 import {
   appendEntityPageItem,
   boundedItems,
@@ -132,14 +132,13 @@ const snapshotRunRow = Schema.Struct({
   workspacePath: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
 })
 const deliveryCountsRow = Schema.Struct({ total: Schema.Number, pending: Schema.Number, uncertain: Schema.Number })
-const queuedFollowUpRow = Schema.Struct({ position: Schema.Number, payload: Schema.String, held: Schema.Number })
 
 const listedProject = (sql: WorkspaceStoreContext['sql']) =>
   sql`COALESCE(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.isCoach'), 0) = 0`
 
-export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUpRows, 'decodeQueuedFollowUp'>) {
+export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUpRows, 'queuedFollowUpFromRow'>) {
   const { sql, guard } = ctx
-  const { decodeQueuedFollowUp } = deps
+  const { queuedFollowUpFromRow } = deps
 
   const countListedProjects = SqlSchema.findOne({
     Request: Schema.Void,
@@ -873,8 +872,8 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
               512 * 1024,
             )
             const { total: queuedTotal } = yield* countQueuedFollowUps(taskId)
-            const queuedRows = yield* findQueuedFollowUps(deliveries)
-            const queue = yield* Effect.forEach(queuedRows, row => decodeQueuedFollowUp(row))
+            const queuedRows = yield* findQueuedFollowUps(deliveries).pipe(storedData)
+            const queue = yield* Effect.forEach(queuedRows, queuedFollowUpFromRow)
             const queuedFollowUps = boundedItems(
               queue.map(({ commandId, taskId, conversationId, issuedAt, position, prompt, held }) => ({
                 commandId,

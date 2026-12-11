@@ -159,7 +159,6 @@ describe('workspace store payload rows', () => {
             store.getDelegation('dlg-1' as never),
             store.getDelegationByChildTask('t-child-1' as never),
             store.listDelegations({}),
-            store.listDueDelegationWakes(10),
             store.markDelegationRead('dlg-1' as never, ts),
           ]
           for (const read of reads) {

@@ -631,12 +631,6 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
             client['workspace-worker:markDelegationRead'](payload),
           )
         },
-        listDueDelegationWakes: (limit, after) => {
-          const payload = { limit, after }
-          return invoke('workspace-worker:listDueDelegationWakes', payload, client =>
-            client['workspace-worker:listDueDelegationWakes'](payload),
-          )
-        },
         claimOutboxEffects: command =>
           invoke('workspace-worker:claimOutboxEffects', command, client =>
             client['workspace-worker:claimOutboxEffects'](command),

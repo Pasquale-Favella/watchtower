@@ -4,11 +4,7 @@ import * as Schema from 'effect/Schema'
 import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { SCRATCH_ROOT_CHECKOUT_ID } from '@/core/domain/workspace/scratch-ids.js'
-import {
-  decodeInput,
-  orInvalidData,
-  type WorkspaceStoreContext,
-} from '@/infrastructure/sqlite/workspace/store-support.js'
+import { orInvalidData, type WorkspaceStoreContext } from '@/infrastructure/sqlite/workspace/store-support.js'
 import { workspaceCheckoutIdSchema } from '@/shared/schemas/workspace.js'
 import {
   type BeginRunCommand,
@@ -26,8 +22,6 @@ export type QueuedFollowUpRow = typeof queuedFollowUpRow.Type
 
 const scratchBindingRow = Schema.Struct({ checkoutId: Schema.NullOr(workspaceCheckoutIdSchema) })
 
-// Callers not on SqlSchema yet hand over raw rows; a row that fails decodes like any stored payload.
-const decodeQueuedFollowUpRow = decodeInput(queuedFollowUpRow, 'Stored workspace data failed validation')
 const decodeQueuedFollowUpValue = Schema.decodeEffect(queuedFollowUpSchema)
 
 export function makeFollowUpRows(ctx: WorkspaceStoreContext) {
@@ -73,11 +67,7 @@ export function makeFollowUpRows(ctx: WorkspaceStoreContext) {
     }).pipe(orInvalidData('Stored follow-up failed validation'))
   })
 
-  const decodeQueuedFollowUp = Effect.fnUntraced(function* (row: Record<string, unknown>) {
-    return yield* queuedFollowUpFromRow(yield* decodeQueuedFollowUpRow(row))
-  })
-
-  return { readScratchBinding, queuedFollowUpFromRow, decodeQueuedFollowUp }
+  return { readScratchBinding, queuedFollowUpFromRow }
 }
 
 export type FollowUpRows = ReturnType<typeof makeFollowUpRows>

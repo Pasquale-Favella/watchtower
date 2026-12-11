@@ -552,7 +552,6 @@ describe('agent workspace domain schemas', () => {
         'workspace-worker:setDelegationPendingRequest',
         'workspace-worker:requestDelegationCancel',
         'workspace-worker:markDelegationRead',
-        'workspace-worker:listDueDelegationWakes',
         'workspace-worker:claimOutboxEffects',
         'workspace-worker:settleOutboxEffect',
         'workspace-worker:readOutboxDueAt',

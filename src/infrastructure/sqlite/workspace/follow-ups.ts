@@ -162,11 +162,11 @@ export function makeFollowUps(
           Effect.gen(function* () {
             const { key: commandKey, prior } = yield* lookupReceipt(command.commandId)
             if (prior[0]) {
-              if (!matchesReceipt(String(prior[0].fingerprint), 'enqueueFollowUp', command))
+              if (!matchesReceipt(prior[0].fingerprint, 'enqueueFollowUp', command))
                 return yield* Effect.fail(
                   safeError('command-conflict', 'Command ID was already used with different input'),
                 )
-              const receipt = yield* decodeJson(followUpReceiptSchema)(String(prior[0].payload))
+              const receipt = yield* decodeJson(followUpReceiptSchema)(prior[0].payload)
               return { ...receipt, replayed: true }
             }
             const membership = yield* findMembership(command.conversationId)
@@ -277,13 +277,13 @@ export function makeFollowUps(
             const { key: commandKey, prior } = yield* lookupReceipt(command.commandId)
             if (prior[0]) {
               if (
-                !matchesReceipt(String(prior[0].fingerprint), 'promoteFollowUp', command) ||
-                prior[0].promotion_payload == null
+                !matchesReceipt(prior[0].fingerprint, 'promoteFollowUp', command) ||
+                prior[0].promotionPayload == null
               )
                 return yield* Effect.fail(
                   safeError('command-conflict', 'Command ID was already used with different input'),
                 )
-              const promoted = yield* decodeJson(promotedFollowUpSchema)(String(prior[0].promotion_payload))
+              const promoted = yield* decodeJson(promotedFollowUpSchema)(prior[0].promotionPayload)
               return { ...promoted, receipt: { ...promoted.receipt, replayed: true } }
             }
             const active =

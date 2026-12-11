@@ -26,8 +26,12 @@ import type {
 
 /** Scan-derived fact writes and source removal. */
 export interface LedgerIngestPort {
-  portIn(input: PortInput, pricing?: ScanPricing): Effect.Effect<PortResult, SqlError>
-  deleteSource(provider: string, envFingerprint: string, filePath: string): Effect.Effect<void, SqlError>
+  portIn(input: PortInput, pricing?: ScanPricing): Effect.Effect<PortResult, SqlError | Schema.SchemaError>
+  deleteSource(
+    provider: string,
+    envFingerprint: string,
+    filePath: string,
+  ): Effect.Effect<void, SqlError | Schema.SchemaError>
   clear(): Effect.Effect<void, SqlError>
 }
 
@@ -67,13 +71,14 @@ export interface LedgerConfigPort {
   removePriceOverride(model: string): Effect.Effect<void, SqlError>
   getCurrencyRate(code: string): Effect.Effect<CurrencyRate | null, SqlError | Schema.SchemaError>
   setCurrencyRate(rate: CurrencyRate): Effect.Effect<void, SqlError>
-  getDisplayCurrency(): Effect.Effect<string, SqlError>
+  getDisplayCurrency(): Effect.Effect<string, SqlError | Schema.SchemaError>
   setDisplayCurrency(code: string): Effect.Effect<void, SqlError>
-  getRefreshCadence(): Effect.Effect<string, SqlError>
+  getRefreshCadence(): Effect.Effect<string, SqlError | Schema.SchemaError>
   setRefreshCadence(value: string): Effect.Effect<void, SqlError>
+  /** A stored mode this version does not know reads as the default `on-demand`. */
   getLedgerMcpStartupMode(): Effect.Effect<LedgerMcpStartupMode, SqlError>
   setLedgerMcpStartupMode(mode: LedgerMcpStartupMode): Effect.Effect<void, SqlError>
-  getSkillDismissals(): Effect.Effect<SkillsDismissal[], SqlError>
+  getSkillDismissals(): Effect.Effect<SkillsDismissal[], SqlError | Schema.SchemaError>
   dismissSkill(
     source: SkillsDismissal['source'],
     name: string,

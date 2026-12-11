@@ -80,8 +80,8 @@ available_at <= now`, oldest first, at most 100) for its owner epoch in one stat
   under the Delegation lock) and enqueues `delegation.wake { delegationId, settledAt }` with the settlement. The handler
   (`DelegationCoordinator.deliverWake`) queues the wake follow-up if the wake is still owed by that settlement.
   Recovery of a promoted wake Run that never launched enqueues the entry again. Migration 020 copies wakes still
-  pending into the outbox, so the coordinator's recovery no longer replays wakes (`listDueDelegationWakes` stays as a
-  read). `wake_state` stays the domain view.
+  pending into the outbox, so the coordinator's recovery no longer replays wakes (`listDueDelegationWakes` had no caller left and was
+  removed in workspace worker protocol 22). `wake_state` stays the domain view.
 - **Moved:** the follow-up pump owed after Git initialization (`releaseGitInitialization`) and after a side-chat
   bring-back returns to `pending` (`failDispatch` and owner recovery), as `followUp.pump`. The RPC handler's ad hoc
   pump after Git initialization is gone. The pump applies the hold rules itself (ADR 0044), so an extra pump is harmless.
