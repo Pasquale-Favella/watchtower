@@ -1,7 +1,6 @@
 import { MoreHorizontal } from 'lucide-react'
 import { useState } from 'react'
 
-import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,6 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type {
   WorkspacePullRequestDetail,
@@ -45,7 +45,7 @@ interface Props {
 }
 
 export function PullRequestActions(props: Props): React.JSX.Element {
-  const commands = usePullRequestCommands()
+  const commands = usePullRequestCommands({ ...props.scope, number: props.detail.number })
   const [mergeOpen, setMergeOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const { capabilities, label, terminology } = forgeWording(props.detail.repositoryIdentity.kind)
@@ -124,7 +124,7 @@ export function PullRequestActions(props: Props): React.JSX.Element {
 
 /** Mounted only while open, so every open starts from the configured default merge method. */
 function MergePullRequest(props: Props & { readonly onClose: () => void }): React.JSX.Element {
-  const commands = usePullRequestCommands()
+  const commands = usePullRequestCommands({ ...props.scope, number: props.detail.number })
   const preferences = useSourceControlPreferences()
   const [chosenMergeMethod, setMergeMethod] = useState<MergeMethod | null>(null)
   const { capabilities, terminology } = forgeWording(props.detail.repositoryIdentity.kind)
@@ -191,7 +191,7 @@ function MergePullRequest(props: Props & { readonly onClose: () => void }): Reac
 }
 
 function EditPullRequest(props: Props & { readonly onClose: () => void }): React.JSX.Element {
-  const commands = usePullRequestCommands()
+  const commands = usePullRequestCommands({ ...props.scope, number: props.detail.number })
   const [title, setTitle] = useState(props.detail.title)
   const [body, setBody] = useState(props.detail.body)
   const [addLabels, setAddLabels] = useState('')
@@ -314,7 +314,7 @@ export function PullRequestReviewDialog(
     readonly line: ReviewLine | null
   },
 ): React.JSX.Element {
-  const commands = usePullRequestCommands()
+  const commands = usePullRequestCommands({ ...props.scope, number: props.detail.number })
   const draft = usePullRequestReviewDraft(
     `${props.scope.projectId}:${props.detail.number}:${props.detail.headRevision}`,
   )
@@ -476,7 +476,7 @@ export function CreatePullRequestDialog(props: {
   readonly onClose: () => void
   readonly onCreated: (number: number) => void
 }): React.JSX.Element {
-  const commands = usePullRequestCommands()
+  const commands = usePullRequestCommands({ ...props.scope, number: null })
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [base, setBase] = useState(props.base)

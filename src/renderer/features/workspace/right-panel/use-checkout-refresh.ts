@@ -1,4 +1,4 @@
-import { useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtomMount, useAtomSet } from '@effect/atom-react'
 import * as Atom from 'effect/reactivity/Atom'
 
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
@@ -6,18 +6,12 @@ import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import {
   checkoutFocusRefreshAtom,
   checkoutInspectionKey,
-  checkoutRevisionAtom,
   checkoutRunRefreshAtom,
   checkoutRunRefreshKey,
   refreshCheckoutAtom,
 } from './checkout-refresh-atoms.js'
 
 const idleAtom = Atom.make(null)
-
-/** The checkout's inspection revision: reads made for an older revision are refreshed in the background. */
-export function useCheckoutRevision(scope: CheckoutScope): number {
-  return useAtomValue(checkoutRevisionAtom(checkoutInspectionKey(scope)))
-}
 
 /** Refreshes every inspection read of one checkout: its diff, files and Git status. */
 export function useRefreshCheckout(): (scope: CheckoutScope) => void {

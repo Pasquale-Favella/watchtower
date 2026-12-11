@@ -1,13 +1,15 @@
 import { RegistryContext, useAtomMount, useAtomValue } from '@effect/atom-react'
+import * as Option from 'effect/Option'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
-import { useCallback, useContext, useState } from 'react'
+import { useCallback, useContext } from 'react'
 
+import { runtime as windowRuntime } from '@/renderer/platform/renderer-runtime.js'
 import type { CheckoutScope, DirectoryListing } from '@/shared/schemas/checkout-inspection.js'
 
 import { runWorkspaceOperation } from '../workspace-operation.js'
 import { checkoutListEntriesAtom } from './checkout-inspection-atoms.js'
-import { useCheckoutRevision } from './use-checkout-refresh.js'
+import { CHECKOUT_INSPECTION_KEY, checkoutInspectionKey, parseCheckoutInspectionKey } from './checkout-refresh-atoms.js'
 
 interface QueuedDirectoryLoad {
   readonly run: () => Promise<void>
@@ -107,6 +109,8 @@ interface DirectoryTreeState {
   readonly listings: DirectoryCache
   readonly requests: DirectoryRequestCoordinator
   readonly queue: DirectoryLoadQueue
+  /** The targets an explorer shows, by their JSON: a checkout refresh rereads what each of them has cached. */
+  readonly shown: Map<string, DirectoryTarget>
 }
 
 type DirectoryTreeStateWrite = { readonly path: string; readonly listing: DirectoryListing }
@@ -117,11 +121,13 @@ export function createDirectoryTreeStateAtom(scopeKey: string): DirectoryTreeSta
     Atom.make(get => {
       const requests = new DirectoryRequestCoordinator()
       const queue = new DirectoryLoadQueue()
+      const shown = new Map<string, DirectoryTarget>()
       get.addFinalizer(() => {
         requests.close()
         queue.close()
+        shown.clear()
       })
-      return { scopeKey, requests, queue }
+      return { scopeKey, requests, queue, shown }
     }),
   )
   const listings = Atom.keepAlive(Atom.make<DirectoryCache>(new Map()))
@@ -276,30 +282,44 @@ const rootListingAtom = Atom.family((target: DirectoryTarget) =>
   }),
 )
 
-/** Mounted once per revision: refreshes what the target has cached, sharing the reads with other explorers. */
-const revisionRefreshAtom = Atom.family((request: { readonly target: DirectoryTarget; readonly revision: number }) =>
+/** While mounted, lists the target among the shown ones of its checkout. */
+const shownTargetAtom = Atom.family((target: DirectoryTarget) =>
   Atom.readable(get => {
-    refreshDirectories(get.registry, request.target, request.revision)
+    const { shown } = get.once(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
+    const key = JSON.stringify(target)
+    shown.set(key, target)
+    get.addFinalizer(() => shown.delete(key))
     return null
   }),
 )
 
-const noRefreshAtom = Atom.make(null)
+/**
+ * While mounted, each refresh of the checkout (its key or the shared key) rereads what every shown target has cached,
+ * as one generation, so explorers of the same checkout share the reads. Mounting refreshes nothing: a tree shown for
+ * the first time keeps its cached folders.
+ */
+const checkoutDirectoryRefreshAtom = Atom.family((checkoutKey: string) =>
+  windowRuntime.withReactivity([CHECKOUT_INSPECTION_KEY, checkoutKey])(
+    Atom.readable(get => {
+      if (Option.isSome(get.self<true>())) {
+        const { shown } = get.once(directoryTreeStateAtom(directoryScopeKey(parseCheckoutInspectionKey(checkoutKey))))
+        const generation = Symbol('checkout-refresh')
+        for (const target of [...shown.values()]) refreshDirectories(get.registry, target, generation)
+      }
+      return true as const
+    }),
+  ),
+)
 
 /** Lazy listings retain loaded folders and refresh them without blanking the explorer. */
 export function useDirectoryTree(scope: CheckoutScope, root: string) {
   const registry = useContext(RegistryContext)
-  const revision = useCheckoutRevision(scope)
   const target: DirectoryTarget = { projectId: scope.projectId, checkoutId: scope.checkoutId ?? null, root }
   const cacheState = useAtomValue(directoryTreeStateAtom(directoryScopeKey(scope)))
   const status = useAtomValue(directoryStatusAtom(target))
-  // A tree shown for the first time keeps its cached folders; only a later revision refreshes them.
-  const identity = JSON.stringify([target.projectId, target.checkoutId, root])
-  const [shown, setShown] = useState({ identity, revision })
-  if (shown.identity !== identity) setShown({ identity, revision })
-  const shownRevision = shown.identity === identity ? shown.revision : revision
   useAtomMount(rootListingAtom(target))
-  useAtomMount(revision === shownRevision ? noRefreshAtom : revisionRefreshAtom({ target, revision }))
+  useAtomMount(shownTargetAtom(target))
+  useAtomMount(checkoutDirectoryRefreshAtom(checkoutInspectionKey(scope)))
   const { projectId, checkoutId } = target
   const load = useCallback(
     (path: string, force = false, generation?: number | symbol): Promise<void> =>

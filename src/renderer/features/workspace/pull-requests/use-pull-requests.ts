@@ -4,7 +4,6 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import { useContext } from 'react'
 
-import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import {
   selectSettingsGroupAtom,
   selectSettingsPaneAtom,
@@ -26,6 +25,12 @@ import {
   pullRequestThreadsQueryAtom,
 } from './pull-request-atoms.js'
 import { pullRequestPollAtom, pullRequestsKey, refreshPullRequestsAtom } from './pull-request-refresh-atoms.js'
+import {
+  pullRequestWriteKey,
+  pullRequestWritesInFlightAtom,
+  type PullRequestWriteTarget,
+  runPullRequestWrite,
+} from './pull-request-writes.js'
 
 interface ReadState<A> {
   readonly data: A | null
@@ -63,10 +68,6 @@ export const usePullRequestThreads = (request: PullRequestInput<'pull-requests:t
 /** One toast slot for pull request commands, so a repeated failure updates the visible toast. */
 const PULL_REQUEST_COMMAND_TOAST_ID = 'workspace:pull-request:command'
 
-// Every run goes through its own atom, so two in flight never resolve with each other's result.
-const pullRequestCommand = isolatedCommand(pullRequestCommandAtom)
-const pullRequestCreate = isolatedCommand(pullRequestCreateAtom)
-
 function showCommandFailure(cause: unknown): void {
   showErrorToast(
     PULL_REQUEST_COMMAND_TOAST_ID,
@@ -78,21 +79,23 @@ function showCommandFailure(cause: unknown): void {
 }
 
 /**
- * Pull request writes. `pending` is true while any of the window's pull request writes is in flight, and a write asked
- * for meanwhile is dropped (it resolves as not done); a failure shows the shared toast.
+ * Writes to one pull request (`target.number`), or creates one in the checkout (`number: null`). `pending` is true
+ * while a write to that same target is in flight, and a write asked for meanwhile is dropped (it resolves as not done);
+ * writes to other pull requests do not block it. A failure shows the shared toast.
  */
-export function usePullRequestCommands() {
+export function usePullRequestCommands(target: PullRequestWriteTarget) {
   const registry = useContext(RegistryContext)
-  const commandsInFlight = useAtomValue(pullRequestCommand.inFlightAtom)
-  const createsInFlight = useAtomValue(pullRequestCreate.inFlightAtom)
+  const inFlightAtom = pullRequestWritesInFlightAtom(pullRequestWriteKey(target))
+  const inFlight = useAtomValue(inFlightAtom)
   const openExternal = useAtomSet(openExternalAtom, { mode: 'promise' })
-  const busy = () => registry.get(pullRequestCommand.inFlightAtom) + registry.get(pullRequestCreate.inFlightAtom) > 0
+  const busy = () => registry.get(inFlightAtom) > 0
   return {
-    pending: commandsInFlight + createsInFlight > 0,
+    pending: inFlight > 0,
+    // Every run goes through its own atom, so two in flight never resolve with each other's result.
     execute: (command: PullRequestCommand): Promise<boolean> =>
       busy()
         ? Promise.resolve(false)
-        : pullRequestCommand.run(registry, command).then(
+        : runPullRequestWrite(registry, target, pullRequestCommandAtom, command).then(
             () => true,
             (cause: unknown) => {
               showCommandFailure(cause)
@@ -102,7 +105,7 @@ export function usePullRequestCommands() {
     create: (request: PullRequestInput<'pull-requests:create'>) =>
       busy()
         ? Promise.resolve(null)
-        : pullRequestCreate.run(registry, request).catch((cause: unknown) => {
+        : runPullRequestWrite(registry, target, pullRequestCreateAtom, request).catch((cause: unknown) => {
             showCommandFailure(cause)
             return null
           }),

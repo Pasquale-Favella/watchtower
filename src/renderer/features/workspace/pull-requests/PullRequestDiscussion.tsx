@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
-import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/blocks/skeletons'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { Button } from '@/renderer/components/ui/button'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type {
@@ -26,7 +26,7 @@ export function PullRequestDiscussion(props: Props): React.JSX.Element {
   const threads = usePullRequestThreads(
     capabilities.threads ? { ...props.scope, number: props.detail.number, ...(cursor ? { cursor } : {}) } : null,
   )
-  const commands = usePullRequestCommands()
+  const commands = usePullRequestCommands({ ...props.scope, number: props.detail.number })
   const [body, setBody] = useState('')
   return (
     <section className="space-y-4" aria-label="Pull request discussion">
@@ -122,7 +122,7 @@ function ReviewThread({
   thread,
   ...props
 }: Props & { readonly thread: WorkspacePullRequestThreads['items'][number] }): React.JSX.Element {
-  const commands = usePullRequestCommands()
+  const commands = usePullRequestCommands({ ...props.scope, number: props.detail.number })
   const [reply, setReply] = useState('')
   const { capabilities } = forgeWording(props.detail.repositoryIdentity.kind)
   return (

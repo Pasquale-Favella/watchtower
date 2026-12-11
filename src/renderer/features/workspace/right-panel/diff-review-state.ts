@@ -140,7 +140,10 @@ export function shownDiffFiles(
 }
 
 /** Repeat the resolved comparison so a subsequent patch uses the list's base and commit. */
-export function resolvedDiffSelector(source: DiffSource, ignoreWhitespace: boolean): DiffSourceSelector {
+export function resolvedDiffSelector(
+  source: Pick<DiffSource, 'id' | 'kind' | 'baseRef' | 'headRef'>,
+  ignoreWhitespace: boolean,
+): DiffSourceSelector {
   if (source.kind === 'commit') return { kind: 'commit', commit: source.headRef ?? source.id, ignoreWhitespace }
   if (source.kind === 'staged') return { kind: 'staged', ignoreWhitespace }
   if (source.kind === 'branch-range')

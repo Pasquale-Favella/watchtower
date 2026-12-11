@@ -94,33 +94,6 @@ export interface QuestionDraft {
   readonly index: number
 }
 
-const questionDrafts = new Map<string, QuestionDraft>()
-const MAX_QUESTION_DRAFTS = 80
-
-function questionDraftKey(request: AgentRequest): string {
-  return `${request.runId}:${request.generation}:${request.requestId}`
-}
-
-/** Drafts stay in the renderer's memory, including secret answers; no browser storage is used. */
-export function readQuestionDraft(request: AgentRequest): QuestionDraft {
-  return questionDrafts.get(questionDraftKey(request)) ?? { answers: {}, index: 0 }
-}
-
-export function rememberQuestionDraft(request: AgentRequest, draft: QuestionDraft): void {
-  const key = questionDraftKey(request)
-  questionDrafts.delete(key)
-  questionDrafts.set(key, draft)
-  while (questionDrafts.size > MAX_QUESTION_DRAFTS) {
-    const oldest = questionDrafts.keys().next().value
-    if (oldest === undefined) break
-    questionDrafts.delete(oldest)
-  }
-}
-
-export function forgetQuestionDraft(request: AgentRequest): void {
-  questionDrafts.delete(questionDraftKey(request))
-}
-
 export interface QuestionProgress {
   readonly question: Question | null
   /** Clamped to the question list. */

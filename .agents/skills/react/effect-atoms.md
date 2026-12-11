@@ -304,7 +304,7 @@ export function usePullRequestRefresh(scope: Pick<CheckoutScope, 'projectId' | '
   return () => refresh(key)
 }
 ```
-The sources (`ticks`, `windowFocus`, `documentVisible`) are injected through `createPullRequestRefreshAtoms` so tests drive them without timers. Checkout inspection reads follow the same key scheme (`right-panel/checkout-refresh-atoms.ts`: `checkoutInspectionKey`, `runCheckoutCommand` = `Reactivity.mutation`), but `use-checkout-inspection.ts` still loads in an Effect behind `checkoutRevisionAtom`, and `usePullRequestCommands` still keeps `pending` + a lock ref + `try/finally`: both are known leftovers, not patterns to copy.
+The sources (`ticks`, `windowFocus`, `documentVisible`) are injected through `createPullRequestRefreshAtoms` so tests drive them without timers. Checkout inspection reads follow the same key scheme (`right-panel/checkout-refresh-atoms.ts`: `checkoutInspectionKey`, `runCheckoutCommand` = `Reactivity.mutation`), and every inspection read is tagged with its checkout's key, including the diff view's batched patch reads (`right-panel/diff-patch-atoms.ts`) and the file explorer's directory refresh; there is no revision counter. Pull request writes count their in-flight runs per pull request (`pull-requests/pull-request-writes.ts`).
 
 **M3. Imperative read in render + reconcile effect** — done in `src/renderer/features/compare/`: `effectiveCompareSelectionAtom` is an `Atom.readable(get => reconcile(get(compareSelectionAtom), AsyncResult.value(get(compareSlot.resultAtom))))`; the hook reads it, the user's choice stays in `compareSelectionAtom`, nothing is written back. The BEFORE shape to avoid: `registry.get(...)` inside `useMemo` (not subscribed) plus an effect writing the selection atom from the payload.
 
