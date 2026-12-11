@@ -7,6 +7,7 @@ import { Effect, type FileSystem } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
+import { ambientAppConfig } from './support/app-config.js'
 
 const hooks = vi.hoisted(() => ({ firstLineReaderEvents: [] as string[] }))
 
@@ -24,7 +25,7 @@ vi.mock('fs', async importOriginal => {
   }
 })
 
-import { appPaths, Env, initAppPaths } from '../src/infrastructure/config/environment.js'
+import { appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
 import { createCodexProvider } from '../src/infrastructure/provider-adapters/codex.js'
 import type { Provider } from '../src/infrastructure/provider-adapters/types.js'
 
@@ -72,7 +73,7 @@ describe('Codex Effect discovery', () => {
 
     const provider = createCodexProvider(codexHome)
     const sources = await Effect.runPromise(
-      withProviderFileSystem(nativeDiscovery(provider).pipe(Effect.provide(Env.layer))),
+      withProviderFileSystem(nativeDiscovery(provider).pipe(Effect.provide(ambientAppConfig))),
     )
 
     expect(sources).toEqual([
@@ -99,7 +100,7 @@ describe('Codex Effect discovery', () => {
 
     initAppPaths({ cacheDir: join(root, 'cache'), codexHome })
     await expect(
-      Effect.runPromise(withProviderFileSystem(nativeDiscovery(provider).pipe(Effect.provide(Env.layer)))),
+      Effect.runPromise(withProviderFileSystem(nativeDiscovery(provider).pipe(Effect.provide(ambientAppConfig)))),
     ).resolves.toMatchObject([{ path: session, project: 'late-project' }])
   })
 
@@ -111,7 +112,7 @@ describe('Codex Effect discovery', () => {
     await writeSession(second, '/work/second')
 
     const sources = await Effect.runPromise(
-      withProviderFileSystem(nativeDiscovery(createCodexProvider(codexHome)).pipe(Effect.provide(Env.layer))),
+      withProviderFileSystem(nativeDiscovery(createCodexProvider(codexHome)).pipe(Effect.provide(ambientAppConfig))),
     )
 
     expect(sources).toHaveLength(2)

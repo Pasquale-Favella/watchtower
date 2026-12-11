@@ -29,8 +29,8 @@ import { describe, expect, it } from 'vitest'
 
 import { HARNESS_HANDSHAKE_TIMEOUT_MS } from '../src/infrastructure/agent-harnesses/harness-timeouts.js'
 import { HarnessProbe } from '../src/infrastructure/agent-harnesses/snapshot.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
+import { appConfigWithValues, readConfigValues } from './support/app-config.js'
 
 // ---------------------------------------------------------------------------
 // Fakes mirroring the current seam shapes (detect.ts)
@@ -347,22 +347,22 @@ describe('effect: MainLive flat composition (§4.3 — one runtime, test fakes)'
     expect(rows).toEqual({ ok: true, status: 'ready', kinds: ['codex'] })
   })
 
-  it('Env joins the flat merge: startup-immutable Config beside fetch + probe fakes', async () => {
+  it('AppConfig joins the flat merge: startup-immutable Config beside fetch + probe fakes', async () => {
     // Mirrors MainLive's flat shape with test fakes (no second runtime, zero
-    // process.env mutation): Env.layerWithValues carries the full value shape.
+    // process.env mutation): appConfigWithValues carries the full value shape.
     const testLive = Layer.mergeAll(
       HttpFetch.layerWithFetch(fakeOkFetch()),
       HarnessProbe.layerWithProbe(() =>
         Effect.succeed({ status: 'ready' as const, auth: { status: 'unknown' as const } }),
       ),
-      Env.layerWithValues({
+      appConfigWithValues({
         vercelGatewayApiKey: Redacted.make('test-gateway-key'),
         pricingCacheTtlMs: Infinity,
       }),
     )
     const rows = await Effect.runPromise(
       Effect.gen(function* () {
-        const env = yield* Env
+        const env = yield* readConfigValues
         const http = yield* HttpFetch
         const probe = yield* HarnessProbe
         const response = yield* http.fetch('https://example.invalid/fx', {}, 1000)
@@ -375,7 +375,7 @@ describe('effect: MainLive flat composition (§4.3 — one runtime, test fakes)'
         }
       }).pipe(Effect.provide(testLive)),
     )
-    // Env carries exactly its two Effect-reachable values; the sync
+    // AppConfig carries the Effect-reachable values; the sync
     // provider-home/platform roots moved to `appPaths()` (see tests/env.test.ts).
     expect(rows).toEqual({
       gatewayKey: 'test-gateway-key',

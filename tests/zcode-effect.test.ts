@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Effect, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const hooks = vi.hoisted(() => ({
   closed: 0,
   openError: undefined as Error | undefined,
@@ -41,7 +43,6 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import type { ParsedProviderCall, Provider, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
 import { createZcodeProvider } from '../src/infrastructure/provider-adapters/zcode.js'
@@ -121,7 +122,7 @@ function parser(seen = new Set<string>(), pricing?: ScanPricing): SessionParser 
 
 function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('ZCode Effect discovery is unavailable')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 async function collect(value: SessionParser): Promise<ParsedProviderCall[]> {

@@ -6,6 +6,8 @@ import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const io = vi.hoisted(() => ({ stats: [] as string[] }))
 const streamHooks = vi.hoisted(() => ({
   pausePath: undefined as string | undefined,
@@ -71,7 +73,6 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createCursorAgentProvider } from '../src/infrastructure/provider-adapters/cursor-agent.js'
 import type { ParsedProviderCall, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 
@@ -127,7 +128,7 @@ describe('Cursor Agent native Effect path', () => {
     const provider = createCursorAgentProvider(root)
     const discover = provider.discoverSessionsEffect
     if (!discover) throw new Error('Cursor Agent provider did not expose native discovery')
-    const sources = await Effect.runPromise(discover().pipe(Effect.provide(Env.layer)))
+    const sources = await Effect.runPromise(discover().pipe(Effect.provide(ambientAppConfig)))
 
     expect(sources.map(item => item.path).sort()).toEqual(
       [

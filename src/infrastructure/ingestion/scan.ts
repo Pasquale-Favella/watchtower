@@ -4,18 +4,18 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as FileSystem from 'effect/FileSystem'
 
-import type { PerProviderPort, ScanMetadata, ScanOptions, ScanProgress } from '@/shared/schemas/scan.js'
-import type { Env } from '@/infrastructure/config/environment.js'
-import { OperationalLog, SCAN_DURATION_COUNTER } from '@/infrastructure/logging/operational-log.js'
+import { ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import type { AppConfig } from '@/infrastructure/config/app-config.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
-import { captureScanPricing, loadPricingEffect } from '@/infrastructure/pricing/models.js'
 import type { DeltaHandler } from '@/infrastructure/ingestion/parser.js'
 import { parseAllSessionsEffect } from '@/infrastructure/ingestion/parser.js'
+import { OperationalLog, SCAN_DURATION_COUNTER } from '@/infrastructure/logging/operational-log.js'
+import { captureScanPricing, loadPricingEffect } from '@/infrastructure/pricing/models.js'
 import type { ProviderScanServices } from '@/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import type { PerProviderPort, ScanMetadata, ScanOptions, ScanProgress } from '@/shared/schemas/scan.js'
 
-export type { PerProviderPort, ScanMetadata, ScanOptions, ScanProgress, ScanStage } from '@/shared/schemas/scan.js'
 export { ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+export type { PerProviderPort, ScanMetadata, ScanOptions, ScanProgress, ScanStage } from '@/shared/schemas/scan.js'
 
 type ScanDurationOutcome = 'success' | 'aborted' | 'failed'
 
@@ -83,7 +83,11 @@ export const runScan = Effect.fnUntraced(function* (
   onProgress?: (progress: ScanProgress) => void,
   onDelta?: DeltaHandler,
   providerServices: ProviderScanServices = {},
-): Effect.fn.Return<ScanMetadata, ScanAbortedError | Error, HttpFetch | Env | OperationalLog | FileSystem.FileSystem> {
+): Effect.fn.Return<
+  ScanMetadata,
+  ScanAbortedError | Error,
+  HttpFetch | AppConfig | OperationalLog | FileSystem.FileSystem
+> {
   // Wall-duration start via the Effect Clock so TestClock governs duration in
   // tests (mirrors `refreshFxRateWithRates` staleness + fetch-timeout Clock).
   // `Date.now`/`new Date` below stay for scanId/timestamps (wire, out of scope).

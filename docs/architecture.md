@@ -424,8 +424,10 @@ never cross IPC.
 ### Configuration and platform IO
 
 Environment configuration uses Effect Config. Main and worker startup capture
-`AppPaths` for synchronous path helpers; Effect consumers use the `Env`
-service or operation-time Config reads. Persisted settings, including Aliases
+`AppPaths` for synchronous path helpers; Effect consumers read the `AppConfig`
+service (`paths`, `secrets`, `features`) or operation-time Config reads. The
+db-worker builds its `AppConfig` from the paths main hands it and reads secrets
+from its own environment. Persisted settings, including Aliases
 and Price overrides, stay in the ledger's `LedgerConfig` capability. Clock
 controls time-dependent policy, allowing tests to substitute `TestClock`.
 

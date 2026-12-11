@@ -16,7 +16,7 @@ import * as Schedule from 'effect/Schedule'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { runScan, ScanAbortedError, type ScanMetadata } from '../src/infrastructure/ingestion/scan.js'
 import {
@@ -52,6 +52,7 @@ import {
   scanAbortCall,
   scanStartCall,
 } from './db-worker-transport-helper.js'
+import { appConfigWithValues } from './support/app-config.js'
 
 function tempDataDir(): string {
   return mkdtempSync(join(tmpdir(), 'watchtower-dbworker-'))
@@ -738,8 +739,8 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     return { sink, records }
   }
 
-  function testEnv(): ReturnType<typeof Env.layerWithValues> {
-    return Env.layerWithValues({
+  function testEnv(): ReturnType<typeof appConfigWithValues> {
+    return appConfigWithValues({
       vercelGatewayApiKey: null,
       pricingCacheTtlMs: Infinity,
     })
@@ -756,7 +757,7 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     program: Effect.Effect<
       ScanMetadata,
       ScanAbortedError | Error,
-      FileSystem.FileSystem | HttpFetch | Env | OperationalLog
+      FileSystem.FileSystem | HttpFetch | AppConfig | OperationalLog
     >,
     sink: OperationalLogSink,
   ): Effect.Effect<ScanMetadata, ScanAbortedError | Error> {
@@ -816,7 +817,7 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
 
   it('files failed with outcome label when the scan dies (defect stays in Cause)', async () => {
     const { sink, records } = makeFakeSink()
-    // Omit Env on purpose: `loadPricingEffect` dies with missing-service defect.
+    // Omit AppConfig on purpose: `loadPricingEffect` dies with missing-service defect.
     // `onExit` still files `failed` (defects are read for the label, never converted).
     const program = runScan(lifetimeOptions()).pipe(
       Effect.provide(HttpFetch.layerWithFetch(throwingFetch())),

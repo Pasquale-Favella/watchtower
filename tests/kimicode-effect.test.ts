@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const nativeIo = vi.hoisted(() => ({
   reads: [] as string[],
   stats: [] as string[],
@@ -38,7 +40,6 @@ vi.mock('node:fs/promises', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { captureScanPricing } from '../src/infrastructure/pricing/models.js'
 import { createKimicodeProvider } from '../src/infrastructure/provider-adapters/kimicode.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
@@ -122,7 +123,7 @@ describe('Kimicode native Effect provider', () => {
     await writeFile(second.statePath, JSON.stringify({ workDir: 'C:/work/beta' }))
 
     const provider = createKimicodeProvider(root)
-    const found = await Effect.runPromise(nativeDiscovery(provider)().pipe(Effect.provide(Env.layer)))
+    const found = await Effect.runPromise(nativeDiscovery(provider)().pipe(Effect.provide(ambientAppConfig)))
     expect(found).toEqual([
       {
         path: second.wirePath,

@@ -7,6 +7,8 @@ import { Cause, ConfigProvider, Effect, Exit, Option, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const nativeIo = vi.hoisted(() => ({
   readerEvents: [] as string[],
   onReaderCreated: undefined as (() => void) | undefined,
@@ -50,10 +52,9 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { createKimiProvider } from '../src/infrastructure/provider-adapters/kimi.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
 const priorKimiModelName = process.env['KIMI_MODEL_NAME']
@@ -98,7 +99,7 @@ function parserStream(value: SessionParser): ReturnType<NonNullable<SessionParse
 
 function discovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Kimi provider did not expose native discovery')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 function status(payload: unknown, timestamp: unknown = '2026-10-01T00:00:00.000Z', nested = true): unknown {

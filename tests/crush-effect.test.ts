@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 const hooks = vi.hoisted(() => ({
@@ -43,7 +44,7 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { appPaths, Env } from '../src/infrastructure/config/environment.js'
+import { appPaths } from '../src/infrastructure/config/environment.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import { setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createCrushProvider } from '../src/infrastructure/provider-adapters/crush.js'
@@ -153,7 +154,7 @@ async function collect(value: SessionParser, onUnparsedCall?: Effect.Effect<void
 
 async function discover(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Crush Effect discovery is unavailable')
-  return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer)))
+  return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig)))
 }
 
 describe('Crush Effect provider', () => {

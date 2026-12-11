@@ -4,6 +4,8 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const ioHooks = vi.hoisted(() => ({
   readPause: undefined as (() => Promise<void>) | undefined,
   onReadStarted: undefined as (() => void) | undefined,
@@ -25,7 +27,6 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { createZerostackProvider } from '../src/infrastructure/provider-adapters/zerostack.js'
 
@@ -82,7 +83,9 @@ describe('Zerostack Effect provider', () => {
     await writeFile(join(sessionsDir, 'ignored.jsonl'), record())
     vi.stubEnv('ZS_DATA_DIR', dataDir)
 
-    const discovered = await Effect.runPromise(discovery(createZerostackProvider())().pipe(Effect.provide(Env.layer)))
+    const discovered = await Effect.runPromise(
+      discovery(createZerostackProvider())().pipe(Effect.provide(ambientAppConfig)),
+    )
 
     const orderedFiles = (await readdir(sessionsDir)).filter(file => file === 'first.json' || file === 'second.json')
     expect(discovered).toEqual(
@@ -143,7 +146,7 @@ describe('Zerostack Effect provider', () => {
     await writeFile(path, record({ total_input_tokens: 'many', working_dir: '/workspace/retained' }))
     const provider = createZerostackProvider(sessionsDir)
 
-    const discovered = await Effect.runPromise(discovery(provider)().pipe(Effect.provide(Env.layer)))
+    const discovered = await Effect.runPromise(discovery(provider)().pipe(Effect.provide(ambientAppConfig)))
     const calls = await Effect.runPromise(
       Stream.runCollect(parserStream(provider.createSessionParser(source(path), new Set()))()),
     )
@@ -214,7 +217,9 @@ describe('Zerostack Effect provider', () => {
 
   it('returns an empty discovery for missing directories', async () => {
     await expect(
-      Effect.runPromise(discovery(createZerostackProvider(join(root, 'missing')))().pipe(Effect.provide(Env.layer))),
+      Effect.runPromise(
+        discovery(createZerostackProvider(join(root, 'missing')))().pipe(Effect.provide(ambientAppConfig)),
+      ),
     ).resolves.toEqual([])
   })
 

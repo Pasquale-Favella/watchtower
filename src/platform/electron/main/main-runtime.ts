@@ -41,8 +41,8 @@ import { harnessMaintenanceLayer } from '@/infrastructure/agent-harnesses/mainte
 import type { ProbeResult } from '@/infrastructure/agent-harnesses/probe.js'
 import { prepareHarnessInventory } from '@/infrastructure/agent-harnesses/runtime-inventory.js'
 import { HarnessProbe, HarnessSnapshot, harnessSnapshotLayer } from '@/infrastructure/agent-harnesses/snapshot.js'
-import { AppConfig, EnvFromAppConfig } from '@/infrastructure/config/app-config.js'
-import { defaultCacheDir, Env } from '@/infrastructure/config/environment.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { defaultCacheDir } from '@/infrastructure/config/environment.js'
 import { FileWriterLive } from '@/infrastructure/filesystem/file-writer-live.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import {
@@ -70,7 +70,6 @@ export type MainServices =
   | NodePlatformServices
   | FileWriter
   | HttpFetch
-  | Env
   | AppConfig
   | OperationalLog
   | CommandRunner
@@ -130,7 +129,7 @@ export interface MainRuntimeOverrides {
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>
 }
 
-type MainBaseServices = NodePlatformServices | FileWriter | HttpFetch | Env | AppConfig | OperationalLog
+type MainBaseServices = NodePlatformServices | FileWriter | HttpFetch | AppConfig | OperationalLog
 
 /** Shared main-process dependencies with no Electron or harness state. */
 function mainLive(
@@ -139,13 +138,13 @@ function mainLive(
   cacheDir: string = defaultCacheDir(),
 ): Layer.Layer<MainBaseServices> {
   const config = Layer.succeed(ConfigProvider.ConfigProvider, configProvider)
-  // The environment is read once, into AppConfig; Env is a view of it.
+  // The environment is read once, into AppConfig.
   const appConfig = AppConfig.layer(cacheDir).pipe(Layer.provide(config))
   return Layer.mergeAll(
     platform,
     FileWriterLive.pipe(Layer.provide(platform)),
     HttpFetch.layer.pipe(Layer.provide(FetchHttpClient.layer)),
-    EnvFromAppConfig.pipe(Layer.provideMerge(appConfig)),
+    appConfig,
     OperationalLog.layer,
     config,
     // The main isolate owns these references; child work inherits this context.

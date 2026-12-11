@@ -6,7 +6,6 @@ import * as Layer from 'effect/Layer'
 import {
   type AppPaths,
   type AppSecrets,
-  Env,
   featuresConfig,
   type FeatureToggles,
   pathsConfig,
@@ -38,18 +37,18 @@ export class AppConfig extends Context.Service<AppConfig, AppConfigShape>()('wat
   static readonly layer = (defaultCacheDir: string): Layer.Layer<AppConfig> =>
     Layer.effect(AppConfig, Effect.map(appConfig(defaultCacheDir), AppConfig.of).pipe(Effect.orDie))
 
+  /**
+   * Secrets and feature switches read here, paths taken as given. A worker uses it with the paths main resolved, so
+   * credentials are still read from the worker's own environment and never cross the worker boundary.
+   */
+  static readonly layerWithPaths = (paths: AppPaths): Layer.Layer<AppConfig> =>
+    Layer.effect(
+      AppConfig,
+      Effect.map(Config.all({ secrets: secretsConfig, features: featuresConfig }), ({ secrets, features }) =>
+        AppConfig.of({ paths, secrets, features }),
+      ).pipe(Effect.orDie),
+    )
+
   static readonly layerWithValues = (values: AppConfigShape): Layer.Layer<AppConfig> =>
     Layer.succeed(AppConfig, AppConfig.of(values))
 }
-
-/** `Env` as a view of `AppConfig`, so a root that holds `AppConfig` reads the environment once. */
-export const EnvFromAppConfig: Layer.Layer<Env, never, AppConfig> = Layer.effect(
-  Env,
-  Effect.gen(function* () {
-    const config = yield* AppConfig
-    return Env.of({
-      vercelGatewayApiKey: config.secrets.vercelGatewayApiKey,
-      pricingCacheTtlMs: config.features.pricingCacheTtlMs,
-    })
-  }),
-)

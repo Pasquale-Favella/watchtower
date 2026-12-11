@@ -1,13 +1,13 @@
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import { Effect, FileSystem, Stream } from 'effect'
 
-import { Env } from '../../src/infrastructure/config/environment.js'
 import type {
   ParsedProviderCall,
   Provider,
   ProviderScanContext,
   SessionParser,
 } from '../../src/infrastructure/provider-adapters/types.js'
+import { ambientAppConfig } from '../support/app-config.js'
 
 /** Supply the platform selected by standalone provider tests, preserving other requirements. */
 export function withProviderFileSystem<A, E, R>(
@@ -16,10 +16,12 @@ export function withProviderFileSystem<A, E, R>(
   return effect.pipe(Effect.provide(NodeFileSystem.layer))
 }
 
-/** Run native provider discovery at the test boundary with the production Env. */
+/** Run native provider discovery at the test boundary with the production AppConfig. */
 export function discoverProviderSessions(provider: Provider<FileSystem.FileSystem>, context?: ProviderScanContext) {
   return Effect.runPromise(
-    provider.discoverSessionsEffect(context).pipe(Effect.provide(Env.layer), Effect.provide(NodeFileSystem.layer)),
+    provider
+      .discoverSessionsEffect(context)
+      .pipe(Effect.provide(ambientAppConfig), Effect.provide(NodeFileSystem.layer)),
   )
 }
 

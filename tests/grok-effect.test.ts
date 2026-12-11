@@ -5,6 +5,7 @@ import { basename, join } from 'node:path'
 import { Cause, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import { afterEach, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 const ioHooks = vi.hoisted(() => ({
@@ -44,7 +45,6 @@ vi.mock('fs/promises', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createGrokProvider } from '../src/infrastructure/provider-adapters/grok.js'
 import type { ParsedProviderCall, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 
@@ -113,7 +113,7 @@ describe('Grok native Effect provider', () => {
 
     const discover = createGrokProvider(root).discoverSessionsEffect
     if (!discover) throw new Error('Grok provider must expose native discovery')
-    const found = await Effect.runPromise(discover().pipe(Effect.provide(Env.layer)))
+    const found = await Effect.runPromise(discover().pipe(Effect.provide(ambientAppConfig)))
     expect(found).toEqual([{ path: session.source.path, project: 'decoded name', provider: 'grok' }])
   })
 
@@ -232,7 +232,7 @@ describe('Grok native Effect provider', () => {
       ioHooks.onReaddirStarted = () => Deferred.doneUnsafe(readdirStarted, Exit.succeed(undefined))
       const discover = createGrokProvider(root).discoverSessionsEffect
       if (!discover) throw new Error('Grok provider must expose native discovery')
-      const fiber = yield* Effect.forkChild(discover().pipe(Effect.provide(Env.layer)))
+      const fiber = yield* Effect.forkChild(discover().pipe(Effect.provide(ambientAppConfig)))
 
       yield* Deferred.await(readdirStarted)
       const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })

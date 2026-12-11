@@ -6,6 +6,8 @@ import { Cause, Effect, Exit, Fiber, Option, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const nativeIo = vi.hoisted(() => ({
   home: '',
   reads: [] as string[],
@@ -46,7 +48,7 @@ vi.mock('fs/promises', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { type AppPaths, appPaths, Env } from '../src/infrastructure/config/environment.js'
+import { type AppPaths, appPaths } from '../src/infrastructure/config/environment.js'
 import { createCodebuffProvider } from '../src/infrastructure/provider-adapters/codebuff.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { describe, expect, it } from './support/effect.js'
@@ -90,7 +92,7 @@ function parser(value: SessionParser): NonNullable<SessionParser['parseStream']>
 
 function discovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Codebuff provider did not expose native discovery')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 function pricing(calculateCost: ScanPricing['calculateCost']): ScanPricing {

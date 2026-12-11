@@ -8,17 +8,41 @@ import { existsSync } from 'fs'
 import { lstat, readdir, readFile } from 'fs/promises'
 import { basename, dirname, join, resolve, sep } from 'path'
 
-import { parseOrSkip, type UnparsedTally } from '@/shared/schemas/extract.js'
-import { parsedProviderCallSchema } from '@/shared/schemas/providers.js'
-import { type AppPaths, Env, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { BASH_TOOLS, classifyTurn, EDIT_TOOLS } from '@/core/analytics/detectors/classifier.js'
+import type {
+  ApiUsageIteration,
+  AssistantMessageContent,
+  ClassifiedTurn,
+  ContentBlock,
+  DateRange,
+  JournalEntry,
+  ParsedApiCall,
+  ParsedTurn,
+  ProjectSummary,
+  SessionSourceMetadata,
+  SessionSummary,
+  TokenUsage,
+  ToolCall,
+  ToolUseBlock,
+} from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { makeYieldPoint } from '@/infrastructure/ingestion/scan-io.js'
+import {
+  buildSpawnPrSets,
+  extractPrUrlsFromProviderCall,
+  extractPrUrlsFromText,
+  isAbsoluteProjectPath,
+  normalizeProjectPathKey,
+  projectNameFromPath,
+} from '@/core/ingestion/normalization/parser-calculations.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { normalizeContentBlocks } from '@/core/ingestion/parsers/content-utils.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { coordinateCacheRefreshEffect } from '@/infrastructure/ingestion/cache-refresh-coordinator.js'
 import type { RefreshLockHandle } from '@/infrastructure/ingestion/cache-refresh-lock.js'
-import { BASH_TOOLS, classifyTurn, EDIT_TOOLS } from '@/core/analytics/detectors/classifier.js'
 import { flushCodexCacheEffect } from '@/infrastructure/ingestion/codex-cache.js'
-import { normalizeContentBlocks } from '@/core/ingestion/parsers/content-utils.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import { logFileName, queueLogRecord } from '@/infrastructure/ingestion/file-errors.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
@@ -29,41 +53,7 @@ import {
   parseJsonlLine,
   USER_TEXT_CAP,
 } from '@/infrastructure/ingestion/jsonl-parser.js'
-import {
-  captureScanPricing,
-  getProxyPathsConfigHash,
-  getShortModelName,
-  isProxiedPath,
-} from '@/infrastructure/pricing/models.js'
-import {
-  buildSpawnPrSets,
-  extractPrUrlsFromProviderCall,
-  extractPrUrlsFromText,
-  isAbsoluteProjectPath,
-  normalizeProjectPathKey,
-  projectNameFromPath,
-} from '@/core/ingestion/normalization/parser-calculations.js'
-import {
-  antigravityCascadeIdFromPath,
-  flushAntigravityCacheEffect,
-  shouldReparseAntigravitySource,
-} from '@/infrastructure/provider-adapters/antigravity.js'
-import { getDesktopSessionsDirs } from '@/infrastructure/provider-adapters/claude.js'
-import { createDevinScanReads, DevinScanReads } from '@/infrastructure/provider-adapters/devin.js'
-import { discoverAllSessionsEffect, getProviderEffect } from '@/infrastructure/provider-adapters/index.js'
-import { createKiroScanReads, KiroScanReads } from '@/infrastructure/provider-adapters/kiro.js'
-import { createQuickdeskScanData, QuickdeskScanReads } from '@/infrastructure/provider-adapters/quickdesk.js'
-import type {
-  DiscoverableProvider,
-  ParsedProviderCall,
-  Provider,
-  ProviderScanContext,
-  ProviderScanServices,
-  SessionSource,
-} from '@/infrastructure/provider-adapters/types.js'
-import { fetchVercelGatewayReportEffect } from '@/infrastructure/provider-adapters/vercel-gateway.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { makeYieldPoint } from '@/infrastructure/ingestion/scan-io.js'
 import {
   beginColdHydrationEffect,
   type CachedCall,
@@ -84,22 +74,33 @@ import {
 } from '@/infrastructure/ingestion/session-cache.js'
 import { resolveSubagentAttribution, sessionIdentity } from '@/infrastructure/ingestion/sessions-report.js'
 import { isSqliteBusyError } from '@/infrastructure/ingestion/sqlite.js'
+import {
+  captureScanPricing,
+  getProxyPathsConfigHash,
+  getShortModelName,
+  isProxiedPath,
+} from '@/infrastructure/pricing/models.js'
+import {
+  antigravityCascadeIdFromPath,
+  flushAntigravityCacheEffect,
+  shouldReparseAntigravitySource,
+} from '@/infrastructure/provider-adapters/antigravity.js'
+import { getDesktopSessionsDirs } from '@/infrastructure/provider-adapters/claude.js'
+import { createDevinScanReads, DevinScanReads } from '@/infrastructure/provider-adapters/devin.js'
+import { discoverAllSessionsEffect, getProviderEffect } from '@/infrastructure/provider-adapters/index.js'
+import { createKiroScanReads, KiroScanReads } from '@/infrastructure/provider-adapters/kiro.js'
+import { createQuickdeskScanData, QuickdeskScanReads } from '@/infrastructure/provider-adapters/quickdesk.js'
 import type {
-  ApiUsageIteration,
-  AssistantMessageContent,
-  ClassifiedTurn,
-  ContentBlock,
-  DateRange,
-  JournalEntry,
-  ParsedApiCall,
-  ParsedTurn,
-  ProjectSummary,
-  SessionSourceMetadata,
-  SessionSummary,
-  TokenUsage,
-  ToolCall,
-  ToolUseBlock,
-} from '@/core/domain/observations/types.js'
+  DiscoverableProvider,
+  ParsedProviderCall,
+  Provider,
+  ProviderScanContext,
+  ProviderScanServices,
+  SessionSource,
+} from '@/infrastructure/provider-adapters/types.js'
+import { fetchVercelGatewayReportEffect } from '@/infrastructure/provider-adapters/vercel-gateway.js'
+import { parseOrSkip, type UnparsedTally } from '@/shared/schemas/extract.js'
+import { parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 
 // ── Delta seam (map T3): per-file port-in events ─────────────────────────
 
@@ -3354,17 +3355,17 @@ const parseAllSessionsWithReads = Effect.fnUntraced(function* (
   onDelta?: DeltaHandler,
   onUnparsed?: (provider: string, count: number) => void,
   services: ProviderScanServices = {},
-): Effect.fn.Return<ProjectSummary[], Error, Env | HttpFetch | FileSystem.FileSystem> {
+): Effect.fn.Return<ProjectSummary[], Error, AppConfig | HttpFetch | FileSystem.FileSystem> {
   const pricing = services.pricing ?? captureScanPricing()
-  const gatewayEnabled = services.gatewayEnabled ?? (yield* Env).vercelGatewayApiKey !== null
+  const gatewayEnabled = services.gatewayEnabled ?? (yield* AppConfig).secrets.vercelGatewayApiKey !== null
   const fetchGatewayReport =
     services.fetchGatewayReport ??
     (yield* Effect.gen(function* () {
-      const env = yield* Env
+      const config = yield* AppConfig
       const http = yield* HttpFetch
       return (range: DateRange) =>
         fetchVercelGatewayReportEffect(range).pipe(
-          Effect.provideService(Env, env),
+          Effect.provideService(AppConfig, config),
           Effect.provideService(HttpFetch, http),
         )
     }))
@@ -3462,7 +3463,7 @@ const runParseEffect = Effect.fnUntraced(function* (
   onDelta?: DeltaHandler,
   onUnparsed?: (provider: string, count: number) => void,
   context: ProviderScanContext = {},
-): Effect.fn.Return<ProjectSummary[], Error, Env | FileSystem.FileSystem> {
+): Effect.fn.Return<ProjectSummary[], Error, AppConfig | FileSystem.FileSystem> {
   const { isCold = false, readOnly = false, refreshLock } = options
   const seenMsgIds = new Set<string>()
   const seenKeys = new Set<string>()

@@ -9,6 +9,9 @@ import * as Stream from 'effect/Stream'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, beforeEach, vi } from 'vitest'
 
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
+import { ambientAppConfig } from './support/app-config.js'
+
 const hooks = vi.hoisted(() => ({
   cache: undefined as unknown,
   discovered: vi.fn(),
@@ -88,7 +91,6 @@ vi.mock('../src/infrastructure/ingestion/cache-refresh-lock.js', async () => {
 })
 
 import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { clearSessionCache, parseAllSessionsEffect } from '../src/infrastructure/ingestion/parser.js'
 import { captureScanPricing } from '../src/infrastructure/pricing/models.js'
@@ -141,10 +143,10 @@ function parsedCall() {
 }
 
 function withParserServices<A, E>(
-  program: Effect.Effect<A, E, Env | HttpFetch | import('effect/FileSystem').FileSystem>,
+  program: Effect.Effect<A, E, AppConfig | HttpFetch | import('effect/FileSystem').FileSystem>,
 ): Effect.Effect<A, E, never> {
   return program.pipe(
-    Effect.provide(Env.layer),
+    Effect.provide(ambientAppConfig),
     Effect.provide(HttpFetch.layerWithFetch(globalThis.fetch)),
     Effect.provide(NodeFileSystem.layer),
   )

@@ -9,11 +9,11 @@ import * as Redacted from 'effect/Redacted'
 import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { AppConfig } from '../src/infrastructure/config/app-config.js'
 import {
   type AppPaths,
   appPaths,
   DEFAULT_PRICING_CACHE_TTL_MS,
-  Env,
   ENV_VAR_SOURCES,
   initAppPaths,
   overrideFor,
@@ -34,6 +34,7 @@ import {
   SNAPSHOT_ENV_VARS,
   type SnapshotEnvVar,
 } from '../src/infrastructure/config/environment.js'
+import { type AppConfigTestValues, appConfigWithGatewayKey, appConfigWithValues } from './support/app-config.js'
 
 /** Repo root, for the one case that reads a source file to check a claim. */
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -103,9 +104,9 @@ afterEach(() => {
 })
 
 // The `AppPaths` snapshot seam: one record for every sync provider-home /
-// platform-path reader. Its uninitialized cases replace the `Env`
-// codexHome/suppress cases Wave 8 added — same values, reachable seam
-// (`appPaths()`) instead of an `Env` field no Effect consumer ever read.
+// platform-path reader. Its uninitialized cases replace the codexHome/suppress
+// cases Wave 8 added to the retired `Env` service — same values, reachable seam
+// (`appPaths()`) instead of a field no Effect consumer ever read.
 describe('appPaths() — uninitialized snapshot falls back to env', () => {
   it('derives every field from the same pure resolvers the readers use', () => {
     const dir = makeTempDir('tr-paths-fallback-')
@@ -645,18 +646,26 @@ describe('ENV_VAR_SOURCES + resolveSnapshotEnvVar (which source answers a name)'
   })
 })
 
-describe('Env layer carries exactly its two Effect-reachable fields', () => {
-  async function readEnv(layer: ReturnType<typeof Env.layerWithValues>): Promise<Env['Service']> {
+describe('AppConfig test layers carry the Effect-reachable secret and TTL', () => {
+  async function readConfig(layer: ReturnType<typeof appConfigWithValues>): Promise<AppConfig['Service']> {
     return Effect.runPromise(
       Effect.gen(function* () {
-        return yield* Env
+        return yield* AppConfig
       }).pipe(Effect.provide(layer)),
     )
   }
 
+  async function readEnv(layer: ReturnType<typeof appConfigWithValues>): Promise<AppConfigTestValues> {
+    const config = await readConfig(layer)
+    return {
+      vercelGatewayApiKey: config.secrets.vercelGatewayApiKey,
+      pricingCacheTtlMs: config.features.pricingCacheTtlMs,
+    }
+  }
+
   it('layerWithValues threads the gateway key + TTL, and nothing else', async () => {
     const env = await readEnv(
-      Env.layerWithValues({
+      appConfigWithValues({
         vercelGatewayApiKey: Redacted.make('test-key'),
         pricingCacheTtlMs: 1234,
       }),
@@ -666,18 +675,18 @@ describe('Env layer carries exactly its two Effect-reachable fields', () => {
   })
 
   it('layerWithGatewayKey redacts the key and defaults the TTL to Infinity', async () => {
-    const env = await readEnv(Env.layerWithGatewayKey('test-key'))
+    const env = await readEnv(appConfigWithGatewayKey('test-key'))
     expect(String(env.vercelGatewayApiKey)).not.toContain('test-key')
     expect(env.vercelGatewayApiKey === null ? null : Redacted.value(env.vercelGatewayApiKey)).toBe('test-key')
     expect(env.pricingCacheTtlMs).toBe(Infinity)
   })
 
-  it('the removed fields are gone from the service shape', async () => {
-    // Wave 8 carried `cursorCacheSuppressWrites` / `codexHome` on `Env`, but
-    // their only readers are sync discovery paths, so no `yield* Env` consumer
-    // existed. They moved to `AppPaths` (`appPaths().suppressCacheWrites` /
-    // `.codexHome`), and the service is back to what an Effect can read.
-    const env = await readEnv(Env.layerWithGatewayKey(null))
-    expect(Object.keys(env).sort()).toEqual(['pricingCacheTtlMs', 'vercelGatewayApiKey'])
+  it('keeps the sync path fields out of the secret and feature sections', async () => {
+    // `cursorCacheSuppressWrites` / `codexHome` are read only on sync discovery
+    // paths, so they live in `AppPaths` (`appPaths().suppressCacheWrites` /
+    // `.codexHome`), not beside the values an Effect reads.
+    const config = await readConfig(appConfigWithGatewayKey(null))
+    expect(Object.keys(config.secrets)).toEqual(['vercelGatewayApiKey'])
+    expect(Object.keys(config.features)).toEqual(['pricingCacheTtlMs'])
   })
 })

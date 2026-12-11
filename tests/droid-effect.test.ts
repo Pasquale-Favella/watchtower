@@ -6,6 +6,7 @@ import { Cause, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 const hooks = vi.hoisted(() => ({ readerEvents: [] as string[], settingsReads: [] as string[] }))
@@ -37,7 +38,6 @@ vi.mock('fs/promises', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createDroidProvider } from '../src/infrastructure/provider-adapters/droid.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
@@ -65,7 +65,7 @@ async function writeSession(path: string, lines: Array<string | unknown>, settin
 
 function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Droid Effect discovery is unavailable')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 function parser(path: string, seen = new Set<string>(), pricing?: ScanPricing): SessionParser {

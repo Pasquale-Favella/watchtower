@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const fsReadState = vi.hoisted(() => ({ paths: [] as string[] }))
 vi.mock('fs/promises', async importOriginal => {
   const original = await importOriginal<typeof import('fs/promises')>()
@@ -18,7 +20,6 @@ vi.mock('fs/promises', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createKiroProvider } from '../src/infrastructure/provider-adapters/kiro.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
@@ -43,7 +44,7 @@ function parserStream(parser: SessionParser): NonNullable<SessionParser['parseSt
 
 function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Kiro provider did not expose native discovery')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 async function collect(parser: SessionParser) {

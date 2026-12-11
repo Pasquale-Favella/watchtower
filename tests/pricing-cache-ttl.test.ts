@@ -22,33 +22,33 @@ import * as Effect from 'effect/Effect'
 import * as Redacted from 'effect/Redacted'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import {
-  DEFAULT_PRICING_CACHE_TTL_MS,
-  Env,
-  resolvePricingCacheTtlMs,
-} from '../src/infrastructure/config/environment.js'
+import { DEFAULT_PRICING_CACHE_TTL_MS, resolvePricingCacheTtlMs } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { getModelCosts, loadPricingEffect } from '../src/infrastructure/pricing/models.js'
+import {
+  ambientAppConfig,
+  type AppConfigTestValues,
+  appConfigWithValues,
+  readConfigValues,
+} from './support/app-config.js'
 
 const MS_PER_HOUR = 60 * 60 * 1000
 
 /**
- * The live `Env.layer` reading `WATCHTOWER_PRICING_TTL_HOURS` out of a faked
+ * The live `ambientAppConfig` reading `WATCHTOWER_PRICING_TTL_HOURS` out of a faked
  * `ConfigProvider` rather than the real environment.
  *
  * `ConfigProvider.fromEnvRecord` is the sanctioned seam for this: `Config` reads
  * the `ConfigProvider` reference, and `fromEnvRecord` is a `ConfigProvider` over
  * an explicit record. So this exercises the real production wiring — live layer,
  * `Config.option`, `readEnvFieldLive`, the pure parser — with no
- * `process.env` mutation, which is the property the `Env` header comment claims
+ * `process.env` mutation, which is the property the `AppConfig` header comment claims
  * for the service.
  */
-function readLiveEnv(record: Record<string, string | undefined>): Promise<Env['Service']> {
+function readLiveEnv(record: Record<string, string | undefined>): Promise<AppConfigTestValues> {
   return Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* Env
-    }).pipe(
-      Effect.provide(Env.layer),
+    readConfigValues.pipe(
+      Effect.provide(ambientAppConfig),
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(record)),
     ),
   )
@@ -113,7 +113,7 @@ describe('resolvePricingCacheTtlMs', () => {
   })
 })
 
-describe('Env layer reads WATCHTOWER_PRICING_TTL_HOURS through Config', () => {
+describe('AppConfig reads WATCHTOWER_PRICING_TTL_HOURS through Config', () => {
   it('serves the finite default when the var is absent', async () => {
     await expect(readLiveEnv({})).resolves.toEqual({
       vercelGatewayApiKey: null,
@@ -153,9 +153,9 @@ describe('Env layer reads WATCHTOWER_PRICING_TTL_HOURS through Config', () => {
     // edits, and it is why the `Infinity` opt-out had to be removed from the
     // PARSER rather than from the fake.
     const env = await Effect.runPromise(
-      Effect.gen(function* () {
-        return yield* Env
-      }).pipe(Effect.provide(Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }))),
+      readConfigValues.pipe(
+        Effect.provide(appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
+      ),
     )
     expect(env.pricingCacheTtlMs).toBe(Infinity)
   })
@@ -208,7 +208,7 @@ describe('the default TTL decides whether a disk cache is still live', () => {
     return state
   }
 
-  /** `loadPricingEffect` against the LIVE `Env.layer` with an explicit env
+  /** `loadPricingEffect` against the LIVE `ambientAppConfig` with an explicit env
    *  record, so the ttl under test is whatever the PARSER makes of the record
    *  — no `layerWithValues` shortcut around it. The cache DIRECTORY still has
    *  to come from `process.env`, which is the `resolveCacheDir` seam. */
@@ -218,7 +218,7 @@ describe('the default TTL decides whether a disk cache is still live', () => {
         .pipe(Effect.provide(NodeFileSystem.layer))
         .pipe(
           Effect.provide(HttpFetch.layerWithFetch(fetchImpl)),
-          Effect.provide(Env.layer),
+          Effect.provide(ambientAppConfig),
           // No TTL var at all: the DEFAULT, which is the case the defect was in.
           Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({})),
         ),

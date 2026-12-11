@@ -8,15 +8,16 @@ import { open, readdir, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 
-import type { AppPaths, Env } from '@/infrastructure/config/environment.js'
-import { overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ToolCall } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import type { AppConfig } from '@/infrastructure/config/app-config.js'
+import type { AppPaths } from '@/infrastructure/config/environment.js'
+import { overrideFor } from '@/infrastructure/config/environment.js'
+import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -577,7 +578,7 @@ export function createCodeWhaleProvider(overrideDirs?: string | string[], paths?
       return mapToolName(rawTool)
     },
 
-    discoverSessionsEffect(): Effect.Effect<SessionSource[], Error, Env> {
+    discoverSessionsEffect(): Effect.Effect<SessionSource[], Error, AppConfig> {
       return discoverEffect()
     },
 

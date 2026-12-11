@@ -8,12 +8,13 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { type AppPaths, type Env, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import type { AppConfig } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   ProbeRoot,
@@ -466,7 +467,7 @@ export function createKimicodeProvider(homeOverride?: string, paths?: AppPaths):
       return Effect.sync(() => kimicodeHomes(homeOverride, paths).map(path => ({ path, label: 'Kimi Code home' })))
     },
 
-    discoverSessionsEffect(): Effect.Effect<SessionSource[], Error, Env> {
+    discoverSessionsEffect(): Effect.Effect<SessionSource[], Error, AppConfig> {
       return discoverEffect()
     },
 

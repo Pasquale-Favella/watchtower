@@ -2,11 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { it as effectIt } from '@effect/vitest'
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import { it as effectIt } from '@effect/vitest'
 import { Cause, ConfigProvider, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { appConfigWithGatewayKey } from './support/app-config.js'
 
 const hooks = vi.hoisted(() => ({
   openCount: 0,
@@ -126,14 +128,13 @@ vi.mock('../src/infrastructure/ingestion/cursor-cache.js', async () => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import {
   clearCursorWorkspaceMapCache,
   createCursorProvider,
   getCursorTimeFloor,
 } from '../src/infrastructure/provider-adapters/cursor.js'
 import type { ParsedProviderCall, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 function source(): SessionSource {
   return { path: 'cursor-test-db', project: 'cursor', provider: 'cursor' }
@@ -313,7 +314,7 @@ describe('Cursor native Effect stream', () => {
       const sources = await Effect.runPromise(
         provider
           .discoverSessionsEffect()
-          .pipe(Effect.provide(Env.layerWithGatewayKey(null)), Effect.provide(NodeFileSystem.layer)),
+          .pipe(Effect.provide(appConfigWithGatewayKey(null)), Effect.provide(NodeFileSystem.layer)),
       )
       expect(sources).toEqual([{ path: `${dbPath}#cursor-ws=__orphan__`, project: 'cursor', provider: 'cursor' }])
     } finally {

@@ -3,11 +3,11 @@ import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { Env } from '@/infrastructure/config/environment.js'
-import { fetchJsonWithRetry, HttpFetch, HttpFetchError } from '@/infrastructure/ingestion/fetch-utils.js'
-import { fileErrorCode, queueLogRecord } from '@/infrastructure/ingestion/file-errors.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import { type GatewayReportRow, gatewayReportSchema } from '@/core/domain/providers/gateway-report.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { fetchJsonWithRetry, HttpFetch, HttpFetchError } from '@/infrastructure/ingestion/fetch-utils.js'
+import { fileErrorCode, queueLogRecord } from '@/infrastructure/ingestion/file-errors.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -51,8 +51,8 @@ function queueGatewayWarn(code: string): void {
 /** Fiber interruption cancels the request through HttpClient. */
 export const fetchVercelGatewayReportEffect = Effect.fn('fetchVercelGatewayReport')(function* (
   dateRange: DateRange,
-): Effect.fn.Return<ReportRow[], never, HttpFetch | Env> {
-  const { vercelGatewayApiKey: key } = yield* Env
+): Effect.fn.Return<ReportRow[], never, HttpFetch | AppConfig> {
+  const { vercelGatewayApiKey: key } = (yield* AppConfig).secrets
   if (!key) return []
 
   const params = new URLSearchParams({
@@ -151,8 +151,8 @@ function createParser(
 
 const discoverGatewayEffect = Effect.fnUntraced(function* (
   context: ProviderScanContext = {},
-): Effect.fn.Return<SessionSource[], Error, Env> {
-  const enabled = context.gatewayEnabled ?? (yield* Env).vercelGatewayApiKey !== null
+): Effect.fn.Return<SessionSource[], Error, AppConfig> {
+  const enabled = context.gatewayEnabled ?? (yield* AppConfig).secrets.vercelGatewayApiKey !== null
   return enabled ? [{ path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' }] : []
 })
 

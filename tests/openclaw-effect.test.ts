@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Cause, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 const nativeIo = vi.hoisted(() => ({
@@ -43,7 +44,6 @@ vi.mock('fs/promises', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { captureScanPricing, setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createOpenClawProvider } from '../src/infrastructure/provider-adapters/openclaw.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
@@ -89,7 +89,7 @@ function parseStream(value: SessionParser): NonNullable<SessionParser['parseStre
 
 function discover(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('OpenClaw provider did not expose native discovery')
-  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 const usage = { input: 100, output: 40, cacheRead: 12, cacheWrite: 8 }

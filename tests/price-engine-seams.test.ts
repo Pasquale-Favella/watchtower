@@ -40,7 +40,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { queryModelsView } from '../src/core/application/queries/models-query.js'
 import { LedgerConfig, LedgerIngest } from '../src/core/ports/repository.js'
-import { Env } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
 import * as Models from '../src/infrastructure/pricing/models.js'
 import { calculateCost, type ModelCosts } from '../src/infrastructure/pricing/models.js'
@@ -49,6 +48,7 @@ import type { ModelsConfig, ModelsPayload } from '../src/shared/schemas/models.j
 import type { OverviewScope } from '../src/shared/schemas/overview.js'
 import { buildFixtureCachedCall, buildFixtureCachedFile, buildFixtureCachedTurn } from './fixtures/cached-file.js'
 import { atTime, openLedgerFixture, viewInputs } from './fixtures/ledger-runtime.js'
+import { appConfigWithValues } from './support/app-config.js'
 
 const BUNDLER = fileURLToPath(new URL('../scripts/bundle-litellm.mjs', import.meta.url))
 const SNAPSHOT_MODULE = '../src/infrastructure/pricing/data/litellm-snapshot.json'
@@ -133,7 +133,7 @@ async function pricedBy(upstream: Record<string, unknown>): Promise<typeof Model
       .refreshPricingNowEffect()
       .pipe(
         Effect.provide(HttpFetch.layerWithFetch(fakeFetchOk(upstream))),
-        Effect.provide(Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
+        Effect.provide(appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
         Effect.provide(NodeFileSystem.layer),
       ),
   )
@@ -992,7 +992,7 @@ describe('a user price override beats a tier in every form getModelCosts honours
         .refreshPricingNowEffect()
         .pipe(
           Effect.provide(HttpFetch.layerWithFetch(fakeFetchOk({}))),
-          Effect.provide(Env.layerWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
+          Effect.provide(appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
           Effect.provide(NodeFileSystem.layer),
         ),
     )

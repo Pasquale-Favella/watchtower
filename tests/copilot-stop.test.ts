@@ -2,6 +2,8 @@ import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const hooks = vi.hoisted(() => ({
   readSessionLinesStream: vi.fn(),
   sessionContent: '',
@@ -32,7 +34,6 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createCopilotProvider } from '../src/infrastructure/provider-adapters/copilot.js'
 import type { SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
@@ -87,7 +88,7 @@ describe('Copilot scan interruption', () => {
       const fiber = yield* Effect.forkChild(
         createCopilotProvider()
           .discoverSessionsEffect()
-          .pipe(Effect.provide(Env.layer), Effect.provide(NodeFileSystem.layer)),
+          .pipe(Effect.provide(ambientAppConfig), Effect.provide(NodeFileSystem.layer)),
       )
       yield* Fiber.interrupt(fiber)
       expectInterrupted(yield* Fiber.await(fiber))

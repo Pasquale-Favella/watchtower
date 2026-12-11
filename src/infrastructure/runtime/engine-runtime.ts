@@ -17,7 +17,8 @@ import { LedgerMaintenance } from '@/core/ports/ledger-maintenance.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import { CommandRunner } from '@/core/ports/process.js'
 import { RepositoryInspection } from '@/core/ports/repository-inspection.js'
-import { Env } from '@/infrastructure/config/environment.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { appPaths } from '@/infrastructure/config/environment.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import { ScanSourcesLive } from '@/infrastructure/ingestion/scan-sources-live.js'
 import {
@@ -59,7 +60,7 @@ export type EngineServices =
   | CommandRunner
   | PricingDiagnostics
   | OperationalLog
-  | Env
+  | AppConfig
   | HttpFetch
   | FxRates
   | LedgerIngest
@@ -75,7 +76,7 @@ export type EngineOverrides =
   | ScanSources
   | NodePlatformServices
   | OperationalLog
-  | Env
+  | AppConfig
   | HttpFetch
   | FxRates
   | LedgerIngest
@@ -109,7 +110,10 @@ export function makeEngineLive<Overrides extends EngineOverrides = never>(
   // collisions. CommandRunner captures this same layer; the other adapters
   // receive the completed capability graph below.
   const log = sink ? OperationalLog.layerWithSink(sink, 'worker') : OperationalLog.layer
-  const capabilities = Layer.mergeAll(ledger, log, AssistantSetupLive, commandRunner, Env.layer, liveFetch, platform)
+  // Paths come from the worker's snapshot (installed from main's AppConfig before the runtime opens); secrets and
+  // feature switches are read from this isolate's own environment, so credentials never cross the worker boundary.
+  const config = Layer.suspend(() => AppConfig.layerWithPaths(appPaths()))
+  const capabilities = Layer.mergeAll(ledger, log, AssistantSetupLive, commandRunner, config, liveFetch, platform)
   const exportFiles = ExportFilesLive.pipe(Layer.provide(capabilities))
   const fxRates = FxRates.layer.pipe(Layer.provide(capabilities))
   const repositoryInspection = RepositoryInspectionLive.pipe(Layer.provide(capabilities))

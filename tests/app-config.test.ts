@@ -9,8 +9,8 @@ import * as Redacted from 'effect/Redacted'
 import ts from 'typescript'
 
 import { claudeCatalogEnvironmentConfig } from '@/infrastructure/agent-harnesses/prompt-catalog.js'
-import { AppConfig, EnvFromAppConfig } from '@/infrastructure/config/app-config.js'
-import { DEFAULT_PRICING_CACHE_TTL_MS, Env } from '@/infrastructure/config/environment.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { DEFAULT_PRICING_CACHE_TTL_MS } from '@/infrastructure/config/environment.js'
 import { desktopConfig } from '@/platform/electron/main/desktop-config.js'
 
 import { describe, expect, it } from './support/effect.js'
@@ -96,30 +96,29 @@ describe('AppConfig', () => {
     }),
   )
 
-  it.effect('serves Env as a view of AppConfig without reading the environment again', () =>
+  it.effect('layerWithPaths keeps the given paths and reads secrets and switches from its own environment', () =>
     Effect.gen(function* () {
-      const env = yield* Effect.gen(function* () {
-        return yield* Env
+      const paths = {
+        cacheDir: '/from-main/cache',
+        codexHome: '/from-main/codex',
+        suppressCacheWrites: true,
+        platform: { appData: null, localAppData: null, xdgConfigHome: null, xdgDataHome: null },
+        overrides: {},
+      }
+      const config = yield* Effect.gen(function* () {
+        return yield* AppConfig
       }).pipe(
-        Effect.provide(EnvFromAppConfig),
-        Effect.provide(
-          AppConfig.layerWithValues({
-            paths: {
-              cacheDir: '/cache',
-              codexHome: '/codex',
-              suppressCacheWrites: false,
-              platform: { appData: null, localAppData: null, xdgConfigHome: null, xdgDataHome: null },
-              overrides: {},
-            },
-            secrets: { vercelGatewayApiKey: Redacted.make('from-app-config') },
-            features: { pricingCacheTtlMs: 1234 },
-          }),
-        ),
-        withEnvironment({ AI_GATEWAY_API_KEY: 'from-environment', WATCHTOWER_PRICING_TTL_HOURS: '9' }),
+        Effect.provide(AppConfig.layerWithPaths(paths)),
+        withEnvironment({
+          WATCHTOWER_CACHE_DIR: '/worker/cache',
+          AI_GATEWAY_API_KEY: ' worker-key ',
+          WATCHTOWER_PRICING_TTL_HOURS: '3',
+        }),
       )
 
-      expect(unwrap(env.vercelGatewayApiKey)).toBe('from-app-config')
-      expect(env.pricingCacheTtlMs).toBe(1234)
+      expect(config.paths).toEqual(paths)
+      expect(unwrap(config.secrets.vercelGatewayApiKey)).toBe('worker-key')
+      expect(config.features.pricingCacheTtlMs).toBe(3 * MS_PER_HOUR)
     }),
   )
 })
@@ -154,7 +153,7 @@ describe('component config pieces', () => {
 
 /**
  * Every `process.env` read left in the backend, by why it stays. Configuration goes through a ConfigProvider
- * (AppConfig, Env, the component pieces); what remains builds or inspects the environment of a child process, or is
+ * (AppConfig and its component pieces); what remains builds or inspects the environment of a child process, or is
  * the config plumbing itself. A new read has to be added here with its reason, or moved onto Config.
  */
 const PROCESS_ENV_READS: Readonly<Record<string, string>> = {
