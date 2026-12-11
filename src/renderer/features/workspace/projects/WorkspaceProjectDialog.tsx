@@ -1,10 +1,13 @@
 import { useState } from 'react'
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { ProjectRemoteSource, WorkspaceProjectRegistration } from '@/shared/schemas/workspace-projects.js'
 
 import { useCloneProject, useCreateProject, useRegisterProject } from '../hooks.js'
+import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 import { fileManagerName } from '../platform-labels.js'
+import { useSourceControlPreferences } from '../source-control-preferences.js'
 import {
   browseDirectoryOf,
   cloneFolderName,
@@ -18,9 +21,7 @@ import {
   useRemoteSourceReadiness,
 } from './project-directory-hooks.js'
 import { FooterAction } from './project-palette.js'
-import { useSourceControlPreferences } from '../source-control-preferences.js'
 import { useWorkspaceProjectDialog } from './use-project-dialog.js'
-import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 import {
   BrowseView,
   NewProjectView,
@@ -81,7 +82,7 @@ function AddProjectPalette() {
   const clone = useCloneProject()
   const lookup = useLookupGitHubRepository()
   const picker = useChooseWorkspaceProjectDirectory()
-  const readiness = useRemoteSourceReadiness().data?.github ?? null
+  const readiness = remoteData(useRemoteSourceReadiness())?.github ?? null
   const { githubOffered } = useSourceControlPreferences()
   const [view, setView] = useState<View>({ kind: 'sources' })
   const [browseQuery, setBrowseQuery] = useState(INITIAL_BROWSE_QUERY)

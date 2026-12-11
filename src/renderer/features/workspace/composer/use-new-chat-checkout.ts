@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 
 import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
-import type { CheckoutMode } from './checkout-strip-state.js'
 import { useSwitchBranch, useWorkspaceBranches } from '../hooks.js'
+import type { CheckoutMode } from './checkout-strip-state.js'
 import { errorMessage } from './composer-errors.js'
 
 interface CheckoutChoice {
@@ -29,7 +30,7 @@ export function useNewChatCheckout(
   const branchRequest = useMemo(() => (gitProject && projectId ? { projectId } : null), [gitProject, projectId])
   const branches = useWorkspaceBranches(branchRequest)
   const switchBranch = useSwitchBranch()
-  const currentBranch = branches.data?.current ?? null
+  const currentBranch = remoteData(branches)?.current ?? null
   const shownBranch = checkout.mode === 'worktree' ? (checkout.baseBranch ?? currentBranch) : currentBranch
 
   function chooseMode(mode: CheckoutMode): void {

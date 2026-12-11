@@ -44,3 +44,8 @@ export function remoteError(remote: Remote<unknown>): RemoteError | null {
   if (remote._tag === 'Failed') return remote.error
   return remote._tag === 'Ready' ? remote.staleError : null
 }
+
+/** The message of `remoteError`, for content that shows the error as text; null when there is none. */
+export function remoteErrorMessage(remote: Remote<unknown>): string | null {
+  return remoteError(remote)?.message ?? null
+}

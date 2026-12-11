@@ -14,6 +14,5 @@ This decision supersedes the renderer runtime restrictions in ADRs 0005, 0011, 0
 
 - Per-window registry and runtime factory: `platform/renderer-runtime.ts`; the registry is provided in `app/renderer-root.tsx`.
 - Shared atoms: `platform/atoms/` (`rpc-query.ts` and `query-slot.ts` for remote reads, `rpc-command.ts` for commands, `persisted.ts` for localStorage preferences, `scan-atoms.ts`, `scope-atoms.ts`); shared hooks in `platform/hooks/`.
-- A remote read reaches components as `Remote<V>` (`platform/lib/remote.ts`), built by `useRemote` in `platform/hooks/use-remote-query.ts`. `QuerySnapshot` / `useRemoteQuery` is the older adapter and gets no new users.
-- Feature atoms live in `features/<feature>/atoms.ts` or `*-atoms.ts`, read by hooks in `use-*.ts` / `*-hooks.ts` / `hooks.ts`; other features import them only through the feature's `public.ts`.
+- A remote read reaches components as `Remote<V>` (`platform/lib/remote.ts`), built by `useRemote` in `platform/hooks/use-remote-query.ts`.- Feature atoms live in `features/<feature>/atoms.ts` or `*-atoms.ts`, read by hooks in `use-*.ts` / `*-hooks.ts` / `hooks.ts`; other features import them only through the feature's `public.ts`.
 - The rules that keep this boundary are in `src/renderer/AGENTS.md`.

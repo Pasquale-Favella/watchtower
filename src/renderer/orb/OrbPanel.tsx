@@ -1,17 +1,17 @@
 import { ExternalLink, EyeOff, Power, RefreshCw } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
-import { DailySpendChart } from '@/renderer/features/overview/public'
-import { formatChartDate, formatChartValue, spendTrend } from '@/renderer/features/overview/public'
 import { SkeletonBars } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/renderer/components/ui/card'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/platform/lib/utils'
-
+import { DailySpendChart } from '@/renderer/features/overview/public'
+import { formatChartDate, formatChartValue, spendTrend } from '@/renderer/features/overview/public'
 import { useOrbPanelStore } from '@/renderer/orb/panel-store'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
+import { cn } from '@/renderer/platform/lib/utils'
+import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
 
 /** The first-close peek's note (the main process decides when it shows). */
 const BACKGROUNDED_PEEK = 'Still watching in the background'
@@ -44,14 +44,14 @@ export function OrbPanel({ className }: { className?: string }) {
     startScan,
     orbControls,
   } = useOrbPanelStore()
-  const today = todayQuery.data
-  const recent = recentQuery.data
+  const today = remoteData(todayQuery)
+  const recent = remoteData(recentQuery)
   // One failure policy: a failed load shows ONE error state in place of the
   // stats and chart. A slice that settled with nothing to show (no ledger
   // yet) shows a dash — never a skeleton that would not resolve.
-  const todaySettled = todayQuery.status === 'ready'
-  const recentSettled = recentQuery.status === 'ready'
-  const loadError = recentQuery.error ?? todayQuery.error
+  const todaySettled = todayQuery._tag !== 'Loading'
+  const recentSettled = recentQuery._tag !== 'Loading'
+  const loadError = remoteErrorMessage(recentQuery) ?? remoteErrorMessage(todayQuery)
   const failed = loadError !== null && recent === null
   const trend = recent ? spendTrend(recent.daily) : null
 

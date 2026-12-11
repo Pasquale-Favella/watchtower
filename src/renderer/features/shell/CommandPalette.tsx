@@ -1,9 +1,6 @@
 import { PanelLeft, RefreshCw } from 'lucide-react'
 import type { ReactElement, ReactNode } from 'react'
 
-import { navigateToSection, navigateToSession } from '@/renderer/platform/navigation'
-import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
-import { displayShortcutForAction, NAV_SECTIONS, type Section, shortcutForAction } from '@/renderer/platform/shortcuts'
 import {
   Command,
   CommandDialog,
@@ -16,8 +13,12 @@ import {
   CommandShortcut,
 } from '@/renderer/components/ui/command'
 import { useSidebar } from '@/renderer/components/ui/sidebar'
+import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
 import { usePaletteStore } from '@/renderer/platform/hooks/use-palette-store'
 import { usePaletteSearch } from '@/renderer/platform/hooks/use-search'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
+import { navigateToSection, navigateToSession } from '@/renderer/platform/navigation'
+import { displayShortcutForAction, NAV_SECTIONS, type Section, shortcutForAction } from '@/renderer/platform/shortcuts'
 
 /** The v1 palette rows (ADR 0028): every Section plus the two runnable
  * registry Actions. The palette's own trigger is never a row. */
@@ -65,6 +66,8 @@ export function rowFilterValue(row: PaletteRow): string {
 export function CommandPalette(): ReactElement {
   const { open, setOpen, refreshScan: refresh, searchText, setSearchText, resetSearch } = usePaletteStore()
   const search = usePaletteSearch(open, searchText)
+  const searchData = remoteData(search.remote)
+  const searchError = remoteErrorMessage(search.remote)
   const { toggleSidebar } = useSidebar()
 
   function onOpenChange(nextOpen: boolean): void {
@@ -113,23 +116,23 @@ export function CommandPalette(): ReactElement {
         />
         <CommandList>
           <CommandEmpty>No matching section, action, or session.</CommandEmpty>
-          {search.active && search.status === 'loading' && (
+          {search.active && search.remote._tag === 'Loading' && (
             <CommandGroup heading="Sessions">
               <CommandItem value={`searching ${searchText}`} disabled>
                 Searching sessions…
               </CommandItem>
             </CommandGroup>
           )}
-          {search.active && search.error && (
+          {search.active && searchError && (
             <CommandGroup heading="Sessions">
               <CommandItem value={`search error ${searchText}`} disabled>
-                {search.error}
+                {searchError}
               </CommandItem>
             </CommandGroup>
           )}
-          {search.active && search.data && (
+          {search.active && searchData && (
             <CommandGroup heading="Sessions">
-              {search.data.map(hit => (
+              {searchData.map(hit => (
                 <CommandItem
                   key={`${hit.sessionId}:${hit.timestamp}:${hit.kind}:${hit.snippet}`}
                   value={`${hit.sessionId} ${hit.project} ${hit.snippet}`}
@@ -139,7 +142,7 @@ export function CommandPalette(): ReactElement {
                   <CommandShortcut>{hit.project}</CommandShortcut>
                 </CommandItem>
               ))}
-              {search.data.length === 0 && (
+              {searchData.length === 0 && (
                 <CommandItem value={`no sessions ${searchText}`} disabled>
                   No matching sessions.
                 </CommandItem>

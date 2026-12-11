@@ -2,7 +2,7 @@ import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import * as Schema from 'effect/Schema'
 import { useContext, useEffect } from 'react'
 
-import { querySnapshot } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
 import { type PromptAttachment, promptAttachmentsSchema } from '@/shared/schemas/prompt-context.js'
 
 import { workspaceQueryKey, type WorkspaceRequest } from '../lib.js'
@@ -22,7 +22,7 @@ export function usePromptContextSearch(request: WorkspaceRequest<'workspace:sear
   const result = useAtomValue(
     request === null ? idlePromptContextSearchAtom : promptContextSearchAtom(workspaceQueryKey(request)),
   )
-  return querySnapshot(result)
+  return remoteOf(result)
 }
 
 export function usePromptAttachmentPreview() {

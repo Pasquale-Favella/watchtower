@@ -1,10 +1,11 @@
 import { MessagesSquare } from 'lucide-react'
 
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 
 import { useWorkspaceConnections } from '../connections/connection-hooks.js'
-import type { PromptMenuItem } from './prompt-search.js'
 import { WorkspaceFileIcon } from '../file-icons/WorkspaceFileIcon.js'
+import type { PromptMenuItem } from './prompt-search.js'
 
 type Props = {
   readonly item: PromptMenuItem
@@ -13,7 +14,7 @@ type Props = {
 /** The Harness of a `model:<connectionId>/<modelId>` row, read from the detected connections. */
 function ModelRowIcon({ path }: { readonly path: string | undefined }): React.JSX.Element {
   const connectionId = /^model:([^/]+)\//.exec(path ?? '')?.[1]
-  const harnessKind = useWorkspaceConnections().data?.items.find(
+  const harnessKind = remoteData(useWorkspaceConnections())?.items.find(
     item => item.connectionId === connectionId,
   )?.harnessKind
   return <HarnessIcon kind={harnessKind ?? ''} className="text-muted-foreground size-4 shrink-0" />

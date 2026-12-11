@@ -3,6 +3,7 @@ import { type ComponentType, useMemo, useRef } from 'react'
 import { Button } from '@/renderer/components/ui/button'
 import { Popover } from '@/renderer/components/ui/popover'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
@@ -85,8 +86,9 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
   const panelContext = useDraftPanelContext(projectId, !coach)
   const projectReadRequest = useMemo(() => projectRequest(projectId), [projectId])
   const project = useNewChatProject(projectReadRequest)
+  const projectData = remoteData(project)
   // Without a Project, or in a plain folder, there is no Git history to compare.
-  const diffAvailable = projectId !== null && isDiffAvailable(project.data)
+  const diffAvailable = projectId !== null && isDiffAvailable(projectData)
   const panel = useRightPanel(coach ? null : panelContext.key, { diffAvailable })
   const terminal = useTerminalDrawer(panelContext.target, !coach)
   const resources = useWorkspacePanelResources(panelContext.key, panel, undefined, !coach)
@@ -115,13 +117,14 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
     setAccessMode,
   } = useWorkspaceAgentPreferences()
   const connections = useWorkspaceConnections()
-  const selectedConnection = connections.data?.items.find(item => item.connectionId === connectionId) ?? null
+  const connectionsData = remoteData(connections)
+  const selectedConnection = connectionsData?.items.find(item => item.connectionId === connectionId) ?? null
   // Only a detected connection is inspected; a remembered one that is gone stays idle.
   const inspect = useSelectedConnectionInspection(selectedConnection ? connectionId : null)
   const inspected = inspect.data?.connectionId === connectionId ? inspect.data : null
   // The picker resolves the same choice from the same input, so what is submitted is what it shows.
   const { resolved: agentChoice } = useAgentChoice({
-    connections: connections.data?.items ?? [],
+    connections: connectionsData?.items ?? [],
     connectionId,
     modelId,
     modeId,
@@ -143,13 +146,13 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
   const attachmentBlocked = attachments.items.some(item =>
     item.mediaType.startsWith('image/') ? !capabilities?.promptContent?.images : !capabilities?.promptContent?.files,
   )
-  const selectedProject = project.data?.project.isScratch ? null : (project.data?.project ?? null)
+  const selectedProject = projectData?.project.isScratch ? null : (projectData?.project ?? null)
   const projectPicker = useNewChatProjectPicker(selectedProject, !coach)
   const archivedProject = selectedProject?.archivedAt ? selectedProject : null
   const gitProject = Boolean(
-    projectId && selectedProject && !archivedProject && project.data?.mainCheckout.kind !== 'directory',
+    projectId && selectedProject && !archivedProject && projectData?.mainCheckout.kind !== 'directory',
   )
-  const checkout = useNewChatCheckout(projectId, project.data?.mainCheckout.id, gitProject)
+  const checkout = useNewChatCheckout(projectId, projectData?.mainCheckout.id, gitProject)
   const draftRef = useComposerDraftRef(draft)
   const creation = useNewChatCreation({
     coach,
@@ -158,7 +161,7 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
     resources,
     draftRef,
     draft: newChatDraft,
-    currentProject: project.data,
+    currentProject: projectData,
     onStarted,
   })
   const { intent, creating, starting, error, createAndStart } = creation
@@ -223,7 +226,7 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
     const nextCreation: CreationIntent = {
       commandId: crypto.randomUUID(),
       projectId,
-      checkoutId: projectId ? (project.data?.mainCheckout.id ?? null) : null,
+      checkoutId: projectId ? (projectData?.mainCheckout.id ?? null) : null,
       connectionId: selectedConnection.connectionId,
       driverId: selectedConnection.driverId,
       modelId: agentChoice.modelId || null,
@@ -250,7 +253,10 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
     projectId === null
       ? true
       : Boolean(
-          project.data && !project.error && project.data.project.id === projectId && !project.data.project.archivedAt,
+          projectData &&
+          !remoteErrorMessage(project) &&
+          projectData.project.id === projectId &&
+          !projectData.project.archivedAt,
         )
   const keyDown = (event: globalThis.KeyboardEvent) => {
     if (!shouldSubmitComposerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.isComposing })) return
@@ -355,7 +361,7 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
                   >
                     <ComposerInput>
                       <ComposerAgentPicker
-                        connections={connections.data?.items ?? []}
+                        connections={connectionsData?.items ?? []}
                         connectionId={connectionId}
                         modelId={modelId}
                         modeId={modeId}
@@ -395,11 +401,11 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
                           mode={checkout.mode}
                           onModeChange={checkout.chooseMode}
                           branch={checkout.shownBranch}
-                          branches={checkout.branches.data}
+                          branches={remoteData(checkout.branches)}
                           pending={checkout.switchPending}
                           disabled={creating || starting || checkout.switchPending}
                           onBranchSelect={checkout.selectBranch}
-                          error={checkout.branches.error}
+                          error={remoteErrorMessage(checkout.branches)}
                           trailing={permissionsChip}
                         />
                       ) : (
@@ -423,9 +429,9 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
                       )}
                     </div>
                   )}
-                  {(projectPicker.error || connections.error || project.error) && (
+                  {(projectPicker.error || remoteErrorMessage(connections) || remoteErrorMessage(project)) && (
                     <p className="text-destructive mt-3 text-center text-sm" role="alert">
-                      {projectPicker.error || connections.error || project.error}
+                      {projectPicker.error || remoteErrorMessage(connections) || remoteErrorMessage(project)}
                     </p>
                   )}
                   {archivedProject && (
@@ -443,8 +449,8 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
                   open={detailsOpen}
                   mode={detailsMode}
                   projectId={projectReady ? (projectId ?? undefined) : undefined}
-                  checkoutId={project.data?.mainCheckout.id}
-                  workspacePath={project.data?.mainCheckout.path}
+                  checkoutId={projectData?.mainCheckout.id}
+                  workspacePath={projectData?.mainCheckout.path}
                   isScratch={!selectedProject}
                   onOpenFiles={() => panel.openSurface('files')}
                   onOpenDiff={diffAvailable && checkout.mode === 'local' ? () => panel.openSurface('diff') : undefined}
@@ -453,15 +459,15 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
                     gitProject ? (
                       <CheckoutStrip
                         layout="details"
-                        workspacePath={project.data?.mainCheckout.path}
+                        workspacePath={projectData?.mainCheckout.path}
                         mode={checkout.mode}
                         onModeChange={checkout.chooseMode}
                         branch={checkout.shownBranch}
-                        branches={checkout.branches.data}
+                        branches={remoteData(checkout.branches)}
                         pending={checkout.switchPending}
                         disabled={creating || starting || checkout.switchPending}
                         onBranchSelect={checkout.selectBranch}
-                        error={checkout.branches.error}
+                        error={remoteErrorMessage(checkout.branches)}
                       />
                     ) : undefined
                   }

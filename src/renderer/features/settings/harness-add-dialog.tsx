@@ -12,6 +12,7 @@ import { RadioGroup, RadioGroupItem } from '@/renderer/components/ui/radio-group
 import { Textarea } from '@/renderer/components/ui/textarea'
 import { HarnessIcon } from '@/renderer/features/harnesses/public'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
+import { remoteData } from '@/renderer/platform/lib/remote'
 import type { AcpRegistryAgent } from '@/shared/schemas/acp-registry.js'
 import {
   type HarnessDriver,
@@ -57,7 +58,6 @@ import { WizardConfigFields, WizardEnvironmentEditor, WizardField } from './harn
 import { focusAfterWizardSwap } from './harness-wizard-focus'
 import { useReleaseUnusedAcpAgent } from './use-add-harness-wizard-effects'
 import { useAcpRegistryUninstallStore, useHarnessAuthStore, useHarnessInstancesStore } from './use-settings-store'
-import { remoteData } from '@/renderer/platform/lib/remote'
 
 const LOCAL_ARGS_INPUT_ID = 'add-harness-command-args'
 const FEATURED_DRIVERS = wizardFeaturedDrivers()
@@ -653,7 +653,7 @@ function AddHarnessWizard({
 
 /** Done once the agent is signed in, Skip for now before that. */
 function SignInFooter({ instanceId, onFinish }: { readonly instanceId: string; readonly onFinish: () => void }) {
-  const auth = useHarnessAuthStore(instanceId).state.data
+  const auth = remoteData(useHarnessAuthStore(instanceId).state)
   return (
     <WizardFooter>
       <Button type="button" onClick={onFinish}>

@@ -3,15 +3,20 @@ import type * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import { useContext, useEffect } from 'react'
 
-import { pinWindowAtom, querySnapshot } from '@/renderer/platform/hooks/use-remote-query.js'
-import type { WorkspaceConnection, WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
+import { pinWindowAtom, remoteOf, resultErrorMessage } from '@/renderer/platform/hooks/use-remote-query.js'
+import { type Remote, remoteData } from '@/renderer/platform/lib/remote.js'
+import type {
+  WorkspaceConnection,
+  WorkspaceConnectionInspection,
+  WorkspaceConnectionList,
+} from '@/shared/schemas/workspace-connections.js'
 
+import { readInspection } from '../model-picker/inspection-family.js'
 import {
   connectionInspectionAtom,
   idleConnectionInspectionAtom,
   workspaceConnectionsQueryAtom,
 } from './connection-atoms.js'
-import { readInspection } from '../model-picker/inspection-family.js'
 
 const workspaceConnectionsResult = Atom.keepAlive(Atom.readable(get => get(workspaceConnectionsQueryAtom)))
 
@@ -22,11 +27,11 @@ function inspectionAtom(connectionId: string | null): InspectionAtom {
 }
 
 /** Reads the inert detected catalog without opening Workspace storage. */
-export function useWorkspaceConnections() {
+export function useWorkspaceConnections(): Remote<WorkspaceConnectionList> {
   const registry = useContext(RegistryContext)
   useEffect(() => pinWindowAtom(registry, workspaceConnectionsResult), [registry])
   const result = useAtomValue(workspaceConnectionsResult)
-  return querySnapshot(result)
+  return remoteOf(result)
 }
 
 export interface WorkspaceConnectionCatalog {
@@ -40,7 +45,7 @@ export interface WorkspaceConnectionCatalog {
  *  facts at once. A refresh keeps the previous value on screen. A changed connection list re-inspects this one. */
 export function useWorkspaceConnectionCatalog(connectionId: string): WorkspaceConnectionCatalog {
   const registry = useContext(RegistryContext)
-  const items = useWorkspaceConnections().data?.items ?? null
+  const items = remoteData(useWorkspaceConnections())?.items ?? null
   const known = items !== null && items.some(item => item.connectionId === connectionId)
   const reading = readInspection(useAtomValue(inspectionAtom(known ? connectionId : null)))
   useReinspectOnConnectionListChange(connectionId)
@@ -62,7 +67,7 @@ function useReinspectOnConnectionListChange(connectionId: string): void {
     return registry.subscribe(
       workspaceConnectionsResult,
       result => {
-        const items = querySnapshot(result).data?.items ?? null
+        const items = remoteData(remoteOf(result))?.items ?? null
         if (items === null) return
         const listKey = connectionListKey(items)
         const previous = seenList
@@ -94,5 +99,5 @@ export interface SelectedConnectionInspection {
 export function useSelectedConnectionInspection(connectionId: string | null): SelectedConnectionInspection {
   const result = useAtomValue(inspectionAtom(connectionId))
   const reading = readInspection(result)
-  return { data: reading.value, pending: reading.pending, error: querySnapshot(result).error }
+  return { data: reading.value, pending: reading.pending, error: resultErrorMessage(result) }
 }

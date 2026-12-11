@@ -14,6 +14,7 @@ import {
 import { Button } from '@/renderer/components/ui/button.js'
 import { WorkspaceChatColumn } from '@/renderer/features/workspace/public-ui.js'
 import { WorkspaceNewChat } from '@/renderer/features/workspace/public-ui.js'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 
 import { useCoachChat, useCoachChatStarting, useDiscardCoachChat, useSetCoachChatStarting } from './coach-chat-hooks.js'
 import { CoachWelcome } from './CoachWelcome.js'
@@ -29,7 +30,8 @@ export function CoachSkillsView(): React.JSX.Element {
   const starting = useCoachChatStarting()
   const setStarting = useSetCoachChatStarting()
   const [confirmingNewChat, setConfirmingNewChat] = useState(false)
-  const activeChat = chat.data
+  const activeChat = remoteData(chat)
+  const chatError = remoteErrorMessage(chat)
 
   const composer = {
     assistantAction: renderAssistantAction,
@@ -61,14 +63,14 @@ export function CoachSkillsView(): React.JSX.Element {
             coach={composer}
           />
         </div>
-      ) : chat.error ? (
+      ) : chatError ? (
         <div className="m-4 space-y-2" role="alert">
-          <p>{chat.error}</p>
+          <p>{chatError}</p>
           <Button type="button" variant="outline" onClick={reload}>
             Retry
           </Button>
         </div>
-      ) : chat.status === 'loading' ? (
+      ) : chat._tag === 'Loading' ? (
         <LoadingRegion label="Loading chat…" className="max-w-chat mx-auto flex w-full flex-col gap-4 p-4">
           <SkeletonLines lines={4} />
         </LoadingRegion>

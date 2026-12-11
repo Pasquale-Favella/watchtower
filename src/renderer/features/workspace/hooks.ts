@@ -5,8 +5,8 @@ import { useCallback, useContext, useEffect, useId, useMemo } from 'react'
 
 import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import type { RpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
-import { pinWindowAtom, remoteErrorOf, useRemote, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
-import type { Remote, RemoteError } from '@/renderer/platform/lib/remote.js'
+import { pinWindowAtom, remoteErrorOf, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
+import { type Remote, remoteData, type RemoteError } from '@/renderer/platform/lib/remote.js'
 import type { DamagedDatabaseInfo } from '@/shared/schemas/damaged-database.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
@@ -38,24 +38,24 @@ import {
   startRunAtom,
   steerAtom,
   switchBranchAtom,
-  workspaceBranches,
-  workspaceFollowUps,
-  workspaceNativeAgentSessions,
-  workspaceProject,
+  workspaceBranchesSlot,
+  workspaceFollowUpsSlot,
+  workspaceNativeAgentSessionsSlot,
   workspaceProjectionAtom,
-  workspaceProjects,
-  workspaceRequestResponses,
-  workspaceRequests,
-  workspaceStatus,
-  workspaceSteerIntents,
+  workspaceProjectSlot,
+  workspaceProjectsSlot,
+  workspaceRequestResponsesSlot,
+  workspaceRequestsSlot,
+  workspaceStatusSlot,
+  workspaceSteerIntentsSlot,
   workspaceStreamStateAtom,
   workspaceSubscriptionAtom,
-  workspaceTask,
   workspaceTaskForChatReference,
-  workspaceTasks,
   workspaceTasksForSidebar,
-  workspaceTaskSnapshot,
+  workspaceTaskSlot,
   workspaceTaskSnapshotForSideChat,
+  workspaceTaskSnapshotSlot,
+  workspaceTasksSlot,
 } from './workspace-atoms.js'
 
 function useWorkspaceLifetime() {
@@ -80,7 +80,7 @@ function useWorkspaceQuery<Request, Value, Error>(slot: RpcQuerySlot<Request, Va
   const selectedSlot = (overrides?.get(slot) as RpcQuerySlot<Request, Value, Error> | undefined) ?? slot
   const retained = request === null ? null : selectedSlot
   useEffect(() => retainWorkspaceQueryWhenActive(registry, retained), [registry, retained])
-  return useRemoteQuery(selectedSlot, request)
+  return useRemote(selectedSlot, request)
 }
 
 /**
@@ -98,17 +98,17 @@ export function useWorkspaceEvents() {
 }
 
 const statusRequest = {}
-export const useWorkspaceStatus = () => useWorkspaceQuery(workspaceStatus, statusRequest)
+export const useWorkspaceStatus = () => useWorkspaceQuery(workspaceStatusSlot, statusRequest)
 /** The damaged store file while Workspace cannot open because of it; null otherwise (and while the status loads). */
 export function useWorkspaceDamage(): DamagedDatabaseInfo | null {
-  return useWorkspaceStatus().data?.damaged ?? null
+  return remoteData(useWorkspaceStatus())?.damaged ?? null
 }
 export const useWorkspaceProjects = (request: WorkspaceRequest<'workspace:listProjects'> | null) =>
-  useWorkspaceQuery(workspaceProjects, request)
+  useWorkspaceQuery(workspaceProjectsSlot, request)
 export const useWorkspaceProject = (request: WorkspaceRequest<'workspace:getProject'> | null) =>
-  useWorkspaceQuery(workspaceProject, request)
+  useWorkspaceQuery(workspaceProjectSlot, request)
 export const useWorkspaceTasks = (request: WorkspaceRequest<'workspace:listTasks'> | null) =>
-  useWorkspaceQuery(workspaceTasks, request)
+  useWorkspaceQuery(workspaceTasksSlot, request)
 type TaskListSlot = ReturnType<typeof workspaceTasksForSidebar>
 type TaskDetailSlot = ReturnType<typeof workspaceTaskForChatReference>
 type TaskSnapshotSlot = ReturnType<typeof workspaceTaskSnapshotForSideChat>
@@ -152,7 +152,7 @@ export function useWorkspaceSidebarTasks(
   return useRemote(workspaceTasksForSidebar(projectId, request?.options?.afterId ?? null), request, retainSidebarPage)
 }
 /**
- * The detail of a chat a chip cites. It reads through its own slot per chat, never the window's `workspaceTask` slot,
+ * The detail of a chat a chip cites. It reads through its own slot per chat, never the window's `workspaceTaskSlot`,
  * which belongs to the open chat: sharing it would make the two requests replace each other forever.
  */
 export function useWorkspaceChatReferenceTask(taskId: TaskId): Remote<WorkspaceResult<'workspace:readTaskDetail'>> {
@@ -161,7 +161,7 @@ export function useWorkspaceChatReferenceTask(taskId: TaskId): Remote<WorkspaceR
   return useRemote(workspaceTaskForChatReference(taskId), request, retainChatReference)
 }
 /**
- * A side chat Task's snapshot, read through its own slot per Task (never the open chat's `workspaceTaskSnapshot` slot),
+ * A side chat Task's snapshot, read through its own slot per Task (never the open chat's `workspaceTaskSnapshotSlot`),
  * so every side chat row reads its own status; `sideChatRunningCountAtom` counts the running ones from the same slots.
  */
 export function useWorkspaceSideChatSnapshot(taskId: TaskId): Remote<WorkspaceResult<'workspace:readTaskSnapshot'>> {
@@ -170,22 +170,22 @@ export function useWorkspaceSideChatSnapshot(taskId: TaskId): Remote<WorkspaceRe
   return useRemote(workspaceTaskSnapshotForSideChat(taskId), request, retainSideChatSnapshot)
 }
 export const useWorkspaceTask = (request: WorkspaceRequest<'workspace:readTaskDetail'> | null) =>
-  useWorkspaceQuery(workspaceTask, request)
+  useWorkspaceQuery(workspaceTaskSlot, request)
 export const useWorkspaceTaskSnapshot = (request: WorkspaceRequest<'workspace:readTaskSnapshot'> | null) =>
-  useWorkspaceQuery(workspaceTaskSnapshot, request)
+  useWorkspaceQuery(workspaceTaskSnapshotSlot, request)
 export const useWorkspaceNativeAgentSessions = (
   request: WorkspaceRequest<'workspace:listNativeAgentSessions'> | null,
-) => useWorkspaceQuery(workspaceNativeAgentSessions, request)
+) => useWorkspaceQuery(workspaceNativeAgentSessionsSlot, request)
 export const useWorkspacePendingRequests = (request: WorkspaceRequest<'workspace:listPendingRuntimeRequests'> | null) =>
-  useWorkspaceQuery(workspaceRequests, request)
+  useWorkspaceQuery(workspaceRequestsSlot, request)
 export const useWorkspaceRequestResponses = (request: WorkspaceRequest<'workspace:listRequestResponses'> | null) =>
-  useWorkspaceQuery(workspaceRequestResponses, request)
+  useWorkspaceQuery(workspaceRequestResponsesSlot, request)
 export const useWorkspaceSteerIntents = (request: WorkspaceRequest<'workspace:listSteerIntents'> | null) =>
-  useWorkspaceQuery(workspaceSteerIntents, request)
+  useWorkspaceQuery(workspaceSteerIntentsSlot, request)
 export const useWorkspaceQueuedFollowUps = (request: WorkspaceRequest<'workspace:listQueuedFollowUps'> | null) =>
-  useWorkspaceQuery(workspaceFollowUps, request)
+  useWorkspaceQuery(workspaceFollowUpsSlot, request)
 export const useWorkspaceBranches = (request: WorkspaceRequest<'workspace:listBranches'> | null) =>
-  useWorkspaceQuery(workspaceBranches, request)
+  useWorkspaceQuery(workspaceBranchesSlot, request)
 
 /** Where a transcript's reads stand. `Settled`: the last page landed and no read has started since. */
 export type TranscriptRead =

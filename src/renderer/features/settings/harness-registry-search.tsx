@@ -8,6 +8,7 @@ import { ScrollArea } from '@/renderer/components/ui/scroll-area'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import { ACP_REGISTRY_LIMITS, type AcpRegistryAgent } from '@/shared/schemas/acp-registry.js'
 
 import {
@@ -45,9 +46,10 @@ export function AcpRegistrySearchStep({
   const [preparingId, setPreparingId] = useState<string | null>(null)
   const [prepareError, setPrepareError] = useState<string | null>(null)
 
-  const agents = registry.search.data ? selectableRegistryAgents(registry.search.data.agents) : null
-  const searching = registry.search.status === 'loading' && agents === null
-  const searchError = registry.search.error
+  const search = remoteData(registry.search)
+  const agents = search ? selectableRegistryAgents(search.agents) : null
+  const searching = registry.search._tag === 'Loading' && agents === null
+  const searchError = remoteErrorMessage(registry.search)
   const error = prepareError ?? searchError
   const busy = preparingId !== null
 

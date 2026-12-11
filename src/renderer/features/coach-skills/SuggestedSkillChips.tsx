@@ -1,5 +1,6 @@
 import { LoadingRegion, SkeletonPills } from '@/renderer/components/blocks/skeletons'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 import { candidateKey, craftSkillPrompt } from './lib.js'
@@ -14,9 +15,10 @@ export function SuggestedSkillChips({
 }) {
   const { formatUsd } = useCurrencyFormatter()
   const detection = useCoachSkillDetection()
-  const drafts = detection.data?.drafts ?? []
+  const detectionData = remoteData(detection)
+  const drafts = detectionData?.drafts ?? []
 
-  if (detection.status === 'loading' && detection.data === null) {
+  if (detection._tag === 'Loading' && detectionData === null) {
     return (
       <LoadingRegion
         label="Loading detected patterns…"
@@ -27,10 +29,10 @@ export function SuggestedSkillChips({
       </LoadingRegion>
     )
   }
-  if (detection.error)
+  if (remoteErrorMessage(detection))
     return (
       <p className="text-destructive text-center text-xs" role="alert">
-        {detection.error}
+        {remoteErrorMessage(detection)}
       </p>
     )
   if (drafts.length === 0) {

@@ -14,6 +14,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
@@ -119,7 +120,7 @@ export function ConversationDetailsWorkspace(): React.JSX.Element | null {
 export function ConversationDetailsVersionControl(): React.JSX.Element | null {
   const { target, visible, scope, activeRun, announce } = useConversationDetails()
   const project = useWorkspaceProject(openProjectRequest(target.projectId))
-  const initializeGit = shouldShowInitializeGit(project.data, target.checkoutId)
+  const initializeGit = shouldShowInitializeGit(remoteData(project), target.checkoutId)
   const headingId = useId()
   // The Initialize Git row unmounts once the project refreshes, so focus moves to the section heading, which stays.
   // The heading can lag the refresh by a render, so the focus waits for it to mount, then gives up after a moment.
@@ -127,7 +128,7 @@ export function ConversationDetailsVersionControl(): React.JSX.Element | null {
   if (
     !scope ||
     target.isScratch ||
-    project.data?.project.isCoach ||
+    remoteData(project)?.project.isCoach ||
     !(initializeGit || target.taskId || target.checkoutControls || target.onOpenDiff) ||
     !(visible.branch || visible.changes || visible.pullRequests)
   )
@@ -186,21 +187,21 @@ export function ConversationDetailsSideChats(): React.JSX.Element | null {
   // Each row reads its side chat Task's snapshot; the count reads the same per-Task snapshots.
   const running = useSideChatRunningCount(items.map(item => item.taskId))
   if (!taskId)
-    return sideChats.error ? (
+    return remoteErrorMessage(sideChats.remote) ? (
       <p role="alert" className="text-destructive px-2.5 py-1 text-xs">
-        {sideChats.error}
+        {remoteErrorMessage(sideChats.remote)}
       </p>
     ) : null
-  if (!visible.sideChats || (items.length === 0 && !sideChats.error)) return null
+  if (!visible.sideChats || (items.length === 0 && !remoteErrorMessage(sideChats.remote))) return null
   return (
     <section data-slot="conversation-details-side-chats" aria-label="Side chats" className="space-y-1 p-2">
       <div className="text-muted-foreground flex items-center gap-2 px-1 text-xs">
         <MessageSquare aria-hidden="true" className="size-3.5" />
         <span>{running > 0 ? `Side chats · ${running} running` : 'Side chats'}</span>
       </div>
-      {sideChats.error && (
+      {remoteErrorMessage(sideChats.remote) && (
         <p role="alert" className="text-destructive px-1 text-xs">
-          {sideChats.error}
+          {remoteErrorMessage(sideChats.remote)}
         </p>
       )}
       {items.map(item => (
@@ -409,15 +410,16 @@ function TaskGitControls({
   const switchBranch = useSwitchBranch()
   const [error, setError] = useState<string | null>(null)
   useErrorToast(`workspace:checkout:${checkoutId}:branch`, "Couldn't switch branch", error)
-  const checkout = [project.data?.mainCheckout, ...(project.data?.otherCheckouts ?? [])].find(
+  const checkout = [remoteData(project)?.mainCheckout, ...(remoteData(project)?.otherCheckouts ?? [])].find(
     item => item?.id === checkoutId,
   )
   const branches = useWorkspaceBranches(checkout && checkout.kind !== 'directory' ? { projectId, checkoutId } : null)
+  const branchesData = remoteData(branches)
   if (!checkout) {
-    if (project.error)
+    if (remoteErrorMessage(project))
       return (
         <p role="alert" className="text-destructive px-2 py-1 text-xs">
-          {project.error}
+          {remoteErrorMessage(project)}
         </p>
       )
     return (
@@ -439,8 +441,8 @@ function TaskGitControls({
             workspacePath={workspacePath ?? checkout.path}
             mode={mode}
             lockedKind={kind}
-            branch={branches.data?.current ?? null}
-            branches={branches.data}
+            branch={branchesData?.current ?? null}
+            branches={branchesData}
             pending={switchBranch.pending}
             disabled={disabled || switchBranch.pending}
             onBranchSelect={branch => {
@@ -449,7 +451,7 @@ function TaskGitControls({
                 setError(cause instanceof Error ? cause.message : 'Could not switch branches.')
               })
             }}
-            error={branches.error}
+            error={remoteErrorMessage(branches)}
           />
         </div>
       )}

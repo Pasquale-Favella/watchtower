@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useCallback, useContext, useEffect } from 'react'
 
-import { pinWindowAtom, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { pinWindowAtom, useRemote } from '@/renderer/platform/hooks/use-remote-query'
 import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 import type { HarnessSettingsMutation } from '@/shared/schemas/harness-settings.js'
 
@@ -30,7 +30,7 @@ export function useHarnessSettingsStore() {
   const reload = useAtomSet(harnessSettingsSlot.refreshAtom)
   const reloadSettings = useCallback(() => reload(), [reload])
   return {
-    settings: useRemoteQuery(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST, () => 'harness-settings'),
+    settings: useRemote(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST, undefined, () => 'harness-settings'),
     /** Re-reads the settings view, so a failed load can be retried. */
     reload: reloadSettings,
     /** Resolves `{ ok, settings }` or `{ ok: false, message }`; never rejects on RPC failure. Writes may overlap. */
@@ -52,7 +52,7 @@ export function useHarnessMaintenanceStore() {
     [registry],
   )
   return {
-    rows: useRemoteQuery(harnessMaintenanceSlot, HARNESS_MAINTENANCE_REQUEST, () => 'harness-maintenance'),
+    rows: useRemote(harnessMaintenanceSlot, HARNESS_MAINTENANCE_REQUEST, undefined, () => 'harness-maintenance'),
     /** `check({})` checks every detected Harness; `check({ instanceId })` one. Each call resolves with its own result. */
     check,
     /** Each call resolves with its own result, so several Harnesses can update at once. */

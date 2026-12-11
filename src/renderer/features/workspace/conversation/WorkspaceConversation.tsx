@@ -1,9 +1,9 @@
 import { ArrowUpRight, BotIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
+import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { MarkdownNavigationContext } from '@/renderer/components/markdown/MarkdownNavigation'
-import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useWorkspaceConnections } from '@/renderer/features/workspace/connections/connection-hooks.js'
@@ -12,6 +12,7 @@ import {
   useConversationTranscript,
   useWorkspaceEvents,
 } from '@/renderer/features/workspace/hooks.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { ChatLinkTarget } from '@/shared/chat-links.js'
 import { chatMessageBody } from '@/shared/chat-message-text.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
@@ -22,8 +23,29 @@ import type {
   WorkspaceRunContext,
 } from '@/shared/schemas/workspace-store.js'
 
-import { ChatMessageBubble } from './ChatMessageBubble.js'
+import { type ParentTaskLink, useChatDelegationsById, useParentTaskLink } from '../delegation/chat-delegation-hooks.js'
+import { DelegationWakeNotice } from '../delegation/DelegationWakeNotice.js'
+import { usePendingStart } from '../pending-start/use-pending-start.js'
 import { ChatReferenceChip } from '../prompt/ChatReferenceChip.js'
+import { PromptMessageContent } from '../prompt/PromptMessageContent.js'
+import { ActivityRow } from '../timeline/ActivityRow.js'
+import { ContextHandoffNotice } from '../timeline/ContextHandoffNotice.js'
+import { readExpandedFolds, setFoldExpanded } from '../timeline/conversation-memory.js'
+import { DelegateRow } from '../timeline/DelegateRow.js'
+import { delegationStartId } from '../timeline/delegation-tools.js'
+import { DelegationRow } from '../timeline/DelegationRow.js'
+import { MediaBlock } from '../timeline/MediaBlock.js'
+import { MessageActions } from '../timeline/MessageActions.js'
+import { PlanBlock } from '../timeline/PlanBlock.js'
+import { ReasoningBlock } from '../timeline/ReasoningBlock.js'
+import { RequestRow } from '../timeline/RequestRow.js'
+import { buildTimelineMinimapItems } from '../timeline/timeline-minimap.js'
+import { buildTimelineRows, timelineRowType } from '../timeline/timeline-rows.js'
+import { TimelineHistoryControl } from '../timeline/TimelineHistoryControl.js'
+import { TimelineScroller } from '../timeline/TimelineScroller.js'
+import { turnCopyText } from '../timeline/turn-segments.js'
+import { TurnFoldRow, WorkGroupRow } from '../timeline/WorkLog.js'
+import { ChatMessageBubble } from './ChatMessageBubble.js'
 import {
   payloadCacheKey,
   payloadReferenceKey,
@@ -43,31 +65,10 @@ import {
   messagePayloadReference,
   projectConversationView,
 } from './conversation-view.js'
-import { type ParentTaskLink, useChatDelegationsById, useParentTaskLink } from '../delegation/chat-delegation-hooks.js'
-import { DelegationWakeNotice } from '../delegation/DelegationWakeNotice.js'
 import { useMarkdownImageLoader } from './markdown-navigation-hooks.js'
 import { type PayloadCache, readPayload, wasPayloadReleased } from './payload-cache.js'
-import { PromptMessageContent } from '../prompt/PromptMessageContent.js'
 import { optimisticUserMessage, submissionEcho } from './submission-state.js'
-import { ActivityRow } from '../timeline/ActivityRow.js'
-import { ContextHandoffNotice } from '../timeline/ContextHandoffNotice.js'
-import { readExpandedFolds, setFoldExpanded } from '../timeline/conversation-memory.js'
-import { DelegateRow } from '../timeline/DelegateRow.js'
-import { delegationStartId } from '../timeline/delegation-tools.js'
-import { DelegationRow } from '../timeline/DelegationRow.js'
-import { MediaBlock } from '../timeline/MediaBlock.js'
-import { MessageActions } from '../timeline/MessageActions.js'
-import { PlanBlock } from '../timeline/PlanBlock.js'
-import { ReasoningBlock } from '../timeline/ReasoningBlock.js'
-import { RequestRow } from '../timeline/RequestRow.js'
-import { buildTimelineMinimapItems } from '../timeline/timeline-minimap.js'
-import { buildTimelineRows, timelineRowType } from '../timeline/timeline-rows.js'
-import { TimelineHistoryControl } from '../timeline/TimelineHistoryControl.js'
-import { TimelineScroller } from '../timeline/TimelineScroller.js'
-import { turnCopyText } from '../timeline/turn-segments.js'
-import { TurnFoldRow, WorkGroupRow } from '../timeline/WorkLog.js'
 import { useConversationSubmissionReconcile } from './use-conversation-submission-reconcile.js'
-import { usePendingStart } from '../pending-start/use-pending-start.js'
 
 function renderChatLink(target: ChatLinkTarget, label: string): React.ReactNode {
   return <ChatReferenceChip target={target} label={label} />
@@ -145,15 +146,14 @@ function WorkspaceConversationView({
 }): React.JSX.Element {
   const { stream } = useWorkspaceEvents()
   const connections = useWorkspaceConnections()
+  const connectionsData = remoteData(connections)
   const connectionLabels = useMemo(
-    () =>
-      new Map(connections.data?.items.map(connection => [connection.connectionId, connection.label] as const) ?? []),
-    [connections.data?.items],
+    () => new Map(connectionsData?.items.map(connection => [connection.connectionId, connection.label] as const) ?? []),
+    [connectionsData?.items],
   )
   const harnessKinds = useMemo(
-    () =>
-      new Map(connections.data?.items.map(connection => [connection.connectionId, connection.harnessKind] as const)),
-    [connections.data?.items],
+    () => new Map(connectionsData?.items.map(connection => [connection.connectionId, connection.harnessKind] as const)),
+    [connectionsData?.items],
   )
   const { submissions, messageKeys, reconcile } = usePendingStart()
   const submission = submissions[conversationId] ?? null

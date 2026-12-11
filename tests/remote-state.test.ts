@@ -12,8 +12,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { RemoteBoundary, RemoteNotice } from '../src/renderer/components/blocks/RemoteBoundary.js'
 import { isolatedCommand } from '../src/renderer/platform/atoms/rpc-command.js'
 import { createRpcQuerySlot, GENERATION_LIMIT } from '../src/renderer/platform/atoms/rpc-query.js'
-import { querySnapshot, remoteOf, useRemoteQuery } from '../src/renderer/platform/hooks/use-remote-query.js'
-import { type Remote, remoteNonNull } from '../src/renderer/platform/lib/remote.js'
+import { remoteOf, resultErrorMessage, useRemote } from '../src/renderer/platform/hooks/use-remote-query.js'
+import { type Remote, remoteData, remoteNonNull } from '../src/renderer/platform/lib/remote.js'
 import { describe, expect, it } from './support/effect.js'
 
 const disconnected = () =>
@@ -84,22 +84,22 @@ describe('Remote', () => {
     }),
   )
 
-  it.effect('keeps the QuerySnapshot shape for callers that have not moved to Remote', () =>
+  it.effect('reads the displayable error message of a result, a failed refresh included', () =>
     Effect.sync(() => {
-      expect(querySnapshot(AsyncResult.initial())).toEqual({ data: null, error: null, status: 'loading' })
-      expect(querySnapshot(AsyncResult.success(1))).toEqual({ data: 1, error: null, status: 'ready' })
-      expect(querySnapshot(AsyncResult.fail(new Error('boom')))).toEqual({ data: null, error: 'boom', status: 'ready' })
+      expect(resultErrorMessage(AsyncResult.initial())).toBeNull()
+      expect(resultErrorMessage(AsyncResult.success(1))).toBeNull()
+      expect(resultErrorMessage(AsyncResult.fail(new Error('boom')))).toBe('boom')
       expect(
-        querySnapshot(AsyncResult.fail(disconnected(), { previousSuccess: Option.some(AsyncResult.success(2)) })),
-      ).toEqual({ data: 2, error: 'Application connection unavailable. Reconnecting.', status: 'ready' })
+        resultErrorMessage(AsyncResult.fail(disconnected(), { previousSuccess: Option.some(AsyncResult.success(2)) })),
+      ).toBe('Application connection unavailable. Reconnecting.')
     }),
   )
 })
 
-describe('useRemoteQuery', () => {
+describe('useRemote', () => {
   function Probe({ slot, request }: { slot: ReturnType<typeof syncSlot>['slot']; request: string | null }) {
-    const query = useRemoteQuery(slot, request)
-    return createElement('p', null, `${query.status}:${query.data ?? ''}`)
+    const remote = useRemote(slot, request)
+    return createElement('p', null, `${remote._tag}:${remoteData(remote) ?? ''}`)
   }
 
   it.effect('renders a new request on its first render, before the slot has selected it', () =>
@@ -108,8 +108,8 @@ describe('useRemoteQuery', () => {
       const registry = AtomRegistry.make()
       registry.set(slot.requestAtom, 'A')
       // Static rendering runs no effects: whatever shows here is what the first render of a scope change shows.
-      expect(render(registry, createElement(Probe, { slot, request: 'B' }))).toBe('<p>ready:value:B</p>')
-      expect(render(registry, createElement(Probe, { slot, request: null }))).toBe('<p>loading:</p>')
+      expect(render(registry, createElement(Probe, { slot, request: 'B' }))).toBe('<p>Ready:value:B</p>')
+      expect(render(registry, createElement(Probe, { slot, request: null }))).toBe('<p>Loading:</p>')
       registry.dispose()
     }),
   )
@@ -123,7 +123,7 @@ describe('useRemoteQuery', () => {
           [slot.resultAtom, AsyncResult.success('seeded')],
         ],
       })
-      expect(render(registry, createElement(Probe, { slot, request: 'A' }))).toBe('<p>ready:seeded</p>')
+      expect(render(registry, createElement(Probe, { slot, request: 'A' }))).toBe('<p>Ready:seeded</p>')
       registry.dispose()
     }),
   )

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import type { WorkspaceProjectReadPage } from '@/shared/schemas/workspace-store.js'
 
 import type { WorkspaceRequest } from '../lib.js'
@@ -19,13 +20,14 @@ export function useNewChatProjectPicker(selectedProject: ProjectItem | null, ena
     [projectCursor],
   )
   const projects = useNewChatProjects(enabled ? projectListRequest : null)
+  const projectsPage = remoteData(projects.remote)
   const registeredProjects = useMemo(() => {
     const byId = new Map<string, ProjectItem>()
-    for (const candidate of [...priorProjectPages, ...(projects.data?.items ?? [])]) {
+    for (const candidate of [...priorProjectPages, ...(projectsPage?.items ?? [])]) {
       if (!candidate.isScratch && !candidate.isCoach && !candidate.archivedAt) byId.set(candidate.id, candidate)
     }
     return [...byId.values()]
-  }, [priorProjectPages, projects.data])
+  }, [priorProjectPages, projectsPage])
   const pickerProjects = useMemo(() => {
     if (
       !selectedProject ||
@@ -38,7 +40,7 @@ export function useNewChatProjectPicker(selectedProject: ProjectItem | null, ena
   }, [registeredProjects, selectedProject])
 
   function loadMore(): void {
-    const page = projects.data
+    const page = projectsPage
     if (!page?.nextAfterId) return
     setPriorProjectPages(current => {
       const byId = new Map(current.map(candidate => [candidate.id, candidate]))
@@ -50,8 +52,8 @@ export function useNewChatProjectPicker(selectedProject: ProjectItem | null, ena
 
   return {
     projects: pickerProjects,
-    hasMore: Boolean(projects.data?.nextAfterId),
-    error: projects.error,
+    hasMore: Boolean(projectsPage?.nextAfterId),
+    error: remoteErrorMessage(projects.remote),
     refresh: projects.refresh,
     loadMore,
   }

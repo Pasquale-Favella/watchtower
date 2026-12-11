@@ -5,20 +5,20 @@ import { useContext, useLayoutEffect, useMemo } from 'react'
 import * as workspace from '../workspace-atoms.js'
 
 const mutableQueries = [
-  'workspaceStatus',
-  'workspaceProjects',
-  'workspaceProject',
-  'workspaceTasks',
-  'workspaceTask',
-  'workspaceTaskSnapshot',
-  'workspaceNativeAgentSessions',
-  'workspaceRequests',
-  'workspaceRequestResponses',
-  'workspaceSteerIntents',
-  'workspaceFollowUps',
+  'workspaceStatusSlot',
+  'workspaceProjectsSlot',
+  'workspaceProjectSlot',
+  'workspaceTasksSlot',
+  'workspaceTaskSlot',
+  'workspaceTaskSnapshotSlot',
+  'workspaceNativeAgentSessionsSlot',
+  'workspaceRequestsSlot',
+  'workspaceRequestResponsesSlot',
+  'workspaceSteerIntentsSlot',
+  'workspaceFollowUpsSlot',
 ] as const
 /** Reread when the window comes back instead of on every poll; see the workspace atoms. */
-const returnQueries = ['workspaceBranches'] as const
+const returnQueries = ['workspaceBranchesSlot'] as const
 const scopedQueries = [...mutableQueries, ...returnQueries]
 /** Each embedded conversation selects its own reads while using the window's event subscription. */
 export function useSideChatQueryScope(): ReadonlyMap<object, object> {

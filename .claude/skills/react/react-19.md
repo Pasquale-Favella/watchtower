@@ -23,7 +23,7 @@ react.dev pages now track 19.3 canary and drop badges: an API whose sandbox pins
 ## How these fit the atom data layer
 
 **Atoms own remote data; React 19 APIs own UI timing.**
-Reads go through feature hooks returning `Remote<V>` (`useRemote`; `useRemoteQuery` is the older `QuerySnapshot` adapter), commands through `useAtomSet(atom, { mode: 'promise' })` pinned with `pinWindowAtom`. Use transitions, Actions and optimistic state to wrap those promise-returning commands, not to fetch.
+Reads go through feature hooks returning `Remote<V>` (`useRemote`), commands through `useAtomSet(atom, { mode: 'promise' })` pinned with `pinWindowAtom`. Use transitions, Actions and optimistic state to wrap those promise-returning commands, not to fetch.
 **Why:** a second fetch path (`use(fetch())`, router loader, effect + state) does not see `store:changed` invalidation and shows stale data.
 Lint: `import-x/no-restricted-paths` + `no-restricted-syntax` keep atoms out of `.tsx`; the rest is by hand.
 

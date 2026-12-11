@@ -7,7 +7,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { QueryErrorNotice } from '../src/renderer/components/blocks/QueryErrorNotice.js'
+import { RemoteNotice } from '../src/renderer/components/blocks/RemoteBoundary.js'
 import { TooltipProvider } from '../src/renderer/components/ui/tooltip.js'
 import { overviewSlot } from '../src/renderer/features/overview/overview-atoms.js'
 import { OverviewView } from '../src/renderer/features/overview/OverviewView.js'
@@ -113,7 +113,7 @@ function renderWithRetainedQueryError<Request, Value, Error>(
   }
 }
 
-describe('QueryErrorNotice', () => {
+describe('remote error notices', () => {
   it('renders the actual Overview payload and a nonblocking error after a failed refresh', () => {
     const markup = renderFailedOverview(payload)
     expect(markup).toContain('Total spend')
@@ -134,7 +134,14 @@ describe('QueryErrorNotice', () => {
         'main',
         null,
         createElement('section', null, 'Previously loaded analytics'),
-        createElement(QueryErrorNotice, { error: 'Refresh failed', hasData: true }),
+        createElement(RemoteNotice, {
+          remote: {
+            _tag: 'Ready',
+            data: null,
+            refreshing: false,
+            staleError: { kind: 'failed', message: 'Refresh failed' },
+          },
+        }),
       ),
     )
 
@@ -146,12 +153,27 @@ describe('QueryErrorNotice', () => {
 
   it('keeps the blocking alert for an error before the first payload', () => {
     const markup = renderToStaticMarkup(
-      createElement(QueryErrorNotice, { error: 'Unable to load data', hasData: false }),
+      createElement(RemoteNotice, {
+        remote: { _tag: 'Failed', error: { kind: 'failed', message: 'Unable to load data' } },
+      }),
     )
 
     expect(markup).toContain('role="alert"')
     expect(markup).toContain('Unable to load data')
     expect(markup).not.toContain('role="status"')
+  })
+
+  it('reads a failed read as a failed refresh while content from earlier reads stays on screen', () => {
+    const markup = renderToStaticMarkup(
+      createElement(RemoteNotice, {
+        remote: { _tag: 'Failed', error: { kind: 'failed', message: 'Unable to load data' } },
+        stale: true,
+      }),
+    )
+
+    expect(markup).toContain('role="status"')
+    expect(markup).toContain('Refresh failed: Unable to load data')
+    expect(markup).not.toContain('role="alert"')
   })
 
   it('keeps detected providers visible with a nonblocking refresh error', () => {

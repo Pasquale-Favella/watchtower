@@ -152,8 +152,7 @@ The renderer side of the same rules (ADR 0036; details in
 `.claude/skills/react/effect-atoms.md`):
 
 - A remote read reaches components as `Remote<V>` (`Loading | Ready | Failed`),
-  rendered with `<RemoteBoundary>`; `QuerySnapshot`/`useRemoteQuery` is the
-  older adapter.
+  rendered with `<RemoteBoundary>` or `<RemoteNotice>`.
 - Invalidation is by reactivity key (`Reactivity.invalidate`,
   `Reactivity.mutation`) in the window runtime, never a React revision counter.
 - Commands are `runtime.fn` atoms; pending comes from `waiting`.

@@ -6,6 +6,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import type { HarnessAuthResponse } from '@/shared/schemas/harness-auth.js'
 import { type HarnessDriver, harnessDriverInfo } from '@/shared/schemas/harness-drivers.js'
 
@@ -52,8 +53,8 @@ export function HarnessAuthSection({
   // The copy result is a passing notice: it returns to the idle label after a moment, whether it worked or not.
   const { state: copy, show: showCopy } = useCopyResultNotice(COPIED_MS)
 
-  const auth = store.state.data
-  const loadError = store.state.error
+  const auth = remoteData(store.state)
+  const loadError = remoteErrorMessage(store.state)
   const interaction = auth?.interaction ?? null
   const active = isAuthActive(auth)
   const methods = auth?.methods ?? []

@@ -3,8 +3,8 @@ import * as Layer from 'effect/Layer'
 import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { ConversationId } from '@/shared/schemas/workspace.js'
 
@@ -18,12 +18,12 @@ import type { NewChatDraftEvent } from './new-chat-machine.js'
 import { dispatchNewChatDraft, type NewChatDraftStorage, readNewChatDraft } from './new-chat-state.js'
 
 const queryOptions = (selectionId: string) => ({ serializationKey: selectionId })
-export const newChatProjects = createRpcQuerySlot({
+export const newChatProjectsSlot = createRpcQuerySlot({
   key: workspaceQueryKey,
   query: (request: WorkspaceRequest<'workspace:listProjects'>, selectionId: string) =>
     ApplicationClient.query('workspace:listProjects', request, queryOptions(selectionId)),
 })
-export const newChatProject = createRpcQuerySlot({
+export const newChatProjectSlot = createRpcQuerySlot({
   key: workspaceQueryKey,
   query: (request: WorkspaceRequest<'workspace:getProject'>, selectionId: string) =>
     ApplicationClient.query('workspace:getProject', request, queryOptions(selectionId)),

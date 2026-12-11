@@ -4,12 +4,12 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { useCallback, useContext, useEffect } from 'react'
 
 import { updateWorkspaceDraftAtom } from '@/renderer/features/workspace/drafts/draft-atoms.js'
-import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
+import { pinWindowAtom, resultErrorMessage, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { ConversationId } from '@/shared/schemas/workspace.js'
 
-import { retainWorkspaceQuery } from '../workspace-atoms.js'
 import { workspaceQueryKey, type WorkspaceRequest } from '../lib.js'
+import { retainWorkspaceQuery } from '../workspace-atoms.js'
 import {
   clearCoachNewChatDraftIfUnchangedAtom,
   clearConversationDraftIfUnchangedAtom,
@@ -18,17 +18,17 @@ import {
   ensureCoachProjectAtom,
   ensureScratchProjectAtom,
   newChatDraftAtom,
-  newChatProject,
-  newChatProjects,
+  newChatProjectSlot,
+  newChatProjectsSlot,
   saveConversationComposerPreferenceAtom,
   updateNewChatDraftAtom,
 } from './new-chat-atoms.js'
 import { NEW_CHAT_DRAFT_MAX_LENGTH } from './new-chat-state.js'
 
 export function useNewChatProjects(request: WorkspaceRequest<'workspace:listProjects'> | null) {
-  const query = useRemoteQuery(newChatProjects, request, workspaceQueryKey)
-  const refresh = useAtomSet(newChatProjects.refreshAtom)
-  return { ...query, refresh: () => refresh(undefined) }
+  const remote = useRemote(newChatProjectsSlot, request, undefined, workspaceQueryKey)
+  const refresh = useAtomSet(newChatProjectsSlot.refreshAtom)
+  return { remote, refresh: () => refresh(undefined) }
 }
 
 export function useNewChatProject(request: WorkspaceRequest<'workspace:getProject'> | null) {
@@ -37,9 +37,9 @@ export function useNewChatProject(request: WorkspaceRequest<'workspace:getProjec
   // Retained so workspace commands and the fallback poll refresh it like the other project reads.
   useEffect(() => {
     if (!active) return
-    return retainWorkspaceQuery(registry, newChatProject)
+    return retainWorkspaceQuery(registry, newChatProjectSlot)
   }, [registry, active])
-  return useRemoteQuery(newChatProject, request, workspaceQueryKey)
+  return useRemote(newChatProjectSlot, request, undefined, workspaceQueryKey)
 }
 
 function useNewChatCommand(atom: typeof ensureScratchProjectAtom) {
@@ -51,7 +51,7 @@ function useNewChatCommand(atom: typeof ensureScratchProjectAtom) {
     execute: () => execute(undefined),
     pending: result.waiting,
     data: Option.getOrNull(AsyncResult.value(result)),
-    error: querySnapshot(result).error,
+    error: resultErrorMessage(result),
   }
 }
 

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import type { PromptAttachment, PromptContextSearchResult } from '@/shared/schemas/prompt-context.js'
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
@@ -143,9 +144,10 @@ export function usePromptMenu({
     return connectionId || hasSkillReference ? { ...shared, kind: 'command' as const, query: '' } : null
   }, [query, projectId, checkoutId, connectionId, taskId, conversationId, hasSkillReference])
   const search = usePromptContextSearch(request)
+  const searchData = remoteData(search)
   const promptSkills = useMemo(() => {
     const skills = new Map<string, { readonly name: string; readonly label: string; readonly description?: string }>()
-    for (const item of search.data?.items ?? []) {
+    for (const item of searchData?.items ?? []) {
       if (item.kind === 'skill' || item.kind === 'providerSkill')
         skills.set(item.label.toLocaleLowerCase(), {
           name: item.label,
@@ -161,12 +163,12 @@ export function usePromptMenu({
       if (!skills.has(key)) skills.set(key, { name, label: name })
     }
     return [...skills.values()]
-  }, [search.data?.items, attachmentItems])
+  }, [searchData?.items, attachmentItems])
   const promptCommands = useMemo(
     () => [
       ...new Set([
         ...(nativeCommands ?? []).map(command => command.name),
-        ...(search.data?.items ?? [])
+        ...(searchData?.items ?? [])
           .filter(item => item.kind === 'command' || item.kind === 'providerCommand')
           .map(item => item.label),
         ...attachmentItems
@@ -176,7 +178,7 @@ export function usePromptMenu({
           ),
       ]),
     ],
-    [nativeCommands, attachmentItems, search.data?.items],
+    [nativeCommands, attachmentItems, searchData?.items],
   )
   const promptStart = (query?.start ?? 1) === 0
   const sourceRows: PromptMenuRow[] = []
@@ -236,7 +238,7 @@ export function usePromptMenu({
       }
     }
   }
-  for (const entry of search.data?.items ?? []) {
+  for (const entry of searchData?.items ?? []) {
     if (query?.kind === 'skill' && entry.kind !== 'skill' && entry.kind !== 'providerSkill') continue
     if (query?.kind === 'pullRequest' && entry.kind !== 'pullRequest') continue
     if (query?.kind === 'command' && !['skill', 'providerSkill', 'command', 'providerCommand'].includes(entry.kind))
@@ -293,8 +295,9 @@ export function usePromptMenu({
   if (query?.kind === 'skill') searchStatus = 'No skills found for this agent or checkout.'
   else if (query?.kind === 'pullRequest') searchStatus = 'No pull requests found for this checkout.'
   else if (query?.kind === 'command') searchStatus = 'No skills or commands found for this agent or checkout.'
-  if (search.error) searchStatus = search.error
-  else if (query !== trigger || search.status === 'loading') {
+  const searchError = remoteErrorMessage(search)
+  if (searchError) searchStatus = searchError
+  else if (query !== trigger || search._tag === 'Loading') {
     if (trigger?.kind === 'file') searchStatus = 'Searching workspace files…'
     else if (trigger?.kind === 'pullRequest') searchStatus = 'Searching pull requests…'
     else if (trigger?.kind === 'skill') searchStatus = 'Searching agent skills…'
@@ -305,9 +308,9 @@ export function usePromptMenu({
     setActive(0)
   })
   /** True once the shown rows answer the current trigger, so arrows, Enter and Tab act on them. */
-  const suggestionsReady = trigger !== null && query === trigger && search.status !== 'loading' && items.length > 0
+  const suggestionsReady = trigger !== null && query === trigger && search._tag !== 'Loading' && items.length > 0
   /** True while the trigger's search has not answered yet; a send waits for it. */
-  const searching = trigger !== null && (query !== trigger || search.status === 'loading')
+  const searching = trigger !== null && (query !== trigger || search._tag === 'Loading')
 
   function closeMenu(): void {
     dismissedRef.current = null

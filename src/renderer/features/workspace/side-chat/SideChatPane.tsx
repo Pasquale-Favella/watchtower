@@ -16,9 +16,12 @@ import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import type { SideChatBinding } from '@/shared/schemas/workspace-side-chats.js'
 
 import { isRunActive } from '../composer/composer-state.js'
+import { WorkspaceComposer } from '../composer/WorkspaceComposer.js'
+import { WorkspaceConversation } from '../conversation/WorkspaceConversation.js'
 import {
   useWorkspaceNativeAgentSessions,
   useWorkspacePendingRequests,
@@ -27,8 +30,6 @@ import {
 } from '../hooks.js'
 import { firstPendingRequest } from '../requests/request-drawer-state.js'
 import { TimelineRoutesContext } from '../timeline/timeline-routes.js'
-import { WorkspaceComposer } from '../composer/WorkspaceComposer.js'
-import { WorkspaceConversation } from '../conversation/WorkspaceConversation.js'
 import {
   useBringBackSideChat,
   useDeleteSideChat,
@@ -65,13 +66,15 @@ export function SideChatPane(props: SideChatPaneProps): React.JSX.Element {
         This side chat was deleted.
       </p>
     )
-  if (binding.error)
+  const bindingError = remoteErrorMessage(binding.remote)
+  const bindingData = remoteData(binding.remote)
+  if (bindingError)
     return (
       <p role="alert" className="text-destructive p-4 text-sm">
-        {binding.error}
+        {bindingError}
       </p>
     )
-  if (!binding.data)
+  if (!bindingData)
     return (
       <div className="p-4">
         <LoadingRegion label="Loading side chat..." className="max-w-chat mx-auto flex flex-col gap-3">
@@ -82,7 +85,7 @@ export function SideChatPane(props: SideChatPaneProps): React.JSX.Element {
     )
   return (
     <WorkspaceQueryScopeContext value={scope}>
-      <SideChatContent {...props} binding={binding.data} />
+      <SideChatContent {...props} binding={bindingData} />
     </WorkspaceQueryScopeContext>
   )
 }
@@ -98,42 +101,43 @@ function SideChatContent({
   parentBusy = false,
 }: SideChatPaneProps & { readonly binding: SideChatBinding }): React.JSX.Element {
   const detail = useWorkspaceTask({ taskId: binding.taskId, options: { limit: 30 } })
+  const detailData = remoteData(detail)
   const snapshot = useWorkspaceTaskSnapshot({ taskId: binding.taskId, runLimit: 100 })
+  const snapshotData = remoteData(snapshot)
   const nativeSessions = useWorkspaceNativeAgentSessions({ taskId: binding.taskId, options: { limit: 50 } })
-  const sessionIdsByRunId = new Map(snapshot.data?.runs.map(run => [run.id, run.sessionId ?? null] as const) ?? [])
-  const runContextsByRunId = new Map(
-    snapshot.data?.runContexts?.map(context => [context.runId, context] as const) ?? [],
-  )
-  const sideBusy = snapshot.data?.runs.some(isRunActive) ?? false
-  const completed = snapshot.data?.runs.some(run => run.status === 'completed') ?? false
+  const sessionIdsByRunId = new Map(snapshotData?.runs.map(run => [run.id, run.sessionId ?? null] as const) ?? [])
+  const runContextsByRunId = new Map(snapshotData?.runContexts?.map(context => [context.runId, context] as const) ?? [])
+  const sideBusy = snapshotData?.runs.some(isRunActive) ?? false
+  const completed = snapshotData?.runs.some(run => run.status === 'completed') ?? false
   const back = useBringBackSideChat(binding.id)
   const remove = useDeleteSideChat()
   useErrorToast(`workspace:side-chat:${binding.id}:bring-back`, "Couldn't bring back side chat", back.error)
   useErrorToast(`workspace:side-chat:${binding.id}:delete`, "Couldn't delete side chat", remove.error)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-  const runContext = snapshot.data?.runContexts?.find(context => context.conversationId === binding.conversationId)
+  const runContext = snapshotData?.runContexts?.find(context => context.conversationId === binding.conversationId)
   const promptCommands =
-    nativeSessions.data?.items
-      .filter(session => session.conversationId === binding.conversationId)
+    remoteData(nativeSessions)
+      ?.items.filter(session => session.conversationId === binding.conversationId)
       .flatMap(session => session.capabilities?.commands?.map(command => command.name) ?? []) ?? []
   const bringBackReason = parentBusy
     ? 'Available when the main chat is idle.'
     : !completed || sideBusy
       ? 'Available after a finished reply.'
       : null
-  const title = detail.data?.task.title ?? binding.title
+  const title = detailData?.task.title ?? binding.title
   const pendingQuery = useMemo(() => firstPendingRequest(binding.taskId), [binding.taskId])
   const pending = useWorkspacePendingRequests(pendingQuery)
-  const pendingRequestKind = (pending.data?.items ?? []).some(item => item.request.kind === 'approval')
+  const pendingData = remoteData(pending)
+  const pendingRequestKind = (pendingData?.items ?? []).some(item => item.request.kind === 'approval')
     ? 'approval'
-    : (pending.data?.items ?? []).some(item => item.request.kind === 'question')
+    : (pendingData?.items ?? []).some(item => item.request.kind === 'question')
       ? 'question'
       : null
   const timelineRoutes = useMemo(
     () => ({ openDiff: onOpenDiff, runShellCommand: onRunShellCommand }),
     [onOpenDiff, onRunShellCommand],
   )
-  const tabState = sideChatTabState({ runs: snapshot.data?.runs ?? [], pendingRequestKind })
+  const tabState = sideChatTabState({ runs: snapshotData?.runs ?? [], pendingRequestKind })
   // The pane publishes its tab title and state, so the tab strip and the main chat read them without a query of their own.
   usePublishSideChatTab(binding.id, title, tabState)
   useSideChatTitleRefresh(binding.parentTaskId, title)
@@ -182,9 +186,9 @@ function SideChatContent({
           Brought back. The main chat gets this side chat with your next message.
         </p>
       )}
-      {detail.error && (
+      {remoteErrorMessage(detail) && (
         <p role="alert" className="text-destructive p-3 text-sm">
-          {detail.error}
+          {remoteErrorMessage(detail)}
         </p>
       )}
       <div className="min-h-0 flex-1 overflow-hidden [&>section]:h-full">
@@ -196,7 +200,7 @@ function SideChatContent({
             promptCommands={promptCommands}
             workspacePath={runContext?.workspacePath}
             onOpenFile={onOpenFile}
-            scope={detail.data ? { projectId: detail.data.task.projectId, checkoutId: binding.checkoutId } : undefined}
+            scope={detailData ? { projectId: detailData.task.projectId, checkoutId: binding.checkoutId } : undefined}
             leading={
               <div className="text-muted-foreground flex items-center gap-2 px-3 py-2 text-[11px]">
                 <span className="bg-border h-px flex-1" />
@@ -208,12 +212,12 @@ function SideChatContent({
           />
         </TimelineRoutesContext>
       </div>
-      {detail.data && (
+      {detailData && (
         <WorkspaceComposer
           embedded
           onOpenFile={onOpenFile}
           key={binding.conversationId}
-          task={detail.data.task}
+          task={detailData.task}
           conversationId={binding.conversationId}
         />
       )}

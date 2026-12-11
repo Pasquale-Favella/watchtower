@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 import type { AgentRequest, AgentRequestDecision } from '@/shared/schemas/execution.js'
 import type { ConversationId, TaskId } from '@/shared/schemas/workspace.js'
@@ -22,14 +23,6 @@ import {
   type WorkspaceRequest,
   type WorkspaceResult,
 } from '../hooks.js'
-import { requestIsCurrent, requestResponseState, type ResponseDeliveryState } from './request-controls.js'
-import {
-  approvalActions,
-  firstPendingRequest,
-  orderRequestsForDrawer,
-  PENDING_REQUEST_PAGE_SIZE,
-} from './request-drawer-state.js'
-import { RequestToolDetails } from './request-tool-details.js'
 import { QuestionForm } from './QuestionForm.js'
 import {
   DeliveryStatus,
@@ -40,6 +33,14 @@ import {
   RequestCardIdentity,
 } from './request-card.js'
 import { useRequestCard } from './request-card-context.js'
+import { requestIsCurrent, requestResponseState, type ResponseDeliveryState } from './request-controls.js'
+import {
+  approvalActions,
+  firstPendingRequest,
+  orderRequestsForDrawer,
+  PENDING_REQUEST_PAGE_SIZE,
+} from './request-drawer-state.js'
+import { RequestToolDetails } from './request-tool-details.js'
 
 const PAGE_SIZE = PENDING_REQUEST_PAGE_SIZE
 
@@ -101,40 +102,36 @@ function WorkspaceRequestsView({
   const [earlierResponses, setEarlierResponses] = useState<ResponseItem[]>([])
   const snapshotQuery = useWorkspaceTaskSnapshot(snapshotRequest(taskId))
   const pendingQuery = useWorkspacePendingRequests(pendingRequest)
+  const pendingData = remoteData(pendingQuery)
   const responseQuery = useWorkspaceRequestResponses(responseRequest)
+  const responseData = remoteData(responseQuery)
   const respond = useRespondToRuntimeRequest()
   const [localDelivery, setLocalDelivery] = useState<Record<string, ResponseDeliveryState>>({})
   const responding = useRef(new Set<string>())
 
-  const snapshot = snapshotQuery.data
+  const snapshot = remoteData(snapshotQuery)
   const runContexts = snapshot?.runContexts ?? []
   const pendingItems = useMemo(() => {
     const byIdentity = new Map<string, PendingRequest>()
-    for (const item of [...earlierPending, ...(pendingQuery.data?.items ?? [])]) {
+    for (const item of [...earlierPending, ...(pendingData?.items ?? [])]) {
       if (item.taskId === taskId) byIdentity.set(requestKey(item.request), item)
     }
     return [...byIdentity.values()]
-  }, [earlierPending, pendingQuery.data?.items, taskId])
+  }, [earlierPending, pendingData?.items, taskId])
   const visibleRequests = pendingItems.filter(
     item =>
       runContexts.some(context => context.runId === item.runId && context.conversationId === conversationId) ||
       !runContexts.some(context => context.runId === item.runId),
   )
-  const responses = useMemo(() => {
-    const byCommand = new Map<string, ResponseRecord>()
-    for (const response of [
-      ...(snapshot?.requestResponses ?? []),
-      ...earlierResponses,
-      ...(responseQuery.data?.items ?? []),
-    ]) {
-      byCommand.set(response.commandId, response)
-    }
-    return [...byCommand.values()]
-  }, [earlierResponses, responseQuery.data?.items, snapshot?.requestResponses])
-  const responseTruncated = Boolean(snapshot?.requestResponseSummary?.truncated || responseQuery.data?.truncated)
+  const byCommand = new Map<string, ResponseRecord>()
+  for (const response of [...(snapshot?.requestResponses ?? []), ...earlierResponses, ...(responseData?.items ?? [])]) {
+    byCommand.set(response.commandId, response)
+  }
+  const responses = [...byCommand.values()]
+  const responseTruncated = Boolean(snapshot?.requestResponseSummary?.truncated || responseData?.truncated)
   const runCoverageTruncated = Boolean(snapshot?.runCoverage?.truncated)
-  const requestHistoryTruncated = Boolean(pendingQuery.data?.hasMore)
-  const responseHistoryHasMore = responseQuery.data?.nextAfterPosition !== null
+  const requestHistoryTruncated = Boolean(pendingData?.hasMore)
+  const responseHistoryHasMore = responseData?.nextAfterPosition !== null
   const visibleResponses = responses.filter(response =>
     runContexts.some(context => context.runId === response.runId && context.conversationId === conversationId),
   )
@@ -160,33 +157,39 @@ function WorkspaceRequestsView({
   }
 
   const showOlderRequests = () => {
-    const nextAfterSequence = pendingQuery.data?.nextAfterSequence
+    const nextAfterSequence = pendingData?.nextAfterSequence
     if (nextAfterSequence === null || nextAfterSequence === undefined) return
-    setEarlierPending(current => [...current, ...(pendingQuery.data?.items ?? [])])
+    setEarlierPending(current => [...current, ...(pendingData?.items ?? [])])
     setPendingRequest({ taskId, afterSequence: nextAfterSequence, limit: PAGE_SIZE })
   }
   const showOlderResponses = () => {
-    const nextAfterPosition = responseQuery.data?.nextAfterPosition
+    const nextAfterPosition = responseData?.nextAfterPosition
     if (nextAfterPosition === null || nextAfterPosition === undefined) return
-    setEarlierResponses(current => [...current, ...(responseQuery.data?.items ?? [])])
+    setEarlierResponses(current => [...current, ...(responseData?.items ?? [])])
     setResponseRequest({ taskId, options: { afterPosition: nextAfterPosition, limit: PAGE_SIZE } })
   }
 
-  if (snapshotQuery.error || pendingQuery.error || responseQuery.error) {
+  if (remoteErrorMessage(snapshotQuery) || remoteErrorMessage(pendingQuery) || remoteErrorMessage(responseQuery)) {
     return (
       <Drawer>
         <p role="alert" className="text-destructive text-sm">
           Could not load request state. Responses are unavailable until the authoritative reads succeed.
         </p>
-        {snapshotQuery.error && <p className="text-muted-foreground mt-1 text-xs">Task snapshot read failed.</p>}
-        {pendingQuery.error && <p className="text-muted-foreground mt-1 text-xs">Pending request read failed.</p>}
-        {responseQuery.error && <p className="text-muted-foreground mt-1 text-xs">Response history read failed.</p>}
+        {remoteErrorMessage(snapshotQuery) && (
+          <p className="text-muted-foreground mt-1 text-xs">Task snapshot read failed.</p>
+        )}
+        {remoteErrorMessage(pendingQuery) && (
+          <p className="text-muted-foreground mt-1 text-xs">Pending request read failed.</p>
+        )}
+        {remoteErrorMessage(responseQuery) && (
+          <p className="text-muted-foreground mt-1 text-xs">Response history read failed.</p>
+        )}
       </Drawer>
     )
   }
 
   // Nothing is shown until the authoritative reads land, so the composer does not jump on every load.
-  if (!snapshot || !pendingQuery.data || !responseQuery.data) return null
+  if (!snapshot || !pendingData || !responseData) return null
 
   const unsettledResponses = visibleResponses.filter(response =>
     ['pending', 'failed', 'uncertain'].includes(response.state),
@@ -203,7 +206,7 @@ function WorkspaceRequestsView({
 
   const deliveryFor = (item: PendingRequest): ResponseDeliveryState | null => {
     const historyState = requestResponseState(
-      [...earlierResponses, ...(responseQuery.data?.items ?? [])],
+      [...earlierResponses, ...(responseData?.items ?? [])],
       item.runId,
       item.request.generation,
       item.request.requestId,

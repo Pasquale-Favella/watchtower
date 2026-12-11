@@ -29,6 +29,7 @@ import { useOpenProvidersSettings } from '@/renderer/features/updates/use-provid
 import { useSettingsUpdatesStore } from '@/renderer/features/updates/use-update-status-store'
 import { pinWindowAtom } from '@/renderer/platform/hooks/use-remote-query'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast'
+import { remoteData } from '@/renderer/platform/lib/remote'
 import type { HarnessKind } from '@/shared/schemas/harness-settings.js'
 
 /** Keeps a manual check's spinner visible long enough to notice when the check itself returns instantly. */
@@ -53,8 +54,8 @@ export function useSidebarUpdatesStore() {
   const clearRun = useAtomSet(clearUpdateRunAtom)
   const [harnessChecking, setHarnessChecking] = useState(false)
 
-  const settingsView = harnessSettings.settings.data
-  const maintenanceRows = maintenance.rows.data
+  const settingsView = remoteData(harnessSettings.settings)
+  const maintenanceRows = remoteData(maintenance.rows)
   const entries = useMemo(
     () => mergeHarnessEntries({ settings: settingsView, rows: harnessRows, maintenance: maintenanceRows }),
     [settingsView, harnessRows, maintenanceRows],
@@ -164,8 +165,8 @@ export function useHarnessUpdatePillStore() {
   const state = useAtomValue(harnessPillStateAtom)
   const dismiss = useAtomSet(dismissHarnessPillAtom)
   const openProviders = useOpenProvidersSettings()
-  const rows = maintenance.rows.data
-  const settingsView = harnessSettings.settings.data
+  const rows = remoteData(maintenance.rows)
+  const settingsView = remoteData(harnessSettings.settings)
   const names = useMemo(() => {
     const entries: [HarnessKind, string][] = []
     for (const [kind, settings] of Object.entries(settingsView?.instances ?? {})) {

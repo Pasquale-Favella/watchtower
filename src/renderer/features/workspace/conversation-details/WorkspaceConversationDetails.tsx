@@ -13,9 +13,11 @@ import {
 } from '@/renderer/components/ui/dropdown-menu'
 import { PopoverContent } from '@/renderer/components/ui/popover'
 import { ScrollArea } from '@/renderer/components/ui/scroll-area'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { currentConversationRuns, isRunActive } from '../composer/composer-state.js'
+import { useWorkspaceTaskSnapshot } from '../hooks.js'
 import {
   ConversationDetailsDelegations,
   ConversationDetailsSections,
@@ -24,7 +26,6 @@ import {
   ConversationDetailsWorkspace,
 } from './conversation-details.js'
 import type { ConversationDetailsTarget } from './conversation-details-context.js'
-import { useWorkspaceTaskSnapshot } from '../hooks.js'
 import { CONVERSATION_DETAILS_ITEMS, useConversationDetailsItems } from './use-conversation-details-items.js'
 import type { ConversationDetailsMode } from './use-conversation-details-layout.js'
 
@@ -83,8 +84,9 @@ export function WorkspaceConversationDetails({
   // The popover opens where the inline card sits, at the conversation's top-right, rather than under the header toggle.
   const popoverAnchor = useRef<HTMLDivElement>(null)
   const snapshot = useWorkspaceTaskSnapshot(taskId ? { taskId, runLimit: 100 } : null)
+  const snapshotData = remoteData(snapshot)
   const runs = conversationId
-    ? currentConversationRuns(snapshot.data?.runs ?? [], snapshot.data?.runContexts ?? [], conversationId)
+    ? currentConversationRuns(snapshotData?.runs ?? [], snapshotData?.runContexts ?? [], conversationId)
     : []
 
   const menuItems = (
@@ -136,16 +138,16 @@ export function WorkspaceConversationDetails({
             <ConversationDetailsSections
               target={target}
               visible={items.visible}
-              activeRun={Boolean(taskId && (!snapshot.data || snapshot.error || runs.some(isRunActive)))}
+              activeRun={Boolean(taskId && (!snapshotData || remoteErrorMessage(snapshot) || runs.some(isRunActive)))}
             >
               <ConversationDetailsWorkspace />
               <ConversationDetailsVersionControl />
               <ConversationDetailsSideChats />
               <ConversationDetailsDelegations />
             </ConversationDetailsSections>
-            {snapshot.error && (
+            {remoteErrorMessage(snapshot) && (
               <p role="alert" className="text-destructive px-4.5 py-2 text-xs">
-                {snapshot.error}
+                {remoteErrorMessage(snapshot)}
               </p>
             )}
             {children ? <DetailsSection label="Conversations">{children}</DetailsSection> : null}

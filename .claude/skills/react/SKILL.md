@@ -43,7 +43,7 @@ Only the last branch is an Effect, and `.tsx` files may not contain one (`watcht
 
 ## Non-negotiable rules
 
-1. **Components consume feature store hooks.** A `.tsx` file never imports `@effect/atom-react`, atoms, the registry, `useRemote` / `useRemoteQuery` or RPC clients. Those live in `.ts` hook modules (`use-*-store.ts`, `*-hooks.ts`, `hooks.ts`). Enforced by lint and `tests/lint-boundaries.test.ts`. See ADR 0036.
+1. **Components consume feature store hooks.** A `.tsx` file never imports `@effect/atom-react`, atoms, the registry, `useRemote` or RPC clients. Those live in `.ts` hook modules (`use-*-store.ts`, `*-hooks.ts`, `hooks.ts`). Enforced by lint and `tests/lint-boundaries.test.ts`. See ADR 0036.
 2. **Never mirror.** Do not copy an atom value, query result or prop into `useState` and keep it in sync with an Effect. Derive it in render or in a derived atom.
 3. **Store ids, derive objects.** `selectedId` in state, `items.find(...)` in render.
 4. **One status union, not parallel booleans.** `isLoading` + `error` + `data` admits impossible states. A read reaches a component as `Remote<V>` (`platform/lib/remote.ts`: `Loading | Ready | Failed`); render it with `<RemoteBoundary>` or match on `_tag`.

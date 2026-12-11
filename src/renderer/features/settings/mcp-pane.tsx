@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { PaneHeader } from '@/renderer/features/settings/pane-parts'
 import { useMcpCopyNotice } from '@/renderer/features/settings/use-mcp-copy-notice'
 import { useSettingsMcpStore } from '@/renderer/features/settings/use-settings-store'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import type { LedgerMcpStartupMode } from '@/shared/schemas/ledger-mcp.js'
 
 const STARTUP_OPTIONS: Array<{ value: LedgerMcpStartupMode; label: string }> = [
@@ -25,7 +26,8 @@ export function McpPane(): JSX.Element {
     clearConnection,
     regenerateToken: regenerateTokenCommand,
   } = useSettingsMcpStore()
-  const { data: status, error: statusError } = statusQuery
+  const status = remoteData(statusQuery)
+  const statusError = remoteErrorMessage(statusQuery)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { copied, flash: flashCopied, clear: clearCopied } = useMcpCopyNotice(clearConnection)

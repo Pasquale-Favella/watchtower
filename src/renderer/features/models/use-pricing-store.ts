@@ -14,7 +14,7 @@ import {
   quickAddPricingCommands,
   unpricedModelsAtom,
 } from '@/renderer/features/models/pricing-atoms'
-import { pinWindowAtom, useRemote, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { pinWindowAtom, useRemote } from '@/renderer/platform/hooks/use-remote-query'
 
 /** Pricing state and commands consumed by the aliases settings pane. */
 export function useAliasPricingStore() {
@@ -25,9 +25,9 @@ export function useAliasPricingStore() {
   }, [registry])
 
   return {
-    aliases: useRemoteQuery(pricingAliasesSlot, PRICING_REQUEST, () => 'aliases'),
-    overrides: useRemoteQuery(pricingOverridesSlot, PRICING_REQUEST, () => 'overrides'),
-    knownModels: useRemoteQuery(pricingKnownModelsSlot, KNOWN_MODELS_REQUEST, () => 'known-models'),
+    aliases: useRemote(pricingAliasesSlot, PRICING_REQUEST, undefined, () => 'aliases'),
+    overrides: useRemote(pricingOverridesSlot, PRICING_REQUEST, undefined, () => 'overrides'),
+    knownModels: useRemote(pricingKnownModelsSlot, KNOWN_MODELS_REQUEST, undefined, () => 'known-models'),
     addAlias: useAtomSet(aliasesPricingCommands.addAliasAtom, { mode: 'promise' }),
     removeAlias: useAtomSet(aliasesPricingCommands.removeAliasAtom, { mode: 'promise' }),
     commandErrors: useAtomValue(pricingCommandErrorsAtom),
@@ -45,9 +45,9 @@ export function useOverridePricingStore() {
   }, [registry])
 
   return {
-    overrides: useRemoteQuery(pricingOverridesSlot, PRICING_REQUEST, () => 'overrides'),
-    aliases: useRemoteQuery(pricingAliasesSlot, PRICING_REQUEST, () => 'aliases'),
-    knownModels: useRemoteQuery(pricingKnownModelsSlot, KNOWN_MODELS_REQUEST, () => 'known-models'),
+    overrides: useRemote(pricingOverridesSlot, PRICING_REQUEST, undefined, () => 'overrides'),
+    aliases: useRemote(pricingAliasesSlot, PRICING_REQUEST, undefined, () => 'aliases'),
+    knownModels: useRemote(pricingKnownModelsSlot, KNOWN_MODELS_REQUEST, undefined, () => 'known-models'),
     setOverride: useAtomSet(pricingPaneCommands.setOverrideAtom, { mode: 'promise' }),
     removeOverride: useAtomSet(pricingPaneCommands.removeOverrideAtom, { mode: 'promise' }),
     commandErrors: useAtomValue(pricingCommandErrorsAtom),

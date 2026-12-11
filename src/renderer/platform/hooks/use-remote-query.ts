@@ -8,7 +8,7 @@ import { RpcClientError } from 'effect/rpc/RpcClientError'
 import { useContext, useEffect } from 'react'
 
 import type { RpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
-import { type Remote, type RemoteError, remoteLoading } from '@/renderer/platform/lib/remote.js'
+import { type Remote, type RemoteError, remoteErrorMessage, remoteLoading } from '@/renderer/platform/lib/remote.js'
 
 export type { Remote, RemoteError } from '@/renderer/platform/lib/remote.js'
 
@@ -60,29 +60,9 @@ export function remoteOf<Value, Error>(result: AsyncResult.AsyncResult<Value, Er
     : { _tag: 'Failed', error: failureError(result) }
 }
 
-/**
- * The older snapshot shape, kept so callers that read `data`/`error`/`status` keep compiling. New code returns a
- * `Remote` and renders it with `RemoteBoundary` or a match on `_tag`.
- */
-export interface QuerySnapshot<Value> {
-  readonly data: Value | null
-  readonly error: string | null
-  readonly status: 'loading' | 'ready'
-}
-
-export function snapshotOf<Value>(remote: Remote<Value>): QuerySnapshot<Value> {
-  switch (remote._tag) {
-    case 'Loading':
-      return { data: null, error: null, status: 'loading' }
-    case 'Failed':
-      return { data: null, error: remote.error.message, status: 'ready' }
-    case 'Ready':
-      return { data: remote.data, error: remote.staleError?.message ?? null, status: 'ready' }
-  }
-}
-
-export function querySnapshot<Value, Error>(result: AsyncResult.AsyncResult<Value, Error>): QuerySnapshot<Value> {
-  return snapshotOf(remoteOf(result))
+/** The displayable message of a failed result (a failed refresh included), or null. */
+export function resultErrorMessage<Value, Error>(result: AsyncResult.AsyncResult<Value, Error>): string | null {
+  return remoteErrorMessage(remoteOf(result))
 }
 
 /**
@@ -123,16 +103,4 @@ export function useRemote<Request, Value, Error>(
   const hold = retain ?? retainForWindow
   useEffect(() => hold(registry, slot, request), [hold, registry, request, slot])
   return request === null ? remoteLoading : remoteOf(result)
-}
-
-/**
- * `useRemote` as the older `QuerySnapshot`, pinned for the window. `key` decides whether the slot's selection is
- * this request; it defaults to the slot's own key.
- */
-export function useRemoteQuery<Request, Value, Error>(
-  slot: RpcQuerySlot<Request, Value, Error>,
-  request: Request | null,
-  key?: (request: Request) => string,
-): QuerySnapshot<Value> {
-  return snapshotOf(useRemote(slot, request, retainForWindow, key))
 }

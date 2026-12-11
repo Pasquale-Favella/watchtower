@@ -8,13 +8,13 @@ import type {
   WorkspacePayloadReference,
 } from '@/shared/schemas/workspace-store.js'
 
+import { nextConversationRequest, type WorkspaceRequest } from '../lib.js'
 import {
   canonicalPayload,
   conversationCatchupRequest,
   decodeConversationPayload,
   mergeConversationItems,
 } from './conversation-view.js'
-import { nextConversationRequest, type WorkspaceRequest } from '../lib.js'
 import {
   createPayloadCache,
   MAX_DISPLAY_PAYLOAD_BYTES,
@@ -39,7 +39,7 @@ export function conversationIdOfInstanceKey(key: string): ConversationId {
   return (JSON.parse(key) as readonly [ConversationId, string])[0]
 }
 
-/** Mirrors querySnapshot's messages, so a read failure reads the same as it did through a query slot. */
+/** Mirrors `remoteErrorOf`'s messages, so a read failure reads the same as it does through a query slot. */
 export function readFailureMessage(error: unknown): string {
   if (error instanceof RpcClientError) return 'Application connection unavailable. Reconnecting.'
   return error instanceof Error ? error.message : 'Unable to load data. Try again.'
