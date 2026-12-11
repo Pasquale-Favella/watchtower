@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 import { RemoteBoundary, RemoteNotice } from '../src/renderer/components/blocks/RemoteBoundary.js'
 import { isolatedCommand } from '../src/renderer/platform/atoms/rpc-command.js'
-import { createRpcQuerySlot } from '../src/renderer/platform/atoms/rpc-query.js'
+import { createRpcQuerySlot, GENERATION_LIMIT } from '../src/renderer/platform/atoms/rpc-query.js'
 import { querySnapshot, remoteOf, useRemoteQuery } from '../src/renderer/platform/hooks/use-remote-query.js'
 import { type Remote, remoteNonNull } from '../src/renderer/platform/lib/remote.js'
 import { describe, expect, it } from './support/effect.js'
@@ -142,6 +142,27 @@ describe('useRemoteQuery', () => {
       registry.set(slot.requestAtom, 'B')
       registry.set(slot.requestAtom, 'A')
       expect(built).toEqual(['A', 'B', 'A'])
+      unmount()
+      registry.dispose()
+    }),
+  )
+
+  it.effect('never reattaches a key to an old member once its generation is evicted', () =>
+    Effect.sync(() => {
+      const { slot, built } = syncSlot()
+      const registry = AtomRegistry.make()
+      // The mounted reader keeps A's first member alive for the whole test.
+      const unmount = registry.mount(slot.resultFor('A'))
+      registry.set(slot.requestAtom, 'A')
+      expect(built).toEqual(['A'])
+
+      // Leave A, then leave more other keys than the slot remembers, so A's generation is evicted.
+      for (let index = 0; index <= GENERATION_LIMIT; index++) registry.set(slot.requestAtom, `key-${index}`)
+      registry.set(slot.requestAtom, 'A')
+
+      expect(built.filter(request => request === 'A')).toHaveLength(2)
+      expect(built.at(-1)).toBe('A')
+      expect(registry.get(slot.resultAtom)).toMatchObject({ _tag: 'Success', value: 'value:A' })
       unmount()
       registry.dispose()
     }),

@@ -63,8 +63,11 @@ function keyedByRequest<Request, A extends object>(make: (request: Request, id: 
   }
 }
 
-/** Keys whose generation a slot remembers; an older key falls back to generation 0, long after its member is gone. */
-const GENERATION_LIMIT = 256
+/**
+ * Keys whose generation a slot remembers. A key without one reads the slot's base generation, and every eviction moves
+ * that base to a new generation, so an evicted key never reads a member it was given before.
+ */
+export const GENERATION_LIMIT = 256
 
 /**
  * A bounded, single-selection slot backed by native AtomRpc query atoms.
@@ -79,10 +82,15 @@ export function createRpcQuerySlot<Request, Value, Error>(
 ): RpcQuerySlot<Request, Value, Error> {
   const generations = new Map<string, number>()
   let nextGeneration = 0
+  let baseGeneration = 0
   const leave = (selection: { readonly key: string }) => {
     generations.delete(selection.key)
     generations.set(selection.key, ++nextGeneration)
-    if (generations.size > GENERATION_LIMIT) generations.delete(generations.keys().next().value ?? selection.key)
+    if (generations.size > GENERATION_LIMIT) {
+      generations.delete(generations.keys().next().value ?? selection.key)
+      // The evicted key may still have a mounted reader holding its old member; a new base keeps it from coming back.
+      baseGeneration = ++nextGeneration
+    }
   }
   const refreshSignals = new WeakMap<object, Atom.Writable<number>>()
   const member = keyedByRequest((request: Request) => {
@@ -93,7 +101,7 @@ export function createRpcQuerySlot<Request, Value, Error>(
     return resultAtom
   })
   const memberAtom = (request: Request, key: string) =>
-    member(request, JSON.stringify([generations.get(key) ?? 0, key]))
+    member(request, JSON.stringify([generations.get(key) ?? baseGeneration, key]))
 
   const makeSelection = (request: Request, key: string): Selection<Request, Value, Error> => ({
     request,
