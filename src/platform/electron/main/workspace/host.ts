@@ -50,13 +50,14 @@ import {
   WorkspaceWorkerSupervisor,
   WorkspaceWorkerSupervisorLive,
 } from '@/platform/electron/main/workspace/supervisor.js'
+import type { DamagedDatabaseInfo } from '@/shared/schemas/damaged-database.js'
 import { type AgentPromptCatalog, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import type { HarnessConnection } from '@/shared/schemas/harness-connections.js'
 import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 import { harnessKindSchema } from '@/shared/schemas/harness-settings.js'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
-import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
+import { WORKSPACE_DATABASE_DAMAGED, WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
 const UNAVAILABLE = 'Workspace execution is unavailable until owned resources are confirmed closed.'
 const isHarnessKind = Schema.is(harnessKindSchema)
@@ -169,6 +170,8 @@ export class WorkspaceHost extends Context.Service<
 export interface WorkspaceHostStatus {
   readonly state: 'not-started' | 'opening' | 'ready' | 'replacing' | 'unavailable' | 'stopped'
   readonly ownerEpoch: number | undefined
+  /** The store file could not be opened because it is damaged; the user moves it aside or restores a backup. */
+  readonly damaged?: DamagedDatabaseInfo
 }
 
 function unavailableStore(message = 'Workspace storage is unavailable.'): WorkspaceStoreError {
@@ -202,6 +205,9 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const executionGate = yield* Semaphore.make(1)
       const eventHighWatermark = yield* SubscriptionRef.make(0)
       const status = yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'not-started', ownerEpoch: undefined })
+      const damaged: DamagedDatabaseInfo = { store: 'workspace', filename: options.filename }
+      const damagedStatus: WorkspaceHostStatus = { state: 'unavailable', ownerEpoch: undefined, damaged }
+      const unavailableStatus: WorkspaceHostStatus = { state: 'unavailable', ownerEpoch: undefined }
       const advanceEventWatermark = (store: WorkspaceStore['Service']) =>
         store.pageEvents(0, 1).pipe(
           Effect.tap(page => SubscriptionRef.update(eventHighWatermark, value => Math.max(value, page.highWatermark))),
@@ -272,10 +278,13 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         })
         const context = yield* Layer.buildWithScope(layer, scope)
         const current = Context.get(context, WorkspaceWorkerSupervisor)
-        if ((yield* SubscriptionRef.get(current.status)).state !== 'ready') {
+        const opened = yield* SubscriptionRef.get(current.status)
+        if (opened.state !== 'ready') {
           yield* Scope.close(scope, Exit.void)
-          yield* SubscriptionRef.set(status, { state: 'unavailable', ownerEpoch: undefined })
-          return yield* unavailableStore()
+          yield* SubscriptionRef.set(status, opened.damaged ? damagedStatus : unavailableStatus)
+          return yield* opened.damaged
+            ? new WorkspaceStoreError({ code: 'database-damaged', message: WORKSPACE_DATABASE_DAMAGED })
+            : unavailableStore()
         }
         // Coach chats are ephemeral: any left by the last app session go before the context is published. A failed
         // sweep keeps the leftover chat (Coach & Skills still shows it and can discard it) instead of failing Workspace.
@@ -297,10 +306,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           const workerStatus = yield* SubscriptionRef.get(current.status)
           const ownerEpoch = yield* SubscriptionRef.get(current.ownerEpoch)
           const state: WorkspaceHostStatus['state'] = workerStatus.state === 'starting' ? 'opening' : workerStatus.state
-          yield* SubscriptionRef.set(status, {
-            state,
-            ownerEpoch,
-          })
+          yield* SubscriptionRef.set(status, workerStatus.damaged ? damagedStatus : { state, ownerEpoch })
         })
         const syncHighWatermark = advanceEventWatermark(current.store)
         yield* Effect.forkIn(
@@ -334,7 +340,18 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                   Effect.tapError(error =>
                     Effect.gen(function* () {
                       openFailure = error
-                      if (!stopped) yield* SubscriptionRef.set(status, { state: 'unavailable', ownerEpoch: undefined })
+                      if (error.code === 'database-damaged')
+                        safeLogOperationalEvent('error', 'workspace.open', {
+                          outcome: 'failed',
+                          code: 'database-damaged',
+                          file: options.filename,
+                          label: 'move the file and its -wal and -shm files aside, or restore a backup',
+                        })
+                      if (!stopped)
+                        yield* SubscriptionRef.set(
+                          status,
+                          error.code === 'database-damaged' ? damagedStatus : unavailableStatus,
+                        )
                     }),
                   ),
                   Effect.exit,

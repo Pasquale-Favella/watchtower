@@ -54,9 +54,13 @@ export const workspaceStoreErrorCodeSchema = Schema.Literals([
   'invalid-transition',
   'invalid-data',
   'database-unavailable',
+  'database-damaged',
   'worker-overloaded',
 ])
 export type WorkspaceStoreErrorCode = Schema.Schema.Type<typeof workspaceStoreErrorCodeSchema>
+
+/** The fixed message of a `database-damaged` store error. The file and the recovery steps travel separately. */
+export const WORKSPACE_DATABASE_DAMAGED = 'The workspace database is damaged and cannot be opened.'
 
 export const AGENT_RUN_BLOCKS_GIT_INITIALIZATION = 'Wait for the agent to finish before initializing Git.'
 export const GIT_INITIALIZATION_IN_PROGRESS = 'Git initialization is already in progress for this checkout.'

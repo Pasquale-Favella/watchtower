@@ -65,6 +65,7 @@ const storeCodes = {
   'invalid-transition': 'conflict',
   'invalid-data': 'invalid-request',
   'database-unavailable': 'unavailable',
+  'database-damaged': 'database-damaged',
   'worker-overloaded': 'unavailable',
 } as const satisfies Record<Store.WorkspaceStoreErrorCode, WorkspaceCode>
 

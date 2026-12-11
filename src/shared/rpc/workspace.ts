@@ -2,6 +2,7 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import * as Checkout from '@/shared/schemas/checkout.js'
+import { damagedDatabaseSchema } from '@/shared/schemas/damaged-database.js'
 import * as PromptContext from '@/shared/schemas/prompt-context.js'
 import {
   agentRunIdSchema,
@@ -35,6 +36,7 @@ const commandId = beginRunFields.commandId.check(Schema.isMaxLength(128))
 
 const workspaceRpcErrorCodeSchema = Schema.Literals([
   'unavailable',
+  'database-damaged',
   'not-found',
   'conflict',
   'stale',
@@ -60,6 +62,7 @@ export type WorkspaceRpcFixedMessageCode = Exclude<WorkspaceRpcErrorCode, 'git-i
 /** The fixed message for each failure code. Paths, causes and native error text never cross this boundary. */
 export const workspaceRpcMessages = {
   unavailable: 'Workspace is unavailable.',
+  'database-damaged': Store.WORKSPACE_DATABASE_DAMAGED,
   'not-found': 'Workspace record was not found.',
   conflict: 'Workspace command conflicts with existing state.',
   stale: 'Workspace command is stale.',
@@ -102,6 +105,8 @@ export const workspaceStatusSchema = Schema.Struct({
   state: Schema.Literals(['not-started', 'opening', 'ready', 'replacing', 'unavailable', 'stopped']),
   ownerEpoch: Schema.NullOr(Store.workerEpochSchema),
   highWatermark: Store.workspaceEventPageSchema.fields.highWatermark,
+  /** Present while the store cannot open because its file is damaged: the file to move aside or restore. */
+  damaged: Schema.optional(damagedDatabaseSchema),
 })
 
 /** Snapshot pages share one throughSequence; Events pages advance to later fixed watermarks.

@@ -147,7 +147,9 @@ import { ApplicationRpcGroup, BeaconRpcGroup, PanelRpcGroup } from '@/shared/rpc
 import { CheckoutInspectionRpcError } from '@/shared/rpc/checkout-inspection.js'
 import { serverProtocolLayer } from '@/shared/rpc/port-protocol.js'
 import { TerminalRpcError } from '@/shared/rpc/terminal.js'
+import { WorkerRpcError } from '@/shared/rpc/worker.js'
 import { pullRequestRpcMessages, WorkspacePullRequestRpcError } from '@/shared/rpc/workspace-pull-requests.js'
+import { damagedDatabaseMessage } from '@/shared/schemas/damaged-database.js'
 import type { WorkspaceCheckout } from '@/shared/schemas/workspace.js'
 
 /**
@@ -557,8 +559,9 @@ app.whenReady().then(async () => {
   const lifecycle = await mainRuntime.runPromise(LifecycleEvents)
   const fibers = await mainRuntime.runPromise(RendererRpcFibers)
   rendererRpc = fibers
+  const ledgerPath = join(dataDir, 'ledger.db')
   const db = new DbWorkerClient(
-    { dbPath: join(dataDir, 'ledger.db'), dataDir, cacheDir: appPathSnapshot.cacheDir },
+    { dbPath: ledgerPath, dataDir, cacheDir: appPathSnapshot.cacheDir },
     join(__dirname, 'db-worker.js'),
   )
   relayWorkerEvents(db, lifecycle)
@@ -770,9 +773,21 @@ app.whenReady().then(async () => {
   void db.ready.then(undefined, err => {
     safeLogOperationalEvent('error', 'boot.error', { code: logCodeFor(err, 'boot-failed') })
     safeLogOperationalEvent('error', 'worker.error', { op: 'worker', code: logCodeFor(err, 'boot-failed') }, 'worker')
+    // A damaged ledger file is the one boot failure the user can fix: name the file and the recovery steps. The worker
+    // error carries only the code; the path is main's own.
+    const damaged = err instanceof WorkerRpcError && err.code === 'database-damaged'
+    if (damaged)
+      safeLogOperationalEvent('error', 'ledger.open', {
+        outcome: 'failed',
+        code: 'database-damaged',
+        file: ledgerPath,
+        label: 'move the file and its -wal and -shm files aside, or restore a backup',
+      })
     dialog.showErrorBox(
       'Watchtower',
-      `The local data layer failed to start and the app cannot continue.\n\n${err instanceof Error ? err.message : String(err)}`,
+      damaged
+        ? damagedDatabaseMessage({ store: 'ledger', filename: ledgerPath })
+        : `The local data layer failed to start and the app cannot continue.\n\n${err instanceof Error ? err.message : String(err)}`,
     )
     app.quit()
   })

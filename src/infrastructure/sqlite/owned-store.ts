@@ -3,6 +3,8 @@ import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as SqlClient from 'effect/sql/SqlClient'
 
+import { damagedDatabaseMessage, type OwnedStore, ownedStoreSchema } from '@/shared/schemas/damaged-database.js'
+
 /**
  * How long a statement on an owned store waits for another connection's lock before failing with SQLITE_BUSY. Five
  * seconds is the driver's default, stated here so it does not depend on the driver. A second connection is rare
@@ -24,11 +26,6 @@ export const configureOwnedStoreConnection = Effect.gen(function* () {
   yield* sql.unsafe('PRAGMA temp_store = MEMORY')
 })
 
-export const ownedStoreSchema = Schema.Literals(['ledger', 'workspace'])
-export type OwnedStore = Schema.Schema.Type<typeof ownedStoreSchema>
-
-const storeLabel: Record<OwnedStore, string> = { ledger: 'usage ledger', workspace: 'workspace' }
-
 /**
  * An owned store's file is not a readable SQLite database (SQLITE_CORRUPT or SQLITE_NOTADB). The message names the
  * file and how to recover; it holds no SQL or row data.
@@ -39,13 +36,7 @@ export class DamagedDatabase extends Schema.TaggedError<DamagedDatabase>()('Dama
   message: Schema.String,
 }) {
   static forFile(store: OwnedStore, filename: string): DamagedDatabase {
-    return new DamagedDatabase({
-      store,
-      filename,
-      message:
-        `The ${storeLabel[store]} database is damaged and cannot be opened: ${filename}. Quit Watchtower, move the ` +
-        'file aside together with its -wal and -shm files (or restore them from a backup), then start Watchtower again.',
-    })
+    return new DamagedDatabase({ store, filename, message: damagedDatabaseMessage({ store, filename }) })
   }
 }
 
