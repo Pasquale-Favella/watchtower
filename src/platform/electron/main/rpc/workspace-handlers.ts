@@ -27,7 +27,12 @@ import { nativePromptPathSearch } from '@/infrastructure/workspace/prompt-native
 import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { ConnectionInspectionError } from '@/platform/electron/main/workspace/connection-inspection.js'
 import { browseDirectories } from '@/platform/electron/main/workspace/directory-browse.js'
-import { WorkspaceHost, WorkspaceHostError } from '@/platform/electron/main/workspace/host.js'
+import {
+  WorkspaceConnections,
+  WorkspaceHost,
+  WorkspaceHostError,
+  WorkspacePromptCatalogs,
+} from '@/platform/electron/main/workspace/host.js'
 import {
   createPromptReferenceIndex,
   type PromptReferenceFiles,
@@ -173,6 +178,8 @@ function registrationIds(commandId: string) {
     checkoutId: Schema.decodeUnknownSync(workspaceCheckoutIdSchema)(entityId('checkout', commandId)),
   }
 }
+/** How long discarding the Coach chat waits for its Runs to stop before reporting the conversation in use. */
+const COACH_PURGE_BUDGET = '10 seconds'
 const EVENT_PAGE_LIMIT = 100
 const EVENT_FRAME_CAPACITY = 8
 const MAX_FRAME_BYTES = Store.WORKSPACE_STORE_READ_BYTE_CAPACITY + 1024
@@ -202,11 +209,13 @@ export function workspaceHandlers<R = never>(
       const setup = yield* Effect.serviceOption(WorkspaceProjectSetup)
       const checkouts = yield* Effect.serviceOption(WorkspaceCheckouts)
       const pullRequests = yield* Effect.serviceOption(WorkspacePullRequests)
+      const connections = yield* Effect.serviceOption(WorkspaceConnections)
+      const promptCatalogs = yield* Effect.serviceOption(WorkspacePromptCatalogs)
       const store = host.store
       yield* Effect.addFinalizer(() => Effect.promise(() => nativePromptPathSearch.dispose()))
       const referenceIndex = createPromptReferenceIndex(store)
       // Model catalogs load while the app starts, so the first picker opens on known models.
-      if (host.prewarmConnections) yield* host.prewarmConnections
+      if (Option.isSome(connections)) yield* connections.value.prewarm
       const read = <A, E, R>(use: () => Effect.Effect<A, E, R>) =>
         safe(Effect.andThen(host.ensureOpen, Effect.suspend(use)))
       const mutation = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.uninterruptible(read(() => effect))
@@ -245,11 +254,10 @@ export function workspaceHandlers<R = never>(
         return registration.mainCheckout.path
       })
       const mentionModels = Effect.fnUntraced(function* (query: string) {
-        if (query.replace(/[:/\s-]/g, '').length < 2 || !host.listConnections || !host.observedConnectionInspections)
-          return []
-        const connections = yield* host.listConnections
-        const inspections = yield* host.observedConnectionInspections
-        const catalogs = connections.map(connection =>
+        if (query.replace(/[:/\s-]/g, '').length < 2 || Option.isNone(connections)) return []
+        const rows = yield* connections.value.list
+        const inspections = yield* connections.value.observedInspections
+        const catalogs = rows.map(connection =>
           (
             inspections.find(inspection => inspection.connectionId === connection.connectionId)?.capabilities.models
               .items ?? []
@@ -257,6 +265,17 @@ export function workspaceHandlers<R = never>(
         )
         return searchMentionModels(catalogs.flat(), query)
       })
+
+      /** A Run ending (its worker finished) or any event committing: either may have let a Coach Run stop. */
+      const runSignals = Effect.all([
+        SubscriptionRef.get(host.finishedRuns),
+        SubscriptionRef.get(host.eventHighWatermark),
+      ])
+      const runSignalAfter = ([finished, watermark]: readonly [number, number]) =>
+        Stream.merge(
+          Stream.filter(SubscriptionRef.changes(host.finishedRuns), count => count !== finished),
+          Stream.filter(SubscriptionRef.changes(host.eventHighWatermark), sequence => sequence !== watermark),
+        ).pipe(Stream.runHead, Effect.asVoid)
 
       return WorkspaceRpcGroup.toLayer({
         'workspace:importAttachment': request =>
@@ -326,8 +345,8 @@ export function workspaceHandlers<R = never>(
                   const root = yield* searchRoot(request)
                   const local = yield* Effect.tryPromise(() => attachmentStore.search(root, 'command', request.query))
                   if (!request.connectionId) return local
-                  if (!host.discoverPromptCatalog) return yield* failure('unavailable')
-                  const catalog = yield* host.discoverPromptCatalog(request.connectionId, root)
+                  if (Option.isNone(promptCatalogs)) return yield* failure('unavailable')
+                  const catalog = yield* promptCatalogs.value.discover(request.connectionId, root)
                   return mergePromptContextSearch(local, catalog, request.query)
                 }),
               )
@@ -389,6 +408,7 @@ export function workspaceHandlers<R = never>(
                 ...status,
                 ownerEpoch: status.ownerEpoch ?? null,
                 highWatermark: yield* SubscriptionRef.get(host.eventHighWatermark),
+                deadOutboxEntries: yield* SubscriptionRef.get(host.deadOutboxEntries),
               }
             }),
           ),
@@ -406,6 +426,8 @@ export function workspaceHandlers<R = never>(
             Effect.gen(function* () {
               const interrupted = new Set<string>()
               while (true) {
+                // Read the signals before the store, so a Run that ends after this check still wakes the wait below.
+                const seen = yield* runSignals
                 const active = yield* store.listActiveCoachRuns(taskId)
                 for (const runId of active) {
                   if (interrupted.has(runId)) continue
@@ -433,20 +455,22 @@ export function workspaceHandlers<R = never>(
                   )
                   if (purged) return
                 }
-                yield* Effect.sleep('100 millis')
+                yield* runSignalAfter(seen)
               }
             }).pipe(
               Effect.timeoutOrElse({
-                duration: '10 seconds',
+                duration: COACH_PURGE_BUDGET,
                 orElse: () => Effect.fail(failure('conversation-in-use')),
               }),
             ),
           ),
         'workspace:listConnections': () =>
-          safe(Effect.map(host.listConnections ?? Effect.succeed([]), items => ({ items }))),
+          safe(
+            Effect.map(Option.isSome(connections) ? connections.value.list : Effect.succeed([]), items => ({ items })),
+          ),
         'workspace:inspectConnection': ({ connectionId, refresh }) =>
-          host.inspectConnection
-            ? safe(host.inspectConnection(connectionId, refresh ? { refresh } : {}))
+          Option.isSome(connections)
+            ? safe(connections.value.inspect(connectionId, refresh ? { refresh } : {}))
             : Effect.fail(failure('unavailable')),
         'workspace:registerProject': request =>
           mutation(

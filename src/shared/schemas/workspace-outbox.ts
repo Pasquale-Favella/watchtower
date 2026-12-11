@@ -67,6 +67,17 @@ export type ClaimOutboxEffectsCommand = Schema.Schema.Type<typeof claimOutboxEff
 
 export const workspaceOutboxClaimSchema = Schema.Struct({
   entries: Schema.Array(workspaceOutboxEntrySchema),
+  /** Claimed rows this version could not read; the claim settled them `dead` (`invalid-payload`) instead. */
+  abandoned: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: outboxEntryIdSchema,
+        /** The stored `kind` column, which may name a tag this version does not know. */
+        kind: Schema.String.check(Schema.isMaxLength(200)),
+        attempts: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
+      }),
+    ),
+  ),
   /** The earliest `availableAt` still pending after this claim, or null when nothing is owed. */
   nextDueAt: Schema.NullOr(millis),
 })

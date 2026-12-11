@@ -8,6 +8,7 @@ import { makeKeyedRunCoordinator } from '@/core/application/execution/keyed-run-
 import type { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import {
   OUTBOX_CLAIM_LIMIT,
+  type OutboxFailureCode,
   type WorkspaceOutboxEffect,
   type WorkspaceOutboxEntry,
   type WorkspaceOutboxKind,
@@ -32,7 +33,28 @@ export interface OutboxDispatcherOptions {
   readonly maxAttempts?: number | undefined
   /** Delay before the next attempt, given the attempts made so far. */
   readonly backoffMs?: ((attempts: number) => number) | undefined
+  /** Called once per entry given up (settled `dead`), after its Operational log record. */
+  readonly onDead?: ((entry: DeadOutboxEntry) => Effect.Effect<void>) | undefined
 }
+
+/** An outbox entry given up: its kind, the claims it took and the fixed code stored as `last_error`. */
+export interface DeadOutboxEntry {
+  readonly id: number
+  readonly kind: string
+  readonly attempts: number
+  readonly lastError: OutboxFailureCode
+}
+
+/** Files one Operational log record per entry given up, so a dead row is visible without opening the database. */
+const logDeadEntry = (entry: DeadOutboxEntry) =>
+  Effect.logWarning('workspace.outbox.dead').pipe(
+    Effect.annotateLogs({
+      event: 'workspace.outbox.dead',
+      kind: entry.kind,
+      attempts: entry.attempts,
+      code: entry.lastError,
+    }),
+  )
 
 export interface OutboxDispatcher {
   /** Asks for a drain: call it after a store write that enqueued outbox entries has committed. Never waits. */
@@ -82,22 +104,22 @@ export const makeOutboxDispatcher = Effect.fnUntraced(function* (
   const settle = (entry: WorkspaceOutboxEntry, outcome: Parameters<typeof store.settleOutboxEffect>[0]['outcome']) =>
     store.settleOutboxEffect({ id: entry.id, ownerEpoch, outcome })
 
+  const reportDead = (entry: DeadOutboxEntry) =>
+    logDeadEntry(entry).pipe(Effect.andThen(options.onDead ? options.onDead(entry) : Effect.void))
+
+  const giveUp = (entry: WorkspaceOutboxEntry, error: OutboxFailureCode) =>
+    settle(entry, { _tag: 'dead', error }).pipe(
+      Effect.andThen(reportDead({ id: entry.id, kind: entry.effect._tag, attempts: entry.attempts, lastError: error })),
+    )
+
   const runEntry = Effect.fnUntraced(function* (entry: WorkspaceOutboxEntry) {
     const handler = handlers[entry.effect._tag] as OutboxHandler<WorkspaceOutboxKind> | undefined
-    if (!handler) {
-      yield* Effect.logWarning('Outbox entry has no handler').pipe(Effect.annotateLogs({ kind: entry.effect._tag }))
-      return yield* settle(entry, { _tag: 'dead', error: 'no-handler' })
-    }
+    if (!handler) return yield* giveUp(entry, 'no-handler')
     const exit = yield* Effect.exit(handler(entry.effect, entry))
     if (exit._tag === 'Success') return yield* settle(entry, { _tag: 'done' })
     // An interrupted handler leaves its entry claimed; the next owner releases and runs it again.
     if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.failCause(exit.cause)
-    if (entry.attempts >= maxAttempts) {
-      yield* Effect.logWarning('Outbox entry failed for the last time').pipe(
-        Effect.annotateLogs({ kind: entry.effect._tag, attempts: entry.attempts }),
-      )
-      return yield* settle(entry, { _tag: 'dead', error: 'handler-failed' })
-    }
+    if (entry.attempts >= maxAttempts) return yield* giveUp(entry, 'handler-failed')
     const now = yield* Clock.currentTimeMillis
     yield* settle(entry, { _tag: 'retry', availableAt: now + backoffMs(entry.attempts), error: 'handler-failed' })
   })
@@ -106,6 +128,8 @@ export const makeOutboxDispatcher = Effect.fnUntraced(function* (
     while (!stopped) {
       const now = yield* Clock.currentTimeMillis
       const claim = yield* store.claimOutboxEffects({ ownerEpoch, now, limit: OUTBOX_CLAIM_LIMIT })
+      // Rows this version cannot read were settled `dead` by the claim itself.
+      for (const dead of claim.abandoned ?? []) yield* reportDead({ ...dead, lastError: 'invalid-payload' })
       for (const entry of claim.entries) yield* runEntry(entry)
       if (claim.entries.length === 0) {
         failedPasses = 0

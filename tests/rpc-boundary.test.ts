@@ -31,7 +31,11 @@ import { workspaceHandlers } from '@/platform/electron/main/rpc/workspace-handle
 import { workspacePullRequestHandlers } from '@/platform/electron/main/rpc/workspace-pull-request-handlers.js'
 import { workspaceSideChatHandlers } from '@/platform/electron/main/rpc/workspace-side-chat-handlers.js'
 import { ConnectionInspectionError } from '@/platform/electron/main/workspace/connection-inspection.js'
-import { WorkspaceHost, type WorkspaceHostStatus } from '@/platform/electron/main/workspace/host.js'
+import {
+  WorkspaceConnections,
+  WorkspaceHost,
+  type WorkspaceHostStatus,
+} from '@/platform/electron/main/workspace/host.js'
 import { AcpRegistryRpcGroup } from '@/shared/rpc/acp-registry.js'
 import { CheckoutInspectionRpcGroup } from '@/shared/rpc/checkout-inspection.js'
 import { HarnessMaintenanceRpcGroup } from '@/shared/rpc/harness-maintenance.js'
@@ -148,6 +152,8 @@ function hostWith(store: Partial<WorkspaceHost['Service']['store']>, extra: Part
         store: store as WorkspaceHost['Service']['store'],
         withExecution: () => Effect.die('unused'),
         eventHighWatermark: yield* SubscriptionRef.make(0),
+        finishedRuns: yield* SubscriptionRef.make(0),
+        deadOutboxEntries: yield* SubscriptionRef.make(0),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: undefined }),
         ...extra,
       })
@@ -255,16 +261,15 @@ describe('RPC handler boundaries', () => {
         call(
           WorkspaceRpcGroup,
           workspaceHandlers().pipe(
+            Layer.provide(hostWith({})),
             Layer.provide(
-              hostWith(
-                {},
-                {
-                  inspectConnection: () =>
-                    outcome(
-                      () => new ConnectionInspectionError({ message: 'Connection cleanup could not be confirmed.' }),
-                    )(mode),
-                },
-              ),
+              Layer.mock(WorkspaceConnections)({
+                prewarm: Effect.void,
+                inspect: () =>
+                  outcome(
+                    () => new ConnectionInspectionError({ message: 'Connection cleanup could not be confirmed.' }),
+                  )(mode),
+              }),
             ),
             Layer.provide(unusedWorkspaceServices),
             Layer.provide(NodeServices.layer),

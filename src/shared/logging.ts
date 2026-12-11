@@ -14,7 +14,7 @@ const ALLOWED_STRING_FIELDS = [
   'location',
   'model',
 ] as const
-const ALLOWED_COUNT_FIELDS = ['count', 'ported', 'unparsed', 'failed'] as const
+const ALLOWED_COUNT_FIELDS = ['count', 'ported', 'unparsed', 'failed', 'attempts'] as const
 /** Measurements are numbers too, but they are not tallies: `durationMs` is the
  * Effect span's millisecond duration (A7). It gets its own name rather than
  * riding `count` because `count` is a tally everywhere else in this file, and a

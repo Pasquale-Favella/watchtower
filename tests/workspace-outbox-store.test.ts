@@ -250,8 +250,10 @@ describe('workspace effect outbox store', () => {
 
         const claim = yield* store.claimOutboxEffects({ ownerEpoch, now: 0, limit: 1 })
         expect(claim.entries).toEqual([])
+        expect(claim.abandoned).toEqual([{ id: 1, kind: 'future.kind', attempts: 1 }])
         const next = yield* store.claimOutboxEffects({ ownerEpoch, now: 0, limit: 100 })
         expect(next.entries.map(entry => entry.id)).toEqual([3])
+        expect(next.abandoned).toEqual([{ id: 2, kind: 'delegation.wake', attempts: 1 }])
         expect((yield* rows).map(row => [row.id, row.status, row.last_error])).toEqual([
           [1, 'dead', 'invalid-payload'],
           [2, 'dead', 'invalid-payload'],

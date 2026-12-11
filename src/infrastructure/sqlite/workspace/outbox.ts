@@ -156,17 +156,19 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
             yield* requireCurrentOwner(request.ownerEpoch)
             const rows = yield* claimDueEntries(request)
             const entries: Array<WorkspaceOutboxEntry> = []
+            const abandoned: Array<{ readonly id: number; readonly kind: string; readonly attempts: number }> = []
             for (const row of rows.sort((left, right) => left.id - right.id)) {
               const { id } = row
               const decoded = yield* Effect.option(decodeEffectPayload(row.payload))
               // A row this version cannot read would block nothing but itself: it is given up instead of retried.
               if (decoded._tag === 'None' || decoded.value._tag !== row.kind) {
                 yield* sql`UPDATE workspace_effect_outbox SET status = 'dead', last_error = 'invalid-payload' WHERE id = ${id}`
+                abandoned.push({ id, kind: row.kind.slice(0, 200), attempts: row.attempts })
                 continue
               }
               entries.push({ id, attempts: row.attempts, effect: decoded.value })
             }
-            return { entries, nextDueAt: yield* nextDueAt() }
+            return { entries, ...(abandoned.length > 0 ? { abandoned } : {}), nextDueAt: yield* nextDueAt() }
           }),
         )
       }),

@@ -107,6 +107,8 @@ export const workspaceStatusSchema = Schema.Struct({
   highWatermark: Store.workspaceEventPageSchema.fields.highWatermark,
   /** Present while the store cannot open because its file is damaged: the file to move aside or restore. */
   damaged: Schema.optional(damagedDatabaseSchema),
+  /** Outbox entries given up since the app started; each also has a `workspace.outbox.dead` Operational log record. */
+  deadOutboxEntries: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 })
 
 /** Snapshot pages share one throughSequence; Events pages advance to later fixed watermarks.
