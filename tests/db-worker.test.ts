@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -14,7 +14,7 @@ import type * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as Schedule from 'effect/Schedule'
 import * as TestClock from 'effect/testing/TestClock'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Env } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
@@ -70,6 +70,11 @@ function okFetch(body: unknown): typeof fetch {
       status: 200,
       headers: { 'content-type': 'application/json' },
     })) as typeof fetch
+}
+
+/** A non-2xx answer: never a transient fetch error, so pricing falls back to the snapshot without a retry. */
+function statusFetch(status: number): typeof fetch {
+  return (async () => new Response(null, { status })) as typeof fetch
 }
 
 function throwingFetch(message = 'offline'): typeof fetch {
@@ -738,6 +743,33 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     return { sink, records }
   }
 
+  // Pin the pricing cache to an empty temp dir: a developer's real
+  // `~/.cache/watchtower` pricing cache would otherwise decide whether the scan
+  // reaches the network, so these cases behaved differently on CI.
+  const originalCacheDir = process.env['WATCHTOWER_CACHE_DIR']
+  let pricingCacheDir = ''
+
+  beforeEach(() => {
+    pricingCacheDir = mkdtempSync(join(tmpdir(), 'watchtower-scan-duration-'))
+    process.env['WATCHTOWER_CACHE_DIR'] = pricingCacheDir
+  })
+
+  afterEach(() => {
+    if (originalCacheDir === undefined) delete process.env['WATCHTOWER_CACHE_DIR']
+    else process.env['WATCHTOWER_CACHE_DIR'] = originalCacheDir
+    removeTempDir(pricingCacheDir, 'watchtower-scan-duration-')
+    pricingCacheDir = ''
+  })
+
+  /**
+   * A 503 is a real answer, not a transient fetch error, so the pricing load
+   * falls back to the snapshot at once. A thrown fetch would be retried on the
+   * TestClock schedule, which these cases never advance.
+   */
+  function scanFetchLayer(): Layer.Layer<HttpFetch> {
+    return HttpFetch.layerWithFetch(statusFetch(503))
+  }
+
   function testEnv(): ReturnType<typeof Env.layerWithValues> {
     return Env.layerWithValues({
       vercelGatewayApiKey: null,
@@ -761,7 +793,7 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     sink: OperationalLogSink,
   ): Effect.Effect<ScanMetadata, ScanAbortedError | Error> {
     return program.pipe(
-      Effect.provide(HttpFetch.layerWithFetch(throwingFetch())),
+      Effect.provide(scanFetchLayer()),
       Effect.provide(testEnv()),
       Effect.provide(OperationalLog.layerWithSink(sink)),
       Effect.provide(TestClock.layer()),
@@ -816,10 +848,12 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
 
   it('files failed with outcome label when the scan dies (defect stays in Cause)', async () => {
     const { sink, records } = makeFakeSink()
-    // Omit Env on purpose: `loadPricingEffect` dies with missing-service defect.
-    // `onExit` still files `failed` (defects are read for the label, never converted).
+    // Omit Env on purpose: a cached pricing file makes `loadPricingEffect` read
+    // its TTL from Env, which dies with a missing-service defect. `onExit` still
+    // files `failed` (defects are read for the label, never converted).
+    writeFileSync(join(pricingCacheDir, 'litellm-pricing.json'), JSON.stringify({ timestamp: 0, data: {} }))
     const program = runScan(lifetimeOptions()).pipe(
-      Effect.provide(HttpFetch.layerWithFetch(throwingFetch())),
+      Effect.provide(scanFetchLayer()),
       Effect.provide(OperationalLog.layerWithSink(sink)),
       Effect.provide(TestClock.layer()),
       Effect.provide(NodeFileSystem.layer),

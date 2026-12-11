@@ -33,7 +33,8 @@ const tempFile = (name: string) =>
 
 const readPragmas = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
-  const pragma = (name: string) => sql.unsafe<Record<string, unknown>>(`PRAGMA ${name}`).pipe(Effect.map(rows => rows[0]))
+  const pragma = (name: string) =>
+    sql.unsafe<Record<string, unknown>>(`PRAGMA ${name}`).pipe(Effect.map(rows => rows[0]))
   return {
     busyTimeout: yield* pragma('busy_timeout'),
     tempStore: yield* pragma('temp_store'),

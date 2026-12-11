@@ -78,7 +78,9 @@ describe('agent driver failures', () => {
         cause,
       })
       expect(isAuthenticationRequiredError(authentication)).toBe(true)
-      expect(isAgentDriverFailure(new UnsupportedAgentOperation({ operation: 'steer', reason: 'no-native-operation' }))).toBe(false)
+      expect(
+        isAgentDriverFailure(new UnsupportedAgentOperation({ operation: 'steer', reason: 'no-native-operation' })),
+      ).toBe(false)
 
       const handled = yield* Effect.fail(failure(DriverTimeoutError, 'close')).pipe(
         Effect.catchTags({
