@@ -32,15 +32,3 @@ export function useDeferredFocus(ready: boolean): readonly [RefCallback<HTMLElem
   const request = useCallback(() => setRequestedAt(Date.now()), [])
   return [target, request]
 }
-
-/** Reports whether a row's side chat is running to its parent, and reports it stopped when the row unmounts. */
-export function useReportSideChatRunning(
-  id: string,
-  running: boolean,
-  onRunningChange: (id: string, running: boolean) => void,
-): void {
-  useEffect(() => {
-    onRunningChange(id, running)
-    return () => onRunningChange(id, false)
-  }, [id, running, onRunningChange])
-}

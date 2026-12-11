@@ -17,39 +17,33 @@ import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toa
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
-import {
-  ConversationDetailsContext,
-  type ConversationDetailsTarget,
-  useConversationDetails,
-} from './conversation-details-context.js'
+import { CheckoutStrip } from '../composer/WorkspaceCheckoutStrip.js'
 import { DelegationDetails } from '../delegation/DelegationDetails.js'
 import {
   useInitializeProjectGit,
   useSwitchBranch,
   useWorkspaceBranches,
   useWorkspaceProject,
-  useWorkspaceTaskSnapshot,
+  useWorkspaceSideChatSnapshot,
 } from '../hooks.js'
+import { ChangeStats } from '../right-panel/inspection-ui.js'
+import { useCheckoutDiffPreview } from '../right-panel/use-checkout-inspection.js'
+import { useCheckoutFocusRefresh } from '../right-panel/use-checkout-refresh.js'
+import { useSideChatRunningCount, useSideChats } from '../side-chat/hooks.js'
+import { sideChatStatus, sideChatStatusLabel } from '../side-chat/status.js'
+import {
+  ConversationDetailsContext,
+  type ConversationDetailsTarget,
+  useConversationDetails,
+} from './conversation-details-context.js'
 import {
   INITIALIZE_GIT_SUCCESS_MESSAGE,
   initializeGitBlockedReason,
   shouldShowInitializeGit,
 } from './initialize-git-visibility.js'
 import { openProjectRequest } from './project-request.js'
-import { ChangeStats } from '../right-panel/inspection-ui.js'
-import { useCheckoutDiffPreview } from '../right-panel/use-checkout-inspection.js'
-import { useCheckoutFocusRefresh } from '../right-panel/use-checkout-refresh.js'
-import { useSideChats } from '../side-chat/hooks.js'
-import { WorkspaceQueryScopeContext } from '../side-chat/scope-context.js'
-import { sideChatStatus, sideChatStatusLabel, sideChatTabState } from '../side-chat/status.js'
-import { useSideChatQueryScope } from '../side-chat/use-side-chat-query-scope.js'
 import type { ConversationDetailsItems } from './use-conversation-details-items.js'
-import {
-  useDeferredFocus,
-  useReportSideChatRunning,
-  useTransientAnnouncement,
-} from './use-conversation-details-sync.js'
-import { CheckoutStrip } from '../composer/WorkspaceCheckoutStrip.js'
+import { useDeferredFocus, useTransientAnnouncement } from './use-conversation-details-sync.js'
 
 /**
  * The action sections of the conversation details card. The root holds the target, the visible items and the shared
@@ -189,17 +183,8 @@ export function ConversationDetailsSideChats(): React.JSX.Element | null {
   const { taskId, conversationId, onOpenSideChat } = target
   const sideChats = useSideChats(visible.sideChats ? (taskId ?? null) : null)
   const items = sideChats.items.filter(item => !conversationId || item.parentConversationId === conversationId)
-  // Each row reads its side chat's snapshot through its own query scope, so the rows report whether they run.
-  const [running, setRunning] = useState<ReadonlySet<string>>(() => new Set())
-  const setSideChatRunning = (id: string, next: boolean) => {
-    setRunning(previous => {
-      if (previous.has(id) === next) return previous
-      const updated = new Set(previous)
-      if (next) updated.add(id)
-      else updated.delete(id)
-      return updated
-    })
-  }
+  // Each row reads its side chat Task's snapshot; the count reads the same per-Task snapshots.
+  const running = useSideChatRunningCount(items.map(item => item.taskId))
   if (!taskId)
     return sideChats.error ? (
       <p role="alert" className="text-destructive px-2.5 py-1 text-xs">
@@ -211,7 +196,7 @@ export function ConversationDetailsSideChats(): React.JSX.Element | null {
     <section data-slot="conversation-details-side-chats" aria-label="Side chats" className="space-y-1 p-2">
       <div className="text-muted-foreground flex items-center gap-2 px-1 text-xs">
         <MessageSquare aria-hidden="true" className="size-3.5" />
-        <span>{running.size > 0 ? `Side chats · ${running.size} running` : 'Side chats'}</span>
+        <span>{running > 0 ? `Side chats · ${running} running` : 'Side chats'}</span>
       </div>
       {sideChats.error && (
         <p role="alert" className="text-destructive px-1 text-xs">
@@ -224,7 +209,6 @@ export function ConversationDetailsSideChats(): React.JSX.Element | null {
           item={item}
           disabled={!onOpenSideChat}
           onOpen={() => onOpenSideChat?.(item.id)}
-          onRunningChange={setSideChatRunning}
         />
       ))}
     </section>
@@ -249,41 +233,18 @@ function SideChatRelationshipRow({
   item,
   disabled,
   onOpen,
-  onRunningChange,
 }: {
   readonly item: ReturnType<typeof useSideChats>['items'][number]
   readonly disabled: boolean
   readonly onOpen: () => void
-  readonly onRunningChange: (id: string, running: boolean) => void
 }): React.JSX.Element {
-  const scope = useSideChatQueryScope()
-  return (
-    <WorkspaceQueryScopeContext value={scope}>
-      <SideChatRelationshipStatus item={item} disabled={disabled} onOpen={onOpen} onRunningChange={onRunningChange} />
-    </WorkspaceQueryScopeContext>
-  )
-}
-
-function SideChatRelationshipStatus({
-  item,
-  disabled,
-  onOpen,
-  onRunningChange,
-}: {
-  readonly item: ReturnType<typeof useSideChats>['items'][number]
-  readonly disabled: boolean
-  readonly onOpen: () => void
-  readonly onRunningChange: (id: string, running: boolean) => void
-}): React.JSX.Element {
-  const snapshot = useWorkspaceTaskSnapshot({ taskId: item.taskId, runLimit: 100 })
-  const latestRuns = snapshot.data?.runs ?? []
-  const running = sideChatTabState({ runs: latestRuns, pendingRequestKind: null }) === 'running'
-  useReportSideChatRunning(item.id, running, onRunningChange)
-  const status = snapshot.error
-    ? 'Status unavailable'
-    : snapshot.data
-      ? sideChatStatusLabel(sideChatStatus(latestRuns))
-      : 'Checking status…'
+  const snapshot = useWorkspaceSideChatSnapshot(item.taskId)
+  const status =
+    snapshot._tag === 'Failed' || (snapshot._tag === 'Ready' && snapshot.staleError !== null)
+      ? 'Status unavailable'
+      : snapshot._tag === 'Ready'
+        ? sideChatStatusLabel(sideChatStatus(snapshot.data.runs))
+        : 'Checking status…'
   const statusClass =
     status === 'Running' || status === 'Waiting' || status === 'Stopping' || status === 'Queued'
       ? 'text-primary'
