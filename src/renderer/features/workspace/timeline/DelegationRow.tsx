@@ -6,6 +6,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { TaskId } from '@/shared/schemas/workspace.js'
@@ -73,7 +74,7 @@ export function DelegationRow({
       childTaskId={childTaskId}
       connectionLabels={connectionLabels}
       harnessKind={harnessKind}
-      fullResultText={full.data?.resultText}
+      fullResultText={remoteData(full)?.resultText}
       loadFullResult={loadFullResult}
       onOpenChange={setExpanded}
       stopPending={delegation ? cancel.isPending(delegation.id) : false}

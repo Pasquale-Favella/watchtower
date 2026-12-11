@@ -1,4 +1,5 @@
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 
 import { useWorkspaceConnectionCatalog, useWorkspaceConnections } from '../connections/connection-hooks.js'
 import { PromptReferenceChip } from './PromptReferenceChip.js'
@@ -17,7 +18,7 @@ export function PromptModelChip({
   readonly modelId: string
   readonly source: string
 }): React.JSX.Element {
-  const connection = useWorkspaceConnections().data?.items.find(item => item.connectionId === connectionId)
+  const connection = remoteData(useWorkspaceConnections())?.items.find(item => item.connectionId === connectionId)
   const catalog = useWorkspaceConnectionCatalog(connectionId)
   if (!connection) return <span>{source}</span>
   const label = catalog.inspection?.capabilities.models.items.find(model => model.id === modelId)?.label ?? modelId

@@ -5,6 +5,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
@@ -61,6 +62,7 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
     [props.scope.projectId, props.scope.checkoutId, query],
   )
   const search = usePromptContextSearch(request)
+  const searchData = remoteData(search)
   const ignoredDirectories = useMemo(() => {
     const ignored = new Set<string>()
     for (const listing of directory.listings.values()) {
@@ -83,9 +85,9 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
       for (const entry of listing.entries) paths.push(entry.path + (entry.kind === 'directory' ? '/' : ''))
       for (const entry of listing.entries) if (entry.kind === 'directory') pending.push(entry.path)
     }
-    if (query.trim()) for (const entry of search.data?.items ?? []) if (entry.kind === 'file') paths.push(entry.path)
+    if (query.trim()) for (const entry of searchData?.items ?? []) if (entry.kind === 'file') paths.push(entry.path)
     return buildFileTreePaths(paths, root)
-  }, [directory.listings, query, root, search.data])
+  }, [directory.listings, query, root, searchData])
   const autoExpandable = useCallback(
     (path: string): boolean => {
       return (
@@ -108,7 +110,7 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
     onContextMenuOpen: setMenuPath,
   })
   const treeSearch = useFileTreeSearch(model)
-  const noMatches = query.trim().length > 0 && treeSearch.matchingPaths.length === 0 && search.status !== 'loading'
+  const noMatches = query.trim().length > 0 && treeSearch.matchingPaths.length === 0 && search._tag !== 'Loading'
   const allExpanded = useFileTreeSelector(model, current => {
     const folders = entries.filter(autoExpandable)
     return (
@@ -161,10 +163,10 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
           {expandAll || allExpanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
         </Button>
       </div>
-      {(directory.error || search.error) && (
-        <InspectionNotice tone="error">{directory.error ?? search.error}</InspectionNotice>
+      {(directory.error || remoteErrorMessage(search)) && (
+        <InspectionNotice tone="error">{directory.error ?? remoteErrorMessage(search)}</InspectionNotice>
       )}
-      {search.data?.truncated && query.trim() && (
+      {searchData?.truncated && query.trim() && (
         <InspectionNotice>More matches available. Refine your search.</InspectionNotice>
       )}
       {directory.listings.size === 0 && directory.pending && (

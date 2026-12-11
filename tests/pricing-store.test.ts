@@ -17,7 +17,7 @@ import {
   PRICING_REQUEST,
 } from '../src/renderer/features/models/pricing-atoms.js'
 import { configInvalidationRevisionAtom } from '../src/renderer/platform/atoms/config-change-atoms.js'
-import { querySnapshot } from '../src/renderer/platform/hooks/use-remote-query.js'
+import { remoteOf } from '../src/renderer/platform/hooks/use-remote-query.js'
 import { ApplicationRpcGroup } from '../src/shared/rpc/application.js'
 import type { ModelReportRow, ModelsPayload } from '../src/shared/schemas/models.js'
 import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
@@ -162,9 +162,10 @@ describe('pricing atoms', () => {
       expect(registry.get(atoms.knownModelsAtom)).toEqual([priced, unpriced, savings])
       expect(registry.get(atoms.unpricedModelsAtom)).toEqual([unpriced])
       expect(registry.get(atoms.pricedModelsAtom)).toEqual([priced])
-      expect(querySnapshot(registry.get(atoms.knownModelsSlot.resultAtom))).toMatchObject({
+      expect(remoteOf(registry.get(atoms.knownModelsSlot.resultAtom))).toMatchObject({
+        _tag: 'Ready',
         data: { byModel: [priced, unpriced, savings] },
-        error: expect.any(String),
+        staleError: { message: expect.any(String) },
       })
     } finally {
       unpins.forEach(unpin => unpin())

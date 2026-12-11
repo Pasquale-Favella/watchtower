@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import {
   githubRepositorySchema,
   gitRemoteUrlSchema,
@@ -137,19 +138,19 @@ export function BrowseView({
   const directory = browsing ? browseDirectoryOf(query) : null
   const request = useMemo(() => (directory ? { directoryPath: directory } : null), [directory])
   const listing = useWorkspaceDirectoryListing(request)
+  const listingData = remoteData(listing)
   const leaf = browseLeafOf(query)
   const filterLeaf = cloneFolder !== undefined && leaf === cloneFolder ? '' : leaf
-  const entries = listing.data?.entries ?? []
+  const entries = listingData?.entries ?? []
   const { visible } = filterBrowseEntries(entries, filterLeaf)
   const exact = leaf ? (entries.find(entry => entry.name === leaf) ?? null) : null
   const pinned = cloneFolder ?? ''
   const parent =
     directory && (cloneFolder !== undefined || hasTrailingSeparator(query)) ? browseParentOf(directory) : null
-  const target = resolveBrowseTarget(query, listing.data?.parentPath ?? null, exact)
-  const action =
-    cloneFolder !== undefined ? 'clone' : listing.data ? browseAddAction(query, listing.data, exact) : 'add'
+  const target = resolveBrowseTarget(query, listingData?.parentPath ?? null, exact)
+  const action = cloneFolder !== undefined ? 'clone' : listingData ? browseAddAction(query, listingData, exact) : 'add'
   const actionLabel = action === 'clone' ? 'Clone' : ADD_ACTION_LABELS[action]
-  const canSubmit = browsing && listing.data !== null && !busy && projectNameOf(target) !== ''
+  const canSubmit = browsing && listingData !== null && !busy && projectNameOf(target) !== ''
 
   const browseTo = (name: string) => onQueryChange(`${appendBrowseSegment(directory ?? query, name)}${pinned}`)
   const goUp = () => {
@@ -167,9 +168,9 @@ export function BrowseView({
 
   const emptyMessage = !browsing
     ? 'Type an absolute path, or start with ~/ for your home folder.'
-    : listing.error
+    : remoteErrorMessage(listing)
       ? null
-      : listing.data === null
+      : listingData === null
         ? 'Loading folders…'
         : rows.length === 0 && action === 'add'
           ? 'No folders here.'
@@ -214,9 +215,9 @@ export function BrowseView({
       {header}
       <ProjectPaletteList
         groupLabel={cloneFolder !== undefined ? 'Select where to clone' : 'Directories'}
-        hint={action === 'clone' || listing.data === null ? null : ADD_ACTION_HINTS[action]}
+        hint={action === 'clone' || listingData === null ? null : ADD_ACTION_HINTS[action]}
         emptyMessage={emptyMessage}
-        error={error ?? listing.error}
+        error={error ?? remoteErrorMessage(listing)}
       />
       <ProjectPaletteFooter>{footerTrailing}</ProjectPaletteFooter>
     </ProjectPalette>
@@ -245,10 +246,11 @@ export function NewProjectView({
   const directory = isBrowsePath(baseQuery) ? browseDirectoryOf(baseQuery) : INITIAL_BROWSE_QUERY
   const request = useMemo(() => ({ directoryPath: directory }), [directory])
   const listing = useWorkspaceDirectoryListing(request)
+  const listingData = remoteData(listing)
   const trimmed = name.trim()
-  const parentPath = listing.data?.parentPath ?? null
+  const parentPath = listingData?.parentPath ?? null
   const path = parentPath && isValidFolderName(trimmed) ? joinBrowsePath(parentPath, trimmed) : null
-  const taken = Boolean(listing.data?.entries.some(entry => entry.name.toLowerCase() === trimmed.toLowerCase()))
+  const taken = Boolean(listingData?.entries.some(entry => entry.name.toLowerCase() === trimmed.toLowerCase()))
   const canPublish = readiness === 'ready'
   const rows: PaletteRow[] = githubOffered
     ? [
@@ -285,7 +287,7 @@ export function NewProjectView({
             ? `Creates ${path}`
             : `New folder in ${parentPath ?? directory}`}
       </p>
-      <ProjectPaletteList groupLabel="Options" error={error ?? listing.error} />
+      <ProjectPaletteList groupLabel="Options" error={error ?? remoteErrorMessage(listing)} />
       <ProjectPaletteFooter />
     </ProjectPalette>
   )

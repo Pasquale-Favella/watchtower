@@ -3,7 +3,8 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { useContext, useEffect, useRef, useState } from 'react'
 
-import { querySnapshot } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { ConversationId, TaskId } from '@/shared/schemas/workspace.js'
 import type { CreateSideChatRequest, SideChatBringBackReceipt } from '@/shared/schemas/workspace-side-chats.js'
 
@@ -40,14 +41,14 @@ export function useSideChatBinding(id: string) {
     const timer = setInterval(() => registry.refresh(sideChatBindingAtom(id)), SIDE_CHAT_BINDING_POLL_MS)
     return () => clearInterval(timer)
   }, [deleted, id, registry])
-  return { ...querySnapshot(result), deleted }
+  return { remote: remoteOf(result), deleted }
 }
 /** The parent's side chats; an open side chat shows its live title. */
 export function useSideChats(parentTaskId: TaskId | null) {
-  const query = querySnapshot(
+  const remote = remoteOf(
     useAtomValue(parentTaskId ? sideChatListWithLiveTitlesAtom(parentTaskId) : emptySideChatListAtom),
   )
-  return { ...query, items: query.data?.items ?? [] }
+  return { remote, items: remoteData(remote)?.items ?? [] }
 }
 /** How many of these side chats run; each one's row must be mounted to read its status. */
 export function useSideChatRunningCount(taskIds: readonly TaskId[]): number {

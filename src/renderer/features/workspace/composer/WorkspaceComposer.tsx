@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { Button } from '@/renderer/components/ui/button'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
 import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { ConversationId, Task, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 import type { QueuedFollowUp } from '@/shared/schemas/workspace-store.js'
@@ -135,10 +136,14 @@ function WorkspaceComposerContent({
 
   const project = useWorkspaceProject({ projectId: task.projectId })
   const snapshot = useWorkspaceTaskSnapshot(snapshotRequest(task.id))
+  const snapshotData = remoteData(snapshot)
   const conversationHistory = usePromptHistory(task.id, conversationId)
   const sessions = useWorkspaceNativeAgentSessions({ taskId: task.id, options: { limit: 50 } })
+  const sessionsData = remoteData(sessions)
   const followUps = useWorkspaceQueuedFollowUps({ conversationId, options: { limit: 50 } })
+  const followUpsData = remoteData(followUps)
   const connections = useWorkspaceConnections()
+  const connectionsData = remoteData(connections)
   const createSideChat = useCreateSideChat()
   const deleteSideChat = useDeleteSideChat()
   const interrupt = useInterruptRun()
@@ -169,10 +174,10 @@ function WorkspaceComposerContent({
     conversationId,
     coach: isCoach,
     allowInitialCheckoutChoice,
-    project: project.data,
-    snapshot: snapshot.data,
-    sessions: sessions.data,
-    connections: connections.data?.items ?? null,
+    project: remoteData(project),
+    snapshot: snapshotData,
+    sessions: sessionsData,
+    connections: connectionsData?.items ?? null,
     preferences,
     createdCheckout: initialCheckout.createdCheckout,
     picked: {
@@ -183,13 +188,14 @@ function WorkspaceComposerContent({
   })
   const { activeRun, activeCheckout, checkoutId, connectionId, handoffTarget } = target
   const branches = useWorkspaceBranches(target.branchRequest)
+  const branchesData = remoteData(branches)
   const connectionInspection = useSelectedConnectionInspection(connectionId || null)
   // Stop and steer read the running agent's shared inspection, which is warm from startup.
   const runConnection = useWorkspaceConnectionCatalog(target.activeRunContext?.connectionId ?? '').inspection
   const inspected = composerInspection(connectionInspection.data, target)
   // The picker resolves the same choice from the same input, so what is submitted is what it shows.
   const { resolved: agentChoice } = useAgentChoice({
-    connections: connections.data?.items ?? [],
+    connections: connectionsData?.items ?? [],
     connectionId,
     modelId: target.chosenModelId,
     modeId: target.chosenModeId,
@@ -205,14 +211,14 @@ function WorkspaceComposerContent({
     agentChoice,
     preferences,
     defaultAccessMode,
-    connections: connections.data?.items ?? null,
+    connections: connectionsData?.items ?? null,
     draft,
     attachments: attachments.items,
     reviewComments: reviewComments.items,
-    sessions: sessions.data,
-    followUps: followUps.data,
-    branches: branches.data,
-    pendingRequests: pendingRequests.data,
+    sessions: sessionsData,
+    followUps: followUpsData,
+    branches: branchesData,
+    pendingRequests: remoteData(pendingRequests),
     runConnection,
     pendingStart,
     pendingStoreError: pendingStarts.store.error,
@@ -226,7 +232,7 @@ function WorkspaceComposerContent({
     reads: [snapshot, project, connections, sessions, followUps],
   })
   const { access, busy, initialChoice, choosingInitialCheckout, steerAvailable, stopPrimary } = controls
-  const promptHistory = [...(conversationHistory.data?.items ?? [])]
+  const promptHistory = [...(remoteData(conversationHistory)?.items ?? [])]
     .reverse()
     .flatMap(item => (item.userMessage ? [item.userMessage.content] : []))
   const changeAccessMode = (mode: AgentAccessMode) => setPreferences({ accessMode: mode })
@@ -299,8 +305,8 @@ function WorkspaceComposerContent({
       pendingStart: Boolean(pendingStart),
       pendingStoreError: pendingStarts.store.error,
       submissionPending: Boolean(intent),
-      followUpsError: followUps.error,
-      queuedCount: followUps.data?.items.length ?? 0,
+      followUpsError: remoteErrorMessage(followUps),
+      queuedCount: followUpsData?.items.length ?? 0,
       preparingCheckout: initialCheckout.isPreparing(),
     })
     switch (action.kind) {
@@ -516,17 +522,17 @@ function WorkspaceComposerContent({
             onCancel={cancelQueued}
             onResume={dispatchQueued}
           />
-          {followUps.data?.truncated && (
+          {followUpsData?.truncated && (
             <p className="mb-2 text-sm text-amber-700" role="status">
-              Showing the first {followUps.data.items.length} queued prompts.
+              Showing the first {followUpsData.items.length} queued prompts.
             </p>
           )}
-          {sessions.data && (sessions.data.truncated || sessions.data.nextAfterId !== null) && (
+          {sessionsData && (sessionsData.truncated || sessionsData.nextAfterId !== null) && (
             <p className="mb-2 text-sm text-amber-700" role="status">
               Native session list is not exhaustive; resume is disabled because all sessions could not be validated.
             </p>
           )}
-          {snapshot.data?.runCoverage?.truncated && (
+          {snapshotData?.runCoverage?.truncated && (
             <p className="mb-2 text-sm text-amber-700" role="status">
               Run history is truncated; controls are disabled until the authoritative snapshot is complete.
             </p>
@@ -593,7 +599,7 @@ function WorkspaceComposerContent({
         >
           <ComposerInput>
             <ComposerAgentPicker
-              connections={connections.data?.items ?? []}
+              connections={connectionsData?.items ?? []}
               connectionId={connectionId}
               modelId={target.chosenModelId}
               modeId={target.chosenModeId}
@@ -650,14 +656,14 @@ function WorkspaceComposerContent({
                 branch={
                   choosingInitialCheckout && initialCheckout.mode === 'worktree'
                     ? (initialChoice?.baseBranch ?? null)
-                    : (branches.data?.current ?? null)
+                    : (branchesData?.current ?? null)
                 }
-                branches={branches.data}
+                branches={branchesData}
                 pending={switchBranch.pending || preparingCheckout}
                 // A running agent works on the checked-out branch, so it stays put until the Run ends.
                 disabled={busy || switchBranch.pending || preparingCheckout || Boolean(pendingStart) || Boolean(intent)}
                 onBranchSelect={selectBranch}
-                error={branches.error ?? controls.checkoutError}
+                error={remoteErrorMessage(branches) ?? controls.checkoutError}
               />
             </ComposerContextStrip>
           )}

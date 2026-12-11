@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 
 import { overviewScopeAtom } from '@/renderer/platform/atoms/scope-atoms.js'
 import { debouncedSearchTextAtom, paletteSearchKey, searchSlot } from '@/renderer/platform/atoms/search-atoms.js'
-import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
+import { useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
 
 export function paletteSearchRequest(open: boolean, input: string, debounced: string, scope: OverviewScope) {
@@ -17,5 +17,5 @@ export function usePaletteSearch(open: boolean, input: string) {
   const debounced = useAtomValue(debouncedSearchTextAtom)
   const scope = useAtomValue(overviewScopeAtom)
   const request = useMemo(() => paletteSearchRequest(open, input, debounced, scope), [open, input, debounced, scope])
-  return { ...useRemoteQuery(searchSlot, request, paletteSearchKey), active: request !== null }
+  return { remote: useRemote(searchSlot, request, undefined, paletteSearchKey), active: request !== null }
 }

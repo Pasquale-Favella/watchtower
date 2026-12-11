@@ -16,6 +16,7 @@ import {
 import { useOverridePricingStore } from '@/renderer/features/models/public'
 import { validatePricing } from '@/renderer/features/settings/lib'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
@@ -38,8 +39,8 @@ export function PricingPane() {
   const { currency } = useCurrencyFormatter()
   // The usage models with no price yet — the same query-derived split the
   // aliases pane uses, so a not-yet-priced model can be priced directly.
-  const overrides = overrideQuery.data
-  const aliases = aliasQuery.data
+  const overrides = remoteData(overrideQuery)
+  const aliases = remoteData(aliasQuery)
   const [model, setModel] = useState('')
   const [input, setInput] = useState('')
   const [output, setOutput] = useState('')
@@ -178,16 +179,16 @@ export function PricingPane() {
           </div>
         </div>
         {(error ??
-          overrideQuery.error ??
-          aliasQuery.error ??
-          knownModelsQuery.error ??
+          remoteErrorMessage(overrideQuery) ??
+          remoteErrorMessage(aliasQuery) ??
+          remoteErrorMessage(knownModelsQuery) ??
           commandErrors.setOverride ??
           commandErrors.removeOverride) && (
           <p className="text-destructive mt-2 text-[11px]">
             {error ??
-              overrideQuery.error ??
-              aliasQuery.error ??
-              knownModelsQuery.error ??
+              remoteErrorMessage(overrideQuery) ??
+              remoteErrorMessage(aliasQuery) ??
+              remoteErrorMessage(knownModelsQuery) ??
               commandErrors.setOverride ??
               commandErrors.removeOverride}
           </p>

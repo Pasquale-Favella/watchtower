@@ -38,7 +38,7 @@ import {
 import { deliverConversationSubmission } from './conversation/submission-lifecycle.js'
 import { applyWorkspaceFrame, createWorkspaceProjection, workspaceResume } from './events.js'
 import { workspaceQueryKey, type WorkspaceRequest } from './lib.js'
-import { newChatProject } from './new-chat/new-chat-atoms.js'
+import { newChatProjectSlot } from './new-chat/new-chat-atoms.js'
 import { createWorkspaceQueryPolling, type WorkspaceQueryRefreshTarget } from './polling.js'
 
 export interface WorkspaceStreamState {
@@ -110,27 +110,27 @@ export function createWorkspaceAtoms(
   options: WorkspaceSubscriptionOptions = {},
 ) {
   const queryOptions = (selectionId: string) => ({ serializationKey: selectionId })
-  const workspaceStatus = createRpcQuerySlot({
+  const workspaceStatusSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (_: Record<string, never>, id: string) => client.query('workspace:status', undefined, queryOptions(id)),
   })
-  const workspaceProjects = createRpcQuerySlot({
+  const workspaceProjectsSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listProjects'>, id: string) =>
       client.query('workspace:listProjects', request, queryOptions(id)),
   })
-  const workspaceProject = createRpcQuerySlot({
+  const workspaceProjectSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:getProject'>, id: string) =>
       client.query('workspace:getProject', request, queryOptions(id)),
   })
-  const workspaceTasks = createRpcQuerySlot({
+  const workspaceTasksSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listTasks'>, id: string) =>
       client.query('workspace:listTasks', request, queryOptions(id)),
   })
-  const sidebarTaskSlots = new Map<ProjectId, Map<string | null, typeof workspaceTasks>>()
-  const sidebarTaskReaders = new Map<typeof workspaceTasks, number>()
+  const sidebarTaskSlots = new Map<ProjectId, Map<string | null, typeof workspaceTasksSlot>>()
+  const sidebarTaskReaders = new Map<typeof workspaceTasksSlot, number>()
   const workspaceTasksForSidebar = (projectId: ProjectId, afterId: string | null) => {
     const projectSlots = sidebarTaskSlots.get(projectId)
     const cached = projectSlots?.get(afterId)
@@ -140,7 +140,7 @@ export function createWorkspaceAtoms(
       query: (request: WorkspaceRequest<'workspace:listTasks'>, id: string) =>
         client.query('workspace:listTasks', request, queryOptions(id)),
     })
-    const nextProjectSlots = projectSlots ?? new Map<string | null, typeof workspaceTasks>()
+    const nextProjectSlots = projectSlots ?? new Map<string | null, typeof workspaceTasksSlot>()
     nextProjectSlots.set(afterId, slot)
     sidebarTaskSlots.set(projectId, nextProjectSlots)
     if (sidebarTaskSlots.size > 128) {
@@ -152,12 +152,12 @@ export function createWorkspaceAtoms(
     }
     return slot
   }
-  const workspaceTask = createRpcQuerySlot({
+  const workspaceTaskSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:readTaskDetail'>, id: string) =>
       client.query('workspace:readTaskDetail', request, queryOptions(id)),
   })
-  // One slot per cited chat, so a chat chip never takes over the `workspaceTask` slot of the chat that is open.
+  // One slot per cited chat, so a chat chip never takes over the `workspaceTaskSlot` of the chat that is open.
   const chatReferences = createKeyedQuerySlots(
     () =>
       createRpcQuerySlot({
@@ -169,7 +169,7 @@ export function createWorkspaceAtoms(
       queryPolling.retain(registry, slot),
   )
   const workspaceTaskForChatReference = chatReferences.slotFor
-  const workspaceTaskSnapshot = createRpcQuerySlot({
+  const workspaceTaskSnapshotSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:readTaskSnapshot'>, id: string) =>
       client.query('workspace:readTaskSnapshot', request, queryOptions(id)),
@@ -186,32 +186,32 @@ export function createWorkspaceAtoms(
       queryPolling.retain(registry, slot),
   )
   const workspaceTaskSnapshotForSideChat = sideChatSnapshots.slotFor
-  const workspaceNativeAgentSessions = createRpcQuerySlot({
+  const workspaceNativeAgentSessionsSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listNativeAgentSessions'>, id: string) =>
       client.query('workspace:listNativeAgentSessions', request, queryOptions(id)),
   })
-  const workspaceRequests = createRpcQuerySlot({
+  const workspaceRequestsSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listPendingRuntimeRequests'>, id: string) =>
       client.query('workspace:listPendingRuntimeRequests', request, queryOptions(id)),
   })
-  const workspaceRequestResponses = createRpcQuerySlot({
+  const workspaceRequestResponsesSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listRequestResponses'>, id: string) =>
       client.query('workspace:listRequestResponses', request, queryOptions(id)),
   })
-  const workspaceSteerIntents = createRpcQuerySlot({
+  const workspaceSteerIntentsSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listSteerIntents'>, id: string) =>
       client.query('workspace:listSteerIntents', request, queryOptions(id)),
   })
-  const workspaceFollowUps = createRpcQuerySlot({
+  const workspaceFollowUpsSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listQueuedFollowUps'>, id: string) =>
       client.query('workspace:listQueuedFollowUps', request, queryOptions(id)),
   })
-  const workspaceBranches = createRpcQuerySlot({
+  const workspaceBranchesSlot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listBranches'>, id: string) =>
       client.query('workspace:listBranches', request, queryOptions(id)),
@@ -224,22 +224,22 @@ export function createWorkspaceAtoms(
   // Registration, task creation and queue edits lack execution events. Only visible,
   // mounted readers of those mutable records need the bounded fallback.
   const fallbackTargets = [
-    workspaceStatus,
-    workspaceProjects,
-    workspaceProject,
-    workspaceTasks,
-    workspaceTask,
-    workspaceTaskSnapshot,
-    workspaceNativeAgentSessions,
-    workspaceFollowUps,
-    workspaceRequestResponses,
-    workspaceSteerIntents,
+    workspaceStatusSlot,
+    workspaceProjectsSlot,
+    workspaceProjectSlot,
+    workspaceTasksSlot,
+    workspaceTaskSlot,
+    workspaceTaskSnapshotSlot,
+    workspaceNativeAgentSessionsSlot,
+    workspaceFollowUpsSlot,
+    workspaceRequestResponsesSlot,
+    workspaceSteerIntentsSlot,
     // The new-chat draft reads its own project query, which commands such as Initialize Git must also refresh.
-    newChatProject,
+    newChatProjectSlot,
   ]
   // Branches change outside the app too, but listing them runs several Git processes, so a mounted strip
   // rereads them when the window comes back or a command runs rather than on every poll.
-  const returnTargets = [workspaceBranches]
+  const returnTargets = [workspaceBranchesSlot]
   const scopedQueries = new Set<WorkspaceQueryRefreshTarget>()
   const scopedReturnQueries = new Set<WorkspaceQueryRefreshTarget>()
   const registerScopedWorkspaceQueries = (
@@ -266,7 +266,7 @@ export function createWorkspaceAtoms(
       beforeRefresh: waitForWorkspaceConnection,
     },
   )
-  const retainWorkspaceSidebarQuery = (registry: AtomRegistry.AtomRegistry, slot: typeof workspaceTasks) => {
+  const retainWorkspaceSidebarQuery = (registry: AtomRegistry.AtomRegistry, slot: typeof workspaceTasksSlot) => {
     sidebarTaskReaders.set(slot, (sidebarTaskReaders.get(slot) ?? 0) + 1)
     const release = queryPolling.retain(registry, slot)
     return () => {
@@ -285,22 +285,22 @@ export function createWorkspaceAtoms(
             ...fallbackTargets,
             ...returnTargets,
             ...scopedReturnQueries,
-            workspaceRequests,
+            workspaceRequestsSlot,
             ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
             ...chatReferences.slots(),
             ...sideChatSnapshots.slots(),
           ]
         : [
-            workspaceStatus,
-            workspaceProjects,
-            workspaceTasks,
-            workspaceTask,
-            workspaceTaskSnapshot,
-            workspaceNativeAgentSessions,
-            workspaceRequests,
-            workspaceFollowUps,
-            workspaceRequestResponses,
-            workspaceSteerIntents,
+            workspaceStatusSlot,
+            workspaceProjectsSlot,
+            workspaceTasksSlot,
+            workspaceTaskSlot,
+            workspaceTaskSnapshotSlot,
+            workspaceNativeAgentSessionsSlot,
+            workspaceRequestsSlot,
+            workspaceFollowUpsSlot,
+            workspaceRequestResponsesSlot,
+            workspaceSteerIntentsSlot,
             ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
             ...chatReferences.slots(),
             ...sideChatSnapshots.slots(),
@@ -554,19 +554,19 @@ export function createWorkspaceAtoms(
     retainWorkspaceSideChatSnapshotQuery,
     workspaceTaskForChatReference,
     workspaceTaskSnapshotForSideChat,
-    workspaceStatus,
-    workspaceProjects,
-    workspaceProject,
-    workspaceTasks,
+    workspaceStatusSlot,
+    workspaceProjectsSlot,
+    workspaceProjectSlot,
+    workspaceTasksSlot,
     workspaceTasksForSidebar,
-    workspaceTask,
-    workspaceTaskSnapshot,
-    workspaceNativeAgentSessions,
-    workspaceRequests,
-    workspaceRequestResponses,
-    workspaceSteerIntents,
-    workspaceFollowUps,
-    workspaceBranches,
+    workspaceTaskSlot,
+    workspaceTaskSnapshotSlot,
+    workspaceNativeAgentSessionsSlot,
+    workspaceRequestsSlot,
+    workspaceRequestResponsesSlot,
+    workspaceSteerIntentsSlot,
+    workspaceFollowUpsSlot,
+    workspaceBranchesSlot,
     workspaceProjectionAtom,
     workspaceStreamStateAtom,
     workspaceSubscriptionAtom,
@@ -602,19 +602,19 @@ export const {
   retainWorkspaceSideChatSnapshotQuery,
   workspaceTaskForChatReference,
   workspaceTaskSnapshotForSideChat,
-  workspaceStatus,
-  workspaceProjects,
-  workspaceProject,
-  workspaceTasks,
+  workspaceStatusSlot,
+  workspaceProjectsSlot,
+  workspaceProjectSlot,
+  workspaceTasksSlot,
   workspaceTasksForSidebar,
-  workspaceTask,
-  workspaceTaskSnapshot,
-  workspaceNativeAgentSessions,
-  workspaceRequests,
-  workspaceRequestResponses,
-  workspaceSteerIntents,
-  workspaceFollowUps,
-  workspaceBranches,
+  workspaceTaskSlot,
+  workspaceTaskSnapshotSlot,
+  workspaceNativeAgentSessionsSlot,
+  workspaceRequestsSlot,
+  workspaceRequestResponsesSlot,
+  workspaceSteerIntentsSlot,
+  workspaceFollowUpsSlot,
+  workspaceBranchesSlot,
   workspaceProjectionAtom,
   workspaceStreamStateAtom,
   workspaceSubscriptionAtom,

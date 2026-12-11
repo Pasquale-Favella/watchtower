@@ -3,6 +3,7 @@ import { type ReactNode, useRef } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { useHarnessSettingsStore } from '@/renderer/features/harnesses/public'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 
 import { HarnessAuthSection } from './harness-auth-section'
@@ -69,12 +70,12 @@ function AntigravitySetup({ instanceId }: { readonly instanceId: string }) {
   const enabled = entry?.enabled ?? false
   const customBinary = entry?.instance.config?.binaryPath?.trim() ?? ''
   const usesCustomBinary = customBinary !== ''
-  const state = install.state.data
+  const state = remoteData(install.state)
   const active = isInstallActive(state)
   const installed = state?.installedVersion != null
   const label = installActionLabel(state)
   const progress = installProgress(state)
-  const loadError = install.state.error
+  const loadError = remoteErrorMessage(install.state)
   const status = installStatusText(state, { usesCustomBinary, enabled })
   const busy = action.pending || loadError !== null
 

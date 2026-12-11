@@ -1,7 +1,8 @@
 import { useAtomValue } from '@effect/atom-react'
 import { useMemo } from 'react'
 
-import { querySnapshot } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
@@ -29,7 +30,7 @@ export function useParentTaskLink(
         : null,
     [openTask, projectId, taskId],
   )
-  const items = useWorkspaceTasks(request).data?.items
+  const items = remoteData(useWorkspaceTasks(request))?.items
   const parentTaskId = taskId
     ? items?.find(task => task.id === taskId)?.runtime?.delegatedFrom?.parentTaskId
     : undefined
@@ -42,6 +43,6 @@ export function useParentTaskLink(
 
 export function useChatDelegationsById(taskId: TaskId | null): ReadonlyMap<string, DelegationRecord> {
   const atom = taskId ? delegationListAtom(taskId) : emptyDelegationListAtom
-  const items = querySnapshot(useAtomValue(atom)).data?.items
+  const items = remoteData(remoteOf(useAtomValue(atom)))?.items
   return useMemo(() => new Map(items?.map(record => [record.id, record])), [items])
 }

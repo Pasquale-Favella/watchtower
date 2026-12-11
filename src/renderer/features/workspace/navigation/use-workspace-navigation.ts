@@ -1,6 +1,7 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useCallback, useMemo } from 'react'
 
+import { remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
 import { useWorkspaceProject } from '../hooks.js'
@@ -42,5 +43,5 @@ export function useWorkspaceNavigation() {
 export function useSelectedWorkspaceProject(projectId: ProjectId | null) {
   const request = useMemo(() => (projectId ? { projectId } : null), [projectId])
   const query = useWorkspaceProject(request)
-  return { projectId: query.error ? null : projectId, query }
+  return { projectId: remoteErrorMessage(query) ? null : projectId, query }
 }

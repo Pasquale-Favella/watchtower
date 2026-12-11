@@ -6,6 +6,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckout } from '@/shared/schemas/workspace.js'
@@ -225,16 +226,16 @@ export function DelegationDetails({
   useErrorToast(`workspace:delegation:${taskId}:details-stop`, "Couldn't stop delegated task", cancel.error)
 
   const records = delegations.items.filter(item => !conversationId || item.parentConversationId === conversationId)
-  const checkoutsById = new Map(project.data?.otherCheckouts.map(checkout => [checkout.id, checkout]))
+  const checkoutsById = new Map(remoteData(project)?.otherCheckouts.map(checkout => [checkout.id, checkout]))
 
   return (
     <DelegationDetailsView
       records={records}
-      status={delegations.status}
-      error={delegations.error}
+      status={delegations.remote._tag === 'Loading' ? 'loading' : 'ready'}
+      error={remoteErrorMessage(delegations.remote)}
       parent={parentTask && <ParentTaskRow parent={parentTask} />}
       truncated={delegations.truncated}
-      connections={connections.data?.items}
+      connections={remoteData(connections)?.items}
       checkouts={checkoutsById}
       isStopPending={cancel.isPending}
       onOpen={openTask}

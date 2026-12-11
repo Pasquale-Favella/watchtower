@@ -169,7 +169,7 @@ function controlsFor(
     submissionPending: false,
     steerPending: false,
     initialCheckout: { mode: 'local', baseBranch: null, preparing: false },
-    reads: [{ data: {}, error: null }],
+    reads: [{ _tag: 'Ready', data: {}, refreshing: false, staleError: null }],
     ...overrides,
   })
 }
@@ -271,12 +271,16 @@ describe('composerControls', () => {
   it('enables Send once every read is ready and the agent can take the message', () => {
     const target = composerTarget(targetInput())
     expect(controlsFor(target).sendDisabled).toBe(false)
-    const loading = controlsFor(target, { reads: [{ data: null, error: null }] })
+    const loading = controlsFor(target, { reads: [{ _tag: 'Loading' }] })
     expect(loading.sendDisabled).toBe(true)
     expect(loading.loadingMessage).toBe('Loading chat…')
-    expect(controlsFor(target, { reads: [{ data: {}, error: 'Snapshot failed' }] }).loadingMessage).toBe(
-      'Snapshot failed',
-    )
+    expect(
+      controlsFor(target, {
+        reads: [
+          { _tag: 'Ready', data: {}, refreshing: false, staleError: { kind: 'failed', message: 'Snapshot failed' } },
+        ],
+      }).loadingMessage,
+    ).toBe('Snapshot failed')
     expect(controlsFor(target, { draft: '  ' }).sendDisabled).toBe(true)
   })
 

@@ -5,6 +5,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
@@ -276,10 +277,9 @@ export function DelegationStrip({
   const openTask = useOpenDelegatedTask()
   const cancel = useCancelDelegation()
   const connections = useWorkspaceConnections()
-  const connectionLabels = new Map(connections.data?.items.map(item => [item.connectionId, item.label] as const) ?? [])
-  const harnessKinds = new Map(
-    connections.data?.items.map(item => [item.connectionId, item.harnessKind] as const) ?? [],
-  )
+  const connectionsData = remoteData(connections)
+  const connectionLabels = new Map(connectionsData?.items.map(item => [item.connectionId, item.label] as const) ?? [])
+  const harnessKinds = new Map(connectionsData?.items.map(item => [item.connectionId, item.harnessKind] as const) ?? [])
   useErrorToast(`workspace:delegation:${taskId}:stop`, "Couldn't stop delegated task", cancel.error)
   const records = stripDelegations(delegations.items, parentRunActive)
   return (
@@ -289,7 +289,7 @@ export function DelegationStrip({
       connectionLabels={connectionLabels}
       harnessKinds={harnessKinds}
       isStopPending={cancel.isPending}
-      error={delegations.error}
+      error={remoteErrorMessage(delegations.remote)}
       onOpen={record => openTask(record.childTaskId)}
       onStop={record => {
         void cancel.stop(record)

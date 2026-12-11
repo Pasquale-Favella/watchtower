@@ -22,7 +22,7 @@ import { WorkspaceChatColumn } from '@/renderer/features/workspace/conversation/
 import { AssistantTurnEnd } from '@/renderer/features/workspace/conversation/WorkspaceConversation.js'
 import { coachNewChatDraftAtom } from '@/renderer/features/workspace/new-chat/new-chat-atoms.js'
 import { WorkspaceNewChat } from '@/renderer/features/workspace/new-chat/WorkspaceNewChat.js'
-import { workspaceTask } from '@/renderer/features/workspace/workspace-atoms.js'
+import { workspaceTaskSlot } from '@/renderer/features/workspace/workspace-atoms.js'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 import type { SkillsPayload } from '@/shared/schemas/skills.js'
 import type { ProjectId } from '@/shared/schemas/workspace.js'
@@ -240,8 +240,8 @@ describe('Coach & Skills Workspace chat', () => {
       initialValues: [
         [coachChatSlot.requestAtom, coachChatRequest],
         [coachChatSlot.resultAtom, AsyncResult.success(identity)],
-        [workspaceTask.requestAtom, { taskId: identity.taskId, options: { limit: 30 } }],
-        [workspaceTask.resultAtom, AsyncResult.success(detail)],
+        [workspaceTaskSlot.requestAtom, { taskId: identity.taskId, options: { limit: 30 } }],
+        [workspaceTaskSlot.resultAtom, AsyncResult.success(detail)],
       ],
     })
     try {
@@ -277,8 +277,8 @@ describe('Coach & Skills Workspace chat', () => {
       initialValues: [
         [coachChatSlot.requestAtom, coachChatRequest],
         [coachChatSlot.resultAtom, AsyncResult.success(identity)],
-        [workspaceTask.requestAtom, { taskId: identity.taskId, options: { limit: 30 } }],
-        [workspaceTask.resultAtom, AsyncResult.success(detail)],
+        [workspaceTaskSlot.requestAtom, { taskId: identity.taskId, options: { limit: 30 } }],
+        [workspaceTaskSlot.resultAtom, AsyncResult.success(detail)],
         [coachChatStartingAtom, true],
       ],
     })

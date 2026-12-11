@@ -4,7 +4,8 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Schema from 'effect/Schema'
 import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
-import { querySnapshot } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import { type DelegationId, delegationIdSchema, type DelegationRecord } from '@/shared/schemas/delegation.js'
 import { type ProjectId, type TaskId, taskIdSchema } from '@/shared/schemas/workspace.js'
 
@@ -86,15 +87,16 @@ export function toDelegationId(value: string | null | undefined): DelegationId |
 export function useDelegations(parentTaskId: TaskId | null) {
   const atom = parentTaskId ? delegationListAtom(parentTaskId) : null
   usePollWhileMounted(atom)
-  const query = querySnapshot(useAtomValue(atom ?? emptyDelegationListAtom))
-  return { ...query, items: query.data?.items ?? [], truncated: query.data?.truncated ?? false }
+  const remote = remoteOf(useAtomValue(atom ?? emptyDelegationListAtom))
+  const data = remoteData(remote)
+  return { remote, items: data?.items ?? [], truncated: data?.truncated ?? false }
 }
 
 /** One Delegated Task by id, live while mounted. Timeline rows know only their tool call's identifier. */
 export function useDelegationRecord(delegationId: DelegationId | null) {
   const atom = delegationId ? delegationRecordAtom(delegationId) : null
   usePollWhileMounted(atom)
-  return querySnapshot(useAtomValue(atom ?? idleDelegationRecordAtom))
+  return remoteOf(useAtomValue(atom ?? idleDelegationRecordAtom))
 }
 
 /** Reads one Delegation record now, for an action that needs the whole result rather than the list's preview. */
@@ -114,14 +116,14 @@ export function useDelegatedFrom(projectId: ProjectId | null, taskId: TaskId | n
     [projectId, taskId],
   )
   const tasks = useWorkspaceTasks(request)
-  const item = taskId ? tasks.data?.items.find(task => task.id === taskId) : undefined
+  const item = taskId ? remoteData(tasks)?.items.find(task => task.id === taskId) : undefined
   return item?.runtime?.delegatedFrom ?? null
 }
 
 /** Whether any Run of the Task can still take a delegation wake. */
 export function useParentRunActive(taskId: TaskId | null): boolean {
   const snapshot = useWorkspaceTaskSnapshot(taskId ? { taskId, runLimit: 100 } : null)
-  return (snapshot.data?.runs ?? []).some(run => isRunActive(run))
+  return (remoteData(snapshot)?.runs ?? []).some(run => isRunActive(run))
 }
 
 /** Opens a Delegated Task. Children share their parent's Project, so selecting the Task is enough. */

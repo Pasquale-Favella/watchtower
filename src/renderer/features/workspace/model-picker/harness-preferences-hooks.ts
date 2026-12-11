@@ -7,8 +7,9 @@ import {
   harnessSettingsSlot,
   updateHarnessSettings,
 } from '@/renderer/features/harnesses/public'
-import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { useRemote } from '@/renderer/platform/hooks/use-remote-query'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import {
   type HarnessCustomModel,
   harnessInstanceModelPreferences,
@@ -37,7 +38,7 @@ export const EMPTY_HARNESS_MODEL_PREFERENCES: HarnessModelPreferences = {
 
 /** Read-only Harness Settings view for the Workspace (null while loading or unavailable). */
 export function useHarnessSettingsView(): HarnessSettingsView | null {
-  return useRemoteQuery(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST, () => 'harness-settings').data
+  return remoteData(useRemote(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST, undefined, () => 'harness-settings'))
 }
 
 /** Pure selector, exported for tests and non-hook callers. `instanceId` names one Harness Instance (a connection's

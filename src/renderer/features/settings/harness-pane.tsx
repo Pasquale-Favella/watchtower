@@ -39,6 +39,7 @@ import {
 import { summarizeHarnessUpdates } from '@/renderer/features/updates/public'
 import { useProvidersFocus } from '@/renderer/features/updates/public'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
+import { remoteData, remoteError, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
 import {
   type HarnessDriver,
@@ -56,7 +57,6 @@ import { type ActionOutcome, type SettingsWriteRequest, useAction, useSerialSett
 import { InlineError, InstanceIcon } from './harness-pane-parts'
 import { ConfirmRemove } from './pane-parts'
 import { useAcpRegistryUninstallStore, useHarnessInstallStore, useHarnessInstancesStore } from './use-settings-store'
-import { remoteData, remoteError } from '@/renderer/platform/lib/remote'
 
 const NO_DRIVERS: ReadonlySet<HarnessDriver> = new Set()
 const MANAGED_RUNTIME_DRIVERS: ReadonlySet<HarnessDriver> = new Set<HarnessDriver>(['antigravity'])
@@ -197,8 +197,8 @@ export function HarnessesPane(): React.JSX.Element {
   const view = remoteData(instances.settings)
   const settingsError = remoteError(instances.settings)?.message ?? null
   const write = useSerialSettingsWrites(view, harnessSettings.update)
-  const maintenanceRows = maintenance.rows.data
-  const runtimeInstalled = antigravityRuntime.state.data?.installedVersion != null
+  const maintenanceRows = remoteData(maintenance.rows)
+  const runtimeInstalled = remoteData(antigravityRuntime.state)?.installedVersion != null
   const items = useMemo(
     () =>
       sortHarnessInstances(
@@ -339,7 +339,7 @@ export function HarnessesPane(): React.JSX.Element {
         </div>
         <InlineError message={refreshAction.error ?? checkAction.error ?? updateAllAction.error} />
         {view !== null && <RemoteNotice remote={instances.settings} />}
-        {maintenance.rows.error && (
+        {remoteErrorMessage(maintenance.rows) && (
           <p role="status" className="text-muted-foreground text-[11px]">
             Version checks are unavailable right now.
           </p>

@@ -3,13 +3,13 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { useContext, useEffect } from 'react'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
-import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
+import { pinWindowAtom, resultErrorMessage, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 
 import { workspaceQueryKey, type WorkspaceRequest } from '../lib.js'
 
-const directoryListing = createRpcQuerySlot({
+const directoryListingSlot = createRpcQuerySlot({
   key: workspaceQueryKey,
   query: (request: WorkspaceRequest<'workspace:browseDirectories'>, selectionId: string) =>
     ApplicationClient.query('workspace:browseDirectories', request, { serializationKey: selectionId }),
@@ -17,15 +17,15 @@ const directoryListing = createRpcQuerySlot({
 
 /** Listings are re-read when a browsing view mounts, so folders created meanwhile appear. */
 export function useWorkspaceDirectoryListing(request: WorkspaceRequest<'workspace:browseDirectories'> | null) {
-  const query = useRemoteQuery(directoryListing, request, workspaceQueryKey)
-  const refresh = useAtomSet(directoryListing.refreshAtom)
+  const remote = useRemote(directoryListingSlot, request, undefined, workspaceQueryKey)
+  const refresh = useAtomSet(directoryListingSlot.refreshAtom)
   useEffect(() => {
     refresh(undefined)
   }, [refresh])
-  return query
+  return remote
 }
 
-const remoteSourceReadiness = createRpcQuerySlot({
+const remoteSourceReadinessSlot = createRpcQuerySlot({
   key: workspaceQueryKey,
   query: (request: WorkspaceRequest<'workspace:remoteSourceReadiness'>, selectionId: string) =>
     ApplicationClient.query('workspace:remoteSourceReadiness', request, { serializationKey: selectionId }),
@@ -34,12 +34,12 @@ const READINESS_REQUEST = {}
 
 /** Whether `gh` can reach GitHub; checked again each time the add-project dialog opens. */
 export function useRemoteSourceReadiness() {
-  const query = useRemoteQuery(remoteSourceReadiness, READINESS_REQUEST, workspaceQueryKey)
-  const refresh = useAtomSet(remoteSourceReadiness.refreshAtom)
+  const remote = useRemote(remoteSourceReadinessSlot, READINESS_REQUEST, undefined, workspaceQueryKey)
+  const refresh = useAtomSet(remoteSourceReadinessSlot.refreshAtom)
   useEffect(() => {
     refresh(undefined)
   }, [refresh])
-  return query
+  return remote
 }
 
 const runtime = ApplicationClient.runtime.factory(get =>
@@ -73,5 +73,5 @@ export function useChooseWorkspaceProjectDirectory() {
   useEffect(() => pinWindowAtom(registry, chooseDirectoryAtom), [registry])
   const result = useAtomValue(chooseDirectoryAtom)
   const execute = useAtomSet(chooseDirectoryAtom, { mode: 'promise' })
-  return { execute: () => execute(undefined), pending: result.waiting, error: querySnapshot(result).error }
+  return { execute: () => execute(undefined), pending: result.waiting, error: resultErrorMessage(result) }
 }

@@ -4,6 +4,7 @@ import { type ComponentProps, useId, useMemo, useRef, useState } from 'react'
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 import { CHAT_DRAG_TYPE, chatLinkToken, chatMentionTarget, readChatDragData } from '@/shared/chat-links.js'
 
@@ -23,8 +24,8 @@ import { backspacePromptCodeFence, continuePromptCodeFence, indentPromptBlock } 
 import { promptSkillScopeLabel } from '../prompt/prompt-search.js'
 import { PromptAttachmentChip } from '../prompt/PromptAttachmentChip.js'
 import { PromptMentionResult } from '../prompt/PromptMentionResult.js'
-import { ReviewCommentChips } from '../review/ReviewCommentChips.js'
 import { WorkspacePromptEditor } from '../prompt/WorkspacePromptEditor.js'
+import { ReviewCommentChips } from '../review/ReviewCommentChips.js'
 import { useComposer } from './composer-context.js'
 import { usePromptHistoryRecall } from './use-prompt-history-recall.js'
 import { usePromptMenu } from './use-prompt-menu.js'
@@ -68,7 +69,7 @@ export function ComposerInput({ className, children, ...props }: ComponentProps<
   const fileRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const menuId = useId()
-  const connections = useWorkspaceConnections().data?.items
+  const connections = remoteData(useWorkspaceConnections())?.items
   // The editor's token catalog compares it by identity.
   const connectionIds = useMemo(() => connections?.map(item => item.connectionId) ?? [], [connections])
   const resolvePromptReference = useResolvePromptReference()

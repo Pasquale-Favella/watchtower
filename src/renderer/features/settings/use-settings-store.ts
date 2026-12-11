@@ -2,19 +2,14 @@ import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import * as Atom from 'effect/reactivity/Atom'
 import { useCallback, useContext, useEffect, useMemo } from 'react'
 
+import { HARNESS_SETTINGS_REQUEST, harnessSettingsSlot } from '@/renderer/features/harnesses/public'
+import { useHarnessSettingsStore } from '@/renderer/features/harnesses/public'
 import {
   acpRegistrySearchKey,
   acpRegistrySearchSlot,
   prepareAcpAgent,
   uninstallAcpAgent,
 } from '@/renderer/features/settings/acp-registry-atoms'
-import {
-  activeCurrencyAtom,
-  cadenceAtom,
-  currencyOptionsAtom,
-  setCadenceAtom,
-  setCurrencyAtom,
-} from '@/renderer/platform/atoms/settings-atoms'
 import {
   clearDataAtom,
   getMcpConnectionAtom,
@@ -59,14 +54,19 @@ import {
   selectHarnessInstances,
   upsertHarnessInstance,
 } from '@/renderer/features/settings/harness-instances-atoms'
-import { HARNESS_SETTINGS_REQUEST, harnessSettingsSlot } from '@/renderer/features/harnesses/public'
-import { useHarnessSettingsStore } from '@/renderer/features/harnesses/public'
-import { preferencesAtom, setPreferencesAtom } from '@/renderer/platform/atoms/preferences-atoms'
 import { useWorkspaceConnectionCatalog, useWorkspaceConnections } from '@/renderer/features/workspace/public'
 import { connectionForInstance } from '@/renderer/features/workspace/public'
+import { preferencesAtom, setPreferencesAtom } from '@/renderer/platform/atoms/preferences-atoms'
 import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms'
-import { pinWindowAtom, querySnapshot, useRemote, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
-import { remoteData, remoteNonNull } from '@/renderer/platform/lib/remote'
+import {
+  activeCurrencyAtom,
+  cadenceAtom,
+  currencyOptionsAtom,
+  setCadenceAtom,
+  setCurrencyAtom,
+} from '@/renderer/platform/atoms/settings-atoms'
+import { pinWindowAtom, resultErrorMessage, useRemote } from '@/renderer/platform/hooks/use-remote-query'
+import { remoteData, remoteErrorMessage, remoteNonNull } from '@/renderer/platform/lib/remote'
 import type {
   AcpRegistryPrepareInput,
   AcpRegistrySearchInput,
@@ -90,8 +90,8 @@ export function useSettingsPreferencesStore() {
 export function useSettingsGeneralStore() {
   const cadenceChange = useAtomValue(setCadenceAtom)
   const currencyChange = useAtomValue(setCurrencyAtom)
-  const cadenceError = querySnapshot(cadenceChange).error
-  const currencyError = querySnapshot(currencyChange).error
+  const cadenceError = resultErrorMessage(cadenceChange)
+  const currencyError = resultErrorMessage(currencyChange)
   return {
     fdaNeeded: useAtomValue(fdaNeededAtom),
     preferences: useAtomValue(preferencesAtom),
@@ -150,7 +150,7 @@ export function useSettingsMcpStore() {
   const resetConnection = useAtomSet(getMcpConnectionAtom)
   const clearConnection = useCallback(() => resetConnection(Atom.Reset), [resetConnection])
   return {
-    status: useRemoteQuery(mcpStatusSlot, MCP_STATUS_REQUEST, () => 'mcp-status'),
+    status: useRemote(mcpStatusSlot, MCP_STATUS_REQUEST, undefined, () => 'mcp-status'),
     setStartupMode: useAtomSet(setMcpStartupModeAtom, { mode: 'promise' }),
     getConnection: useAtomSet(getMcpConnectionAtom, { mode: 'promise' }),
     clearConnection,
@@ -167,7 +167,7 @@ export interface HarnessDiscoveredModels {
 /** Models a Harness Instance lists on its live connection, read from the same inspection the model picker uses. The
  *  connection is the one that runs this instance (its own id, or the kind's default instance). */
 export function useHarnessDiscoveredModelsStore(instanceId: string): HarnessDiscoveredModels {
-  const connections = useWorkspaceConnections().data?.items ?? null
+  const connections = remoteData(useWorkspaceConnections())?.items ?? null
   const connection = connectionForInstance(connections, instanceId)
   const catalog = useWorkspaceConnectionCatalog(connection?.connectionId ?? '')
   const items = catalog.inspection?.capabilities.models
@@ -185,7 +185,11 @@ export function useAutomaticUpdateChecksStore() {
     (enabled: boolean) => update({ _tag: 'set-automatic-update-checks', enabled }),
     [update],
   )
-  return { enabled: settings.data?.automaticUpdateChecks ?? null, loadError: settings.error, setEnabled }
+  return {
+    enabled: remoteData(settings)?.automaticUpdateChecks ?? null,
+    loadError: remoteErrorMessage(settings),
+    setEnabled,
+  }
 }
 
 /** Settings > Providers: every Harness Instance (stored plus synthesized defaults) and the instance commands
@@ -225,7 +229,7 @@ export function useAcpRegistryStore(request: AcpRegistrySearchInput | null) {
   const reload = useAtomSet(acpRegistrySearchSlot.refreshAtom)
   const refresh = useCallback(() => reload(), [reload])
   return {
-    search: useRemoteQuery(acpRegistrySearchSlot, request, acpRegistrySearchKey),
+    search: useRemote(acpRegistrySearchSlot, request, undefined, acpRegistrySearchKey),
     /** Re-runs the current search, so a failed one can be retried. */
     refresh,
     prepare,
@@ -256,7 +260,13 @@ export function useHarnessInstallStore(driver: HarnessDriver | null) {
   )
   const reload = useAtomSet(harnessInstallStateSlot.refreshAtom)
   const refresh = useCallback(() => reload(), [reload])
-  return { state: useRemoteQuery(harnessInstallStateSlot, request, harnessInstallKey), refresh, start, cancel, remove }
+  return {
+    state: useRemote(harnessInstallStateSlot, request, undefined, harnessInstallKey),
+    refresh,
+    start,
+    cancel,
+    remove,
+  }
 }
 
 /** Sign-in of one Harness Instance and its commands. The renderer never receives a secret back. */
@@ -277,7 +287,7 @@ export function useHarnessAuthStore(instanceId: HarnessInstanceId | null) {
   const reload = useAtomSet(harnessAuthStateSlot.refreshAtom)
   const refresh = useCallback(() => reload(), [reload])
   return {
-    state: useRemoteQuery(harnessAuthStateSlot, request, harnessAuthKey),
+    state: useRemote(harnessAuthStateSlot, request, undefined, harnessAuthKey),
     /** Re-runs the state query, so a failed load can be retried. */
     refresh,
     start,

@@ -1,8 +1,9 @@
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { useWorkspaceAgentPreferences } from '@/renderer/features/workspace/public'
 import { useWorkspaceConnections } from '@/renderer/features/workspace/public'
 import { accessModeConfig, resolveAccessMode } from '@/renderer/features/workspace/public'
+import { remoteData } from '@/renderer/platform/lib/remote'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 
 const NO_DEFAULT_CONNECTION = 'no-default-connection'
@@ -11,14 +12,15 @@ const NO_DEFAULT_CONNECTION = 'no-default-connection'
 export function WorkspacePane(): React.JSX.Element {
   const preferences = useWorkspaceAgentPreferences()
   const connectionsQuery = useWorkspaceConnections()
-  const connections = connectionsQuery.data?.items ?? []
+  const connectionsData = remoteData(connectionsQuery)
+  const connections = connectionsData?.items ?? []
   const access = resolveAccessMode(preferences.accessMode, undefined)
   const selectedConnectionExists = connections.some(connection => connection.connectionId === preferences.connectionId)
   const connectionValue = preferences.connectionId || NO_DEFAULT_CONNECTION
 
   return (
     <div className="flex max-w-md flex-col gap-5">
-      <QueryErrorNotice error={connectionsQuery.error} hasData={connectionsQuery.data !== null} />
+      <RemoteNotice remote={connectionsQuery} />
 
       <div className="flex flex-col gap-2">
         <p className="text-muted-foreground text-[10.5px] font-semibold tracking-[0.05em] uppercase">New chats</p>
@@ -31,7 +33,7 @@ export function WorkspacePane(): React.JSX.Element {
           </p>
           <Select
             value={connectionValue}
-            disabled={connectionsQuery.status === 'loading'}
+            disabled={connectionsQuery._tag === 'Loading'}
             onValueChange={value => {
               if (value) preferences.setConnectionId(value === NO_DEFAULT_CONNECTION ? '' : value)
             }}
@@ -54,7 +56,7 @@ export function WorkspacePane(): React.JSX.Element {
               ))}
             </SelectContent>
           </Select>
-          {connections.length === 0 && connectionsQuery.data !== null && (
+          {connections.length === 0 && connectionsData !== null && (
             <p className="text-muted-foreground text-[10.5px]">
               No Harness Connections are currently detected. Install or configure a supported agent to use it here.
             </p>

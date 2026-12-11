@@ -4,6 +4,7 @@ import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skele
 import { Button } from '@/renderer/components/ui/button'
 import { Popover } from '@/renderer/components/ui/popover'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { type DraftTerminalTarget, terminalOwnerKey, type TerminalTarget } from '@/shared/schemas/terminal.js'
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
@@ -75,19 +76,22 @@ export function WorkspaceChatColumn({
     taskId,
     options: { limit: 30, ...(afterConversationId ? { afterId: afterConversationId } : {}) },
   })
+  const detailData = remoteData(detail)
   // A selected Conversation that is not on the loaded page sits on a later one: keep paging until it is listed.
   const selectionPage =
-    detail.data && selectedConversationId && !detail.data.conversations.some(item => item.id === selectedConversationId)
-      ? detail.data.nextAfterConversationId
+    detailData && selectedConversationId && !detailData.conversations.some(item => item.id === selectedConversationId)
+      ? detailData.nextAfterConversationId
       : null
   if (selectionPage && selectionPage !== afterConversationId) setAfterConversationId(selectionPage)
-  const project = useWorkspaceProject(detail.data ? { projectId: detail.data.task.projectId } : null)
-  const diffAvailable = isDiffAvailable(project.data)
+  const project = useWorkspaceProject(detailData ? { projectId: detailData.task.projectId } : null)
+  const projectData = remoteData(project)
+  const diffAvailable = isDiffAvailable(projectData)
   const panel = useRightPanel(coach ? null : taskId, { diffAvailable })
   const ownerKey = useTaskPanelResourceKey(taskId)
   const resources = useWorkspacePanelResources(ownerKey, panel, coach ? undefined : taskId, !coach)
   const appendDraft = useDraftAppend()
   const snapshot = useWorkspaceTaskSnapshot({ taskId, runLimit: 100 })
+  const snapshotData = remoteData(snapshot)
   const sideTabs = useSideChatTabs()
   // An open side chat tab that needs an approval or an answer is announced beside the main composer.
   const waitingSideChat = panel.surfaces.find(surface => {
@@ -97,11 +101,10 @@ export function WorkspaceChatColumn({
   })
   const delegations = useDelegations(coach ? null : taskId)
   const nativeSessions = useWorkspaceNativeAgentSessions({ taskId, options: { limit: 50 } })
-  const sessionIdsByRunId = new Map(snapshot.data?.runs.map(run => [run.id, run.sessionId ?? null] as const) ?? [])
-  const runContextsByRunId = new Map(
-    snapshot.data?.runContexts?.map(context => [context.runId, context] as const) ?? [],
-  )
-  const conversations = detail.data?.conversations ?? []
+  const nativeSessionsData = remoteData(nativeSessions)
+  const sessionIdsByRunId = new Map(snapshotData?.runs.map(run => [run.id, run.sessionId ?? null] as const) ?? [])
+  const runContextsByRunId = new Map(snapshotData?.runContexts?.map(context => [context.runId, context] as const) ?? [])
+  const conversations = detailData?.conversations ?? []
   // The shown Conversation is derived: a selection that is not listed (none yet, or gone) falls back to the first one
   // listed, and navigation keeps only what the user picked.
   const conversation =
@@ -112,39 +115,36 @@ export function WorkspaceChatColumn({
     setOpen: setDetailsOpen,
     toggle: toggleDetails,
   } = useConversationDetailsVisibility(conversation?.id ?? selectedConversationId ?? taskId, detailsMode)
-  const promptCommands = useMemo(
-    () =>
-      nativeSessions.data?.items
-        .filter(session => session.conversationId === conversation?.id)
-        .flatMap(session => session.capabilities?.commands?.map(command => command.name) ?? []) ?? [],
-    [nativeSessions.data?.items, conversation?.id],
-  )
-  const parentTask = useParentTaskLink(detail.data?.task.projectId ?? null, taskId, onSelectTask)
+  const promptCommands =
+    nativeSessionsData?.items
+      .filter(session => session.conversationId === conversation?.id)
+      .flatMap(session => session.capabilities?.commands?.map(command => command.name) ?? []) ?? []
+  const parentTask = useParentTaskLink(detailData?.task.projectId ?? null, taskId, onSelectTask)
 
   const detailsPopoverOpen = !coach && detailsOpen && detailsMode === 'popover'
   const header = !coach && (
     <ChatHeader>
       <ChatHeaderBreadcrumb>
-        <ChatHeaderProject>{project.data?.project.name ?? 'Loading project…'}</ChatHeaderProject>
+        <ChatHeaderProject>{projectData?.project.name ?? 'Loading project…'}</ChatHeaderProject>
         {parentTask && <ChatHeaderParentTask title={parentTask.title} onOpen={parentTask.open} />}
-        <ChatHeaderTitle>{detail.data?.task.title ?? 'Loading chat…'}</ChatHeaderTitle>
+        <ChatHeaderTitle>{detailData?.task.title ?? 'Loading chat…'}</ChatHeaderTitle>
       </ChatHeaderBreadcrumb>
       <ChatHeaderToggles>
         <ChatHeaderDetailsToggle
           open={detailsOpen}
           mode={detailsMode}
-          onToggle={detail.data ? toggleDetails : undefined}
+          onToggle={detailData ? toggleDetails : undefined}
           relatedDelegationCount={
             delegations.items.filter(item => !conversation || item.parentConversationId === conversation.id).length
           }
         />
-        <ChatHeaderTerminalToggle open={terminal.open} onToggle={detail.data ? terminal.toggle : undefined} />
-        <ChatHeaderPanelToggle open={panel.open} onToggle={detail.data ? panel.toggle : undefined} />
+        <ChatHeaderTerminalToggle open={terminal.open} onToggle={detailData ? terminal.toggle : undefined} />
+        <ChatHeaderPanelToggle open={panel.open} onToggle={detailData ? panel.toggle : undefined} />
       </ChatHeaderToggles>
     </ChatHeader>
   )
 
-  if (detail.error) {
+  if (remoteErrorMessage(detail)) {
     return (
       <Popover open={detailsPopoverOpen} onOpenChange={setDetailsOpen}>
         {header}
@@ -161,7 +161,7 @@ export function WorkspaceChatColumn({
       </Popover>
     )
   }
-  if (!detail.data)
+  if (!detailData)
     return (
       <Popover open={detailsPopoverOpen} onOpenChange={setDetailsOpen}>
         {header}
@@ -174,23 +174,23 @@ export function WorkspaceChatColumn({
       </Popover>
     )
 
-  const nextConversationId = detail.data.nextAfterConversationId
-  const task = detail.data.task
-  const hasSeveral = detail.data.totalConversations > 1
+  const nextConversationId = detailData.nextAfterConversationId
+  const task = detailData.task
+  const hasSeveral = detailData.totalConversations > 1
   const latestRun = conversation
-    ? currentConversationRuns(snapshot.data?.runs ?? [], snapshot.data?.runContexts ?? [], conversation.id).sort(
+    ? currentConversationRuns(snapshotData?.runs ?? [], snapshotData?.runContexts ?? [], conversation.id).sort(
         (left, right) => right.submittedAt.localeCompare(left.submittedAt),
       )[0]
     : undefined
-  const runContext = snapshot.data?.runContexts?.find(context => context.runId === latestRun?.id)
-  const availableCheckouts = project.data ? [project.data.mainCheckout, ...project.data.otherCheckouts] : []
+  const runContext = snapshotData?.runContexts?.find(context => context.runId === latestRun?.id)
+  const availableCheckouts = projectData ? [projectData.mainCheckout, ...projectData.otherCheckouts] : []
   const checkout =
     availableCheckouts.find(item => item.id === (runContext?.checkoutId ?? preferredCheckoutId)) ??
-    (!runContext ? project.data?.mainCheckout : undefined)
+    (!runContext ? projectData?.mainCheckout : undefined)
   const checkoutId = runContext?.checkoutId ?? checkout?.id
   // A side chat's bring-back waits for this Conversation to be idle, so the side pane reads it from here.
   const parentBusy = conversation
-    ? currentConversationRuns(snapshot.data?.runs ?? [], snapshot.data?.runContexts ?? [], conversation.id).some(
+    ? currentConversationRuns(snapshotData?.runs ?? [], snapshotData?.runContexts ?? [], conversation.id).some(
         isRunActive,
       )
     : false
@@ -275,7 +275,7 @@ export function WorkspaceChatColumn({
                   projectId={task.projectId}
                   checkoutId={checkoutId}
                   workspacePath={runContext?.workspacePath ?? checkout?.path}
-                  isScratch={project.data?.project.isScratch}
+                  isScratch={projectData?.project.isScratch}
                   onOpenFiles={() => panel.openSurface('files')}
                   onOpenDiff={diffAvailable ? () => panel.openSurface('diff') : undefined}
                   onOpenPullRequests={() => panel.openSurface('pull-requests')}
@@ -342,7 +342,7 @@ export function WorkspaceChatColumn({
             onToggleTerminal={terminal.toggle}
             onAddToChat={addToChat}
             parent={
-              conversation && snapshot.data?.runContexts?.some(context => context.conversationId === conversation.id)
+              conversation && snapshotData?.runContexts?.some(context => context.conversationId === conversation.id)
                 ? { taskId, conversationId: conversation.id }
                 : undefined
             }

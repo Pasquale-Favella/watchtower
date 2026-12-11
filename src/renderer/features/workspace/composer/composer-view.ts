@@ -1,3 +1,4 @@
+import { type Remote, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import type { AgentAccessMode, AgentRun } from '@/shared/schemas/execution.js'
 import type {
   ConversationId,
@@ -224,10 +225,7 @@ export function composerInspection(
 // ── Stage 3: controls ────────────────────────────────────────────────────────
 
 /** A read the composer waits for before it enables anything. */
-export interface ComposerRead {
-  readonly data: unknown
-  readonly error: string | null
-}
+export type ComposerRead = Remote<unknown>
 
 export interface ComposerControlsInput {
   readonly taskId: TaskId
@@ -382,7 +380,7 @@ export function composerControls(input: ComposerControlsInput) {
     inspected: inspected ? { canSubmit: submitAvailable } : null,
   })
   const blocked = !target.contextComplete || pendingStart || Boolean(input.pendingStoreError)
-  const actionStateReady = input.reads.every(read => read.data !== null && !read.error)
+  const actionStateReady = input.reads.every(read => read._tag === 'Ready' && read.staleError === null)
   let submissionHint = ''
   if (targetError) submissionHint = targetError
   else if (!selectedConnection) submissionHint = 'Choose an agent below to continue.'
@@ -445,7 +443,7 @@ export function composerControls(input: ComposerControlsInput) {
     targetError,
     blocked,
     actionStateReady,
-    loadingMessage: input.reads.find(read => read.error)?.error || 'Loading chat…',
+    loadingMessage: input.reads.map(remoteErrorMessage).find(message => message !== null) || 'Loading chat…',
     submissionHint,
     promptCommands: target.observedSession?.capabilities?.commands ?? [],
     steerAvailable,

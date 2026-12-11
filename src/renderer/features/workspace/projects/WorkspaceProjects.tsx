@@ -1,8 +1,8 @@
 import { ChevronDown, ChevronRight, FolderPlus, MessageCircle, Search, SquarePen, X } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 
-import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { ErrorPanel } from '@/renderer/components/blocks/ErrorPanel'
+import { RefreshFailedNotice, RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
@@ -11,7 +11,9 @@ import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
+import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
 import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 import type { WorkspaceProjectReadPage } from '@/shared/schemas/workspace-store.js'
 
@@ -21,17 +23,17 @@ import {
   sidebarTaskPresentation,
   type TaskSectionId,
 } from '../delegation/sidebar-delegation.js'
-import { useWorkspaceProjects, type WorkspaceRequest } from '../hooks.js'
-import { hasNoUserProjects } from './project-list-state.js'
-import { appendUniquePage, compareTaskActivity } from './project-ui.js'
+import { useWorkspaceProjects, type WorkspaceRequest, type WorkspaceResult } from '../hooks.js'
+import { useSelectedWorkspaceProject } from '../navigation/use-workspace-navigation.js'
 import { nextTaskCursorToRequest, SIDEBAR_TASK_PAGE_SIZE, type SidebarTask } from '../sidebar/sidebar-task-pages.js'
 import { SidebarTaskPageRefresh } from '../sidebar/SidebarTaskPageRefresh.js'
 import { SidebarTaskRow } from '../sidebar/SidebarTaskRow.js'
 import { useSidebarDelegatedParent } from '../sidebar/use-sidebar-delegated-parent.js'
 import { useSidebarModels } from '../sidebar/use-sidebar-models.js'
 import { useSidebarTaskPages } from '../sidebar/use-sidebar-task-pages.js'
+import { hasNoUserProjects } from './project-list-state.js'
+import { appendUniquePage, compareTaskActivity } from './project-ui.js'
 import { useWorkspaceProjectDialog } from './use-project-dialog.js'
-import { useSelectedWorkspaceProject } from '../navigation/use-workspace-navigation.js'
 
 const NO_PROJECT_LABEL = 'No project'
 const FIRST_PROJECT_PAGE: WorkspaceRequest<'workspace:listProjects'> = { options: { limit: SIDEBAR_TASK_PAGE_SIZE } }
@@ -88,7 +90,7 @@ export function WorkspaceProjects({
   // A remembered Project that no longer loads counts as no selection: its chats are not paged or revealed.
   const { projectId: activeProjectId, query: selectedProjectQuery } = useSelectedWorkspaceProject(selectedProjectId)
   const [mergedRestoredProject, setMergedRestoredProject] = useState<
-    NonNullable<typeof selectedProjectQuery.data>['project'] | null
+    WorkspaceResult<'workspace:getProject'>['project'] | null
   >(null)
   const [taskCursors, setTaskCursors] = useState<Readonly<Record<string, ReadonlyArray<string | null>>>>({})
   const cursorsFor = useCallback((projectId: ProjectId) => taskCursors[projectId] ?? FIRST_TASK_CURSORS, [taskCursors])
@@ -114,11 +116,12 @@ export function WorkspaceProjects({
   const addProjectShortcut = displayShortcutForAction('addProject')
   const delegatedParentId = useSidebarDelegatedParent(activeProjectId, selectedTaskId)
   const connectionsQuery = useWorkspaceConnections()
+  const connectionsData = remoteData(connectionsQuery)
   const connectionsById = useMemo(
-    () => new Map((connectionsQuery.data?.items ?? []).map(connection => [connection.connectionId, connection])),
-    [connectionsQuery.data?.items],
+    () => new Map((connectionsData?.items ?? []).map(connection => [connection.connectionId, connection])),
+    [connectionsData?.items],
   )
-  const projectPage = projectsQuery.data
+  const projectPage = remoteData(projectsQuery)
   const catalogConnectionIds = useMemo(() => {
     const ids = new Set<string>()
     for (const group of Object.values(loadedTasks)) {
@@ -133,12 +136,12 @@ export function WorkspaceProjects({
 
   // Project pages accumulate: each page that becomes ready (and each restored selection) is merged once, during
   // render. Tracking the absent value too means a page that turns ready again, or a re-selected Project, merges again.
-  const readyProjectPage = projectsQuery.status === 'ready' ? (projectPage ?? null) : null
+  const readyProjectPage = projectsQuery._tag !== 'Loading' ? (projectPage ?? null) : null
   if (readyProjectPage !== mergedProjectPage) {
     setMergedProjectPage(readyProjectPage)
     if (readyProjectPage) setProjects(previous => appendUniquePage(previous, readyProjectPage.items))
   }
-  const restoredProject = selectedProjectQuery.data?.project ?? null
+  const restoredProject = remoteData(selectedProjectQuery)?.project ?? null
   if (restoredProject !== mergedRestoredProject) {
     setMergedRestoredProject(restoredProject)
     if (restoredProject)
@@ -247,7 +250,7 @@ export function WorkspaceProjects({
   const canLoadMoreChats = projects.some(project => loadedTasks[project.id]?.nextAfterId)
   const projectCanLoadMore = Boolean(projectPage?.nextAfterId)
   const initialLoading =
-    (projectsQuery.status === 'loading' && projects.length === 0) || (allTasks.length === 0 && tasksStillLoading)
+    (projectsQuery._tag === 'Loading' && projects.length === 0) || (allTasks.length === 0 && tasksStillLoading)
 
   return (
     <section aria-label="Chats" className="flex min-h-0 flex-1 flex-col">
@@ -335,7 +338,7 @@ export function WorkspaceProjects({
           Search covers loaded chats and Project names only. Load more to search additional results.
         </p>
       )}
-      <QueryErrorNotice error={projectsQuery.error} hasData={projects.length > 0} />
+      <RemoteNotice remote={projectsQuery} stale={projects.length > 0} />
 
       {taskPages.map(page => (
         <SidebarTaskPageRefresh
@@ -346,7 +349,8 @@ export function WorkspaceProjects({
       ))}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        <QueryErrorNotice error={taskError} hasData={allTasks.length > 0} />
+        {taskError !== null &&
+          (allTasks.length > 0 ? <RefreshFailedNotice message={taskError} /> : <ErrorPanel message={taskError} />)}
         {initialLoading ? (
           <LoadingRegion label="Loading chats…" className="px-2 py-3">
             <ChatRowsSkeleton rows={4} />
@@ -401,7 +405,7 @@ export function WorkspaceProjects({
           )
         )}
 
-        {!searching && projectsQuery.status === 'ready' && showNoProjects && (
+        {!searching && projectsQuery._tag !== 'Loading' && showNoProjects && (
           <div className="flex flex-col items-start gap-2 px-2 py-3">
             <p className="text-sidebar-muted-foreground text-xs">No projects yet</p>
             <Button type="button" variant="outline" size="sm" onClick={projectDialog.open}>

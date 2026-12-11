@@ -14,6 +14,7 @@ import {
 } from '@/renderer/features/models/public'
 import { useAliasPricingStore } from '@/renderer/features/models/public'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
@@ -34,8 +35,8 @@ export function AliasesPane() {
   const [to, setTo] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const aliasRows = aliases.data
-  const overrideRows = overrides.data
+  const aliasRows = remoteData(aliases)
+  const overrideRows = remoteData(overrides)
 
   const aliasedModels = useMemo(() => new Set((aliasRows ?? []).map(alias => alias.model)), [aliasRows])
 
@@ -180,15 +181,15 @@ export function AliasesPane() {
             Add
           </Button>
         </div>
-        {(aliases.error ??
-          overrides.error ??
-          knownModels.error ??
+        {(remoteErrorMessage(aliases) ??
+          remoteErrorMessage(overrides) ??
+          remoteErrorMessage(knownModels) ??
           commandErrors.addAlias ??
           commandErrors.removeAlias) && (
           <p className="text-destructive mt-2 text-[11px]">
-            {aliases.error ??
-              overrides.error ??
-              knownModels.error ??
+            {remoteErrorMessage(aliases) ??
+              remoteErrorMessage(overrides) ??
+              remoteErrorMessage(knownModels) ??
               commandErrors.addAlias ??
               commandErrors.removeAlias}
           </p>
