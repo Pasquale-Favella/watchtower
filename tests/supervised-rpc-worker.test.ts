@@ -313,3 +313,224 @@ describe('SupervisedRpcWorker', () => {
     ),
   )
 })
+
+describe('SupervisedRpcWorker.replace', () => {
+  it.effect('parks calls during a forced replacement and serves them on the replacement', () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFake
+      const replaced = yield* Ref.make(0)
+      const worker = yield* SupervisedRpcWorker.make({
+        spawn: fake.spawn,
+        capacity: 4,
+        respawn: true,
+        drainTimeout: '1 second',
+        refused,
+        onReplaced: Ref.update(replaced, n => n + 1),
+      })
+      const target = yield* worker.use(client => Effect.succeed(client))
+      const inFlight = yield* Effect.forkChild(
+        worker.use(() => Effect.never),
+        { startImmediately: true },
+      )
+      const retiring = yield* Deferred.make<undefined>()
+      const retired = yield* Deferred.make<undefined>()
+      const replacement = yield* Effect.forkChild(
+        worker.replace({
+          target,
+          retire: () => Effect.andThen(Deferred.succeed(retiring, undefined), Deferred.await(retired)),
+          deadline: '1 second',
+          timedOut: () => 'late',
+        }),
+        { startImmediately: true },
+      )
+      yield* Deferred.await(retiring)
+      expect(SubscriptionRef.getUnsafe(worker.status).state).toBe('replacing')
+      const parked = yield* Effect.forkChild(
+        worker.use(client => Effect.succeed(client.number)),
+        { startImmediately: true },
+      )
+      yield* Effect.yieldNow
+      expect(parked.pollUnsafe()).toBeUndefined()
+      expect(inFlight.pollUnsafe()).toBeUndefined()
+
+      yield* Deferred.succeed(retired, undefined)
+      yield* Fiber.join(replacement)
+      // The retired generation's in-flight call fails; nothing is replayed.
+      expect(yield* Effect.flip(Fiber.join(inFlight))).toEqual(new Refused('unavailable'))
+      expect(yield* Fiber.join(parked)).toBe(2)
+      expect(fake.log).toContain('scope-closed:1')
+      expect(yield* Ref.get(replaced)).toBe(1)
+      expect(SubscriptionRef.getUnsafe(worker.status)).toEqual({ state: 'ready', generation: 2 })
+      // The monitor follows the replacement: its crash starts a respawn.
+      yield* Deferred.succeed(fake.generation(1).fail, undefined)
+      expect(Option.isSome(yield* awaitState(worker.status, 'respawning'))).toBe(true)
+    }),
+  )
+
+  it.effect('fails closed when retirement fails: no replacement, the target scope stays open', () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFake
+      const worker = yield* SupervisedRpcWorker.make({
+        spawn: fake.spawn,
+        capacity: 2,
+        respawn: true,
+        drainTimeout: '1 second',
+        refused,
+      })
+      const target = yield* worker.use(client => Effect.succeed(client))
+      const outcome = yield* Effect.flip(
+        worker.replace({
+          target,
+          retire: () => Effect.fail('termination failed'),
+          deadline: '1 second',
+          timedOut: () => 'late',
+        }),
+      )
+      expect(outcome).toBe('termination failed')
+      expect(fake.generations).toHaveLength(1)
+      expect(fake.log).not.toContain('scope-closed:1')
+      expect(SubscriptionRef.getUnsafe(worker.status).state).toBe('unavailable')
+      expect(yield* Effect.flip(worker.use(client => Effect.succeed(client.number)))).toEqual(
+        new Refused('unavailable'),
+      )
+      // A replacement of a generation that is no longer live does nothing.
+      yield* worker.replace({ target, retire: () => Effect.void, deadline: '1 second', timedOut: () => 'late' })
+      expect(fake.generations).toHaveLength(1)
+    }),
+  )
+
+  it.effect('bounds the replacement by its deadline on the caller Clock and closes the late generation', () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFake
+      const log: Array<string> = []
+      const spawn: typeof fake.spawn = emit =>
+        fake.generations.length === 0
+          ? fake.spawn(emit)
+          : Effect.andThen(
+              Effect.addFinalizer(() => Effect.sync(() => log.push('late-closed'))),
+              Effect.never,
+            )
+      const worker = yield* SupervisedRpcWorker.make({
+        spawn,
+        capacity: 2,
+        respawn: true,
+        drainTimeout: '1 second',
+        refused,
+      })
+      const target = yield* worker.use(client => Effect.succeed(client))
+      const replacement = yield* Effect.forkChild(
+        worker.replace({ target, retire: () => Effect.void, deadline: '20 millis', timedOut: () => 'late' }),
+        { startImmediately: true },
+      )
+      const parked = yield* Effect.forkChild(
+        worker.use(client => Effect.succeed(client.number)),
+        { startImmediately: true },
+      )
+      yield* Effect.yieldNow
+      yield* TestClock.adjust('20 millis')
+      expect(yield* Effect.flip(Fiber.join(replacement))).toBe('late')
+      expect(log).toEqual(['late-closed'])
+      expect(yield* Effect.flip(Fiber.join(parked))).toEqual(new Refused('unavailable'))
+      expect(SubscriptionRef.getUnsafe(worker.status).state).toBe('unavailable')
+    }),
+  )
+})
+
+describe('SupervisedRpcWorker whileRespawning', () => {
+  const respawning = (whileRespawning: 'queue' | 'refuse' | undefined, fake: Effect.Success<typeof makeFake>) =>
+    SupervisedRpcWorker.make({
+      spawn: fake.spawn,
+      capacity: 4,
+      respawn: true,
+      ...(whileRespawning ? { whileRespawning } : {}),
+      respawnDelay: () => Effect.succeed(Duration.seconds(1)),
+      drainTimeout: '1 second',
+      refused,
+    })
+
+  it.effect('refuses calls during the backoff by default and when set to refuse', () =>
+    observeSleeps(sleeps =>
+      Effect.gen(function* () {
+        for (const mode of [undefined, 'refuse'] as const) {
+          const fake = yield* makeFake
+          const scope = yield* Scope.make()
+          const worker = yield* respawning(mode, fake).pipe(Scope.provide(scope))
+          yield* Deferred.succeed(fake.generation(0).fail, undefined)
+          yield* sleeps.awaitSleep('1 second')
+          expect(yield* Effect.flip(worker.use(client => Effect.succeed(client.number)))).toEqual(
+            new Refused('unavailable'),
+          )
+          yield* Scope.close(scope, Exit.void)
+        }
+      }),
+    ),
+  )
+
+  it.effect('queues calls admitted after a crash until the respawned generation serves them', () =>
+    observeSleeps(sleeps =>
+      Effect.gen(function* () {
+        const fake = yield* makeFake
+        const worker = yield* respawning('queue', fake)
+        const inFlight = yield* Effect.forkChild(
+          worker.use(() => Effect.never),
+          { startImmediately: true },
+        )
+        yield* Deferred.succeed(fake.generation(0).fail, undefined)
+        // The crashed generation's in-flight call still fails; it is never replayed.
+        expect(yield* Effect.flip(Fiber.join(inFlight))).toEqual(new Refused('unavailable'))
+        const queued = yield* Effect.forkChild(
+          worker.use(client => Effect.succeed(client.number)),
+          { startImmediately: true },
+        )
+        yield* sleeps.awaitSleep('1 second')
+        expect(queued.pollUnsafe()).toBeUndefined()
+        // A per-call override still refuses during the backoff.
+        expect(
+          yield* Effect.flip(worker.use(client => Effect.succeed(client.number), { whileRespawning: 'refuse' })),
+        ).toEqual(new Refused('unavailable'))
+        yield* TestClock.adjust('1 second')
+        expect(yield* Fiber.join(queued)).toBe(2)
+      }),
+    ),
+  )
+
+  it.effect('fails queued calls when the respawn gives up', () =>
+    observeSleeps(sleeps =>
+      Effect.gen(function* () {
+        const fake = yield* makeFake
+        const worker = yield* respawning('queue', fake)
+        yield* Ref.set(fake.bootFailures, 1)
+        yield* Deferred.succeed(fake.generation(0).fail, undefined)
+        yield* awaitState(worker.status, 'respawning')
+        const queued = yield* Effect.forkChild(
+          worker.use(client => Effect.succeed(client.number)),
+          { startImmediately: true },
+        )
+        yield* sleeps.awaitSleep('1 second')
+        yield* TestClock.adjust('1 second')
+        expect(yield* Effect.flip(Fiber.join(queued))).toEqual(new Refused('unavailable'))
+        expect(SubscriptionRef.getUnsafe(worker.status).state).toBe('unavailable')
+      }),
+    ),
+  )
+
+  it.effect('fails queued calls when the supervisor shuts down during the backoff', () =>
+    observeSleeps(sleeps =>
+      Effect.gen(function* () {
+        const fake = yield* makeFake
+        const scope = yield* Scope.make()
+        const worker = yield* respawning('queue', fake).pipe(Scope.provide(scope))
+        yield* Deferred.succeed(fake.generation(0).fail, undefined)
+        yield* awaitState(worker.status, 'respawning')
+        const queued = yield* Effect.forkChild(
+          worker.use(client => Effect.succeed(client.number)),
+          { startImmediately: true },
+        )
+        yield* sleeps.awaitSleep('1 second')
+        yield* Scope.close(scope, Exit.void)
+        expect(yield* Effect.flip(Fiber.join(queued))).toEqual(new Refused('unavailable'))
+        expect(fake.generations).toHaveLength(1)
+      }),
+    ),
+  )
+})
