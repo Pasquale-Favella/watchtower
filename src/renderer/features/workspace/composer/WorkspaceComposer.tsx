@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
@@ -7,8 +7,37 @@ import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { ConversationId, Task, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 import type { QueuedFollowUp } from '@/shared/schemas/workspace-store.js'
 
+import {
+  useSelectedConnectionInspection,
+  useWorkspaceConnectionCatalog,
+  useWorkspaceConnections,
+} from '../connections/connection-hooks.js'
+import { WORKSPACE_DRAFT_MAX_LENGTH } from '../drafts/draft-storage.js'
+import { useWorkspaceDraft } from '../drafts/use-workspace-draft.js'
+import {
+  useCancelQueuedFollowUp,
+  useInterruptRun,
+  usePromoteQueuedFollowUp,
+  useSwitchBranch,
+  useWorkspaceBranches,
+  useWorkspaceNativeAgentSessions,
+  useWorkspacePendingRequests,
+  useWorkspaceProject,
+  useWorkspaceQueuedFollowUps,
+  useWorkspaceTaskSnapshot,
+} from '../hooks.js'
 import { useWorkspaceAgentPreferences } from '../model-picker/agent-preferences.js'
-import type { CheckoutMode } from './checkout-strip-state.js'
+import { useAgentChoice } from '../model-picker/use-agent-choice.js'
+import { canClearCapturedDraft } from '../pending-start/pending-start-state.js'
+import { usePendingStart, useUncertainStartRecovery } from '../pending-start/use-pending-start.js'
+import { usePromptAttachments } from '../prompt/prompt-context-hooks.js'
+import { usePromptHistory } from '../prompt/use-prompt-history.js'
+import { firstPendingRequest } from '../requests/request-drawer-state.js'
+import { WorkspaceRequests } from '../requests/WorkspaceRequests.js'
+import { reviewCommentsIncludedInPrompt } from '../review/review-comments.js'
+import { useReviewComments } from '../review/use-review-comments.js'
+import { useCreateSideChat, useDeleteSideChat } from '../side-chat/hooks.js'
+import { sideChatCommandBlock } from '../side-chat/status.js'
 import type { AgentPickerControl } from './AgentPicker.js'
 import {
   ComposerActions,
@@ -25,78 +54,30 @@ import {
   ComposerStopButton,
 } from './Composer.js'
 import { errorMessage } from './composer-errors.js'
+import { resolveComposerDispatch, shouldSubmitComposerKey, targetSelectionError } from './composer-state.js'
+import {
+  composerControls,
+  composerInspection,
+  composerTarget,
+  enqueueFollowUpCommand,
+  promoteQueuedCommand,
+  queuedDispatchTarget,
+  resolveComposerSubmit,
+  startRunCommand,
+  steerCommand,
+} from './composer-view.js'
 import { AgentGoalNotice, FreshSessionNotice, QueuedPromptList } from './ConversationNotices.js'
 import { startSideChat } from './side-chat-start.js'
 import { useCommandIds } from './use-command-ids.js'
 import { useComposerAgentSelection } from './use-composer-agent-selection.js'
+import { useComposerDraftRef } from './use-composer-draft-ref.js'
 import { useConversationSubmission } from './use-conversation-submission.js'
 import { useInitialCheckoutChoice } from './use-initial-checkout-choice.js'
-import {
-  boundConversationSession,
-  canOpenAgentPicker,
-  canSwitchAgentConnection,
-  type ComposerAwaiting,
-  composerPlaceholder,
-  connectionHandoffTarget,
-  conversationAgentChoice,
-  currentConversationRuns,
-  isRunActive,
-  isStopPrimary,
-  latestConversationCheckoutId,
-  latestUnresolvedRun,
-  pausedFollowUpHead,
-  resolveComposerDispatch,
-  shouldSubmitComposerKey,
-  targetSelectionError,
-  validateResumeSelection,
-} from './composer-state.js'
-import { configOptionsForModel, configValuesForOptions } from '../model-picker/config-values.js'
-import {
-  useSelectedConnectionInspection,
-  useWorkspaceConnectionCatalog,
-  useWorkspaceConnections,
-} from '../connections/connection-hooks.js'
-import { visibleQueuedFollowUps } from '../delegation/delegation-status.js'
-import { WORKSPACE_DRAFT_MAX_LENGTH } from '../drafts/draft-storage.js'
-import {
-  useCancelQueuedFollowUp,
-  useInterruptRun,
-  usePromoteQueuedFollowUp,
-  useSwitchBranch,
-  useWorkspaceBranches,
-  useWorkspaceNativeAgentSessions,
-  useWorkspacePendingRequests,
-  useWorkspaceProject,
-  useWorkspaceQueuedFollowUps,
-  useWorkspaceTaskSnapshot,
-} from '../hooks.js'
-import { initialWorktreeError } from './initial-checkout.js'
-import type { WorkspaceCommandInput } from '../lib.js'
-import { resolveAccessMode } from '../model-picker/access-mode.js'
-import { canClearCapturedDraft } from '../pending-start/pending-start-state.js'
-import { activeGoalControl, parseWorkspacePromptCommand } from '../prompt/prompt-command.js'
-import { usePromptAttachments } from '../prompt/prompt-context-hooks.js'
-import { promptWithAttachments } from '../prompt/prompt-editor.js'
-import { firstPendingRequest } from '../requests/request-drawer-state.js'
-import { promptWithReviewComments, reviewCommentsIncludedInPrompt } from '../review/review-comments.js'
-import { useReviewComments } from '../review/use-review-comments.js'
-import { useCreateSideChat, useDeleteSideChat } from '../side-chat/hooks.js'
-import { sideChatCommandBlock } from '../side-chat/status.js'
-import { useAgentChoice } from '../model-picker/use-agent-choice.js'
-import { useComposerDraftRef } from './use-composer-draft-ref.js'
-import { usePendingStart, useUncertainStartRecovery } from '../pending-start/use-pending-start.js'
-import { usePromptHistory } from '../prompt/use-prompt-history.js'
-import { useWorkspaceDraft } from '../drafts/use-workspace-draft.js'
-import { WorkspaceRequests } from '../requests/WorkspaceRequests.js'
 
 const snapshotRequest = (taskId: Task['id']): WorkspaceRequest<'workspace:readTaskSnapshot'> => ({
   taskId,
   runLimit: 100,
 })
-
-function pendingAgentHandoffMessage(currentAgent: string, nextAgent: string, model: string): string {
-  return `Current agent: ${currentAgent}. Next agent: ${nextAgent} · ${model}. The next message starts a new session and receives a bounded handoff.`
-}
 
 type WorkspaceComposerProps = {
   readonly onOpenFile?: ((path: string) => void) | undefined
@@ -129,16 +110,15 @@ function WorkspaceComposerContent({
   embedded = false,
   coach,
 }: WorkspaceComposerProps) {
+  const isCoach = Boolean(coach)
+  const scope = { taskId: task.id, conversationId }
   const { draft, setDraft, preferences, setPreferences } = useWorkspaceDraft(conversationId)
   const { accessMode: defaultAccessMode } = useWorkspaceAgentPreferences()
   const attachments = usePromptAttachments(conversationId)
   const reviewComments = useReviewComments(conversationId)
   const agentPickerRef = useRef<AgentPickerControl>(null)
   const agentSelection = useComposerAgentSelection(setPreferences)
-  const selectedConnectionId = agentSelection.connectionId
   const initialCheckout = useInitialCheckoutChoice()
-  const createdCheckout = initialCheckout.createdCheckout
-  const checkoutMode = initialCheckout.mode
   const draftRef = useComposerDraftRef(draft)
   const commandIdFor = useCommandIds()
   const pendingStarts = usePendingStart()
@@ -151,6 +131,7 @@ function WorkspaceComposerContent({
     pendingStarts,
   })
   const { intent, error, setError, startRun } = submission
+  const sendIntent = submission.send
 
   const project = useWorkspaceProject({ projectId: task.projectId })
   const snapshot = useWorkspaceTaskSnapshot(snapshotRequest(task.id))
@@ -163,8 +144,10 @@ function WorkspaceComposerContent({
   const interrupt = useInterruptRun()
   const cancelFollowUp = useCancelQueuedFollowUp()
   const promoteFollowUp = usePromoteQueuedFollowUp()
+  const switchBranch = useSwitchBranch()
+  const [branchError, setBranchError] = useState<string | null>(null)
   const savedSubmission = pendingStarts.submissions[conversationId] ?? null
-  const savedStart = pendingStarts.store.records[conversationId]
+  const pendingStart = pendingStarts.store.records[conversationId] ?? null
   // A start an earlier window could not confirm is resent once with its original command id, so a Run the
   // application already admitted is not started twice.
   useUncertainStartRecovery(conversationId, record => {
@@ -181,273 +164,77 @@ function WorkspaceComposerContent({
   // Same page the request drawer reads, so the composer knows what the agent waits for without another read.
   const pendingRequests = useWorkspacePendingRequests(firstPendingRequest(task.id))
 
-  const checkoutChoices = useMemo(() => {
-    if (!project.data) return []
-    const choices = [project.data.mainCheckout, ...project.data.otherCheckouts].filter(checkout => !checkout.archivedAt)
-    if (createdCheckout && !choices.some(checkout => checkout.id === createdCheckout.id)) choices.push(createdCheckout)
-    return choices
-  }, [project.data, createdCheckout])
-  // A "No project" chat starts from the scratch root but runs in a folder of its own that the server picked,
-  // so its newest Run, not the saved preference or the Project's checkout list, names where it works.
-  const boundScratchCheckoutId = project.data?.project.isScratch
-    ? latestConversationCheckoutId(snapshot.data?.runs ?? [], snapshot.data?.runContexts ?? [], conversationId)
-    : undefined
-  const availableCheckoutIds = useMemo(() => {
-    const ids = new Set(checkoutChoices.map(checkout => checkout.id))
-    if (boundScratchCheckoutId) ids.add(boundScratchCheckoutId)
-    return ids
-  }, [checkoutChoices, boundScratchCheckoutId])
-  const sessionChoices = useMemo(() => sessions.data?.items ?? [], [sessions.data])
-  // The checkout is fixed when the chat starts; only its branch can change afterwards.
-  const preferredCheckout =
-    checkoutChoices.find(checkout => checkout.id === (createdCheckout?.id ?? preferences?.checkoutId)) ??
-    checkoutChoices[0]
-  const detectedConnectionIds = useMemo(
-    () => new Set(connections.data?.items.map(item => item.connectionId) ?? []),
-    [connections.data],
-  )
-  const preferredConnectionId = detectedConnectionIds.has(selectedConnectionId || preferences?.connectionId || '')
-    ? selectedConnectionId || preferences?.connectionId || ''
-    : ''
-  const continuation = boundConversationSession(
-    snapshot.data?.runs ?? [],
-    sessionChoices,
+  const target = composerTarget({
+    projectId: task.projectId,
     conversationId,
-    boundScratchCheckoutId ?? preferredCheckout?.id ?? '',
-    detectedConnectionIds,
-  )
-  const handoffTarget = connectionHandoffTarget(continuation, preferredConnectionId)
-  // A fresh session asked for while `resumeSessionId` was current is spent once a newer session runs in this
-  // Conversation. Until the snapshot arrives that is unknown, so the request is not announced yet.
-  const freshFromSessionId = preferences?.resumeSessionId
-  const runConversationIds = new Map(
-    (snapshot.data?.runContexts ?? []).map(context => [context.runId, context.conversationId] as const),
-  )
-  const latestSessionId = [...(snapshot.data?.runs ?? [])]
-    .filter(run => runConversationIds.get(run.id) === conversationId && run.sessionId)
-    .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))[0]?.sessionId
-  const freshRequestSpent = Boolean(
-    freshFromSessionId && (snapshot.data === null || (latestSessionId && latestSessionId !== freshFromSessionId)),
-  )
-  const freshSessionRequested =
-    (preferences?.resumeNativeContext === false && !freshRequestSpent) || handoffTarget !== null
-  const freshSessionNotice = freshSessionRequested
-  // A started chat continues its agent session and stays with that agent.
-  const resumeMode = continuation !== null && !freshSessionRequested
-  const selectedSession = resumeMode ? continuation : null
-  const checkoutId =
-    (resumeMode && selectedSession?.checkoutId) || boundScratchCheckoutId || preferredCheckout?.id || ''
-  const activeCheckout = checkoutChoices.find(checkout => checkout.id === checkoutId) ?? null
-  const branchRequest = useMemo(
-    () =>
-      !coach &&
-      activeCheckout &&
-      activeCheckout.kind !== 'directory' &&
-      project.data &&
-      (!project.data.project.isScratch || allowInitialCheckoutChoice)
-        ? { projectId: task.projectId, checkoutId: activeCheckout.id }
-        : null,
-    [activeCheckout, project.data, task.projectId, allowInitialCheckoutChoice, coach],
-  )
-  const branches = useWorkspaceBranches(branchRequest)
-  const switchBranch = useSwitchBranch()
-  const [branchError, setBranchError] = useState<string | null>(null)
-  const connectionId = (resumeMode && selectedSession?.connectionId) || preferredConnectionId
-  const selectedConnection = connections.data?.items.find(item => item.connectionId === connectionId) ?? null
-  const lastChoice = conversationAgentChoice({
-    runs: snapshot.data?.runs ?? [],
-    contexts: snapshot.data?.runContexts ?? [],
-    conversationId,
-    connectionId,
+    coach: isCoach,
+    allowInitialCheckoutChoice,
+    project: project.data,
+    snapshot: snapshot.data,
+    sessions: sessions.data,
+    connections: connections.data?.items ?? null,
+    preferences,
+    createdCheckout: initialCheckout.createdCheckout,
+    picked: {
+      connectionId: agentSelection.connectionId,
+      modelId: agentSelection.modelId,
+      modeId: agentSelection.modeId,
+    },
   })
-  const chosenModelId = agentSelection.modelId ?? preferences?.modelId ?? lastChoice.modelId
-  const chosenModeId = agentSelection.modeId ?? preferences?.modeId ?? lastChoice.modeId
+  const { activeRun, activeCheckout, checkoutId, connectionId, handoffTarget } = target
+  const branches = useWorkspaceBranches(target.branchRequest)
   const connectionInspection = useSelectedConnectionInspection(connectionId || null)
-  const inspection = connectionInspection.data?.connectionId === connectionId ? connectionInspection.data : null
-  const observedSession = useMemo(() => {
-    if (resumeMode && selectedSession) return selectedSession
-    const byId = new Map(sessionChoices.map(session => [session.id, session]))
-    return [...(snapshot.data?.runs ?? [])]
-      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
-      .map(run => (run.sessionId ? byId.get(run.sessionId) : undefined))
-      .find(
-        session =>
-          session?.conversationId === conversationId &&
-          session.connectionId === connectionId &&
-          session.checkoutId === checkoutId &&
-          session.capabilities,
-      )
-  }, [sessionChoices, snapshot.data, resumeMode, selectedSession, conversationId, connectionId, checkoutId])
-  const inspected = useMemo(
-    () =>
-      inspection && observedSession?.capabilities
-        ? {
-            ...inspection,
-            capabilities: {
-              ...inspection.capabilities,
-              models: observedSession.capabilities.models.length
-                ? { state: 'session-scoped' as const, items: observedSession.capabilities.models }
-                : inspection.capabilities.models,
-              modes: observedSession.capabilities.modes.length
-                ? { state: 'session-scoped' as const, items: observedSession.capabilities.modes }
-                : inspection.capabilities.modes,
-              configOptions: observedSession.capabilities.configOptions ?? inspection.capabilities.configOptions,
-            },
-          }
-        : inspection,
-    [inspection, observedSession],
-  )
+  // Stop and steer read the running agent's shared inspection, which is warm from startup.
+  const runConnection = useWorkspaceConnectionCatalog(target.activeRunContext?.connectionId ?? '').inspection
+  const inspected = composerInspection(connectionInspection.data, target)
   // The picker resolves the same choice from the same input, so what is submitted is what it shows.
   const { resolved: agentChoice } = useAgentChoice({
     connections: connections.data?.items ?? [],
     connectionId,
-    modelId: chosenModelId,
-    modeId: chosenModeId,
+    modelId: target.chosenModelId,
+    modeId: target.chosenModeId,
     inspection: inspected,
   })
-  const modelId = agentChoice.modelId
-  const modeId = agentChoice.modeId
-  const declaredConfigOptions = inspected?.capabilities.configOptions ?? []
-  const configOptions = configOptionsForModel(
-    declaredConfigOptions,
-    inspected?.capabilities.models.items.find(model => model.id === modelId),
-  )
-  const configValues = preferences?.configValues ?? {}
-  const submittedConfigValues = configValuesForOptions(configOptions, configValues)
-  const validatedSession =
-    selectedSession && sessions.data && !sessions.data.truncated && sessions.data.nextAfterId === null
-      ? validateResumeSelection(
-          {
-            taskId: task.id,
-            conversationId,
-            checkoutId: selectedSession.checkoutId,
-            driverId: selectedSession.driverId,
-            connectionId: selectedSession.connectionId,
-            nativeSessionId: selectedSession.nativeSessionId,
-            generation: selectedSession.generation,
-          },
-          sessionChoices,
-          availableCheckoutIds,
-        )
-      : null
-  const runContexts = snapshot.data?.runContexts ?? []
-  const contextComplete = Boolean(
-    snapshot.data &&
-    !snapshot.data.runCoverage?.truncated &&
-    snapshot.data.runCoverage?.returned === runContexts.length,
-  )
-  const runs = snapshot.data ? currentConversationRuns(snapshot.data.runs, runContexts, conversationId) : []
-  const latestGoal = [...runs].sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))[0]?.goal ?? null
-  const promptHistory = useMemo(
-    () =>
-      [...(conversationHistory.data?.items ?? [])]
-        .reverse()
-        .flatMap(item => (item.userMessage ? [item.userMessage.content] : [])),
-    [conversationHistory.data],
-  )
-  const choosingInitialCheckout = allowInitialCheckoutChoice && contextComplete && runs.length === 0 && !resumeMode
-  let shownCheckoutMode: CheckoutMode = activeCheckout?.kind === 'worktree' ? 'worktree' : 'local'
-  if (choosingInitialCheckout) shownCheckoutMode = checkoutMode
-  const initialChoice = activeCheckout
-    ? {
-        mode: checkoutMode,
-        checkout: activeCheckout,
-        baseBranch: initialCheckout.baseBranch ?? branches.data?.current ?? null,
-        branches: branches.data,
-      }
-    : null
-  const checkoutError = choosingInitialCheckout && initialChoice ? initialWorktreeError(initialChoice) : null
-  const activeRun = runs.find(isRunActive) ?? null
-  const activeRunContext = activeRun ? (runContexts.find(context => context.runId === activeRun.id) ?? null) : null
-  // Stop and steer read the running agent's shared inspection, which is warm from startup.
-  const runConnection = useWorkspaceConnectionCatalog(activeRunContext?.connectionId ?? '').inspection
-  const unresolvedRun = latestUnresolvedRun(runs)
-  const queueExhaustive = Boolean(
-    followUps.data && !followUps.data.truncated && followUps.data.nextAfterPosition === null,
-  )
-  const capabilities = inspected?.capabilities
-  const access = resolveAccessMode(preferences?.accessMode ?? defaultAccessMode, inspected?.accessModes)
+  const controls = composerControls({
+    ...scope,
+    coach: isCoach,
+    embedded,
+    allowInitialCheckoutChoice,
+    target,
+    inspected,
+    agentChoice,
+    preferences,
+    defaultAccessMode,
+    connections: connections.data?.items ?? null,
+    draft,
+    attachments: attachments.items,
+    reviewComments: reviewComments.items,
+    sessions: sessions.data,
+    followUps: followUps.data,
+    branches: branches.data,
+    pendingRequests: pendingRequests.data,
+    runConnection,
+    pendingStart,
+    pendingStoreError: pendingStarts.store.error,
+    submissionPending: Boolean(intent),
+    steerPending: submission.steerPending,
+    initialCheckout: {
+      mode: initialCheckout.mode,
+      baseBranch: initialCheckout.baseBranch,
+      preparing: initialCheckout.preparing,
+    },
+    reads: [snapshot, project, connections, sessions, followUps],
+  })
+  const { access, busy, initialChoice, choosingInitialCheckout, steerAvailable, stopPrimary } = controls
+  const promptHistory = [...(conversationHistory.data?.items ?? [])]
+    .reverse()
+    .flatMap(item => (item.userMessage ? [item.userMessage.content] : []))
   const changeAccessMode = (mode: AgentAccessMode) => setPreferences({ accessMode: mode })
-  const selectedModelLabel = modelId
-    ? (inspected?.capabilities.models.items.find(model => model.id === modelId)?.label ?? modelId)
-    : 'Default model'
-  const submitSupport = resumeMode ? capabilities?.loadSession : capabilities?.openSession
-  const submitAvailable = Boolean(
-    selectedConnection &&
-    inspected &&
-    inspected.driverId === selectedConnection.driverId &&
-    submitSupport?.support === 'supported' &&
-    capabilities?.submit.support === 'supported',
-  )
-  const attachmentBlocked = attachments.items.some(item =>
-    item.mediaType.startsWith('image/') ? !capabilities?.promptContent?.images : !capabilities?.promptContent?.files,
-  )
-  const busy = activeRun !== null
-  const pendingStart = pendingStarts.store.records[conversationId] ?? null
-  const hasQueuedFollowUps = (followUps.data?.items.length ?? 0) > 0
-  const canSwitchConnection = canSwitchAgentConnection({
-    busy,
-    queueExhaustive,
-    queuedCount: followUps.data?.items.length ?? 0,
-    pendingStart: Boolean(pendingStart),
-    submissionPending: Boolean(intent),
-  })
-  const agentPickerDisabled = !canOpenAgentPicker({
-    queueExhaustive,
-    pendingStart: Boolean(pendingStart),
-    submissionPending: Boolean(intent),
-    handoffPendingRun: busy && handoffTarget !== null,
-  })
-  let lockedConnectionId: string | undefined
-  if (busy) lockedConnectionId = activeRunContext?.connectionId ?? selectedSession?.connectionId ?? connectionId
-  else if (hasQueuedFollowUps) lockedConnectionId = connectionId || followUps.data?.items[0]?.connectionId
-  let freshSessionMessage = ''
-  if (handoffTarget) {
-    const currentAgent =
-      connections.data?.items.find(item => item.connectionId === handoffTarget.connectionId)?.label ??
-      'the current agent'
-    freshSessionMessage = pendingAgentHandoffMessage(
-      currentAgent,
-      selectedConnection?.label ?? connectionId,
-      selectedModelLabel,
-    )
-  } else if (busy) {
-    freshSessionMessage =
-      'After this Run ends, the next message starts a fresh agent session. Earlier messages remain in this Conversation.'
-  } else {
-    freshSessionMessage = 'The next message starts a fresh agent session. Earlier messages remain in this Conversation.'
-  }
-  const requestedConnectionId =
-    resumeMode && selectedSession
-      ? selectedSession.connectionId
-      : selectedConnectionId || preferences?.connectionId || ''
-  const targetError = targetSelectionError({
-    connectionId: requestedConnectionId,
-    detectedConnectionIds,
-    inspected: inspected ? { canSubmit: submitAvailable } : null,
-  })
-  const blocked = !contextComplete || Boolean(pendingStart) || Boolean(pendingStarts.store.error)
-  const actionStateReady =
-    snapshot.data !== null &&
-    project.data !== null &&
-    connections.data !== null &&
-    sessions.data !== null &&
-    followUps.data !== null &&
-    !snapshot.error &&
-    !project.error &&
-    !connections.error &&
-    !sessions.error &&
-    !followUps.error
-  let submissionHint = ''
-  if (targetError) submissionHint = targetError
-  else if (!selectedConnection) submissionHint = 'Choose an agent below to continue.'
-  else if (inspected && resumeMode && !validatedSession)
-    submissionHint = "This chat's agent session could not be confirmed. Start a new chat to continue."
-  else if (inspected && !submitAvailable) submissionHint = 'The selected agent cannot continue this chat.'
 
-  const sendIntent = submission.send
-  const preparingCheckout = initialCheckout.preparing
-  const promptCommands = observedSession?.capabilities?.commands ?? []
+  const clearDraft = () => {
+    draftRef.current = ''
+    setDraft('')
+  }
 
   const openSideChat = (prompt: string, rawDraft: string) => {
     setError(null)
@@ -457,14 +244,12 @@ function WorkspaceComposerContent({
         parentConversationId: conversationId,
         prompt,
         agent: {
-          connection: selectedConnection,
-          canStart:
-            inspected?.capabilities.openSession.support === 'supported' &&
-            inspected.capabilities.submit.support === 'supported',
-          modelId,
-          modeId,
+          connection: target.selectedConnection,
+          canStart: controls.canOpenSession,
+          modelId: agentChoice.modelId,
+          modeId: agentChoice.modeId,
           accessMode: access.mode,
-          configValues: submittedConfigValues,
+          configValues: controls.submittedConfigValues,
         },
       },
       {
@@ -478,8 +263,7 @@ function WorkspaceComposerContent({
       .then(binding => {
         if (!binding) return
         if (canClearCapturedDraft(draftRef.current, rawDraft)) {
-          draftRef.current = ''
-          setDraft('')
+          clearDraft()
           attachments.clearCaptured(attachments.items)
         }
         onSideChatCreated?.(binding.id)
@@ -488,156 +272,94 @@ function WorkspaceComposerContent({
   }
 
   const startWith = (startCheckoutId: WorkspaceCheckoutId, prompt: string) => {
-    if (!selectedConnection) return
-    const command: WorkspaceRequest<'workspace:startRun'> = {
+    if (!target.selectedConnection) return
+    const command = startRunCommand({
+      scope,
       commandId: crypto.randomUUID(),
-      taskId: task.id,
-      conversationId,
       checkoutId: startCheckoutId,
-      generation: validatedSession?.generation ?? 1,
-      driverId: validatedSession?.driverId ?? selectedConnection.driverId,
-      connectionId: validatedSession?.connectionId ?? selectedConnection.connectionId,
       prompt,
-      attachments: [...attachments.items],
-      modelId: modelId || null,
-      modeId: modeId || null,
-      accessMode: access.mode,
-      ...(Object.keys(submittedConfigValues).length > 0 ? { configValues: submittedConfigValues } : {}),
-      nativeSessionId: validatedSession?.nativeSessionId ?? null,
-      retryOfRunId: null,
-    }
+      attachments: attachments.items,
+      connection: target.selectedConnection,
+      controls,
+      agentChoice,
+    })
     void sendIntent({ kind: 'start', command, prompt, draftValue: draft })
   }
 
   const submit = () => {
-    const promptCommand = parseWorkspacePromptCommand(draft, promptCommands)
-    const goalControl = activeGoalControl(promptCommand)
-    if (promptCommand?.kind === 'model') {
-      if (agentPickerDisabled) {
-        if (busy && handoffTarget) setError('Wait until the active Run ends before switching connections.')
-        else if (pendingStart || intent) setError('Wait until the pending message is confirmed before changing agents.')
-        else if (followUps.error) setError('The follow-up queue could not be confirmed before changing agents.')
-        else setError('Wait until the complete follow-up queue is available before changing agents.')
+    const action = resolveComposerSubmit({
+      draft,
+      coach: isCoach,
+      embedded,
+      attachmentCount: attachments.items.length,
+      reviewCommentCount: reviewComments.items.length,
+      target,
+      controls,
+      runConnection,
+      pendingStart: Boolean(pendingStart),
+      pendingStoreError: pendingStarts.store.error,
+      submissionPending: Boolean(intent),
+      followUpsError: followUps.error,
+      queuedCount: followUps.data?.items.length ?? 0,
+      preparingCheckout: initialCheckout.isPreparing(),
+    })
+    switch (action.kind) {
+      case 'none':
+        return
+      case 'error':
+        setError(action.message)
+        return
+      case 'open-agent-picker':
+        clearDraft()
+        agentPickerRef.current?.open(action.query)
+        return
+      case 'fresh-session':
+        setError(null)
+        setPreferences({ resumeNativeContext: false, resumeSessionId: action.nativeSessionId })
+        clearDraft()
+        attachments.clearCaptured(attachments.items)
+        return
+      case 'goal': {
+        if (!activeRun) return
+        const command = steerCommand({
+          commandId: crypto.randomUUID(),
+          run: activeRun,
+          message: action.prompt,
+          attachments: [],
+        })
+        void sendIntent({ kind: 'steer', command, prompt: action.prompt, draftValue: draft })
         return
       }
-      draftRef.current = ''
-      setDraft('')
-      agentPickerRef.current?.open(promptCommand.query)
-      return
-    }
-    if (promptCommand?.kind === 'clear') {
-      if (blocked || pendingStart || pendingStarts.store.error || intent) return
-      if (!queueExhaustive) {
-        setError('Wait until the complete follow-up queue is available before starting a fresh agent session.')
+      case 'side-chat':
+        openSideChat(action.prompt, draft)
+        return
+      case 'enqueue': {
+        const command = enqueueFollowUpCommand({
+          scope,
+          commandId: crypto.randomUUID(),
+          prompt: action.prompt,
+          attachments: attachments.items,
+          target,
+          controls,
+          agentChoice,
+        })
+        if (command) void sendIntent({ kind: 'enqueue', command, prompt: action.prompt, draftValue: draft })
         return
       }
-      if (followUps.data?.items.length) {
-        setError('Send or remove queued messages before starting a fresh agent session.')
+      case 'prepare-worktree':
+        setError(null)
+        initialCheckout.prepare(action.choice)?.then(
+          checkout => {
+            setPreferences({ checkoutId: checkout.id })
+            startWith(checkout.id, action.prompt)
+          },
+          (cause: unknown) => setError(errorMessage(cause, 'Could not create a worktree.')),
+        )
         return
-      }
-      if (!continuation) {
-        setError('This Conversation already starts with a fresh agent session.')
+      case 'start':
+        startWith(action.checkoutId, action.prompt)
         return
-      }
-      setError(null)
-      setPreferences({ resumeNativeContext: false, resumeSessionId: continuation.nativeSessionId })
-      draftRef.current = ''
-      setDraft('')
-      attachments.clearCaptured(attachments.items)
-      return
     }
-    if (goalControl && promptCommand?.kind === 'native') {
-      if (
-        !actionStateReady ||
-        blocked ||
-        pendingStart ||
-        pendingStarts.store.error ||
-        intent ||
-        !activeRun ||
-        !activeRunContext ||
-        runConnection?.connectionId !== activeRunContext.connectionId ||
-        runConnection.driverId !== activeRunContext.driverId ||
-        runConnection.capabilities.steer.support !== 'supported'
-      ) {
-        setError('The active agent goal cannot be controlled until this Run is confirmed and its connection is ready.')
-        return
-      }
-      const command: WorkspaceCommandInput<'workspace:steer'> = {
-        commandId: crypto.randomUUID(),
-        runId: activeRun.id,
-        generation: activeRun.generation,
-        ...(activeRun.nativeTurnId ? { expectedNativeTurnId: activeRun.nativeTurnId } : {}),
-        message: promptCommand.prompt,
-        attachments: [],
-      }
-      void sendIntent({ kind: 'steer', command, prompt: promptCommand.prompt, draftValue: draft })
-      return
-    }
-    if (!coach && (promptCommand?.kind === 'side' || promptCommand?.kind === 'btw')) {
-      if (!actionStateReady || blocked || pendingStart || pendingStarts.store.error || intent) return
-      const block = sideChatCommandBlock({
-        embedded,
-        attachmentCount: attachments.items.length + reviewComments.items.length,
-      })
-      if (block) {
-        setError(block.reason)
-        return
-      }
-      openSideChat(promptCommand.prompt, draft)
-      return
-    }
-    const prompt = promptWithReviewComments(promptWithAttachments(draft, attachments.items), reviewComments.items)
-    if (
-      !prompt ||
-      attachmentBlocked ||
-      !actionStateReady ||
-      blocked ||
-      pendingStart ||
-      pendingStarts.store.error ||
-      intent ||
-      checkoutError ||
-      initialCheckout.isPreparing()
-    )
-      return
-    if (busy) {
-      if (freshSessionRequested || !queueExhaustive || !checkoutId || !selectedConnection) return
-      const command: WorkspaceCommandInput<'workspace:enqueueFollowUp'> = {
-        commandId: crypto.randomUUID(),
-        taskId: task.id,
-        conversationId,
-        checkoutId,
-        generation: validatedSession?.generation ?? activeRun?.generation ?? 1,
-        nativeSessionId: validatedSession?.nativeSessionId ?? null,
-        prompt,
-        attachments: [...attachments.items],
-        driverId: selectedConnection.driverId,
-        connectionId,
-        modelId: modelId || null,
-        modeId: modeId || null,
-        accessMode: access.mode,
-        ...(Object.keys(submittedConfigValues).length > 0 ? { configValues: submittedConfigValues } : {}),
-      }
-      void sendIntent({ kind: 'enqueue', command, prompt, draftValue: draft })
-      return
-    }
-    if (targetError) {
-      setError(targetError)
-      return
-    }
-    if (!submitAvailable || !checkoutId || !selectedConnection) return
-    if (resumeMode && !validatedSession) return
-    if (choosingInitialCheckout && initialChoice?.mode === 'worktree') {
-      setError(null)
-      initialCheckout.prepare(initialChoice)?.then(
-        checkout => {
-          setPreferences({ checkoutId: checkout.id })
-          startWith(checkout.id, prompt)
-        },
-        (cause: unknown) => setError(errorMessage(cause, 'Could not create a worktree.')),
-      )
-      return
-    }
-    startWith(checkoutId, prompt)
   }
 
   const retryPendingStart = () => {
@@ -651,60 +373,24 @@ function WorkspaceComposerContent({
   }
 
   const stopRun = () => {
-    if (!activeRun || !contextComplete) return
+    if (!activeRun || !target.contextComplete) return
     setError(null)
     interrupt
       .execute({ runId: activeRun.id, commandId: commandIdFor(`interrupt:${activeRun.id}`) })
       .catch((cause: unknown) => setError(errorMessage(cause, 'Could not request Run interruption.')))
   }
-  const stopSupported = Boolean(
-    activeRunContext &&
-    runConnection?.connectionId === activeRunContext.connectionId &&
-    runConnection.driverId === activeRunContext.driverId &&
-    runConnection.capabilities.interrupt.support === 'supported',
-  )
-  const steerAvailable = Boolean(
-    activeRun?.nativeTurnId &&
-    activeRunContext &&
-    runConnection?.connectionId === activeRunContext.connectionId &&
-    runConnection.driverId === activeRunContext.driverId &&
-    runConnection.capabilities.steer.support === 'supported',
-  )
-  const awaiting: ComposerAwaiting =
-    activeRun?.status === 'awaitingInput'
-      ? (pendingRequests.data?.items
-          .filter(item => item.runId === activeRun.id && item.request.generation === activeRun.generation)
-          .sort((a, b) => a.sequence - b.sequence)[0]?.request.kind ?? null)
-      : null
-  const hasContent = Boolean(
-    promptWithReviewComments(promptWithAttachments(draft, attachments.items), reviewComments.items),
-  )
-  const canStop = Boolean(activeRun && stopSupported)
-  const stopPrimary = isStopPrimary({ busy, canStop, hasContent })
+
   const steer = () => {
-    if (
-      !activeRun?.nativeTurnId ||
-      !steerAvailable ||
-      blocked ||
-      intent ||
-      attachmentBlocked ||
-      !promptWithReviewComments(promptWithAttachments(draft, attachments.items), reviewComments.items)
-    )
-      return
-    const prompt = promptWithReviewComments(promptWithAttachments(draft, attachments.items), reviewComments.items)
-    void sendIntent({
-      kind: 'steer',
-      prompt,
-      draftValue: draft,
-      command: {
-        commandId: crypto.randomUUID(),
-        runId: activeRun.id,
-        generation: activeRun.generation,
-        expectedNativeTurnId: activeRun.nativeTurnId,
-        message: prompt,
-        attachments: [...attachments.items],
-      },
+    if (!activeRun?.nativeTurnId || !steerAvailable || controls.blocked || intent || controls.attachmentBlocked) return
+    const prompt = controls.prompt
+    if (!prompt) return
+    const command = steerCommand({
+      commandId: crypto.randomUUID(),
+      run: activeRun,
+      message: prompt,
+      attachments: attachments.items,
     })
+    void sendIntent({ kind: 'steer', prompt, draftValue: draft, command })
   }
 
   const cancelQueued = (commandId: string) => {
@@ -713,64 +399,21 @@ function WorkspaceComposerContent({
       .catch((cause: unknown) => setError(errorMessage(cause, 'Could not cancel the queued prompt.')))
   }
 
-  const pausedQueueHead = pausedFollowUpHead(followUps.data?.items ?? [])
-  /** The resume selection a queued follow-up runs with, or null when it cannot run now. */
-  const queuedDispatch = (item: QueuedFollowUp) => {
-    const queuedCheckoutId = item.checkoutId ?? (checkoutId ? checkoutId : null)
-    const queuedDriverId = item.driverId ?? selectedSession?.driverId ?? selectedConnection?.driverId
-    const queuedConnectionId = item.connectionId ?? selectedSession?.connectionId ?? connectionId
-    if (!queuedCheckoutId || !queuedDriverId || !queuedConnectionId) return null
-    const queuedSession = item.nativeSessionId
-      ? validateResumeSelection(
-          {
-            taskId: task.id,
-            conversationId,
-            checkoutId: queuedCheckoutId,
-            driverId: queuedDriverId,
-            connectionId: queuedConnectionId,
-            nativeSessionId: item.nativeSessionId,
-            generation: item.generation ?? 1,
-          },
-          sessionChoices,
-          availableCheckoutIds,
-        )
-      : null
-    if (item.nativeSessionId && !queuedSession) return null
-    return { queuedCheckoutId, queuedDriverId, queuedConnectionId, queuedSession }
-  }
   const canResumeQueued = (item: QueuedFollowUp) =>
-    !busy && !blocked && !intent && !promoteFollowUp.pending && queuedDispatch(item) !== null
+    !busy &&
+    !controls.blocked &&
+    !intent &&
+    !promoteFollowUp.pending &&
+    queuedDispatchTarget(item, { scope, target }) !== null
   const dispatchQueued = (item: QueuedFollowUp) => {
-    if (item !== pausedQueueHead || busy || blocked || intent) return
-    const target = queuedDispatch(item)
-    if (!target) return
-    const { queuedCheckoutId, queuedDriverId, queuedConnectionId } = target
-    const queuedSession =
-      target.queuedSession ??
-      (!item.nativeSessionId &&
-      validatedSession &&
-      validatedSession.checkoutId === queuedCheckoutId &&
-      validatedSession.driverId === queuedDriverId &&
-      validatedSession.connectionId === queuedConnectionId
-        ? validatedSession
-        : null)
-    const command: WorkspaceCommandInput<'workspace:promoteQueuedFollowUp'> = {
+    if (item !== controls.pausedQueueHead || busy || controls.blocked || intent) return
+    const command = promoteQueuedCommand(item, {
+      scope,
+      target,
+      controls,
       commandId: commandIdFor(`promote:${item.commandId}`),
-      taskId: task.id,
-      conversationId,
-      checkoutId: queuedCheckoutId,
-      generation: item.generation ?? queuedSession?.generation ?? 1,
-      driverId: queuedDriverId,
-      connectionId: queuedConnectionId,
-      prompt: item.prompt,
-      attachments: item.attachments ?? [],
-      modelId: item.modelId ?? null,
-      modeId: item.modeId ?? null,
-      ...(item.configValues ? { configValues: item.configValues } : {}),
-      ...(item.accessMode ? { accessMode: item.accessMode } : {}),
-      nativeSessionId: item.nativeSessionId ?? queuedSession?.nativeSessionId ?? null,
-      retryOfRunId: null,
-    }
+    })
+    if (!command) return
     promoteFollowUp
       .execute(command)
       .catch((cause: unknown) =>
@@ -794,34 +437,10 @@ function WorkspaceComposerContent({
     submit()
   }
 
-  const conversationKey = String(conversationId)
-  useErrorToast(`workspace:composer:${conversationKey}:branch`, "Couldn't switch branch", branchError)
-  const queuedPrompts = visibleQueuedFollowUps(followUps.data?.items ?? [])
-  // A plain folder has no branches or worktrees to choose; a chat without a folder has no checkout strip at all.
-  const showCheckoutStrip = Boolean(
-    !coach &&
-    !embedded &&
-    activeCheckout &&
-    activeCheckout.kind !== 'directory' &&
-    project.data &&
-    (!project.data.project.isScratch || choosingInitialCheckout),
-  )
-  const sendDisabled =
-    !hasContent ||
-    attachmentBlocked ||
-    !actionStateReady ||
-    blocked ||
-    Boolean(pendingStart) ||
-    Boolean(pendingStarts.store.error) ||
-    Boolean(intent) ||
-    Boolean(checkoutError) ||
-    preparingCheckout ||
-    (busy
-      ? freshSessionRequested || (!queueExhaustive && (!steerAvailable || submission.steerPending))
-      : !submitAvailable || (resumeMode && !validatedSession))
+  useErrorToast(`workspace:composer:${String(conversationId)}:branch`, "Couldn't switch branch", branchError)
   const selectBranch = (branch: string) => {
     setBranchError(null)
-    if (choosingInitialCheckout && checkoutMode === 'worktree') {
+    if (choosingInitialCheckout && initialCheckout.mode === 'worktree') {
       initialCheckout.setBaseBranch(branch)
       return
     }
@@ -831,18 +450,25 @@ function WorkspaceComposerContent({
       .catch((cause: unknown) => setBranchError(errorMessage(cause, 'Could not switch branches.')))
   }
   const changeConnection = (id: string) => {
-    if (!canSwitchConnection || (lockedConnectionId && id !== lockedConnectionId)) return
-    const unavailable = targetSelectionError({ connectionId: id, detectedConnectionIds, inspected: null })
+    const locked = controls.lockedConnectionId
+    if (!controls.canSwitchConnection || (locked && id !== locked)) return
+    const unavailable = targetSelectionError({
+      connectionId: id,
+      detectedConnectionIds: target.detectedConnectionIds,
+      inspected: null,
+    })
     if (unavailable) {
       setError(unavailable)
       return
     }
-    agentSelection.chooseConnection(id, checkoutId, continuation)
+    agentSelection.chooseConnection(id, checkoutId, target.continuation)
   }
   const keepCurrent = () => {
     if (handoffTarget) agentSelection.keepConnection(handoffTarget.connectionId, checkoutId)
     else setPreferences({ resumeNativeContext: true, resumeSessionId: '' })
   }
+  const preparingCheckout = initialCheckout.preparing
+  const lockedConnectionId = controls.lockedConnectionId
 
   return (
     <section
@@ -859,7 +485,7 @@ function WorkspaceComposerContent({
           {savedSubmission?.error && (
             <div className="mb-2 flex items-center gap-2 text-sm" role="alert">
               <p className="text-destructive">{savedSubmission.error}</p>
-              {savedStart?.state === 'uncertain' && (
+              {pendingStart?.state === 'uncertain' && (
                 <Button
                   className="mt-2"
                   type="button"
@@ -873,7 +499,7 @@ function WorkspaceComposerContent({
               )}
             </div>
           )}
-          {unresolvedRun && (
+          {target.unresolvedRun && (
             <details className="mb-2 rounded-md border px-3 py-2 text-sm">
               <summary className="cursor-pointer">Previous attempt needs review</summary>
               <p className="text-muted-foreground mt-2">
@@ -883,8 +509,8 @@ function WorkspaceComposerContent({
             </details>
           )}
           <QueuedPromptList
-            prompts={queuedPrompts}
-            pausedHead={pausedQueueHead}
+            prompts={controls.queuedPrompts}
+            pausedHead={controls.pausedQueueHead}
             cancelDisabled={cancelFollowUp.pending}
             canResume={canResumeQueued}
             onCancel={cancelQueued}
@@ -915,28 +541,27 @@ function WorkspaceComposerContent({
               )}
             </div>
           )}
-          {!actionStateReady && (
+          {!controls.actionStateReady && (
             <p className="text-muted-foreground mb-2 text-sm" role="status">
-              {snapshot.error ||
-                project.error ||
-                connections.error ||
-                sessions.error ||
-                followUps.error ||
-                'Loading chat…'}
+              {controls.loadingMessage}
             </p>
           )}
-          {actionStateReady && !contextComplete && (
+          {controls.actionStateReady && !target.contextComplete && (
             <p className="mb-2 text-sm text-amber-700" role="alert">
               Run snapshot is incomplete; sending and Stop are disabled.
             </p>
           )}
-          {freshSessionNotice && (
-            <FreshSessionNotice message={freshSessionMessage} handoff={handoffTarget !== null} onKeep={keepCurrent} />
+          {target.freshSessionRequested && (
+            <FreshSessionNotice
+              message={controls.freshSessionMessage}
+              handoff={handoffTarget !== null}
+              onKeep={keepCurrent}
+            />
           )}
-          {latestGoal && <AgentGoalNotice goal={latestGoal} />}
-          {submissionHint && !busy && (
+          {target.latestGoal && <AgentGoalNotice goal={target.latestGoal} />}
+          {controls.submissionHint && !busy && (
             <p className="text-muted-foreground mb-2 text-xs" role="status">
-              {submissionHint}
+              {controls.submissionHint}
             </p>
           )}
         </ComposerNotices>
@@ -955,7 +580,7 @@ function WorkspaceComposerContent({
           mentions={coach ? 'no-files' : 'all'}
           agentPickerRef={agentPickerRef}
           history={promptHistory}
-          nativeCommands={promptCommands}
+          nativeCommands={controls.promptCommands}
           sideChat={
             coach
               ? undefined
@@ -964,30 +589,27 @@ function WorkspaceComposerContent({
           reviewOwnerKey={coach ? undefined : conversationId}
           onOpenFile={onOpenFile}
           autoFocus={!embedded}
-          placeholder={composerPlaceholder({
-            busy,
-            awaiting,
-            canSteer: steerAvailable,
-            hideFileMentions: Boolean(coach),
-          })}
+          placeholder={controls.placeholder}
         >
           <ComposerInput>
             <ComposerAgentPicker
               connections={connections.data?.items ?? []}
               connectionId={connectionId}
-              modelId={chosenModelId}
-              modeId={chosenModeId}
-              configValues={configValues}
-              disabled={agentPickerDisabled}
+              modelId={target.chosenModelId}
+              modeId={target.chosenModeId}
+              configValues={controls.configValues}
+              disabled={controls.agentPickerDisabled}
               inspection={inspected}
               pending={connectionInspection.pending}
               {...(lockedConnectionId ? { lockedConnectionId } : {})}
               access={{ ...access, onChange: changeAccessMode }}
               onConnectionChange={changeConnection}
-              onModelChange={id => agentSelection.chooseModel(id, configValues, declaredConfigOptions)}
+              onModelChange={id =>
+                agentSelection.chooseModel(id, controls.configValues, controls.declaredConfigOptions)
+              }
               onModeChange={agentSelection.chooseMode}
               onConfigValueChange={(id, value) => {
-                setPreferences({ configValues: { ...configValues, [id]: value } })
+                setPreferences({ configValues: { ...controls.configValues, [id]: value } })
               }}
             />
             {/* The picker's footer always holds permissions; the chip only shows a mode that differs from the default. */}
@@ -995,7 +617,7 @@ function WorkspaceComposerContent({
               <ComposerPermissionsChip mode={access.mode} options={access.options} onChange={changeAccessMode} />
             )}
             <ComposerActions>
-              {canStop && activeRun && (
+              {controls.canStop && activeRun && (
                 <ComposerStopButton
                   primary={stopPrimary}
                   disabled={interrupt.pending || activeRun.status === 'interruptRequested'}
@@ -1006,16 +628,16 @@ function WorkspaceComposerContent({
                 <ComposerSendButton
                   busy={busy}
                   canSteer={steerAvailable}
-                  disabled={sendDisabled}
+                  disabled={controls.sendDisabled}
                   onClick={event => dispatchPrompt(event.metaKey || event.ctrlKey)}
                 />
               )}
             </ComposerActions>
           </ComposerInput>
-          {showCheckoutStrip && activeCheckout && (
+          {controls.showCheckoutStrip && activeCheckout && (
             <ComposerContextStrip>
               <ComposerCheckoutStrip
-                mode={shownCheckoutMode}
+                mode={controls.shownCheckoutMode}
                 lockedKind={choosingInitialCheckout ? undefined : activeCheckout.kind}
                 onModeChange={
                   choosingInitialCheckout
@@ -1026,7 +648,7 @@ function WorkspaceComposerContent({
                     : undefined
                 }
                 branch={
-                  choosingInitialCheckout && checkoutMode === 'worktree'
+                  choosingInitialCheckout && initialCheckout.mode === 'worktree'
                     ? (initialChoice?.baseBranch ?? null)
                     : (branches.data?.current ?? null)
                 }
@@ -1035,12 +657,12 @@ function WorkspaceComposerContent({
                 // A running agent works on the checked-out branch, so it stays put until the Run ends.
                 disabled={busy || switchBranch.pending || preparingCheckout || Boolean(pendingStart) || Boolean(intent)}
                 onBranchSelect={selectBranch}
-                error={branches.error ?? checkoutError}
+                error={branches.error ?? controls.checkoutError}
               />
             </ComposerContextStrip>
           )}
         </ComposerRoot>
-        {attachmentBlocked && <ComposerAttachmentNotice />}
+        {controls.attachmentBlocked && <ComposerAttachmentNotice />}
       </div>
     </section>
   )

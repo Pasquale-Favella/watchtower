@@ -5,6 +5,11 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import type {
+  HarnessEnvironmentVariableInput,
+  HarnessEnvironmentVariableView,
+} from '@/shared/schemas/harness-settings.js'
+
 import {
   editEnvironmentDraftValue,
   emptyEnvironmentDraft,
@@ -15,12 +20,7 @@ import {
   reconcileEnvironmentDrafts,
   renameEnvironmentDraft,
   setDraftSensitive,
-} from '@/renderer/features/harnesses/public'
-import type {
-  HarnessEnvironmentVariableInput,
-  HarnessEnvironmentVariableView,
-} from '@/shared/schemas/harness-settings.js'
-
+} from './harness-environment-drafts'
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
 import { InlineError } from './harness-pane-parts'
 import { SettingsSection } from './settings-row'

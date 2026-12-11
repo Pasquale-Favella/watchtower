@@ -2,15 +2,7 @@ import { RotateCcw, Trash2 } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
-import {
-  commitConfigField,
-  formatVersionLabel,
-  type HarnessInstanceItem,
-  hasCustomSettings,
-  instanceIconUrl,
-  preferencesFromSettings,
-  withInstanceConfig,
-} from '@/renderer/features/harnesses/public'
+import { formatVersionLabel, type HarnessInstanceItem, instanceIconUrl } from '@/renderer/features/harnesses/public'
 import type { HarnessConfigFormField } from '@/shared/schemas/harness-driver-config.js'
 import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 import {
@@ -22,6 +14,7 @@ import {
 import { AccentColorPicker } from './harness-accent-picker'
 import { VersionAdvisoryButton } from './harness-advisory'
 import { HarnessEnvironmentSection } from './harness-environment-section'
+import { preferencesFromSettings } from './harness-model-list'
 import { HarnessModelsSection, type ModelsAvailability } from './harness-models-section'
 import {
   type ActionOutcome,
@@ -38,6 +31,7 @@ import {
   MaskedEmailText,
   ToneDot,
 } from './harness-pane-parts'
+import { commitConfigField, hasCustomSettings, withInstanceConfig } from './harness-runtime-config'
 import { HarnessRuntimeForm } from './harness-runtime-form'
 import { HarnessSetupSection } from './harness-setup-section'
 import { HarnessUpdatesSection } from './harness-updates-section'

@@ -4,13 +4,13 @@ import { CopyCommandButton } from '@/renderer/components/blocks/CopyCommandButto
 import { Button } from '@/renderer/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { type HarnessInstanceItem } from '@/renderer/features/harnesses/public'
 import {
   advisoryPresentation,
   describeUpdateState,
-  type HarnessInstanceItem,
   isUpdateInFlight,
   supportsMaintenance,
-} from '@/renderer/features/harnesses/public'
+} from '@/renderer/features/updates/public'
 import { cn } from '@/renderer/platform/lib/utils'
 import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 

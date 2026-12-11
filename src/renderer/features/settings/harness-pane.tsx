@@ -15,18 +15,12 @@ import { ScrollArea } from '@/renderer/components/ui/scroll-area'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import {
-  describeUpdateState,
-  formatLastChecked,
   formatVersionLabel,
   type HarnessInstanceItem,
   instanceIconUrl,
-  isUpdateInFlight,
-  latestCheckedAt,
   mergeHarnessInstances,
   resolveSelectedInstanceId,
   sortHarnessInstances,
-  updateAllTooltip,
-  updateCandidates,
   visibleHarnessInstances,
 } from '@/renderer/features/harnesses/public'
 import {
@@ -34,6 +28,14 @@ import {
   useHarnessRowsStore,
   useHarnessSettingsStore,
 } from '@/renderer/features/harnesses/public'
+import {
+  describeUpdateState,
+  formatLastChecked,
+  isUpdateInFlight,
+  latestCheckedAt,
+  updateAllTooltip,
+  updateCandidates,
+} from '@/renderer/features/updates/public'
 import { summarizeHarnessUpdates } from '@/renderer/features/updates/public'
 import { useProvidersFocus } from '@/renderer/features/updates/public'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
