@@ -6,18 +6,12 @@ import * as FileSystem from 'effect/FileSystem'
 import * as PlatformError from 'effect/PlatformError'
 import * as Predicate from 'effect/Predicate'
 import * as Schedule from 'effect/Schedule'
-import * as Schema from 'effect/Schema'
 import { basename, dirname, join } from 'path'
 
+import { AtomicWriteError, type AtomicWriteOperation, type FileWriteOptions } from '@/core/ports/file-writer.js'
 import { mapPlatformCloseCause } from '@/infrastructure/platform/platform-file-errors.js'
 
-export class AtomicWriteError extends Schema.TaggedError<AtomicWriteError>()('AtomicWriteError', {
-  operation: Schema.Literals(['mkdir', 'open', 'write', 'sync', 'chmod', 'close', 'rename']),
-  path: Schema.String,
-  cause: Schema.Defect(),
-}) {}
-
-export type AtomicWriteOperation = AtomicWriteError['operation']
+export { AtomicWriteError, type AtomicWriteOperation }
 
 const errnoCode = (cause: unknown): string | undefined =>
   Predicate.hasProperty(cause, 'code') && Predicate.isString(cause.code) ? cause.code : undefined
@@ -27,11 +21,7 @@ export function atomicWriteErrorCode(error: AtomicWriteError): string | undefine
   return PlatformError.isPlatformError(error.cause) ? errnoCode(error.cause.reason.cause) : undefined
 }
 
-export interface AtomicWriteOptions<E = never, R = never> {
-  /** Permission bits for the file. Without it an existing file keeps its mode and a new one gets the platform default. */
-  readonly mode?: number
-  /** Creates the parent directory first. */
-  readonly makeDirectory?: boolean
+export interface AtomicWriteOptions<E = never, R = never> extends FileWriteOptions {
   /** Runs before and after each write step and before the rename; a failure abandons the write. */
   readonly checkpoint?: Effect.Effect<void, E, R>
   /** Runs just before the rename; `false` abandons the write and the result is `false`. */

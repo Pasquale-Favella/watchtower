@@ -146,7 +146,6 @@
     "tests/rpc-lifecycle.test.ts": 6,
     "tests/rpc-port-protocol.test.ts": 15,
     "tests/rpc-reconnect.test.ts": 9,
-    "tests/save-skill.test.ts": 2,
     "tests/scan-atoms.test.ts": 1,
     "tests/scan-rpc-test-helper.ts": 2,
     "tests/scan-store.test.ts": 1,

@@ -57,13 +57,25 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
 - Files that hold state (settings, caches, manifests) are written with
   `writeFileAtomic` (`src/infrastructure/filesystem/atomic-write.ts`): temp file
   in the same directory, mode preserved, synced, renamed, with a retry for a
-  briefly locked file on Windows and cleanup on failure or interruption. Never an
-  in-place `writeFile`, never `writeFileSync` on the Electron main thread.
+  briefly locked file on Windows and cleanup on failure or interruption. Core code
+  cannot import it and uses the `FileWriter` port (`src/core/ports/file-writer.ts`,
+  `FileWriterLive` in the main runtime) instead. Never an in-place `writeFile`,
+  never `writeFileSync` on the Electron main thread.
 - Cancellation is interruption. A scan or job runs in a fiber the owner can
   interrupt (`FiberHandle` for "one at a time", `FiberSet` for "many, all
   stopped together", `FiberMap` for "one per key"); `AbortSignal` appears only
   inside `Effect.tryPromise({ try: signal => ... })` for native I/O. Do not add
   `signal` parameters to ports or provider contracts.
+- Native file I/O drains on interruption (an uninterruptible leaf, so a write or
+  a handle is never left half done); outbound HTTP does not. `HttpFetch` is
+  GET-only and idempotent, and an interrupted scan discards what it fetched, so
+  HttpClient aborts the in-flight request instead of letting it run to its 8 s
+  ceiling (up to three attempts with the retry): `scan:abort` waits for the
+  scan's finalizers, and a draining request would hold a stop or the next scan
+  that long for a result nobody reads. An abort is never retried
+  (`isTransientFetchError`). A request with a server-side effect would need
+  the opposite choice; make that request uninterruptible at its call site rather
+  than changing `HttpFetch`.
 - Do not keep fibers in a `Set<Fiber>` or forked with `forkDetach`: use the
   Fiber collections above, created in the owning Scope, so closing it interrupts
   them.

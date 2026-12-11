@@ -1,5 +1,4 @@
-import { randomUUID } from 'node:crypto'
-import { open, rename, rm, writeFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 
 import * as Schema from 'effect/Schema'
 
@@ -85,15 +84,5 @@ export async function readSmallFile(file: string): Promise<string> {
     return buffer.toString('utf8', 0, bytesRead)
   } finally {
     await handle.close()
-  }
-}
-
-export async function writeAtomic(file: string, contents: string): Promise<void> {
-  const temporary = `${file}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporary, contents, { mode: 0o600, flag: 'wx' })
-    await rename(temporary, file)
-  } finally {
-    await rm(temporary, { force: true })
   }
 }
