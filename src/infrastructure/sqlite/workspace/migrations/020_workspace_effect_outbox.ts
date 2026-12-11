@@ -5,7 +5,8 @@ export const migration: SqliteMigration = {
   name: 'workspace_effect_outbox',
   // ADR 0052. One row per side effect a command owes after it commits. `dedupe_key` is unique among pending rows only,
   // so a claimed row being executed never swallows a new request for the same effect. Wakes still pending from before
-  // the outbox are copied in, so the outbox alone replays them. Every statement tolerates a rerun.
+  // the outbox are copied in, so the outbox alone replays them, keyed by settlement as `enqueueWake` keys them. Every
+  // statement tolerates a rerun.
   up: executeSqliteScript(`
       CREATE TABLE IF NOT EXISTS workspace_effect_outbox (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -24,9 +25,11 @@ export const migration: SqliteMigration = {
         ON workspace_effect_outbox (dedupe_key) WHERE status = 'pending' AND dedupe_key IS NOT NULL;
       INSERT INTO workspace_effect_outbox (kind, payload, status, attempts, available_at, created_at, dedupe_key)
         SELECT 'delegation.wake', json_object('_tag', 'delegation.wake', 'delegationId', id, 'settledAt', settled_at),
-          'pending', 0, 0, settled_at, 'delegation.wake:' || id
+          'pending', 0, 0, settled_at, 'delegation.wake:' || id || ':' || settled_at
         FROM workspace_delegation d WHERE wake_state = 'pending' AND settled_at IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM workspace_effect_outbox o WHERE o.dedupe_key = 'delegation.wake:' || d.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM workspace_effect_outbox o WHERE o.dedupe_key = 'delegation.wake:' || d.id || ':' || d.settled_at
+          )
         ORDER BY created_at, id;
     `),
 }

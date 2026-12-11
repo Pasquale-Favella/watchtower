@@ -3,7 +3,6 @@ import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as TestClock from 'effect/testing/TestClock'
-import { describe, expect, it } from 'vitest'
 
 import { ExecutionService } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
@@ -13,6 +12,8 @@ import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { AgentDriverEvent } from '@/shared/schemas/execution.js'
 import type { BeginRunCommand, CreateDelegationCommand } from '@/shared/schemas/workspace-store.js'
+
+import { describe, expect, it } from './support/effect.js'
 
 const ts = '2026-10-29T10:00:00Z'
 const project = { id: 'p-1' as never, name: 'Project', repositoryIdentity: 'repo:one', createdAt: ts, updatedAt: ts }
@@ -711,4 +712,78 @@ describe('DelegationCoordinator settlement', () => {
       await h.runtime.dispose()
     }
   })
+})
+
+describe('DelegationCoordinator wake of a resumed Delegation', () => {
+  it.effect('delivers the wake of a new settlement while the wake of an earlier one waits for a retry', () =>
+    Effect.gen(function* () {
+      const h = yield* Effect.acquireRelease(
+        Effect.promise(() => harness()),
+        h => Effect.promise(() => h.runtime.dispose()),
+      )
+      let deliveryFails = true
+      const dispatcher = yield* makeOutboxDispatcher({
+        store: h.store,
+        ownerEpoch: 7,
+        handlers: {
+          'delegation.wake': effect => {
+            if (!deliveryFails) return h.coordinator.deliverWake(effect.delegationId, effect.settledAt)
+            deliveryFails = false
+            return Effect.fail('parent queue unavailable')
+          },
+          'followUp.pump': () => Effect.void,
+        },
+      })
+
+      // Settlement A owes a wake; its first delivery fails, so the entry waits for a retry one second later.
+      yield* childEvent(h.store, 'child-start', { kind: 'turnStarted', nativeTurnId: 'native-turn' })
+      yield* childEvent(h.store, 'child-terminal', { kind: 'turnCompleted', nativeTurnId: 'native-turn' })
+      yield* h.coordinator.runFinished({ runId: childRunId, taskId: childTask.id })
+      const first = yield* h.store.getDelegation('dlg-1')
+      yield* dispatcher.drain
+      expect(h.followUps).toEqual([])
+      expect(yield* h.store.readOutboxDueAt()).toBe(1_000)
+
+      // The parent resumes the Delegation and the new child Run settles again (settlement B) before the retry is due.
+      yield* TestClock.adjust(100)
+      const resumedRunId = 'run-child-2' as never
+      yield* h.store.reopenDelegation({
+        commandId: 'reopen-dlg-1',
+        delegationId: 'dlg-1' as never,
+        parentRunId: parentCommand.runId,
+        childRunId: resumedRunId,
+        accessMode: 'approval-required',
+        occurredAt: ts,
+      })
+      yield* acceptRun(h.store, {
+        ...childCommand,
+        commandId: 'cmd-child-2',
+        runId: resumedRunId,
+        provisionalAgentSessionId: 'session-child-2',
+      })
+      yield* childEvent(h.store, 'resumed-start', { kind: 'turnStarted', nativeTurnId: 'native-turn' }, resumedRunId)
+      yield* childEvent(
+        h.store,
+        'resumed-terminal',
+        { kind: 'turnCompleted', nativeTurnId: 'native-turn' },
+        resumedRunId,
+      )
+      yield* h.coordinator.runFinished({ runId: resumedRunId, taskId: childTask.id })
+      const second = yield* h.store.getDelegation('dlg-1')
+      expect(second?.settledAt).not.toBe(first?.settledAt)
+
+      // B's wake has its own entry and is delivered now; A's entry is retried later, finds its settlement replaced
+      // and is settled without queueing anything.
+      yield* dispatcher.drain
+      expect(h.followUps).toEqual(['delegation-wake:dlg-1:run-child-2'])
+      yield* TestClock.adjust(1_000)
+      yield* dispatcher.drain
+      expect(h.followUps).toEqual(['delegation-wake:dlg-1:run-child-2'])
+      expect(yield* h.store.readOutboxDueAt()).toBeNull()
+      expect(yield* h.store.getDelegation('dlg-1')).toMatchObject({
+        settledAt: second?.settledAt,
+        wakeState: 'pending',
+      })
+    }),
+  )
 })

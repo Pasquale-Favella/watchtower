@@ -40,7 +40,9 @@ stable when modules change. Domain rules come from ADR 0039 (Run ownership, epoc
   (`src/platform/electron/main/workspace/outbox-signal.ts`), which signals the dispatcher after the RPC reply.
   `tests/workspace-outbox-signal.test.ts` counts the enqueue call sites per module and fails until both are updated.
 - `dedupe_key` is unique among pending rows only. Use it when one pending entry covers every identical request
-  (`followUp.pump`, `delegation.wake:<id>`); a claimed row never blocks a new request.
+  (`followUp.pump`, `delegation.wake:<id>:<settledAt>`); a claimed row never blocks a new request. Scope the key to
+  what the handler acts on: a payload-specific effect (a wake owed by one settlement) keys on that payload, while a
+  handler that reads current state (the pump scan) can coalesce under one key.
 - Claim and settle accept only the current owner epoch (same rule as `claimDispatch`). `acquireOwnerEpoch` releases
   rows a retired epoch left `claimed` and drops `done` rows, in its own transaction. There are no time leases.
 - The payload union (`src/shared/schemas/workspace-outbox.ts`) is a stored format: add tags and optional fields only.

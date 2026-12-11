@@ -288,7 +288,7 @@ describe('workspace effect outbox store', () => {
             kind: 'delegation.wake',
             payload: JSON.stringify(wake('dlg-owed')),
             status: 'pending',
-            dedupe_key: 'delegation.wake:dlg-owed',
+            dedupe_key: `delegation.wake:dlg-owed:${ts}`,
           },
         ])
       }),
