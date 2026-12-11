@@ -1,4 +1,4 @@
-import type { AgentChoice } from '../agent-preferences.js'
+import type { AgentChoice } from './agent-preferences.js'
 import { type EffortChoice, effortFor, type ModelChoice } from './catalog.js'
 
 export const AGENT_DEFAULT: AgentChoice = { modelId: '', modeId: '' }

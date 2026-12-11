@@ -3,6 +3,7 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { homedir } from 'os'
 import { join } from 'path'
 
@@ -44,10 +45,14 @@ import { join } from 'path'
  *    `join(dataDir, 'cache')` it hands the worker) and `appPaths()` is the
  *    single sync reader.
  *
+ * Both seams are built from the small `Config` pieces at the bottom of this file
+ * (`pathsConfig`, `gatewayKeyConfig`, `pricingCacheTtlConfig`, …). `AppConfig`
+ * (`app-config.ts`) composes the same pieces into the main isolate's one
+ * startup config service, and `Env` is a view of it there.
+ *
  * Persisted settings stay in the ledger's `LedgerConfig` port — this file is
  * env-only by design (locked: #148 §5.2, restated in `docs/architecture.md`).
- * No unified `AppConfig`, no `@effect/platform`, no Zod, no renderer/IPC
- * involvement.
+ * No `@effect/platform`, no Zod, no renderer/IPC involvement.
  *
  * ── SEAM CONVENTION (binding for the provider-seam slices) ──
  *
@@ -546,25 +551,18 @@ export function initAppPaths(input: { cacheDir: string } & Partial<Omit<AppPaths
 /** Capture all path-related env inputs through Effect Config at a composition
  * root. The root supplies its resolved cache fallback; an explicit
  * WATCHTOWER_CACHE_DIR keeps its existing `??` precedence. */
-export const readAppPathsEffect = Effect.fnUntraced(function* (defaultCacheDir: string): Effect.fn.Return<AppPaths> {
-  const values: Partial<Record<SnapshotEnvVar, string>> = {}
-  for (const name of SNAPSHOT_ENV_VARS) values[name] = yield* readOptionalEnv(name)
-  const suppressCacheWrites = yield* readOptionalEnv('WATCHTOWER_SUPPRESS_CACHE_WRITES')
-
-  const read: EnvReader = name => values[name as SnapshotEnvVar]
-  return {
-    cacheDir: values['WATCHTOWER_CACHE_DIR'] ?? defaultCacheDir,
-    codexHome: resolveCodexHome(values['CODEX_HOME']),
-    suppressCacheWrites: resolveCursorCacheSuppressWrites(suppressCacheWrites),
-    platform: resolvePlatformPaths(read),
-    overrides: resolveProviderOverrides(read),
-  }
-})
+export const readAppPathsEffect = (defaultCacheDir: string): Effect.Effect<AppPaths> =>
+  pathsConfig(defaultCacheDir).pipe(Effect.orDie)
 
 const readProcessEnv: EnvReader = name => process.env[name]
 
+/** Where the cache lives when neither a root nor `WATCHTOWER_CACHE_DIR` says otherwise. */
+export function defaultCacheDir(): string {
+  return join(homedir(), '.cache', 'watchtower')
+}
+
 export function resolveCacheDir(): string {
-  return appPathsSnapshot?.cacheDir ?? process.env['WATCHTOWER_CACHE_DIR'] ?? join(homedir(), '.cache', 'watchtower')
+  return appPathsSnapshot?.cacheDir ?? process.env['WATCHTOWER_CACHE_DIR'] ?? defaultCacheDir()
 }
 
 /**
@@ -585,29 +583,101 @@ export function appPaths(): AppPaths {
   }
 }
 
-/** Read a scalar env value at the point an owned Effect operation runs. */
-export function readOptionalEnv(name: string): Effect.Effect<string | undefined, never> {
-  return Config.option(Config.String(name)).pipe(
-    Effect.map(Option.getOrUndefined),
-    Effect.orElseSucceed(() => undefined),
+// ── Config pieces ──
+//
+// The small `Config` values every config service is composed from. Each one
+// reads its variables from whatever `ConfigProvider` the running fiber has (the
+// main isolate provides one for the whole process), and none of them can fail:
+// an unset variable and a provider that cannot answer both read as `undefined`,
+// which is what the per-variable reads did before they were pieces. Pure
+// resolvers above stay the only place a raw string is interpreted.
+
+/** An optional string variable, raw: `''` survives when the provider keeps empty strings. */
+export function optionalEnvString(name: string): Config.Config<string | undefined> {
+  return Config.String(name).pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+    Config.orElse(() => Config.succeed(undefined)),
   )
 }
 
-/** One live `Config` read piped through its pure resolver, so each new
- *  single-variable `Env` field is a single declaration line instead of a
- *  copy-pasted 3-line `Effect.gen`. Multi-variable seams (the gateway key) keep
- *  their own explicit read. */
-function readEnvFieldLive<A>(name: string, resolve: (raw: string | undefined) => A): Effect.Effect<A, never> {
-  return readOptionalEnv(name).pipe(Effect.map(resolve))
+/** An optional secret variable. The value stays wrapped until the one place that sends it. */
+export function optionalEnvSecret(name: string): Config.Config<Redacted.Redacted<string> | undefined> {
+  return Config.Redacted(name).pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+    Config.orElse(() => Config.succeed(undefined)),
+  )
 }
 
-const readGatewayKeyLive: Effect.Effect<string | null, never> = Effect.gen(function* () {
-  const primary = yield* readOptionalEnv('AI_GATEWAY_API_KEY')
-  const fallback = yield* readOptionalEnv('VERCEL_OIDC_TOKEN')
-  return resolveGatewayKey(primary, fallback)
-})
+/** Read a scalar env value at the point an owned Effect operation runs. */
+export function readOptionalEnv(name: string): Effect.Effect<string | undefined> {
+  return optionalEnvString(name).pipe(Effect.orDie)
+}
 
-const readPricingCacheTtlMsLive = readEnvFieldLive('WATCHTOWER_PRICING_TTL_HOURS', resolvePricingCacheTtlMs)
+/** Every path-related input of the sync snapshot, resolved through the pure resolvers above. */
+export function pathsConfig(defaultCacheDir: string): Config.Config<AppPaths> {
+  const variables = Object.fromEntries(SNAPSHOT_ENV_VARS.map(name => [name, optionalEnvString(name)])) as Record<
+    SnapshotEnvVar,
+    Config.Config<string | undefined>
+  >
+  return Config.all({
+    values: Config.all(variables),
+    suppressCacheWrites: optionalEnvString('WATCHTOWER_SUPPRESS_CACHE_WRITES'),
+  }).pipe(
+    Config.map(({ values, suppressCacheWrites }): AppPaths => {
+      const read: EnvReader = name => values[name as SnapshotEnvVar]
+      return {
+        cacheDir: values['WATCHTOWER_CACHE_DIR'] ?? defaultCacheDir,
+        codexHome: resolveCodexHome(values['CODEX_HOME']),
+        suppressCacheWrites: resolveCursorCacheSuppressWrites(suppressCacheWrites),
+        platform: resolvePlatformPaths(read),
+        overrides: resolveProviderOverrides(read),
+      }
+    }),
+  )
+}
+
+/** `AI_GATEWAY_API_KEY`, else `VERCEL_OIDC_TOKEN`, trimmed; `null` when neither holds a key. */
+export const gatewayKeyConfig: Config.Config<Redacted.Redacted<string> | null> = Config.all([
+  optionalEnvSecret('AI_GATEWAY_API_KEY'),
+  optionalEnvSecret('VERCEL_OIDC_TOKEN'),
+]).pipe(
+  Config.map(([primary, fallback]) => {
+    const key = resolveGatewayKey(
+      primary === undefined ? undefined : Redacted.value(primary),
+      fallback === undefined ? undefined : Redacted.value(fallback),
+    )
+    return key === null ? null : Redacted.make(key)
+  }),
+)
+
+/** `WATCHTOWER_PRICING_TTL_HOURS` in milliseconds, through {@link resolvePricingCacheTtlMs}. */
+export const pricingCacheTtlConfig: Config.Config<number> = optionalEnvString('WATCHTOWER_PRICING_TTL_HOURS').pipe(
+  Config.map(resolvePricingCacheTtlMs),
+)
+
+/** Credentials read from the environment. */
+export interface AppSecrets {
+  readonly vercelGatewayApiKey: Redacted.Redacted<string> | null
+}
+
+export const secretsConfig: Config.Config<AppSecrets> = Config.all({ vercelGatewayApiKey: gatewayKeyConfig })
+
+/** Behaviour switches read from the environment. */
+export interface FeatureToggles {
+  readonly pricingCacheTtlMs: number
+  /** Development only: where agent drivers record replay transcripts (`WATCHTOWER_DRIVER_TRANSCRIPTS_DIR`). Unset by
+   *  default, and then nothing is recorded. */
+  readonly driverTranscriptsDir?: string | undefined
+}
+
+export const featuresConfig: Config.Config<FeatureToggles> = Config.all({
+  pricingCacheTtlMs: pricingCacheTtlConfig,
+  driverTranscriptsDir: optionalEnvString('WATCHTOWER_DRIVER_TRANSCRIPTS_DIR').pipe(
+    Config.map(value => value?.trim() || undefined),
+  ),
+})
 
 /**
  * Exactly the two Effect-reachable values. `codexHome` /
@@ -623,17 +693,16 @@ const readPricingCacheTtlMsLive = readEnvFieldLive('WATCHTOWER_PRICING_TTL_HOURS
 export class Env extends Context.Service<
   Env,
   {
-    readonly vercelGatewayApiKey: string | null
+    readonly vercelGatewayApiKey: Redacted.Redacted<string> | null
     readonly pricingCacheTtlMs: number
   }
 >()('watchtower/env/Env') {
+  /** The pieces cannot fail (see "Config pieces"), so a failure here is a defect. */
   static readonly layer: Layer.Layer<Env> = Layer.effect(
     Env,
-    Effect.gen(function* () {
-      const vercelGatewayApiKey = yield* readGatewayKeyLive
-      const pricingCacheTtlMs = yield* readPricingCacheTtlMsLive
-      return Env.of({ vercelGatewayApiKey, pricingCacheTtlMs })
-    }),
+    Effect.map(Config.all({ secrets: secretsConfig, features: featuresConfig }), ({ secrets, features }) =>
+      Env.of({ vercelGatewayApiKey: secrets.vercelGatewayApiKey, pricingCacheTtlMs: features.pricingCacheTtlMs }),
+    ).pipe(Effect.orDie),
   )
 
   static readonly layerWithValues = (values: Env['Service']): Layer.Layer<Env> => Layer.succeed(Env, Env.of(values))
@@ -647,7 +716,7 @@ export class Env extends Context.Service<
    */
   static readonly layerWithGatewayKey = (vercelGatewayApiKey: string | null): Layer.Layer<Env> =>
     Env.layerWithValues({
-      vercelGatewayApiKey,
+      vercelGatewayApiKey: vercelGatewayApiKey === null ? null : Redacted.make(vercelGatewayApiKey),
       pricingCacheTtlMs: Infinity,
     })
 }

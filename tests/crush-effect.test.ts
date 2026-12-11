@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { Effect, Stream } from 'effect'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
+import { afterEach, beforeEach, vi } from 'vitest'
+
+import { describe, expect, it } from './support/effect.js'
 
 const hooks = vi.hoisted(() => ({
   closed: 0,
@@ -40,6 +42,7 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { appPaths, Env } from '../src/infrastructure/config/environment.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import { setPriceOverrides } from '../src/infrastructure/pricing/models.js'
@@ -50,8 +53,6 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
 
@@ -127,7 +128,7 @@ function sourceFor(dbPath: string, sessionId = 'session-1'): SessionSource {
 
 function parser(
   dbPath: string,
-  context?: { signal?: AbortSignal; pricing?: ScanPricing },
+  context?: { pricing?: ScanPricing },
   sessionId = 'session-1',
   seenKeys = new Set<string>(),
 ): SessionParser {
@@ -150,11 +151,9 @@ async function collect(value: SessionParser, onUnparsedCall?: Effect.Effect<void
   return [...(await Effect.runPromise(Stream.runCollect(parseStream(value, onUnparsedCall))))]
 }
 
-async function discover(provider: Provider, signal?: AbortSignal) {
+async function discover(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Crush Effect discovery is unavailable')
-  return Effect.runPromise(
-    provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer)),
-  )
+  return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer)))
 }
 
 describe('Crush Effect provider', () => {
@@ -380,7 +379,8 @@ describe('Crush Effect provider', () => {
     hooks.queryError = new Error('session read failed')
     const nativeParser = parser(dbPath)
     await expect(Effect.runPromise(Stream.runCollect(parseStream(nativeParser)))).rejects.toMatchObject({
-      _tag: 'CrushDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'crush',
       cause: hooks.queryError,
     })
     expect(hooks.closed).toBe(1)
@@ -392,7 +392,8 @@ describe('Crush Effect provider', () => {
     const closeError = new Error('native close failed')
     hooks.closeError = closeError
     await expect(Effect.runPromise(Stream.runCollect(parseStream(parser(dbPath))))).rejects.toMatchObject({
-      _tag: 'CrushDatabaseError',
+      _tag: 'ProviderDatabaseError',
+      provider: 'crush',
       cause: closeError,
     })
     expect(hooks.closed).toBe(1)
@@ -407,20 +408,19 @@ describe('Crush Effect provider', () => {
     ])
   })
 
-  it('closes after caller abort during the native query', async () => {
-    const project = makeProject('abort', [{ id: 'session-1', prompt_tokens: 1, completion_tokens: 1, cost: 1 }])
-    const dbPath = join(project, '.crush', 'crush.db')
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'caller stopped' })
-    hooks.afterQuery = sql => {
-      if (sql.includes('FROM sessions') && !sql.includes('WHERE 0')) controller.abort(abort)
-    }
-    const result = await Effect.runPromiseExit(
-      Stream.runCollect(parseStream(parser(dbPath, { signal: controller.signal }))),
-    )
-    expect(result._tag).toBe('Failure')
-    expect(hooks.closed).toBe(1)
-  })
+  it.effect('closes the database when interrupted during the native query', () =>
+    Effect.gen(function* () {
+      const project = makeProject('interrupt', [{ id: 'session-1', prompt_tokens: 1, completion_tokens: 1, cost: 1 }])
+      const dbPath = join(project, '.crush', 'crush.db')
+      const fiber = yield* Effect.forkChild(Stream.runCollect(parseStream(parser(dbPath))))
+      hooks.afterQuery = sql => {
+        if (sql.includes('FROM sessions') && !sql.includes('WHERE 0')) fiber.interruptUnsafe()
+      }
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(hooks.closed).toBe(1)
+    }),
+  )
 
   it('keeps missing registry and discovery database read failures empty', async () => {
     const provider = createCrushProvider(pathsAt(join(root, 'missing')))

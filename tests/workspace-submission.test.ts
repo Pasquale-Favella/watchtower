@@ -4,11 +4,13 @@ import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { RpcClientDefect, RpcClientError } from 'effect/rpc/RpcClientError'
 import { describe, expect, it } from 'vitest'
 
+import { deliverConversationSubmission } from '@/renderer/features/workspace/conversation/submission-lifecycle.js'
+import { optimisticUserMessage, submissionEcho } from '@/renderer/features/workspace/conversation/submission-state.js'
 import {
   hydrateWorkspaceDrafts,
   updateWorkspaceDraftAtom,
   workspaceDraftsAtom,
-} from '@/renderer/features/workspace/draft-atoms.js'
+} from '@/renderer/features/workspace/drafts/draft-atoms.js'
 import {
   conversationSubmissionsAtom,
   hydratePendingStartStore,
@@ -16,10 +18,8 @@ import {
   reconcileConversationSubmission,
   submissionMessageKeysAtom,
   updatePendingStartStoreAtom,
-} from '@/renderer/features/workspace/pending-start-atoms.js'
-import type { PendingStartCommand } from '@/renderer/features/workspace/pending-start-state.js'
-import { deliverConversationSubmission } from '@/renderer/features/workspace/submission-lifecycle.js'
-import { optimisticUserMessage, submissionEcho } from '@/renderer/features/workspace/submission-state.js'
+} from '@/renderer/features/workspace/pending-start/pending-start-atoms.js'
+import type { PendingStartCommand } from '@/renderer/features/workspace/pending-start/pending-start-state.js'
 import { WorkspaceRpcError } from '@/shared/rpc/workspace.js'
 import {
   agentRunIdSchema,

@@ -30,21 +30,25 @@ import {
   SCRATCH_ROOT_CHECKOUT_ID,
   scratchCheckoutId,
 } from '@/core/application/commands/scratch-checkouts.js'
-import { enrichSideChatPrompt, SideChatPersistence } from '@/core/application/commands/workspace-side-chats.js'
+import { enrichSideChatPrompt } from '@/core/application/commands/workspace-side-chats.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
 import {
   AgentDriver,
   type AgentDriverConnection,
-  AgentDriverError,
   type AgentDriverSession,
   type AgentSessionContext,
+  DriverDisconnectedError,
+  InvalidDriverStateError,
+  ProtocolError,
 } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver, CheckoutResolverError } from '@/core/ports/checkout-resolver.js'
 import { HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
 import { HarnessInstallationGate } from '@/core/ports/harness-maintenance.js'
+import { SideChatPersistence } from '@/core/ports/side-chat-persistence.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { harnessInstallationGateLayer } from '@/infrastructure/agent-harnesses/maintenance/installation-gate.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { COACH_CHECKOUT_ID, COACH_PROJECT_ID } from '@/platform/electron/main/workspace/coach-project.js'
 import type { ResolvedCheckout } from '@/shared/schemas/checkout.js'
@@ -187,6 +191,7 @@ const makeRuntime = (
           checkoutLayer,
           NodeFileSystem.layer,
           NodePath.layer,
+          IdGeneratorLive,
           harnessInstallationGateLayer,
         ),
       ),
@@ -342,7 +347,7 @@ describe('ExecutionService', () => {
             Stream.flatMap(() =>
               outcome === 'completed'
                 ? Stream.succeed({ kind: 'turnCompleted', nativeTurnId: 'native-turn' })
-                : Stream.fail(new AgentDriverError({ code: 'invalid-state', message: 'Session failed.' })),
+                : Stream.fail(new InvalidDriverStateError({ operation: 'events' })),
             ),
           ),
       })
@@ -934,7 +939,7 @@ describe('ExecutionService', () => {
           enrichSideChatPrompt(claim.taskId, claim.prompt, claim.nativeSessionId).pipe(
             Effect.provideService(SideChatPersistence, persistence),
             Effect.provideService(WorkspaceStore, workspaceStore),
-            Effect.mapError(() => new AgentDriverError({ code: 'invalid-state', message: 'Context unavailable.' })),
+            Effect.mapError(() => new InvalidDriverStateError({ operation: 'submit' })),
           ),
       },
       WorkspaceStore.of({
@@ -1947,7 +1952,7 @@ describe('ExecutionService', () => {
           Effect.andThen(
             Deferred.succeed(closeAttempted, undefined),
             failure === 'connection-close'
-              ? Effect.fail(new AgentDriverError({ code: 'disconnected', message: 'native close failed' }))
+              ? Effect.fail(new DriverDisconnectedError({ operation: 'close' }))
               : Effect.void,
           ),
       })
@@ -3203,7 +3208,7 @@ describe('ExecutionService', () => {
   it('retries a failed native interrupt with the same turn fence and preserves event ingestion', async () => {
     const streamStarted = await Effect.runPromise(Deferred.make<undefined>())
     const releaseTerminal = await Effect.runPromise(Deferred.make<undefined>())
-    const interruptFailure = new AgentDriverError({ code: 'disconnected', message: 'interrupt disconnected' })
+    const interruptFailure = new DriverDisconnectedError({ operation: 'interrupt' })
     const expectedTurnIds: Array<string | undefined> = []
     let interruptCalls = 0
     const session = makeSession({
@@ -3285,9 +3290,7 @@ describe('ExecutionService', () => {
     const session = makeSession({
       events: () =>
         Stream.fromEffect(
-          store
-            .readTaskSnapshot(task.id, 10)
-            .pipe(Effect.mapError(error => new AgentDriverError({ code: 'protocol-error', message: error.message }))),
+          store.readTaskSnapshot(task.id, 10).pipe(Effect.mapError(() => new ProtocolError({ operation: 'events' }))),
         ).pipe(
           Stream.map(snapshot => {
             order.push(`consume:${snapshot.runs[0]?.status}`)
@@ -3315,7 +3318,7 @@ describe('ExecutionService', () => {
         Effect.gen(function* () {
           const snapshot = yield* store
             .readTaskSnapshot(task.id, 10)
-            .pipe(Effect.mapError(error => new AgentDriverError({ code: 'protocol-error', message: error.message })))
+            .pipe(Effect.mapError(() => new ProtocolError({ operation: 'connect' })))
           order.push(`connect:${snapshot.runs[0]?.status}`)
           return connection
         }),
@@ -3507,7 +3510,7 @@ describe('ExecutionService', () => {
     async ({ phase, expectedStatus, expectedSubmits }) => {
       const attempted = await Effect.runPromise(Deferred.make<undefined>())
       let submitCalls = 0
-      const failure = new AgentDriverError({ code: 'disconnected', message: `${phase} disconnected` })
+      const failure = new DriverDisconnectedError({ operation: 'close' })
       const session = makeSession({
         submit: () => {
           submitCalls += 1
@@ -3574,10 +3577,7 @@ describe('ExecutionService', () => {
     const runtime = makeRuntime(() =>
       Effect.succeed(
         makeConnection(session, {
-          close: () =>
-            confirmed
-              ? Effect.void
-              : Effect.fail(new AgentDriverError({ code: 'disconnected', message: 'Cleanup could not be confirmed.' })),
+          close: () => (confirmed ? Effect.void : Effect.fail(new DriverDisconnectedError({ operation: 'close' }))),
         }),
       ),
     )
@@ -3855,8 +3855,7 @@ describe('ExecutionService', () => {
           interruptCalls += 1
           statusAtNativeInterrupt = (yield* store
             .readTaskSnapshot(task.id, 10)
-            .pipe(Effect.mapError(error => new AgentDriverError({ code: 'protocol-error', message: error.message }))))
-            .runs[0]?.status
+            .pipe(Effect.mapError(() => new ProtocolError({ operation: 'connect' })))).runs[0]?.status
           yield* Deferred.succeed(nativeInterruptSent, undefined)
           return { acknowledged: true, termination: 'stillRunning' as const }
         }),

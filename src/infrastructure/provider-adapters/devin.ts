@@ -12,14 +12,16 @@ import { basename, join } from 'path'
 import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
 import { getShortModelName } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
-import { openDatabase } from '@/infrastructure/ingestion/sqlite.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
+import {
+  isProviderDatabaseError,
+  makeProviderSqlite,
+  toError,
+} from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type {
   ParsedProviderCall,
   Provider,
-  ProviderScanContext,
   SessionParser,
   SessionSource,
 } from '@/infrastructure/provider-adapters/types.js'
@@ -90,11 +92,7 @@ type JsonRecord = Schema.Schema.Type<typeof recordSchema>
 type DevinStep = Schema.Schema.Type<typeof stepSchema>
 type DevinAgentTrajectory = Schema.Schema.Type<typeof trajectorySchema>
 
-class DevinDatabaseError extends Schema.TaggedError<DevinDatabaseError>()('DevinDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
+const sqlite = makeProviderSqlite('devin')
 
 export interface DevinScanReadData {
   readonly readCostFactor: (path: string) => Effect.Effect<number | null, Error>
@@ -103,15 +101,6 @@ export interface DevinScanReadData {
 export class DevinScanReads extends Context.Service<DevinScanReads, DevinScanReadData>()(
   'watchtower/pipeline/DevinScanReads',
 ) {}
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function databaseError(operation: DevinDatabaseError['operation'], cause: unknown): DevinDatabaseError {
-  const error = toError(cause)
-  return new DevinDatabaseError({ operation, cause: error, message: error.message })
-}
 
 function recordOf(value: unknown): JsonRecord | null {
   const decoded = decodeRecord(value)
@@ -384,23 +373,17 @@ function readSessionRows(db: SqliteDatabase, sessions: Map<string, DevinSessionM
 
 const loadSessionMetadataEffect = Effect.fnUntraced(function* (
   dbPath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<Map<string, DevinSessionMetadata>, Error> {
   const sessions = new Map<string, DevinSessionMetadata>()
-  yield* checkScanAbort(signal)
   const result = yield* Effect.result(
     Effect.acquireUseRelease(
-      Effect.try({ try: () => openDatabase(dbPath), catch: cause => databaseError('open', cause) }),
-      db =>
-        Effect.result(
-          Effect.try({ try: () => readSessionRows(db, sessions), catch: cause => databaseError('read', cause) }),
-        ),
-      db => Effect.try({ try: () => db.close(), catch: cause => databaseError('close', cause) }),
+      sqlite.open(dbPath),
+      db => Effect.result(sqlite.read(() => readSessionRows(db, sessions))),
+      sqlite.close,
     ),
   )
-  yield* checkScanAbort(signal)
   if (Result.isFailure(result)) {
-    if (result.failure instanceof DevinDatabaseError && result.failure.operation === 'close') {
+    if (isProviderDatabaseError(result.failure, 'close')) {
       return yield* Effect.fail(toError(result.failure.cause))
     }
     return sessions
@@ -413,11 +396,8 @@ function configPath(): string {
   return join(homedir(), '.config', 'watchtower', 'config.json')
 }
 
-const loadCostFactor = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<number | null, Error> {
-  const raw = yield* scanIo(() => readFile(path, 'utf-8'), signal).pipe(
+const loadCostFactor = Effect.fnUntraced(function* (path: string): Effect.fn.Return<number | null, Error> {
+  const raw = yield* scanIo(() => readFile(path, 'utf-8')).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
   if (raw === null) return null
@@ -426,36 +406,31 @@ const loadCostFactor = Effect.fnUntraced(function* (
   return positiveNumber(decoded.success.devin?.acuUsdRate) ?? null
 })
 
-export const createDevinScanReads = Effect.fnUntraced(function* (
-  signal?: AbortSignal,
-): Effect.fn.Return<DevinScanReadData> {
+export const createDevinScanReads = Effect.fnUntraced(function* (): Effect.fn.Return<DevinScanReadData> {
   const costFactors = yield* Cache.make({
     capacity: Infinity,
-    lookup: (path: string) => loadCostFactor(path, signal),
+    lookup: (path: string) => loadCostFactor(path),
   })
   return {
-    readCostFactor: path => checkScanAbort(signal).pipe(Effect.andThen(Cache.get(costFactors, path))),
+    readCostFactor: path => Cache.get(costFactors, path),
   }
 })
 
-const readCostFactor = Effect.fnUntraced(function* (signal?: AbortSignal): Effect.fn.Return<number | null, Error> {
+const readCostFactor = Effect.fnUntraced(function* (): Effect.fn.Return<number | null, Error> {
   const path = configPath()
   const scanReads = Option.getOrUndefined(yield* Effect.serviceOption(DevinScanReads))
-  return yield* scanReads ? scanReads.readCostFactor(path) : loadCostFactor(path, signal)
+  return yield* scanReads ? scanReads.readCostFactor(path) : loadCostFactor(path)
 })
 
 function createParser(
   source: SessionSource,
   seenKeys: Set<string>,
-  getSessionMetadata: (signal?: AbortSignal) => Effect.Effect<Map<string, DevinSessionMetadata>, Error>,
-  context?: ProviderScanContext,
+  getSessionMetadata: () => Effect.Effect<Map<string, DevinSessionMetadata>, Error>,
 ): SessionParser {
-  const signal = context?.signal
   const parseEffect = Effect.fn('parseDevinSession')(function* (
     onUnparsedCall?: Effect.Effect<void>,
   ): Effect.fn.Return<Stream.Stream<ParsedProviderCall, Error>, Error> {
-    yield* checkScanAbort(signal)
-    const raw = yield* readSessionFileEffect(source.path, 'utf-8', signal ? { signal } : {}).pipe(
+    const raw = yield* readSessionFileEffect(source.path, 'utf-8').pipe(
       Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
     )
     if (!raw) return Stream.empty
@@ -463,11 +438,11 @@ function createParser(
     if (!transcript) return Stream.empty
 
     const sessionId = getSessionId(source, transcript)
-    const metadata = yield* getSessionMetadata(signal)
+    const metadata = yield* getSessionMetadata()
     const session = metadata.get(sessionId) ?? null
     if (session?.hidden) return Stream.empty
 
-    const costFactor = yield* readCostFactor(signal)
+    const costFactor = yield* readCostFactor()
     if (costFactor === null) return Stream.empty
 
     const project = getProjectName(source, session)
@@ -476,7 +451,6 @@ function createParser(
     return Stream.fromIterable(indexedSteps).pipe(
       Stream.mapEffect(({ step: rawStep, index }) =>
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const decoded = decodeStep(rawStep)
           if (Result.isFailure(decoded)) {
             if (onUnparsedCall) yield* onUnparsedCall
@@ -543,34 +517,30 @@ export function createDevinProvider(cliDir: string): Provider {
   const sessionsDbPath = join(cliDir, DEVIN_SESSIONS_DB)
   let sessionMetadata: Map<string, DevinSessionMetadata> | null = null
 
-  const getSessionMetadata = Effect.fnUntraced(function* (
-    signal?: AbortSignal,
-  ): Effect.fn.Return<Map<string, DevinSessionMetadata>, Error> {
+  const getSessionMetadata = Effect.fnUntraced(function* (): Effect.fn.Return<
+    Map<string, DevinSessionMetadata>,
+    Error
+  > {
     if (sessionMetadata) return sessionMetadata
-    const loaded = yield* loadSessionMetadataEffect(sessionsDbPath, signal)
+    const loaded = yield* loadSessionMetadataEffect(sessionsDbPath)
     sessionMetadata = loaded
     return loaded
   })
 
-  const discoverEffect = Effect.fn('discoverDevinSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    const signal = context?.signal
-    yield* checkScanAbort(signal)
-    if ((yield* readCostFactor(signal)) === null) return []
+  const discoverEffect = Effect.fn('discoverDevinSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
+    if ((yield* readCostFactor()) === null) return []
 
     const transcriptsDir = join(cliDir, DEVIN_TRANSCRIPTS_SUBDIR)
-    const entries = yield* scanIo(() => readdir(transcriptsDir), signal).pipe(
+    const entries = yield* scanIo(() => readdir(transcriptsDir)).pipe(
       Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([] as string[]))),
     )
-    const metadata = yield* getSessionMetadata(signal)
+    const metadata = yield* getSessionMetadata()
     const sources: SessionSource[] = []
     for (const entry of entries) {
-      yield* checkScanAbort(signal)
       if (!entry.endsWith('.json')) continue
 
       const filePath = join(transcriptsDir, entry)
-      const fileStats = yield* scanIo(() => stat(filePath), signal).pipe(
+      const fileStats = yield* scanIo(() => stat(filePath)).pipe(
         Effect.map(stats => (stats.isFile() ? stats : null)),
         Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
       )
@@ -598,13 +568,8 @@ export function createDevinProvider(cliDir: string): Provider {
 
     discoverSessionsEffect: discoverEffect,
 
-    createSessionParser(
-      source: SessionSource,
-      seenKeys: Set<string>,
-      _dateRange?: DateRange,
-      context?: ProviderScanContext,
-    ): SessionParser {
-      return createParser(source, seenKeys, getSessionMetadata, context)
+    createSessionParser(source: SessionSource, seenKeys: Set<string>): SessionParser {
+      return createParser(source, seenKeys, getSessionMetadata)
     },
   }
 }

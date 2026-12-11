@@ -16,7 +16,7 @@ Ask *why* the code runs, not *when*.
 4. Should one field change when a prop changes? Store less (an id, then derive). Otherwise adjust it during render behind a previous-value guard.
 5. Does it read a value that changes outside React? Use the store's hook: atom data through a feature store hook, anything else through `useSyncExternalStore`.
 6. Does it run once per window load? Put it in `initializeRendererWindow` / `renderer-root.tsx` or a pinned atom, not in a component Effect.
-7. Does it remote-read over RPC? Use `useRemoteQuery` (see effect-atoms.md), not fetch-in-Effect.
+7. Does it remote-read over RPC? Use a query atom or slot read through a feature hook (`useRemote`, see effect-atoms.md), not fetch-in-Effect.
 8. Is it focusing, scrolling, measuring or observing a DOM node this component renders? Use a callback ref (Part 1, "Focus, scroll, measure, observe").
 9. Is it keeping a real external system in sync while the component is on screen (xterm, window listener, timer, pdf.js, a third-party widget)? Only then use `useEffect` with a cleanup, inside a purpose-named hook.
 
@@ -39,7 +39,7 @@ const label = `${task.title} (${task.status})`
 Lint: `react-hooks/set-state-in-effect` (error), `react-you-might-not-need-an-effect/no-derived-state`.
 
 **Do not copy query results into local state.**
-Derive from the `QuerySnapshot` during render. Accumulate pages in an atom, or in a reducer fed by the handler that asks for the next page.
+Derive from the hook's `Remote<V>` during render. Accumulate pages in an atom, or in a reducer fed by the handler that asks for the next page.
 **Why:** one render with stale or empty data per update, plus order-dependent merges.
 ```tsx
 // BAD
@@ -47,7 +47,7 @@ const query = useProjects(request)
 const [projects, setProjects] = useState<Project[]>([])
 useEffect(() => { if (query.data) setProjects(prev => appendUniquePage(prev, query.data)) }, [query.data])
 ```
-GOOD is an atom that owns the accumulation: the transcript's pages live in `conversationTranscriptAtom` (`features/workspace/atoms.ts`, pure state in `conversation-transcript.ts`), a driver atom runs the reads while mounted, and the component only asks for the next older page.
+GOOD is an atom that owns the accumulation: the transcript's pages live in `conversationTranscriptAtom` (`features/workspace/workspace-atoms.ts`, pure state in `conversation-transcript.ts`), a driver atom runs the reads while mounted, and the component only asks for the next older page.
 Lint: `react-hooks/set-state-in-effect`, `react-you-might-not-need-an-effect/no-derived-state`.
 
 **Store the id, derive the object.**
@@ -66,7 +66,7 @@ export function ConversationComposer(props: Props) {
 Lint: `react-hooks/set-state-in-effect`.
 
 **Adjust part of the state during render, guarded.**
-If a single field must follow a prop, compare it with a stored previous value and set the state during render, for this component only. A good repo example is `src/renderer/features/workspace/right-panel/WorkspaceRightPanel.tsx` (it adds `activeSurface` to `mountedSurfaces` during render, and the guard ends the loop).
+If a single field must follow a prop, compare it with a stored previous value and set the state during render, for this component only. A good repo example is `RightPanel.Root` in `src/renderer/features/workspace/right-panel/RightPanel.tsx` (it adds the active surface to its `mounted` set during render, and the `has` guard ends the loop).
 **Why:** React re-renders immediately, before children render or the DOM commits. An Effect paints first. An unguarded set during render loops forever.
 ```tsx
 const [prevSource, setPrevSource] = useState(source)
@@ -109,7 +109,7 @@ Lint: none. Check by hand.
 
 **One-time init lives at the window root.**
 Storage hydration, bootstrap and main-process subscriptions run in `initializeRendererWindow` / `src/renderer/app/renderer-root.tsx` or in a pinned atom. They do not run in `useEffect(..., [])` inside a component.
-**Why:** `[]` Effects run twice in dev and again on every remount (route change, `key`, `<Activity>`). Do not copy a hook that hydrates from `localStorage` in the Effect of every caller (`useWorkspaceNavigation` in `features/workspace/use-workspace-navigation.ts` still does).
+**Why:** `[]` Effects run twice in dev and again on every remount (route change, `key`, `<Activity>`). Do not copy a hook that hydrates from `localStorage` in the Effect of every caller (`useWorkspaceNavigation` in `features/workspace/navigation/use-workspace-navigation.ts` still does).
 Lint: none. Check by hand.
 
 **Lazy initial state uses the initializer.**
@@ -155,7 +155,7 @@ Setup says how to start syncing with the *current* props. Cleanup says how to st
 Lint: `react-hooks/exhaustive-deps`.
 
 **Cleanup mirrors setup.**
-Pair `addEventListener`/`removeEventListener`, `setInterval`/`clearInterval`, `observe`/`disconnect`, `new Terminal`/`dispose`, `showModal`/`close`. Idempotent setters need no cleanup. Good examples: `usePdfViewportWidth` in `src/renderer/features/workspace/right-panel/file-previews/use-pdf-preview.ts` (ResizeObserver), `src/renderer/features/workspace/terminal/use-terminal-pane.ts` (xterm plus observers disposed together), `src/renderer/stores/hooks/use-theme-effect.ts` (matchMedia listener).
+Pair `addEventListener`/`removeEventListener`, `setInterval`/`clearInterval`, `observe`/`disconnect`, `new Terminal`/`dispose`, `showModal`/`close`. Idempotent setters need no cleanup. Good examples: `usePdfViewportWidth` in `src/renderer/features/workspace/right-panel/file-previews/use-pdf-preview.ts` (ResizeObserver), `src/renderer/features/workspace/terminal/use-terminal-pane.ts` (xterm plus observers disposed together), `src/renderer/platform/hooks/use-media-query.ts` (matchMedia listener).
 **Why:** a missing cleanup gives two intervals ticking after a remount, duplicate key handlers, and leaked IPC subscriptions on every navigation.
 ```tsx
 useEffect(() => {
@@ -204,7 +204,7 @@ const opened = useEffectEvent(setBytes)
 const failed = useEffectEvent(setError)
 useEffect(() => loadBytes(source, bytes => opened(bytes), message => failed(message)), [source])
 ```
-For RPC reads, do not write this at all: use `useRemoteQuery`, which already drops superseded responses (effect-atoms.md).
+For RPC reads, do not write this at all: read a query slot with `useRemote`, which already drops superseded responses (effect-atoms.md).
 Lint: `watchtower-effect/no-async-effect` (error) forbids the inline form. Stale-result checks: by hand.
 
 **No `mounted.current` flags.**
@@ -320,7 +320,7 @@ It is for CSS-in-JS libraries.
 Lint: none.
 
 **Read external mutable sources with `useSyncExternalStore`.**
-For matchMedia, `navigator.onLine`, or a module-level store outside Atom, use `useSyncExternalStore(subscribe, getSnapshot)` in a named hook. Do not mirror the value into `useState` from an Effect. Good examples: `src/renderer/features/workspace/terminal/terminal-command-queue.ts` (module-scope `subscribe`, cached snapshot with a shared `EMPTY`), `src/renderer/shared/hooks/use-mobile.ts` (matchMedia, formerly an Effect that called `setIsMobile` and started `undefined`), `timeline/use-elapsed.ts` (a clock).
+For matchMedia, `navigator.onLine`, or a module-level store outside Atom, use `useSyncExternalStore(subscribe, getSnapshot)` in a named hook. Do not mirror the value into `useState` from an Effect. Good examples: `src/renderer/features/workspace/terminal/terminal-command-queue.ts` (module-scope `subscribe`, cached snapshot with a shared `EMPTY`), `src/renderer/platform/hooks/use-mobile.ts` (matchMedia, formerly an Effect that called `setIsMobile` and started `undefined`), `timeline/use-elapsed.ts` (a clock).
 **Why:** the Effect version renders a guessed default first, can tear under concurrent rendering, and fails `set-state-in-effect`.
 ```ts
 const query = window.matchMedia('(max-width: 767px)')

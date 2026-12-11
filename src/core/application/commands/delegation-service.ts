@@ -1,5 +1,3 @@
-import { createHash, randomUUID } from 'node:crypto'
-
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -13,6 +11,7 @@ import { ACCESS_MODE_RANK, narrowChildAccessMode } from '@/core/domain/delegatio
 import { delegationStatusFromRun, isSettledDelegationStatus } from '@/core/domain/delegation/status.js'
 import { agentDriverAccessModes, UnsupportedAgentOperation } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
+import { IdGenerator } from '@/core/ports/id-generator.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 import {
@@ -171,8 +170,6 @@ export function matchesModelSearch(
   return words.every(word => modelText.includes(word) || connectionText.includes(word))
 }
 
-const token = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 24)
-
 const storeFailure = () => new DelegationError({ code: 'unavailable', message: 'Delegation storage is unavailable.' })
 
 /** Maps a store refusal of a write onto the stable delegation error codes. */
@@ -252,6 +249,7 @@ export class DelegationService extends Context.Service<
       DelegationService,
       Effect.gen(function* () {
         const store = yield* WorkspaceStore
+        const ids = yield* IdGenerator
         const execution = yield* ExecutionService
         const coordinator = yield* DelegationCoordinator
         const drivers = yield* AgentDriverRegistry
@@ -365,7 +363,9 @@ export class DelegationService extends Context.Service<
           // Identifiers derive from the parent Run and the client request id, so a retry addresses the same Delegation.
           // The retry is answered before any limit or liveness check, which would otherwise refuse a replay.
           const clientKey =
-            request.clientRequestId === undefined ? undefined : token(`${caller.runId}:${request.clientRequestId}`)
+            request.clientRequestId === undefined
+              ? undefined
+              : yield* ids.derivedKey(`${caller.runId}:${request.clientRequestId}`)
           if (clientKey !== undefined) {
             const replayed = yield* store.getDelegation(`dlg-${clientKey}`).pipe(Effect.mapError(storeFailure))
             if (replayed) return yield* summaryOf(yield* ownedBy(replayed, caller), false)
@@ -408,7 +408,7 @@ export class DelegationService extends Context.Service<
           if (narrowing.outcome === 'refused')
             return yield* new DelegationError({ code: narrowing.code, message: narrowing.message })
 
-          const key = clientKey ?? token(randomUUID())
+          const key = clientKey ?? (yield* ids.derivedKey(yield* ids.randomUuid))
           const id = `dlg-${key}` as DelegationId
           const commandId = `delegation:${key}`
           const childTaskId = `task-${key}` as TaskId
@@ -832,7 +832,9 @@ export class DelegationService extends Context.Service<
             yield* store.getDelegation(delegationId).pipe(Effect.mapError(storeFailure)),
             caller,
           )
-          const key = token(`${caller.runId}:send:${request.clientRequestId ?? randomUUID()}`)
+          const key = yield* ids.derivedKey(
+            `${caller.runId}:send:${request.clientRequestId ?? (yield* ids.randomUuid)}`,
+          )
           // A retry repeats the action its first call took, whatever state the child is in now.
           if (request.clientRequestId !== undefined && (yield* alreadySent(record, key)))
             return yield* summaryOf(record, false)

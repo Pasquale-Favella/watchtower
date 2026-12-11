@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 
-import { cn } from '@/renderer/shared/lib/utils'
+import { InfoTip } from '@/renderer/components/blocks/InfoTip'
 import { Card } from '@/renderer/components/ui/card'
-import { InfoTip } from '@/renderer/components/InfoTip'
+import { cn } from '@/renderer/platform/lib/utils'
 
 /** MetricCard — a single-stat card, rebuilt on
  * the shadcn `Card` primitive: uppercase label, large tabular-nums value, an

@@ -2,6 +2,7 @@ import { ChevronDown, ExternalLink } from 'lucide-react'
 import { type KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from '@/renderer/components/blocks/wizard'
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
@@ -9,9 +10,8 @@ import { Dialog } from '@/renderer/components/ui/dialog'
 import { Input } from '@/renderer/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/renderer/components/ui/radio-group'
 import { Textarea } from '@/renderer/components/ui/textarea'
-import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from '@/renderer/components/ui/wizard'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon'
-import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
+import { HarnessIcon } from '@/renderer/features/harnesses/public'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import type { AcpRegistryAgent } from '@/shared/schemas/acp-registry.js'
 import {
   type HarnessDriver,
@@ -50,13 +50,14 @@ import {
   wizardMoreDrivers,
 } from './harness-add-dialog-logic'
 import { HarnessAuthSection } from './harness-auth-section'
+import { type EnvironmentDraft } from './harness-environment-drafts'
 import { useAction } from './harness-pane-hooks'
 import { AcpRegistrySearchStep } from './harness-registry-search'
-import { type EnvironmentDraft } from './harness-state'
 import { WizardConfigFields, WizardEnvironmentEditor, WizardField } from './harness-wizard-fields'
 import { focusAfterWizardSwap } from './harness-wizard-focus'
 import { useReleaseUnusedAcpAgent } from './use-add-harness-wizard-effects'
 import { useAcpRegistryUninstallStore, useHarnessAuthStore, useHarnessInstancesStore } from './use-settings-store'
+import { remoteData } from '@/renderer/platform/lib/remote'
 
 const LOCAL_ARGS_INPUT_ID = 'add-harness-command-args'
 const FEATURED_DRIVERS = wizardFeaturedDrivers()
@@ -164,7 +165,7 @@ function AddHarnessWizard({
   const { settings, instances, idsInUse: reservedIds, create, upsert } = useHarnessInstancesStore()
   const uninstallAgent = useAcpRegistryUninstallStore()
   const { openExternal } = useNativeStore()
-  const encryptionAvailable = settings.data?.encryptionAvailable ?? false
+  const encryptionAvailable = remoteData(settings)?.encryptionAvailable ?? false
   const saving = useAction()
 
   const [step, setStep] = useState(PROVIDER_STEP)

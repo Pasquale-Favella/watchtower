@@ -91,9 +91,9 @@ function pricing(calculateCost: ScanPricing['calculateCost']): ScanPricing {
   return { calculateCost, calculateLocalModelSavings: () => null }
 }
 
-function discovery(provider: Provider, signal?: AbortSignal) {
+function discovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Zed provider did not expose native discovery')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 describe('Zed native Effect provider', () => {
@@ -330,7 +330,8 @@ describe('Zed native Effect provider', () => {
     if (Exit.isFailure(exit)) {
       const defect = Cause.findDefect(exit.cause)
       expect(Result.isSuccess(defect) ? defect.success : undefined).toMatchObject({
-        _tag: 'ZedDatabaseError',
+        _tag: 'ProviderDatabaseError',
+        provider: 'zed',
         operation: 'close',
         cause: closeError,
       })

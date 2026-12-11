@@ -10,6 +10,7 @@ import * as Effect from 'effect/Effect'
 import * as FiberMap from 'effect/FiberMap'
 import * as Layer from 'effect/Layer'
 import * as Metric from 'effect/Metric'
+import * as Redacted from 'effect/Redacted'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { HarnessInfo } from '../src/infrastructure/agent-harnesses/detect.js'
@@ -131,7 +132,8 @@ describe('main-owned harness snapshot', () => {
         return values
       }),
     )
-    expect(env).toEqual({ vercelGatewayApiKey: 'fixture-key', pricingCacheTtlMs: 2 * 60 * 60 * 1000 })
+    expect(env.vercelGatewayApiKey === null ? null : Redacted.value(env.vercelGatewayApiKey)).toBe('fixture-key')
+    expect(env.pricingCacheTtlMs).toBe(2 * 60 * 60 * 1000)
     expect(detect).toHaveBeenCalledWith('')
   })
 

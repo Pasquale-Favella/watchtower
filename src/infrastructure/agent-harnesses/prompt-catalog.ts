@@ -3,8 +3,10 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
+import * as Config from 'effect/Config'
 import * as Schema from 'effect/Schema'
 
+import { optionalEnvString } from '@/infrastructure/config/environment.js'
 import { type AgentPromptCatalog, agentPromptCatalogSchema } from '@/shared/schemas/execution.js'
 import { PROMPT_CONTEXT_SEARCH_MAX_RESULTS, type PromptContextSearchResult } from '@/shared/schemas/prompt-context.js'
 import {
@@ -119,18 +121,35 @@ async function readSettings(path: string): Promise<ClaudeSettings | undefined> {
   return Schema.decodeUnknownSync(claudeSettingsSchema)(parseLenientJson(contents))
 }
 
-function managedSettingsPath(): string | undefined {
+/** The environment Claude Code itself reads to find its configuration, as raw values. */
+export interface ClaudeCatalogEnvironment {
+  readonly configDirectory: string | undefined
+  readonly pluginCacheDirectory: string | undefined
+  readonly programData: string | undefined
+}
+
+export const claudeCatalogEnvironmentConfig: Config.Config<ClaudeCatalogEnvironment> = Config.all({
+  configDirectory: optionalEnvString('CLAUDE_CONFIG_DIR'),
+  pluginCacheDirectory: optionalEnvString('CLAUDE_CODE_PLUGIN_CACHE_DIR'),
+  programData: optionalEnvString('PROGRAMDATA'),
+})
+
+function managedSettingsPath(environment: ClaudeCatalogEnvironment): string | undefined {
   if (process.platform === 'darwin') return '/Library/Application Support/ClaudeCode/managed-settings.json'
   if (process.platform === 'win32') {
-    const programData = process.env.PROGRAMDATA?.trim()
+    const programData = environment.programData?.trim()
     return programData ? join(programData, 'ClaudeCode', 'managed-settings.json') : undefined
   }
   return '/etc/claude-code/managed-settings.json'
 }
 
-async function claudeSettings(cwd: string, configDirectory: string): Promise<ClaudeSettings> {
+async function claudeSettings(
+  cwd: string,
+  configDirectory: string,
+  environment: ClaudeCatalogEnvironment,
+): Promise<ClaudeSettings> {
   const settings: ClaudeSettings[] = []
-  const managedPath = managedSettingsPath()
+  const managedPath = managedSettingsPath(environment)
   const paths = [
     join(configDirectory, 'settings.json'),
     join(cwd, '.claude', 'settings.json'),
@@ -154,8 +173,9 @@ async function pluginSkillEntries(
   cwd: string,
   configDirectory: string,
   enabledPlugins: Readonly<Record<string, unknown>>,
+  environment: ClaudeCatalogEnvironment,
 ): Promise<AgentPromptCatalog['skills'][number][]> {
-  const configuredPluginDirectory = process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR?.trim()
+  const configuredPluginDirectory = environment.pluginCacheDirectory?.trim()
   const pluginDirectory = configuredPluginDirectory
     ? resolve(cwd, configuredPluginDirectory.replace(/^~(?=$|[\\/])/, homedir()))
     : join(configDirectory, 'plugins')
@@ -270,16 +290,19 @@ export function normalizeAgentPromptCatalog(catalog: AgentPromptCatalog): AgentP
   })
 }
 
-export async function discoverClaudePromptCatalog(cwd: string): Promise<AgentPromptCatalog> {
+export async function discoverClaudePromptCatalog(
+  cwd: string,
+  environment: ClaudeCatalogEnvironment,
+): Promise<AgentPromptCatalog> {
   const home = homedir()
-  const configuredDirectory = process.env.CLAUDE_CONFIG_DIR?.trim()
+  const configuredDirectory = environment.configDirectory?.trim()
   const configDirectory = configuredDirectory ? resolve(cwd, configuredDirectory) : join(home, '.claude')
-  const settings = await claudeSettings(cwd, configDirectory)
+  const settings = await claudeSettings(cwd, configDirectory, environment)
   const skillCandidates: AgentPromptCatalog['skills'][number][] = []
   for (const root of [join(configDirectory, 'skills'), join(cwd, '.claude', 'skills')]) {
     skillCandidates.push(...(await skillEntries(root)))
   }
-  skillCandidates.push(...(await pluginSkillEntries(cwd, configDirectory, settings.enabledPlugins ?? {})))
+  skillCandidates.push(...(await pluginSkillEntries(cwd, configDirectory, settings.enabledPlugins ?? {}, environment)))
   const skills = uniqueSkills(
     skillCandidates.map(skill => ({
       ...skill,

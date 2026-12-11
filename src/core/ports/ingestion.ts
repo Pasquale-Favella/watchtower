@@ -11,7 +11,7 @@ export type DeltaHandler = (delta: ScanDelta, pricing?: ScanPricing) => Effect.E
 export interface ScanSourceServices {
   readonly pricing?: ScanPricing
   readonly gatewayEnabled?: boolean
-  readonly fetchGatewayReport?: (range: DateRange, signal?: AbortSignal) => Effect.Effect<GatewayReportRow[], Error>
+  readonly fetchGatewayReport?: (range: DateRange) => Effect.Effect<GatewayReportRow[], Error>
 }
 
 export class ScanSources extends Context.Service<
@@ -20,7 +20,6 @@ export class ScanSources extends Context.Service<
     readonly run: (
       options: ScanOptions,
       emit?: (progress: ScanProgress) => void,
-      control?: { isAborted(): boolean },
       onDelta?: DeltaHandler,
       services?: ScanSourceServices,
     ) => Effect.Effect<ScanMetadata, Error>

@@ -10,12 +10,22 @@ import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { describe, expect, it } from 'vitest'
 
 import { WorkspaceProjects } from '@/core/application/commands/workspace-projects.js'
-import { type AgentCatalogProbe, AgentDriver, AgentDriverError } from '@/core/ports/agent-driver.js'
+import {
+  type AgentCatalogProbe,
+  AgentDriver,
+  type AgentDriverFailure,
+  DriverTimeoutError,
+} from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
 import { workspaceHandlers } from '@/platform/electron/main/rpc/workspace-handlers.js'
 import { inspectWorkspaceConnection } from '@/platform/electron/main/workspace/connection-inspection.js'
-import { WorkspaceHost, WorkspaceHostLive, type WorkspaceHostStatus } from '@/platform/electron/main/workspace/host.js'
+import {
+  WorkspaceConnections,
+  WorkspaceHost,
+  WorkspaceHostLive,
+  type WorkspaceHostStatus,
+} from '@/platform/electron/main/workspace/host.js'
 import { WorkspaceRpcGroup } from '@/shared/rpc/workspace.js'
 import type { AgentCapabilities } from '@/shared/schemas/execution.js'
 import { workspaceConnectionListSchema } from '@/shared/schemas/workspace-connections.js'
@@ -58,7 +68,7 @@ const inspectedCapabilities: AgentCapabilities = {
 }
 
 function makeInspectionRegistry(
-  close: () => Effect.Effect<void, AgentDriverError>,
+  close: () => Effect.Effect<void, AgentDriverFailure>,
   probe?: AgentCatalogProbe,
   capabilities: AgentCapabilities = inspectedCapabilities,
 ) {
@@ -170,14 +180,16 @@ describe('workspace connection catalog RPC', () => {
             executions += 1
             return undefined as A
           }),
-        listConnections: Effect.succeed(rows),
         eventHighWatermark: yield* SubscriptionRef.make(0),
+        finishedRuns: yield* SubscriptionRef.make(0),
+        deadOutboxEntries: yield* SubscriptionRef.make(0),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'not-started', ownerEpoch: undefined }),
       })
     })
     const runtime = ManagedRuntime.make(
       workspaceHandlers().pipe(
         Layer.provide(Layer.effect(WorkspaceHost, host)),
+        Layer.provide(Layer.mock(WorkspaceConnections)({ list: Effect.succeed(rows), prewarm: Effect.void })),
         Layer.provide(unusedProjects),
         Layer.provide(unusedCheckoutResolver),
         Layer.provide(NodeServices.layer),
@@ -235,15 +247,13 @@ describe('workspace connection catalog RPC', () => {
     try {
       await runtime.runPromise(
         Effect.gen(function* () {
-          const host = yield* WorkspaceHost
-          if (!host.inspectConnection || !host.prewarmConnections)
-            return yield* Effect.die(new Error('The host must inspect and prewarm connections'))
-          yield* host.prewarmConnections
-          const warmed = yield* host.inspectConnection(rows[0]!.connectionId)
-          yield* host.inspectConnection(rows[0]!.connectionId)
+          const connections = yield* WorkspaceConnections
+          yield* connections.prewarm
+          const warmed = yield* connections.inspect(rows[0]!.connectionId)
+          yield* connections.inspect(rows[0]!.connectionId)
           expect(warmed.connectionId).toBe(rows[0]!.connectionId)
           expect(fixture.counts().connects).toBe(1)
-          yield* host.inspectConnection(rows[0]!.connectionId, { refresh: true })
+          yield* connections.inspect(rows[0]!.connectionId, { refresh: true })
           expect(fixture.counts().connects).toBe(2)
         }),
       )
@@ -277,24 +287,16 @@ describe('workspace connection catalog RPC', () => {
     try {
       await runtime.runPromise(
         Effect.gen(function* () {
-          const host = yield* WorkspaceHost
-          if (
-            !host.listConnections ||
-            !host.reInspectConnections ||
-            !host.invalidateConnections ||
-            !host.observedConnectionInspections
-          ) {
-            return yield* Effect.die(new Error('The host must support catalog invalidation'))
-          }
-          yield* host.reInspectConnections
-          expect(yield* host.listConnections).toEqual(rows)
-          expect(yield* host.observedConnectionInspections).toHaveLength(1)
+          const connections = yield* WorkspaceConnections
+          yield* connections.reInspect
+          expect(yield* connections.list).toEqual(rows)
+          expect(yield* connections.observedInspections).toHaveLength(1)
           expect(loads).toBe(1)
           enabled = false
-          yield* host.invalidateConnections
-          yield* host.reInspectConnections
-          expect(yield* host.listConnections).toEqual([])
-          expect(yield* host.observedConnectionInspections).toEqual([])
+          yield* connections.invalidate
+          yield* connections.reInspect
+          expect(yield* connections.list).toEqual([])
+          expect(yield* connections.observedInspections).toEqual([])
           expect(loads).toBe(2)
           expect(fixture.counts().connects).toBe(1)
         }),
@@ -356,9 +358,7 @@ describe('workspace connection catalog RPC', () => {
   })
 
   it('returns an explicit cleanup failure when the native connection cannot be closed', async () => {
-    const fixture = makeInspectionRegistry(() =>
-      Effect.fail(new AgentDriverError({ code: 'timeout', message: 'fixture cleanup failure' })),
-    )
+    const fixture = makeInspectionRegistry(() => Effect.fail(new DriverTimeoutError({ operation: 'close' })))
     const runtime = ManagedRuntime.make(
       workspaceHandlers().pipe(
         Layer.provideMerge(
@@ -417,13 +417,13 @@ describe('workspace connection catalog RPC', () => {
     )
     try {
       expect(loads).toBe(0)
-      const host = await runtime.runPromise(WorkspaceHost)
+      const connections = await runtime.runPromise(WorkspaceConnections)
       expect(workerStarts).toBe(0)
       const [left, right] = await runtime.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
-            const first = yield* Effect.forkScoped(host.listConnections!)
-            const second = yield* Effect.forkScoped(host.listConnections!)
+            const first = yield* Effect.forkScoped(connections.list)
+            const second = yield* Effect.forkScoped(connections.list)
             yield* Deferred.await(started)
             yield* Deferred.succeed(release, undefined)
             return [yield* Fiber.join(first), yield* Fiber.join(second)] as const
@@ -462,11 +462,11 @@ describe('workspace connection catalog RPC', () => {
       const result = await runtime.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
-            const host = yield* WorkspaceHost
-            const waiting = yield* Effect.forkScoped(host.listConnections!)
+            const connections = yield* WorkspaceConnections
+            const waiting = yield* Effect.forkScoped(connections.list)
             yield* Deferred.await(started)
             yield* Fiber.interrupt(waiting)
-            return yield* host.listConnections!
+            return yield* connections.list
           }),
         ),
       )

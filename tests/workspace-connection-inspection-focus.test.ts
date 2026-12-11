@@ -5,8 +5,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { connectionInspectionAtom } from '@/renderer/features/workspace/connection-atoms.js'
-import { useSelectedConnectionInspection } from '@/renderer/features/workspace/connection-hooks.js'
+import { connectionInspectionAtom } from '@/renderer/features/workspace/connections/connection-atoms.js'
+import { useSelectedConnectionInspection } from '@/renderer/features/workspace/connections/connection-hooks.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
 const supported = { support: 'supported' as const, restrictions: [], evidence: [] }

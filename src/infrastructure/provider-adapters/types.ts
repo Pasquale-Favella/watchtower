@@ -15,13 +15,12 @@ export interface ProviderScanServices {
    * direct factory/helper and ingest callers supply scan-owned pricing. */
   readonly pricing?: ScanPricing
   readonly gatewayEnabled?: boolean
-  readonly fetchGatewayReport?: (range: DateRange, signal?: AbortSignal) => Effect.Effect<GatewayReportRow[], Error>
+  readonly fetchGatewayReport?: (range: DateRange) => Effect.Effect<GatewayReportRow[], Error>
 }
 
-/** Each scan supplies its own stop signal to provider discovery and parsing. */
-export interface ProviderScanContext extends ProviderScanServices {
-  readonly signal?: AbortSignal
-}
+/** What each scan hands provider discovery and parsing. Cancellation is fiber
+ * interruption of the scan; adapters never see an AbortSignal. */
+export type ProviderScanContext = ProviderScanServices
 
 export type SessionParser<R = never> = {
   /** Native parser path. The per-file collector supplies an Effect to count

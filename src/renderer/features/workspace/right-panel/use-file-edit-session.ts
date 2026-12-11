@@ -7,11 +7,12 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Schema from 'effect/Schema'
 import { useCallback, useContext, useEffect, useMemo } from 'react'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type { CheckoutScope, FileContent, WriteFileRequest } from '@/shared/schemas/checkout-inspection.js'
 
 import { runWorkspaceOperation } from '../workspace-operation.js'
 import { checkoutFileKey, lastCheckoutFileReadAtom, parseCheckoutFileKey } from './checkout-file-atoms.js'
+import { refreshCheckout } from './checkout-refresh-atoms.js'
 import { FileEditSession, type FileEditState } from './file-edit-session.js'
 
 const runtime = ApplicationClient.runtime.factory(get =>
@@ -110,7 +111,7 @@ function openFileEditSession(source: SessionSource, draft: Partial<FileEditState
         }, 150)
       }
     },
-    confirmed: () => window.dispatchEvent(new Event('watchtower:checkout-files-changed')),
+    confirmed: () => refreshCheckout(registry, scope),
   })
 }
 

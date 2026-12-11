@@ -14,7 +14,7 @@ import {
   SCAN_ABORT_DRAIN_TIMEOUT_MS,
 } from '../src/platform/electron/workers/client.js'
 import type { DbWorkerData, DbWorkerEvent } from '../src/platform/electron/workers/protocol.js'
-import { makeControlledDbWorker } from './db-worker-transport-helper.js'
+import { currencyGetCall, makeControlledDbWorker, scanAbortCall, scanStartCall } from './db-worker-transport-helper.js'
 
 function deferred<A>(): { promise: Promise<A>; resolve(value: A): void } {
   let resolve!: (value: A) => void
@@ -42,12 +42,12 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
       return releaseTermination.promise
     }
 
-    const scan = client.request('scan:start')
+    const scan = client.call(scanStartCall)
     const scanRejected = expect(scan).rejects.toThrow('data worker terminated after scan abort timed out')
     const timeout = 25
     const abortFiberPromise = Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.scanAbortEffect([], timeout, 2_000))
+        const fiber = yield* Effect.forkChild(client.scanAbortEffect(timeout, 2_000))
         yield* Effect.yieldNow
         yield* TestClock.adjust(timeout)
         return yield* Fiber.join(fiber)
@@ -55,13 +55,13 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     )
     const abortFailure = expect(abortFiberPromise).rejects.toThrow('scan abort drain timed out')
 
-    await vi.waitFor(() => expect(oldTransport.calls.map(request => request.operation)).toContain('scan:abort'))
+    await vi.waitFor(() => expect(oldTransport.calls.map(request => request.tag)).toContain('scan:abort'))
     await terminationStarted.promise
     expect(workers).toHaveLength(1)
 
-    const replacementRead = client.request('currency:get')
+    const replacementRead = client.call(currencyGetCall)
     await Promise.resolve()
-    expect(oldTransport.calls.map(request => request.operation)).not.toContain('currency:get')
+    expect(oldTransport.calls.map(request => request.tag)).not.toContain('currency:get')
     const events: DbWorkerEvent[] = []
     client.onEvent(event => events.push(event))
     releaseTermination.resolve(0)
@@ -72,12 +72,12 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     // Events arriving after termination are ignored by worker identity.
     oldTransport.emitEvent({ event: 'store:changed', metadata: { stale: true } })
     replacement.resolveReady()
-    await vi.waitFor(() => expect(replacement.calls.map(request => request.operation)).toContain('currency:get'))
+    await vi.waitFor(() => expect(replacement.calls.map(request => request.tag)).toContain('currency:get'))
     replacement.resolveCall(0, null)
     await replacementRead
     await abortFailure
     await scanRejected
-    expect(replacement.calls.map(request => request.operation)).toEqual(['currency:get'])
+    expect(replacement.calls.map(request => request.tag)).toEqual(['currency:get'])
     expect(events).toContainEqual({
       event: 'scan:error',
       manual: true,
@@ -100,7 +100,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
 
     const result = Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.scanAbortEffect([], 10, 10))
+        const fiber = yield* Effect.forkChild(client.scanAbortEffect(10, 10))
         yield* Effect.yieldNow
         yield* TestClock.adjust(10)
         return yield* Fiber.join(fiber)
@@ -109,7 +109,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     const failure = expect(result).rejects.toThrow('termination failed')
     await failure
     expect(workers).toHaveLength(1)
-    await expect(client.request('currency:get')).rejects.toThrow('termination failed')
+    await expect(client.call(currencyGetCall)).rejects.toThrow('termination failed')
   })
 
   it('keeps recovery non-interruptible until actual termination settles', async () => {
@@ -127,7 +127,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
 
     const recovery = Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.scanAbortEffect([], 10))
+        const fiber = yield* Effect.forkChild(client.scanAbortEffect(10))
         yield* Effect.yieldNow
         yield* TestClock.adjust(10)
         yield* Effect.promise(() => terminationStarted.promise)
@@ -137,7 +137,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
       }).pipe(Effect.provide(TestClock.layer())),
     )
     await interruptionSent.promise
-    const queued = client.request('currency:get')
+    const queued = client.call(currencyGetCall)
     const queuedFailure = expect(queued).rejects.toThrow(/unavailable/)
     const shutdown = client.shutdown()
     await Promise.resolve()
@@ -165,16 +165,16 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
 
     const abort = Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.scanAbortEffect([], 10))
+        const fiber = yield* Effect.forkChild(client.scanAbortEffect(10))
         yield* Effect.yieldNow
         yield* TestClock.adjust(10)
         return yield* Fiber.join(fiber)
       }).pipe(Effect.provide(TestClock.layer())),
     )
     const abortFailure = expect(abort).rejects.toThrow('scan abort drain timed out')
-    await vi.waitFor(() => expect(transports[0]!.calls.map(request => request.operation)).toContain('scan:abort'))
+    await vi.waitFor(() => expect(transports[0]!.calls.map(request => request.tag)).toContain('scan:abort'))
     await terminationStarted.promise
-    const repeatedAbort = client.request('scan:abort')
+    const repeatedAbort = client.call(scanAbortCall)
     const shutdown = client.shutdown()
     releaseTermination.resolve(0)
     await abortFailure
@@ -193,7 +193,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
 
     const abort = Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.scanAbortEffect([], 10))
+        const fiber = yield* Effect.forkChild(client.scanAbortEffect(10))
         yield* Effect.yieldNow
         yield* TestClock.adjust(10)
         return yield* Fiber.join(fiber)
@@ -205,7 +205,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     await bootFailure
     workers[1]!.emit('exit', 1)
     expect(workers).toHaveLength(2)
-    await expect(client.request('currency:get')).rejects.toThrow('replacement boot failed')
+    await expect(client.call(currencyGetCall)).rejects.toThrow('replacement boot failed')
   })
 
   it('rejects recovery when the replacement exits before ready', async () => {
@@ -217,7 +217,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
 
     const abort = Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.scanAbortEffect([], 10))
+        const fiber = yield* Effect.forkChild(client.scanAbortEffect(10))
         yield* Effect.yieldNow
         yield* TestClock.adjust(10)
         return yield* Fiber.join(fiber)
@@ -228,7 +228,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     workers[1]!.emit('exit', 1)
     await failure
     expect(workers).toHaveLength(2)
-    await expect(client.request('currency:get')).rejects.toThrow('data worker failed to start (exit 1)')
+    await expect(client.call(currencyGetCall)).rejects.toThrow('data worker failed to start (exit 1)')
   })
 
   it('uses the worker present when a previously constructed abort Effect runs', async () => {
@@ -236,7 +236,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     const firstWorker = workers[0]!
     transports[0]!.resolveReady()
     await client.ready
-    const abort = client.scanAbortEffect([], 2_000)
+    const abort = client.scanAbortEffect(2_000)
 
     firstWorker.emit('exit', 1)
     await vi.waitFor(() => expect(workers).toHaveLength(2), { timeout: 5_000 })
@@ -244,8 +244,8 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     replacement.resolveReady()
 
     const result = Effect.runPromise(abort)
-    await vi.waitFor(() => expect(replacement.calls.map(request => request.operation)).toContain('scan:abort'))
-    const abortIndex = replacement.calls.findIndex(message => message.operation === 'scan:abort')
+    await vi.waitFor(() => expect(replacement.calls.map(request => request.tag)).toContain('scan:abort'))
+    const abortIndex = replacement.calls.findIndex(message => message.tag === 'scan:abort')
     replacement.resolveCall(abortIndex, 'aborted')
     await expect(result).resolves.toBe('aborted')
     expect(transports[0]!.calls).toHaveLength(0)
@@ -262,7 +262,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
 
     const recovery = Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.scanAbortEffect([], 10, 20))
+        const fiber = yield* Effect.forkChild(client.scanAbortEffect(10, 20))
         yield* Effect.yieldNow
         yield* TestClock.adjust(10)
         yield* Effect.promise(() => vi.waitFor(() => expect(workers).toHaveLength(2)))
@@ -288,7 +288,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
 
     const abort = Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.scanAbortEffect([], 10))
+        const fiber = yield* Effect.forkChild(client.scanAbortEffect(10))
         yield* Effect.yieldNow
         yield* TestClock.adjust(10)
         return yield* Fiber.join(fiber)
@@ -296,7 +296,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     )
     const abortFailure = expect(abort).rejects.toThrow('event listener defect')
     await vi.waitFor(() => expect(workers).toHaveLength(2))
-    const queued = client.request('currency:get')
+    const queued = client.call(currencyGetCall)
     const queuedFailure = expect(queued).rejects.toThrow('event listener defect')
     transports[1]!.resolveReady()
     await abortFailure
@@ -313,7 +313,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
 
     const abort = Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.scanAbortEffect([], 10, 10))
+        const fiber = yield* Effect.forkChild(client.scanAbortEffect(10, 10))
         yield* Effect.yieldNow
         yield* TestClock.adjust(10)
         yield* Effect.promise(() => vi.waitFor(() => expect(workers).toHaveLength(2)))
@@ -325,7 +325,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     await bootFailure
     expect(workers[1]!.terminationCalls).toBe(1)
     expect(workers).toHaveLength(2)
-    await expect(client.request('currency:get')).rejects.toThrow('replacement worker did not become ready')
+    await expect(client.call(currencyGetCall)).rejects.toThrow('replacement worker did not become ready')
   })
 })
 
@@ -367,11 +367,11 @@ describe('DbWorkerClient real scan-abort termination', () => {
     try {
       await client.ready
 
-      const scan = client.request('scan:start')
+      const scan = client.call(scanStartCall)
       const scanRejected = expect(scan).rejects.toBeDefined()
       await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ event: 'scan:progress' })))
       const start = Date.now()
-      await expect(client.request('scan:abort')).rejects.toThrow('scan abort drain timed out; worker was restarted')
+      await expect(client.call(scanAbortCall)).rejects.toThrow('scan abort drain timed out; worker was restarted')
       expect(Date.now() - start).toBeLessThan(5_000)
       await scanRejected
       await new Promise(resolve => setTimeout(resolve, 450))

@@ -11,6 +11,7 @@ import { switchVertical } from './verticals'
 
 interface FixtureGlobal {
   readonly lifecycleProbe: {
+    readonly counts: { readonly unexpectedRequests: readonly string[]; readonly rpcConnects: number }
     diagnostics(): { readonly navigationReadiness: string }
     showSidebarUpdate(): void
     showUpdatesPane(): void
@@ -106,6 +107,13 @@ test("an available update shows its release notes under What's new in the sideba
     await expect(notes).toBeVisible()
     await expect(notes.getByText('Enable, rename and configure every Harness', { exact: true })).toBeVisible()
     expect(pageErrors).toEqual([])
+    // A request the fixture cannot answer drops the connection, and an update published while it reconnects is lost.
+    expect(
+      await page.evaluate(() => {
+        const { unexpectedRequests, rpcConnects } = (globalThis as unknown as FixtureGlobal).lifecycleProbe.counts
+        return { unexpectedRequests, rpcConnects }
+      }),
+    ).toEqual({ unexpectedRequests: [], rpcConnects: 1 })
   } finally {
     await app?.close()
     rmSync(directory, { recursive: true, force: true })

@@ -46,12 +46,12 @@ export function getSqliteConfig(paths?: AppPaths): SqliteProviderConfig {
 
 export function createKiloCodeProvider(overrideDir?: string | string[], paths?: AppPaths): Provider {
   const sqliteConfig = () => getSqliteConfig(paths)
-  const discoverEffect = (context?: ProviderScanContext) =>
+  const discoverEffect = () =>
     Effect.gen(function* () {
       const [candidates, dbSessions] = yield* Effect.all(
         [
-          discoverClineTaskCandidatesEffect(EXTENSION_ID, PROVIDER_NAME, 'KiloCode', overrideDir, context?.signal),
-          discoverSqliteSessionsEffect(sqliteConfig(), context),
+          discoverClineTaskCandidatesEffect(EXTENSION_ID, PROVIDER_NAME, 'KiloCode', overrideDir),
+          discoverSqliteSessionsEffect(sqliteConfig()),
         ],
         { concurrency: 'unbounded' },
       )
@@ -70,8 +70,8 @@ export function createKiloCodeProvider(overrideDir?: string | string[], paths?: 
       return rawTool
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext) {
-      return discoverEffect(context)
+    discoverSessionsEffect() {
+      return discoverEffect()
     },
 
     createSessionParser(

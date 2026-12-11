@@ -8,22 +8,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SidebarProvider } from '@/renderer/components/ui/sidebar.js'
 import { TooltipProvider } from '@/renderer/components/ui/tooltip.js'
 import {
-  coachChatQuery,
   coachChatRequest,
+  coachChatSlot,
   coachChatStartingAtom,
   discardCoachChatAtom,
 } from '@/renderer/features/coach-skills/coach-chat-atoms.js'
 import { CoachSkillsView } from '@/renderer/features/coach-skills/CoachSkillsView.js'
 import { CoachWelcome } from '@/renderer/features/coach-skills/CoachWelcome.js'
 import { SaveSkillButton } from '@/renderer/features/coach-skills/SaveSkillButton.js'
-import { coachSkillDetection } from '@/renderer/features/coach-skills/skill-detection-atoms.js'
-import { workspaceTask } from '@/renderer/features/workspace/atoms.js'
-import type { ConversationAssistantTurn } from '@/renderer/features/workspace/conversation-view.js'
-import { coachNewChatDraftAtom } from '@/renderer/features/workspace/new-chat-atoms.js'
-import { WorkspaceChatColumn } from '@/renderer/features/workspace/WorkspaceChatColumn.js'
-import { AssistantTurnEnd } from '@/renderer/features/workspace/WorkspaceConversation.js'
-import { WorkspaceNewChat } from '@/renderer/features/workspace/WorkspaceNewChat.js'
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc.js'
+import { coachSkillDetectionSlot } from '@/renderer/features/coach-skills/skill-detection-atoms.js'
+import type { ConversationAssistantTurn } from '@/renderer/features/workspace/conversation/conversation-view.js'
+import { WorkspaceChatColumn } from '@/renderer/features/workspace/conversation/WorkspaceChatColumn.js'
+import { AssistantTurnEnd } from '@/renderer/features/workspace/conversation/WorkspaceConversation.js'
+import { coachNewChatDraftAtom } from '@/renderer/features/workspace/new-chat/new-chat-atoms.js'
+import { WorkspaceNewChat } from '@/renderer/features/workspace/new-chat/WorkspaceNewChat.js'
+import { workspaceTask } from '@/renderer/features/workspace/workspace-atoms.js'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 import type { SkillsPayload } from '@/shared/schemas/skills.js'
 import type { ProjectId } from '@/shared/schemas/workspace.js'
 import type { CoachChat, WorkspaceTaskDetail } from '@/shared/schemas/workspace-store.js'
@@ -210,10 +210,10 @@ describe('Coach & Skills Workspace chat', () => {
     }
     const registry = AtomRegistry.make({
       initialValues: [
-        [coachChatQuery.requestAtom, coachChatRequest],
-        [coachChatQuery.resultAtom, AsyncResult.success(null)],
-        [coachSkillDetection.requestAtom, { scope: { period: 'today' }, frequency: 5, spread: 2 }],
-        [coachSkillDetection.resultAtom, AsyncResult.success(payload)],
+        [coachChatSlot.requestAtom, coachChatRequest],
+        [coachChatSlot.resultAtom, AsyncResult.success(null)],
+        [coachSkillDetectionSlot.requestAtom, { scope: { period: 'today' }, frequency: 5, spread: 2 }],
+        [coachSkillDetectionSlot.resultAtom, AsyncResult.success(payload)],
       ],
     })
     try {
@@ -238,8 +238,8 @@ describe('Coach & Skills Workspace chat', () => {
   it('restores the RPC chat and discards its Task once New chat is confirmed', async () => {
     const registry = AtomRegistry.make({
       initialValues: [
-        [coachChatQuery.requestAtom, coachChatRequest],
-        [coachChatQuery.resultAtom, AsyncResult.success(identity)],
+        [coachChatSlot.requestAtom, coachChatRequest],
+        [coachChatSlot.resultAtom, AsyncResult.success(identity)],
         [workspaceTask.requestAtom, { taskId: identity.taskId, options: { limit: 30 } }],
         [workspaceTask.resultAtom, AsyncResult.success(detail)],
       ],
@@ -275,8 +275,8 @@ describe('Coach & Skills Workspace chat', () => {
   it('keeps New chat disabled while the first message of a chat is still being admitted', async () => {
     const registry = AtomRegistry.make({
       initialValues: [
-        [coachChatQuery.requestAtom, coachChatRequest],
-        [coachChatQuery.resultAtom, AsyncResult.success(identity)],
+        [coachChatSlot.requestAtom, coachChatRequest],
+        [coachChatSlot.resultAtom, AsyncResult.success(identity)],
         [workspaceTask.requestAtom, { taskId: identity.taskId, options: { limit: 30 } }],
         [workspaceTask.resultAtom, AsyncResult.success(detail)],
         [coachChatStartingAtom, true],
@@ -300,10 +300,10 @@ describe('Coach & Skills Workspace chat', () => {
   it('shows the Coach welcome above the composer with its starters, title and description', () => {
     const registry = AtomRegistry.make({
       initialValues: [
-        [coachChatQuery.requestAtom, coachChatRequest],
-        [coachChatQuery.resultAtom, AsyncResult.success(null)],
-        [coachSkillDetection.requestAtom, { scope: { period: 'today' }, frequency: 5, spread: 2 }],
-        [coachSkillDetection.resultAtom, AsyncResult.success(noPatterns)],
+        [coachChatSlot.requestAtom, coachChatRequest],
+        [coachChatSlot.resultAtom, AsyncResult.success(null)],
+        [coachSkillDetectionSlot.requestAtom, { scope: { period: 'today' }, frequency: 5, spread: 2 }],
+        [coachSkillDetectionSlot.resultAtom, AsyncResult.success(noPatterns)],
       ],
     })
     try {

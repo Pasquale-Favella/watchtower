@@ -5,6 +5,7 @@ import type { SkillsPayload } from '@/shared/schemas/skills.js'
 import type { SessionRow } from '@/shared/schemas/views.js'
 import type { LedgerMcpCallsInput } from '@/core/analytics/projections/ledger-mcp-calculation.js'
 import type { DbWorkerClient } from '@/platform/electron/workers/client.js'
+import type { DbWorkerCall, DbWorkerResult } from '@/platform/electron/workers/rpc-operations.js'
 
 export type { LedgerMcpCallsInput } from '@/core/analytics/projections/ledger-mcp-calculation.js'
 
@@ -18,31 +19,31 @@ export interface LedgerMcpQueries {
   calls(input: LedgerMcpCallsInput, signal?: AbortSignal): Promise<LedgerMcpCall[]>
 }
 
-export function createLedgerMcpQueries(
-  // Electron supplies DbWorkerClient. Standalone query fixtures can supply just request.
-  worker: Pick<DbWorkerClient, 'request'> & Partial<Pick<DbWorkerClient, 'requestRead'>>,
-): LedgerMcpQueries {
+/** The typed db-worker reads the adapter needs. Electron supplies `DbWorkerClient`; a standalone query fixture can
+ * supply `call` alone. */
+export type LedgerMcpWorker = Pick<DbWorkerClient, 'call'> & Partial<Pick<DbWorkerClient, 'callRead'>>
+
+type LedgerMcpReadTag =
+  'ledger-mcp:scope' | 'overview:query' | 'sessions:view' | 'models:view' | 'skills:view' | 'ledger-mcp:calls'
+
+export function createLedgerMcpQueries(worker: LedgerMcpWorker): LedgerMcpQueries {
   // The worker's typed RPC transport validates these results before returning them.
-  async function read<A>(
-    operation: string,
-    input: OverviewScope | LedgerMcpCallsInput,
+  async function read<Tag extends LedgerMcpReadTag>(
+    call: DbWorkerCall<Tag>,
     signal?: AbortSignal,
-  ): Promise<A> {
+  ): Promise<NonNullable<DbWorkerResult<Tag>>> {
     signal?.throwIfAborted()
-    const value =
-      signal && worker.requestRead
-        ? await worker.requestRead(operation, [input], signal)
-        : await worker.request(operation, input)
+    const value = signal && worker.callRead ? await worker.callRead(call, signal) : await worker.call(call)
     if (value == null) throw new Error('Ledger MCP query returned no result')
-    return value as A
+    return value
   }
 
   return {
-    scope: (scope, signal) => read('ledger-mcp:scope', scope, signal),
-    overview: (scope, signal) => read('overview:query', scope, signal),
-    sessions: (scope, signal) => read('sessions:view', scope, signal),
-    models: (scope, signal) => read('models:view', scope, signal),
-    skills: (scope, signal) => read('skills:view', scope, signal),
-    calls: (input, signal) => read('ledger-mcp:calls', input, signal),
+    scope: (scope, signal) => read({ tag: 'ledger-mcp:scope', payload: { scope } }, signal),
+    overview: (scope, signal) => read({ tag: 'overview:query', payload: { scope } }, signal),
+    sessions: (scope, signal) => read({ tag: 'sessions:view', payload: { scope } }, signal),
+    models: (scope, signal) => read({ tag: 'models:view', payload: { scope } }, signal),
+    skills: (scope, signal) => read({ tag: 'skills:view', payload: { scope } }, signal),
+    calls: (input, signal) => read({ tag: 'ledger-mcp:calls', payload: input }, signal),
   }
 }

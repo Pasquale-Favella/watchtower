@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { NativeRpcError, NativeRpcGroup } from '@/shared/rpc/native.js'
 import type { ExportResult } from '@/shared/schemas/export.js'
 import type { ScanResult } from '@/shared/schemas/ipc.js'
@@ -34,16 +35,33 @@ export interface NativeRpcCapabilities<R = never> {
   readonly saveSkill: (request: SkillsSaveRequest) => Effect.Effect<SkillsSaveResult, unknown, R>
 }
 
-const operationFailed = new NativeRpcError({ code: 'operation-failed', message: 'Native operation failed' })
+const operationFailed = () => new NativeRpcError({ code: 'operation-failed', message: 'Native operation failed' })
 
-/** Convert failures crossing the native boundary to a fixed, secret-free wire
- * error. Interruption remains interruption so closing a caller can cancel its
- * scoped operation. */
+/** A db-worker request that failed with its own typed error. The worker logs its failures where they happen, so here
+ *  they are an expected outcome of the call. */
+const isWorkerFailure = (error: unknown): boolean => hasTag(error, 'DbWorkerRequestError')
+
+/** `LedgerMcpUnavailableError` from the capability owner: the local endpoint did not start and logged why itself.
+ *  Matched by tag so this boundary does not load the capability owner's dependencies. */
+const isLedgerMcpUnavailable = (error: unknown): boolean => hasTag(error, 'LedgerMcpUnavailableError')
+
+function hasTag(error: unknown, tag: string): boolean {
+  return typeof error === 'object' && error !== null && '_tag' in error && error._tag === tag
+}
+
+/** Every failure crosses as the one fixed, secret-free wire error. Worker failures and an unavailable ledger MCP
+ *  endpoint are expected and not logged; any other failure (a dialog, the updater) and every defect is logged with
+ *  its cause.
+ *  Interruption remains interruption so closing a caller can cancel its scoped operation. */
+const boundary = rpcBoundary({
+  op: 'rpc.native',
+  expected: (error: unknown) =>
+    isWorkerFailure(error) || isLedgerMcpUnavailable(error) ? operationFailed() : undefined,
+  unexpected: operationFailed,
+})
+
 function invoke<A, R>(operation: () => Effect.Effect<A, unknown, R>): Effect.Effect<A, NativeRpcError, R> {
-  return Effect.suspend(operation).pipe(
-    Effect.catch(() => Effect.fail(operationFailed)),
-    Effect.catchDefect(() => Effect.fail(operationFailed)),
-  )
+  return boundary.effect(Effect.suspend(operation))
 }
 
 export function nativeHandlers<R>(capabilities: NativeRpcCapabilities<R>) {

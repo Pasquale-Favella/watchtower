@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Queue from 'effect/Queue'
 import * as TestClock from 'effect/testing/TestClock'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { HarnessSetupEvents } from '@/core/ports/harness-setup-events.js'
@@ -14,6 +15,7 @@ import {
   type HarnessInstallOptions,
   HarnessInstallService,
   harnessInstallServiceLayer,
+  MANIFEST_CHECK_INTERVAL,
 } from '@/infrastructure/agent-harnesses/antigravity/install-service.js'
 import { managedAntigravityDirectory } from '@/infrastructure/agent-harnesses/antigravity/launcher.js'
 import { antigravityProfileDirectory } from '@/infrastructure/agent-harnesses/antigravity/profiles.js'
@@ -25,6 +27,8 @@ import {
 import { NodePlatformLive } from '@/infrastructure/platform/platform-live.js'
 import { harnessSettingsMemoryLayer } from '@/platform/electron/main/harness-settings-store.js'
 import type { HarnessInstallState } from '@/shared/schemas/harness-install.js'
+
+import { describe, expect, it, observeSleeps } from './support/effect.js'
 
 let userData: string
 beforeEach(async () => {
@@ -58,267 +62,320 @@ function fixture<A, E>(
       : new Response(bytes, { headers: { 'Content-Length': String(bytes.length) } }),
   )
   const verify = vi.fn<NonNullable<HarnessInstallOptions['verify']>>(() => Effect.succeed(true))
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      const done = yield* Deferred.make<HarnessInstallState>()
-      const dependencies = Layer.mergeAll(
-        NodePlatformLive,
-        harnessSetupActivityLayer,
-        harnessSettingsMemoryLayer(JSON.stringify({ version: 2, automaticUpdateChecks: false, instances: {} })),
-        HarnessSetupEvents.fromCallbacks({
-          onInstallChange: state => {
-            events.push(state)
-            if (state.canInstall && complete.has(state.phase)) Deferred.doneUnsafe(done, Effect.succeed(state))
-          },
-          onAuthChange: () => undefined,
+  return Effect.gen(function* () {
+    const done = yield* Deferred.make<HarnessInstallState>()
+    const dependencies = Layer.mergeAll(
+      NodePlatformLive,
+      harnessSetupActivityLayer,
+      harnessSettingsMemoryLayer(JSON.stringify({ version: 2, automaticUpdateChecks: false, instances: {} })),
+      HarnessSetupEvents.fromCallbacks({
+        onInstallChange: state => {
+          events.push(state)
+          if (state.canInstall && complete.has(state.phase)) Deferred.doneUnsafe(done, Effect.succeed(state))
+        },
+        onAuthChange: () => undefined,
+      }),
+    )
+    const layer = harnessInstallServiceLayer({
+      userData,
+      target,
+      fetch,
+      verify,
+      freeBytes: async () => 3n * 1024n ** 3n,
+      ...options,
+    }).pipe(Layer.provideMerge(dependencies))
+    return yield* program.pipe(
+      Effect.flatMap(result =>
+        Effect.gen(function* () {
+          const final = yield* Deferred.await(done)
+          return { result, final, events, fetch, verify }
         }),
-      )
-      const layer = harnessInstallServiceLayer({
-        userData,
-        target,
-        fetch,
-        verify,
-        freeBytes: async () => 3n * 1024n ** 3n,
-        ...options,
-      }).pipe(Layer.provideMerge(dependencies))
-      return yield* program.pipe(
-        Effect.flatMap(result =>
-          Effect.gen(function* () {
-            const final = yield* Deferred.await(done)
-            return { result, final, events, fetch, verify }
-          }),
-        ),
-        Effect.provide(layer),
-      )
-    }).pipe(Effect.timeout('5 seconds')),
-  )
+      ),
+      Effect.provide(layer),
+    )
+  })
 }
 
 describe('managed Antigravity runtime', () => {
-  it('checks the manifest, verifies a downloaded executable and activates it', async () => {
-    const result = await fixture(
-      Effect.gen(function* () {
-        const service = yield* HarnessInstallService
-        yield* service.check()
-        return yield* service.start('antigravity')
-      }),
-    )
-    expect(result.result).toMatchObject({ phase: 'downloading', canInstall: false })
-    expect(result.final).toMatchObject({ phase: 'succeeded', installedVersion: version, canRemove: true })
-    expect(result.events.map(state => state.phase)).toEqual(
-      expect.arrayContaining(['idle', 'downloading', 'extracting', 'verifying', 'succeeded']),
-    )
-    expect(result.fetch.mock.calls.map(([url]) => url)).toEqual([
-      `${manifestBase}/windows_amd64.json`,
-      `${manifestBase}/windows_amd64.json`,
-      executableUrl,
-    ])
-    expect(result.fetch.mock.calls[2]?.[1]).toMatchObject({ redirect: 'error' })
-    expect(result.verify).toHaveBeenCalledWith(expect.stringContaining('agy.exe'), version, expect.any(String))
-    const root = managedAntigravityDirectory(userData)
-    const { releaseId } = JSON.parse(await readFile(join(root, 'active.json'), 'utf8')) as { releaseId: string }
-    expect(await readFile(join(root, 'versions', releaseId, 'agy.exe'), 'utf8')).toBe(bytes)
-  })
+  it.effect('checks the manifest, verifies a downloaded executable and activates it', () =>
+    Effect.gen(function* () {
+      const result = yield* fixture(
+        Effect.gen(function* () {
+          const service = yield* HarnessInstallService
+          yield* service.check()
+          return yield* service.start('antigravity')
+        }),
+      )
+      expect(result.result).toMatchObject({ phase: 'downloading', canInstall: false })
+      expect(result.final).toMatchObject({ phase: 'succeeded', installedVersion: version, canRemove: true })
+      expect(result.events.map(state => state.phase)).toEqual(
+        expect.arrayContaining(['idle', 'downloading', 'extracting', 'verifying', 'succeeded']),
+      )
+      expect(result.fetch.mock.calls.map(([url]) => url)).toEqual([
+        `${manifestBase}/windows_amd64.json`,
+        `${manifestBase}/windows_amd64.json`,
+        executableUrl,
+      ])
+      expect(result.fetch.mock.calls[2]?.[1]).toMatchObject({ redirect: 'error' })
+      expect(result.verify).toHaveBeenCalledWith(expect.stringContaining('agy.exe'), version, expect.any(String))
+      const root = managedAntigravityDirectory(userData)
+      const active = yield* Effect.promise(() => readFile(join(root, 'active.json'), 'utf8'))
+      const { releaseId } = JSON.parse(active) as { releaseId: string }
+      expect(yield* Effect.promise(() => readFile(join(root, 'versions', releaseId, 'agy.exe'), 'utf8'))).toBe(bytes)
+    }),
+  )
 
-  it.each([
+  it.effect.each([
     ['manifest URL', { url: executableUrl.replace('storage.googleapis.com', 'storage.googleapis.com.example.org') }, 1],
     ['checksum', { sha512: '0'.repeat(128) }, 2],
-  ] as const)('rejects an invalid %s before handshake or activation', async (_label, overrides, calls) => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async url =>
-      String(url).startsWith(manifestBase) ? manifest(overrides) : new Response(bytes),
-    )
-    const result = await fixture(
-      Effect.flatMap(HarnessInstallService, service => service.start('antigravity')),
-      { fetch },
-    )
-    expect(result.final).toMatchObject({ phase: 'failed', installedVersion: null })
-    expect(result.verify).not.toHaveBeenCalled()
-    expect(fetch).toHaveBeenCalledTimes(calls)
-    await expect(readFile(join(managedAntigravityDirectory(userData), 'active.json'))).rejects.toMatchObject({
-      code: 'ENOENT',
-    })
-  })
+  ] as const)('rejects an invalid %s before handshake or activation', ([, overrides, calls]) =>
+    Effect.gen(function* () {
+      const fetch = vi.fn<typeof globalThis.fetch>(async url =>
+        String(url).startsWith(manifestBase) ? manifest(overrides) : new Response(bytes),
+      )
+      const result = yield* fixture(
+        Effect.flatMap(HarnessInstallService, service => service.start('antigravity')),
+        { fetch },
+      )
+      expect(result.final).toMatchObject({ phase: 'failed', installedVersion: null })
+      expect(result.verify).not.toHaveBeenCalled()
+      expect(fetch).toHaveBeenCalledTimes(calls)
+      const active = yield* Effect.flip(
+        Effect.tryPromise({
+          try: () => readFile(join(managedAntigravityDirectory(userData), 'active.json')),
+          catch: error => error,
+        }),
+      )
+      expect(active).toMatchObject({ code: 'ENOENT' })
+    }),
+  )
 
-  it('cancels only the matching operation and interrupts the download', async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const released = yield* Deferred.make()
-        const started = yield* Deferred.make()
-        const fetch: typeof globalThis.fetch = async (url, init) => {
-          if (String(url).startsWith(manifestBase)) return manifest()
-          return new Promise((_resolve, reject) => {
-            Deferred.doneUnsafe(started, Effect.void)
-            init?.signal?.addEventListener('abort', () => {
-              Deferred.doneUnsafe(released, Effect.void)
-              reject(new Error('aborted'))
-            })
+  it.effect('cancels only the matching operation and interrupts the download', () =>
+    Effect.gen(function* () {
+      const released = yield* Deferred.make()
+      const started = yield* Deferred.make()
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        if (String(url).startsWith(manifestBase)) return manifest()
+        return new Promise((_resolve, reject) => {
+          Deferred.doneUnsafe(started, Effect.void)
+          init?.signal?.addEventListener('abort', () => {
+            Deferred.doneUnsafe(released, Effect.void)
+            reject(new Error('aborted'))
           })
-        }
-        return yield* Effect.promise(() =>
-          fixture(
-            Effect.gen(function* () {
-              const service = yield* HarnessInstallService
-              const state = yield* service.start('antigravity')
-              yield* Deferred.await(started)
-              const bad = yield* Effect.result(service.cancel({ driver: 'antigravity', operationId: 'wrong-id' }))
-              expect(bad).toMatchObject({ _tag: 'Failure', failure: { code: 'unknown-operation' } })
-              yield* service.cancel({ driver: 'antigravity', operationId: state.operationId! })
-              yield* Deferred.await(released)
-            }),
-            { fetch },
-          ),
-        )
-      }),
-    )
-    expect(result.final.phase).toBe('cancelled')
-  })
-
-  it('refuses removal while a configured override points into the managed directory', async () => {
-    const results = await fixture(
-      Effect.gen(function* () {
-        const service = yield* HarnessInstallService
-        const store = yield* HarnessSettingsStore
-        yield* store.apply({
-          _tag: 'set-runtime',
-          instanceId: 'antigravity',
-          binaryPath: join(managedAntigravityDirectory(userData), 'versions', 'agy.exe'),
-          launchArgs: null,
         })
-        const result = yield* Effect.result(service.remove('antigravity'))
-        yield* service.start('antigravity')
-        return result
-      }),
-    )
-    expect(results.result).toMatchObject({ _tag: 'Failure', failure: { code: 'remove-failed' } })
-  })
+      }
+      const result = yield* fixture(
+        Effect.gen(function* () {
+          const service = yield* HarnessInstallService
+          const state = yield* service.start('antigravity')
+          yield* Deferred.await(started)
+          const bad = yield* Effect.result(service.cancel({ driver: 'antigravity', operationId: 'wrong-id' }))
+          expect(bad).toMatchObject({ _tag: 'Failure', failure: { code: 'unknown-operation' } })
+          yield* service.cancel({ driver: 'antigravity', operationId: state.operationId! })
+          yield* Deferred.await(released)
+        }),
+        { fetch },
+      )
+      expect(result.final.phase).toBe('cancelled')
+    }),
+  )
 
-  it('refuses removal during an Antigravity session or sign-in', async () => {
-    const results = await fixture(
-      Effect.gen(function* () {
-        const service = yield* HarnessInstallService
-        const activity = yield* HarnessSetupActivity
-        const session = yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* activity.trackSession('antigravity', 'antigravity', Effect.void)
-            return yield* Effect.result(service.remove('antigravity'))
-          }),
-        )
-        const release = activity.acquireAuth('antigravity', 'antigravity')!
-        const auth = yield* Effect.ensuring(Effect.result(service.remove('antigravity')), Effect.sync(release))
-        yield* service.start('antigravity')
-        return [session, auth]
-      }),
-    )
-    for (const result of results.result) expect(result).toMatchObject({ _tag: 'Failure', failure: { code: 'busy' } })
-  })
+  it.effect('refuses removal while a configured override points into the managed directory', () =>
+    Effect.gen(function* () {
+      const results = yield* fixture(
+        Effect.gen(function* () {
+          const service = yield* HarnessInstallService
+          const store = yield* HarnessSettingsStore
+          yield* store.apply({
+            _tag: 'set-runtime',
+            instanceId: 'antigravity',
+            binaryPath: join(managedAntigravityDirectory(userData), 'versions', 'agy.exe'),
+            launchArgs: null,
+          })
+          const result = yield* Effect.result(service.remove('antigravity'))
+          yield* service.start('antigravity')
+          return result
+        }),
+      )
+      expect(results.result).toMatchObject({ _tag: 'Failure', failure: { code: 'remove-failed' } })
+    }),
+  )
+
+  it.effect('refuses removal during an Antigravity session or sign-in', () =>
+    Effect.gen(function* () {
+      const results = yield* fixture(
+        Effect.gen(function* () {
+          const service = yield* HarnessInstallService
+          const activity = yield* HarnessSetupActivity
+          const session = yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* activity.trackSession('antigravity', 'antigravity', Effect.void)
+              return yield* Effect.result(service.remove('antigravity'))
+            }),
+          )
+          const release = activity.acquireAuth('antigravity', 'antigravity')!
+          const auth = yield* Effect.ensuring(Effect.result(service.remove('antigravity')), Effect.sync(release))
+          yield* service.start('antigravity')
+          return [session, auth]
+        }),
+      )
+      for (const result of results.result) expect(result).toMatchObject({ _tag: 'Failure', failure: { code: 'busy' } })
+    }),
+  )
 })
 
-/** The service over a settings document, without waiting for an install; `settle` lets file IO finish. */
+interface BackgroundProbes {
+  /** Waits until the manifest-check loop has finished a pass and parked on its next interval. */
+  readonly checked: Effect.Effect<void>
+  /** Waits until a removed instance's profile cleanup has finished and released its sign-in slot. */
+  readonly removed: Effect.Effect<string>
+}
+
+/** The service over a settings document, without waiting for an install. */
 function background<A, E>(
   instances: Record<string, unknown>,
   program: (
-    settle: Effect.Effect<void>,
+    probes: BackgroundProbes,
     fetch: ReturnType<typeof vi.fn<typeof globalThis.fetch>>,
   ) => Effect.Effect<A, E, HarnessInstallService | HarnessSettingsStore | HarnessSetupActivity>,
 ) {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => manifest())
-  const settle = Effect.promise(() => new Promise<void>(resolve => setTimeout(resolve, 50)))
-  const dependencies = Layer.mergeAll(
-    NodePlatformLive,
-    harnessSetupActivityLayer,
-    harnessSettingsMemoryLayer(JSON.stringify({ version: 2, automaticUpdateChecks: true, instances })),
-    HarnessSetupEvents.fromCallbacks({ onInstallChange: () => undefined, onAuthChange: () => undefined }),
-  )
-  const layer = harnessInstallServiceLayer({ userData, target, fetch, verify: () => Effect.succeed(true) }).pipe(
-    Layer.provideMerge(dependencies),
-  )
-  return Effect.runPromise(
+  return observeSleeps(sleeps =>
     Effect.gen(function* () {
-      yield* settle
-      const result = yield* program(settle, fetch)
-      return { result, fetch }
-    }).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()), Effect.timeout('5 seconds')),
+      const released = yield* Queue.unbounded<string>()
+      // Profile removal holds the instance's sign-in slot until its files are gone.
+      const activityLayer = Layer.effect(
+        HarnessSetupActivity,
+        Effect.map(Effect.service(HarnessSetupActivity), activity =>
+          HarnessSetupActivity.of({
+            ...activity,
+            acquireAuth: (instanceId, driver) => {
+              const release = activity.acquireAuth(instanceId, driver)
+              return (
+                release &&
+                (() => {
+                  release()
+                  Queue.offerUnsafe(released, instanceId)
+                })
+              )
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(harnessSetupActivityLayer))
+      const dependencies = Layer.mergeAll(
+        NodePlatformLive,
+        activityLayer,
+        harnessSettingsMemoryLayer(JSON.stringify({ version: 2, automaticUpdateChecks: true, instances })),
+        HarnessSetupEvents.fromCallbacks({ onInstallChange: () => undefined, onAuthChange: () => undefined }),
+      )
+      const layer = harnessInstallServiceLayer({ userData, target, fetch, verify: () => Effect.succeed(true) }).pipe(
+        Layer.provideMerge(dependencies),
+      )
+      const probes: BackgroundProbes = {
+        checked: sleeps.awaitSleep(MANIFEST_CHECK_INTERVAL),
+        removed: Queue.take(released),
+      }
+      return yield* Effect.gen(function* () {
+        yield* probes.checked
+        const result = yield* program(probes, fetch)
+        return { result, fetch }
+      }).pipe(Effect.provide(layer))
+    }),
   )
 }
 
 describe('automatic Antigravity manifest check', () => {
-  it('stays off the network when no instance is enabled and no runtime is installed', async () => {
-    const { fetch } = await background({}, settle =>
-      Effect.gen(function* () {
-        yield* TestClock.adjust('8 hours')
-        yield* settle
-      }),
-    )
-    expect(fetch).not.toHaveBeenCalled()
-  })
+  it.effect('stays off the network when no instance is enabled and no runtime is installed', () =>
+    Effect.gen(function* () {
+      const { fetch } = yield* background({}, ({ checked }) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust('8 hours')
+          yield* checked
+        }),
+      )
+      expect(fetch).not.toHaveBeenCalled()
+    }),
+  )
 
-  it('checks at start and then every 4 hours while an instance is enabled', async () => {
-    const { fetch } = await background({ antigravity: { driver: 'antigravity', enabled: true } }, (settle, fetch) =>
-      Effect.gen(function* () {
-        expect(fetch).toHaveBeenCalledTimes(1)
-        yield* TestClock.adjust('3 hours')
-        yield* settle
-        expect(fetch).toHaveBeenCalledTimes(1)
-        yield* TestClock.adjust('1 hour')
-        yield* settle
-        expect(fetch).toHaveBeenCalledTimes(2)
-      }),
-    )
-    expect(fetch.mock.calls[0]?.[0]).toBe(`${manifestBase}/${target.manifest}`)
-  })
+  it.effect('checks at start and then every 4 hours while an instance is enabled', () =>
+    Effect.gen(function* () {
+      const { fetch } = yield* background(
+        { antigravity: { driver: 'antigravity', enabled: true } },
+        ({ checked }, fetch) =>
+          Effect.gen(function* () {
+            expect(fetch).toHaveBeenCalledTimes(1)
+            // Nothing is due before the interval, so no pass runs.
+            yield* TestClock.adjust('3 hours')
+            expect(fetch).toHaveBeenCalledTimes(1)
+            yield* TestClock.adjust('1 hour')
+            yield* checked
+            expect(fetch).toHaveBeenCalledTimes(2)
+          }),
+      )
+      expect(fetch.mock.calls[0]?.[0]).toBe(`${manifestBase}/${target.manifest}`)
+    }),
+  )
 })
 
 describe('Antigravity profile removal', () => {
-  const profileFile = async (instanceId: string) => {
-    const directory = antigravityProfileDirectory(userData, instanceId)
-    await mkdir(directory, { recursive: true })
-    await writeFile(join(directory, 'token.json'), '{}')
-    return directory
-  }
+  const profileFile = (instanceId: string) =>
+    Effect.promise(async () => {
+      const directory = antigravityProfileDirectory(userData, instanceId)
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, 'token.json'), '{}')
+      return directory
+    })
   const gone = (path: string) =>
-    stat(path).then(
-      () => false,
-      () => true,
+    Effect.promise(() =>
+      stat(path).then(
+        () => false,
+        () => true,
+      ),
     )
 
-  it('stops the sessions of a removed extra instance, then deletes its profile and nothing else', async () => {
-    const [work, other] = [await profileFile('agy_work'), await profileFile('agy_other')]
-    const stopped: string[] = []
-    await background(
-      {
-        agy_work: { driver: 'antigravity', enabled: true },
-        agy_other: { driver: 'antigravity', enabled: true },
-        codex_work: { driver: 'codex' },
-      },
-      settle =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const store = yield* HarnessSettingsStore
-            const activity = yield* HarnessSetupActivity
-            yield* activity.trackSession(
-              'agy_work',
-              'antigravity',
-              Effect.promise(() => gone(work)).pipe(Effect.map(deleted => stopped.push(deleted ? 'late' : 'stopped'))),
-            )
-            yield* store.apply({ _tag: 'remove', instanceId: 'codex_work' })
-            yield* store.apply({ _tag: 'remove', instanceId: 'agy_work' })
-            yield* settle
-          }),
-        ),
-    )
-    expect(stopped).toEqual(['stopped'])
-    expect(await gone(work)).toBe(true)
-    expect(await gone(other)).toBe(false)
-  })
+  it.effect('stops the sessions of a removed extra instance, then deletes its profile and nothing else', () =>
+    Effect.gen(function* () {
+      const work = yield* profileFile('agy_work')
+      const other = yield* profileFile('agy_other')
+      const stopped: string[] = []
+      yield* background(
+        {
+          agy_work: { driver: 'antigravity', enabled: true },
+          agy_other: { driver: 'antigravity', enabled: true },
+          codex_work: { driver: 'codex' },
+        },
+        ({ removed }) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const store = yield* HarnessSettingsStore
+              const activity = yield* HarnessSetupActivity
+              yield* activity.trackSession(
+                'agy_work',
+                'antigravity',
+                gone(work).pipe(Effect.map(deleted => stopped.push(deleted ? 'late' : 'stopped'))),
+              )
+              yield* store.apply({ _tag: 'remove', instanceId: 'codex_work' })
+              yield* store.apply({ _tag: 'remove', instanceId: 'agy_work' })
+              expect(yield* removed).toBe('agy_work')
+            }),
+          ),
+      )
+      expect(stopped).toEqual(['stopped'])
+      expect(yield* gone(work)).toBe(true)
+      expect(yield* gone(other)).toBe(false)
+    }),
+  )
 
-  it('deletes the profile when the default instance is reset', async () => {
-    const profile = await profileFile('antigravity')
-    await background({ antigravity: { driver: 'antigravity', enabled: true } }, settle =>
-      Effect.gen(function* () {
-        yield* (yield* HarnessSettingsStore).apply({ _tag: 'remove', instanceId: 'antigravity' })
-        yield* settle
-      }),
-    )
-    expect(await gone(profile)).toBe(true)
-  })
+  it.effect('deletes the profile when the default instance is reset', () =>
+    Effect.gen(function* () {
+      const profile = yield* profileFile('antigravity')
+      yield* background({ antigravity: { driver: 'antigravity', enabled: true } }, ({ removed }) =>
+        Effect.gen(function* () {
+          yield* (yield* HarnessSettingsStore).apply({ _tag: 'remove', instanceId: 'antigravity' })
+          expect(yield* removed).toBe('antigravity')
+        }),
+      )
+      expect(yield* gone(profile)).toBe(true)
+    }),
+  )
 })

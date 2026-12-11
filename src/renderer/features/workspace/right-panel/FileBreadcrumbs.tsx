@@ -10,12 +10,11 @@ import {
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
-import { WorkspaceFileIcon } from '../WorkspaceFileIcon.js'
+import { WorkspaceFileIcon } from '../file-icons/WorkspaceFileIcon.js'
 import { useCheckoutDirectory } from './use-checkout-inspection.js'
 
 interface Props {
   readonly scope: CheckoutScope
-  readonly revision: number
   readonly path: string
   readonly folder: boolean
   readonly onNavigateFolder: (path: string) => void
@@ -23,7 +22,7 @@ interface Props {
 }
 
 function BreadcrumbChildren({ directory, ...props }: Props & { readonly directory: string }): React.JSX.Element {
-  const listing = useCheckoutDirectory(props.scope, directory, props.revision)
+  const listing = useCheckoutDirectory(props.scope, directory)
   return (
     <>
       {listing.error && <DropdownMenuItem disabled>{listing.error.message}</DropdownMenuItem>}

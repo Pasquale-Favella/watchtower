@@ -10,8 +10,6 @@ import type {
   HarnessEnvironmentVariableView,
 } from '@/shared/schemas/harness-settings.js'
 
-import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InlineError, Section } from './harness-pane-parts'
 import {
   editEnvironmentDraftValue,
   emptyEnvironmentDraft,
@@ -22,7 +20,10 @@ import {
   reconcileEnvironmentDrafts,
   renameEnvironmentDraft,
   setDraftSensitive,
-} from './harness-state'
+} from './harness-environment-drafts'
+import { type ActionOutcome, useAction } from './harness-pane-hooks'
+import { InlineError } from './harness-pane-parts'
+import { SettingsSection } from './settings-row'
 
 const ENCRYPTION_UNAVAILABLE =
   'Secure storage is unavailable on this system, so variables cannot be marked sensitive. Values are saved as plain text.'
@@ -75,7 +76,7 @@ export function HarnessEnvironmentSection({
   const add = () => setDrafts(current => [...current, emptyEnvironmentDraft(`${idBase}-new-${nextId.current++}`)])
 
   return (
-    <Section
+    <SettingsSection
       title="Environment"
       action={
         <Button type="button" variant="ghost" size="xs" onClick={add}>
@@ -158,6 +159,6 @@ export function HarnessEnvironmentSection({
       })}
       {drafts.length === 0 && <p className="text-muted-foreground px-3 py-2.5 text-[11px]">No variables.</p>}
       <InlineError message={issue ?? action.error} />
-    </Section>
+    </SettingsSection>
   )
 }

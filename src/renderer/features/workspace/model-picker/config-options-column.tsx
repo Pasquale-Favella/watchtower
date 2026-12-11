@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { AgentConfigOption } from '@/shared/schemas/execution.js'
 
 import {
@@ -18,7 +18,7 @@ import {
   configValuesForOptions,
   isModelSpecificConfigOption,
   orderedConfigOptions,
-} from '../config-values.js'
+} from './config-values.js'
 import type { EffortChoice } from './catalog.js'
 
 const ROW =

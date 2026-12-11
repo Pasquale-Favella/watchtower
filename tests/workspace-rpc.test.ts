@@ -25,6 +25,7 @@ import { CheckoutResolver, CheckoutResolverError } from '@/core/ports/checkout-r
 import { HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
 import { ProjectProvisioner } from '@/core/ports/project-provisioner.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { workspaceHandlers } from '@/platform/electron/main/rpc/workspace-handlers.js'
 import { WorkspaceHost, type WorkspaceHostStatus } from '@/platform/electron/main/workspace/host.js'
@@ -56,6 +57,8 @@ const failingHost = (mode: 'typed' | 'failure' | 'defect' | 'throw') =>
       } as unknown as WorkspaceHost['Service']['store'],
       withExecution: () => Effect.fail(failure),
       eventHighWatermark: yield* SubscriptionRef.make(0),
+      finishedRuns: yield* SubscriptionRef.make(0),
+      deadOutboxEntries: yield* SubscriptionRef.make(0),
       status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'unavailable', ownerEpoch: undefined }),
     })
   })
@@ -444,6 +447,8 @@ function makeWorkspace(
         store,
         ensureOpen: Effect.void,
         eventHighWatermark: highWatermark,
+        finishedRuns: yield* SubscriptionRef.make(0),
+        deadOutboxEntries: yield* SubscriptionRef.make(0),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),
         // These tests never reach the delegation service, so the placeholder is never called.
         withExecution: use =>
@@ -461,7 +466,7 @@ function makeWorkspace(
     WorkspaceProjectsLive,
     WorkspaceCheckoutsLive('C:/worktrees'),
     options.projectSetup ? Layer.succeed(WorkspaceProjectSetup, options.projectSetup) : Layer.empty,
-  ).pipe(Layer.provideMerge(host), Layer.provide(NodePath.layerWin32))
+  ).pipe(Layer.provideMerge(host), Layer.provide(Layer.merge(NodePath.layerWin32, IdGeneratorLive)))
   const runtime = ManagedRuntime.make(
     workspaceHandlers().pipe(Layer.provideMerge(application), Layer.provideMerge(NodeServices.layer)),
   )
@@ -757,6 +762,8 @@ it.each(['slow', 'oversized', 'bytes'] as const)(
         withExecution: () => Effect.die('subscriptions cannot acquire execution'),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),
         eventHighWatermark: yield* SubscriptionRef.make(total),
+        finishedRuns: yield* SubscriptionRef.make(0),
+        deadOutboxEntries: yield* SubscriptionRef.make(0),
         store: {
           pageEvents: (after: number, limit: number, through = total) => {
             const count = Math.min(mode === 'slow' ? limit : 1, through - after)

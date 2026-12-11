@@ -1,7 +1,7 @@
 import { LoaderCircle, Plus, RefreshCw, ServerCrash } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import {
   Empty,
@@ -14,10 +14,32 @@ import {
 import { ScrollArea } from '@/renderer/components/ui/scroll-area'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { summarizeHarnessUpdates } from '@/renderer/features/updates/update-everything'
-import { useProvidersFocus } from '@/renderer/features/updates/use-providers-navigation'
-import { useTick } from '@/renderer/shared/hooks/use-tick'
-import { cn } from '@/renderer/shared/lib/utils'
+import {
+  formatVersionLabel,
+  type HarnessInstanceItem,
+  instanceIconUrl,
+  mergeHarnessInstances,
+  resolveSelectedInstanceId,
+  sortHarnessInstances,
+  visibleHarnessInstances,
+} from '@/renderer/features/harnesses/public'
+import {
+  useHarnessMaintenanceStore,
+  useHarnessRowsStore,
+  useHarnessSettingsStore,
+} from '@/renderer/features/harnesses/public'
+import {
+  describeUpdateState,
+  formatLastChecked,
+  isUpdateInFlight,
+  latestCheckedAt,
+  updateAllTooltip,
+  updateCandidates,
+} from '@/renderer/features/updates/public'
+import { summarizeHarnessUpdates } from '@/renderer/features/updates/public'
+import { useProvidersFocus } from '@/renderer/features/updates/public'
+import { useTick } from '@/renderer/platform/hooks/use-tick'
+import { cn } from '@/renderer/platform/lib/utils'
 import {
   type HarnessDriver,
   type HarnessInstanceId,
@@ -32,30 +54,9 @@ import { VersionAdvisoryButton } from './harness-advisory'
 import { HarnessDetail } from './harness-detail'
 import { type ActionOutcome, type SettingsWriteRequest, useAction, useSerialSettingsWrites } from './harness-pane-hooks'
 import { InlineError, InstanceIcon } from './harness-pane-parts'
-import {
-  describeUpdateState,
-  formatLastChecked,
-  formatVersionLabel,
-  type HarnessInstanceItem,
-  instanceIconUrl,
-  isUpdateInFlight,
-  latestCheckedAt,
-  mergeHarnessInstances,
-  resolveSelectedInstanceId,
-  sortHarnessInstances,
-  updateAllTooltip,
-  updateCandidates,
-  visibleHarnessInstances,
-} from './harness-state'
 import { ConfirmRemove } from './pane-parts'
-import {
-  useAcpRegistryUninstallStore,
-  useHarnessInstallStore,
-  useHarnessInstancesStore,
-  useHarnessMaintenanceStore,
-  useHarnessRowsStore,
-  useHarnessSettingsStore,
-} from './use-settings-store'
+import { useAcpRegistryUninstallStore, useHarnessInstallStore, useHarnessInstancesStore } from './use-settings-store'
+import { remoteData, remoteError } from '@/renderer/platform/lib/remote'
 
 const NO_DRIVERS: ReadonlySet<HarnessDriver> = new Set()
 const MANAGED_RUNTIME_DRIVERS: ReadonlySet<HarnessDriver> = new Set<HarnessDriver>(['antigravity'])
@@ -193,8 +194,8 @@ export function HarnessesPane(): React.JSX.Element {
   }, [])
   useProvidersFocus(focus)
 
-  const view = instances.settings.data
-  const settingsError = instances.settings.error
+  const view = remoteData(instances.settings)
+  const settingsError = remoteError(instances.settings)?.message ?? null
   const write = useSerialSettingsWrites(view, harnessSettings.update)
   const maintenanceRows = maintenance.rows.data
   const runtimeInstalled = antigravityRuntime.state.data?.installedVersion != null
@@ -337,7 +338,7 @@ export function HarnessesPane(): React.JSX.Element {
           </div>
         </div>
         <InlineError message={refreshAction.error ?? checkAction.error ?? updateAllAction.error} />
-        {view !== null && <QueryErrorNotice error={settingsError} hasData />}
+        {view !== null && <RemoteNotice remote={instances.settings} />}
         {maintenance.rows.error && (
           <p role="status" className="text-muted-foreground text-[11px]">
             Version checks are unavailable right now.

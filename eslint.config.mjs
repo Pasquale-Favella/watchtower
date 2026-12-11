@@ -8,6 +8,7 @@
 //
 // Vendored `.agents/` content and hand-authored root configuration files stay
 // excluded from lint and formatting as listed below.
+import { readdirSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import js from '@eslint/js'
 import globals from 'globals'
@@ -23,6 +24,7 @@ import eslintReact from '@eslint-react/eslint-plugin'
 import eslintComments from '@eslint-community/eslint-plugin-eslint-comments'
 import prettierConfig from 'eslint-config-prettier'
 import { effectLintPlugin } from './scripts/lint/effect-rules.mjs'
+import { testRatchetPlugin, testRatchetRules } from './scripts/lint/test-ratchet-rules.mjs'
 
 // Every Node builtin, bare and `node:`-prefixed, derived from the running
 // runtime — no hand-kept denylist that silently omits `assert`/`buffer`/`url`
@@ -79,9 +81,47 @@ const processBoundaryZones = [
     message: 'Core declares domain policy and ports; implementations depend on core (ADR 0038).',
   },
   {
+    target: 'src/infrastructure/**',
+    from: ['src/core/application/**'],
+    message: 'Infrastructure implements core ports; it cannot depend on application services (ADR 0038).',
+  },
+  {
     target: 'src/platform/electron/preload/**',
     from: ['src/core/**', 'src/infrastructure/**'],
     message: 'Preload uses shared contracts rather than engine implementations (ADR 0038).',
+  },
+]
+
+// ── Renderer layering. Every directory under src/renderer/features is a
+// feature; each one exposes what other features (and the orb windows) may use
+// through its public.ts (data, hooks) and public-ui.ts (components). Derived from the tree, so a new feature is covered
+// without editing this file. ──
+const RENDERER_FEATURES = readdirSync(`${import.meta.dirname}/src/renderer/features`, { withFileTypes: true })
+  .filter(entry => entry.isDirectory())
+  .map(entry => entry.name)
+const featureDir = name => `src/renderer/features/${name}`
+const rendererLayerZones = [
+  {
+    target: ['src/renderer/components/**', 'src/renderer/platform/**'],
+    from: ['src/renderer/features/**', 'src/renderer/app/**', 'src/renderer/orb/**'],
+    message: 'Components and platform sit below features and the window roots: move the shared piece down instead.',
+  },
+  {
+    target: 'src/renderer/features/**',
+    from: ['src/renderer/app/**', 'src/renderer/orb/**'],
+    message: 'Features sit below the window roots: the composition root wires features, not the other way round.',
+  },
+  ...RENDERER_FEATURES.map(name => ({
+    target: featureDir(name),
+    from: RENDERER_FEATURES.filter(other => other !== name).map(featureDir),
+    except: ['./public.ts', './public-ui.ts'],
+    message: 'Import another feature only through its public.ts (data, hooks) or public-ui.ts (components).',
+  })),
+  {
+    target: 'src/renderer/orb',
+    from: RENDERER_FEATURES.map(featureDir),
+    except: ['./public.ts', './public-ui.ts'],
+    message: 'Import a feature only through its public.ts (data, hooks) or public-ui.ts (components).',
   },
 ]
 
@@ -107,7 +147,7 @@ const BAN_ATOM_IN_RENDER = {
 }
 const BAN_REGISTRY_MAKE = {
   selector: "CallExpression[callee.object.name='AtomRegistry'][callee.property.name='make']",
-  message: 'Only app/renderer-runtime.ts creates the Atom registry (ADR 0036).',
+  message: 'Only platform/renderer-runtime.ts creates the Atom registry (ADR 0036).',
 }
 const BAN_CONTEXT_PROVIDER = {
   selector: "JSXOpeningElement > JSXMemberExpression[property.name='Provider']",
@@ -129,6 +169,26 @@ const COMPONENT_SYNTAX_BANS = [
   {
     selector: 'ImportDeclaration[source.value=/^effect\\/reactivity/]',
     message: 'React components consume store hooks; reactivity implementation belongs inside hooks.',
+  },
+]
+
+// ── Typed SQL access (ADR 0053). Inline Schema.decodeUnknown* is banned in the
+// owned SQLite stores; rows decode through SqlSchema, untyped input through
+// decodeInput (workspace/store-support.ts). ──
+const SQL_SCHEMA_HELPERS = [
+  'src/infrastructure/sqlite/sql-schema-support.ts',
+  'src/infrastructure/sqlite/workspace/store-support.ts',
+]
+// Not migrated to SqlSchema yet. Shrinks with each migration slice; never grows.
+const SQL_SCHEMA_SYNTAX_BANS = [
+  {
+    selector: "MemberExpression[object.name='Schema'][property.name=/^decodeUnknown/]",
+    message:
+      'Read rows with a SqlSchema query (findAll/findOne/findOneOption) and map failures with orInvalidData/storedData; validate untyped input with decodeInput. See ADR 0053.',
+  },
+  {
+    selector: "ImportDeclaration[source.value='effect/Schema'] ImportSpecifier[imported.name=/^decodeUnknown/]",
+    message: 'Read rows with a SqlSchema query and validate untyped input with decodeInput. See ADR 0053.',
   },
 ]
 
@@ -359,11 +419,11 @@ export default tseslint.config(
             ...[
               'src/renderer/**/atoms.ts',
               'src/renderer/**/*-atoms.ts',
-              'src/renderer/stores/atoms/**',
-              'src/renderer/app/renderer-runtime.ts',
-              'src/renderer/stores/hooks/use-remote-query.ts',
-              'src/renderer/shared/lib/application-rpc.ts',
-              'src/renderer/shared/lib/atom-rpc.ts',
+              'src/renderer/platform/atoms/**',
+              'src/renderer/platform/renderer-runtime.ts',
+              'src/renderer/platform/hooks/use-remote-query.ts',
+              'src/renderer/platform/lib/application-rpc.ts',
+              'src/renderer/platform/lib/atom-rpc.ts',
             ].map(from => ({
               target: 'src/renderer/**',
               from,
@@ -384,8 +444,24 @@ export default tseslint.config(
     },
   },
   {
+    // Renderer layering (rendererLayerZones): components and platform sit below
+    // features, features below the window roots (app/, orb/), and features reach
+    // each other only through public.ts. The import-x plugin is registered again
+    // under its own namespace because flat config keeps one option set per rule:
+    // reusing import-x/no-restricted-paths would replace the process-boundary and
+    // atom zones above.
+    files: ['src/renderer/**/*.{ts,tsx}'],
+    plugins: { 'renderer-boundaries': importX },
+    rules: {
+      'renderer-boundaries/no-restricted-paths': [
+        'error',
+        { basePath: import.meta.dirname, zones: rendererLayerZones },
+      ],
+    },
+  },
+  {
     // The renderer composition root is the one place that creates the registry.
-    files: ['src/renderer/app/renderer-runtime.ts'],
+    files: ['src/renderer/platform/renderer-runtime.ts'],
     rules: { 'no-restricted-syntax': ['error', ...RENDERER_SYNTAX_BANS.filter(ban => ban !== BAN_REGISTRY_MAKE)] },
   },
 
@@ -410,6 +486,15 @@ export default tseslint.config(
       // probes, best-effort parses) — not an accidentally empty block.
       'no-empty': ['error', { allowEmptyCatch: true }],
     },
+  },
+  {
+    // Test ratchets (docs/agents/effect-services.md): manual Effect.run* calls,
+    // polling loops and real-time timers in tests only go down. Each file's
+    // budget lives in scripts/lint/test-ratchets.json; lower it with
+    // `node scripts/lint/test-ratchets.mjs --write` after a migration.
+    files: ['tests/**/*.ts'],
+    plugins: { 'watchtower-tests': testRatchetPlugin },
+    rules: testRatchetRules(),
   },
   {
     // Main must not reach back into the renderer (ADR 0023: the data plane has
@@ -475,6 +560,14 @@ export default tseslint.config(
         },
       ],
     },
+  },
+
+  {
+    // Typed SQL access (ADR 0053): owned SQLite stores read rows through `SqlSchema` queries and validate untyped
+    // input with the helpers below, never with an inline `Schema.decodeUnknown*`. The two helper homes are exempt.
+    files: ['src/infrastructure/sqlite/**/*.ts'],
+    ignores: SQL_SCHEMA_HELPERS,
+    rules: { 'no-restricted-syntax': ['error', ...SQL_SCHEMA_SYNTAX_BANS] },
   },
 
   // ── Prettier owns formatting: disable conflicting stylistic rules last ──

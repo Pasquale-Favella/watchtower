@@ -67,6 +67,16 @@ export function makeMemoryFileSystem() {
     for (const key of [...dirs]) if (within(key, root)) dirs.delete(key)
   }
   const exists = (path: string) => files.has(norm(path)) || dirs.has(norm(path))
+  const append = (path: string, chunk: Uint8Array) =>
+    Effect.sync(() => {
+      const current = files.get(norm(path)) ?? new Uint8Array()
+      const next = new Uint8Array(current.byteLength + chunk.byteLength)
+      next.set(current)
+      next.set(chunk, current.byteLength)
+      files.set(norm(path), next)
+    })
+  const alreadyExists = (method: string, path: string) =>
+    PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method, pathOrDescriptor: path })
   const resolveLinks = (path: string) => links.get(norm(path)) ?? norm(path)
 
   const fileSystem = FileSystem.makeNoop({
@@ -74,15 +84,7 @@ export function makeMemoryFileSystem() {
     makeDirectory: path => Effect.sync(() => addDir(path)),
     writeFileString: (path, data, options) =>
       Effect.suspend(() => {
-        if (options?.flag === 'wx' && exists(path))
-          return Effect.fail(
-            PlatformError.systemError({
-              _tag: 'AlreadyExists',
-              module: 'FileSystem',
-              method: 'writeFileString',
-              pathOrDescriptor: path,
-            }),
-          )
+        if (options?.flag === 'wx' && exists(path)) return Effect.fail(alreadyExists('writeFileString', path))
         writeFile(path, encoder.encode(data))
         return Effect.void
       }),
@@ -90,6 +92,25 @@ export function makeMemoryFileSystem() {
       Effect.suspend(() => {
         const data = files.get(resolveLinks(path))
         return data ? Effect.succeed(decoder.decode(data)) : Effect.fail(notFound('readFileString', path))
+      }),
+    /** Write-only handles: enough for staged writes. */
+    open: (path, options) =>
+      Effect.suspend(() => {
+        if (options?.flag === 'wx' && exists(path)) return Effect.fail(alreadyExists('open', path))
+        writeFile(path, new Uint8Array(), options?.mode)
+        const unsupported = Effect.die('not implemented')
+        const handle: FileSystem.File = {
+          [FileSystem.FileTypeId]: FileSystem.FileTypeId,
+          stat: unsupported,
+          seek: () => unsupported,
+          sync: Effect.void,
+          read: () => unsupported,
+          readAlloc: () => unsupported,
+          truncate: () => unsupported,
+          write: buffer => Effect.as(append(path, buffer), buffer.byteLength),
+          writeAll: buffer => append(path, buffer),
+        }
+        return Effect.succeed(handle)
       }),
     rename: (from, to) =>
       Effect.suspend(() => {
@@ -149,15 +170,7 @@ export function makeMemoryFileSystem() {
     sink: path =>
       Sink.suspend(() => {
         writeFile(path, new Uint8Array())
-        return Sink.forEach((chunk: Uint8Array) =>
-          Effect.sync(() => {
-            const current = files.get(norm(path)) ?? new Uint8Array()
-            const next = new Uint8Array(current.byteLength + chunk.byteLength)
-            next.set(current)
-            next.set(chunk, current.byteLength)
-            files.set(norm(path), next)
-          }),
-        )
+        return Sink.forEach((chunk: Uint8Array) => append(path, chunk))
       }),
     makeTempDirectoryScoped: options =>
       Effect.acquireRelease(

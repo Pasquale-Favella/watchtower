@@ -1,3 +1,6 @@
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import { BrowserWindow, session, shell, type WebContents, WebContentsView } from 'electron'
 
 import { workspacePreviewMessages, WorkspacePreviewRpcError } from '@/shared/rpc/workspace-preview.js'
@@ -192,6 +195,25 @@ function createView(): WorkspacePreviewView {
 
 export function createElectronWorkspacePreviewManager(): WorkspacePreviewManager {
   return new WorkspacePreviewManager({ createView })
+}
+
+/**
+ * The Workspace browser pages of the main isolate. Their native views close when the owning scope closes; the quit
+ * sequence closes them earlier with `dispose` (a second call finds nothing open).
+ */
+export class WorkspacePreviews extends Context.Service<
+  WorkspacePreviews,
+  { readonly manager: WorkspacePreviewManager; readonly dispose: Effect.Effect<void> }
+>()('watchtower/main/WorkspacePreviews') {
+  static readonly layer: Layer.Layer<WorkspacePreviews> = Layer.effect(
+    WorkspacePreviews,
+    Effect.gen(function* () {
+      const manager = createElectronWorkspacePreviewManager()
+      const dispose = Effect.sync(() => manager.dispose())
+      yield* Effect.addFinalizer(() => dispose)
+      return WorkspacePreviews.of({ manager, dispose })
+    }),
+  )
 }
 
 const watchedWindows = new WeakMap<WorkspacePreviewManager, Set<number>>()

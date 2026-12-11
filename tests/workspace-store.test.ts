@@ -448,7 +448,10 @@ describe('WorkspaceStore', () => {
         code: 'admission-conflict',
         message: 'Wait for Git initialization to finish before starting an agent.',
       })
+      expect(await run(store.readOutboxDueAt())).toBeNull()
       await run(store.releaseGitInitialization(checkout.path, 'initialization'))
+      // Follow-ups queued while the folder was claimed are owed a pump through the outbox.
+      expect(await run(store.readOutboxDueAt())).toBe(0)
 
       await run(store.beginRun(command))
       const reserve = store.reserveGitInitialization(checkout.path, 'initialization')
@@ -4233,6 +4236,8 @@ describe('side chat storage', () => {
         status: 'pending',
         consumedRunId: null,
       })
+      // The released bring-back owes a follow-up pump through the outbox.
+      expect(await run(store.readOutboxDueAt())).toBe(0)
     })
   })
 

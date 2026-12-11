@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { SegTabs } from '@/renderer/components/SegTabs'
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import {
   Dialog,
@@ -12,12 +12,12 @@ import {
   DialogTitle,
 } from '@/renderer/components/ui/dialog'
 import { Input } from '@/renderer/components/ui/input'
-import { providerTitle } from '@/renderer/shared/lib/models'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-
-import type { ModelReportRow } from '@/shared/schemas/models.js'
 import { ModelPickerCombobox, type ModelPickerGroup } from '@/renderer/features/models/model-picker'
 import { useQuickAddPricingStore } from '@/renderer/features/models/use-pricing-store'
+import { remoteData } from '@/renderer/platform/lib/remote'
+import { providerTitle } from '@/renderer/platform/lib/models'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import type { ModelReportRow } from '@/shared/schemas/models.js'
 
 export type QuickAddTarget = {
   provider: string
@@ -54,8 +54,8 @@ export function QuickAddModal({
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const { formatUsd } = useCurrencyFormatter()
-  const { aliases: aliasesQuery, overrides: overridesQuery, addAlias, setOverride } = useQuickAddPricingStore()
-  const aliases = aliasesQuery.data
+  const { aliases: aliasesRemote, overrides: overridesRemote, addAlias, setOverride } = useQuickAddPricingStore()
+  const aliases = remoteData(aliasesRemote)
 
   // Existing aliases and overrides come from shared query slots. Config
   // changes invalidate them through the window's authoritative event path.
@@ -168,6 +168,7 @@ export function QuickAddModal({
         </DialogHeader>
 
         <SegTabs
+          aria-label="Pricing mode"
           options={[
             { value: 'price', label: 'Manual price' },
             { value: 'alias', label: 'Map to model' },
@@ -179,8 +180,8 @@ export function QuickAddModal({
           }}
         />
 
-        <QueryErrorNotice error={aliasesQuery.error} hasData={aliases !== null} />
-        <QueryErrorNotice error={overridesQuery.error} hasData={overridesQuery.data !== null} />
+        <RemoteNotice remote={aliasesRemote} />
+        <RemoteNotice remote={overridesRemote} />
 
         {mode === 'alias' ? (
           <div className="flex flex-col gap-1.5">

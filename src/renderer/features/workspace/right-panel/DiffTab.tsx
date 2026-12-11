@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { memo, useMemo, useRef, useState } from 'react'
 
-import { LoadingRegion, SkeletonCode } from '@/renderer/components/skeletons'
+import { LoadingRegion, SkeletonCode } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/renderer/components/ui/command'
 import {
@@ -37,7 +37,7 @@ import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { Switch } from '@/renderer/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
+import { useStableHandler } from '@/renderer/platform/hooks/use-stable-handler.js'
 import type { CheckoutScope, DiffSourceSelector } from '@/shared/schemas/checkout-inspection.js'
 
 import type { ReviewAnnotationGroup } from '../review/AnnotationComment.js'
@@ -61,13 +61,14 @@ import { ExplorerPane } from './ExplorerPane.js'
 import { ChangeStats, InspectionNotice } from './inspection-ui.js'
 import { browserStorage } from './right-panel-state.js'
 import { useCheckoutBranches, useCheckoutDiffPreview } from './use-checkout-inspection.js'
+import { useRefreshCheckout } from './use-checkout-refresh.js'
 import {
   type PendingDiffReveal,
-  useDiffRevealRequest,
   usePendingDiffReveal,
   usePersistDiffPreferences,
   usePersistExpandedDiffs,
 } from './use-diff-tab-sync.js'
+import { useReviewCommentReveal } from './use-review-comment-reveal.js'
 
 type ScopeKind = 'working-tree' | 'branch-range' | 'staged' | 'commit'
 const SCOPE_LABELS: Record<ScopeKind, string> = {
@@ -79,7 +80,6 @@ const SCOPE_LABELS: Record<ScopeKind, string> = {
 
 export interface DiffTabProps {
   readonly scope: CheckoutScope
-  readonly revision: number
   readonly onOpenFile?: ((path: string) => void) | undefined
   readonly onReferencePath?: ((path: string) => void) | undefined
 }
@@ -96,8 +96,7 @@ export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Ele
     }),
     [props.scope.projectId, props.scope.checkoutId],
   )
-  const [localRevision, setLocalRevision] = useState(0)
-  const revision = props.revision + localRevision
+  const refreshCheckout = useRefreshCheckout()
   const [scopeKind, setScopeKind] = useState<ScopeKind>('working-tree')
   const [baseRef, setBaseRef] = useState<string | null>(null)
   const [commit, setCommit] = useState<string | null>(null)
@@ -116,10 +115,10 @@ export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Ele
     if (scopeKind === 'branch-range') return { kind: 'branch-range', ...(baseRef ? { baseRef } : {}), ignoreWhitespace }
     return { kind: 'working-tree', ignoreWhitespace }
   }, [scopeKind, commit, baseRef, preferences.ignoreWhitespace])
-  const preview = useCheckoutDiffPreview(scope, selector, revision)
+  const preview = useCheckoutDiffPreview(scope, selector)
   const source = preview.data
-  const patches = useDiffReviewPatches(scope, source, revision, preferences.ignoreWhitespace)
-  const commits = useDiffCommits(scope, sourceMenuOpen, revision)
+  const patches = useDiffReviewPatches(scope, source, preferences.ignoreWhitespace)
+  const commits = useDiffCommits(scope, sourceMenuOpen)
   const collapseKey = JSON.stringify([scope, scopeKind, baseRef, commit])
   const storedExpanded = useMemo(() => readExpandedDiffs(browserStorage(), collapseKey), [collapseKey])
   const [folds, setFolds] = useState<{ readonly key: string; readonly values: ReadonlySet<string> }>(() => ({
@@ -177,10 +176,11 @@ export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Ele
   const referencePath = useStableHandler((path: string) => props.onReferencePath?.(path))
   const onOpenFile = props.onOpenFile ? openFile : undefined
   const onReferencePath = props.onReferencePath ? referencePath : undefined
-  useDiffRevealRequest(review.ownerKey, detail => {
+  useReviewCommentReveal(review.ownerKey, detail => {
+    if (detail.mode !== 'diff' || detail.sectionId === undefined) return
     const target = readDiffReviewSection(detail.sectionId)
     if (!target || target.scope.projectId !== scope.projectId || target.scope.checkoutId !== scope.checkoutId) return
-    pendingReveal.current = detail
+    pendingReveal.current = { path: detail.path, line: detail.line, sectionId: detail.sectionId }
     setScopeKind(target.source.kind)
     setBaseRef(target.source.kind === 'branch-range' ? (target.source.baseRef ?? null) : null)
     setCommit(target.source.kind === 'commit' ? target.source.commit : null)
@@ -273,12 +273,7 @@ export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Ele
           <>
             <GitBranch className="text-muted-foreground size-3" />
             <span className="text-muted-foreground max-w-28 truncate text-[11px]">{source?.headRef ?? 'HEAD'} vs</span>
-            <BaseRefPicker
-              scope={scope}
-              revision={revision}
-              current={source?.baseRef ?? baseRef}
-              onSelect={setBaseRef}
-            />
+            <BaseRefPicker scope={scope} current={source?.baseRef ?? baseRef} onSelect={setBaseRef} />
           </>
         )}
       </div>
@@ -287,7 +282,7 @@ export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Ele
           {visibleFiles.length} {visibleFiles.length === 1 ? 'file' : 'files'}
         </span>
         {source && <ChangeStats {...totals} />}
-        <DiffAction label="Refresh diff" onClick={() => setLocalRevision(value => value + 1)}>
+        <DiffAction label="Refresh diff" onClick={() => refreshCheckout(scope)}>
           <RefreshCw />
         </DiffAction>
         <DiffAction label={allCollapsed ? 'Expand all files' : 'Collapse all files'} onClick={toggleAll}>
@@ -349,12 +344,7 @@ export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Ele
         )}
       </div>
       {showGitActions && (scopeKind === 'working-tree' || scopeKind === 'staged') && (
-        <CheckoutChangeActions
-          scope={scope}
-          revision={revision}
-          selectedPath={selectedPath}
-          onChanged={() => setLocalRevision(value => value + 1)}
-        />
+        <CheckoutChangeActions scope={scope} selectedPath={selectedPath} />
       )}
       {preview.error ? (
         <InspectionNotice tone="error">{preview.error.message}</InspectionNotice>
@@ -453,15 +443,14 @@ function DiffAction({
 
 interface BaseRefPickerProps {
   readonly scope: CheckoutScope
-  readonly revision: number
   readonly current: string | null
   readonly onSelect: (name: string | null) => void
 }
 
 /** Chooses the base branch for the Branch scope from local and remote branches. */
-function BaseRefPicker({ scope, revision, current, onSelect }: BaseRefPickerProps): React.JSX.Element {
+function BaseRefPicker({ scope, current, onSelect }: BaseRefPickerProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  const branches = useCheckoutBranches(scope, open, revision)
+  const branches = useCheckoutBranches(scope, open)
   const items = diffBranchChoices(branches.data?.items ?? [])
   return (
     <Popover open={open} onOpenChange={setOpen}>

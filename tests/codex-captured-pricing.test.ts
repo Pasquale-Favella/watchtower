@@ -185,7 +185,7 @@ describe('Codex captured scan pricing', () => {
     expect(nextCalls[0]?.costUSD).toBe(nextExpected)
     expect(nextCalls[0]?.costUSD).not.toBe(firstExpected)
 
-    await Effect.runPromise(Effect.scoped(flushCodexCacheEffect(undefined)).pipe(Effect.provide(NodeFileSystem.layer)))
+    await Effect.runPromise(Effect.scoped(flushCodexCacheEffect()).pipe(Effect.provide(NodeFileSystem.layer)))
     const warmCalls = await collect(
       providerParserIterator(provider.createSessionParser(source(firstPath, 'codex-first'), new Set())),
     )

@@ -9,7 +9,7 @@ import {
 import type { JsonRpcTransport } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { ledgerInstructions } from '@/infrastructure/agent-harnesses/ledger-instructions.js'
 import { orchestratorGuidance } from '@/infrastructure/agent-harnesses/orchestration-instructions.js'
-import { projectConversationView } from '@/renderer/features/workspace/conversation-view.js'
+import { projectConversationView } from '@/renderer/features/workspace/conversation/conversation-view.js'
 import type { WorkspaceConversationPageItem } from '@/shared/schemas/workspace-store.js'
 
 const encoder = new TextEncoder()
@@ -383,7 +383,7 @@ describe('Codex native App Server driver', () => {
     )
 
     expect(result._tag).toBe('Left')
-    if (result._tag === 'Left') expect(result.left).toMatchObject({ _tag: 'AgentDriverError', code: 'protocol-error' })
+    if (result._tag === 'Left') expect(result.left).toMatchObject({ _tag: 'ProtocolError', driver: 'codex-app-server' })
   })
 
   it.each([
@@ -1747,11 +1747,11 @@ describe('Codex native App Server driver', () => {
               operationName === 'interrupt'
                 ? session.interrupt(runId, nativeTurnId).pipe(
                     Effect.map(() => 'success'),
-                    Effect.catch(error => Effect.succeed(error._tag === 'AgentDriverError' ? error.code : error._tag)),
+                    Effect.catch(error => Effect.succeed(error._tag)),
                   )
                 : session.steer(runId, nativeTurnId, 'Continue').pipe(
                     Effect.map(() => 'success'),
-                    Effect.catch(error => Effect.succeed(error._tag === 'AgentDriverError' ? error.code : error._tag)),
+                    Effect.catch(error => Effect.succeed(error._tag)),
                   )
             const mutating = yield* Effect.forkScoped(operation)
             const request = yield* server.read
@@ -1762,7 +1762,7 @@ describe('Codex native App Server driver', () => {
         ),
       )
 
-      expect(outcome).toBe('outcome-uncertain')
+      expect(outcome).toBe('OutcomeUncertainError')
     },
   )
 

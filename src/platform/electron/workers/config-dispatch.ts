@@ -2,7 +2,6 @@ import * as Effect from 'effect/Effect'
 import type { SchemaError } from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import type { SkillsDismissalRequest } from '@/shared/schemas/skills.js'
 import {
   addModelAlias,
   dismissSkill,
@@ -13,6 +12,7 @@ import {
   setModelPrice,
 } from '@/core/application/commands/ledger-config-commands.js'
 import { LedgerConfig } from '@/core/ports/repository.js'
+import type { DbWorkerCall, DbWorkerTag } from '@/platform/electron/workers/rpc-operations.js'
 
 type ConfigRequest = Effect.Effect<unknown, SqlError | SchemaError | LedgerConfigValidationError, LedgerConfig>
 
@@ -23,32 +23,57 @@ function acknowledgeChange(
   return command.pipe(Effect.andThen(changed), Effect.as({ ok: true }))
 }
 
+/** The worker operations answered by a ledger configuration command or read. */
+export type LedgerConfigTag =
+  | 'skills:dismiss'
+  | 'models:addAlias'
+  | 'models:getAliases'
+  | 'models:removeAlias'
+  | 'models:getPriceOverrides'
+  | 'models:removePriceOverride'
+  | 'models:setPrice'
+  | 'ledger-mcp:startup:get'
+  | 'ledger-mcp:startup:set'
+
+const LEDGER_CONFIG_TAGS: ReadonlySet<DbWorkerTag> = new Set<LedgerConfigTag>([
+  'skills:dismiss',
+  'models:addAlias',
+  'models:getAliases',
+  'models:removeAlias',
+  'models:getPriceOverrides',
+  'models:removePriceOverride',
+  'models:setPrice',
+  'ledger-mcp:startup:get',
+  'ledger-mcp:startup:set',
+])
+
+export function isLedgerConfigCall(call: DbWorkerCall): call is DbWorkerCall<LedgerConfigTag> {
+  return LEDGER_CONFIG_TAGS.has(call.tag)
+}
+
 /** Select an application command for the worker's existing runtime. */
-export function ledgerConfigRequest(
-  op: string,
-  args: unknown[],
-  changed: Effect.Effect<void>,
-): ConfigRequest | undefined {
-  switch (op) {
+export function ledgerConfigRequest(call: DbWorkerCall<LedgerConfigTag>, changed: Effect.Effect<void>): ConfigRequest {
+  switch (call.tag) {
     case 'skills:dismiss':
-      return dismissSkill(args[0] as SkillsDismissalRequest).pipe(Effect.as({ ok: true }))
+      return dismissSkill(call.payload).pipe(Effect.as({ ok: true }))
     case 'models:addAlias':
-      return acknowledgeChange(addModelAlias(args[0], args[1]), changed)
+      return acknowledgeChange(addModelAlias(call.payload.model, call.payload.aliasOf), changed)
     case 'models:getAliases':
       return Effect.flatMap(LedgerConfig, config => config.getModelAliases())
     case 'models:removeAlias':
-      return acknowledgeChange(removeModelAlias(args[0]), changed)
+      return acknowledgeChange(removeModelAlias(call.payload.model), changed)
     case 'models:getPriceOverrides':
       return Effect.flatMap(LedgerConfig, config => config.getPriceOverrides())
     case 'models:removePriceOverride':
-      return acknowledgeChange(removeModelPrice(args[0]), changed)
+      return acknowledgeChange(removeModelPrice(call.payload.model), changed)
     case 'models:setPrice':
-      return acknowledgeChange(setModelPrice(args[0], args[1], args[2]), changed)
+      return acknowledgeChange(
+        setModelPrice(call.payload.model, call.payload.inputPricePerMillion, call.payload.outputPricePerMillion),
+        changed,
+      )
     case 'ledger-mcp:startup:get':
       return Effect.flatMap(LedgerConfig, config => config.getLedgerMcpStartupMode())
     case 'ledger-mcp:startup:set':
-      return setLedgerMcpStartupMode(args[0])
-    default:
-      return undefined
+      return setLedgerMcpStartupMode(call.payload.mode)
   }
 }

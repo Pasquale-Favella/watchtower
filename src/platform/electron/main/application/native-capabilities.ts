@@ -6,28 +6,27 @@ import * as Schema from 'effect/Schema'
 import type { SaveDialogOptions } from 'electron'
 
 import { saveSkill } from '@/core/application/commands/save-skill.js'
+import type { FileWriter } from '@/core/ports/file-writer.js'
 import { exportCsvZip } from '@/platform/electron/main/application/export-csv-zip.js'
 import { exportStamp } from '@/platform/electron/main/export-zip.js'
 import type { NativeRpcCapabilities } from '@/platform/electron/main/rpc/native-handlers.js'
 import { AppUpdates } from '@/platform/electron/main/updates.js'
+import { DbWorker } from '@/platform/electron/workers/db-worker.js'
 import { ledgerHttp, type LedgerMcpEndpoint } from '@/platform/mcp/ledger-endpoint.js'
 import { LocalLedgerMcp } from '@/platform/mcp/local-ledger-mcp.js'
-import { createLedgerMcpQueries } from '@/platform/mcp/query-api.js'
+import type { LedgerMcpQueries } from '@/platform/mcp/query-api.js'
 import { slugifyCandidateName } from '@/shared/lib/skills-draft.js'
-import { exportResultSchema } from '@/shared/schemas/export.js'
-import { scanResultSchema } from '@/shared/schemas/ipc.js'
-import {
-  type LedgerMcpConnection,
-  ledgerMcpStartupModeSchema,
-  type LedgerMcpStatus,
-} from '@/shared/schemas/ledger-mcp.js'
-import { skillsDismissalResultSchema, type SkillsSaveResult } from '@/shared/schemas/skills.js'
+import type { ExportResult } from '@/shared/schemas/export.js'
+import type { LedgerMcpConnection, LedgerMcpStatus } from '@/shared/schemas/ledger-mcp.js'
+import type { SkillsSaveResult } from '@/shared/schemas/skills.js'
 
 export interface NativeApplicationPorts {
-  readonly worker: {
-    readonly ready: Promise<void>
-    readonly request: (operation: string, ...args: unknown[]) => Promise<unknown>
-  }
+  /** Resolves once the db-worker owns the ledger. */
+  readonly workerReady: Promise<void>
+  /** The ledger reads served by the local MCP endpoint. */
+  readonly ledgerQueries: LedgerMcpQueries
+  /** Asks the db-worker to write the CSV export into a staging folder. */
+  readonly requestCsvFolder: (stagingPath: string) => Promise<ExportResult>
   readonly version: string
   readonly skillDirectory: string
   readonly exportDirectory: () => string
@@ -36,8 +35,18 @@ export interface NativeApplicationPorts {
   ) => Promise<{ readonly canceled: boolean; readonly filePath?: string }>
 }
 
-export type NativeApplicationServices = FileSystem.FileSystem | LocalLedgerMcp | AppUpdates
+export type NativeApplicationServices = FileSystem.FileSystem | FileWriter | LocalLedgerMcp | AppUpdates | DbWorker
 
+/** The local ledger MCP endpoint could not be started, so there is no connection to hand out. An expected outcome:
+ *  the endpoint logs its own start failure. */
+export class LedgerMcpUnavailableError extends Schema.TaggedError<LedgerMcpUnavailableError>()(
+  'LedgerMcpUnavailableError',
+  {},
+) {
+  override get message(): string {
+    return 'The ledger MCP server is unavailable.'
+  }
+}
 function connectionDetails(endpoint: LedgerMcpEndpoint): LedgerMcpConnection {
   const server = ledgerHttp(endpoint)
   const headers = Object.fromEntries(server.headers.map(header => [header.name, header.value]))
@@ -51,26 +60,22 @@ function connectionDetails(endpoint: LedgerMcpEndpoint): LedgerMcpConnection {
 export function createNativeApplicationCapabilities(
   ports: NativeApplicationPorts,
 ): NativeRpcCapabilities<NativeApplicationServices> {
-  const request = <S extends Schema.ConstraintDecoder<unknown>>(operation: string, schema: S, ...args: unknown[]) =>
-    Effect.tryPromise({ try: () => ports.worker.request(operation, ...args), catch: cause => cause }).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(schema)),
-    )
-  const ready = Effect.tryPromise({ try: () => ports.worker.ready, catch: cause => cause })
-  const ledgerQueries = createLedgerMcpQueries(ports.worker)
+  const ready = Effect.tryPromise({ try: () => ports.workerReady, catch: cause => cause })
+  const ledgerQueries = ports.ledgerQueries
   const mcpStatus = Effect.fn('nativeApplication.ledgerMcpStatus')(function* (): Effect.fn.Return<
     LedgerMcpStatus,
     unknown,
-    LocalLedgerMcp
+    LocalLedgerMcp | DbWorker
   > {
-    const startupMode = yield* request('ledger-mcp:startup:get', ledgerMcpStartupModeSchema)
+    const startupMode = yield* (yield* DbWorker)['ledger-mcp:startup:get']()
     const local = yield* LocalLedgerMcp
     const server = yield* local.status()
     return { startupMode, running: server !== null, url: server?.url ?? null }
   })
 
   return {
-    startScan: options => request('scan:start', scanResultSchema, options),
-    isScanActive: () => request('scan:active', Schema.Boolean),
+    startScan: options => Effect.flatMap(DbWorker, worker => worker['scan:start'](options)),
+    isScanActive: () => Effect.flatMap(DbWorker, worker => worker['scan:active']()),
     getUpdateStatus: () => Effect.flatMap(AppUpdates, updates => updates.status),
     checkForUpdates: () => Effect.flatMap(AppUpdates, updates => updates.check),
     downloadUpdate: () => Effect.flatMap(AppUpdates, updates => updates.download),
@@ -78,7 +83,7 @@ export function createNativeApplicationCapabilities(
     getAppVersion: () => Effect.succeed(ports.version),
     getLedgerMcpStatus: mcpStatus,
     setLedgerMcpStartupMode: Effect.fn('nativeApplication.setLedgerMcpStartupMode')(function* (mode) {
-      const confirmed = yield* request('ledger-mcp:startup:set', ledgerMcpStartupModeSchema, mode)
+      const confirmed = yield* (yield* DbWorker)['ledger-mcp:startup:set']({ mode })
       if (confirmed === 'at-launch') {
         const local = yield* LocalLedgerMcp
         yield* local.connection(ledgerQueries)
@@ -89,7 +94,7 @@ export function createNativeApplicationCapabilities(
       yield* ready
       const local = yield* LocalLedgerMcp
       const server = yield* local.connection(ledgerQueries)
-      if (!server) return yield* Effect.fail(new Error('Ledger MCP server unavailable'))
+      if (!server) return yield* new LedgerMcpUnavailableError()
       return connectionDetails(server)
     }),
     regenerateLedgerMcpToken: Effect.fn('nativeApplication.regenerateLedgerMcpToken')(function* () {
@@ -98,11 +103,11 @@ export function createNativeApplicationCapabilities(
       yield* local.regenerate(ledgerQueries)
       return yield* mcpStatus()
     }),
-    dismissSkill: input => request('skills:dismiss', skillsDismissalResultSchema, input),
+    dismissSkill: input => Effect.flatMap(DbWorker, worker => worker['skills:dismiss'](input)),
     saveSkill: Effect.fn('nativeApplication.saveSkill')(function* (input): Effect.fn.Return<
       SkillsSaveResult,
       unknown,
-      FileSystem.FileSystem
+      FileWriter
     > {
       const picked = yield* Effect.tryPromise({
         try: () =>
@@ -120,7 +125,8 @@ export function createNativeApplicationCapabilities(
       )
     }),
     exportData: Effect.fn('nativeApplication.exportData')(function* (input) {
-      if (input.destination) return yield* request(`export:${input.format}`, exportResultSchema, input.destination)
+      const worker = yield* DbWorker
+      if (input.destination) return yield* worker[`export:${input.format}`]({ outputPath: input.destination })
       if (input.format === 'csv') {
         return yield* exportCsvZip(exportStamp(), {
           defaultDirectory: ports.exportDirectory(),
@@ -130,8 +136,7 @@ export function createNativeApplicationCapabilities(
               defaultPath,
               filters: [{ name: 'ZIP', extensions: ['zip'] }],
             }),
-          requestCsvFolder: staging =>
-            ports.worker.request('export:csv', staging).then(Schema.decodeUnknownSync(exportResultSchema)),
+          requestCsvFolder: ports.requestCsvFolder,
         })
       }
       const picked = yield* Effect.tryPromise({
@@ -144,7 +149,7 @@ export function createNativeApplicationCapabilities(
         catch: cause => cause,
       })
       if (picked.canceled || !picked.filePath) return { ok: false, cancelled: true }
-      return yield* request('export:json', exportResultSchema, picked.filePath)
+      return yield* worker['export:json']({ outputPath: picked.filePath })
     }),
   }
 }

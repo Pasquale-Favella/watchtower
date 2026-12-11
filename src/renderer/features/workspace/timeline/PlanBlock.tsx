@@ -1,8 +1,8 @@
 import { CheckIcon, CircleIcon, ClipboardListIcon, LoaderCircleIcon } from 'lucide-react'
 import { useState } from 'react'
 
-import { Markdown } from '@/renderer/components/Markdown'
-import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import {
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -11,8 +11,8 @@ import {
   TraceIcon,
   TraceLine,
   TraceTitle,
-} from '@/renderer/components/ui/trace'
-import { cn } from '@/renderer/shared/lib/utils'
+} from '@/renderer/components/blocks/trace'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { CopyTextButton } from './MessageActions.js'
 import { planCopyText, type PlanEntry } from './plan-text.js'

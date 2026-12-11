@@ -10,7 +10,7 @@ import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { readSessionFileEffect, readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
@@ -172,11 +172,8 @@ function decodeUnknownArrayValue(value: unknown): readonly unknown[] | undefined
 const readJsonEffect = Effect.fnUntraced(function* <A, I>(
   path: string,
   schema: Schema.Codec<A, I>,
-  signal?: AbortSignal,
 ): Effect.fn.Return<A | null, Error> {
-  yield* checkScanAbort(signal)
-  const raw = yield* readSessionFileEffect(path, 'utf-8', signal ? { signal } : {})
-  yield* checkScanAbort(signal)
+  const raw = yield* readSessionFileEffect(path, 'utf-8')
   if (raw === null) return null
   return decode(Schema.fromJsonString(schema), raw) ?? null
 })
@@ -284,55 +281,43 @@ function normalizeMessage(input: MessageInput): VibeMessage | undefined {
 const statMatches = Effect.fnUntraced(function* (
   path: string,
   predicate: (value: Awaited<ReturnType<typeof stat>>) => boolean,
-  signal?: AbortSignal,
 ): Effect.fn.Return<boolean, Error> {
-  yield* checkScanAbort(signal)
-  const result = yield* Effect.result(scanIo(() => stat(path), signal))
-  yield* checkScanAbort(signal)
+  const result = yield* Effect.result(scanIo(() => stat(path)))
   return Result.isSuccess(result) && predicate(result.success)
 })
 
-function isFileEffect(path: string, signal?: AbortSignal) {
-  return statMatches(path, value => value.isFile(), signal)
+function isFileEffect(path: string) {
+  return statMatches(path, value => value.isFile())
 }
 
-function isDirectoryEffect(path: string, signal?: AbortSignal) {
-  return statMatches(path, value => value.isDirectory(), signal)
+function isDirectoryEffect(path: string) {
+  return statMatches(path, value => value.isDirectory())
 }
 
-const readdirEffect = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<string[], Error> {
-  yield* checkScanAbort(signal)
-  const result = yield* Effect.result(scanIo(() => readdir(path), signal))
-  yield* checkScanAbort(signal)
+const readdirEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<string[], Error> {
+  const result = yield* Effect.result(scanIo(() => readdir(path)))
   return Result.isSuccess(result) ? result.success.sort() : []
 })
 
-const hasSessionFilesEffect = Effect.fnUntraced(function* (
-  dir: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<boolean, Error> {
-  if (!(yield* isFileEffect(join(dir, METADATA_FILENAME), signal))) return false
-  return yield* isFileEffect(join(dir, MESSAGES_FILENAME), signal)
+const hasSessionFilesEffect = Effect.fnUntraced(function* (dir: string): Effect.fn.Return<boolean, Error> {
+  if (!(yield* isFileEffect(join(dir, METADATA_FILENAME)))) return false
+  return yield* isFileEffect(join(dir, MESSAGES_FILENAME))
 })
 
 const discoverSessionDirsEffect = Effect.fn('discoverMistralVibeSessionDirs')(function* (
   root: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<string[], Error> {
   const sessionDirs: string[] = []
-  for (const entry of yield* readdirEffect(root, signal)) {
+  for (const entry of yield* readdirEffect(root)) {
     const dir = join(root, entry)
-    if (!(yield* isDirectoryEffect(dir, signal))) continue
-    if (yield* hasSessionFilesEffect(dir, signal)) sessionDirs.push(dir)
+    if (!(yield* isDirectoryEffect(dir))) continue
+    if (yield* hasSessionFilesEffect(dir)) sessionDirs.push(dir)
 
     const agentsDir = join(dir, 'agents')
-    if (!(yield* isDirectoryEffect(agentsDir, signal))) continue
-    for (const agentEntry of yield* readdirEffect(agentsDir, signal)) {
+    if (!(yield* isDirectoryEffect(agentsDir))) continue
+    for (const agentEntry of yield* readdirEffect(agentsDir)) {
       const agentDir = join(agentsDir, agentEntry)
-      if ((yield* isDirectoryEffect(agentDir, signal)) && (yield* hasSessionFilesEffect(agentDir, signal))) {
+      if ((yield* isDirectoryEffect(agentDir)) && (yield* hasSessionFilesEffect(agentDir))) {
         sessionDirs.push(agentDir)
       }
     }
@@ -417,8 +402,8 @@ function extractTools(messages: VibeMessage[]): { tools: string[]; bashCommands:
   }
 }
 
-function readMessagesEffect(path: string, signal?: AbortSignal): Effect.Effect<VibeMessage[], Error> {
-  return readSessionLinesStream(path, undefined, signal ? { signal } : {}).pipe(
+function readMessagesEffect(path: string): Effect.Effect<VibeMessage[], Error> {
+  return readSessionLinesStream(path).pipe(
     Stream.mapEffect(line =>
       Effect.sync<Result.Result<VibeMessage, undefined>>(() => {
         const decodedInput = decodeMessageJson(line.toString('utf-8'))
@@ -544,27 +529,18 @@ function parseMessageLines(
   )
 }
 
-function createParser(
-  source: SessionSource,
-  seenKeys: Set<string>,
-  pricing: ScanPricing,
-  context?: ProviderScanContext,
-): SessionParser {
-  const signal = context?.signal
+function createParser(source: SessionSource, seenKeys: Set<string>, pricing: ScanPricing): SessionParser {
   const parseEffect = Effect.fn('parseMistralVibeSession')(function* (): Effect.fn.Return<
     Stream.Stream<ParsedProviderCall>,
     Error
   > {
-    yield* checkScanAbort(signal)
-    const metadataInput = yield* readJsonEffect(join(source.path, METADATA_FILENAME), metadataInputSchema, signal)
-    yield* checkScanAbort(signal)
+    const metadataInput = yield* readJsonEffect(join(source.path, METADATA_FILENAME), metadataInputSchema)
     const metadata = metadataInput && normalizeMetadata(metadataInput)
     if (!metadata) return Stream.empty
     const inputTokens = metadata.stats.sessionPromptTokens
     const outputTokens = metadata.stats.sessionCompletionTokens
     if (inputTokens === 0 && outputTokens === 0) return Stream.empty
-    const messages = yield* readMessagesEffect(join(source.path, MESSAGES_FILENAME), signal)
-    yield* checkScanAbort(signal)
+    const messages = yield* readMessagesEffect(join(source.path, MESSAGES_FILENAME))
     return parseMessageLines(source, seenKeys, metadata, messages, pricing)
   })
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> => Stream.unwrap(parseEffect())
@@ -575,21 +551,15 @@ function createParser(
 }
 
 export function createMistralVibeProvider(sessionsDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverMistralVibeSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
+  const discoverEffect = Effect.fn('discoverMistralVibeSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error
+  > {
     const dir = getMistralVibeSessionsDir(sessionsDir, paths)
-    const dirs = yield* discoverSessionDirsEffect(dir, context?.signal)
+    const dirs = yield* discoverSessionDirsEffect(dir)
     const sources: SessionSource[] = []
     for (const sessionDir of dirs) {
-      yield* checkScanAbort(context?.signal)
-      const metadataInput = yield* readJsonEffect(
-        join(sessionDir, METADATA_FILENAME),
-        metadataInputSchema,
-        context?.signal,
-      )
-      yield* checkScanAbort(context?.signal)
+      const metadataInput = yield* readJsonEffect(join(sessionDir, METADATA_FILENAME), metadataInputSchema)
       const metadata = metadataInput && normalizeMetadata(metadataInput)
       if (!metadata) continue
       const cwd = metadata.environment?.workingDirectory
@@ -623,7 +593,7 @@ export function createMistralVibeProvider(sessionsDir?: string, paths?: AppPaths
       context?: ProviderScanContext,
     ): SessionParser {
       const pricing = context?.pricing ?? captureScanPricing()
-      return createParser(source, seenKeys, pricing, context)
+      return createParser(source, seenKeys, pricing)
     },
   }
 }

@@ -4,6 +4,7 @@ import { access, chmod, lstat, mkdir, realpath, rm, stat } from 'node:fs/promise
 import { homedir } from 'node:os'
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path'
 
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -14,11 +15,12 @@ import {
   type HarnessLaunchers,
   HarnessLaunchUnavailable,
 } from '@/core/ports/harness-launchers.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { executablePathEnv, which } from '@/infrastructure/process/executable.js'
 import { DEFAULT_ANTIGRAVITY_AUTH_METHOD } from '@/shared/schemas/harness-driver-config.js'
 
 import { antigravityProfileDirectory } from './profiles.js'
-import { decodeActiveRecord, decodeReleaseRecord, readSmallFile, writeAtomic } from './release.js'
+import { decodeActiveRecord, decodeReleaseRecord, readSmallFile } from './release.js'
 
 export const antigravityScrubEnvironment = [
   'GEMINI_API_KEY',
@@ -212,15 +214,22 @@ export function makeAntigravityLauncher(options: AntigravityOptions): HarnessLau
     const profile = antigravityProfileDirectory(options.userData, input.instanceId)
     const env = Object.fromEntries(Object.entries(input.environment).filter(([key]) => !removed.has(key.toUpperCase())))
     const gcp = { project: auth.project || undefined, location: auth.location || undefined }
+    const directory = join(profile, appData)
+    const profileFailed = () => unavailable('unavailable', 'The Antigravity profile could not be prepared.')
     yield* Effect.tryPromise({
       try: async () => {
-        const directory = join(profile, appData)
         await privateDirectory(profile, platform)
         await privateDirectory(directory, platform)
-        await writeAtomic(join(directory, 'settings.json'), JSON.stringify({ auth: { type: auth.method }, gcp }) + '\n')
       },
-      catch: () => unavailable('unavailable', 'The Antigravity profile could not be prepared.'),
+      catch: profileFailed,
     })
+    yield* writeFileAtomic(
+      join(directory, 'settings.json'),
+      JSON.stringify({ auth: { type: auth.method }, gcp }) + '\n',
+      {
+        mode: 0o600,
+      },
+    ).pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(profileFailed))
     return {
       ...binary,
       args: ['acp', '--gemini-dir', profile, '--app-data-dir', appData],

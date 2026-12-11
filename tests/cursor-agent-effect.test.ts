@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Effect, Stream } from 'effect'
+import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -74,7 +74,6 @@ vi.mock('fs/promises', async importOriginal => {
 import { Env } from '../src/infrastructure/config/environment.js'
 import { createCursorAgentProvider } from '../src/infrastructure/provider-adapters/cursor-agent.js'
 import type { ParsedProviderCall, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 
 let root = ''
 
@@ -273,28 +272,29 @@ describe('Cursor Agent native Effect path', () => {
     expect(streamHooks.closed).toEqual([path])
   })
 
-  it('drains a pending stream open and releases its file on abort', async () => {
-    const path = join(root, 'abort.txt')
+  it('drains a pending stream open and releases its file on interruption', async () => {
+    const path = join(root, 'interrupt.txt')
     await write(path, 'user: <user_query>prompt</user_query>\nA: answer')
     streamHooks.pausePath = path
     let markOpenStarted!: () => void
     const openStarted = new Promise<void>(resolve => (markOpenStarted = resolve))
     streamHooks.onOpenStarted = markOpenStarted
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'stop transcript read' })
     const calculateCost = vi.fn(() => 1)
     const parser = createCursorAgentProvider(root).createSessionParser(source(path), new Set(), undefined, {
-      signal: controller.signal,
       pricing: { calculateCost, calculateLocalModelSavings: () => null },
     })
-    const running = Effect.runPromise(Stream.runCollect(nativeParser(parser)()))
-    const rejection = expect(running).rejects.toBe(abort)
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(Stream.runCollect(nativeParser(parser)()))
+        yield* Effect.promise(() => openStarted)
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+        yield* Effect.sync(() => streamHooks.releaseOpen?.())
+        yield* Fiber.join(interrupting)
+        return yield* Fiber.await(fiber)
+      }),
+    )
 
-    await openStarted
-    controller.abort(abort)
-    streamHooks.releaseOpen?.()
-    await rejection
-
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     expect(calculateCost).not.toHaveBeenCalled()
     expect(streamHooks.opened).toEqual([path])
     expect(streamHooks.closed).toEqual([path])

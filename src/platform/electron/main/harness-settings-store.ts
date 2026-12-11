@@ -1,7 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as PubSub from 'effect/PubSub'
 import * as Ref from 'effect/Ref'
@@ -15,6 +14,7 @@ import {
   HarnessSettingsStore,
 } from '@/core/ports/harness-settings.js'
 import { SecretCipher } from '@/core/ports/secret-cipher.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import {
   type HarnessConfigKey,
   type HarnessInstanceConfigInput,
@@ -45,37 +45,24 @@ export interface HarnessSettingsPersistence {
   readonly write: (json: string) => Effect.Effect<void, HarnessSettingsError>
 }
 
-const errorCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }))
+const persistFailed = () => new HarnessSettingsError({ code: 'persist-failed' })
 
 /** `<userData>/harness-settings.json`, written via a temp file and rename so a crash never leaves half a file. */
 export function harnessSettingsFilePersistence(file: string): HarnessSettingsPersistence {
   return {
-    read: Effect.try({
-      try: () => readFileSync(file, 'utf8'),
-      catch: cause => cause,
-    }).pipe(
-      Effect.catch(cause => {
-        const code = errorCode(cause)
-        return code._tag === 'Some' && code.value.code === 'ENOENT'
-          ? Effect.succeed(undefined)
-          : Effect.fail(new HarnessSettingsError({ code: 'persist-failed' }))
-      }),
+    read: Effect.flatMap(FileSystem.FileSystem, fs => fs.readFileString(file)).pipe(
+      Effect.catchIf(
+        error => error.reason._tag === 'NotFound',
+        () => Effect.succeed(undefined),
+      ),
+      Effect.mapError(persistFailed),
+      Effect.provide(NodeFileSystem.layer),
     ),
     write: json =>
-      Effect.try({
-        try: () => {
-          const temporary = `${file}.${process.pid}.tmp`
-          mkdirSync(dirname(file), { recursive: true })
-          try {
-            writeFileSync(temporary, json, 'utf8')
-            renameSync(temporary, file)
-          } catch (error) {
-            rmSync(temporary, { force: true })
-            throw error
-          }
-        },
-        catch: () => new HarnessSettingsError({ code: 'persist-failed' }),
-      }),
+      writeFileAtomic(file, json, { makeDirectory: true }).pipe(
+        Effect.mapError(persistFailed),
+        Effect.provide(NodeFileSystem.layer),
+      ),
   }
 }
 

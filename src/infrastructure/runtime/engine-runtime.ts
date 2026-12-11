@@ -47,6 +47,7 @@ import {
   LedgerSessionReads,
   LedgerViewReads,
 } from '@/infrastructure/sqlite/ledger-repository.js'
+import { recogniseDamagedDatabase } from '@/infrastructure/sqlite/owned-store.js'
 
 export type EngineServices =
   | ScanSources
@@ -141,7 +142,8 @@ export function makeEngineRuntime(
 
 /**
  * Initializes the worker's one SQL client before the worker can publish ready.
- * Failed boot disposes that runtime and preserves the initialization failure.
+ * Failed boot disposes that runtime and preserves the initialization failure; a ledger file that is not a readable
+ * SQLite database fails as `DamagedDatabase` instead.
  */
 export function openEngineRuntime<Overrides extends EngineOverrides = never>(
   dbPath: string,
@@ -164,6 +166,6 @@ export function openEngineRuntime<Overrides extends EngineOverrides = never>(
     } catch {
       // Preserve the initialization failure as the boot error.
     }
-    throw error
+    throw recogniseDamagedDatabase('ledger', dbPath)(error)
   }
 }

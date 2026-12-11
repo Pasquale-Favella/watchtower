@@ -9,15 +9,15 @@ import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import {
   blobToText,
   isSqliteAvailable,
   isSqliteBusyError,
-  openDatabase,
   type SqliteDatabase,
 } from '@/infrastructure/ingestion/sqlite.js'
+import { makeProviderSqlite, tableIsReadable, toError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import {
   buildAssistantCallResult,
   decodeMessageRole,
@@ -80,15 +80,27 @@ type MessageRow = {
   decodedFailure?: boolean
 }
 
-/// One OpenCode 2.x row of `session_message`. v2 has no `part` table: the
-/// message content is inline in the `data` JSON blob, so `type` + `seq` are the
-/// only structural columns the legacy shape has no equivalent for.
+/// One OpenCode 2.x row of `session_message`. Before the `session_part`
+/// migration the message content is inline in the `data` JSON blob; after it an
+/// assistant row keeps `content: []` and its parts arrive as `V2PartRow`s.
+/// `type` + `seq` are the only structural columns the legacy shape has no
+/// equivalent for.
 export type V2MessageRow = {
   session_id: string
   id: string
   type: string
   seq: number
   time_created: number
+  data: Uint8Array | string
+}
+
+/// One OpenCode 2.x row of `session_part` (migration
+/// `20261029002625_session_part`): one assistant content element, keyed by
+/// (`message_id`, `ordinal`). `data` is the same encoded element the inline
+/// `content` array held; `type` is the authoritative part type.
+export type V2PartRow = {
+  message_id: string
+  type: string
   data: Uint8Array | string
 }
 
@@ -127,6 +139,7 @@ const legacyMessageRowSchema = Schema.Struct({
   data: sqliteTextSchema,
 })
 const partRowSchema = Schema.Struct({ message_id: Schema.String, data: sqliteTextSchema })
+const v2PartRowSchema = Schema.Struct({ message_id: Schema.String, type: Schema.String, data: sqliteTextSchema })
 const v2MessageRowSchema = Schema.Struct({
   session_id: Schema.String,
   id: Schema.String,
@@ -140,6 +153,7 @@ const decodeSessionRow = Schema.decodeUnknownResult(sessionRowSchema)
 const decodeLegacyMessageRow = Schema.decodeUnknownResult(legacyMessageRowSchema)
 const decodePartRow = Schema.decodeUnknownResult(partRowSchema)
 const decodeV2MessageRow = Schema.decodeUnknownResult(v2MessageRowSchema)
+const decodeV2PartRow = Schema.decodeUnknownResult(v2PartRowSchema)
 const decodeObject = Schema.decodeUnknownResult(objectSchema)
 const decodeNumericCost = Schema.decodeUnknownResult(Schema.Number)
 
@@ -181,8 +195,9 @@ export type SqliteGeneration = {
   sessionTable: string
   /// Where the messages live.
   messageTable: string
-  /// Where the parts live, or `null` for a generation whose message content is
-  /// inline in the message blob (2.x has no part table).
+  /// Where the parts live, or `null` for a generation that can be read without
+  /// one — 2.x, whose `session_part` table only exists from a later migration
+  /// on, so it is read when present and never required.
   partTable: string | null
   /// Read this generation's messages for one session and shape them into what
   /// the shared parse loop already consumes — including the parts query for a
@@ -285,55 +300,6 @@ export type SqliteProviderConfig = {
   generations: readonly SqliteGeneration[]
 }
 
-class SqliteFamilyError extends Schema.TaggedError<SqliteFamilyError>()('SqliteFamilyError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-  code: Schema.optional(Schema.String),
-  errcode: Schema.optional(Schema.Number),
-}) {}
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function databaseError(operation: SqliteFamilyError['operation'], cause: unknown): SqliteFamilyError {
-  const error = toError(cause) as Error & { code?: unknown; errcode?: unknown }
-  return new SqliteFamilyError({
-    operation,
-    cause: error,
-    message: error.message,
-    ...(typeof error.code === 'string' ? { code: error.code } : {}),
-    ...(typeof error.errcode === 'number' ? { errcode: error.errcode } : {}),
-  })
-}
-
-const sourceRows = Effect.fnUntraced(function* <A>(
-  path: string,
-  read: (db: SqliteDatabase) => A,
-): Effect.fn.Return<A, SqliteFamilyError> {
-  const readResult = yield* Effect.acquireUseRelease(
-    Effect.try({
-      try: () => openDatabase(path),
-      catch: cause => databaseError('open', cause),
-    }),
-    db => Effect.result(Effect.try({ try: () => read(db), catch: cause => databaseError('read', cause) })),
-    db => Effect.try({ try: () => db.close(), catch: cause => databaseError('close', cause) }),
-  )
-  if (Result.isFailure(readResult)) return yield* Effect.fail(readResult.failure)
-  return readResult.success
-})
-
-type SourceDatabase = { db: SqliteDatabase; closed: boolean }
-
-function closeSourceDatabase(source: SourceDatabase): Effect.Effect<void, SqliteFamilyError> {
-  return Effect.suspend(() => {
-    if (source.closed) return Effect.void
-    source.closed = true
-    return Effect.try({ try: () => source.db.close(), catch: cause => databaseError('close', cause) })
-  })
-}
-
 const LEGACY_MESSAGES_SQL = `WITH RECURSIVE session_tree(id) AS (
             SELECT id FROM session WHERE id = ?
             UNION
@@ -371,8 +337,9 @@ const LEGACY_HAS_SESSION_SQL = `SELECT id FROM session WHERE id = ?`
 
 const LEGACY_PROJECTION_SQL = `SELECT id, CAST(directory AS BLOB) AS directory, CAST(title AS BLOB) AS title, time_created FROM session WHERE time_archived IS NULL AND parent_id IS NULL ORDER BY time_created DESC`
 
-/// v2 has no part table — the walk returns whole rows, and content arrives
-/// inline inside each row's `data` blob. The ORDER BY is the tie-break chain:
+/// The walk returns whole rows; content arrives inline inside each row's `data`
+/// blob, or in `session_part` (below) on a DB past that migration. The ORDER
+/// BY is the tie-break chain:
 /// `time_created` alone is not unique across a forked session tree, and
 /// `session_id` + `seq` make the order total and stable across runs.
 ///
@@ -394,6 +361,24 @@ const V2_MESSAGES_SQL = `WITH RECURSIVE session_tree(id) AS (
           WHERE session_id IN (SELECT id FROM session_tree)
           ORDER BY time_created ASC, session_id ASC, seq ASC`
 
+/// The parts of the same walked tree, from the optional `session_part` table
+/// (OpenCode migration `20261029002625_session_part`). Ordered by message, then
+/// by `ordinal` — the order OpenCode itself rebuilds a message's content in.
+const V2_PARTS_SQL = `WITH RECURSIVE session_tree(id) AS (
+            SELECT id FROM session_v2 WHERE id = ?
+            UNION
+            SELECT child.id
+            FROM session_v2 child
+            JOIN session_tree parent ON child.parent_id = parent.id
+            WHERE child.time_archived IS NULL
+          )
+          SELECT message_id, type, CAST(data AS BLOB) AS data
+          FROM session_part
+          WHERE session_id IN (SELECT id FROM session_tree)
+          ORDER BY message_id ASC, ordinal ASC`
+
+const V2_PART_TABLE_PROBE_SQL = 'SELECT 1 AS one FROM session_part LIMIT 1'
+
 /// The 2.x generation's remaining statements, over the `session_v2` table.
 /// Same discipline as the 1.x block above: every table is named in the literal.
 const V2_SESSION_TOTALS_SQL = `SELECT cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, model_id FROM session_v2 WHERE id = ?`
@@ -403,30 +388,6 @@ const V2_SESSION_DIR_SQL = `SELECT CAST(directory AS BLOB) AS directory FROM ses
 const V2_HAS_SESSION_SQL = `SELECT id FROM session_v2 WHERE id = ?`
 
 const V2_PROJECTION_SQL = `SELECT id, CAST(directory AS BLOB) AS directory, CAST(title AS BLOB) AS title, time_created FROM session_v2 WHERE time_archived IS NULL AND parent_id IS NULL ORDER BY time_created DESC`
-
-/// Whether a table exists AND can be read, from a COMPLETE statement the
-/// generation supplied. It takes a finished statement rather than a table name
-/// precisely so this helper cannot grow the habit the old shared probe had: the
-/// name is nowhere in scope to be concatenated into a query.
-///
-/// A `SELECT 1 … LIMIT 1` rather than a bare `sqlite_master` lookup, for two
-/// reasons: a table can be listed while its btree is corrupt, and a generation
-/// owning it would then be selected and throw out of the unguarded parse loop;
-/// and one row costs the same on an empty table and a multi-million-row one,
-/// which `SELECT COUNT(*)` does not.
-///
-/// A locked DB is not an empty one. Swallowing the busy error here would mark a
-/// live-but-busy schema as absent, so the whole scan for this file would be
-/// recorded as an empty (fully scanned) period — hence the re-throw.
-function tableIsReadable(db: SqliteDatabase, statement: string): boolean {
-  try {
-    db.query<{ one: number }>(statement)
-    return true
-  } catch (err) {
-    if (isSqliteBusyError(err)) throw err
-    return false
-  }
-}
 
 function decodeRecord(value: unknown): Record<string, unknown> | null {
   const decoded = decodeObject(value)
@@ -443,12 +404,23 @@ function decodeRecord(value: unknown): Record<string, unknown> | null {
 /// so skipping it would undercount every compacted 2.x session. A compaction
 /// still `running` has no cost and no tokens, so the shared builder drops it on
 /// its own `allZero && !hasActivity` rule.
-export function v2RowsToLegacyShape(rows: readonly V2MessageRow[]): {
+///
+/// `partRows` are the `session_part` rows of the same walk, already in
+/// (`message_id`, `ordinal`) order. An assistant row that has part rows reads
+/// as those parts FOLLOWED BY whatever inline content it still holds — the order
+/// OpenCode itself rebuilds it in, so a message an older build wrote inline
+/// after the split loses nothing. A row with no part rows keeps its inline
+/// content, which is how every pre-migration message reads.
+export function v2RowsToLegacyShape(
+  rows: readonly V2MessageRow[],
+  partRows: readonly V2PartRow[] = [],
+): {
   messages: MessageRow[]
   partsByMsg: Map<string, PartData[]>
 } {
   const messages: MessageRow[] = []
   const partsByMsg = new Map<string, PartData[]>()
+  const storedContent = groupPartRowContent(partRows)
 
   for (const row of rows) {
     const decodedPayload = decodeOpenCodeJson(blobToText(row.data))
@@ -505,41 +477,64 @@ export function v2RowsToLegacyShape(rows: readonly V2MessageRow[]): {
       ...(Result.isFailure(decodedData) ? { decodedFailure: true } : {}),
     })
 
-    const parts: PartData[] = []
-    const content = payload['content']
-    if (Array.isArray(content)) {
-      for (const element of content) {
-        const contentRecord = decodeRecord(element)
-        if (!contentRecord) continue
-        const type = contentRecord['type']
-        const candidate =
-          type === 'tool'
-            ? { type, tool: contentRecord['name'], state: contentRecord['state'] }
-            : { type, text: contentRecord['text'] }
-        const decodedPart = decodePartValue(candidate)
-        if (
-          Result.isSuccess(decodedPart) &&
-          (decodedPart.success.type === 'text' ||
-            decodedPart.success.type === 'reasoning' ||
-            decodedPart.success.type === 'tool')
-        ) {
-          if (
-            decodedPart.success.type === 'tool' ||
-            (decodedPart.success.text && decodedPart.success.text.length > 0)
-          ) {
-            parts.push(
-              decodedPart.success.type === 'tool'
-                ? { ...decodedPart.success, state: { input: decodedPart.success.state?.input ?? {} } }
-                : decodedPart.success,
-            )
-          }
-        }
-      }
-    }
+    const inline = payload['content']
+    const inlineContent: readonly unknown[] = Array.isArray(inline) ? inline : []
+    const stored = row.type === 'assistant' ? storedContent.get(row.id) : undefined
+    const parts = contentToParts(stored ? [...stored, ...inlineContent] : inlineContent)
     if (parts.length > 0) partsByMsg.set(row.id, parts)
   }
 
   return { messages, partsByMsg }
+}
+
+/// Each `session_part` row's encoded content element, grouped by message in row
+/// order. The row's `type` column wins over any `type` inside `data`, as it
+/// does in OpenCode's own part decoding. Unreadable data is skipped, never
+/// thrown: one corrupt part costs that part, not the session.
+function groupPartRowContent(partRows: readonly V2PartRow[]): Map<string, unknown[]> {
+  const grouped = new Map<string, unknown[]>()
+  for (const partRow of partRows) {
+    const decodedData = decodeOpenCodeJson(blobToText(partRow.data))
+    if (Result.isFailure(decodedData)) continue
+    const record = decodeRecord(decodedData.success)
+    if (record === null) continue
+    const list = grouped.get(partRow.message_id) ?? []
+    list.push({ ...record, type: partRow.type })
+    grouped.set(partRow.message_id, list)
+  }
+  return grouped
+}
+
+/// 2.x assistant content elements, inline or from `session_part`, in the 1.x
+/// `PartData` shape the shared builder consumes: text, reasoning and tool only,
+/// empty text dropped, a tool's `state` narrowed to its `input`.
+function contentToParts(content: readonly unknown[]): PartData[] {
+  const parts: PartData[] = []
+  for (const element of content) {
+    const contentRecord = decodeRecord(element)
+    if (!contentRecord) continue
+    const type = contentRecord['type']
+    const candidate =
+      type === 'tool'
+        ? { type, tool: contentRecord['name'], state: contentRecord['state'] }
+        : { type, text: contentRecord['text'] }
+    const decodedPart = decodePartValue(candidate)
+    if (
+      Result.isSuccess(decodedPart) &&
+      (decodedPart.success.type === 'text' ||
+        decodedPart.success.type === 'reasoning' ||
+        decodedPart.success.type === 'tool')
+    ) {
+      if (decodedPart.success.type === 'tool' || (decodedPart.success.text && decodedPart.success.text.length > 0)) {
+        parts.push(
+          decodedPart.success.type === 'tool'
+            ? { ...decodedPart.success, state: { input: decodedPart.success.state?.input ?? {} } }
+            : decodedPart.success,
+        )
+      }
+    }
+  }
+  return parts
 }
 
 /// The family's 1.x generation: `session` / `message` / `part`, messages already
@@ -640,8 +635,12 @@ export const OPENCODE_FAMILY_1X: SqliteGeneration = {
   },
 }
 
-/// The family's 2.x generation: `session_v2` / `session_message`, no part table
-/// (content is inline), and rows shaped by `v2RowsToLegacyShape`. OpenCode 2.x
+/// The family's 2.x generation: `session_v2` / `session_message`, plus the
+/// OPTIONAL `session_part` table (OpenCode migration
+/// `20261029002625_session_part`), rows shaped by `v2RowsToLegacyShape`. The
+/// part table is read when it is readable and never required, so a 2.x DB that
+/// predates that migration stays available and reads its inline content. `partTable`
+/// stays `null` because it names a REQUIRED table. OpenCode 2.x
 /// freezes the 1.x tables at the upgrade, so a DB carries both generations at
 /// once — which is why the reader resolves per session, not per DB.
 export const OPENCODE_FAMILY_2X: SqliteGeneration = {
@@ -654,8 +653,16 @@ export const OPENCODE_FAMILY_2X: SqliteGeneration = {
       const decoded = decodeV2MessageRow(raw)
       return Result.isSuccess(decoded) ? [decoded.success] : []
     })
-    const shape = v2RowsToLegacyShape(rows)
-    return { ...shape, partRowCount: 0 }
+    // Probed per read rather than per DB: a DB past the migration that is still
+    // empty, or one that never ran it, reads inline content either way. A busy
+    // probe re-throws inside `tableIsReadable`, same as the availability probe.
+    const rawParts = tableIsReadable(db, V2_PART_TABLE_PROBE_SQL) ? db.query(V2_PARTS_SQL, [sessionId]) : []
+    const partRows = rawParts.flatMap(raw => {
+      const decoded = decodeV2PartRow(raw)
+      return Result.isSuccess(decoded) ? [decoded.success] : []
+    })
+    const shape = v2RowsToLegacyShape(rows, partRows)
+    return { ...shape, partRowCount: rawParts.length }
   },
   /// 2.x writes the same rollup columns on `session_v2`, so the fallback reads
   /// the same totals by the same field mapping. Same tolerance, same re-throw
@@ -699,8 +706,8 @@ export const OPENCODE_FAMILY_2X: SqliteGeneration = {
   projectSessions(db) {
     return db.query<SessionRow>(V2_PROJECTION_SQL)
   },
-  /// No part table to probe — content is inline in the message blob — so an
-  /// available 2.x generation reports nothing missing.
+  /// `session_part` is optional, so it is never reported missing: a 2.x DB that
+  /// predates that migration is still a fully readable generation.
   missingTables(db) {
     const missing: string[] = []
     if (!tableIsReadable(db, 'SELECT 1 AS one FROM session_v2 LIMIT 1')) missing.push('session_v2')
@@ -728,58 +735,48 @@ export function createSqliteSessionParser(
   pricing?: ScanPricing,
   context?: ProviderScanContext,
 ): SessionParser {
-  const signal = context?.signal
   const activePricing = context?.pricing ?? pricing ?? captureScanPricing(paths)
   const segments = source.path.split(':')
   const sessionId = segments[segments.length - 1]!
   const dbPath = segments.slice(0, -1).join(':')
+  const sqlite = makeProviderSqlite(config.providerName)
 
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           if (!isSqliteAvailable()) {
             reportProviderIssue(config.displayName, 'sqlite-unavailable')
             return Stream.empty
           }
 
-          const acquired = yield* Effect.acquireRelease(
-            Effect.try({ try: () => openDatabase(dbPath), catch: cause => databaseError('open', cause) }).pipe(
-              Effect.catchTag('SqliteFamilyError', error => {
-                if (error.operation === 'open') {
-                  reportProviderIssue(config.displayName, fileErrorCode(error.cause, 'db-open-failed'))
-                  return Effect.succeed(null)
-                }
-                return Effect.fail(error)
-              }),
-              Effect.map(db => (db ? { db, closed: false } : null)),
-            ),
-            source => (source ? closeSourceDatabase(source).pipe(Effect.orDie) : Effect.void),
+          const acquired = yield* sqlite.acquire(dbPath).pipe(
+            Effect.catchTag('ProviderDatabaseError', error => {
+              if (error.operation === 'open') {
+                reportProviderIssue(config.displayName, fileErrorCode(error.cause, 'db-open-failed'))
+                return Effect.succeed(null)
+              }
+              return Effect.fail(error)
+            }),
           )
           if (!acquired) return Stream.empty
           const db = acquired.db
 
-          const initialized = yield* checkScanAbort(signal).pipe(
-            Effect.andThen(
-              Effect.try({
-                try: () => {
-                  const available = availableGenerations(db, config.generations)
-                  if (available.length === 0) {
-                    warnUnrecognizedSchemaOnce(config.displayName, missingTables(db, config.generations))
-                    return null
-                  }
-                  const generation = generationForSession(db, sessionId, available)
-                  const sessionDir = generation.readSessionDirectory(db, sessionId)
-                  const normalized = generation.normalizeMessages(db, sessionId)
-                  return { generation, sessionDir, ...normalized }
-                },
-                catch: cause => databaseError('read', cause),
-              }),
-            ),
-            Effect.catch(error => closeSourceDatabase(acquired).pipe(Effect.andThen(Effect.fail(error)))),
-          )
-          if (!initialized) return Stream.fromEffectDrain(closeSourceDatabase(acquired))
+          const initialized = yield* Effect.try({
+            try: () => {
+              const available = availableGenerations(db, config.generations)
+              if (available.length === 0) {
+                warnUnrecognizedSchemaOnce(config.displayName, missingTables(db, config.generations))
+                return null
+              }
+              const generation = generationForSession(db, sessionId, available)
+              const sessionDir = generation.readSessionDirectory(db, sessionId)
+              const normalized = generation.normalizeMessages(db, sessionId)
+              return { generation, sessionDir, ...normalized }
+            },
+            catch: cause => sqlite.error('read', cause),
+          }).pipe(Effect.catch(error => sqlite.closeOwned(acquired).pipe(Effect.andThen(Effect.fail(error)))))
+          if (!initialized) return Stream.fromEffectDrain(sqlite.closeOwned(acquired))
 
           const currentUserMessageBySession = new Map<string, string>()
           let yieldCount = 0
@@ -789,7 +786,6 @@ export function createSqliteSessionParser(
             Stream.mapEffect(
               msg =>
                 Effect.gen(function* () {
-                  yield* checkScanAbort(signal)
                   let decodedValue: unknown = undefined
                   let role: string
                   if (msg.decodedData) {
@@ -860,7 +856,6 @@ export function createSqliteSessionParser(
                       }),
                     catch: toError,
                   })
-                  yield* checkScanAbort(signal)
                   if (Result.isFailure(callResult)) {
                     parseFailCount++
                     seenKeys.add(dedupKey)
@@ -882,13 +877,11 @@ export function createSqliteSessionParser(
 
           const fallbackStream = Stream.unwrap(
             Effect.gen(function* () {
-              yield* checkScanAbort(signal)
               if (yieldCount === 0 && initialized.messages.length > 0) {
                 const sessionTokens = yield* Effect.try({
                   try: () => initialized.generation.readSessionTotals(db, sessionId),
-                  catch: cause => databaseError('read', cause),
+                  catch: cause => sqlite.error('read', cause),
                 })
-                yield* checkScanAbort(signal)
                 if (sessionTokens && (sessionTokens.cost > 0 || sessionTokens.input > 0 || sessionTokens.output > 0)) {
                   const dedupKey = `${config.providerName}:${sessionId}:session-level`
                   if (!seenKeys.has(dedupKey)) {
@@ -912,7 +905,6 @@ export function createSqliteSessionParser(
                       try: () => parseTimestamp(initialized.messages[0]!.time_created),
                       catch: toError,
                     })
-                    yield* checkScanAbort(signal)
                     const call: ParsedProviderCall = {
                       provider: config.providerName,
                       model,
@@ -953,10 +945,10 @@ export function createSqliteSessionParser(
           // scope finalizer is the fallback for early stop or interruption.
           return Stream.concat(
             Stream.concat(messageStream, fallbackStream),
-            Stream.fromEffectDrain(closeSourceDatabase(acquired)),
+            Stream.fromEffectDrain(sqlite.closeOwned(acquired)),
           ).pipe(
             Stream.catch(error =>
-              Stream.fromEffect(closeSourceDatabase(acquired).pipe(Effect.andThen(Effect.fail(error)))),
+              Stream.fromEffect(sqlite.closeOwned(acquired).pipe(Effect.andThen(Effect.fail(error)))),
             ),
           )
         }),
@@ -995,28 +987,28 @@ function projectAvailableGenerations(db: SqliteDatabase, available: readonly Sql
 
 export const discoverSqliteSessionsEffect = Effect.fnUntraced(function* (
   config: SqliteProviderConfig,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
   if (!isSqliteAvailable()) return []
-  const entries = yield* scanIo(() => readdir(config.dbDir), context?.signal).pipe(
+  const entries = yield* scanIo(() => readdir(config.dbDir)).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
   )
   const dbPaths = entries
     .filter(file => file.startsWith(config.dbFilePrefix) && file.endsWith('.db'))
     .map(file => join(config.dbDir, file))
   const sessions: SessionSource[] = []
+  const sqlite = makeProviderSqlite(config.providerName)
 
   for (const dbPath of dbPaths) {
-    yield* checkScanAbort(context?.signal)
-    const rows = yield* sourceRows(dbPath, db => {
-      const available = availableGenerations(db, config.generations)
-      return available.length === 0 ? [] : projectAvailableGenerations(db, available)
-    }).pipe(
-      Effect.catchTag('SqliteFamilyError', error =>
-        error.operation === 'close' ? Effect.fail(toError(error.cause)) : Effect.succeed([]),
-      ),
-    )
-    yield* checkScanAbort(context?.signal)
+    const rows = yield* sqlite
+      .withDatabase(dbPath, db => {
+        const available = availableGenerations(db, config.generations)
+        return available.length === 0 ? [] : projectAvailableGenerations(db, available)
+      })
+      .pipe(
+        Effect.catchTag('ProviderDatabaseError', error =>
+          error.operation === 'close' ? Effect.fail(toError(error.cause)) : Effect.succeed([]),
+        ),
+      )
     for (const row of rows) {
       const dir = blobToText(row.directory)
       const title = blobToText(row.title)

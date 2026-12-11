@@ -2,23 +2,23 @@ import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { describe, expect, it } from 'vitest'
 
 import {
-  selectSettingsGroupAtom,
-  selectSettingsPaneAtom,
-  settingsDialogAtom,
-} from '@/renderer/features/settings/dialog-atoms.js'
-import { SETTINGS_PANES } from '@/renderer/features/settings/dialog-navigation.js'
-import {
-  effectiveMergeMethod,
   forgeStatus,
   gitSummary,
   gitTone,
   isAccountRevealed,
 } from '@/renderer/features/settings/source-control-state.js'
-import { projectSources } from '@/renderer/features/workspace/project-browse-state.js'
+import { projectSources } from '@/renderer/features/workspace/projects/project-browse-state.js'
 import {
   decodeSourceControlPreferences,
   DEFAULT_SOURCE_CONTROL_PREFERENCES,
+  effectiveMergeMethod,
 } from '@/renderer/features/workspace/source-control-preferences.js'
+import {
+  selectSettingsGroupAtom,
+  selectSettingsPaneAtom,
+  settingsDialogAtom,
+} from '@/renderer/platform/atoms/settings-dialog-atoms.js'
+import { SETTINGS_PANES } from '@/renderer/platform/lib/settings-dialog-navigation.js'
 import type { ForgeCliState } from '@/shared/rpc/source-control.js'
 import { forgeDefinition } from '@/shared/schemas/forges.js'
 

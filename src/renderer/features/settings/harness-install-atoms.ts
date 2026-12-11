@@ -3,8 +3,8 @@ import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
 import { runHarnessCommand } from '@/renderer/features/settings/harness-command'
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import type {
   HarnessInstallCancelInput,
   HarnessInstallDriverInput,
@@ -15,12 +15,12 @@ export const harnessInstallKey = (request: HarnessInstallDriverInput) => `harnes
 
 export function createHarnessInstallAtoms(client: typeof ApplicationClient = ApplicationClient) {
   /** The Managed Runtime install state of one driver. */
-  const stateQuery = createRpcQuerySlot({
+  const stateSlot = createRpcQuerySlot({
     key: harnessInstallKey,
     query: (request: HarnessInstallDriverInput, selectionId) =>
       client.query('harnessInstall:state', request, { serializationKey: selectionId }),
   })
-  const refresh = (registry: AtomRegistry.AtomRegistry) => registry.set(stateQuery.refreshAtom, undefined)
+  const refresh = (registry: AtomRegistry.AtomRegistry) => registry.set(stateSlot.refreshAtom, undefined)
 
   const startHarnessInstall = (registry: AtomRegistry.AtomRegistry, request: HarnessInstallDriverInput) =>
     runHarnessCommand(
@@ -49,17 +49,17 @@ export function createHarnessInstallAtoms(client: typeof ApplicationClient = App
 
   /** Written by the app lifecycle on `HarnessInstallChanged`; re-reads the state query. */
   const harnessInstallChangedAtom = Atom.writable(
-    get => get(stateQuery.resultAtom),
-    (context, _state: HarnessInstallState) => context.set(stateQuery.refreshAtom, undefined),
+    get => get(stateSlot.resultAtom),
+    (context, _state: HarnessInstallState) => context.set(stateSlot.refreshAtom, undefined),
   )
 
-  return { stateQuery, startHarnessInstall, cancelHarnessInstall, removeHarnessInstall, harnessInstallChangedAtom }
+  return { stateSlot, startHarnessInstall, cancelHarnessInstall, removeHarnessInstall, harnessInstallChangedAtom }
 }
 
 const defaultHarnessInstallAtoms = createHarnessInstallAtoms()
 
 export const {
-  stateQuery: harnessInstallStateQuery,
+  stateSlot: harnessInstallStateSlot,
   startHarnessInstall,
   cancelHarnessInstall,
   removeHarnessInstall,

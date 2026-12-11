@@ -13,8 +13,8 @@ export const GatewayReportsLive = Layer.effect(
     const env = yield* Env
     return GatewayReports.of({
       enabled: env.vercelGatewayApiKey !== null,
-      getReport: (range, signal) =>
-        fetchVercelGatewayReportEffect(range, signal).pipe(
+      getReport: range =>
+        fetchVercelGatewayReportEffect(range).pipe(
           Effect.provideService(HttpFetch, http),
           Effect.provideService(Env, env),
         ),

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { Effect, Stream } from 'effect'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 const reads = vi.hoisted(() => ({
   home: '',
@@ -45,7 +45,7 @@ import {
 } from '../src/infrastructure/provider-adapters/devin.js'
 import { createKiroProvider, createKiroScanReads, KiroScanReads } from '../src/infrastructure/provider-adapters/kiro.js'
 import type { Provider, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
+import { describe, expect, it } from './support/effect.js'
 
 let root = ''
 
@@ -171,34 +171,29 @@ describe('per-scan provider read capabilities', () => {
     expect(reads.paths.filter(path => path === companionPath)).toHaveLength(2)
   })
 
-  it('checks abort before a cached Devin lookup', async () => {
-    const { configPath } = writeDevinFixtures()
-    const controller = new AbortController()
-    const scanReads = await Effect.runPromise(createDevinScanReads(controller.signal))
+  it.effect('drains a pending Kiro companion read before the scan interruption completes', () =>
+    Effect.gen(function* () {
+      const companionPath = join(root, 'pending.json')
+      writeFileSync(companionPath, JSON.stringify({ session_id: 'pending' }))
+      reads.pendingPath = companionPath
+      let markStarted!: () => void
+      const started = new Promise<void>(resolve => {
+        markStarted = resolve
+      })
+      reads.readStarted = markStarted
+      const scanReads = yield* createKiroScanReads()
+      const lookup = yield* Effect.forkChild(scanReads.readCompanionRecord(companionPath))
 
-    await Effect.runPromise(scanReads.readCostFactor(configPath))
-    controller.abort()
-    await expect(Effect.runPromise(scanReads.readCostFactor(configPath))).rejects.toBeInstanceOf(ScanAbortedError)
-    expect(reads.paths.filter(path => path === configPath)).toHaveLength(1)
-  })
+      yield* Effect.promise(() => started)
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(lookup), { startImmediately: true })
+      expect(interruption.pollUnsafe()).toBeUndefined()
+      expect(lookup.pollUnsafe()).toBeUndefined()
+      reads.releaseRead?.()
+      yield* Fiber.join(interruption)
 
-  it('drains a pending Kiro companion read before reporting scan abort', async () => {
-    const companionPath = join(root, 'pending.json')
-    writeFileSync(companionPath, JSON.stringify({ session_id: 'pending' }))
-    reads.pendingPath = companionPath
-    let markStarted!: () => void
-    const started = new Promise<void>(resolve => {
-      markStarted = resolve
-    })
-    reads.readStarted = markStarted
-    const controller = new AbortController()
-    const scanReads = await Effect.runPromise(createKiroScanReads(controller.signal))
-    const lookup = Effect.runPromise(scanReads.readCompanionRecord(companionPath))
-
-    await started
-    controller.abort()
-    reads.releaseRead?.()
-    await expect(lookup).rejects.toBeInstanceOf(ScanAbortedError)
-    expect(reads.paths.filter(path => path === companionPath)).toHaveLength(1)
-  })
+      const exit = yield* Fiber.await(lookup)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(reads.paths.filter(path => path === companionPath)).toHaveLength(1)
+    }),
+  )
 })

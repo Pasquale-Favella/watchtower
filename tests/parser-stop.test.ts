@@ -3,10 +3,11 @@ import { join } from 'node:path'
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Stream from 'effect/Stream'
 import * as TestClock from 'effect/testing/TestClock'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 const hooks = vi.hoisted(() => ({
   cache: undefined as unknown,
@@ -86,14 +87,15 @@ vi.mock('../src/infrastructure/ingestion/cache-refresh-lock.js', async () => {
   }
 })
 
+import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
-import { captureScanPricing } from '../src/infrastructure/pricing/models.js'
 import { clearSessionCache, parseAllSessionsEffect } from '../src/infrastructure/ingestion/parser.js'
+import { captureScanPricing } from '../src/infrastructure/pricing/models.js'
 import type { Provider } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import type { CachedFile, SessionCache } from '../src/shared/schemas/session-cache.js'
 import { runParseAllSessionsForTest } from './fixtures/parser-effects.js'
+import { describe, expect, it } from './support/effect.js'
 
 const source = (provider: string, path: string) => ({ provider, path, project: 'test-project' })
 
@@ -241,10 +243,8 @@ describe('parser cooperative stop', () => {
           ),
       }),
     })
-    const controller = new AbortController()
     const abort = new ScanAbortedError({ message: 'scan aborted' })
     const onDelta = vi.fn(async () => {
-      controller.abort(abort)
       throw abort
     })
     vi.stubEnv('WATCHTOWER_PROGRESS', '1')
@@ -253,9 +253,7 @@ describe('parser cooperative stop', () => {
       .mockImplementation((() => true) as typeof process.stderr.write)
 
     try {
-      await expect(
-        runParseAllSessionsForTest(undefined, undefined, onDelta, undefined, controller.signal),
-      ).rejects.toBe(abort)
+      await expect(runParseAllSessionsForTest(undefined, undefined, onDelta)).rejects.toBe(abort)
 
       expect(hooks.parserCreated).toHaveBeenCalledOnce()
       expect(onDelta).toHaveBeenCalledOnce()
@@ -311,16 +309,12 @@ describe('parser cooperative stop', () => {
       yield JSON.stringify({ type: 'user', uuid: 'new-entry' })
     })
     const prior = structuredClone(cache.providers.claude?.files[filePath])
-    const controller = new AbortController()
     const abort = new ScanAbortedError({ message: 'scan aborted during publication' })
     const onDelta = vi.fn(async () => {
-      controller.abort(abort)
       throw abort
     })
 
-    await expect(runParseAllSessionsForTest(undefined, undefined, onDelta, undefined, controller.signal)).rejects.toBe(
-      abort,
-    )
+    await expect(runParseAllSessionsForTest(undefined, undefined, onDelta)).rejects.toBe(abort)
 
     expect(onDelta).toHaveBeenCalledOnce()
     expect(cache.providers.claude?.files[filePath]).toEqual(prior)
@@ -328,46 +322,51 @@ describe('parser cooperative stop', () => {
     expect(hooks.saveCache).not.toHaveBeenCalled()
   })
 
-  it('drains a pending Claude delta callback before restoring a replaced cache entry', async () => {
-    const projectDir = '/test/claude-project'
-    const filePath = join(projectDir, 'one.jsonl')
-    const cache = makeCache('claude', [filePath])
-    hooks.cache = cache
-    hooks.discovered.mockResolvedValue([source('claude', projectDir)])
-    hooks.fingerprint.mockResolvedValue({ dev: 2, ino: 2, mtimeMs: 2, sizeBytes: 2 })
-    hooks.readdir.mockImplementation(async (path: string) => (path === projectDir ? ['one.jsonl'] : []))
-    hooks.readLines.mockImplementation(async function* () {
-      yield JSON.stringify({ type: 'user', sessionId: 'new-entry' })
-    })
-    const prior = structuredClone(cache.providers.claude?.files[filePath])
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted during pending publication' })
-    let entered!: () => void
-    let release!: () => void
-    const callbackStarted = new Promise<void>(resolve => (entered = resolve))
-    const callbackGate = new Promise<void>(resolve => (release = resolve))
-    const onDelta = vi.fn(async () => {
-      cache.providers.claude!.files[filePath] = { ...priorFile, failed: true }
-      entered()
-      await callbackGate
-    })
+  it.live('drains a pending Claude delta callback before interruption restores a replaced cache entry', () =>
+    Effect.gen(function* () {
+      const projectDir = '/test/claude-project'
+      const filePath = join(projectDir, 'one.jsonl')
+      const cache = makeCache('claude', [filePath])
+      hooks.cache = cache
+      hooks.discovered.mockResolvedValue([source('claude', projectDir)])
+      hooks.fingerprint.mockResolvedValue({ dev: 2, ino: 2, mtimeMs: 2, sizeBytes: 2 })
+      hooks.readdir.mockImplementation(async (path: string) => (path === projectDir ? ['one.jsonl'] : []))
+      hooks.readLines.mockImplementation(async function* () {
+        yield JSON.stringify({ type: 'user', sessionId: 'new-entry' })
+      })
+      const prior = structuredClone(cache.providers.claude?.files[filePath])
+      let entered!: () => void
+      let release!: () => void
+      const callbackStarted = new Promise<void>(resolve => (entered = resolve))
+      const callbackGate = new Promise<void>(resolve => (release = resolve))
+      const settled = vi.fn()
+      const onDelta = vi.fn(() =>
+        ownedPendingDelta(
+          callbackGate,
+          () => {
+            cache.providers.claude!.files[filePath] = { ...priorFile, failed: true }
+            entered()
+          },
+          () => undefined,
+          settled,
+        ),
+      )
 
-    const scan = runParseAllSessionsForTest(undefined, undefined, onDelta, undefined, controller.signal)
-    await callbackStarted
-    controller.abort(abort)
-    let settled = false
-    void scan.then(
-      () => (settled = true),
-      () => (settled = true),
-    )
-    await Promise.resolve()
-    expect(settled).toBe(false)
-    release()
+      const scan = yield* Effect.forkChild(withParserServices(parseAllSessionsEffect(undefined, undefined, onDelta)))
+      yield* Effect.promise(() => callbackStarted)
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(scan), { startImmediately: true })
+      expect(interruption.pollUnsafe()).toBeUndefined()
+      expect(scan.pollUnsafe()).toBeUndefined()
+      release()
+      yield* Fiber.join(interruption)
 
-    await expect(scan).rejects.toBe(abort)
-    expect(cache.providers.claude?.files[filePath]).toEqual(prior)
-    expect(hooks.saveCache).not.toHaveBeenCalled()
-  })
+      const exit = yield* Fiber.await(scan)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(settled).toHaveBeenCalledOnce()
+      expect(cache.providers.claude?.files[filePath]).toEqual(prior)
+      expect(hooks.saveCache).not.toHaveBeenCalled()
+    }),
+  )
 
   it('restores the original Claude entry after fiber interruption drains delta publication', async () => {
     const projectDir = '/test/claude-project'
@@ -422,24 +421,29 @@ describe('parser cooperative stop', () => {
     expect(hooks.saveCache).not.toHaveBeenCalled()
   })
 
-  it('normalizes a provider factory failure during stop to the scan cancellation error', async () => {
-    const path = '/test/one.session'
-    const cache = makeCache('test-provider', [path])
-    hooks.cache = cache
-    hooks.discovered.mockResolvedValue([source('test-provider', path)])
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    hooks.getProvider.mockImplementation(async () => {
-      controller.abort(abort)
-      throw new Error('provider load failed during stop')
-    })
+  it.live('leaves the cache untouched when interrupted during provider load', () =>
+    Effect.gen(function* () {
+      const path = '/test/one.session'
+      const cache = makeCache('test-provider', [path])
+      hooks.cache = cache
+      hooks.discovered.mockResolvedValue([source('test-provider', path)])
+      let loading!: () => void
+      const providerLoading = new Promise<void>(resolve => (loading = resolve))
+      hooks.getProvider.mockImplementation(() => {
+        loading()
+        return new Promise(() => undefined)
+      })
 
-    await expect(
-      runParseAllSessionsForTest(undefined, undefined, undefined, undefined, controller.signal),
-    ).rejects.toBe(abort)
-    expect(cache.providers['test-provider']?.files[path]).toEqual(priorFile)
-    expect(hooks.saveCache).not.toHaveBeenCalled()
-  })
+      const scan = yield* Effect.forkChild(withParserServices(parseAllSessionsEffect()))
+      yield* Effect.promise(() => providerLoading)
+      yield* Fiber.interrupt(scan)
+
+      const exit = yield* Fiber.await(scan)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(cache.providers['test-provider']?.files[path]).toEqual(priorFile)
+      expect(hooks.saveCache).not.toHaveBeenCalled()
+    }),
+  )
 
   it('forwards the same scan context to discovery and provider factories', async () => {
     const path = '/test/context.session'
@@ -458,15 +462,14 @@ describe('parser cooperative stop', () => {
       discoverSessionsEffect: () => Effect.succeed([]),
       createSessionParser: factory,
     })
-    const controller = new AbortController()
     const pricing = captureScanPricing()
     const services = { gatewayEnabled: true, fetchGatewayReport: vi.fn(() => Effect.succeed([])), pricing }
     const onDelta = vi.fn()
 
-    await runParseAllSessionsForTest(undefined, undefined, onDelta, undefined, controller.signal, services)
+    await runParseAllSessionsForTest(undefined, undefined, onDelta, undefined, services)
 
     const context = hooks.discovered.mock.calls[0][2]
-    expect(context).toEqual({ ...services, signal: controller.signal })
+    expect(context).toEqual(services)
     expect(context.fetchGatewayReport).toBe(services.fetchGatewayReport)
     expect(factory).toHaveBeenCalledOnce()
     expect(factory.mock.calls[0][3]).toBe(context)
@@ -818,15 +821,10 @@ describe('parser cooperative stop', () => {
         parseStream,
       }),
     })
-    const controller = new AbortController()
     let interruptedExit!: import('effect/Exit').Exit<unknown, unknown>
     await Effect.runPromise(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(
-          withParserServices(
-            parseAllSessionsEffect(undefined, undefined, undefined, undefined, controller.signal, {}, stop),
-          ),
-        )
+        const fiber = yield* Effect.forkChild(withParserServices(parseAllSessionsEffect()))
         yield* Effect.promise(() => started)
         yield* Fiber.interrupt(fiber)
         interruptedExit = yield* Fiber.await(fiber)

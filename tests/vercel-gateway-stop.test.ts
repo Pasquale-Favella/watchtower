@@ -1,20 +1,21 @@
 import { createServer, type Server } from 'node:http'
 
 import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as Stream from 'effect/Stream'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import type { DateRange } from '../src/core/domain/observations/types.js'
 import { GatewayReports } from '../src/core/ports/gateway-reports.js'
 import { Env } from '../src/infrastructure/config/environment.js'
-import { GatewayReportsLive } from '../src/infrastructure/services/gateway-reports-live.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import { vercelGateway } from '../src/infrastructure/provider-adapters/vercel-gateway.js'
-import { abortedScanError, ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { DateRange } from '../src/core/domain/observations/types.js'
+import { GatewayReportsLive } from '../src/infrastructure/services/gateway-reports-live.js'
 import { deferred } from './helpers/deferred.js'
 
 const RANGE: DateRange = {
@@ -42,6 +43,7 @@ function localFetch(serverUrl: string) {
   let requestSettled = false
   let bodySettled = false
   const bodyStarted = deferred<undefined>()
+  const requestFinished = deferred<undefined>()
   const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
     calls += 1
     try {
@@ -75,6 +77,7 @@ function localFetch(serverUrl: string) {
       return new Response(body, { status: response.status, headers: response.headers })
     } finally {
       requestSettled = true
+      requestFinished.resolve(undefined)
     }
   }) as typeof fetch
   return {
@@ -83,6 +86,7 @@ function localFetch(serverUrl: string) {
     requestSettled: () => requestSettled,
     bodySettled: () => bodySettled,
     bodyStarted: bodyStarted.promise,
+    requestFinished: requestFinished.promise,
   }
 }
 
@@ -91,36 +95,33 @@ function gatewayRuntime(fetchImpl: typeof fetch): ManagedRuntime.ManagedRuntime<
   return ManagedRuntime.make(GatewayReportsLive.pipe(Layer.provideMerge(dependencies)))
 }
 
-function expectFailure(exit: Exit.Exit<unknown, unknown>, expected: unknown): void {
-  expect(Exit.isFailure(exit)).toBe(true)
-  if (Exit.isFailure(exit)) {
-    expect(exit.cause.reasons.filter(Cause.isFailReason).map(reason => reason.error)).toContain(expected)
-  }
+function expectInterrupted(exit: Exit.Exit<unknown, unknown>): void {
+  expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
 }
 
-function parserNext(
+/** Forks the Gateway parser on the runtime; interrupting the returned fiber stops the scan. */
+function forkParser(
   runtime: ManagedRuntime.ManagedRuntime<GatewayReports, never>,
-  signal: AbortSignal,
   seenKeys: Set<string>,
-): Promise<Exit.Exit<unknown, unknown>> {
-  return runtime.runPromise(GatewayReports, { signal }).then(reports => {
-    const parser = vercelGateway.createSessionParser(
-      { path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' },
-      seenKeys,
-      RANGE,
-      {
-        signal,
-        gatewayEnabled: true,
-        fetchGatewayReport: (range, requestSignal) => reports.getReport(range, requestSignal),
-      },
-    )
-    if (!parser.parseStream) throw new Error('Expected the native Gateway parser stream')
-    return runtime.runPromiseExit(Stream.runCollect(parser.parseStream()))
-  })
+): { fiber: Fiber.Fiber<unknown, unknown>; exit: Promise<Exit.Exit<unknown, unknown>> } {
+  const fiber = runtime.runFork(
+    Effect.gen(function* () {
+      const reports = yield* GatewayReports
+      const parser = vercelGateway.createSessionParser(
+        { path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' },
+        seenKeys,
+        RANGE,
+        { gatewayEnabled: true, fetchGatewayReport: range => reports.getReport(range) },
+      )
+      if (!parser.parseStream) throw new Error('Expected the native Gateway parser stream')
+      return yield* Stream.runCollect(parser.parseStream())
+    }),
+  )
+  return { fiber, exit: new Promise(resolve => fiber.addObserver(resolve)) }
 }
 
 describe('Vercel Gateway stop ownership', () => {
-  it('drains the native request before parser rejection and closes the remote connection', async () => {
+  it('cancels the native request on interruption and closes the remote connection', async () => {
     const requestStarted = deferred<undefined>()
     const socketFinished = deferred<undefined>()
     let socketClosed = false
@@ -135,14 +136,14 @@ describe('Vercel Gateway stop ownership', () => {
 
     const fetcher = localFetch(serverUrl)
     const runtime = gatewayRuntime(fetcher.fetch)
-    const controller = new AbortController()
-    const abort = abortedScanError()
     const seenKeys = new Set<string>()
+    const { fiber, exit } = forkParser(runtime, seenKeys)
     try {
-      const pending = parserNext(runtime, controller.signal, seenKeys)
       await requestStarted.promise
-      controller.abort(abort)
-      expectFailure(await pending, abort)
+      fiber.interruptUnsafe()
+      expectInterrupted(await exit)
+      // Interruption aborts the HttpClient request; the native fetch settles with that abort.
+      await fetcher.requestFinished
       expect(fetcher.requestSettled()).toBe(true)
       await socketFinished.promise
       expect(socketClosed).toBe(true)
@@ -150,13 +151,13 @@ describe('Vercel Gateway stop ownership', () => {
       expect(seenKeys.size).toBe(0)
       expect(takeQueuedLogRecords()).toEqual([])
     } finally {
-      controller.abort()
+      fiber.interruptUnsafe()
       await runtime.dispose()
       await closeServer(server)
     }
   })
 
-  it('aborts and drains a streaming JSON body without yielding or deduplicating a partial report', async () => {
+  it('cancels and drains a streaming JSON body on interruption without yielding or deduplicating a partial report', async () => {
     const headersSent = deferred<undefined>()
     const responseEnded = deferred<undefined>()
     let writesAfterClose = 0
@@ -181,15 +182,13 @@ describe('Vercel Gateway stop ownership', () => {
     const serverUrl = await listen(server)
     const fetcher = localFetch(serverUrl)
     const runtime = gatewayRuntime(fetcher.fetch)
-    const controller = new AbortController()
-    const abort = abortedScanError()
     const seenKeys = new Set<string>()
+    const { fiber, exit } = forkParser(runtime, seenKeys)
     try {
-      const pending = parserNext(runtime, controller.signal, seenKeys)
       await headersSent.promise
       await fetcher.bodyStarted
-      controller.abort(abort)
-      expectFailure(await pending, abort)
+      fiber.interruptUnsafe()
+      expectInterrupted(await exit)
       expect(fetcher.bodySettled()).toBe(true)
       await responseEnded.promise
       expect(socketClosed).toBe(true)
@@ -198,7 +197,7 @@ describe('Vercel Gateway stop ownership', () => {
       expect(seenKeys.size).toBe(0)
       expect(takeQueuedLogRecords()).toEqual([])
     } finally {
-      controller.abort()
+      fiber.interruptUnsafe()
       await runtime.dispose()
       await closeServer(server)
     }
@@ -232,7 +231,7 @@ describe('Vercel Gateway stop ownership', () => {
         RANGE,
         {
           gatewayEnabled: true,
-          fetchGatewayReport: (range, signal) => reports.getReport(range, signal),
+          fetchGatewayReport: range => reports.getReport(range),
         },
       )
       if (!parser.parseStream) throw new Error('Expected the native Gateway parser stream')
@@ -254,9 +253,7 @@ describe('Vercel Gateway stop ownership', () => {
     }
   })
 
-  it('waits for an uncooperative fetch to drain and preserves the typed stop error', async () => {
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'stop now' })
+  it('finishes interruption without waiting for a fetch that ignores its abort signal', async () => {
     const started = deferred<undefined>()
     const drained = deferred<Response>()
     const runtime = gatewayRuntime((async () => {
@@ -264,26 +261,13 @@ describe('Vercel Gateway stop ownership', () => {
       return drained.promise
     }) as typeof fetch)
     const seenKeys = new Set<string>()
+    const { fiber, exit } = forkParser(runtime, seenKeys)
     try {
-      const pending = parserNext(runtime, controller.signal, seenKeys)
-      const settled = { value: false }
-      void pending.then(
-        () => {
-          settled.value = true
-        },
-        () => {
-          settled.value = true
-        },
-      )
       await started.promise
-      controller.abort(abort)
-      await Promise.resolve(undefined)
-      expect(settled.value).toBe(false)
-      drained.reject(new Error('reader closed'))
-      expectFailure(await pending, abort)
+      fiber.interruptUnsafe()
+      expectInterrupted(await exit)
       expect(seenKeys.size).toBe(0)
     } finally {
-      controller.abort()
       drained.reject(new Error('test cleanup'))
       await runtime.dispose()
     }

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 
-import { LoadingRegion, SkeletonCode, SkeletonLines } from '@/renderer/components/skeletons'
+import { LoadingRegion, SkeletonCode, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import {
   DropdownMenu,
@@ -27,8 +27,8 @@ import type { CheckoutEditor } from '@/shared/rpc/checkout-navigation.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
-import { useMarkdownImageLoader } from '../markdown-navigation-hooks.js'
-import type { WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import { useMarkdownImageLoader } from '../conversation/markdown-navigation-hooks.js'
+import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { ExplorerPane } from './ExplorerPane.js'
 import { renderedFileKind } from './file-preview-kind.js'
 import { extendedFilePreviewKind } from './file-previews/preview-types.js'
@@ -54,7 +54,6 @@ const EDITORS: readonly { readonly value: CheckoutEditor; readonly label: string
 
 export interface FilesTabProps {
   readonly scope: CheckoutScope
-  readonly revision: number
   readonly onReferencePath: (path: string) => void
   readonly onOpenFile?: ((path: string) => void) | undefined
   readonly selectedPath?: string | null | undefined
@@ -120,9 +119,9 @@ interface ViewerProps extends FilePanelProps {
 
 /** Breadcrumbs and file actions share the subheader, leaving the code the full content height. */
 export function FileViewer(props: ViewerProps): React.JSX.Element {
-  const { scope, path, revision } = props
+  const { scope, path } = props
   const viewingFolder = (props.folder !== null && props.folder !== undefined) || path === null
-  const file = useCheckoutFileContent(scope, viewingFolder ? null : path, revision)
+  const file = useCheckoutFileContent(scope, viewingFolder ? null : path)
   const edit = useFileEditSession(scope, path, file.data)
   const loadImage = useMarkdownImageLoader(scope)
   const navigation = useCheckoutNavigation(scope, path)
@@ -157,7 +156,6 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
       <div className="border-border flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
         <FileBreadcrumbs
           scope={scope}
-          revision={revision}
           path={props.folder ?? path ?? ''}
           folder={viewingFolder}
           onNavigateFolder={props.onNavigateFolder ?? (() => {})}

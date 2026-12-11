@@ -1,9 +1,10 @@
-import { Cause, Effect, Exit, Option, Stream } from 'effect'
+import { Effect, Option, Stream } from 'effect'
 import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { createOpenDesignProvider } from '../src/infrastructure/provider-adapters/open-design.js'
 import type {
@@ -12,8 +13,6 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 let root = ''
@@ -53,9 +52,9 @@ async function collect(parser: SessionParser): Promise<ParsedProviderCall[]> {
   return [...(await Effect.runPromise(Stream.runCollect(parserStream(parser)())))]
 }
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal) {
+function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Open Design provider did not expose native discovery')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 describe('Open Design native discovery', () => {
@@ -108,16 +107,6 @@ describe('Open Design native discovery', () => {
       { path: join(runDir, 'events.jsonl'), project: 'environment-root', provider: 'open-design' },
     ])
     await expect(Effect.runPromise(nativeDiscovery(createOpenDesignProvider('')))).resolves.toEqual([])
-  })
-
-  it('preserves the caller abort reason before filesystem IO', async () => {
-    const aborted = new ScanAbortedError({ message: 'stop Open Design discovery' })
-    const controller = new AbortController()
-    controller.abort(aborted)
-
-    await expect(Effect.runPromise(nativeDiscovery(createOpenDesignProvider(root), controller.signal))).rejects.toBe(
-      aborted,
-    )
   })
 })
 
@@ -233,33 +222,5 @@ describe('Open Design native parser stream', () => {
       done: false,
       value: { model: 'context-model', costUSD: 41 },
     })
-  })
-
-  it('preserves the exact abort reason when parsing has already started', async () => {
-    const path = join(root, 'namespace', 'run-one', 'events.jsonl')
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(
-      path,
-      [
-        JSON.stringify({ event: 'start', data: { model: 'model' } }),
-        event({ id: 'first' }),
-        event({ id: 'second' }),
-      ].join('\n'),
-    )
-    const aborted = new ScanAbortedError({ message: 'stop Open Design parse' })
-    const controller = new AbortController()
-    const parser = createOpenDesignProvider(root).createSessionParser(source(path), new Set(), undefined, {
-      signal: controller.signal,
-      pricing: {
-        calculateCost() {
-          controller.abort(aborted)
-          return 1
-        },
-        calculateLocalModelSavings: () => null,
-      },
-    })
-    const exit = await Effect.runPromiseExit(Stream.runCollect(parserStream(parser)()))
-    expect(Exit.isFailure(exit)).toBe(true)
-    if (Exit.isFailure(exit)) expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBe(aborted)
   })
 })

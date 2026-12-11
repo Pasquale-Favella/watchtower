@@ -1,8 +1,8 @@
 import { useEffect } from 'react'
 
-import { navigateToVertical } from '@/renderer/app/navigation'
-import { useSettingsDialogStore } from '@/renderer/features/settings/use-settings-dialog-store'
-import { useAppVerticalStore } from '@/renderer/stores/hooks/use-app-vertical-store'
+import { useAppVerticalStore } from '@/renderer/platform/hooks/use-app-vertical-store'
+import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store'
+import { navigateToVertical } from '@/renderer/platform/navigation'
 
 /** Opens the settings dialog and returns to the previous vertical, for links that still point at /settings. */
 export function useLegacySettingsRedirect(): void {

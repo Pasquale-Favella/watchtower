@@ -104,8 +104,12 @@ describe('export-zip', () => {
     ).rejects.toMatchObject({
       _tag: 'ExportZipError',
       cause: expect.objectContaining({
-        reason: expect.objectContaining({
-          cause: expect.objectContaining({ message: 'simulated rename failure' }),
+        _tag: 'AtomicWriteError',
+        operation: 'rename',
+        cause: expect.objectContaining({
+          reason: expect.objectContaining({
+            cause: expect.objectContaining({ message: 'simulated rename failure' }),
+          }),
         }),
       }),
     })

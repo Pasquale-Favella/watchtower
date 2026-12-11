@@ -1,5 +1,3 @@
-import { createHash, randomUUID } from 'node:crypto'
-
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
@@ -14,6 +12,7 @@ import { ExecutionService } from '@/core/application/commands/execution-service.
 import { ACCESS_MODE_RANK, narrowChildAccessMode } from '@/core/domain/delegation/access-narrowing.js'
 import { agentDriverAccessModes, UnsupportedAgentOperation } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
+import { IdGenerator } from '@/core/ports/id-generator.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { chatLinkHref, chatLinkLabel } from '@/shared/chat-links.js'
 import { chatMessageBody, chatMessagePrompt } from '@/shared/chat-message-text.js'
@@ -106,8 +105,6 @@ const NEXT_SENT =
 const NEXT_HELD =
   "The chat's last run did not finish, so the message waits until the user resumes that chat. Do not resend it."
 const NEXT_WAIT = 'Still working. Call chat_wait again only if this turn needs the reply; otherwise end your turn.'
-
-const token = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 24)
 
 const storeFailure = (error: WorkspaceStoreError) =>
   error.code === 'not-found'
@@ -238,6 +235,7 @@ export class ChatMessageService extends Context.Service<
       ChatMessageService,
       Effect.gen(function* () {
         const store = yield* WorkspaceStore
+        const ids = yield* IdGenerator
         const execution = yield* ExecutionService
         const drivers = yield* AgentDriverRegistry
 
@@ -570,7 +568,9 @@ export class ChatMessageService extends Context.Service<
             hop,
           }
           const prompt = chatMessagePrompt(sender, request.message)
-          const key = token(`${caller.runId}:chat:${request.clientRequestId ?? randomUUID()}`)
+          const key = yield* ids.derivedKey(
+            `${caller.runId}:chat:${request.clientRequestId ?? (yield* ids.randomUuid)}`,
+          )
           const steerCommandId = `chat-steer:${key}`
           const queueCommandId = `chat-message:${key}`
           const result = (delivery: ChatDelivery, activity: ChatActivity): ChatSendResult => ({

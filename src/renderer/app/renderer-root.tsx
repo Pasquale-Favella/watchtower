@@ -1,17 +1,17 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import type { ReactNode } from 'react'
 
-import { type RendererRuntimeOwner, rendererRuntimeOwner } from '@/renderer/app/renderer-runtime.js'
 import { Toaster } from '@/renderer/components/ui/sonner'
-import { hydratePreferences, preferencesAtom } from '@/renderer/features/settings/preferences-atoms'
-import { hydrateWorkspaceDrafts } from '@/renderer/features/workspace/draft-atoms.js'
-import { hydrateNewChatDraft } from '@/renderer/features/workspace/new-chat-atoms.js'
-import { applyAppearance } from '@/renderer/shared/lib/appearance'
-import { browserPreferenceStorage } from '@/renderer/shared/lib/preferences-browser'
-import { hydrateAppVertical } from '@/renderer/stores/atoms/app-vertical.js'
-import { periodAtom } from '@/renderer/stores/atoms/scope.js'
-import { releaseWindowQueries } from '@/renderer/stores/hooks/use-remote-query.js'
-import { useAppearanceEffect } from '@/renderer/stores/hooks/use-appearance-effect'
+import { hydrateWorkspaceDrafts } from '@/renderer/features/workspace/drafts/draft-atoms.js'
+import { hydrateNewChatDraft } from '@/renderer/features/workspace/new-chat/new-chat-atoms.js'
+import { hydrateAppVertical } from '@/renderer/platform/atoms/app-vertical-atoms.js'
+import { hydratePreferences, preferencesAtom } from '@/renderer/platform/atoms/preferences-atoms'
+import { periodAtom } from '@/renderer/platform/atoms/scope-atoms.js'
+import { useAppearanceEffect } from '@/renderer/platform/hooks/use-appearance-effect'
+import { releaseWindowQueries } from '@/renderer/platform/hooks/use-remote-query.js'
+import { applyAppearance } from '@/renderer/platform/lib/appearance'
+import { browserPreferenceStorage } from '@/renderer/platform/lib/preferences-browser'
+import { type RendererRuntimeOwner, rendererRuntimeOwner } from '@/renderer/platform/renderer-runtime.js'
 
 if (import.meta.hot) import.meta.hot.dispose(() => window.location.reload())
 

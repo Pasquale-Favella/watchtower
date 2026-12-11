@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
-import { Markdown } from '@/renderer/components/Markdown'
-import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/skeletons'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
+import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type {
@@ -16,7 +16,6 @@ import { usePullRequestCommands, usePullRequestThreads } from './use-pull-reques
 interface Props {
   readonly scope: CheckoutScope
   readonly detail: WorkspacePullRequestDetail
-  readonly revision: number
   readonly onChanged: () => void
   readonly onReference: (text: string) => void
 }
@@ -26,7 +25,6 @@ export function PullRequestDiscussion(props: Props): React.JSX.Element {
   const { capabilities } = forgeWording(props.detail.repositoryIdentity.kind)
   const threads = usePullRequestThreads(
     capabilities.threads ? { ...props.scope, number: props.detail.number, ...(cursor ? { cursor } : {}) } : null,
-    props.revision,
   )
   const commands = usePullRequestCommands()
   const [body, setBody] = useState('')

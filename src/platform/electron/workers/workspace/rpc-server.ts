@@ -15,7 +15,11 @@ import {
   WorkspaceWorkerRpcGroup,
 } from '@/shared/rpc/workspace-worker.js'
 import { MANAGED_PROJECT_FOLDER } from '@/shared/schemas/workspace-projects.js'
-import { gitInitializationConflictMessages, WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
+import {
+  gitInitializationConflictMessages,
+  WORKSPACE_DATABASE_DAMAGED,
+  WorkspaceStoreError,
+} from '@/shared/schemas/workspace-store.js'
 
 type WorkspaceRpcDefinition = RpcGroup.Rpcs<typeof WorkspaceWorkerRpcGroup>
 type WorkspaceRpcTag = WorkspaceRpcDefinition['_tag']
@@ -33,6 +37,7 @@ const safeMessages = {
   'invalid-transition': 'Workspace state transition is invalid.',
   'invalid-data': 'Workspace operation data is invalid.',
   'database-unavailable': 'Workspace database operation failed.',
+  'database-damaged': WORKSPACE_DATABASE_DAMAGED,
   'worker-overloaded': 'Workspace worker is busy.',
 } satisfies Record<WorkspaceStoreError['code'], string>
 
@@ -61,6 +66,8 @@ const byteLength = (value: unknown): number => {
 export interface WorkspaceWorkerRpcServerOptions {
   readonly store: WorkspaceStore['Service']
   readonly onShutdown: Effect.Effect<void, unknown>
+  /** Fails every request, the ready handshake included, with this code instead of reaching the store. */
+  readonly refuseWith?: 'database-damaged'
 }
 
 interface WorkspaceWorkerRpcStateService {
@@ -101,6 +108,7 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
           if (!rpc || Schema.decodeUnknownResult(rpc.payloadSchema)(payload)._tag === 'Failure') {
             return Effect.fail(safeError('invalid-data'))
           }
+          if (options.refuseWith) return Effect.fail(safeError(options.refuseWith))
           if (closing) {
             return Effect.fail(safeError('database-unavailable'))
           }
@@ -475,12 +483,26 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
         () => options.store.markDelegationRead(delegationId, readAt),
         true,
       ),
-    'workspace-worker:listDueDelegationWakes': query =>
-      execute('workspace-worker:listDueDelegationWakes', query, () =>
-        options.store.listDueDelegationWakes(query.limit, query.after),
-      ),
+    'workspace-worker:claimOutboxEffects': command =>
+      execute('workspace-worker:claimOutboxEffects', command, () => options.store.claimOutboxEffects(command), true),
+    'workspace-worker:settleOutboxEffect': command =>
+      execute('workspace-worker:settleOutboxEffect', command, () => options.store.settleOutboxEffect(command), true),
+    'workspace-worker:readOutboxDueAt': request =>
+      execute('workspace-worker:readOutboxDueAt', request, () => options.store.readOutboxDueAt()),
     'workspace-worker:shutdown': () => Effect.flatMap(WorkspaceWorkerRpcState, state => state.shutdown()),
   })
 
   return handlers.pipe(Layer.provide(stateLayer))
 }
+
+/** No store opened behind this one: every operation fails as damaged. `refuseWith` stops requests before they get here. */
+const damagedStore = new Proxy({} as WorkspaceStore['Service'], {
+  get: () => () => Effect.fail(safeError('database-damaged')),
+})
+
+/**
+ * The server a worker runs when its store file is damaged. It stays up only to answer the ready handshake with a typed
+ * `database-damaged` error, so the main process can tell the user instead of seeing a worker that exited.
+ */
+export const damagedWorkspaceWorkerRpcServerLayer = (onShutdown: Effect.Effect<void, unknown>) =>
+  workspaceWorkerRpcServerLayer({ store: damagedStore, onShutdown, refuseWith: 'database-damaged' })

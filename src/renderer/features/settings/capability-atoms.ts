@@ -4,11 +4,10 @@ import * as Reactivity from 'effect/reactivity/Reactivity'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Stream from 'effect/Stream'
 
-import { appliedLedgerGenerationAtom } from '@/renderer/stores/atoms/config-change'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
-import { refreshScanAtom } from '@/renderer/stores/atoms/scan'
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
-
+import { appliedLedgerGenerationAtom } from '@/renderer/platform/atoms/config-change-atoms'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
+import { refreshScanAtom } from '@/renderer/platform/atoms/scan-atoms'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import { ConfigRpcError } from '@/shared/rpc/errors.js'
 import { NativeRpcError } from '@/shared/rpc/native.js'
 
@@ -24,7 +23,7 @@ const safeFailureMessage = (error: ConfigRpcError | NativeRpcError | RpcClientEr
   error instanceof RpcClientError ? 'Application connection unavailable. Reconnecting.' : error.message
 
 export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, options: SettingsCapabilitiesOptions) {
-  const settingsInfoQuery = createRpcQuerySlot({
+  const settingsInfoSlot = createRpcQuerySlot({
     key: () => 'settings-info',
     query: (_request, selectionId) =>
       client.query('settings:info', undefined, {
@@ -32,7 +31,7 @@ export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, 
         reactivityKeys: ['ledger', 'pricing'],
       }),
   })
-  const providersQuery = createRpcQuerySlot({
+  const providersSlot = createRpcQuerySlot({
     key: () => 'providers',
     query: (_request, selectionId) =>
       client.query('store:analytics', undefined, {
@@ -40,7 +39,7 @@ export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, 
         reactivityKeys: ['ledger', 'pricing'],
       }),
   })
-  const mcpStatusQuery = createRpcQuerySlot({
+  const mcpStatusSlot = createRpcQuerySlot({
     key: () => 'mcp-status',
     query: (_request, selectionId) => client.query('ledger-mcp:status', undefined, { serializationKey: selectionId }),
   })
@@ -69,7 +68,7 @@ export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, 
       Effect.gen(function* () {
         const result = yield* Effect.result(get.setResult(setMcpStartupMutation, { payload: { mode } }))
         if (result._tag === 'Failure') return { ok: false as const, message: safeFailureMessage(result.failure) }
-        get.registry.set(mcpStatusQuery.refreshAtom, undefined)
+        get.registry.set(mcpStatusSlot.refreshAtom, undefined)
         return { ok: true as const }
       }),
     { concurrent: true },
@@ -79,7 +78,7 @@ export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, 
     Effect.gen(function* () {
       const result = yield* Effect.result(Effect.flatMap(client, rpc => rpc('ledger-mcp:connection', undefined)))
       if (result._tag === 'Failure') return { ok: false as const, message: safeFailureMessage(result.failure) }
-      get.registry.set(mcpStatusQuery.refreshAtom, undefined)
+      get.registry.set(mcpStatusSlot.refreshAtom, undefined)
       return { ok: true as const, connection: result.success }
     }),
   )
@@ -90,7 +89,7 @@ export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, 
       Effect.gen(function* () {
         const result = yield* Effect.result(get.setResult(regenerateMcpTokenMutation, { payload: undefined }))
         if (result._tag === 'Failure') return { ok: false as const, message: safeFailureMessage(result.failure) }
-        get.registry.set(mcpStatusQuery.refreshAtom, undefined)
+        get.registry.set(mcpStatusSlot.refreshAtom, undefined)
         return { ok: true as const }
       }),
     { concurrent: true },
@@ -111,9 +110,9 @@ export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, 
   )
 
   return {
-    settingsInfoQuery,
-    providersQuery,
-    mcpStatusQuery,
+    settingsInfoSlot,
+    providersSlot,
+    mcpStatusSlot,
     clearDataAtom,
     setMcpStartupModeAtom,
     getMcpConnectionAtom,
@@ -141,9 +140,9 @@ export function mountSettingsCapabilityWorkflow(
 }
 
 export const {
-  settingsInfoQuery,
-  providersQuery,
-  mcpStatusQuery,
+  settingsInfoSlot,
+  providersSlot,
+  mcpStatusSlot,
   clearDataAtom,
   setMcpStartupModeAtom,
   getMcpConnectionAtom,

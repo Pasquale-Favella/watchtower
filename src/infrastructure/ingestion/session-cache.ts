@@ -1,8 +1,7 @@
-import { createHash, randomBytes } from 'crypto'
+import { createHash } from 'crypto'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as Option from 'effect/Option'
-import * as PlatformError from 'effect/PlatformError'
 import * as Schema from 'effect/Schema'
 import * as SchemaGetter from 'effect/SchemaGetter'
 import * as Semaphore from 'effect/Semaphore'
@@ -10,7 +9,7 @@ import { readFileSync, unlinkSync } from 'fs'
 import { stat as nativeStat } from 'fs/promises'
 import { join } from 'path'
 
-import { writeCacheTempFileEffect } from '@/infrastructure/ingestion/cache-file-write.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 
 import type { CachedCall, CachedFile, FileFingerprint } from '@/shared/schemas/session-cache.js'
 import {
@@ -415,47 +414,12 @@ export const saveCacheEffect = Effect.fn('saveCacheEffect')(function* (
   verifyStillOwner?: () => Effect.Effect<boolean, Error>,
 ): Effect.fn.Return<boolean, Error, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
-  const dir = getCacheDir()
-  yield* Effect.uninterruptible(fs.makeDirectory(dir, { recursive: true }))
-  const finalPath = getCachePath()
-  const tempPath = `${finalPath}.${randomBytes(8).toString('hex')}.tmp`
-  let ownsTemp = false
+  yield* Effect.uninterruptible(fs.makeDirectory(getCacheDir(), { recursive: true }))
   delete (cache as { _dirty?: boolean })._dirty
-  const payload = JSON.stringify(cache)
-  const published = yield* Effect.gen(function* () {
-    ownsTemp = true
-    yield* writeCacheTempFileEffect(fs, tempPath, payload)
-    if (verifyStillOwner && !(yield* verifyStillOwner())) return false
-    let renamed = false
-    for (let attempt = 0; attempt < 3 && !renamed; attempt++) {
-      const result = yield* Effect.uninterruptible(
-        fs.rename(tempPath, finalPath).pipe(Effect.tap(() => Effect.sync(() => (ownsTemp = false)))),
-      ).pipe(
-        Effect.map(() => true),
-        Effect.catch(error => {
-          const busy =
-            PlatformError.isPlatformError(error) &&
-            (error.reason._tag === 'Busy' || error.reason._tag === 'PermissionDenied')
-          return busy ? Effect.succeed(false) : Effect.fail(error as Error)
-        }),
-      )
-      renamed = result
-      if (!renamed) {
-        if (attempt === 2) return yield* Effect.fail(new Error('session cache rename failed'))
-        yield* Effect.sleep(`${10 * (attempt + 1)} millis`)
-      }
-    }
-    return true
-  }).pipe(
-    Effect.ensuring(
-      Effect.suspend(() =>
-        ownsTemp
-          ? Effect.uninterruptible(fs.remove(tempPath, { force: true })).pipe(Effect.catch(() => Effect.void))
-          : Effect.void,
-      ),
-    ),
-  )
-  return published
+  return yield* writeFileAtomic(getCachePath(), JSON.stringify(cache), {
+    mode: 0o600,
+    ...(verifyStillOwner ? { commitIf: Effect.suspend(verifyStillOwner) } : {}),
+  })
 })
 
 // ── File Fingerprinting ────────────────────────────────────────────────

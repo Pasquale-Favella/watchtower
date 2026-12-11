@@ -45,9 +45,9 @@ export function getIBMBobGlobalStorageDirs(paths?: AppPaths): string[] {
 }
 
 export function createIBMBobProvider(overrideDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = (context?: ProviderScanContext) => {
+  const discoverEffect = () => {
     const dirs = overrideDir ? [overrideDir] : getIBMBobGlobalStorageDirs(paths)
-    return discoverClineTaskCandidatesInBaseDirsEffect(dirs, PROVIDER_NAME, DISPLAY_NAME, context?.signal).pipe(
+    return discoverClineTaskCandidatesInBaseDirsEffect(dirs, PROVIDER_NAME, DISPLAY_NAME).pipe(
       Effect.map(candidates => candidates.map(candidate => candidate.source)),
     )
   }
@@ -64,8 +64,8 @@ export function createIBMBobProvider(overrideDir?: string, paths?: AppPaths): Pr
       return rawTool
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext) {
-      return discoverEffect(context)
+    discoverSessionsEffect() {
+      return discoverEffect()
     },
 
     createSessionParser(

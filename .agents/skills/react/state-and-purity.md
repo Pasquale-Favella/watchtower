@@ -58,7 +58,7 @@ type Save = { kind: 'idle' } | { kind: 'saving' } | { kind: 'failed'; message: s
 const [save, setSave] = useState<Save>({ kind: 'idle' })
 const isSaving = save.kind === 'saving'
 ```
-For remote data the store hook already returns a `QuerySnapshot` (`status`, `data`, `error`) or an `AsyncResult`; branch on it, never rebuild `isLoading` in state. Exhaustive switch: `const _never: never = save` in `default`.
+For remote data the feature hook already returns a `Remote<V>` (`platform/lib/remote.ts`: `Loading | Ready{data, refreshing, staleError} | Failed{error}`); render it with `<RemoteBoundary>` or switch on `_tag`, never rebuild `isLoading` in state. `QuerySnapshot` / `useRemoteQuery` are the older adapter still behind some workspace and settings stores: do not add users. Exhaustive switch: `const _never: never = save` in `default`.
 Lint: none, check by hand.
 
 **Store ids, not object copies.**
@@ -129,7 +129,7 @@ Many handlers touching the same state, or one variable's next value depending on
 Lint: none, check by hand.
 
 **Adjusting state on prop change: derive, then key, then event, then guarded set-in-render.**
-Prefer removing the state; else reset with `key`; else update in the handler that changed the input. Last resort: compare against a stored previous value during render and set state conditionally, only for the component rendering. Repo instance: `right-panel/WorkspaceRightPanel.tsx` adds the active surface to `mountedSurfaces` during render behind a `has` guard.
+Prefer removing the state; else reset with `key`; else update in the handler that changed the input. Last resort: compare against a stored previous value during render and set state conditionally, only for the component rendering. Repo instance: `conversation/WorkspaceChatColumn.tsx` moves `afterConversationId` to the page that holds the selected Conversation during render, guarded by `selectionPage !== afterConversationId`.
 **Why:** unconditional set-in-render loops ("Too many re-renders"); an effect-based adjustment paints one frame of wrong state.
 Lint: `react-hooks/set-state-in-render` (unconditional only), `react-you-might-not-need-an-effect/no-adjust-state-on-prop-change` and `no-reset-all-state-on-prop-change` for the effect forms.
 
@@ -201,7 +201,7 @@ Copy before changing. Don't mutate an object after putting it in JSX; build a se
 Lint: `react-hooks/immutability`.
 
 **Rules of Hooks.**
-Hooks only at the top level of components and `use*` functions, before any early return; never in conditions, loops, callbacks, `try`, or module scope. Put the condition inside the hook or in the argument (`useRemoteQuery(slot, enabled ? request : null, key)`). Need state per item: extract a component. `use()` is the one hook that may be conditional (not inside `try`). Never pass a hook as a value or prop.
+Hooks only at the top level of components and `use*` functions, before any early return; never in conditions, loops, callbacks, `try`, or module scope. Put the condition inside the hook or in the argument (`useRemote(slot, enabled ? request : null)`, `useWorkspaceBranches(enabled ? request : null)`). Need state per item: extract a component. `use()` is the one hook that may be conditional (not inside `try`). Never pass a hook as a value or prop.
 Lint: `react-hooks/rules-of-hooks`.
 
 ## 6. Refs
@@ -302,4 +302,4 @@ Lint: none, check by hand.
 - `docs/adr/0036-effect-renderer-composition.md` (store hooks, no mirroring, React keeps interaction-local state)
 - `docs/development.md` (renderer state guidance, "Components retain local interaction state")
 - `eslint.config.mjs`, `tests/lint-boundaries.test.ts`
-- `src/renderer/app/renderer-root.tsx`, `src/renderer/features/workspace/WorkspaceView.tsx`, `src/renderer/features/workspace/WorkspaceConversation.tsx`, `src/renderer/features/workspace/side-chat/SideChatPane.tsx`, `src/renderer/features/workspace/right-panel/WorkspaceRightPanel.tsx`
+- `src/renderer/app/renderer-root.tsx`, `src/renderer/features/workspace/WorkspaceView.tsx`, `src/renderer/features/workspace/conversation/WorkspaceConversation.tsx`, `src/renderer/features/workspace/side-chat/SideChatPane.tsx`, `src/renderer/features/workspace/conversation/WorkspaceChatColumn.tsx`

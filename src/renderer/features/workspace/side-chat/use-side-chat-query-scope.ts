@@ -2,7 +2,7 @@ import { RegistryContext } from '@effect/atom-react'
 import type * as Atom from 'effect/reactivity/Atom'
 import { useContext, useLayoutEffect, useMemo } from 'react'
 
-import * as workspace from '../atoms.js'
+import * as workspace from '../workspace-atoms.js'
 
 const mutableQueries = [
   'workspaceStatus',

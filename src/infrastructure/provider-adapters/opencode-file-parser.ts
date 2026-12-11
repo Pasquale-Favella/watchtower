@@ -7,7 +7,7 @@ import { join } from 'path'
 
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import {
   buildAssistantCallResult,
@@ -65,11 +65,8 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
 }
 
-const readJsonText = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<string | null, Error> {
-  return yield* scanIo(() => readFile(path, 'utf8'), signal).pipe(
+const readJsonText = Effect.fnUntraced(function* (path: string): Effect.fn.Return<string | null, Error> {
+  return yield* scanIo(() => readFile(path, 'utf8')).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
 })
@@ -95,15 +92,13 @@ function compareMessages(a: FileMessageData, b: FileMessageData): number {
 const readParts = Effect.fnUntraced(function* (
   dataDir: string,
   messageId: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<PartData[], Error> {
   const dir = join(dataDir, 'storage', 'part', messageId)
-  const files = (yield* readDirectoryOrEmpty(dir, signal)).sort()
+  const files = (yield* readDirectoryOrEmpty(dir)).sort()
   const parts: PartData[] = []
   for (const file of files) {
-    yield* checkScanAbort(signal)
     if (!file.endsWith('.json')) continue
-    const raw = yield* readJsonText(join(dir, file), signal)
+    const raw = yield* readJsonText(join(dir, file))
     if (raw === null) continue
     const decoded = decodePartJson(raw)
     if (Result.isSuccess(decoded)) parts.push(decoded.success)
@@ -114,22 +109,17 @@ const readParts = Effect.fnUntraced(function* (
 export const discoverOpenCodeFileSessionsEffect = Effect.fn('discoverOpenCodeFileSessions')(function* (
   dataDir: string,
   providerName: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
-  const signal = context?.signal
-  yield* checkScanAbort(signal)
   const sessionRoot = join(dataDir, 'storage', 'session')
-  const projectDirs = yield* readDirectoryOrEmpty(sessionRoot, signal)
+  const projectDirs = yield* readDirectoryOrEmpty(sessionRoot)
   const sources: SessionSource[] = []
 
   for (const project of projectDirs) {
-    yield* checkScanAbort(signal)
-    const sessionFiles = yield* readDirectoryOrEmpty(join(sessionRoot, project), signal)
+    const sessionFiles = yield* readDirectoryOrEmpty(join(sessionRoot, project))
     for (const file of sessionFiles) {
-      yield* checkScanAbort(signal)
       if (!file.endsWith('.json')) continue
       const path = join(sessionRoot, project, file)
-      const raw = yield* readJsonText(path, signal)
+      const raw = yield* readJsonText(path)
       if (raw === null) continue
       const decoded = decodeSessionMetaJson(raw)
       if (Result.isFailure(decoded)) continue
@@ -155,15 +145,12 @@ function parseOpenCodeFileStream(
   providerName: string,
   pricing: ScanPricing,
   onUnparsedCall?: Effect.Effect<void>,
-  context?: ProviderScanContext,
 ): Stream.Stream<ParsedProviderCall, Error> {
-  const signal = context?.signal
   const parseEffect = Effect.fn('parseOpenCodeFileSession')(function* (): Effect.fn.Return<
     Stream.Stream<ParsedProviderCall, Error>,
     Error
   > {
-    yield* checkScanAbort(signal)
-    const rawMeta = yield* readJsonText(source.path, signal)
+    const rawMeta = yield* readJsonText(source.path)
     if (rawMeta === null) return Stream.empty
     const decodedMeta = decodeSessionMetaJson(rawMeta)
     if (Result.isFailure(decodedMeta)) return Stream.empty
@@ -173,12 +160,11 @@ function parseOpenCodeFileStream(
     const directory = metaDirectory(meta)
 
     const messageDir = join(dataDir, 'storage', 'message', sessionId)
-    const messageFiles = yield* readDirectoryOrEmpty(messageDir, signal)
+    const messageFiles = yield* readDirectoryOrEmpty(messageDir)
     const messages: FileMessageData[] = []
     for (const file of messageFiles) {
-      yield* checkScanAbort(signal)
       if (!file.endsWith('.json')) continue
-      const raw = yield* readJsonText(join(messageDir, file), signal)
+      const raw = yield* readJsonText(join(messageDir, file))
       if (raw === null) continue
       const decoded = decodeFileMessageJson(raw)
       if (Result.isFailure(decoded)) {
@@ -194,7 +180,6 @@ function parseOpenCodeFileStream(
       Stream.rechunk(1),
       Stream.mapEffect(message =>
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const decodedRole = decodeMessageRole(message)
           if (Result.isFailure(decodedRole)) {
             if (onUnparsedCall) yield* onUnparsedCall
@@ -202,7 +187,7 @@ function parseOpenCodeFileStream(
           }
           const role = decodedRole.success
           if (role === 'user') {
-            const parts = yield* readParts(dataDir, message.id, signal)
+            const parts = yield* readParts(dataDir, message.id)
             const text = parts
               .filter(part => part.type === 'text')
               .map(part => part.text ?? '')
@@ -221,12 +206,12 @@ function parseOpenCodeFileStream(
             // Preserve the former admission point: malformed calls consumed
             // their parts and claimed the key after the builder produced a
             // call, then the shared extraction schema omitted them.
-            yield* readParts(dataDir, message.id, signal)
+            yield* readParts(dataDir, message.id)
             seenKeys.add(dedupKey)
             if (onUnparsedCall) yield* onUnparsedCall
             return Result.fail(undefined)
           }
-          const parts = yield* readParts(dataDir, message.id, signal)
+          const parts = yield* readParts(dataDir, message.id)
           const data: MessageData = decodedData.success
           const callResult = yield* Effect.try({
             try: () =>
@@ -276,7 +261,7 @@ export function createOpenCodeFileSessionParser(
   // Selected consumed-field failures are tallied before the parser emits a
   // call; successful records still pass through the shared extraction schema.
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
-    parseOpenCodeFileStream(source, seenKeys, dataDir, providerName, activePricing, onUnparsedCall, context)
+    parseOpenCodeFileStream(source, seenKeys, dataDir, providerName, activePricing, onUnparsedCall)
 
   return {
     parseStream,

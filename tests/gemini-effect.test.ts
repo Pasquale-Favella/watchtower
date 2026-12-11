@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Effect, Fiber, Stream } from 'effect'
+import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Env } from '../src/infrastructure/config/environment.js'
@@ -42,7 +42,6 @@ vi.mock('fs/promises', async importOriginal => {
 
 import { createGeminiProvider } from '../src/infrastructure/provider-adapters/gemini.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 let root = ''
@@ -265,12 +264,12 @@ describe('Gemini Effect provider', () => {
     expect(seenKeys).toEqual(new Set(['gemini:incremental-session:first']))
   })
 
-  it('closes the JSONL reader and preserves the typed signal reason after an emitted call', async () => {
-    const path = join(root, 'signal-session.jsonl')
+  it('closes the JSONL reader when the scan fiber is interrupted after an emitted call', async () => {
+    const path = join(root, 'interrupted-session.jsonl')
     await writeFile(
       path,
       [
-        JSON.stringify({ sessionId: 'signal-session', startTime: '2026-02-01T00:00:00.000Z' }),
+        JSON.stringify({ sessionId: 'interrupted-session', startTime: '2026-02-01T00:00:00.000Z' }),
         ...['first', 'second'].map(id =>
           JSON.stringify({ id, type: 'gemini', model: 'fixture-model', tokens: { input: 1 } }),
         ),
@@ -281,14 +280,11 @@ describe('Gemini Effect provider', () => {
       markClosed = resolve
     })
     nativeIo.onSessionReaderClose = markClosed
-    const reason = new ScanAbortedError({ message: 'stop Gemini JSONL scan' })
-    const controller = new AbortController()
-    const parser = createGeminiProvider().createSessionParser(source(path), new Set(), undefined, {
-      signal: controller.signal,
-    })
-    const calls = stream(parser)().pipe(Stream.tap(() => Effect.sync(() => controller.abort(reason))))
+    const parser = createGeminiProvider().createSessionParser(source(path), new Set())
+    const calls = stream(parser)().pipe(Stream.tap(() => Effect.interrupt))
 
-    await expect(Effect.runPromise(Stream.runCollect(calls))).rejects.toBe(reason)
+    const exit = await Effect.runPromiseExit(Stream.runCollect(calls))
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     await readerClosed
   })
 
@@ -308,18 +304,6 @@ describe('Gemini Effect provider', () => {
       { path: join(chats, 'session-one.json'), project: 'project-a', provider: 'gemini' },
       { path: join(chats, 'session-two.jsonl'), project: 'project-a', provider: 'gemini' },
     ])
-  })
-
-  it('preserves the exact typed abort reason before starting discovery IO', async () => {
-    const reason = new ScanAbortedError({ message: 'cancel Gemini scan' })
-    const controller = new AbortController()
-    controller.abort(reason)
-
-    await expect(
-      Effect.runPromise(
-        nativeDiscovery(createGeminiProvider(root))({ signal: controller.signal }).pipe(Effect.provide(Env.layer)),
-      ),
-    ).rejects.toBe(reason)
   })
 
   it('waits for the uncancellable file read leaf to settle when its stream is interrupted', async () => {

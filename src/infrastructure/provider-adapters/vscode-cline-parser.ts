@@ -8,7 +8,7 @@ import { basename, join, posix, win32 } from 'path'
 
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { ProviderScanContext } from '@/infrastructure/provider-adapters/types.js'
 import type { ParsedProviderCall, SessionParser, SessionSource } from '@/infrastructure/provider-adapters/types.js'
@@ -96,8 +96,8 @@ function defaultBaseDirs(extensionId: string, overrideDir?: string | string[]): 
     : getVSCodeGlobalStoragePaths(extensionId)
 }
 
-function statOrNull(path: string, signal?: AbortSignal) {
-  return ignoredUnlessAborted(scanIo(() => stat(path), signal))
+function statOrNull(path: string) {
+  return ignoredUnlessAborted(scanIo(() => stat(path)))
 }
 
 export const discoverClineTaskCandidatesEffect = Effect.fn('discoverClineTaskCandidates')(function* (
@@ -105,13 +105,11 @@ export const discoverClineTaskCandidatesEffect = Effect.fn('discoverClineTaskCan
   providerName: string,
   displayName: string,
   overrideDir?: string | string[],
-  signal?: AbortSignal,
 ): Effect.fn.Return<ClineTaskCandidate[], Error> {
   return yield* discoverClineTaskCandidatesInBaseDirsEffect(
     defaultBaseDirs(extensionId, overrideDir),
     providerName,
     displayName,
-    signal,
   )
 })
 
@@ -120,25 +118,22 @@ export const discoverClineTaskCandidatesInBaseDirsEffect = Effect.fn('discoverCl
     baseDirs: string[],
     providerName: string,
     displayName: string,
-    signal?: AbortSignal,
   ): Effect.fn.Return<ClineTaskCandidate[], Error> {
     const candidates: ClineTaskCandidate[] = []
     const seenPaths = new Set<string>()
 
     for (const baseDir of baseDirs) {
-      yield* checkScanAbort(signal)
       const tasksDir = join(baseDir, 'tasks')
-      const taskDirs = yield* ignoredUnlessAborted(scanIo(() => readdir(tasksDir), signal))
+      const taskDirs = yield* ignoredUnlessAborted(scanIo(() => readdir(tasksDir)))
       if (taskDirs === null) continue
 
       for (const taskId of taskDirs) {
-        yield* checkScanAbort(signal)
         const taskDir = join(tasksDir, taskId)
-        const dirStat = yield* statOrNull(taskDir, signal)
+        const dirStat = yield* statOrNull(taskDir)
         if (!dirStat?.isDirectory()) continue
 
         const uiPath = join(taskDir, 'ui_messages.json')
-        const uiStat = yield* statOrNull(uiPath, signal)
+        const uiStat = yield* statOrNull(uiPath)
         if (!uiStat?.isFile() || seenPaths.has(taskDir)) continue
         seenPaths.add(taskDir)
         candidates.push({
@@ -148,7 +143,6 @@ export const discoverClineTaskCandidatesInBaseDirsEffect = Effect.fn('discoverCl
       }
     }
 
-    yield* checkScanAbort(signal)
     return candidates
   },
 )
@@ -239,29 +233,22 @@ function createParserStream(
   providerName: string,
   fallbackModel: string,
   pricing: ScanPricing,
-  signal?: AbortSignal,
   onUnparsedCall: Effect.Effect<void> = Effect.void,
 ): Stream.Stream<ParsedProviderCall, Error> {
   const parseEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
     Stream.Stream<ParsedProviderCall, Error>,
     Error
   > {
-    yield* checkScanAbort(signal)
-    const uiRaw = yield* ignoredUnlessAborted(
-      scanIo(() => readFile(join(source.path, 'ui_messages.json'), 'utf-8'), signal),
-    )
-    yield* checkScanAbort(signal)
+    const uiRaw = yield* ignoredUnlessAborted(scanIo(() => readFile(join(source.path, 'ui_messages.json'), 'utf-8')))
     if (uiRaw === null) return Stream.empty
     const uiMessages = decodeUiMessages(uiRaw)
     if (uiMessages === null) return Stream.empty
-    yield* checkScanAbort(signal)
 
     const historyRaw = yield* ignoredUnlessAborted(
-      scanIo(() => readFile(join(source.path, 'api_conversation_history.json'), 'utf-8'), signal),
+      scanIo(() => readFile(join(source.path, 'api_conversation_history.json'), 'utf-8')),
     )
     const meta =
       historyRaw === null ? { model: fallbackModel, workspace: null } : extractHistoryMeta(historyRaw, fallbackModel)
-    yield* checkScanAbort(signal)
     const project = meta.workspace ? workspaceToProject(meta.workspace) : undefined
     const projectPath = meta.workspace ?? undefined
 
@@ -280,7 +267,6 @@ function createParserStream(
       Stream.rechunk(1),
       Stream.mapEffect(request =>
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const deduplicationKey = `${providerName}:${basename(source.path)}:${request.index}`
           if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
           seenKeys.add(deduplicationKey)
@@ -330,7 +316,6 @@ function createParserStream(
                 : pricing.calculateCost(model, tokensIn.value, tokensOut.value, cacheWrites.value, cacheReads.value, 0),
             catch: toError,
           })
-          yield* checkScanAbort(signal)
           return Result.succeed({
             provider: providerName,
             model,
@@ -370,9 +355,8 @@ export function createClineParser(
   context?: ProviderScanContext,
 ): SessionParser {
   const activePricing = context?.pricing ?? pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseStream = (onUnparsedCall: Effect.Effect<void> = Effect.void): Stream.Stream<ParsedProviderCall, Error> =>
-    createParserStream(source, seenKeys, providerName, fallbackModel, activePricing, signal, onUnparsedCall)
+    createParserStream(source, seenKeys, providerName, fallbackModel, activePricing, onUnparsedCall)
 
   return {
     parseStream,

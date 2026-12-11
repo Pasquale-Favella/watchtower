@@ -3,8 +3,8 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createCompareAtoms, createCompareQuery, pairToSelect } from '../src/renderer/features/compare/atoms.js'
-import { periodAtom } from '../src/renderer/stores/atoms/scope.js'
+import { createCompareAtoms, createCompareQuery, pairToSelect } from '../src/renderer/features/compare/compare-atoms.js'
+import { periodAtom } from '../src/renderer/platform/atoms/scope-atoms.js'
 import type { ComparePair, ComparePayload } from '../src/shared/schemas/compare.js'
 import type { OverviewScope } from '../src/shared/schemas/overview.js'
 import { makeAnalyticsRpcTestClient } from './analytics-rpc-test-helper.js'
@@ -42,8 +42,8 @@ function setup(compare: (scope: OverviewScope, pair?: ComparePair) => Promise<Co
   const atoms = createCompareAtoms(query)
   // What useCompareStore does: mount the request, hand it to the slot, pin the slot.
   registry.mount(atoms.compareRequestAtom)
-  const select = () => registry.set(atoms.compareQuery.requestAtom, registry.get(atoms.compareRequestAtom))
-  atoms.compareQuery.pin(registry)
+  const select = () => registry.set(atoms.compareSlot.requestAtom, registry.get(atoms.compareRequestAtom))
+  atoms.compareSlot.pin(registry)
   select()
   return { registry, select, ...atoms }
 }
@@ -64,26 +64,26 @@ describe('pairToSelect', () => {
 describe('compare request atom', () => {
   it('does not re-request when the payload only reports the server-selected pair', async () => {
     const compare = vi.fn(async () => payload('a', 'b'))
-    const { registry, compareQuery, compareRequestAtom } = setup(compare)
-    await vi.waitFor(() => expect(registry.get(compareQuery.resultAtom)._tag).toBe('Success'))
+    const { registry, compareSlot, compareRequestAtom } = setup(compare)
+    await vi.waitFor(() => expect(registry.get(compareSlot.resultAtom)._tag).toBe('Success'))
     expect(registry.get(compareRequestAtom).pair).toBeUndefined()
     expect(compare).toHaveBeenCalledTimes(1)
   })
 
   it('corrects a picked pair that the loaded models do not offer, without writing it back', async () => {
     const compare = vi.fn(async () => payload('a', 'b', 'c'))
-    const { registry, select, compareQuery, compareRequestAtom, compareSelectionAtom } = setup(compare)
+    const { registry, select, compareSlot, compareRequestAtom, compareSelectionAtom } = setup(compare)
     registry.set(compareSelectionAtom, { modelA: 'gone', modelB: 'c' })
     select()
-    await vi.waitFor(() => expect(registry.get(compareQuery.resultAtom)._tag).toBe('Success'))
+    await vi.waitFor(() => expect(registry.get(compareSlot.resultAtom)._tag).toBe('Success'))
     expect(registry.get(compareRequestAtom).pair).toEqual({ modelA: 'a', modelB: 'c' })
     expect(registry.get(compareSelectionAtom)).toEqual({ modelA: 'gone', modelB: 'c' })
   })
 
   it('seeds a scope change with the pair that was showing', async () => {
     const compare = vi.fn(async () => payload('b', 'a'))
-    const { registry, select, compareQuery, compareRequestAtom } = setup(compare)
-    await vi.waitFor(() => expect(registry.get(compareQuery.resultAtom)._tag).toBe('Success'))
+    const { registry, select, compareSlot, compareRequestAtom } = setup(compare)
+    await vi.waitFor(() => expect(registry.get(compareSlot.resultAtom)._tag).toBe('Success'))
     registry.set(periodAtom, 'week')
     select()
     expect(registry.get(compareRequestAtom)).toEqual({

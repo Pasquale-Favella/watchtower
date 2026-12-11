@@ -1,6 +1,6 @@
 import gsap from 'gsap'
 
-import { motionEnabled } from '@/renderer/shared/lib/motion'
+import { motionEnabled } from '@/renderer/platform/lib/motion'
 
 const active = new WeakMap<HTMLElement, () => void>()
 const INTERRUPTIONS = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const

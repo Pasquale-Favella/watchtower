@@ -1,6 +1,7 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
+import type * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 import { existsSync } from 'fs'
 import { homedir } from 'os'
@@ -9,8 +10,8 @@ import { join } from 'path'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort } from '@/infrastructure/ingestion/scan-io.js'
-import { blobToText, isSqliteAvailable, openDatabase, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { makeProviderSqlite, type OwnedDatabase } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -68,7 +69,13 @@ const decodeFinite = Schema.decodeUnknownResult(Schema.Finite)
 const decodeMessages = Schema.decodeUnknownResult(Schema.Array(Schema.Unknown))
 const decodeToolCalls = Schema.decodeUnknownResult(Schema.Array(Schema.Unknown))
 
-type ForgeDatabase = { db: SqliteDatabase; closed: boolean }
+const sqlite = makeProviderSqlite('forge')
+const closeDatabase = sqlite.closeOwned
+
+/// Opens the store for the caller's scope; an unreadable file reads as absent.
+function acquireDatabase(path: string): Effect.Effect<OwnedDatabase | null, never, Scope.Scope> {
+  return sqlite.acquire(path).pipe(Effect.catchTag('ProviderDatabaseError', () => Effect.succeed(null)))
+}
 
 function sqliteTimestampToIso(value: string | null | undefined): string {
   if (!value) return new Date(0).toISOString()
@@ -83,16 +90,15 @@ function sqliteTimestampToIso(value: string | null | undefined): string {
 }
 
 function validateSchema(db: SqliteDatabase): Effect.Effect<boolean> {
-  return Effect.try({
-    try: () =>
-      db.query(
-        'SELECT conversation_id, title, CAST(workspace_id AS TEXT) AS workspace_id, context, created_at, updated_at FROM conversations WHERE 0',
-      ),
-    catch: cause => databaseError('read', cause),
-  }).pipe(
-    Effect.as(true),
-    Effect.catch(() => Effect.succeed(false)),
-  )
+  return sqlite
+    .query(
+      db,
+      'SELECT conversation_id, title, CAST(workspace_id AS TEXT) AS workspace_id, context, created_at, updated_at FROM conversations WHERE 0',
+    )
+    .pipe(
+      Effect.as(true),
+      Effect.catch(() => Effect.succeed(false)),
+    )
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -178,63 +184,28 @@ function splitSourcePath(path: string): { dbPath: string; conversationId: string
   return index < 0 ? undefined : { dbPath: path.slice(0, index), conversationId: path.slice(index + 1) }
 }
 
-class ForgeDatabaseError extends Schema.TaggedError<ForgeDatabaseError>()('ForgeDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
-function databaseError(operation: ForgeDatabaseError['operation'], cause: unknown): ForgeDatabaseError {
-  const error = cause instanceof Error ? cause : new Error(String(cause), { cause })
-  return new ForgeDatabaseError({ operation, cause: error, message: error.message })
-}
-
-function closeDatabase(source: ForgeDatabase): Effect.Effect<void, ForgeDatabaseError> {
-  return Effect.suspend(() => {
-    if (source.closed) return Effect.void
-    source.closed = true
-    return Effect.try({ try: () => source.db.close(), catch: cause => databaseError('close', cause) })
-  })
-}
-
-function acquireDatabase(path: string): Effect.Effect<ForgeDatabase | null, never> {
-  return Effect.try({
-    try: () => ({ db: openDatabase(path), closed: false }),
-    catch: cause => databaseError('open', cause),
-  }).pipe(Effect.catchTag('ForgeDatabaseError', () => Effect.succeed(null)))
-}
-
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           if (!isSqliteAvailable()) {
             reportProviderIssue('forge', 'sqlite-unavailable')
             return Stream.empty
           }
           const split = splitSourcePath(source.path)
           if (!split) return Stream.empty
-          const acquired = yield* Effect.acquireRelease(acquireDatabase(split.dbPath), source =>
-            source ? closeDatabase(source).pipe(Effect.orDie) : Effect.void,
-          )
+          const acquired = yield* acquireDatabase(split.dbPath)
           if (!acquired) return Stream.empty
           const db = acquired.db
           const finishEmpty = () => Stream.fromEffectDrain(closeDatabase(acquired))
           if (!(yield* validateSchema(db))) return finishEmpty()
-          yield* checkScanAbort(signal)
-          const rows = yield* Effect.try({
-            try: () =>
-              db.query(
-                'SELECT conversation_id, CAST(context AS BLOB) AS context, created_at, updated_at FROM conversations WHERE conversation_id = ?',
-                [split.conversationId],
-              ),
-            catch: cause => databaseError('read', cause),
-          })
-          yield* checkScanAbort(signal)
+          const rows = yield* sqlite.query(
+            db,
+            'SELECT conversation_id, CAST(context AS BLOB) AS context, created_at, updated_at FROM conversations WHERE conversation_id = ?',
+            [split.conversationId],
+          )
           const rowResult = decodeConversationRow(rows[0])
           const row = Result.isSuccess(rowResult) ? rowResult.success : undefined
           if (!row?.context) return finishEmpty()
@@ -248,7 +219,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
             Stream.rechunk(1),
             Stream.mapEffect(item =>
               Effect.gen(function* () {
-                yield* checkScanAbort(signal)
                 const currentIndex = index++
                 const entryResult = decodeItem(item)
                 const entry = Result.isSuccess(entryResult) ? entryResult.success : undefined
@@ -274,12 +244,10 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
                 const deduplicationKey = `forge:${row.conversation_id}:${stableId}`
                 if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
                 seenKeys.add(deduplicationKey)
-                yield* checkScanAbort(signal)
                 const costUSD = yield* Effect.try({
                   try: () => pricing.calculateCost(model, inputTokens, outputTokens, 0, cachedInputTokens, 0),
                   catch: cause => (cause instanceof Error ? cause : new Error(String(cause), { cause })),
                 })
-                yield* checkScanAbort(signal)
                 return Result.succeed({
                   provider: 'forge' as const,
                   model,
@@ -312,33 +280,26 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
   }
 }
 
-function discoverFromDb(dbPath: string, context?: ProviderScanContext): Effect.Effect<SessionSource[], Error> {
+function discoverFromDb(dbPath: string): Effect.Effect<SessionSource[], Error> {
   return Effect.scoped(
     Effect.gen(function* () {
-      yield* checkScanAbort(context?.signal)
       if (!isSqliteAvailable()) return []
       if (!existsSync(dbPath)) return []
 
-      const acquired = yield* Effect.acquireRelease(acquireDatabase(dbPath), source =>
-        source ? closeDatabase(source).pipe(Effect.orDie) : Effect.void,
-      )
+      const acquired = yield* acquireDatabase(dbPath)
       if (!acquired) return []
       const db = acquired.db
       if (!(yield* validateSchema(db))) {
         yield* closeDatabase(acquired)
-        yield* checkScanAbort(context?.signal)
         return []
       }
 
-      yield* checkScanAbort(context?.signal)
-      const rows = yield* Effect.try({
-        try: () =>
-          db.query(
-            'SELECT conversation_id, title, CAST(workspace_id AS TEXT) AS workspace_id FROM conversations WHERE context IS NOT NULL',
-          ),
-        catch: cause => databaseError('read', cause),
-      }).pipe(Effect.catchTag('ForgeDatabaseError', () => Effect.succeed(null)))
-      yield* checkScanAbort(context?.signal)
+      const rows = yield* sqlite
+        .query(
+          db,
+          'SELECT conversation_id, title, CAST(workspace_id AS TEXT) AS workspace_id FROM conversations WHERE context IS NOT NULL',
+        )
+        .pipe(Effect.catchTag('ProviderDatabaseError', () => Effect.succeed(null)))
 
       const sessions =
         rows?.flatMap(value => {
@@ -355,7 +316,6 @@ function discoverFromDb(dbPath: string, context?: ProviderScanContext): Effect.E
             : []
         }) ?? []
       yield* closeDatabase(acquired)
-      yield* checkScanAbort(context?.signal)
       return sessions
     }),
   )
@@ -367,7 +327,7 @@ export function createForgeProvider(dbPath = DEFAULT_DB_PATH): Provider {
     displayName: 'Forge',
     modelDisplayName: model => model,
     toolDisplayName: rawTool => rawTool,
-    discoverSessionsEffect: context => discoverFromDb(dbPath, context),
+    discoverSessionsEffect: () => discoverFromDb(dbPath),
     createSessionParser: (
       source: SessionSource,
       seenKeys: Set<string>,

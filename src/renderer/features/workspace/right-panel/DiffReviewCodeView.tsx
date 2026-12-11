@@ -17,7 +17,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
 import { DropdownMenuContent, DropdownMenuItem } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { useStableHandler } from '@/renderer/shared/hooks/use-stable-handler.js'
+import { useStableHandler } from '@/renderer/platform/hooks/use-stable-handler.js'
 import type { CheckoutScope, DiffFile } from '@/shared/schemas/checkout-inspection.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 
-import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -11,22 +10,29 @@ import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 
 import { ExecutionServiceError } from '@/core/application/commands/execution-service.js'
-import {
-  SCRATCH_INSIDE_GIT_MESSAGE,
-  ScratchProjectInsideGitError,
-} from '@/core/application/commands/scratch-checkouts.js'
-import { WorkspaceCheckouts } from '@/core/application/commands/workspace-checkouts.js'
+import { ScratchProjectInsideGitError } from '@/core/application/commands/scratch-checkouts.js'
 import { WorkspaceProjectSetup } from '@/core/application/commands/workspace-project-setup.js'
 import { WorkspaceProjects } from '@/core/application/commands/workspace-projects.js'
-import { AgentDriverError, UnsupportedAgentOperation } from '@/core/ports/agent-driver.js'
+import {
+  type AgentDriverFailureTag,
+  isAgentDriverFailure,
+  isUnsupportedAgentOperation,
+} from '@/core/ports/agent-driver.js'
 import { HarnessConnectionResolutionError } from '@/core/ports/harness-connections.js'
+import { WorkspaceCheckouts } from '@/core/ports/workspace-checkouts.js'
 import { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
 import { mergePromptContextSearch } from '@/infrastructure/agent-harnesses/prompt-catalog.js'
 import type { PromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
 import { nativePromptPathSearch } from '@/infrastructure/workspace/prompt-native-search.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { ConnectionInspectionError } from '@/platform/electron/main/workspace/connection-inspection.js'
 import { browseDirectories } from '@/platform/electron/main/workspace/directory-browse.js'
-import { WorkspaceHost, WorkspaceHostError } from '@/platform/electron/main/workspace/host.js'
+import {
+  WorkspaceConnections,
+  WorkspaceHost,
+  WorkspaceHostError,
+  WorkspacePromptCatalogs,
+} from '@/platform/electron/main/workspace/host.js'
 import {
   createPromptReferenceIndex,
   type PromptReferenceFiles,
@@ -36,6 +42,7 @@ import {
   WORKSPACE_RPC_PROTOCOL_VERSION,
   type WorkspaceEventFrame,
   WorkspaceRpcError,
+  type WorkspaceRpcFixedMessageCode,
   WorkspaceRpcGroup,
   workspaceStartRunRequestSchema,
 } from '@/shared/rpc/workspace.js'
@@ -47,114 +54,119 @@ import {
   taskIdSchema,
   workspaceCheckoutIdSchema,
 } from '@/shared/schemas/workspace.js'
-import {
-  CHOOSE_LOCAL_PROJECT_FOLDER,
-  MANAGED_PROJECT_FOLDER,
-  ProjectSetupError,
-} from '@/shared/schemas/workspace-projects.js'
+import { MANAGED_PROJECT_FOLDER, ProjectSetupError } from '@/shared/schemas/workspace-projects.js'
 import * as Store from '@/shared/schemas/workspace-store.js'
 
-const messages = {
-  unavailable: 'Workspace is unavailable.',
-  'not-found': 'Workspace record was not found.',
-  conflict: 'Workspace command conflicts with existing state.',
-  stale: 'Workspace command is stale.',
-  'invalid-request': 'Workspace request is invalid.',
-  failed: 'Workspace operation failed.',
-  'stream-overflow': 'Workspace stream exceeded its limit. Resume from the last received sequence.',
-  'cleanup-unconfirmed': 'Native connection cleanup could not be confirmed.',
-  'unsupported-access-mode': 'The selected access mode is not available for this agent connection.',
-  'checkout-busy':
-    'Git refused the change. Commit or stash conflicting changes, or pick a branch no other worktree uses.',
-  'conversation-in-use': 'This conversation already has an active agent turn. Wait for it to finish or stop it.',
-  'path-missing': 'This folder does not exist.',
-  'not-a-directory': 'This path is not a folder.',
-  'not-a-repository': 'This folder is not a Git repository.',
-  'not-local-folder': CHOOSE_LOCAL_PROJECT_FOLDER,
-  'managed-folder': MANAGED_PROJECT_FOLDER,
-  'scratch-inside-git': SCRATCH_INSIDE_GIT_MESSAGE,
-} as const
-function failure(code: keyof typeof messages): WorkspaceRpcError {
-  return new WorkspaceRpcError({ code, message: messages[code] })
+type WorkspaceCode = WorkspaceRpcFixedMessageCode
+const failure = (code: WorkspaceCode) => WorkspaceRpcError.of(code)
+
+const storeCodes = {
+  'not-found': 'not-found',
+  'membership-conflict': 'conflict',
+  'command-conflict': 'conflict',
+  'admission-conflict': 'conversation-in-use',
+  'stale-epoch': 'stale',
+  'stale-request': 'stale',
+  'invalid-transition': 'conflict',
+  'invalid-data': 'invalid-request',
+  'database-unavailable': 'unavailable',
+  'database-damaged': 'database-damaged',
+  'worker-overloaded': 'unavailable',
+} as const satisfies Record<Store.WorkspaceStoreErrorCode, WorkspaceCode>
+
+const connectionInspectionCodes = {
+  'Connection inspection failed.': 'failed',
+  'Connection inspection timed out.': 'failed',
+  'Prompt catalog discovery timed out.': 'failed',
+  'Connection identity did not match the selected installation.': 'failed',
+  'Connection cleanup could not be confirmed.': 'cleanup-unconfirmed',
+} as const satisfies Record<ConnectionInspectionError['message'], WorkspaceCode>
+
+const executionCodes = {
+  'invalid-options': 'invalid-request',
+  'service-stopped': 'unavailable',
+  'background-failure': 'unavailable',
+  'unsupported-access-mode': 'unsupported-access-mode',
+  'access-not-applied': 'unavailable',
+  'scratch-inside-git': 'scratch-inside-git',
+} as const satisfies Record<ExecutionServiceError['reason'], WorkspaceCode>
+
+const connectionResolutionCodes = {
+  'duplicate-id': 'invalid-request',
+  'invalid-definition': 'invalid-request',
+  'not-found': 'not-found',
+  'driver-mismatch': 'invalid-request',
+  'unsupported-secret-reference': 'invalid-request',
+} as const satisfies Record<HarnessConnectionResolutionError['code'], WorkspaceCode>
+
+/** Every driver failure kind and its wire code. The wire codes are the contract the renderer reads; they predate the
+ *  tagged failures and must not change. */
+export const agentDriverFailureCodes = {
+  DriverUnavailableError: 'unavailable',
+  AuthenticationRequiredError: 'unavailable',
+  ProtocolError: 'failed',
+  DriverDisconnectedError: 'unavailable',
+  InvalidDriverStateError: 'failed',
+  DriverTimeoutError: 'failed',
+  OutcomeUncertainError: 'failed',
+} as const satisfies Record<AgentDriverFailureTag, WorkspaceCode>
+
+const checkoutResolverCodes = {
+  'path-missing': 'path-missing',
+  'not-a-directory': 'not-a-directory',
+  'not-a-repository': 'not-a-repository',
+  'not-local-folder': 'not-local-folder',
+  'git-unavailable': 'unavailable',
+  'filesystem-unavailable': 'unavailable',
+  'dirty-checkout': 'checkout-busy',
+  'worktree-conflict': 'checkout-busy',
+  'invalid-input': 'invalid-request',
+  'git-failed': 'invalid-request',
+} as const satisfies Record<CheckoutResolverError['code'], WorkspaceCode>
+
+const isGitInitializationConflict = Schema.is(Schema.Literals(Store.gitInitializationConflictMessages))
+
+/** The store error vocabulary is the workspace worker's wire contract, so two codes keep their fixed message as the
+ *  discriminant: an admission conflict names which Git initialization rule applies, and a membership conflict names a
+ *  managed folder. */
+function storeFailure(error: Store.WorkspaceStoreError): WorkspaceRpcError {
+  if (error.code === 'admission-conflict' && isGitInitializationConflict(error.message))
+    return WorkspaceRpcError.gitInitializationConflict(error.message)
+  if (error.code === 'membership-conflict' && error.message === MANAGED_PROJECT_FOLDER) return failure('managed-folder')
+  return failure(storeCodes[error.code])
 }
-function sanitize(error: unknown): WorkspaceRpcError {
+
+/** Expected workspace failures and their wire codes. Anything else is unexpected: the boundary logs it. */
+function expectedFailure(error: unknown): WorkspaceRpcError | undefined {
   if (Schema.is(WorkspaceRpcError)(error)) return error
   if (Schema.is(ScratchProjectInsideGitError)(error)) return failure('scratch-inside-git')
-  if (Schema.is(Store.WorkspaceStoreError)(error)) {
-    switch (error.code) {
-      case 'admission-conflict': {
-        const message = Store.gitInitializationConflictMessages.find(message => message === error.message)
-        if (message) return new WorkspaceRpcError({ code: 'git-initialization-conflict', message })
-        return failure('conversation-in-use')
-      }
-      case 'not-found':
-        return failure('not-found')
-      case 'database-unavailable':
-      case 'worker-overloaded':
-        return failure('unavailable')
-      case 'stale-epoch':
-      case 'stale-request':
-        return failure('stale')
-      case 'invalid-data':
-        return failure('invalid-request')
-      case 'membership-conflict':
-        return failure(error.message === MANAGED_PROJECT_FOLDER ? 'managed-folder' : 'conflict')
-      default:
-        return failure('conflict')
-    }
-  }
+  if (Schema.is(Store.WorkspaceStoreError)(error)) return storeFailure(error)
   if (Schema.is(WorkspaceHostError)(error)) return failure('unavailable')
-  if (Schema.is(ConnectionInspectionError)(error))
-    return failure(error.message === 'Connection cleanup could not be confirmed.' ? 'cleanup-unconfirmed' : 'failed')
-  if (Schema.is(ExecutionServiceError)(error)) {
-    if (error.reason === 'unsupported-access-mode') return failure('unsupported-access-mode')
-    if (error.reason === 'scratch-inside-git') return failure('scratch-inside-git')
-    return failure(error.reason === 'invalid-options' ? 'invalid-request' : 'unavailable')
-  }
-  if (Schema.is(HarnessConnectionResolutionError)(error))
-    return failure(error.code === 'not-found' ? 'not-found' : 'invalid-request')
-  if (Schema.is(AgentDriverError)(error))
-    return failure(
-      error.code === 'driver-unavailable' || error.code === 'disconnected' || error.code === 'authentication-required'
-        ? 'unavailable'
-        : 'failed',
-    )
-  if (Schema.is(UnsupportedAgentOperation)(error)) return failure('invalid-request')
-  if (Schema.is(CheckoutResolverError)(error)) {
-    if (
-      error.code === 'path-missing' ||
-      error.code === 'not-a-directory' ||
-      error.code === 'not-a-repository' ||
-      error.code === 'not-local-folder'
-    )
-      return failure(error.code)
-    if (error.code === 'filesystem-unavailable' || error.code === 'git-unavailable') return failure('unavailable')
-    if (error.code === 'dirty-checkout' || error.code === 'worktree-conflict') return failure('checkout-busy')
-    return failure('invalid-request')
-  }
-  return failure('failed')
+  if (Schema.is(ConnectionInspectionError)(error)) return failure(connectionInspectionCodes[error.message])
+  if (Schema.is(ExecutionServiceError)(error)) return failure(executionCodes[error.reason])
+  if (Schema.is(HarnessConnectionResolutionError)(error)) return failure(connectionResolutionCodes[error.code])
+  if (isAgentDriverFailure(error)) return failure(agentDriverFailureCodes[error._tag])
+  if (isUnsupportedAgentOperation(error)) return failure('invalid-request')
+  if (Schema.is(CheckoutResolverError)(error)) return failure(checkoutResolverCodes[error.code])
+  return undefined
 }
-function safe<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, WorkspaceRpcError, R> {
-  return effect.pipe(
-    Effect.catchCause(cause => {
-      const found = Cause.findError(cause)
-      return Effect.fail(found._tag === 'Success' ? sanitize(found.success) : failure('failed'))
-    }),
-  )
-}
+
+const boundary = rpcBoundary({
+  op: 'rpc.workspace',
+  expected: expectedFailure,
+  unexpected: () => failure('failed'),
+  interrupted: () => failure('failed'),
+})
+const safe = boundary.effect
+
 /** Like `safe`, but keeps the setup step's own fixed-message failure. */
-function setupSafe<A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, WorkspaceRpcError | ProjectSetupError, R> {
-  return effect.pipe(
-    Effect.catchCause((cause): Effect.Effect<never, WorkspaceRpcError | ProjectSetupError> => {
-      const found = Cause.findError(cause)
-      if (found._tag === 'Success' && Schema.is(ProjectSetupError)(found.success))
-        return Effect.fail(ProjectSetupError.of(found.success.code))
-      return Effect.fail(found._tag === 'Success' ? sanitize(found.success) : failure('failed'))
-    }),
-  )
-}
+const setupBoundary = rpcBoundary<unknown, WorkspaceRpcError | ProjectSetupError>({
+  op: 'rpc.workspace.setup',
+  expected: error => (Schema.is(ProjectSetupError)(error) ? ProjectSetupError.of(error.code) : expectedFailure(error)),
+  unexpected: () => failure('failed'),
+  interrupted: () => failure('failed'),
+})
+const setupSafe = setupBoundary.effect
 const timestamp = Effect.map(DateTime.now, DateTime.formatIso)
 function entityId(kind: string, commandId: string): string {
   // JSON escapes lone surrogates, which UTF-8 encoding would collapse into one replacement character.
@@ -166,6 +178,8 @@ function registrationIds(commandId: string) {
     checkoutId: Schema.decodeUnknownSync(workspaceCheckoutIdSchema)(entityId('checkout', commandId)),
   }
 }
+/** How long discarding the Coach chat waits for its Runs to stop before reporting the conversation in use. */
+const COACH_PURGE_BUDGET = '10 seconds'
 const EVENT_PAGE_LIMIT = 100
 const EVENT_FRAME_CAPACITY = 8
 const MAX_FRAME_BYTES = Store.WORKSPACE_STORE_READ_BYTE_CAPACITY + 1024
@@ -195,11 +209,13 @@ export function workspaceHandlers<R = never>(
       const setup = yield* Effect.serviceOption(WorkspaceProjectSetup)
       const checkouts = yield* Effect.serviceOption(WorkspaceCheckouts)
       const pullRequests = yield* Effect.serviceOption(WorkspacePullRequests)
+      const connections = yield* Effect.serviceOption(WorkspaceConnections)
+      const promptCatalogs = yield* Effect.serviceOption(WorkspacePromptCatalogs)
       const store = host.store
       yield* Effect.addFinalizer(() => Effect.promise(() => nativePromptPathSearch.dispose()))
       const referenceIndex = createPromptReferenceIndex(store)
       // Model catalogs load while the app starts, so the first picker opens on known models.
-      if (host.prewarmConnections) yield* host.prewarmConnections
+      if (Option.isSome(connections)) yield* connections.value.prewarm
       const read = <A, E, R>(use: () => Effect.Effect<A, E, R>) =>
         safe(Effect.andThen(host.ensureOpen, Effect.suspend(use)))
       const mutation = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.uninterruptible(read(() => effect))
@@ -238,11 +254,10 @@ export function workspaceHandlers<R = never>(
         return registration.mainCheckout.path
       })
       const mentionModels = Effect.fnUntraced(function* (query: string) {
-        if (query.replace(/[:/\s-]/g, '').length < 2 || !host.listConnections || !host.observedConnectionInspections)
-          return []
-        const connections = yield* host.listConnections
-        const inspections = yield* host.observedConnectionInspections
-        const catalogs = connections.map(connection =>
+        if (query.replace(/[:/\s-]/g, '').length < 2 || Option.isNone(connections)) return []
+        const rows = yield* connections.value.list
+        const inspections = yield* connections.value.observedInspections
+        const catalogs = rows.map(connection =>
           (
             inspections.find(inspection => inspection.connectionId === connection.connectionId)?.capabilities.models
               .items ?? []
@@ -250,6 +265,17 @@ export function workspaceHandlers<R = never>(
         )
         return searchMentionModels(catalogs.flat(), query)
       })
+
+      /** A Run ending (its worker finished) or any event committing: either may have let a Coach Run stop. */
+      const runSignals = Effect.all([
+        SubscriptionRef.get(host.finishedRuns),
+        SubscriptionRef.get(host.eventHighWatermark),
+      ])
+      const runSignalAfter = ([finished, watermark]: readonly [number, number]) =>
+        Stream.merge(
+          Stream.filter(SubscriptionRef.changes(host.finishedRuns), count => count !== finished),
+          Stream.filter(SubscriptionRef.changes(host.eventHighWatermark), sequence => sequence !== watermark),
+        ).pipe(Stream.runHead, Effect.asVoid)
 
       return WorkspaceRpcGroup.toLayer({
         'workspace:importAttachment': request =>
@@ -319,8 +345,8 @@ export function workspaceHandlers<R = never>(
                   const root = yield* searchRoot(request)
                   const local = yield* Effect.tryPromise(() => attachmentStore.search(root, 'command', request.query))
                   if (!request.connectionId) return local
-                  if (!host.discoverPromptCatalog) return yield* failure('unavailable')
-                  const catalog = yield* host.discoverPromptCatalog(request.connectionId, root)
+                  if (Option.isNone(promptCatalogs)) return yield* failure('unavailable')
+                  const catalog = yield* promptCatalogs.value.discover(request.connectionId, root)
                   return mergePromptContextSearch(local, catalog, request.query)
                 }),
               )
@@ -382,6 +408,7 @@ export function workspaceHandlers<R = never>(
                 ...status,
                 ownerEpoch: status.ownerEpoch ?? null,
                 highWatermark: yield* SubscriptionRef.get(host.eventHighWatermark),
+                deadOutboxEntries: yield* SubscriptionRef.get(host.deadOutboxEntries),
               }
             }),
           ),
@@ -399,6 +426,8 @@ export function workspaceHandlers<R = never>(
             Effect.gen(function* () {
               const interrupted = new Set<string>()
               while (true) {
+                // Read the signals before the store, so a Run that ends after this check still wakes the wait below.
+                const seen = yield* runSignals
                 const active = yield* store.listActiveCoachRuns(taskId)
                 for (const runId of active) {
                   if (interrupted.has(runId)) continue
@@ -426,20 +455,22 @@ export function workspaceHandlers<R = never>(
                   )
                   if (purged) return
                 }
-                yield* Effect.sleep('100 millis')
+                yield* runSignalAfter(seen)
               }
             }).pipe(
               Effect.timeoutOrElse({
-                duration: '10 seconds',
+                duration: COACH_PURGE_BUDGET,
                 orElse: () => Effect.fail(failure('conversation-in-use')),
               }),
             ),
           ),
         'workspace:listConnections': () =>
-          safe(Effect.map(host.listConnections ?? Effect.succeed([]), items => ({ items }))),
+          safe(
+            Effect.map(Option.isSome(connections) ? connections.value.list : Effect.succeed([]), items => ({ items })),
+          ),
         'workspace:inspectConnection': ({ connectionId, refresh }) =>
-          host.inspectConnection
-            ? safe(host.inspectConnection(connectionId, refresh ? { refresh } : {}))
+          Option.isSome(connections)
+            ? safe(connections.value.inspect(connectionId, refresh ? { refresh } : {}))
             : Effect.fail(failure('unavailable')),
         'workspace:registerProject': request =>
           mutation(
@@ -451,11 +482,8 @@ export function workspaceHandlers<R = never>(
             ),
           ),
         'workspace:initializeProjectGit': request =>
-          setupMutation(
-            Effect.suspend(() => projects.initializeGit(request)).pipe(
-              Effect.ensuring(host.wakeQueuedFollowUps ?? Effect.void),
-            ),
-          ),
+          // Releasing the folder reservation enqueues the follow-up pump in the outbox (ADR 0052).
+          setupMutation(Effect.suspend(() => projects.initializeGit(request))),
         'workspace:createTask': request =>
           mutation(
             Effect.gen(function* () {
@@ -625,7 +653,11 @@ export function workspaceHandlers<R = never>(
                   yield* Stream.runForEach(Stream.fromQueue(watermarks), high =>
                     high > cursor ? drain('Events', high) : Effect.void,
                   )
-                }).pipe(Effect.catchCause(cause => Queue.fail(queue, sanitize(Cause.squash(cause))))),
+                }).pipe(
+                  Effect.catchCause(cause =>
+                    Effect.catch(boundary.fromCause(cause), error => Queue.fail(queue, error)),
+                  ),
+                ),
               )
               return Stream.fromEffectRepeat(Queue.take(queue)).pipe(
                 Stream.map(({ frame, bytes }) => {

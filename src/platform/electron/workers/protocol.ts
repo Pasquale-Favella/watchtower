@@ -8,6 +8,8 @@
  * its schema-validated, sequenced stream; the supervisor retains read policy.
  */
 
+import type { AppPaths } from '@/infrastructure/config/environment.js'
+
 /** Boot context for the worker, passed via `workerData` (no handshake race:
  * it is available synchronously at worker startup). */
 export interface DbWorkerData {
@@ -17,6 +19,12 @@ export interface DbWorkerData {
   dataDir: string
   /** Absolute cache dir (`WATCHTOWER_CACHE_DIR` for the pipeline). */
   cacheDir: string
+  /** The main isolate's `AppConfig.paths`, read once from the environment there.
+   * The worker installs it as its path snapshot instead of reading the
+   * environment again. Absent only in tests and fixtures, which fall back to a
+   * local read rooted at `cacheDir`. Secrets and feature switches are not
+   * carried: the worker reads them from its own environment (`Env.layer`). */
+  appPaths?: AppPaths
 }
 
 /** Local producer input, validated before it enters the worker RPC event stream.
@@ -41,37 +49,3 @@ export type DbWorkerEvent =
       logEvent: string
       fields: Record<string, string | number>
     }
-
-/** Pure-read ops: safe to coalesce when the same op+args is already in
- * flight (double-mounts, tick+mount races). `scan:active` is deliberately NOT
- * here: it is a time-varying flag, and a coalesced answer computed before a
- * scan started could be served to a window booting a tick later. Everything else — scans, writes,
- * config changes, exports, clears — always executes: dropping one would drop
- * its broadcast or its write. */
-export const DEDUPABLE_OPS: ReadonlySet<string> = new Set([
-  'cadence:get',
-  'store:status',
-  'store:views',
-  'store:projects',
-  'store:sessions',
-  'store:session',
-  'store:analytics',
-  'store:search',
-  'overview:query',
-  'sessions:view',
-  'pullRequests:view',
-  'spend:view',
-  'models:view',
-  'compare:view',
-  'optimize:view',
-  'optimize:yield',
-  'skills:view',
-  'models:getAliases',
-  'models:getPriceOverrides',
-  'settings:info',
-  'ledger-mcp:scope',
-  'ledger-mcp:calls',
-  'ledger-mcp:startup:get',
-  'currency:get',
-  'currency:list',
-])

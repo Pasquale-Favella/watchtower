@@ -1,4 +1,5 @@
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
@@ -9,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ForgePullRequestAdapter, ForgeTarget } from '@/core/ports/forge-pull-requests.js'
 import { CommandRunner } from '@/core/ports/process.js'
-import { makeGitLabAdapterWith } from '@/infrastructure/workspace/forges/gitlab.js'
+import { makeGitLabAdapter } from '@/infrastructure/workspace/forges/gitlab.js'
 import { pullRequestChecksSchema, pullRequestThreadsSchema } from '@/shared/schemas/workspace-pull-requests.js'
 
 const head = 'b'.repeat(40)
@@ -112,8 +113,9 @@ function rig(
       }),
   )
   const http = FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchImpl)))
-  const layer = Layer.mergeAll(runner, NodeFileSystem.layer, http)
-  const adapter = Effect.runPromise(makeGitLabAdapterWith(options.environment ?? {}).pipe(Effect.provide(layer)))
+  const environment = ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.environment ?? {}))
+  const layer = Layer.mergeAll(runner, NodeFileSystem.layer, http, environment)
+  const adapter = Effect.runPromise(makeGitLabAdapter.pipe(Effect.provide(layer)))
   return {
     requests,
     commands,

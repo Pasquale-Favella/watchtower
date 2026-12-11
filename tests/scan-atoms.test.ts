@@ -3,8 +3,8 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createRpcQuerySlot } from '../src/renderer/stores/atoms/rpc-query.js'
-import { createScanAtoms } from '../src/renderer/stores/atoms/scan.js'
+import { createRpcQuerySlot } from '../src/renderer/platform/atoms/rpc-query.js'
+import { createScanAtoms } from '../src/renderer/platform/atoms/scan-atoms.js'
 import { makeScanRpcTestClient } from './scan-rpc-test-helper.js'
 
 const registries: AtomRegistry.AtomRegistry[] = []

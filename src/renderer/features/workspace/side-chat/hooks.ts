@@ -3,11 +3,11 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { useContext, useEffect, useRef, useState } from 'react'
 
-import { querySnapshot } from '@/renderer/stores/hooks/use-remote-query.js'
+import { querySnapshot } from '@/renderer/platform/hooks/use-remote-query.js'
 import type { ConversationId, TaskId } from '@/shared/schemas/workspace.js'
 import type { CreateSideChatRequest, SideChatBringBackReceipt } from '@/shared/schemas/workspace-side-chats.js'
 
-import { useWorkspaceDraft } from '../use-workspace-draft.js'
+import { useWorkspaceDraft } from '../drafts/use-workspace-draft.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import {
   bringBackSideChatAtom,
@@ -19,7 +19,7 @@ import {
   type SideChatTabInfo,
   sideChatTabsAtom,
 } from './side-chat-atoms.js'
-import { sideChatListWithLiveTitlesAtom } from './side-chat-list-atoms.js'
+import { sideChatListWithLiveTitlesAtom, sideChatRunningCountAtom } from './side-chat-list-atoms.js'
 import type { SideChatTabState } from './status.js'
 
 const SIDE_CHAT_BINDING_POLL_MS = 3000
@@ -48,6 +48,10 @@ export function useSideChats(parentTaskId: TaskId | null) {
     useAtomValue(parentTaskId ? sideChatListWithLiveTitlesAtom(parentTaskId) : emptySideChatListAtom),
   )
   return { ...query, items: query.data?.items ?? [] }
+}
+/** How many of these side chats run; each one's row must be mounted to read its status. */
+export function useSideChatRunningCount(taskIds: readonly TaskId[]): number {
+  return useAtomValue(sideChatRunningCountAtom(JSON.stringify(taskIds)))
 }
 export function useCreateSideChat() {
   const registry = useContext(RegistryContext)

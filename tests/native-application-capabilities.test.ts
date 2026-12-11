@@ -10,6 +10,7 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import type { SaveDialogOptions } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { FileWriterLive } from '../src/infrastructure/filesystem/file-writer-live.js'
 import type { NativeApplicationServices } from '../src/platform/electron/main/application/native-capabilities.js'
 import {
   createNativeApplicationCapabilities,
@@ -19,7 +20,10 @@ import { nativeHandlers } from '../src/platform/electron/main/rpc/native-handler
 import { AppUpdates } from '../src/platform/electron/main/updates.js'
 import type { LedgerMcpEndpoint } from '../src/platform/mcp/ledger-endpoint.js'
 import { LocalLedgerMcp } from '../src/platform/mcp/local-ledger-mcp.js'
+import type { LedgerMcpQueries } from '../src/platform/mcp/query-api.js'
 import { NativeRpcGroup } from '../src/shared/rpc/native.js'
+import type { ExportResult } from '../src/shared/schemas/export.js'
+import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
 
 type LocalLedgerMcpService = LocalLedgerMcp['Service']
 
@@ -69,8 +73,34 @@ function fakeUpdates() {
   }
 }
 
-function serviceLayer(local = fakeLocal(), updates = fakeUpdates().service) {
-  return Layer.mergeAll(NodeFileSystem.layer, Layer.succeed(LocalLedgerMcp, local), Layer.succeed(AppUpdates, updates))
+const unexpectedWorker: FakeDbWorkerRequest = async tag => {
+  throw new Error(`unexpected worker operation: ${tag}`)
+}
+
+/** The capability never calls these itself; it only hands them to the local endpoint. */
+const ledgerQueries = {} as LedgerMcpQueries
+
+function serviceLayer(local = fakeLocal(), updates = fakeUpdates().service, worker = unexpectedWorker) {
+  return Layer.mergeAll(
+    NodeFileSystem.layer,
+    FileWriterLive.pipe(Layer.provide(NodeFileSystem.layer)),
+    Layer.succeed(LocalLedgerMcp, local),
+    Layer.succeed(AppUpdates, updates),
+    fakeDbWorker(worker),
+  )
+}
+
+function ports(overrides: Partial<NativeApplicationPorts> = {}): NativeApplicationPorts {
+  return {
+    workerReady: Promise.resolve(),
+    ledgerQueries,
+    requestCsvFolder: () => Promise.reject(new Error('unexpected CSV export')),
+    version: '1.2.3',
+    skillDirectory: '/skills',
+    exportDirectory: () => '/exports',
+    showSaveDialog: async () => ({ canceled: true }),
+    ...overrides,
+  }
 }
 
 function provide<A, E>(effect: Effect.Effect<A, E, NativeApplicationServices>, layer = serviceLayer()) {
@@ -90,28 +120,18 @@ afterEach(() => {
 })
 
 describe('native application capability owner', () => {
-  it('performs worker-backed scan and dismissal through RPC with canonical decoded results', async () => {
-    const calls: Array<{ operation: string; args: unknown[] }> = []
-    const worker = {
-      ready: Promise.resolve(),
-      request: vi.fn(async (operation: string, ...args: unknown[]): Promise<unknown> => {
-        calls.push({ operation, args })
-        if (operation === 'scan:start') return { ok: true, privateExtra: 'stripped' }
-        if (operation === 'skills:dismiss') return { ok: true, privateExtra: 'stripped' }
-        throw new Error(`unexpected worker operation: ${operation}`)
-      }),
-    }
+  it('performs worker-backed scan and dismissal through RPC with the typed worker results', async () => {
+    const calls: Array<{ tag: string; payload: unknown }> = []
+    const request = vi.fn(async (tag: string, payload: unknown): Promise<unknown> => {
+      calls.push({ tag, payload })
+      if (tag === 'scan:start') return { ok: true }
+      if (tag === 'skills:dismiss') return { ok: true }
+      throw new Error(`unexpected worker operation: ${tag}`)
+    })
     const localCalls: string[] = []
     const update = fakeUpdates()
-    const ports: NativeApplicationPorts = {
-      worker,
-      version: '1.2.3',
-      skillDirectory: '/skills',
-      exportDirectory: () => '/exports',
-      showSaveDialog: async () => ({ canceled: true }),
-    }
-    const capabilities = createNativeApplicationCapabilities(ports)
-    expect(worker.request).not.toHaveBeenCalled()
+    const capabilities = createNativeApplicationCapabilities(ports())
+    expect(request).not.toHaveBeenCalled()
     expect(localCalls).toEqual([])
 
     const layer = nativeHandlers(capabilities).pipe(
@@ -121,6 +141,7 @@ describe('native application capability owner', () => {
             connection: () => Effect.sync(() => void localCalls.push('connection')).pipe(Effect.as(null)),
           }),
           update.service,
+          request,
         ),
       ),
     )
@@ -140,8 +161,8 @@ describe('native application capability owner', () => {
       dismissal: { ok: true },
     })
     expect(calls).toEqual([
-      { operation: 'scan:start', args: [{ provider: 'claude' }] },
-      { operation: 'skills:dismiss', args: [{ source: 'bash', name: 'git status', reason: 'too specific' }] },
+      { tag: 'scan:start', payload: { provider: 'claude' } },
+      { tag: 'skills:dismiss', payload: { source: 'bash', name: 'git status', reason: 'too specific' } },
     ])
     await expect(
       Effect.runPromise(provide(capabilities.getUpdateStatus(), serviceLayer(fakeLocal(), update.service))),
@@ -154,17 +175,14 @@ describe('native application capability owner', () => {
     const events: string[] = []
     let startupMode: 'on-demand' | 'at-launch' = 'on-demand'
     let currentServer: LedgerMcpEndpoint | null = null
-    const worker = {
-      ready: Promise.resolve(),
-      request: async (operation: string, ...args: unknown[]): Promise<unknown> => {
-        events.push(`worker:${operation}`)
-        if (operation === 'ledger-mcp:startup:get') return startupMode
-        if (operation === 'ledger-mcp:startup:set') {
-          startupMode = args[0] as typeof startupMode
-          return startupMode
-        }
-        throw new Error(`unexpected worker operation: ${operation}`)
-      },
+    const worker: FakeDbWorkerRequest = async (tag, payload) => {
+      events.push(`worker:${tag}`)
+      if (tag === 'ledger-mcp:startup:get') return startupMode
+      if (tag === 'ledger-mcp:startup:set') {
+        startupMode = (payload as { mode: typeof startupMode }).mode
+        return startupMode
+      }
+      throw new Error(`unexpected worker operation: ${tag}`)
     }
     const local = fakeLocal({
       connection: () =>
@@ -184,16 +202,11 @@ describe('native application capability owner', () => {
           return currentServer
         }),
     })
-    const capabilities = createNativeApplicationCapabilities({
-      worker,
-      version: '1.2.3',
-      skillDirectory: '/skills',
-      exportDirectory: () => '/exports',
-      showSaveDialog: async () => ({ canceled: true }),
-    })
+    const capabilities = createNativeApplicationCapabilities(ports())
+    const services = serviceLayer(local, fakeUpdates().service, worker)
     expect(events).toEqual([])
 
-    await expect(Effect.runPromise(provide(capabilities.getLedgerMcpStatus(), serviceLayer(local)))).resolves.toEqual({
+    await expect(Effect.runPromise(provide(capabilities.getLedgerMcpStatus(), services))).resolves.toEqual({
       startupMode: 'on-demand',
       running: false,
       url: null,
@@ -203,7 +216,7 @@ describe('native application capability owner', () => {
 
     events.length = 0
     await expect(
-      Effect.runPromise(provide(capabilities.setLedgerMcpStartupMode('at-launch'), serviceLayer(local))),
+      Effect.runPromise(provide(capabilities.setLedgerMcpStartupMode('at-launch'), services)),
     ).resolves.toEqual({ startupMode: 'at-launch', running: false, url: null })
     expect(events).toEqual([
       'worker:ledger-mcp:startup:set',
@@ -234,9 +247,11 @@ describe('native application capability owner', () => {
     expect(events).toEqual(['local:connection'])
 
     events.length = 0
-    await expect(
-      Effect.runPromise(provide(capabilities.regenerateLedgerMcpToken(), serviceLayer(local))),
-    ).resolves.toEqual({ startupMode: 'at-launch', running: true, url: 'http://127.0.0.1:43123/mcp' })
+    await expect(Effect.runPromise(provide(capabilities.regenerateLedgerMcpToken(), services))).resolves.toEqual({
+      startupMode: 'at-launch',
+      running: true,
+      url: 'http://127.0.0.1:43123/mcp',
+    })
     expect(events).toEqual(['local:regenerate', 'worker:ledger-mcp:startup:get', 'local:status'])
     events.length = 0
     const rotated = await Effect.runPromise(provide(capabilities.getLedgerMcpConnection(), serviceLayer(local)))
@@ -257,13 +272,7 @@ describe('native application capability owner', () => {
           return endpoint('ready-token')
         }),
     })
-    const capabilities = createNativeApplicationCapabilities({
-      worker: { ready, request: async () => undefined },
-      version: '1.2.3',
-      skillDirectory: '/skills',
-      exportDirectory: () => '/exports',
-      showSaveDialog: async () => ({ canceled: true }),
-    })
+    const capabilities = createNativeApplicationCapabilities(ports({ workerReady: ready }))
 
     const pending = Effect.runPromise(provide(capabilities.getLedgerMcpConnection(), serviceLayer(local)))
     await new Promise<void>(resolve => setImmediate(resolve))
@@ -277,38 +286,36 @@ describe('native application capability owner', () => {
     const root = makeTempRoot()
     const chosenJson = join(root, 'protected', 'chosen.json')
     const chosenCsv = join(root, 'chosen-export')
-    const workerCalls: Array<{ operation: string; args: unknown[] }> = []
-    const worker = {
-      ready: Promise.resolve(),
-      request: async (operation: string, ...args: unknown[]): Promise<unknown> => {
-        workerCalls.push({ operation, args })
-        if (operation === 'export:json') return { ok: true, path: chosenJson }
-        if (operation === 'export:csv') {
-          const staging = args[0] as string
-          mkdirSync(staging)
-          writeFileSync(join(staging, 'sessions.csv'), 'id,cost\ns-1,1.25')
-          return { ok: true, path: staging }
-        }
-        throw new Error(`unexpected worker operation: ${operation}`)
-      },
+    const workerCalls: Array<{ tag: string; payload: unknown }> = []
+    const worker = async (tag: string, payload: unknown): Promise<ExportResult> => {
+      workerCalls.push({ tag, payload })
+      if (tag === 'export:json') return { ok: true, path: chosenJson }
+      if (tag === 'export:csv') {
+        const staging = (payload as { outputPath: string }).outputPath
+        mkdirSync(staging)
+        writeFileSync(join(staging, 'sessions.csv'), 'id,cost\ns-1,1.25')
+        return { ok: true, path: staging }
+      }
+      throw new Error(`unexpected worker operation: ${tag}`)
     }
     let chooseCsv = false
     const showSaveDialog = vi.fn(async () =>
       chooseCsv ? { canceled: false, filePath: chosenCsv } : { canceled: true },
     )
-    const capabilities = createNativeApplicationCapabilities({
-      worker,
-      version: '1.2.3',
-      skillDirectory: join(root, 'skills'),
-      exportDirectory: () => root,
-      showSaveDialog,
-    })
-    const layer = serviceLayer()
+    const capabilities = createNativeApplicationCapabilities(
+      ports({
+        requestCsvFolder: outputPath => worker('export:csv', { outputPath }),
+        skillDirectory: join(root, 'skills'),
+        exportDirectory: () => root,
+        showSaveDialog,
+      }),
+    )
+    const layer = serviceLayer(fakeLocal(), fakeUpdates().service, worker)
 
     await expect(
       Effect.runPromise(provide(capabilities.exportData({ format: 'json', destination: chosenJson }), layer)),
     ).resolves.toEqual({ ok: true, path: chosenJson })
-    expect(workerCalls).toEqual([{ operation: 'export:json', args: [chosenJson] }])
+    expect(workerCalls).toEqual([{ tag: 'export:json', payload: { outputPath: chosenJson } }])
     expect(showSaveDialog).not.toHaveBeenCalled()
 
     await expect(Effect.runPromise(provide(capabilities.exportData({ format: 'json' }), layer))).resolves.toEqual({
@@ -321,8 +328,8 @@ describe('native application capability owner', () => {
     const csvResult = await Effect.runPromise(provide(capabilities.exportData({ format: 'csv' }), layer))
     expect(csvResult).toMatchObject({ ok: true, path: `${chosenCsv}.zip` })
     expect(workerCalls).toHaveLength(2)
-    expect(workerCalls[1]?.operation).toBe('export:csv')
-    const stagingPath = workerCalls[1]?.args[0]
+    expect(workerCalls[1]?.tag).toBe('export:csv')
+    const stagingPath = (workerCalls[1]?.payload as { outputPath?: unknown } | undefined)?.outputPath
     if (typeof stagingPath !== 'string') throw new Error('expected CSV staging path')
     expect(existsSync(stagingPath)).toBe(false)
     expect(existsSync(`${chosenCsv}.zip`)).toBe(true)
@@ -341,13 +348,9 @@ describe('native application capability owner', () => {
       shownOptions.push(options)
       return { canceled: false, filePath: approvedPath }
     }
-    const capabilities = createNativeApplicationCapabilities({
-      worker: { ready: Promise.resolve(), request: async () => undefined },
-      version: '1.2.3',
-      skillDirectory,
-      exportDirectory: () => root,
-      showSaveDialog,
-    })
+    const capabilities = createNativeApplicationCapabilities(
+      ports({ skillDirectory, exportDirectory: () => root, showSaveDialog }),
+    )
     const request = { name: 'Git Status!!', content: '# Reusable workflow' }
 
     await expect(Effect.runPromise(provide(capabilities.saveSkill(request)))).resolves.toEqual({
@@ -359,13 +362,9 @@ describe('native application capability owner', () => {
     expect(existsSync(join(skillDirectory, 'git-status', 'SKILL.md'))).toBe(false)
 
     const cancelledRoot = join(root, 'cancelled')
-    const cancelled = createNativeApplicationCapabilities({
-      worker: { ready: Promise.resolve(), request: async () => undefined },
-      version: '1.2.3',
-      skillDirectory: cancelledRoot,
-      exportDirectory: () => root,
-      showSaveDialog: async () => ({ canceled: true }),
-    })
+    const cancelled = createNativeApplicationCapabilities(
+      ports({ skillDirectory: cancelledRoot, exportDirectory: () => root }),
+    )
     await expect(Effect.runPromise(provide(cancelled.saveSkill(request)))).resolves.toEqual({
       ok: false,
       error: 'cancelled',

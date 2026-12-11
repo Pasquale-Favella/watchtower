@@ -43,10 +43,10 @@ Only the last branch is an Effect, and `.tsx` files may not contain one (`watcht
 
 ## Non-negotiable rules
 
-1. **Components consume feature store hooks.** A `.tsx` file never imports `@effect/atom-react`, atoms, the registry, `useRemoteQuery` or RPC clients. Those live in `.ts` hook modules (`use-*-store.ts`, `*-hooks.ts`). Enforced by lint and `tests/lint-boundaries.test.ts`. See ADR 0036.
+1. **Components consume feature store hooks.** A `.tsx` file never imports `@effect/atom-react`, atoms, the registry, `useRemote` / `useRemoteQuery` or RPC clients. Those live in `.ts` hook modules (`use-*-store.ts`, `*-hooks.ts`, `hooks.ts`). Enforced by lint and `tests/lint-boundaries.test.ts`. See ADR 0036.
 2. **Never mirror.** Do not copy an atom value, query result or prop into `useState` and keep it in sync with an Effect. Derive it in render or in a derived atom.
 3. **Store ids, derive objects.** `selectedId` in state, `items.find(...)` in render.
-4. **One status union, not parallel booleans.** `isLoading` + `error` + `data` admits impossible states. Match on `AsyncResult` / `QuerySnapshot` instead.
+4. **One status union, not parallel booleans.** `isLoading` + `error` + `data` admits impossible states. A read reaches a component as `Remote<V>` (`platform/lib/remote.ts`: `Loading | Ready | Failed`); render it with `<RemoteBoundary>` or match on `_tag`.
 5. **Render is pure.** No `Date.now()`, `Math.random()`, `crypto.randomUUID()`, `ref.current`, global writes or mutation during render. StrictMode renders twice and will expose it.
 6. **Never define a component inside a component**, and never call a component as a function.
 7. **Dependencies are not chosen.** Never suppress `exhaustive-deps`. To drop a dependency, change the code: move it inside the Effect or to module scope, depend on a primitive, use an updater function, or read it through `useEffectEvent`.
@@ -90,7 +90,7 @@ Everything else is a candidate for the decision tree above.
 - [ ] No `useEffect` in a `.tsx` file (lint fails). If one is needed, it lives in a named `use-*.ts` hook, fits the list above, and has no `async`/`.then` inside (lint fails).
 - [ ] Focus, scroll and observers use a callback ref before an Effect.
 - [ ] No `useState` that duplicates something computable or something an atom owns.
-- [ ] Loading and error states come from `AsyncResult` / `QuerySnapshot`, not hand-made flags.
+- [ ] Loading and error states come from `Remote<V>` (or an `AsyncResult` inside a hook), not hand-made flags.
 - [ ] Commands run in event handlers through mutation atoms; no `Effect.runPromise` in components.
 - [ ] `npx eslint <touched files>` is clean (0 errors, no new warnings; the baseline is zero and there is no suppression file), and `npm run typecheck:web` passes. `npm run lint` is the whole-repo gate (`--concurrency 2`, content cache).
 - [ ] If you corrected the same mistake twice, propose a lint rule for it ([lint.md](lint.md)).

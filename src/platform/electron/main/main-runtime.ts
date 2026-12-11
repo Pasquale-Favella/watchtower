@@ -2,13 +2,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as ConfigProvider from 'effect/ConfigProvider'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import type * as HttpClient from 'effect/http/HttpClient'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
+import * as Option from 'effect/Option'
 import { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner'
+import * as Scope from 'effect/Scope'
 
+import type { FileWriter } from '@/core/ports/file-writer.js'
 import { HarnessLaunchers } from '@/core/ports/harness-launchers.js'
 import { HarnessInstallationGate, HarnessMaintenance } from '@/core/ports/harness-maintenance.js'
 import { HarnessMaintenanceEvents } from '@/core/ports/harness-maintenance-events.js'
@@ -33,14 +37,13 @@ import {
 import { HarnessAuthService, harnessAuthServiceLayer } from '@/infrastructure/agent-harnesses/harness-auth/service.js'
 import { resolveBundledEntry } from '@/infrastructure/agent-harnesses/harnesses/bundled.js'
 import { harnessInstallationGateLayer } from '@/infrastructure/agent-harnesses/maintenance/installation-gate.js'
-import {
-  harnessMaintenanceLayer,
-  type HarnessMaintenanceOptions,
-} from '@/infrastructure/agent-harnesses/maintenance/service.js'
+import { harnessMaintenanceLayer } from '@/infrastructure/agent-harnesses/maintenance/service.js'
 import type { ProbeResult } from '@/infrastructure/agent-harnesses/probe.js'
 import { prepareHarnessInventory } from '@/infrastructure/agent-harnesses/runtime-inventory.js'
 import { HarnessProbe, HarnessSnapshot, harnessSnapshotLayer } from '@/infrastructure/agent-harnesses/snapshot.js'
-import { Env } from '@/infrastructure/config/environment.js'
+import { AppConfig, EnvFromAppConfig } from '@/infrastructure/config/app-config.js'
+import { defaultCacheDir, Env } from '@/infrastructure/config/environment.js'
+import { FileWriterLive } from '@/infrastructure/filesystem/file-writer-live.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import {
   OperationalLog,
@@ -50,8 +53,12 @@ import {
 } from '@/infrastructure/logging/operational-log.js'
 import { NodePlatformLive, type NodePlatformServices } from '@/infrastructure/platform/platform-live.js'
 import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
+import { type DesktopConfig, desktopConfig } from '@/platform/electron/main/desktop-config.js'
 import { harnessLaunchersLayer } from '@/platform/electron/main/harness-launchers.js'
+import { HarnessSettingsRefresh } from '@/platform/electron/main/harness-settings-refresh.js'
 import { harnessSettingsMemoryLayer } from '@/platform/electron/main/harness-settings-store.js'
+import { LifecycleEvents } from '@/platform/electron/main/lifecycle-events.js'
+import { OperationalLogErrorReporterLayer } from '@/platform/electron/main/rpc/error-reporter.js'
 import { LocalLedgerMcp, localLedgerMcpLayer } from '@/platform/mcp/local-ledger-mcp.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
 import type { HarnessAuthState } from '@/shared/schemas/harness-auth.js'
@@ -61,8 +68,10 @@ import type { HarnessMaintenanceRows } from '@/shared/schemas/harness-maintenanc
 /** Stable services available through the Electron main isolate's one runtime. */
 export type MainServices =
   | NodePlatformServices
+  | FileWriter
   | HttpFetch
   | Env
+  | AppConfig
   | OperationalLog
   | CommandRunner
   | HarnessProbe
@@ -78,15 +87,21 @@ export type MainServices =
   | HarnessMaintenance
   | HarnessInstallationGate
   | HarnessSetupEvents
+  | LifecycleEvents
+  | HarnessSettingsRefresh
 export type MainRuntime<Additional = never> = ManagedRuntime.ManagedRuntime<MainServices | Additional, never>
 
 export interface MainRuntimeOptions {
   readonly clientVersion: string
   readonly appPath: string
-  readonly onHarnessChange: (rows: CoachHarnessRow[]) => void
-  /** Main-owned Harness Settings (ADR 0048). Production passes the userData file store with safeStorage;
-   *  the default is an in-memory store without encryption. */
-  readonly harnessSettings?: Layer.Layer<HarnessSettingsStore>
+  /** The cache directory unless `WATCHTOWER_CACHE_DIR` overrides it (`AppConfig.paths.cacheDir`). Production passes
+   *  `<userData>/cache`; the default is `~/.cache/watchtower`. */
+  readonly cacheDir?: string
+  /** Observes harness detection rows. They are published as `HarnessesChanged` on {@link LifecycleEvents} either way. */
+  readonly onHarnessChange?: (rows: CoachHarnessRow[]) => void
+  /** Main-owned Harness Settings (ADR 0048). Production passes the userData file store with safeStorage, publishing
+   *  its changes on {@link LifecycleEvents}; the default is an in-memory store without encryption. */
+  readonly harnessSettings?: Layer.Layer<HarnessSettingsStore, never, LifecycleEvents>
   /** Launch resolvers for `acp-registry` and `antigravity` instances. Defaults to the ACP Registry launcher with
    *  Antigravity unavailable; it may use the `AcpRegistryLauncher` composed below. */
   readonly harnessLaunchers?: Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher>
@@ -96,12 +111,11 @@ export interface MainRuntimeOptions {
   /** Where the managed Antigravity runtime and sign-in state live (Electron userData). Production passes it;
    *  composition tests fall back to a folder under the OS temp directory. */
   readonly harnessUserDataDir?: string
-  /** Lifecycle push for Harness Maintenance rows (`HarnessMaintenanceChanged`). */
+  /** Observes Harness Maintenance rows, also published as `HarnessMaintenanceChanged` on {@link LifecycleEvents}. */
   readonly onHarnessMaintenanceChange?: (rows: HarnessMaintenanceRows) => void
-  readonly onHarnessUpdated?: NonNullable<HarnessMaintenanceOptions['onUpdated']>
-  /** Lifecycle push for Managed Runtime install states (`HarnessInstallChanged`, ADR 0049). */
+  /** Observes Managed Runtime install states, also published as `HarnessInstallChanged` (ADR 0049). */
   readonly onHarnessInstallChange?: (state: HarnessInstallState) => void
-  /** Lifecycle push for Harness Instance sign-in states (`HarnessAuthChanged`, ADR 0049). */
+  /** Observes Harness Instance sign-in states, also published as `HarnessAuthChanged` (ADR 0049). */
   readonly onHarnessAuthChange?: (state: HarnessAuthState) => void
 }
 
@@ -116,32 +130,59 @@ export interface MainRuntimeOverrides {
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>
 }
 
+type MainBaseServices = NodePlatformServices | FileWriter | HttpFetch | Env | AppConfig | OperationalLog
+
 /** Shared main-process dependencies with no Electron or harness state. */
 function mainLive(
   configProvider: ConfigProvider.ConfigProvider,
   platform: Layer.Layer<NodePlatformServices> = NodePlatformLive,
-): Layer.Layer<NodePlatformServices | HttpFetch | Env | OperationalLog> {
+  cacheDir: string = defaultCacheDir(),
+): Layer.Layer<MainBaseServices> {
   const config = Layer.succeed(ConfigProvider.ConfigProvider, configProvider)
+  // The environment is read once, into AppConfig; Env is a view of it.
+  const appConfig = AppConfig.layer(cacheDir).pipe(Layer.provide(config))
   return Layer.mergeAll(
     platform,
+    FileWriterLive.pipe(Layer.provide(platform)),
     HttpFetch.layer.pipe(Layer.provide(FetchHttpClient.layer)),
-    Env.layer.pipe(Layer.provide(config)),
+    EnvFromAppConfig.pipe(Layer.provideMerge(appConfig)),
     OperationalLog.layer,
     config,
     // The main isolate owns these references; child work inherits this context.
     OperationalLogLoggerLayer,
     OperationalLogMetricLayer,
     OperationalLogTracerLayer('main'),
+    // Defects that reach a reporting boundary (an RpcServer request outside a handler's own boundary).
+    OperationalLogErrorReporterLayer,
   )
 }
 
-// Preserve Node's case-insensitive environment lookup on Windows, including Path/PATH.
-const processConfigProvider = ConfigProvider.fromEnvRecord(process.env, {
+/**
+ * The main isolate's one ConfigProvider. It reads the live `process.env` object, which keeps Node's case-insensitive
+ * lookup on Windows (`Path`/`PATH`, `ProgramData`/`PROGRAMDATA`); `ConfigProvider.fromEnv()` copies the
+ * environment into a plain object and loses it. Empty strings stay values, as a bare `process.env` read saw them.
+ */
+export const mainConfigProvider: ConfigProvider.ConfigProvider = ConfigProvider.fromEnvRecord(process.env, {
   preserveEmptyStrings: true,
 })
 
-export const MainLive: Layer.Layer<NodePlatformServices | HttpFetch | Env | OperationalLog> =
-  mainLive(processConfigProvider)
+export const MainLive: Layer.Layer<MainBaseServices> = mainLive(mainConfigProvider)
+
+/** A Promise runner over the main services, captured from the graph, for Promise-only APIs (MCP request handlers)
+ *  used inside it. Layers capture it instead of calling back into the runtime that builds them. */
+export const capturePromiseRunner: Effect.Effect<
+  <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
+  never,
+  MainServices
+> = Effect.map(Effect.context<MainServices>(), context => {
+  const run = Effect.runPromiseWith(Context.omit(Scope.Scope)(context))
+  return <A, E>(effect: Effect.Effect<A, E>): Promise<A> => run(effect)
+})
+
+/** The Electron shell's launch settings, read synchronously for module-level wiring in the main entry. */
+export function loadDesktopConfig(configProvider: ConfigProvider.ConfigProvider = mainConfigProvider): DesktopConfig {
+  return Effect.runSync(desktopConfig.parse(configProvider))
+}
 
 /** Compose the main process's actual app-version-aware, scoped harness snapshot. */
 export function makeMainLive(
@@ -149,8 +190,8 @@ export function makeMainLive(
   overrides: MainRuntimeOverrides = {},
 ): Layer.Layer<MainServices> {
   const mainServices =
-    overrides.configProvider || overrides.platform
-      ? mainLive(overrides.configProvider ?? processConfigProvider, overrides.platform)
+    overrides.configProvider || overrides.platform || options.cacheDir !== undefined
+      ? mainLive(overrides.configProvider ?? mainConfigProvider, overrides.platform, options.cacheDir)
       : MainLive
   const commandRunner = CommandRunnerLive.pipe(Layer.provide(mainServices))
   const probeImpl = overrides.probe
@@ -158,7 +199,8 @@ export function makeMainLive(
     ? HarnessProbe.layerWithProbe(info => probeImpl(info, options.clientVersion))
     : HarnessProbe.layerWithClientVersion(options.clientVersion)
   const probeAndRunner = probe.pipe(Layer.provideMerge(commandRunner))
-  const harnessSettings = options.harnessSettings ?? harnessSettingsMemoryLayer()
+  const lifecycleEvents = LifecycleEvents.layer
+  const harnessSettings = (options.harnessSettings ?? harnessSettingsMemoryLayer()).pipe(Layer.provide(lifecycleEvents))
   const acpRegistry = acpRegistryLayer({
     userDataDir: options.acpRegistryUserDataDir ?? join(tmpdir(), 'watchtower-acp-registry'),
   }).pipe(
@@ -174,6 +216,7 @@ export function makeMainLive(
       const settings = yield* HarnessSettingsStore
       const launchers = yield* HarnessLaunchers
       const spawner = yield* ChildProcessSpawner
+      const lifecycle = yield* LifecycleEvents
       return harnessSnapshotLayer({
         detect:
           overrides.detect ??
@@ -191,37 +234,80 @@ export function makeMainLive(
               )
               return yield* prepareHarnessInventory(inventory, settings, instances, path, launchers)
             }).pipe(Effect.provideService(ChildProcessSpawner, spawner))),
-        onChange: options.onHarnessChange,
+        onChange: rows => {
+          lifecycle.publishUnsafe({ _tag: 'HarnessesChanged', rows })
+          options.onHarnessChange?.(rows)
+        },
         ...(overrides.readPath || !overrides.configProvider
           ? { readPath: overrides.readPath ?? executablePathEnv }
           : {}),
       })
     }),
-  ).pipe(Layer.provideMerge(Layer.mergeAll(mainServices, probeAndRunner, harnessSettings, harnessLaunchers)))
+  ).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(mainServices, probeAndRunner, harnessSettings, harnessLaunchers, lifecycleEvents),
+    ),
+  )
 
   const localLedgerMcp = Layer.unwrap(
-    Effect.context<never>().pipe(Effect.map(context => localLedgerMcpLayer(Effect.runPromiseWith(context)))),
+    Effect.context<Layer.Success<typeof mainServices>>().pipe(
+      Effect.map(context => localLedgerMcpLayer(Effect.runPromiseWith(Context.omit(Scope.Scope)(context)))),
+    ),
   ).pipe(Layer.provide(mainServices))
 
-  const maintenanceEvents = options.onHarnessMaintenanceChange
-    ? HarnessMaintenanceEvents.fromCallback(options.onHarnessMaintenanceChange)
-    : HarnessMaintenanceEvents.noop
-
-  const maintenance = Layer.unwrap(
-    Effect.map(HarnessSnapshot, harnessSnapshot =>
-      harnessMaintenanceLayer({
-        appRoot: options.appPath,
-        resolveBundled: spec => resolveBundledEntry(spec, options.appPath),
-        onUpdated:
-          options.onHarnessUpdated ?? (() => harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid)),
+  // Observers never fail the publish: a throwing callback is dropped as a defect, as the callback ports did.
+  const observe = (notify: () => void) => Effect.sync(notify).pipe(Effect.catchDefect(() => Effect.void))
+  const maintenanceEvents = Layer.effect(
+    HarnessMaintenanceEvents,
+    Effect.map(LifecycleEvents, lifecycle =>
+      HarnessMaintenanceEvents.of({
+        publish: rows =>
+          lifecycle
+            .publish({ _tag: 'HarnessMaintenanceChanged', rows })
+            .pipe(Effect.andThen(observe(() => options.onHarnessMaintenanceChange?.(rows)))),
       }),
     ),
-  ).pipe(Layer.provideMerge(harnessInstallationGateLayer), Layer.provide(Layer.merge(snapshot, maintenanceEvents)))
+  ).pipe(Layer.provide(lifecycleEvents))
 
-  const setupEvents = HarnessSetupEvents.fromCallbacks({
-    onInstallChange: options.onHarnessInstallChange ?? (() => undefined),
-    onAuthChange: options.onHarnessAuthChange ?? (() => undefined),
-  })
+  const settingsRefresh = HarnessSettingsRefresh.layer
+  const maintenance = Layer.unwrap(
+    Effect.gen(function* () {
+      const harnessSnapshot = yield* HarnessSnapshot
+      const refresh = yield* HarnessSettingsRefresh
+      return harnessMaintenanceLayer({
+        appRoot: options.appPath,
+        resolveBundled: spec => resolveBundledEntry(spec, options.appPath),
+        // The Workspace host installs the full Harness Settings refresh; without it only the snapshot is re-read.
+        onUpdated: () =>
+          Effect.flatMap(
+            refresh.current,
+            Option.match({
+              onNone: () => harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid),
+              onSome: installed => installed,
+            }),
+          ),
+      })
+    }),
+  ).pipe(
+    Layer.provideMerge(harnessInstallationGateLayer),
+    Layer.provide(Layer.mergeAll(snapshot, maintenanceEvents, settingsRefresh)),
+  )
+
+  const setupEvents = Layer.effect(
+    HarnessSetupEvents,
+    Effect.map(LifecycleEvents, lifecycle =>
+      HarnessSetupEvents.of({
+        publishInstall: state =>
+          lifecycle
+            .publish({ _tag: 'HarnessInstallChanged', state })
+            .pipe(Effect.andThen(observe(() => options.onHarnessInstallChange?.(state)))),
+        publishAuth: state =>
+          lifecycle
+            .publish({ _tag: 'HarnessAuthChanged', state })
+            .pipe(Effect.andThen(observe(() => options.onHarnessAuthChange?.(state)))),
+      }),
+    ),
+  ).pipe(Layer.provide(lifecycleEvents))
 
   // Managed Runtime install and sign-in (ADR 0049). Both refresh the snapshot once their state changes the inventory.
   const harnessUserData = options.harnessUserDataDir ?? join(tmpdir(), 'watchtower-harnesses')
@@ -243,6 +329,8 @@ export function makeMainLive(
     setupEvents,
     acpRegistry,
     harnessSetup,
+    lifecycleEvents,
+    settingsRefresh,
   )
 }
 

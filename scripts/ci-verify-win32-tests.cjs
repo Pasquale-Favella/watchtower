@@ -97,9 +97,12 @@ function windowsOnlyInFile(file, root) {
     ) {
       const owner = node.expression.expression
       const outer = node.parent
+      // `it`/`test` from vitest, or the @effect/vitest variants `it.effect` / `it.live`.
+      const base =
+        ts.isPropertyAccessExpression(owner) && ['effect', 'live'].includes(owner.name.text) ? owner.expression : owner
       if (
-        !ts.isIdentifier(owner) ||
-        !['it', 'test'].includes(owner.text) ||
+        !ts.isIdentifier(base) ||
+        !['it', 'test'].includes(base.text) ||
         node.arguments.length !== 1 ||
         !ts.isCallExpression(outer) ||
         outer.expression !== node ||

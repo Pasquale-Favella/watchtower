@@ -8,12 +8,13 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Stream from 'effect/Stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { restartRpcQuery } from '../src/renderer/stores/atoms/rpc-query.js'
-import { scanStateAtom } from '../src/renderer/stores/atoms/scan.js'
+import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
 import type { PanelOverviewQuery } from '../src/renderer/orb/panel-atoms.js'
 import { createPanelAtoms, createPanelScanCommandAtoms, ORB_SCOPES } from '../src/renderer/orb/panel-atoms.js'
 import { applyPanelLifecycleFrame, panelEventsReadyAtom } from '../src/renderer/orb/panel-wiring.js'
 import { createPlacementAtoms } from '../src/renderer/orb/placement-atoms.js'
+import { restartRpcQuery } from '../src/renderer/platform/atoms/rpc-query.js'
+import { scanStateAtom } from '../src/renderer/platform/atoms/scan-atoms.js'
 import { PanelRpcGroup } from '../src/shared/rpc/application.js'
 import { AnalyticsRpcError } from '../src/shared/rpc/errors.js'
 import { NativeRpcError } from '../src/shared/rpc/native.js'
@@ -103,7 +104,9 @@ function panelClient(
     group: PanelRpcGroup,
     protocol: Layer.empty,
     runtime: factory,
-    makeEffect: RpcTest.makeClient(PanelRpcGroup, { flatten: true }).pipe(Effect.provide(handlers)),
+    makeEffect: RpcTest.makeClient(PanelRpcGroup, { flatten: true }).pipe(
+      Effect.provide(Layer.merge(handlers, RpcInstrumentationLive)),
+    ),
   })
 }
 
@@ -171,20 +174,20 @@ describe('orb panel atoms', () => {
   it('loads exactly the fixed today and 30-day scopes after selection', async () => {
     const getOverview = vi.fn((scope: { period: string }) => Effect.succeed(scope.period === 'today' ? payload : null))
     const { registry, factory } = setup()
-    const { orbTodayQuery, orbRecentQuery, loadOrbOverviewAtom } = createPanelAtoms(
+    const { orbTodaySlot, orbRecentSlot, loadOrbOverviewAtom } = createPanelAtoms(
       factory,
       panelQuery(factory, getOverview),
     )
-    expect(registry.get(orbTodayQuery.resultAtom)._tag).toBe('Initial')
-    expect(registry.get(orbRecentQuery.resultAtom)._tag).toBe('Initial')
-    orbTodayQuery.pin(registry)
-    orbRecentQuery.pin(registry)
+    expect(registry.get(orbTodaySlot.resultAtom)._tag).toBe('Initial')
+    expect(registry.get(orbRecentSlot.resultAtom)._tag).toBe('Initial')
+    orbTodaySlot.pin(registry)
+    orbRecentSlot.pin(registry)
     registry.set(loadOrbOverviewAtom, undefined)
     await readResult(registry, loadOrbOverviewAtom)
     expect(getOverview).toHaveBeenCalledTimes(2)
     expect(getOverview.mock.calls.map(([scope]) => scope)).toEqual([ORB_SCOPES.today, ORB_SCOPES.recent])
-    expect(registry.get(orbTodayQuery.resultAtom)._tag).toBe('Success')
-    expect(registry.get(orbRecentQuery.resultAtom)._tag).toBe('Success')
+    expect(registry.get(orbTodaySlot.resultAtom)._tag).toBe('Success')
+    expect(registry.get(orbRecentSlot.resultAtom)._tag).toBe('Success')
   })
 
   it('completes readiness after null results or typed failures', async () => {
@@ -193,28 +196,28 @@ describe('orb panel atoms', () => {
       scope.period === 'today'
         ? Effect.succeed(null)
         : Effect.fail(new AnalyticsRpcError({ code: 'unavailable', message: 'Analytics service unavailable' }))
-    const { orbTodayQuery, orbRecentQuery, loadOrbOverviewAtom, orbOverviewLoadedAtom } = createPanelAtoms(
+    const { orbTodaySlot, orbRecentSlot, loadOrbOverviewAtom, orbOverviewLoadedAtom } = createPanelAtoms(
       factory,
       panelQuery(factory, getOverview),
     )
-    orbTodayQuery.pin(registry)
-    orbRecentQuery.pin(registry)
+    orbTodaySlot.pin(registry)
+    orbRecentSlot.pin(registry)
     registry.set(loadOrbOverviewAtom, undefined)
     await readResult(registry, loadOrbOverviewAtom)
-    expect(registry.get(orbTodayQuery.resultAtom)._tag).toBe('Success')
-    expect(registry.get(orbRecentQuery.resultAtom)._tag).toBe('Failure')
+    expect(registry.get(orbTodaySlot.resultAtom)._tag).toBe('Success')
+    expect(registry.get(orbRecentSlot.resultAtom)._tag).toBe('Failure')
     expect(registry.get(orbOverviewLoadedAtom)).toBe(true)
   })
 
   it('reloads only selected scopes when ledger or pricing data changes', async () => {
     const getOverview = vi.fn(() => Effect.succeed(payload))
     const { registry, factory } = setup()
-    const { orbTodayQuery, orbRecentQuery, loadOrbOverviewAtom } = createPanelAtoms(
+    const { orbTodaySlot, orbRecentSlot, loadOrbOverviewAtom } = createPanelAtoms(
       factory,
       panelQuery(factory, getOverview),
     )
-    orbTodayQuery.pin(registry)
-    orbRecentQuery.pin(registry)
+    orbTodaySlot.pin(registry)
+    orbRecentSlot.pin(registry)
     registry.set(loadOrbOverviewAtom, undefined)
     await readResult(registry, loadOrbOverviewAtom)
     expect(getOverview).toHaveBeenCalledTimes(2)
@@ -241,7 +244,7 @@ describe('orb panel atoms', () => {
       })
     const { registry, factory } = setup()
     const queries = createPanelAtoms(factory, panelQuery(factory, getOverview))
-    const unpins = [queries.orbTodayQuery.pin(registry), queries.orbRecentQuery.pin(registry)]
+    const unpins = [queries.orbTodaySlot.pin(registry), queries.orbRecentSlot.pin(registry)]
     try {
       registry.set(queries.loadOrbOverviewAtom, undefined)
       const loading = readResult(registry, queries.loadOrbOverviewAtom)
@@ -260,14 +263,14 @@ describe('orb panel atoms', () => {
       await Effect.runPromise(
         applyPanelLifecycleFrame(reset, cursor, registry, {
           reset: owner => {
-            restartRpcQuery(owner, queries.orbTodayQuery)
-            restartRpcQuery(owner, queries.orbRecentQuery)
+            restartRpcQuery(owner, queries.orbTodaySlot)
+            restartRpcQuery(owner, queries.orbRecentSlot)
           },
         }).pipe(Effect.provide(Reactivity.layer)),
       )
       await vi.waitFor(() => expect([...reads.values()].reduce((sum, count) => sum + count, 0)).toBe(4))
       await vi.waitFor(() =>
-        expect(registry.get(queries.orbTodayQuery.resultAtom)).toMatchObject({
+        expect(registry.get(queries.orbTodaySlot.resultAtom)).toMatchObject({
           _tag: 'Success',
           value: { kpis: { cost: 24 } },
         }),
@@ -276,7 +279,7 @@ describe('orb panel atoms', () => {
       oldResults.get('30days')?.(stale)
       await loading
       await vi.waitFor(() =>
-        expect(registry.get(queries.orbTodayQuery.resultAtom)).toMatchObject({
+        expect(registry.get(queries.orbTodaySlot.resultAtom)).toMatchObject({
           _tag: 'Success',
           value: { kpis: { cost: 24 } },
         }),
@@ -292,16 +295,16 @@ describe('orb panel atoms', () => {
     const getOverview = vi.fn(() => Effect.succeed(++reads <= 2 ? payload : updated))
     const { registry, factory } = setup()
     const queries = createPanelAtoms(factory, panelQuery(factory, getOverview))
-    const unpins = [queries.orbTodayQuery.pin(registry), queries.orbRecentQuery.pin(registry)]
+    const unpins = [queries.orbTodaySlot.pin(registry), queries.orbRecentSlot.pin(registry)]
     try {
       registry.set(queries.loadOrbOverviewAtom, undefined)
       await readResult(registry, queries.loadOrbOverviewAtom)
-      expect(registry.get(queries.orbTodayQuery.resultAtom)).toMatchObject({ value: { kpis: { cost: 12 } } })
+      expect(registry.get(queries.orbTodaySlot.resultAtom)).toMatchObject({ value: { kpis: { cost: 12 } } })
 
       const cursor = { epoch: 'epoch-a', sequence: 8, generation: 0 }
       const reset = vi.fn(owner => {
-        restartRpcQuery(owner, queries.orbTodayQuery)
-        restartRpcQuery(owner, queries.orbRecentQuery)
+        restartRpcQuery(owner, queries.orbTodaySlot)
+        restartRpcQuery(owner, queries.orbRecentSlot)
       })
       await Effect.runPromise(
         applyPanelLifecycleFrame(
@@ -325,7 +328,7 @@ describe('orb panel atoms', () => {
       expect(reset).toHaveBeenCalledExactlyOnceWith(registry)
       expect(cursor).toEqual({ epoch: 'epoch-b', sequence: 0, generation: 0 })
       await vi.waitFor(() =>
-        expect(registry.get(queries.orbTodayQuery.resultAtom)).toMatchObject({
+        expect(registry.get(queries.orbTodaySlot.resultAtom)).toMatchObject({
           _tag: 'Success',
           value: { kpis: { cost: 37 } },
         }),

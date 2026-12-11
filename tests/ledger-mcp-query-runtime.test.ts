@@ -69,8 +69,11 @@ it('reads all six ledger MCP views through the DB worker and observes pricing ed
       expect(await queries.sessions(scope)).toMatchObject([{ sessionId: 'runtime-session' }])
       expect(await queries.overview(scope)).toHaveProperty('kpis')
       expect(await queries.skills(scope)).toMatchObject({ summary: { sessions: 1, calls: 1 } })
-      await worker.request('models:addAlias', 'mcp-raw-model', 'mcp-aliased-model')
-      await worker.request('models:setPrice', 'mcp-aliased-model', 12, 24)
+      await worker.call({ tag: 'models:addAlias', payload: { model: 'mcp-raw-model', aliasOf: 'mcp-aliased-model' } })
+      await worker.call({
+        tag: 'models:setPrice',
+        payload: { model: 'mcp-aliased-model', inputPricePerMillion: 12, outputPricePerMillion: 24 },
+      })
       expect((await queries.models(scope)).byModel.map(model => model.model)).toContain('mcp-aliased-model')
     } finally {
       await worker.shutdown()

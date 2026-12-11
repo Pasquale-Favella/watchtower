@@ -1,6 +1,6 @@
 const runMethods = /^(runSync|runPromise|runFork|runCallback)/
 
-function importedEffectBindings(program) {
+export function importedEffectBindings(program) {
   const namespaces = new Set()
   const effectBarrels = new Set()
   const methods = new Map()
@@ -57,7 +57,7 @@ function isEffectCall(node, method, bindings) {
   return calledEffectMethod(node, bindings) === method
 }
 
-function isRunCall(node, bindings) {
+export function isRunCall(node, bindings) {
   const method = calledEffectMethod(node, bindings)
   return typeof method === 'string' && runMethods.test(method)
 }

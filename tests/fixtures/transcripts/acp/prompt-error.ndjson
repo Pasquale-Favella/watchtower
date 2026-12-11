@@ -1,0 +1,7 @@
+{"dir":"out","note":"Client handshake.","frame":{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"watchtower","version":"test"},"clientCapabilities":{"elicitation":{"form":{}}}}}}
+{"dir":"in","delayMs":212,"frame":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false,"promptCapabilities":{"image":false,"audio":false,"embeddedContext":true}},"agentInfo":{"name":"replay-agent","title":"Replay Agent","version":"1.4.0"},"authMethods":[]}}}
+{"dir":"out","frame":{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"C:/workspace/project","mcpServers":[]}}}
+{"dir":"in","delayMs":388,"frame":{"jsonrpc":"2.0","id":1,"result":{"sessionId":"sess_01JDREPLAY7F3A"}}}
+{"dir":"out","frame":{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"sess_01JDREPLAY7F3A","prompt":[{"type":"text","text":"Summarise the open pull requests."}]}}}
+{"dir":"in","delayMs":700,"frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess_01JDREPLAY7F3A","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Let me look"}}}}}
+{"dir":"in","delayMs":2300,"note":"The agent fails the prompt request itself.","frame":{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Internal error","data":{"details":"upstream model overloaded"}}}}

@@ -1,104 +1,98 @@
 import * as Effect from 'effect/Effect'
-import * as Schema from 'effect/Schema'
 
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
+import { DbWorker } from '@/platform/electron/workers/db-worker.js'
 import * as Analytics from '@/shared/rpc/analytics.js'
-import { ConfigRpcGroup, okResultSchema } from '@/shared/rpc/config.js'
+import { ConfigRpcGroup } from '@/shared/rpc/config.js'
 import { AnalyticsRpcError, ConfigRpcError } from '@/shared/rpc/errors.js'
-import { cadenceValueSchema } from '@/shared/schemas/cadence.js'
-import { activeCurrencySchema, currencyOptionsSchema } from '@/shared/schemas/fx.js'
-import { pricingRefreshResultSchema, scanStatusSchema, settingsInfoSchema } from '@/shared/schemas/ipc.js'
-import { modelAliasSchema, priceOverrideSchema } from '@/shared/schemas/models.js'
 
-export interface RpcDataWorker {
-  readonly request: (operation: string, ...args: unknown[]) => Promise<unknown>
-}
+const queryFailed = () => new AnalyticsRpcError({ code: 'query-failed', message: 'Analytics query failed' })
+const commandFailed = () => new ConfigRpcError({ code: 'command-failed', message: 'Configuration command failed' })
 
-/** The worker remains the data owner; this adapter validates each returned representation. */
-export function analyticsHandlers(worker: RpcDataWorker, role: 'app' | 'panel' = 'app') {
-  function read<S extends Schema.ConstraintDecoder<unknown>>(schema: S, operation: string, ...args: unknown[]) {
-    return Effect.tryPromise({
-      try: () => worker.request(operation, ...args),
-      catch: () => new AnalyticsRpcError({ code: 'query-failed', message: 'Analytics query failed' }),
-    }).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(schema)),
-      Effect.mapError(() => new AnalyticsRpcError({ code: 'query-failed', message: 'Analytics query failed' })),
-    )
-  }
-  return Analytics.AnalyticsRpcGroup.toLayer({
-    'store:views': () => read(Analytics.GetViews.successSchema, 'store:views'),
-    'store:projects': () => read(Analytics.GetProjects.successSchema, 'store:projects'),
-    'store:sessions': ({ filter }) => read(Analytics.GetSessions.successSchema, 'store:sessions', filter),
-    'store:session': ({ sessionId, sourceId }) =>
-      sourceId === undefined
-        ? read(Analytics.GetSession.successSchema, 'store:session', sessionId)
-        : read(Analytics.GetSession.successSchema, 'store:session', sessionId, sourceId),
-    'store:analytics': () => read(Analytics.GetAnalytics.successSchema, 'store:analytics'),
-    'overview:query': ({ scope }) => {
-      if (
-        role === 'panel' &&
-        ((scope.period !== 'today' && scope.period !== '30days') ||
-          scope.provider !== undefined ||
-          scope.range !== undefined)
-      ) {
-        return Effect.fail(new AnalyticsRpcError({ code: 'invalid-request', message: 'Invalid analytics request' }))
+// A worker request's typed failure is expected: the worker logs its own failures. A defect here is a main-side bug,
+// so it is logged and crosses as the same fixed error.
+const readBoundary = rpcBoundary({ op: 'rpc.analytics', expected: queryFailed, unexpected: queryFailed })
+const commandBoundary = rpcBoundary({ op: 'rpc.config', expected: commandFailed, unexpected: commandFailed })
+
+/** The worker remains the data owner. Its typed transport already decoded each
+ * result with the worker group's schemas; these handlers only translate
+ * failures to the renderer group's fixed errors. */
+export function analyticsHandlers(role: 'app' | 'panel' = 'app') {
+  return Analytics.AnalyticsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const worker = yield* DbWorker
+      const read = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, AnalyticsRpcError> =>
+        readBoundary.effect(effect)
+      return {
+        'store:views': () => read(worker['store:views']()),
+        'store:projects': () => read(worker['store:projects']()),
+        'store:sessions': request => read(worker['store:sessions'](request)),
+        'store:session': request => read(worker['store:session'](request)),
+        'store:analytics': () => read(worker['store:analytics']()),
+        'overview:query': request => {
+          const { scope } = request
+          if (
+            role === 'panel' &&
+            ((scope.period !== 'today' && scope.period !== '30days') ||
+              scope.provider !== undefined ||
+              scope.range !== undefined)
+          ) {
+            return Effect.fail(new AnalyticsRpcError({ code: 'invalid-request', message: 'Invalid analytics request' }))
+          }
+          return read(worker['overview:query'](request))
+        },
+        'sessions:view': request => read(worker['sessions:view'](request)),
+        'pullRequests:view': request => read(worker['pullRequests:view'](request)),
+        'spend:view': request => read(worker['spend:view'](request)),
+        'models:view': request => read(worker['models:view'](request)),
+        'compare:view': request => read(worker['compare:view'](request)),
+        'optimize:view': request => read(worker['optimize:view'](request)),
+        'optimize:yield': request => read(worker['optimize:yield'](request)),
+        'skills:view': request => read(worker['skills:view'](request)),
+        'store:search': request => read(worker['store:search'](request)),
       }
-      return read(Analytics.GetOverview.successSchema, 'overview:query', scope)
-    },
-    'sessions:view': ({ scope }) => read(Analytics.GetSessionRows.successSchema, 'sessions:view', scope),
-    'pullRequests:view': ({ scope }) => read(Analytics.GetPullRequests.successSchema, 'pullRequests:view', scope),
-    'spend:view': ({ scope }) => read(Analytics.GetSpend.successSchema, 'spend:view', scope),
-    'models:view': ({ scope }) => read(Analytics.GetModels.successSchema, 'models:view', scope),
-    'compare:view': ({ scope, pair }) => read(Analytics.GetCompare.successSchema, 'compare:view', scope, pair),
-    'optimize:view': ({ scope }) => read(Analytics.GetOptimize.successSchema, 'optimize:view', scope),
-    'optimize:yield': ({ scope }) => read(Analytics.GetYield.successSchema, 'optimize:yield', scope),
-    'skills:view': ({ scope, thresholds }) => read(Analytics.GetSkills.successSchema, 'skills:view', scope, thresholds),
-    'store:search': ({ query }) => read(Analytics.Search.successSchema, 'store:search', query),
-  })
+    }),
+  )
 }
 
 export function configHandlers<R>(
-  worker: RpcDataWorker,
   configRevision: Effect.Effect<number, never, R>,
   ledgerGeneration: Effect.Effect<number, never, R> = Effect.succeed(0),
 ) {
-  function request<S extends Schema.ConstraintDecoder<unknown>>(schema: S, operation: string, ...args: unknown[]) {
-    return Effect.tryPromise({
-      try: () => worker.request(operation, ...args),
-      catch: () => new ConfigRpcError({ code: 'command-failed', message: 'Configuration command failed' }),
-    }).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(schema)),
-      Effect.mapError(() => new ConfigRpcError({ code: 'command-failed', message: 'Configuration command failed' })),
-    )
-  }
-  const ok = okResultSchema
-  const write = Effect.fn('configHandlers.write')(function* (operation: string, ...args: unknown[]) {
-    yield* request(ok, operation, ...args)
-    // Worker events precede its acknowledgement on the same port. This revision
-    // therefore includes this write, even when another window also changed config.
-    return { ok: true as const, configRevision: yield* configRevision }
-  })
-  return ConfigRpcGroup.toLayer({
-    'models:getAliases': () => request(Schema.mutable(Schema.Array(modelAliasSchema)), 'models:getAliases'),
-    'models:addAlias': ({ model, aliasOf }) => write('models:addAlias', model, aliasOf),
-    'models:removeAlias': ({ model }) => write('models:removeAlias', model),
-    'models:getPriceOverrides': () =>
-      request(Schema.mutable(Schema.Array(priceOverrideSchema)), 'models:getPriceOverrides'),
-    'models:setPrice': ({ model, inputPricePerMillion, outputPricePerMillion }) =>
-      write('models:setPrice', model, inputPricePerMillion, outputPricePerMillion),
-    'models:removePriceOverride': ({ model }) => write('models:removePriceOverride', model),
-    'cadence:get': () => request(cadenceValueSchema, 'cadence:get'),
-    'cadence:set': ({ value }) => request(cadenceValueSchema, 'cadence:set', value),
-    'currency:get': () => request(activeCurrencySchema, 'currency:get'),
-    'currency:set': ({ code }) => request(activeCurrencySchema, 'currency:set', code),
-    'currency:list': () => request(currencyOptionsSchema, 'currency:list'),
-    'store:status': () => request(scanStatusSchema, 'store:status'),
-    'settings:info': () => request(settingsInfoSchema, 'settings:info'),
-    'settings:clear': () =>
-      request(settingsInfoSchema, 'settings:clear').pipe(
-        Effect.flatMap(settings =>
-          Effect.map(ledgerGeneration, generation => ({ settings, ledgerGeneration: generation })),
-        ),
-      ),
-    'pricing:refresh': () => request(pricingRefreshResultSchema, 'pricing:refresh'),
-  })
+  return ConfigRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const worker = yield* DbWorker
+      const command = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, ConfigRpcError> =>
+        commandBoundary.effect(effect)
+      const write = <E>(effect: Effect.Effect<{ readonly ok: true }, E>) =>
+        Effect.gen(function* () {
+          yield* command(effect)
+          // Worker events precede its acknowledgement on the same port. This revision
+          // therefore includes this write, even when another window also changed config.
+          return { ok: true as const, configRevision: yield* configRevision }
+        })
+      return {
+        'models:getAliases': () => command(worker['models:getAliases']()),
+        'models:addAlias': request => write(worker['models:addAlias'](request)),
+        'models:removeAlias': request => write(worker['models:removeAlias'](request)),
+        'models:getPriceOverrides': () => command(worker['models:getPriceOverrides']()),
+        'models:setPrice': request => write(worker['models:setPrice'](request)),
+        'models:removePriceOverride': request => write(worker['models:removePriceOverride'](request)),
+        'cadence:get': () => command(worker['cadence:get']()),
+        'cadence:set': request => command(worker['cadence:set'](request)),
+        'currency:get': () => command(worker['currency:get']()),
+        'currency:set': request => command(worker['currency:set'](request)),
+        'currency:list': () => command(worker['currency:list']()),
+        'store:status': () => command(worker['store:status']()),
+        'settings:info': () => command(worker['settings:info']()),
+        'settings:clear': () =>
+          command(worker['settings:clear']()).pipe(
+            Effect.flatMap(settings =>
+              Effect.map(ledgerGeneration, generation => ({ settings, ledgerGeneration: generation })),
+            ),
+          ),
+        'pricing:refresh': () => command(worker['pricing:refresh']()),
+      }
+    }),
+  )
 }

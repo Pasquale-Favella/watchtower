@@ -1,24 +1,22 @@
-import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import { dialog } from 'electron'
 
 import { WorkspaceDevices } from '@/core/ports/workspace-devices.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { WorkspaceDeviceRpcGroup } from '@/shared/rpc/workspace-devices.js'
 import { WorkspaceDeviceError, workspaceDeviceMessages } from '@/shared/schemas/workspace-devices.js'
 
-function safe<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, WorkspaceDeviceError, R> {
-  return effect.pipe(
-    Effect.catchCause(cause => {
-      const error = Cause.findError(cause)
-      if (error._tag === 'Success' && Schema.is(WorkspaceDeviceError)(error.success)) return Effect.fail(error.success)
-      return Effect.fail(
-        new WorkspaceDeviceError({ code: 'command-failed', message: workspaceDeviceMessages['command-failed'] }),
-      )
-    }),
-  )
-}
+const commandFailed = () =>
+  new WorkspaceDeviceError({ code: 'command-failed', message: workspaceDeviceMessages['command-failed'] })
+
+const safe = rpcBoundary({
+  op: 'rpc.devices',
+  expected: (error: unknown) => (Schema.is(WorkspaceDeviceError)(error) ? error : undefined),
+  unexpected: commandFailed,
+  interrupted: commandFailed,
+}).effect
 
 export function workspaceDeviceHandlers() {
   return Layer.unwrap(

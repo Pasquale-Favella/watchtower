@@ -4,7 +4,7 @@ import './workspace-timeline.css'
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { Markdown } from '@/renderer/components/Markdown'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { handleTimelinePageKey } from '@/renderer/features/workspace/timeline/scroll-keys'
 import { TooltipProvider } from '@/renderer/components/ui/tooltip'
 import { TimelineScroller } from '@/renderer/features/workspace/timeline/TimelineScroller'

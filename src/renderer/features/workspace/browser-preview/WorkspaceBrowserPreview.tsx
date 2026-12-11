@@ -28,7 +28,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/u
 import type { WorkspacePreviewAction, WorkspacePreviewShortcut } from '@/shared/schemas/workspace-preview.js'
 import { normalizeWorkspacePreviewUrl } from '@/shared/schemas/workspace-preview.js'
 
-import { WorkspaceImageAnnotation, type WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import { WorkspaceImageAnnotation, type WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import {
   type PickOperation,
   useAddressInputSync,

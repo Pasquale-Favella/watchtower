@@ -9,3 +9,11 @@ Watchtower adopts Effect Atom for shared renderer state and scoped Effect servic
 React views consume feature store hooks. These hooks expose domain values, pending/error states and commands, and subscribe only to the fields their callers need. Atoms, registry operations, RPC clients and generic query plumbing stay behind that boundary. The renderer root is the explicit exception for providing its owned registry. ESLint enforces this component import boundary. Hooks do not mirror Atom values into another state store or introduce a generic store factory.
 
 This decision supersedes the renderer runtime restrictions in ADRs 0005, 0011, 0032 and 0034. It preserves synchronous, IO-free Schema decoding, visible contract errors and dropped malformed broadcasts, same-Scope stale-while-revalidate behavior, lazy query activation, event-driven refresh, preference compatibility and window-specific imports. SQLite, scans and native capabilities retain their current owners. Migration adapters have explicit removal conditions in [the adoption plan](../plans/effect-renderer-adoption.md).
+
+**Layout as implemented:** the adoption plan proposed `app/renderer-runtime.ts` and `app/atoms/`; the shared pieces landed under `src/renderer/platform/` instead.
+
+- Per-window registry and runtime factory: `platform/renderer-runtime.ts`; the registry is provided in `app/renderer-root.tsx`.
+- Shared atoms: `platform/atoms/` (`rpc-query.ts` and `query-slot.ts` for remote reads, `rpc-command.ts` for commands, `persisted.ts` for localStorage preferences, `scan-atoms.ts`, `scope-atoms.ts`); shared hooks in `platform/hooks/`.
+- A remote read reaches components as `Remote<V>` (`platform/lib/remote.ts`), built by `useRemote` in `platform/hooks/use-remote-query.ts`. `QuerySnapshot` / `useRemoteQuery` is the older adapter and gets no new users.
+- Feature atoms live in `features/<feature>/atoms.ts` or `*-atoms.ts`, read by hooks in `use-*.ts` / `*-hooks.ts` / `hooks.ts`; other features import them only through the feature's `public.ts`.
+- The rules that keep this boundary are in `src/renderer/AGENTS.md`.

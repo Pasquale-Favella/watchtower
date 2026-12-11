@@ -1,10 +1,13 @@
+import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 
 import type { TaskId } from '@/shared/schemas/workspace.js'
 import type { SideChatBinding } from '@/shared/schemas/workspace-side-chats.js'
 
+import { workspaceTaskSnapshotForSideChat } from '../workspace-atoms.js'
 import { sideChatListAtom, type SideChatTabInfo, sideChatTabsAtom } from './side-chat-atoms.js'
+import { sideChatTabState } from './status.js'
 
 type SideChatList = { readonly items: readonly SideChatBinding[] }
 
@@ -29,5 +32,20 @@ export const sideChatListWithLiveTitlesAtom = Atom.family((parentTaskId: TaskId)
   Atom.readable(get => {
     const tabs = get(sideChatTabsAtom)
     return AsyncResult.map(get(sideChatListAtom(parentTaskId)), list => withLiveTitles(list, tabs))
+  }),
+)
+
+/**
+ * How many of the listed side chats run, keyed by the JSON array of their Task ids. Each side chat row reads its Task's
+ * snapshot slot (`useWorkspaceSideChatSnapshot`); this counts from the same slots, so a row that leaves stops counting.
+ */
+export const sideChatRunningCountAtom = Atom.family((taskIdsKey: string) =>
+  Atom.readable(get => {
+    const taskIds = JSON.parse(taskIdsKey) as readonly TaskId[]
+    return taskIds.filter(taskId => {
+      const snapshot = get(workspaceTaskSnapshotForSideChat(taskId).resultAtom)
+      const runs = Option.getOrUndefined(AsyncResult.value(snapshot))?.runs ?? []
+      return sideChatTabState({ runs, pendingRequestKind: null }) === 'running'
+    }).length
   }),
 )

@@ -19,7 +19,7 @@ import {
 } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
@@ -942,18 +942,9 @@ function hasMalformedSelectedModelField(record: Record<string, unknown> | null, 
   return malformed
 }
 
-function createParser(
-  source: SessionSource,
-  seenKeys: Set<string>,
-  pricing: ScanPricing,
-  context?: ProviderScanContext,
-): SessionParser {
-  const signal = context?.signal
-
+function createParser(source: SessionSource, seenKeys: Set<string>, pricing: ScanPricing): SessionParser {
   const parseEffect = Effect.fn('parseKiroSession')(function* (): Effect.fn.Return<KiroCandidate[], Error> {
-    yield* checkScanAbort(signal)
-
-    const content = yield* readSessionFileEffect(source.path, 'utf-8', signal ? { signal } : {})
+    const content = yield* readSessionFileEffect(source.path, 'utf-8')
     if (content === null) return []
     const record = decodeKiroJsonRecord(content)
     if (!record) return []
@@ -963,7 +954,7 @@ function createParser(
       if (selectedModel !== undefined && Result.isFailure(decodeOptionalModel(selectedModel))) {
         return [unparsedCandidate()]
       }
-      const fileInfo = yield* scanIo(() => stat(source.path), signal).pipe(
+      const fileInfo = yield* scanIo(() => stat(source.path)).pipe(
         Effect.map(info => info.mtimeMs),
         Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(undefined))),
       )
@@ -989,7 +980,6 @@ function createParser(
           let parser: ReturnType<typeof createV2CandidateParser> | undefined
           const lineStream = readSessionLinesStream(source.path, undefined, {
             maxBytes: MAX_SESSION_FILE_BYTES,
-            ...(signal ? { signal } : {}),
           }).pipe(
             Stream.map(line => (typeof line === 'string' ? line : line.toString('utf-8'))),
             Stream.filter(line => line.trim().length > 0),
@@ -998,7 +988,7 @@ function createParser(
                 const record = decodeKiroJsonRecord(line)
                 if (!record) return []
                 if (!parser) {
-                  const decodedMeta = yield* readCompanionRecord(metaPath, signal)
+                  const decodedMeta = yield* readCompanionRecord(metaPath)
                   if (isV2) {
                     parser = createV2CandidateParser(source, decodedMeta)
                   } else {
@@ -1066,32 +1056,28 @@ function createParser(
 
 const loadCompanionRecord = Effect.fnUntraced(function* (
   path: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<Record<string, unknown> | null, Error> {
-  const raw = yield* scanIo(() => readFile(path, 'utf-8'), signal).pipe(
+  const raw = yield* scanIo(() => readFile(path, 'utf-8')).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
   return raw === null ? null : decodeKiroJsonRecord(raw)
 })
 
-export const createKiroScanReads = Effect.fnUntraced(function* (
-  signal?: AbortSignal,
-): Effect.fn.Return<KiroScanReadData> {
+export const createKiroScanReads = Effect.fnUntraced(function* (): Effect.fn.Return<KiroScanReadData> {
   const companions = yield* Cache.make({
     capacity: Infinity,
-    lookup: (path: string) => loadCompanionRecord(path, signal),
+    lookup: (path: string) => loadCompanionRecord(path),
   })
   return {
-    readCompanionRecord: path => checkScanAbort(signal).pipe(Effect.andThen(Cache.get(companions, path))),
+    readCompanionRecord: path => Cache.get(companions, path),
   }
 })
 
 const readCompanionRecord = Effect.fnUntraced(function* (
   path: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<Record<string, unknown> | null, Error> {
   const scanReads = Option.getOrUndefined(yield* Effect.serviceOption(KiroScanReads))
-  return yield* scanReads ? scanReads.readCompanionRecord(path) : loadCompanionRecord(path, signal)
+  return yield* scanReads ? scanReads.readCompanionRecord(path) : loadCompanionRecord(path)
 })
 
 function toError(cause: unknown): Error {
@@ -1128,17 +1114,14 @@ function getKiroWorkspaceStorageDir(override?: string): string {
   return join(homedir(), '.config', 'Kiro', 'User', 'workspaceStorage')
 }
 
-const readDirentsOrEmpty = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<Dirent[], Error> {
-  return yield* scanIo(() => readdir(path, { withFileTypes: true }), signal).pipe(
+const readDirentsOrEmpty = Effect.fnUntraced(function* (path: string): Effect.fn.Return<Dirent[], Error> {
+  return yield* scanIo(() => readdir(path, { withFileTypes: true })).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
   )
 })
 
-const isDirectory = Effect.fnUntraced(function* (path: string, signal?: AbortSignal): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isDirectory = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isDirectory()),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
   )
@@ -1161,15 +1144,14 @@ const resolveWorkspaceProject = Effect.fnUntraced(function* (
   agentDir: string,
   workspaceStorageDir: string,
   workspaceHash: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<string, Error> {
   const wsDir = join(workspaceStorageDir, workspaceHash)
-  const workspaceJson = yield* readCompanionRecord(join(wsDir, 'workspace.json'), signal)
+  const workspaceJson = yield* readCompanionRecord(join(wsDir, 'workspace.json'))
   const project = readWorkspaceProject(wsDir, workspaceJson)
   if (project !== workspaceHash) return project
 
   const sessionsPath = join(agentDir, 'workspace-sessions')
-  const dirs = yield* readDirectoryOrEmpty(sessionsPath, signal)
+  const dirs = yield* readDirectoryOrEmpty(sessionsPath)
   for (const dir of dirs) {
     const decoded = Buffer.from(dir.replace(/_$/, ''), 'base64').toString('utf-8')
     if (decoded) return basename(decoded)
@@ -1182,30 +1164,29 @@ const discoverSessions = Effect.fnUntraced(function* (
   agentDir: string,
   workspaceStorageDir: string,
   cliSessionsDir: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
 
   // --- Kiro CLI sessions (~/.kiro/sessions/cli/) ---
-  const cliEntries = yield* readDirentsOrEmpty(cliSessionsDir, signal)
+  const cliEntries = yield* readDirentsOrEmpty(cliSessionsDir)
   for (const entry of cliEntries) {
     if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue
     const jsonlPath = join(cliSessionsDir, entry.name)
     const metaPath = jsonlPath.replace(/\.jsonl$/, '.json')
-    const meta = yield* readCompanionRecord(metaPath, signal)
+    const meta = yield* readCompanionRecord(metaPath)
     const cwd = meta?.['cwd']
     const project = typeof cwd === 'string' && cwd ? basename(cwd) : 'kiro-cli'
     sources.push({ path: jsonlPath, project, provider: 'kiro' })
   }
 
   // --- Kiro IDE sessions ---
-  const entries = yield* readDirentsOrEmpty(agentDir, signal)
+  const entries = yield* readDirentsOrEmpty(agentDir)
   const workspaceDirs = entries.filter(e => e.isDirectory() && e.name.length === 32).map(e => e.name)
 
   for (const wsHash of workspaceDirs) {
     const wsPath = join(agentDir, wsHash)
-    const project = yield* resolveWorkspaceProject(agentDir, workspaceStorageDir, wsHash, signal)
-    const entries = yield* readDirentsOrEmpty(wsPath, signal)
+    const project = yield* resolveWorkspaceProject(agentDir, workspaceStorageDir, wsHash)
+    const entries = yield* readDirentsOrEmpty(wsPath)
 
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue
@@ -1217,7 +1198,7 @@ const discoverSessions = Effect.fnUntraced(function* (
 
       if (!entry.isDirectory()) continue
 
-      const childEntries = yield* readDirentsOrEmpty(entryPath, signal)
+      const childEntries = yield* readDirentsOrEmpty(entryPath)
       for (const child of childEntries) {
         if (child.name.startsWith('.')) continue
         if (!child.isFile()) continue
@@ -1232,7 +1213,7 @@ const discoverSessions = Effect.fnUntraced(function* (
   // plus executionId references. They capture sessions not written as per-execution files.
   {
     const wsSessionsDir = join(agentDir, 'workspace-sessions')
-    const wsSessionDirs = yield* readDirentsOrEmpty(wsSessionsDir, signal)
+    const wsSessionDirs = yield* readDirentsOrEmpty(wsSessionsDir)
     for (const dir of wsSessionDirs) {
       if (!dir.isDirectory()) continue
       // Directory name is base64-encoded workspace path
@@ -1242,7 +1223,7 @@ const discoverSessions = Effect.fnUntraced(function* (
       // Skip bare homedir as project name
       if (project === basename(homedir())) project = 'kiro-ide'
 
-      const sessionFiles = yield* readDirentsOrEmpty(join(wsSessionsDir, dir.name), signal)
+      const sessionFiles = yield* readDirentsOrEmpty(join(wsSessionsDir, dir.name))
       for (const sf of sessionFiles) {
         if (!sf.isFile() || !sf.name.endsWith('.json') || sf.name === 'sessions.json') continue
         sources.push({ path: join(wsSessionsDir, dir.name, sf.name), project, provider: 'kiro' })
@@ -1258,27 +1239,26 @@ const discoverSessions = Effect.fnUntraced(function* (
 // the emitted source points at messages.jsonl and routes to parseV2Session.
 const discoverV2Sessions = Effect.fnUntraced(function* (
   sessionsRoot: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
-  const hashDirs = yield* readDirentsOrEmpty(sessionsRoot, signal)
+  const hashDirs = yield* readDirentsOrEmpty(sessionsRoot)
 
   for (const hd of hashDirs) {
     // Skip the CLI store (scanned separately) and any stray files.
     if (!hd.isDirectory() || hd.name === 'cli') continue
     const hashPath = join(sessionsRoot, hd.name)
 
-    const sessDirs = yield* readDirentsOrEmpty(hashPath, signal)
+    const sessDirs = yield* readDirentsOrEmpty(hashPath)
 
     for (const sd of sessDirs) {
       if (!sd.isDirectory() || !sd.name.startsWith('sess_')) continue
       const sessDir = join(hashPath, sd.name)
       const messagesPath = join(sessDir, 'messages.jsonl')
-      if (!(yield* isFile(messagesPath, signal))) continue
+      if (!(yield* isFile(messagesPath))) continue
 
       // Project from session.json workspacePaths; fall back to a generic label.
       let project = 'kiro-ide'
-      const sessionMeta = yield* readCompanionRecord(join(sessDir, 'session.json'), signal)
+      const sessionMeta = yield* readCompanionRecord(join(sessDir, 'session.json'))
       const workspacePaths = sessionMeta?.['workspacePaths']
       const wp = Array.isArray(workspacePaths) && typeof workspacePaths[0] === 'string' ? workspacePaths[0] : undefined
       if (wp) project = basename(wp)
@@ -1291,8 +1271,8 @@ const discoverV2Sessions = Effect.fnUntraced(function* (
   return sources
 })
 
-const isFile = Effect.fnUntraced(function* (path: string, signal?: AbortSignal): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
   )
@@ -1313,10 +1293,7 @@ export function createKiroProvider(
       ? join(agentDirOverride, '..', 'cli-sessions')
       : join(overrideFor(paths, 'KIRO_HOME') || join(homedir(), '.kiro'), 'sessions', 'cli'))
 
-  const discoverEffect = Effect.fn('discoverKiroSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
+  const discoverEffect = Effect.fn('discoverKiroSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
     const cliDir = getCliDir()
     // v2 IDE sessions live beside the CLI store. When only agentDirOverride is
     // set (tests), its derived CLI path must not imply a v2 root.
@@ -1327,7 +1304,7 @@ export function createKiroProvider(
     if (!agentDirOverride && process.platform === 'linux') {
       const existing: string[] = []
       for (const path of configuredAgentDirs) {
-        if (yield* isDirectory(path, context?.signal)) existing.push(path)
+        if (yield* isDirectory(path)) existing.push(path)
       }
       // Preserve the original config fallback when neither Linux root exists.
       const fallback = configuredAgentDirs.at(-1)
@@ -1336,10 +1313,9 @@ export function createKiroProvider(
 
     const allSources: SessionSource[] = []
     for (const agentDir of agentDirs) {
-      yield* checkScanAbort(context?.signal)
-      allSources.push(...(yield* discoverSessions(agentDir, wsDir, cliDir, context?.signal)))
+      allSources.push(...(yield* discoverSessions(agentDir, wsDir, cliDir)))
     }
-    if (v2Root) allSources.push(...(yield* discoverV2Sessions(v2Root, context?.signal)))
+    if (v2Root) allSources.push(...(yield* discoverV2Sessions(v2Root)))
     const seen = new Set<string>()
     return allSources.filter(source => {
       if (seen.has(source.path)) return false
@@ -1374,7 +1350,7 @@ export function createKiroProvider(
       context?: ProviderScanContext,
     ): SessionParser {
       const pricing = context?.pricing ?? captureScanPricing()
-      return createParser(source, seenKeys, pricing, context)
+      return createParser(source, seenKeys, pricing)
     },
   }
 }

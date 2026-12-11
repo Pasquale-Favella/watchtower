@@ -3,14 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
-import { Effect, type FileSystem, Stream } from 'effect'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Deferred, Effect, Exit, Fiber, type FileSystem, Stream } from 'effect'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
+import { describe, expect, it } from './support/effect.js'
 
 const hooks = vi.hoisted(() => ({
   streamFactory: undefined as (() => unknown) | undefined,
-  lastOptions: undefined as { maxBytes?: number; signal?: AbortSignal } | undefined,
+  lastOptions: undefined as { maxBytes?: number } | undefined,
   acquired: 0,
   released: 0,
 }))
@@ -19,11 +20,7 @@ vi.mock('../src/infrastructure/ingestion/fs-utils.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/infrastructure/ingestion/fs-utils.js')>()
   return {
     ...actual,
-    readSessionLinesStream: (
-      path: string,
-      skipHead?: (head: string) => boolean,
-      options?: { maxBytes?: number; signal?: AbortSignal },
-    ) => {
+    readSessionLinesStream: (path: string, skipHead?: (head: string) => boolean, options?: { maxBytes?: number }) => {
       hooks.lastOptions = options
       if (hooks.streamFactory) return hooks.streamFactory() as ReturnType<typeof actual.readSessionLinesStream>
       return actual.readSessionLinesStream(path, skipHead, options)
@@ -88,7 +85,11 @@ async function collect(
   return await Effect.runPromise(withProviderFileSystem(Stream.runCollect(stream)))
 }
 
-function acquiredLineStream(lines: string[], onLine?: (line: string) => void): Stream.Stream<string, Error> {
+function acquiredLineStream(
+  lines: string[],
+  onLine?: (line: string) => void,
+  tail: Stream.Stream<string, Error> = Stream.empty,
+): Stream.Stream<string, Error> {
   return Stream.scoped(
     Stream.unwrap(
       Effect.acquireRelease(
@@ -104,6 +105,7 @@ function acquiredLineStream(lines: string[], onLine?: (line: string) => void): S
               onLine?.(line)
               return line
             }),
+            Stream.concat(tail),
           ),
         ),
       ),
@@ -221,21 +223,28 @@ describe('Antigravity statusline Effect parser', () => {
     expect(hooks.released).toBe(1)
   })
 
-  it('fails an aborted parse and releases its acquired reader', async () => {
-    const controller = new AbortController()
-    hooks.streamFactory = () =>
-      acquiredLineStream([JSON.stringify(event('one', 1, '2026-10-01T00:00:01.000Z'))], () =>
-        controller.abort(new Error('stop scan')),
-      )
-    const parser = createAntigravityProvider().createSessionParser(source(), new Set(), undefined, {
-      signal: controller.signal,
-    })
-    if (!parser.parseStream) throw new Error('Statusline parser did not expose its native stream')
+  it.effect('releases its acquired reader when the parse is interrupted', () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<undefined>()
+      hooks.streamFactory = () =>
+        acquiredLineStream(
+          [JSON.stringify(event('one', 1, '2026-10-01T00:00:01.000Z'))],
+          undefined,
+          Stream.fromEffect(Deferred.succeed(reading, undefined)).pipe(Stream.drain, Stream.concat(Stream.never)),
+        )
+      const parser = createAntigravityProvider().createSessionParser(source(), new Set())
+      if (!parser.parseStream) throw new Error('Statusline parser did not expose its native stream')
 
-    await expect(collect(parser.parseStream())).rejects.toHaveProperty('name', 'ScanAbortedError')
-    expect(hooks.acquired).toBe(1)
-    expect(hooks.released).toBe(1)
-  })
+      const fiber = yield* Effect.forkChild(withProviderFileSystem(Stream.runCollect(parser.parseStream())))
+      yield* Deferred.await(reading)
+      yield* Fiber.interrupt(fiber)
+
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(hooks.acquired).toBe(1)
+      expect(hooks.released).toBe(1)
+    }),
+  )
 
   it('does not recover a read-shaped defect raised by the unparsed callback', async () => {
     hooks.streamFactory = () => acquiredLineStream(['invalid json'])

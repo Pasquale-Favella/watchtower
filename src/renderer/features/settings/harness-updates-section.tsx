@@ -1,12 +1,14 @@
-import { CopyCommandButton } from '@/renderer/components/CopyCommandButton'
+import { CopyCommandButton } from '@/renderer/components/blocks/CopyCommandButton'
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
-import { cn } from '@/renderer/shared/lib/utils'
+import { type HarnessInstanceItem } from '@/renderer/features/harnesses/public'
+import { describeUpdateState, isUpdateInFlight, supportsMaintenance } from '@/renderer/features/updates/public'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InfoRow, InlineError, Section } from './harness-pane-parts'
-import { describeUpdateState, type HarnessInstanceItem, isUpdateInFlight, supportsMaintenance } from './harness-state'
+import { InfoRow, InlineError } from './harness-pane-parts'
+import { SettingsSection } from './settings-row'
 
 const CLAUDE_SDK_HINT =
   'Watchtower runs Claude through the bundled Agent SDK. Updating your claude CLI affects Watchtower only when Binary path points to it.'
@@ -29,7 +31,7 @@ export function HarnessUpdatesSection({
   const message = describeUpdateState(item.updateState, item.displayName)
   const failed = item.updateState?.status === 'failed'
   return (
-    <Section
+    <SettingsSection
       title="Updates"
       action={
         <Button
@@ -113,6 +115,6 @@ export function HarnessUpdatesSection({
         </div>
       )}
       <InlineError message={checkAction.error ?? updateAction.error} />
-    </Section>
+    </SettingsSection>
   )
 }

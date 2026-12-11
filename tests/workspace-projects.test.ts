@@ -27,6 +27,7 @@ import { makeRecordingCommandRunner } from '@/core/ports/process.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { CheckoutResolverLive } from '@/infrastructure/filesystem/checkout-resolver.js'
 import { ProjectProvisionerLive } from '@/infrastructure/filesystem/project-provisioner.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { NodePlatformLive } from '@/infrastructure/platform/platform-live.js'
 import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
@@ -63,7 +64,7 @@ function fixture(resolve: CheckoutResolver['Service']['resolve'], pathLayer = No
       ),
       Layer.provide(pathLayer),
       Layer.provide(ProjectProvisionerLive.pipe(Layer.provide(CommandRunnerLive))),
-      Layer.provide(NodePlatformLive),
+      Layer.provide(Layer.merge(NodePlatformLive, IdGeneratorLive)),
     ),
   )
 }
@@ -229,7 +230,7 @@ describe('workspace project registration', () => {
             Layer.merge(CheckoutResolverLive, ProjectProvisionerLive).pipe(Layer.provide(runner.layer)),
           ),
         ),
-        Layer.provide(NodePlatformLive),
+        Layer.provide(Layer.merge(NodePlatformLive, IdGeneratorLive)),
       ),
     )
     try {
@@ -291,7 +292,7 @@ describe('workspace project registration', () => {
     const runtime = ManagedRuntime.make(
       WorkspaceProjectsLive.pipe(
         Layer.provideMerge(Layer.merge(WorkspaceStoreLive({ filename: ':memory:' }), gitServices)),
-        Layer.provide(NodePlatformLive),
+        Layer.provide(Layer.merge(NodePlatformLive, IdGeneratorLive)),
       ),
     )
     try {
@@ -394,7 +395,7 @@ describe('workspace project registration', () => {
             Layer.merge(CheckoutResolverLive, ProjectProvisionerLive).pipe(Layer.provide(runner.layer)),
           ),
         ),
-        Layer.provide(NodePlatformLive),
+        Layer.provide(Layer.merge(NodePlatformLive, IdGeneratorLive)),
       ),
     )
     try {
@@ -451,7 +452,7 @@ describe('workspace project registration', () => {
     const runtime = ManagedRuntime.make(
       WorkspaceProjectsLive.pipe(
         Layer.provideMerge(Layer.merge(WorkspaceStoreLive({ filename: ':memory:' }), gitServices)),
-        Layer.provide(NodePlatformLive),
+        Layer.provide(Layer.merge(NodePlatformLive, IdGeneratorLive)),
       ),
     )
     try {

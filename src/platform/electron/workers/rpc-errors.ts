@@ -7,26 +7,32 @@ import { CurrencyCommandValidationError } from '@/core/application/commands/curr
 import { LedgerConfigValidationError } from '@/core/application/commands/ledger-config-commands.js'
 import { ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { UnsupportedLedgerSchemaVersion } from '@/infrastructure/sqlite/ledger-initialization.js'
+import { DamagedDatabase } from '@/infrastructure/sqlite/owned-store.js'
 
 export type WorkerRpcFallbackCode = Extract<
   WorkerRpcError['code'],
   'query-failed' | 'command-failed' | 'initialization-failed' | 'unavailable'
 >
 
-const safeValidationMessages = new Set([
-  'model and alias target must be non-empty strings',
-  'model must be a non-empty string',
-  'prices must be non-negative numbers',
-  'invalid ISO 4217 currency code',
-])
+/** A request reached a db-worker context that has already started closing. */
+export class DbWorkerShuttingDownError extends Schema.TaggedError<DbWorkerShuttingDownError>()(
+  'DbWorkerShuttingDownError',
+  { message: Schema.Literal('db-worker is shutting down') },
+) {
+  static make(): DbWorkerShuttingDownError {
+    return new DbWorkerShuttingDownError({ message: 'db-worker is shutting down' })
+  }
+}
 
 function classifyFailure(error: unknown): WorkerRpcError['code'] | undefined {
   if (error instanceof UnsupportedLedgerSchemaVersion) return 'unsupported-schema-version'
+  if (error instanceof DamagedDatabase) return 'database-damaged'
   if (Schema.isSchemaError(error)) return 'invalid-stored-data'
   if (error instanceof LedgerConfigValidationError || error instanceof CurrencyCommandValidationError) {
     return 'invalid-request'
   }
   if (error instanceof ScanAbortedError) return 'cancelled'
+  if (error instanceof DbWorkerShuttingDownError) return 'shutting-down'
 
   if (SqlError.isSqlError(error)) {
     switch (error.reason._tag) {
@@ -40,12 +46,6 @@ function classifyFailure(error: unknown): WorkerRpcError['code'] | undefined {
       default:
         return 'database-operation-failed'
     }
-  }
-
-  if (error instanceof Error) {
-    if (safeValidationMessages.has(error.message)) return 'invalid-request'
-    if (error.message === 'scan aborted' || error.message === 'All fibers interrupted without error') return 'cancelled'
-    if (error.message === 'db-worker is shutting down') return 'shutting-down'
   }
   return undefined
 }

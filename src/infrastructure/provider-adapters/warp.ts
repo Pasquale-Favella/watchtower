@@ -10,8 +10,8 @@ import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort } from '@/infrastructure/ingestion/scan-io.js'
-import { blobToText, isSqliteAvailable, openDatabase, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
@@ -103,14 +103,6 @@ type WarpExchange = {
 
 type ParsedExchange = WarpExchange & { readonly userMessage: string; readonly weight: number }
 type ExchangeToolInfo = { tools: string[]; bashCommands: string[] }
-type OwnedDatabase = { readonly db: SqliteDatabase; closed: boolean }
-
-class WarpDatabaseError extends Schema.TaggedError<WarpDatabaseError>()('WarpDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
 function sanitizeProject(path: string): string {
   return path.replace(/^\/+/, '').replace(/\//g, '-')
 }
@@ -333,43 +325,20 @@ function decodeSourcePath(path: string): { dbPath: string; conversationId: strin
   return { dbPath: path.slice(0, splitIndex), conversationId: path.slice(splitIndex + 1) }
 }
 
-function databaseError(operation: WarpDatabaseError['operation'], cause: unknown): WarpDatabaseError {
-  const error = cause instanceof Error ? cause : new Error(String(cause), { cause })
-  return new WarpDatabaseError({ operation, cause: error, message: error.message })
-}
+const sqlite = makeProviderSqlite('warp')
+const closeDatabase = sqlite.closeOwned
 
-function closeDatabase(owned: OwnedDatabase): Effect.Effect<void, WarpDatabaseError> {
-  return Effect.suspend(() => {
-    if (owned.closed) return Effect.void
-    owned.closed = true
-    return Effect.try({ try: () => owned.db.close(), catch: cause => databaseError('close', cause) })
-  })
-}
-
-function acquireDatabase(path: string): Effect.Effect<OwnedDatabase, WarpDatabaseError> {
-  return Effect.try({
-    try: () => ({ db: openDatabase(path), closed: false }),
-    catch: cause => databaseError('open', cause),
-  })
-}
-
-function validateSchema(db: SqliteDatabase): Effect.Effect<boolean, WarpDatabaseError> {
-  return Effect.try({
-    try: () => {
-      db.query('SELECT 1 FROM agent_conversations WHERE 0')
-      db.query('SELECT 1 FROM ai_queries WHERE 0')
-      db.query('SELECT 1 FROM blocks WHERE 0')
-    },
-    catch: cause => databaseError('read', cause),
-  }).pipe(
-    Effect.as(true),
-    Effect.catch(() => Effect.succeed(false)),
-  )
+function validateSchema(db: SqliteDatabase): Effect.Effect<boolean> {
+  return sqlite.hasTables(db, [
+    'SELECT 1 FROM agent_conversations WHERE 0',
+    'SELECT 1 FROM ai_queries WHERE 0',
+    'SELECT 1 FROM blocks WHERE 0',
+  ])
 }
 
 const readDiscoveryRows = Effect.fnUntraced(function* (
   db: SqliteDatabase,
-): Effect.fn.Return<Record<string, unknown>[], WarpDatabaseError> {
+): Effect.fn.Return<Record<string, unknown>[], ProviderDatabaseError> {
   return yield* Effect.try({
     try: () =>
       db.query(
@@ -387,31 +356,25 @@ const readDiscoveryRows = Effect.fnUntraced(function* (
          WHERE EXISTS (SELECT 1 FROM ai_queries q WHERE q.conversation_id = c.conversation_id)
          ORDER BY c.last_modified_at DESC`,
       ),
-    catch: cause => databaseError('read', cause),
+    catch: cause => sqlite.error('read', cause),
   })
 })
 
-const discoverFromDb = Effect.fnUntraced(function* (
-  dbPath: string,
-  context?: ProviderScanContext,
-): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkScanAbort(context?.signal)
+const discoverFromDb = Effect.fnUntraced(function* (dbPath: string): Effect.fn.Return<SessionSource[], Error> {
   if (!isSqliteAvailable()) return []
 
   const result = yield* Effect.result(
     Effect.acquireUseRelease(
-      acquireDatabase(dbPath),
+      sqlite.openOwned(dbPath),
       db =>
         Effect.result(
           Effect.gen(function* () {
             if (!(yield* validateSchema(db.db))) return []
-            yield* checkScanAbort(context?.signal)
             const rows = yield* readDiscoveryRows(db.db).pipe(
-              Effect.catchTag('WarpDatabaseError', error =>
+              Effect.catchTag('ProviderDatabaseError', error =>
                 error.operation === 'read' ? Effect.succeed([]) : Effect.fail(error),
               ),
             )
-            yield* checkScanAbort(context?.signal)
             return rows.flatMap(raw => {
               const decoded = decodeDiscoveryRow(raw)
               if (Result.isFailure(decoded)) return []
@@ -427,7 +390,6 @@ const discoverFromDb = Effect.fnUntraced(function* (
       db => closeDatabase(db),
     ),
   )
-  yield* checkScanAbort(context?.signal)
   if (Result.isFailure(result)) {
     if (result.failure.operation === 'close') return yield* Effect.fail(result.failure)
     return []
@@ -436,7 +398,10 @@ const discoverFromDb = Effect.fnUntraced(function* (
   return result.success.success
 })
 
-function readConversation(db: SqliteDatabase, conversationId: string): Effect.Effect<string | null, WarpDatabaseError> {
+function readConversation(
+  db: SqliteDatabase,
+  conversationId: string,
+): Effect.Effect<string | null, ProviderDatabaseError> {
   return Effect.try({
     try: () =>
       db.query(
@@ -444,7 +409,7 @@ function readConversation(db: SqliteDatabase, conversationId: string): Effect.Ef
          FROM agent_conversations WHERE conversation_id = ? LIMIT 1`,
         [conversationId],
       ),
-    catch: cause => databaseError('read', cause),
+    catch: cause => sqlite.error('read', cause),
   }).pipe(
     Effect.map(rows => {
       const decoded = decodeConversationRow(rows[0])
@@ -456,7 +421,7 @@ function readConversation(db: SqliteDatabase, conversationId: string): Effect.Ef
 function readExchanges(
   db: SqliteDatabase,
   conversationId: string,
-): Effect.Effect<Record<string, unknown>[], WarpDatabaseError> {
+): Effect.Effect<Record<string, unknown>[], ProviderDatabaseError> {
   return Effect.try({
     try: () =>
       db.query(
@@ -471,7 +436,7 @@ function readExchanges(
          FROM ai_queries WHERE conversation_id = ? ORDER BY start_ts ASC`,
         [conversationId],
       ),
-    catch: cause => databaseError('read', cause),
+    catch: cause => sqlite.error('read', cause),
   })
 }
 
@@ -511,7 +476,7 @@ const decodeExchanges = Effect.fnUntraced(function* (
 function readBlocks(
   db: SqliteDatabase,
   conversationId: string,
-): Effect.Effect<Record<string, unknown>[], WarpDatabaseError> {
+): Effect.Effect<Record<string, unknown>[], ProviderDatabaseError> {
   return Effect.try({
     try: () =>
       db.query(
@@ -524,7 +489,7 @@ function readBlocks(
          ORDER BY start_ts ASC`,
         [conversationId],
       ),
-    catch: cause => databaseError('read', cause),
+    catch: cause => sqlite.error('read', cause),
   })
 }
 
@@ -536,42 +501,35 @@ function isFinalStatus(rawStatus: string): boolean {
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const { dbPath, conversationId } = decodeSourcePath(source.path)
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
           const countUnparsed = onUnparsedCall ?? Effect.void
-          yield* checkScanAbort(signal)
           if (!isSqliteAvailable()) {
             reportProviderIssue('warp', 'sqlite-unavailable')
             return Stream.empty
           }
           if (!conversationId) return Stream.empty
-          const acquired = yield* Effect.acquireRelease(
-            acquireDatabase(dbPath).pipe(
-              Effect.catchTag('WarpDatabaseError', error => {
-                if (error.operation === 'open') {
-                  reportProviderIssue('warp', fileErrorCode(error.cause, 'db-open-failed'))
-                  return Effect.succeed(null)
-                }
-                return Effect.fail(error)
-              }),
-            ),
-            db => (db ? closeDatabase(db).pipe(Effect.orDie) : Effect.void),
+          const acquired = yield* sqlite.acquire(dbPath).pipe(
+            Effect.catchTag('ProviderDatabaseError', error => {
+              if (error.operation === 'open') {
+                reportProviderIssue('warp', fileErrorCode(error.cause, 'db-open-failed'))
+                return Effect.succeed(null)
+              }
+              return Effect.fail(error)
+            }),
           )
           if (!acquired) return Stream.empty
           const finishEmpty = () => Stream.fromEffectDrain(closeDatabase(acquired))
           if (!(yield* validateSchema(acquired.db))) return finishEmpty()
 
-          yield* checkScanAbort(signal)
           const conversationData = yield* readConversation(acquired.db, conversationId)
           if (conversationData === null) return finishEmpty()
           const exchanges = yield* decodeExchanges(yield* readExchanges(acquired.db, conversationId), countUnparsed)
           if (exchanges.length === 0) return finishEmpty()
           const blocks = yield* readBlocks(acquired.db, conversationId)
-          yield* checkScanAbort(signal)
 
           const { tokenBudget, dominantModel } = extractTokenBudget(conversationData)
           const weights = exchanges.map(exchange => exchange.weight)
@@ -586,7 +544,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
           return Stream.fromIterable(parsedExchanges).pipe(
             Stream.mapEffect(exchange =>
               Effect.gen(function* () {
-                yield* checkScanAbort(signal)
                 const deduplicationKey = `warp:${conversationId}:${exchange.exchangeId}`
                 if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
                 const selectedModel = resolveModelForExchange(exchange, dominantModel)
@@ -643,19 +600,16 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 const discoverSessionsEffect = Effect.fn('discoverWarpSessions')(function* (
   dbPathOverride?: string,
   paths?: AppPaths,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sessions: SessionSource[] = []
   for (const candidate of getDbCandidates(dbPathOverride, paths)) {
-    yield* checkScanAbort(context?.signal)
-    sessions.push(...(yield* discoverFromDb(candidate, context)))
+    sessions.push(...(yield* discoverFromDb(candidate)))
   }
   return sessions
 })
 
 export function createWarpProvider(dbPathOverride?: string, paths?: AppPaths): Provider {
-  const discover = (context?: ProviderScanContext) =>
-    Effect.suspend(() => discoverSessionsEffect(dbPathOverride, paths, context))
+  const discover = () => Effect.suspend(() => discoverSessionsEffect(dbPathOverride, paths))
   return {
     name: 'warp',
     displayName: 'Warp',

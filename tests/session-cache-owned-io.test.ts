@@ -5,8 +5,6 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { writeCacheTempFileEffect } from '../src/infrastructure/ingestion/cache-file-write.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { emptyCache, loadCacheEffect, saveCacheEffect } from '../src/infrastructure/ingestion/session-cache.js'
 
 type Hook = (fs: FileSystem.FileSystem) => FileSystem.FileSystem
@@ -36,9 +34,7 @@ afterEach(async () => {
 })
 
 describe('session cache owned filesystem Effects', () => {
-  it('preserves the abort identity when the staged file also fails to close', async () => {
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    const controller = new AbortController()
+  it('closes the staged file before an interruption lands even when the close also fails', async () => {
     const closeError = PlatformError.systemError({
       _tag: 'Unknown',
       module: 'FileSystem',
@@ -46,25 +42,31 @@ describe('session cache owned filesystem Effects', () => {
       cause: new Error('close failed'),
     })
     let openedFile: FileSystem.File | undefined
-    const program = Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      return yield* writeCacheTempFileEffect(fs, join(cacheDir, 'pending.tmp'), '{}', controller.signal)
-    })
-    const failed = withFileSystem(program, fs => ({
-      ...fs,
-      open: (path, options) =>
-        Effect.gen(function* () {
-          const scope = yield* Effect.scope
-          yield* Scope.addFinalizer(scope, Effect.die(closeError))
-          const file = yield* fs.open(path, options)
-          openedFile = file
-          return {
-            ...file,
-            writeAll: bytes => file.writeAll(bytes).pipe(Effect.tap(() => Effect.sync(() => controller.abort(abort)))),
-          }
-        }),
-    }))
-    expect(await Effect.runPromise(Effect.flip(failed))).toBe(abort)
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const written = yield* Deferred.make<boolean>()
+        const fiber = yield* Effect.forkChild(
+          withFileSystem(saveCacheEffect(emptyCache()), fs => ({
+            ...fs,
+            open: (path, options) =>
+              Effect.gen(function* () {
+                const scope = yield* Effect.scope
+                yield* Scope.addFinalizer(scope, Effect.die(closeError))
+                const file = yield* fs.open(path, options)
+                openedFile = file
+                return {
+                  ...file,
+                  writeAll: bytes => file.writeAll(bytes).pipe(Effect.tap(() => Deferred.succeed(written, true))),
+                }
+              }),
+          })),
+        )
+        yield* Deferred.await(written)
+        yield* Fiber.interrupt(fiber)
+        return yield* Fiber.await(fiber)
+      }),
+    )
+    expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
     expect(openedFile).toBeDefined()
     if (openedFile) {
       await expect(Effect.runPromise(openedFile.stat)).rejects.toMatchObject({ reason: { cause: { code: 'EBADF' } } })
@@ -100,8 +102,12 @@ describe('session cache owned filesystem Effects', () => {
     if (Exit.isFailure(exit)) {
       expect(Cause.hasDies(exit.cause)).toBe(false)
       const failures = exit.cause.reasons.filter(Cause.isFailReason).map(reason => reason.error)
-      expect(failures).toContain(writeError)
-      expect(failures).toContain(closeError)
+      expect(failures).toContainEqual(
+        expect.objectContaining({ _tag: 'AtomicWriteError', operation: 'write', cause: writeError }),
+      )
+      expect(failures).toContainEqual(
+        expect.objectContaining({ _tag: 'AtomicWriteError', operation: 'close', cause: closeError }),
+      )
     }
     expect(await readdir(cacheDir)).toEqual([])
   })
@@ -129,7 +135,9 @@ describe('session cache owned filesystem Effects', () => {
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
       expect(Cause.hasDies(exit.cause)).toBe(false)
-      expect(exit.cause.reasons.filter(Cause.isFailReason).map(reason => reason.error)).toContain(closeError)
+      expect(exit.cause.reasons.filter(Cause.isFailReason).map(reason => reason.error)).toContainEqual(
+        expect.objectContaining({ _tag: 'AtomicWriteError', operation: 'close', cause: closeError }),
+      )
     }
     expect(openedFile).toBeDefined()
     if (openedFile) {

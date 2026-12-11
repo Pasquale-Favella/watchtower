@@ -6,7 +6,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type { WorkspacePreviewConfigure } from '@/shared/rpc/workspace-preview.js'
 import { WorkspacePreviewRpcError } from '@/shared/rpc/workspace-preview.js'
 import type { TaskId } from '@/shared/schemas/workspace.js'

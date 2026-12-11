@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import { DatabaseSync } from 'node:sqlite'
 
-import { Cause, Effect, Exit, Option, Stream } from 'effect'
+import { Effect, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const hooks = vi.hoisted(() => ({
@@ -47,7 +47,6 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
@@ -167,20 +166,23 @@ function insertMessage(
   )
 }
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal) {
+function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Hermes Effect discovery is unavailable')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(Env.layer))
 }
 
 function parser(
   source: SessionSource,
   seen = new Set<string>(),
-  signal?: AbortSignal,
   pricing?: ScanPricing,
   hermesHome = root,
 ): SessionParser {
-  const context = signal || pricing ? { ...(signal ? { signal } : {}), ...(pricing ? { pricing } : {}) } : undefined
-  return createHermesProvider(hermesHome).createSessionParser(source, seen, undefined, context)
+  return createHermesProvider(hermesHome).createSessionParser(
+    source,
+    seen,
+    undefined,
+    pricing ? { pricing } : undefined,
+  )
 }
 
 function parserStream(value: SessionParser) {
@@ -284,7 +286,6 @@ describe('Hermes Effect provider', () => {
       parser(
         { path: `${path}#hermes-session=sesh%2F1`, project: 'alpha', provider: 'hermes' },
         seen,
-        undefined,
         {
           calculateCost,
           calculateLocalModelSavings: () => null,
@@ -338,7 +339,6 @@ describe('Hermes Effect provider', () => {
         parser(
           { path: `${path}#hermes-session=session-1`, project: 'default', provider: 'hermes' },
           new Set(),
-          undefined,
           pricing,
         ),
       )
@@ -359,7 +359,7 @@ describe('Hermes Effect provider', () => {
       const calculateCost = vi.fn(() => 99)
       const seen = new Set<string>()
       const calls = await collect(
-        parser({ path: `${path}#hermes-session=session-1`, project: 'default', provider: 'hermes' }, seen, undefined, {
+        parser({ path: `${path}#hermes-session=session-1`, project: 'default', provider: 'hermes' }, seen, {
           calculateCost,
           calculateLocalModelSavings: () => null,
         }),
@@ -381,12 +381,10 @@ describe('Hermes Effect provider', () => {
       expect(seen).toEqual(new Set(['hermes:default:session-1']))
       return 99
     })
-    const value = parser(
-      { path: `${path}#hermes-session=session-1`, project: 'default', provider: 'hermes' },
-      seen,
-      undefined,
-      { calculateCost, calculateLocalModelSavings: () => null },
-    )
+    const value = parser({ path: `${path}#hermes-session=session-1`, project: 'default', provider: 'hermes' }, seen, {
+      calculateCost,
+      calculateLocalModelSavings: () => null,
+    })
     if (!value.parseStream) throw new Error('Hermes native parser is unavailable')
     const rejected = vi.fn()
 
@@ -421,7 +419,6 @@ describe('Hermes Effect provider', () => {
                 provider: 'hermes',
               },
               seen,
-              undefined,
               pricing,
             ),
           ),
@@ -525,48 +522,25 @@ describe('Hermes Effect provider', () => {
     await expect(Effect.runPromise(nativeDiscovery(createHermesProvider(home)))).rejects.toBe(hooks.closeError)
   })
 
-  it('closes SQLite before pricing, evaluates price only when pulled, and preserves the abort reason', async () => {
+  it('closes SQLite before pricing and evaluates price only when pulled', async () => {
     const path = join(root, 'state.db')
     openSourceDb(path, db => insertSession(db))
-    const controller = new AbortController()
-    const abortReason = new ScanAbortedError({ message: 'stop after pricing' })
     const calculateCost = vi.fn(() => {
       expect(hooks.closed).toBe(1)
-      controller.abort(abortReason)
       return 12
     })
     const seen = new Set<string>()
-    const value = parser(
-      { path: `${path}#hermes-session=session-1`, project: 'default', provider: 'hermes' },
-      seen,
-      controller.signal,
-      { calculateCost, calculateLocalModelSavings: () => null },
-    )
+    const value = parser({ path: `${path}#hermes-session=session-1`, project: 'default', provider: 'hermes' }, seen, {
+      calculateCost,
+      calculateLocalModelSavings: () => null,
+    })
     const stream = parserStream(value)
     expect(calculateCost).not.toHaveBeenCalled()
     expect(seen).toEqual(new Set())
-    const exit = await Effect.runPromiseExit(Stream.runCollect(stream))
-    expect(Exit.isFailure(exit)).toBe(true)
-    if (Exit.isFailure(exit)) expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBe(abortReason)
+    const calls = await Effect.runPromise(Stream.runCollect(stream))
+    expect(calls).toHaveLength(1)
     expect(calculateCost).toHaveBeenCalledTimes(1)
     expect(seen).toEqual(new Set(['hermes:default:session-1']))
     expect(hooks.closed).toBe(1)
-  })
-
-  it('preserves a caller abort reason before discovery or parser IO', async () => {
-    const reason = new ScanAbortedError({ message: 'stop Hermes scan' })
-    const controller = new AbortController()
-    controller.abort(reason)
-    await expect(Effect.runPromise(nativeDiscovery(createHermesProvider(root), controller.signal))).rejects.toBe(reason)
-
-    const value = parser(
-      { path: `${join(root, 'missing.db')}#hermes-session=missing`, project: 'default', provider: 'hermes' },
-      new Set(),
-      controller.signal,
-    )
-    const exit = await Effect.runPromiseExit(Stream.runCollect(parserStream(value)))
-    expect(Exit.isFailure(exit)).toBe(true)
-    if (Exit.isFailure(exit)) expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBe(reason)
-    expect(hooks.closed).toBe(0)
   })
 })

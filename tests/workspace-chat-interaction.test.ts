@@ -4,8 +4,8 @@ import {
   composerPlaceholder,
   isStopPrimary,
   resolveComposerDispatch,
-} from '../src/renderer/features/workspace/composer-state.js'
-import { projectConversationView } from '../src/renderer/features/workspace/conversation-view.js'
+} from '../src/renderer/features/workspace/composer/composer-state.js'
+import { projectConversationView } from '../src/renderer/features/workspace/conversation/conversation-view.js'
 import {
   approvalActions,
   chooseQuestionOption,
@@ -17,7 +17,7 @@ import {
   readQuestionDraft,
   rememberQuestionDraft,
   setQuestionCustomAnswer,
-} from '../src/renderer/features/workspace/request-drawer-state.js'
+} from '../src/renderer/features/workspace/requests/request-drawer-state.js'
 import type { AgentRequest } from '../src/shared/schemas/execution.js'
 import type { WorkspaceConversationPageItem, WorkspaceExecutionEvent } from '../src/shared/schemas/workspace-store.js'
 

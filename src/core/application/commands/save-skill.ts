@@ -1,35 +1,30 @@
-import { dirname } from 'node:path'
-
 import * as Effect from 'effect/Effect'
-import * as FileSystem from '@/core/ports/filesystem.js'
 import * as PlatformError from 'effect/PlatformError'
 import * as Schema from 'effect/Schema'
+
+import { type AtomicWriteError, FileWriter } from '@/core/ports/file-writer.js'
 
 export class SaveSkillError extends Schema.TaggedError<SaveSkillError>()('SaveSkillError', {
   message: Schema.String,
 }) {}
 
-function saveSkillError(cause: unknown): SaveSkillError {
+function saveSkillError(error: AtomicWriteError): SaveSkillError {
+  const cause: unknown = error.cause
   const message =
-    cause instanceof PlatformError.PlatformError && cause.reason.cause instanceof Error
+    PlatformError.isPlatformError(cause) && cause.reason.cause instanceof Error
       ? cause.reason.cause.message
       : cause instanceof Error
         ? cause.message
-        : String(cause)
+        : error.message
   return new SaveSkillError({ message })
 }
 
-/** Create a skill's parent directory, then write the dialog-approved file. */
+/** Create a skill's parent directory, then atomically write the dialog-approved file. */
 export const saveSkill = Effect.fn('saveSkill')(function* (
   targetPath: string,
   content: string,
-): Effect.fn.Return<string, SaveSkillError, FileSystem.FileSystem> {
-  const fs = yield* FileSystem.FileSystem
-  yield* Effect.uninterruptible(fs.makeDirectory(dirname(targetPath), { recursive: true })).pipe(
-    Effect.mapError(saveSkillError),
-  )
-  yield* Effect.uninterruptible(fs.writeFileString(targetPath, content, { flag: 'w' })).pipe(
-    Effect.mapError(saveSkillError),
-  )
+): Effect.fn.Return<string, SaveSkillError, FileWriter> {
+  const writer = yield* FileWriter
+  yield* writer.writeAtomic(targetPath, content, { makeDirectory: true }).pipe(Effect.mapError(saveSkillError))
   return targetPath
 })

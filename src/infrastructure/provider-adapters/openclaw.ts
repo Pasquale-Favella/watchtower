@@ -10,7 +10,7 @@ import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { MAX_SESSION_FILE_BYTES, readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -156,7 +156,6 @@ function decodeLine(line: string): Schema.Schema.Type<typeof envelopeSchema> | n
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
 
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
     Stream.unwrap(
@@ -170,7 +169,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 
         yield* readSessionLinesStream(source.path, undefined, {
           maxBytes: MAX_SESSION_FILE_BYTES,
-          ...(signal ? { signal } : {}),
         }).pipe(
           Stream.mapEffect(line =>
             Effect.try({
@@ -251,47 +249,44 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
         return Stream.fromIterable(calls).pipe(
           Stream.rechunk(1),
           Stream.mapEffect(call =>
-            checkScanAbort(signal).pipe(
-              Effect.map(() => {
-                const dedupKey = `openclaw:${sessionId}:${call.dedupId || call.callIndex}`
-                if (seenKeys.has(dedupKey)) return Result.fail(undefined)
-                seenKeys.add(dedupKey)
+            Effect.sync(() => {
+              const dedupKey = `openclaw:${sessionId}:${call.dedupId || call.callIndex}`
+              if (seenKeys.has(dedupKey)) return Result.fail(undefined)
+              seenKeys.add(dedupKey)
 
-                const usage = call.usage
-                const providerCost =
-                  usage.cost === null || usage.cost === undefined ? undefined : decodeCost(usage.cost)
-                const recordedCost =
-                  providerCost && Result.isSuccess(providerCost) ? providerCost.success.total : undefined
-                const costUSD =
-                  recordedCost != null && recordedCost > 0
-                    ? recordedCost
-                    : pricing.calculateCost(call.model, usage.input, usage.output, usage.cacheWrite, usage.cacheRead, 0)
-                const timestamp = new Date(call.timestamp)
-                if (Number.isNaN(timestamp.getTime()) || timestamp.getTime() < 1_000_000_000_000) {
-                  return Result.fail(undefined)
-                }
+              const usage = call.usage
+              const providerCost = usage.cost === null || usage.cost === undefined ? undefined : decodeCost(usage.cost)
+              const recordedCost =
+                providerCost && Result.isSuccess(providerCost) ? providerCost.success.total : undefined
+              const costUSD =
+                recordedCost != null && recordedCost > 0
+                  ? recordedCost
+                  : pricing.calculateCost(call.model, usage.input, usage.output, usage.cacheWrite, usage.cacheRead, 0)
+              const timestamp = new Date(call.timestamp)
+              if (Number.isNaN(timestamp.getTime()) || timestamp.getTime() < 1_000_000_000_000) {
+                return Result.fail(undefined)
+              }
 
-                return Result.succeed({
-                  provider: 'openclaw' as const,
-                  model: call.model || 'openclaw-auto',
-                  inputTokens: usage.input,
-                  outputTokens: usage.output,
-                  cacheCreationInputTokens: usage.cacheWrite,
-                  cacheReadInputTokens: usage.cacheRead,
-                  cachedInputTokens: usage.cacheRead,
-                  reasoningTokens: 0,
-                  webSearchRequests: 0,
-                  costUSD,
-                  tools: [...new Set(call.tools)],
-                  bashCommands: [...new Set(call.bashCommands)],
-                  timestamp: timestamp.toISOString(),
-                  speed: 'standard' as const,
-                  deduplicationKey: dedupKey,
-                  userMessage: call.userMessage,
-                  sessionId,
-                })
-              }),
-            ),
+              return Result.succeed({
+                provider: 'openclaw' as const,
+                model: call.model || 'openclaw-auto',
+                inputTokens: usage.input,
+                outputTokens: usage.output,
+                cacheCreationInputTokens: usage.cacheWrite,
+                cacheReadInputTokens: usage.cacheRead,
+                cachedInputTokens: usage.cacheRead,
+                reasoningTokens: 0,
+                webSearchRequests: 0,
+                costUSD,
+                tools: [...new Set(call.tools)],
+                bashCommands: [...new Set(call.bashCommands)],
+                timestamp: timestamp.toISOString(),
+                speed: 'standard' as const,
+                deduplicationKey: dedupKey,
+                userMessage: call.userMessage,
+                sessionId,
+              })
+            }),
           ),
           Stream.filterMap(result => result),
         )
@@ -305,19 +300,17 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 
 const discoverInDir = Effect.fn('discoverOpenClawSessionsInDir')(function* (
   agentsDir: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
-  const entries = yield* scanIo(() => readdir(agentsDir, { withFileTypes: true }), signal).pipe(
+  const entries = yield* scanIo(() => readdir(agentsDir, { withFileTypes: true })).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
   )
 
   for (const entry of entries) {
-    yield* checkScanAbort(signal)
     if (!entry.isDirectory()) continue
     const sessionsDir = join(agentsDir, entry.name, 'sessions')
     let indexData: Record<string, unknown> = {}
-    const indexRaw = yield* scanIo(() => readFile(join(sessionsDir, 'sessions.json'), 'utf-8'), signal).pipe(
+    const indexRaw = yield* scanIo(() => readFile(join(sessionsDir, 'sessions.json'), 'utf-8')).pipe(
       Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
     )
     if (indexRaw !== null) {
@@ -342,11 +335,10 @@ const discoverInDir = Effect.fn('discoverOpenClawSessionsInDir')(function* (
       }
     }
 
-    const files = yield* scanIo(() => readdir(sessionsDir), signal).pipe(
+    const files = yield* scanIo(() => readdir(sessionsDir)).pipe(
       Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
     )
     for (const file of files) {
-      yield* checkScanAbort(signal)
       if (!file.endsWith('.jsonl')) continue
       const filePath = join(sessionsDir, file)
       if (seenFiles.has(filePath)) continue
@@ -358,13 +350,10 @@ const discoverInDir = Effect.fn('discoverOpenClawSessionsInDir')(function* (
 })
 
 export function createOpenClawProvider(overrideDir?: string): Provider {
-  const discoverEffect = Effect.fn('discoverOpenClawSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
-    if (overrideDir) return yield* discoverInDir(overrideDir, context?.signal)
+  const discoverEffect = Effect.fn('discoverOpenClawSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
+    if (overrideDir) return yield* discoverInDir(overrideDir)
     const all: SessionSource[] = []
-    for (const dir of getOpenClawDirs()) all.push(...(yield* discoverInDir(dir, context?.signal)))
+    for (const dir of getOpenClawDirs()) all.push(...(yield* discoverInDir(dir)))
     return all
   })
 

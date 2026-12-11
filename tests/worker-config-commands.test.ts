@@ -15,12 +15,13 @@ import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { dismissSkill, setModelPrice } from '../src/core/application/commands/ledger-config-commands.js'
-import { ledgerConfigRequest } from '../src/platform/electron/workers/config-dispatch.js'
+import { LedgerConfig } from '../src/core/ports/repository.js'
+import { type EngineRuntime, openEngineRuntime } from '../src/infrastructure/runtime/engine-runtime.js'
+import { isLedgerConfigCall, ledgerConfigRequest } from '../src/platform/electron/workers/config-dispatch.js'
 import { DbWorkerContext } from '../src/platform/electron/workers/context.js'
 import type { DbWorkerEvent } from '../src/platform/electron/workers/protocol.js'
 import { workerRpcError } from '../src/platform/electron/workers/rpc-errors.js'
-import { LedgerConfig } from '../src/core/ports/repository.js'
-import { openEngineRuntime, type EngineRuntime } from '../src/infrastructure/runtime/engine-runtime.js'
+import type { DbWorkerCall } from '../src/platform/electron/workers/rpc-operations.js'
 
 interface WorkerOwner {
   dbPath: string
@@ -107,15 +108,13 @@ describe('worker configuration commands use the owned ports', () => {
       }),
     )
     const request = ledgerConfigRequest(
-      'models:addAlias',
-      [' model ', ' target '],
+      { tag: 'models:addAlias', payload: { model: ' model ', aliasOf: ' target ' } },
       Effect.sync(() => {
         steps.push('config:changed')
       }),
     )
     expect(write).not.toHaveBeenCalled()
     expect(steps).toEqual([])
-    if (!request) throw new Error('Alias command was not selected')
 
     const result = await Effect.runPromise(
       request.pipe(Effect.provideService(LedgerConfig, fakeConfig({ setModelAlias: write }))),
@@ -125,13 +124,13 @@ describe('worker configuration commands use the owned ports', () => {
     expect(write).toHaveBeenCalledOnce()
   })
 
-  it('leaves scan, cadence, settings and unknown operations to worker supervision', () => {
-    const changed = vi.fn()
-    const notification = Effect.sync(changed)
-    for (const op of ['scan:start', 'cadence:set', 'settings:clear', 'unknown']) {
-      expect(ledgerConfigRequest(op, [], notification)).toBeUndefined()
-    }
-    expect(changed).not.toHaveBeenCalled()
+  it('leaves scan, cadence and settings operations to worker supervision', () => {
+    const calls: DbWorkerCall[] = [
+      { tag: 'scan:start', payload: {} },
+      { tag: 'cadence:set', payload: { value: 'daily' } },
+      { tag: 'settings:clear', payload: undefined },
+    ]
+    for (const call of calls) expect(isLedgerConfigCall(call)).toBe(false)
   })
 
   it('persists configuration and reads it through the native worker ports', async () => {

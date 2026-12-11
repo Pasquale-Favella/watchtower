@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { LoadingRegion, SkeletonLines } from '@/renderer/components/skeletons.js'
+import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons.js'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,8 +12,8 @@ import {
   AlertDialogTitle,
 } from '@/renderer/components/ui/alert-dialog.js'
 import { Button } from '@/renderer/components/ui/button.js'
-import { WorkspaceChatColumn } from '@/renderer/features/workspace/WorkspaceChatColumn.js'
-import { WorkspaceNewChat } from '@/renderer/features/workspace/WorkspaceNewChat.js'
+import { WorkspaceChatColumn } from '@/renderer/features/workspace/public-ui.js'
+import { WorkspaceNewChat } from '@/renderer/features/workspace/public-ui.js'
 
 import { useCoachChat, useCoachChatStarting, useDiscardCoachChat, useSetCoachChatStarting } from './coach-chat-hooks.js'
 import { CoachWelcome } from './CoachWelcome.js'

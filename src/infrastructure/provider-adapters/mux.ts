@@ -12,7 +12,7 @@ import { billableOutputTokens } from '@/core/ingestion/normalization/billable-ou
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
@@ -147,12 +147,9 @@ function toIsoTimestamp(timestamp: unknown, createdAt: unknown): string {
   return stringField(createdAt) ?? ''
 }
 
-const loadProjectMap = Effect.fnUntraced(function* (
-  root: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<Map<string, string>, Error> {
+const loadProjectMap = Effect.fnUntraced(function* (root: string): Effect.fn.Return<Map<string, string>, Error> {
   const map = new Map<string, string>()
-  const raw = yield* scanIo(() => readFile(join(root, 'config.json'), 'utf-8'), signal).pipe(
+  const raw = yield* scanIo(() => readFile(join(root, 'config.json'), 'utf-8')).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
   if (raw === null) return map
@@ -181,8 +178,8 @@ const loadProjectMap = Effect.fnUntraced(function* (
   return map
 })
 
-const isFile = Effect.fnUntraced(function* (path: string, signal?: AbortSignal): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
   )
@@ -192,43 +189,32 @@ const pushChatSource = Effect.fnUntraced(function* (
   sources: SessionSource[],
   chatPath: string,
   project: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<void, Error> {
-  if (yield* isFile(chatPath, signal)) sources.push({ path: chatPath, project, provider: 'mux' })
+  if (yield* isFile(chatPath)) sources.push({ path: chatPath, project, provider: 'mux' })
 })
 
 const discoverSessionsEffect = Effect.fn('discoverMuxSessions')(function* (
   root: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
-  const signal = context?.signal
-  yield* checkScanAbort(signal)
   const sessionsDir = join(root, 'sessions')
-  const workspaceResult = yield* Effect.result(scanIo(() => readdir(sessionsDir), signal))
+  const workspaceResult = yield* Effect.result(scanIo(() => readdir(sessionsDir)))
   if (Result.isFailure(workspaceResult)) {
     if (isScanAbortedError(workspaceResult.failure)) return yield* Effect.fail(workspaceResult.failure)
     return []
   }
   const workspaceIds = workspaceResult.success
-  const projectMap = yield* loadProjectMap(root, signal)
+  const projectMap = yield* loadProjectMap(root)
   const sources: SessionSource[] = []
 
   for (const workspaceId of workspaceIds) {
-    yield* checkScanAbort(signal)
     const workspaceDir = join(sessionsDir, workspaceId)
     const project = projectMap.get(workspaceId) ?? workspaceId
-    yield* pushChatSource(sources, join(workspaceDir, 'chat.jsonl'), project, signal)
+    yield* pushChatSource(sources, join(workspaceDir, 'chat.jsonl'), project)
 
     // Child sessions are stored separately and attributed to their workspace.
-    const childTaskIds = yield* readDirectoryOrEmpty(join(workspaceDir, 'subagent-transcripts'), signal)
+    const childTaskIds = yield* readDirectoryOrEmpty(join(workspaceDir, 'subagent-transcripts'))
     for (const childTaskId of childTaskIds) {
-      yield* checkScanAbort(signal)
-      yield* pushChatSource(
-        sources,
-        join(workspaceDir, 'subagent-transcripts', childTaskId, 'chat.jsonl'),
-        project,
-        signal,
-      )
+      yield* pushChatSource(sources, join(workspaceDir, 'subagent-transcripts', childTaskId, 'chat.jsonl'), project)
     }
   }
   return sources
@@ -273,101 +259,96 @@ function parseTools(parts: unknown): { tools: string[]; bashCommands: string[] }
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
-  const parseEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
-    Stream.Stream<ParsedProviderCall, Error>,
-    Error
-  > {
-    yield* checkScanAbort(signal)
-    const workspaceId = basename(dirname(source.path))
-    let pendingUserMessage = ''
-    let lineIdx = 0
+  const parseEffect = (): Effect.Effect<Stream.Stream<ParsedProviderCall, Error>, Error> =>
+    Effect.sync(() => {
+      const workspaceId = basename(dirname(source.path))
+      let pendingUserMessage = ''
+      let lineIdx = 0
 
-    return readSessionLinesStream(source.path, undefined, signal ? { signal } : {}).pipe(
-      Stream.mapEffect(line =>
-        Effect.gen(function* () {
-          yield* checkScanAbort(signal)
-          // The shared line reader omits blank lines, so this remains the count
-          // of yielded rows (including malformed nonblank rows), as before.
-          lineIdx++
-          const json = decodeJson(typeof line === 'string' ? line : line.toString('utf-8'))
-          if (Result.isFailure(json)) return Result.fail(undefined)
-          const message = asMuxMessage(json.success)
-          if (!message) return Result.fail(undefined)
+      return readSessionLinesStream(source.path).pipe(
+        Stream.mapEffect(line =>
+          Effect.gen(function* () {
+            // The shared line reader omits blank lines, so this remains the count
+            // of yielded rows (including malformed nonblank rows), as before.
+            lineIdx++
+            const json = decodeJson(typeof line === 'string' ? line : line.toString('utf-8'))
+            if (Result.isFailure(json)) return Result.fail(undefined)
+            const message = asMuxMessage(json.success)
+            if (!message) return Result.fail(undefined)
 
-          if (message.role === 'user') {
-            const userMessage = parseUserMessage(message.parts)
-            if (userMessage !== undefined) pendingUserMessage = userMessage
-            return Result.fail(undefined)
-          }
-          if (message.role !== 'assistant') return Result.fail(undefined)
+            if (message.role === 'user') {
+              const userMessage = parseUserMessage(message.parts)
+              if (userMessage !== undefined) pendingUserMessage = userMessage
+              return Result.fail(undefined)
+            }
+            if (message.role !== 'assistant') return Result.fail(undefined)
 
-          const metadata = asMetadata(message.metadata)
-          const usage = metadata ? asUsage(metadata.usage) : undefined
-          if (!metadata || !usage) return Result.fail(undefined)
+            const metadata = asMetadata(message.metadata)
+            const usage = metadata ? asUsage(metadata.usage) : undefined
+            if (!metadata || !usage) return Result.fail(undefined)
 
-          const providerMetadata = decodeProviderMetadata(metadata.providerMetadata)
-          const anthropicValue = Result.isSuccess(providerMetadata) ? providerMetadata.success.anthropic : undefined
-          const anthropic = decodeAnthropicMetadata(anthropicValue)
-          const cacheRead = safeTokenCount(usage.cachedInputTokens)
-          const cacheCreate = Result.isSuccess(anthropic)
-            ? safeTokenCount(anthropic.success.cacheCreationInputTokens)
-            : 0
-          const reasoning = safeTokenCount(usage.reasoningTokens)
-          const inputTokens = Math.max(0, safeTokenCount(usage.inputTokens) - cacheRead - cacheCreate)
-          const outputTokens = Math.max(0, safeTokenCount(usage.outputTokens) - reasoning)
+            const providerMetadata = decodeProviderMetadata(metadata.providerMetadata)
+            const anthropicValue = Result.isSuccess(providerMetadata) ? providerMetadata.success.anthropic : undefined
+            const anthropic = decodeAnthropicMetadata(anthropicValue)
+            const cacheRead = safeTokenCount(usage.cachedInputTokens)
+            const cacheCreate = Result.isSuccess(anthropic)
+              ? safeTokenCount(anthropic.success.cacheCreationInputTokens)
+              : 0
+            const reasoning = safeTokenCount(usage.reasoningTokens)
+            const inputTokens = Math.max(0, safeTokenCount(usage.inputTokens) - cacheRead - cacheCreate)
+            const outputTokens = Math.max(0, safeTokenCount(usage.outputTokens) - reasoning)
 
-          if (inputTokens === 0 && outputTokens === 0 && cacheRead === 0 && cacheCreate === 0 && reasoning === 0) {
-            return Result.fail(undefined)
-          }
+            if (inputTokens === 0 && outputTokens === 0 && cacheRead === 0 && cacheCreate === 0 && reasoning === 0) {
+              return Result.fail(undefined)
+            }
 
-          // getCanonicalName strips slash prefixes, not provider prefixes.
-          const rawModel = stringField(metadata.model) || 'unknown'
-          const model = stripProvider(rawModel)
-          const id = stringField(message.id) || `L${lineIdx}`
-          const deduplicationKey = `mux:${workspaceId}:${id}`
-          if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
-          seenKeys.add(deduplicationKey)
+            // getCanonicalName strips slash prefixes, not provider prefixes.
+            const rawModel = stringField(metadata.model) || 'unknown'
+            const model = stripProvider(rawModel)
+            const id = stringField(message.id) || `L${lineIdx}`
+            const deduplicationKey = `mux:${workspaceId}:${id}`
+            if (seenKeys.has(deduplicationKey)) return Result.fail(undefined)
+            seenKeys.add(deduplicationKey)
 
-          const { tools, bashCommands } = parseTools(message.parts)
-          const costUSD = yield* Effect.try({
-            try: () =>
-              pricing.calculateCost(
-                model,
-                inputTokens,
-                billableOutputTokens('mux', outputTokens, reasoning),
-                cacheCreate,
-                cacheRead,
-                0,
-              ),
-            catch: cause => (cause instanceof Error ? cause : new Error(String(cause), { cause })),
-          })
-          const call: ParsedProviderCall = {
-            provider: 'mux',
-            model,
-            inputTokens,
-            outputTokens,
-            cacheCreationInputTokens: cacheCreate,
-            cacheReadInputTokens: cacheRead,
-            cachedInputTokens: cacheRead,
-            reasoningTokens: reasoning,
-            webSearchRequests: 0,
-            costUSD,
-            tools,
-            bashCommands,
-            timestamp: toIsoTimestamp(metadata.timestamp, message.createdAt),
-            speed: 'standard',
-            deduplicationKey,
-            userMessage: pendingUserMessage,
-            sessionId: workspaceId,
-          }
-          pendingUserMessage = ''
-          return Result.succeed(call)
-        }),
-      ),
-      Stream.filterMap(call => call),
-    )
-  })
+            const { tools, bashCommands } = parseTools(message.parts)
+            const costUSD = yield* Effect.try({
+              try: () =>
+                pricing.calculateCost(
+                  model,
+                  inputTokens,
+                  billableOutputTokens('mux', outputTokens, reasoning),
+                  cacheCreate,
+                  cacheRead,
+                  0,
+                ),
+              catch: cause => (cause instanceof Error ? cause : new Error(String(cause), { cause })),
+            })
+            const call: ParsedProviderCall = {
+              provider: 'mux',
+              model,
+              inputTokens,
+              outputTokens,
+              cacheCreationInputTokens: cacheCreate,
+              cacheReadInputTokens: cacheRead,
+              cachedInputTokens: cacheRead,
+              reasoningTokens: reasoning,
+              webSearchRequests: 0,
+              costUSD,
+              tools,
+              bashCommands,
+              timestamp: toIsoTimestamp(metadata.timestamp, message.createdAt),
+              speed: 'standard',
+              deduplicationKey,
+              userMessage: pendingUserMessage,
+              sessionId: workspaceId,
+            }
+            pendingUserMessage = ''
+            return Result.succeed(call)
+          }),
+        ),
+        Stream.filterMap(call => call),
+      )
+    })
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> => Stream.unwrap(parseEffect())
 
   return {
@@ -377,10 +358,8 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 
 export function createMuxProvider(muxRoot?: string, paths?: AppPaths): Provider {
   const root = getMuxRoot(muxRoot, paths)
-  const discoverEffect = Effect.fn('discoverMuxSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    return yield* discoverSessionsEffect(root, context)
+  const discoverEffect = Effect.fn('discoverMuxSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
+    return yield* discoverSessionsEffect(root)
   })
 
   return {

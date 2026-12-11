@@ -4,6 +4,12 @@ import * as Schema from 'effect/Schema'
 import { workspaceCoachWorkerRpcs } from '@/shared/rpc/workspace.js'
 import { delegationListSchema, delegationRecordSchema } from '@/shared/schemas/delegation.js'
 import { promptConversationMatchesSchema, promptConversationSearchSchema } from '@/shared/schemas/prompt-context.js'
+import {
+  claimOutboxEffectsCommandSchema,
+  outboxDueAtSchema,
+  settleOutboxEffectCommandSchema,
+  workspaceOutboxClaimSchema,
+} from '@/shared/schemas/workspace-outbox.js'
 import { agentRunIdSchema, conversationIdSchema, projectIdSchema, taskIdSchema } from '@/shared/schemas/workspace.js'
 import {
   beginRunCommandSchema,
@@ -12,7 +18,6 @@ import {
   consumeSideChatBringBackCommandSchema,
   createDelegationCommandSchema,
   createTaskCommandSchema,
-  delegationCursorSchema,
   delegationQuerySchema,
   delegationReceiptSchema,
   deleteSideChatTaskCommandSchema,
@@ -69,7 +74,7 @@ import {
   workspaceTaskReadPageSchema,
 } from '@/shared/schemas/workspace-store.js'
 
-export const WORKSPACE_WORKER_PROTOCOL_VERSION = 20
+export const WORKSPACE_WORKER_PROTOCOL_VERSION = 22
 export const WORKSPACE_WORKER_REQUEST_CAPACITY = 64
 export const WORKSPACE_WORKER_REQUEST_BYTE_CAPACITY = WORKSPACE_STORE_COMMAND_BYTE_CAPACITY
 export const WORKSPACE_WORKER_RESPONSE_BYTE_CAPACITY = 4 * 1024 * 1024
@@ -387,10 +392,16 @@ export const WorkspaceWorkerRpcGroup = RpcGroup.make(
     success: delegationRecordSchema,
     error,
   }),
-  Rpc.make('workspace-worker:listDueDelegationWakes', {
-    payload: Schema.Struct({ limit: pageLimit, after: Schema.optional(delegationCursorSchema) }),
-    success: Schema.Array(delegationRecordSchema),
+  Rpc.make('workspace-worker:claimOutboxEffects', {
+    payload: claimOutboxEffectsCommandSchema,
+    success: workspaceOutboxClaimSchema,
     error,
   }),
+  Rpc.make('workspace-worker:settleOutboxEffect', {
+    payload: settleOutboxEffectCommandSchema,
+    success: Schema.Void,
+    error,
+  }),
+  Rpc.make('workspace-worker:readOutboxDueAt', { payload: Schema.Struct({}), success: outboxDueAtSchema, error }),
   Rpc.make('workspace-worker:shutdown', { success: Schema.Void, error }),
 )

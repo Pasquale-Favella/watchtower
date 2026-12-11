@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
-import { Cause, Effect, Exit, FileSystem, PlatformError } from 'effect'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Effect, Exit, Fiber, FileSystem, PlatformError } from 'effect'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 const hooks = vi.hoisted(() => ({
   root: '',
@@ -12,7 +12,7 @@ const hooks = vi.hoisted(() => ({
   failPartialWrite: false,
   failRename: false,
   renameCalls: 0,
-  abortAfterWrite: undefined as (() => void) | undefined,
+  interruptAfterWrite: undefined as (() => void) | undefined,
   openedFile: undefined as FileSystem.File | undefined,
   closedBeforeRename: false,
 }))
@@ -24,6 +24,7 @@ vi.mock('os', async importOriginal => {
 
 import { readCachedResultsEffect, writeCachedResultsEffect } from '../src/infrastructure/ingestion/cursor-cache.js'
 import type { ParsedProviderCall } from '../src/infrastructure/provider-adapters/types.js'
+import { describe, expect, it } from './support/effect.js'
 
 let root = ''
 let dbPath = ''
@@ -48,7 +49,7 @@ function withFileSystem<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem 
                 if (hooks.failWrite) return Effect.fail(fileSystemError('writeAll', 'temporary write failed'))
                 const write = handle.writeAll(bytes)
                 if (!hooks.failPartialWrite)
-                  return write.pipe(Effect.tap(() => Effect.sync(() => hooks.abortAfterWrite?.())))
+                  return write.pipe(Effect.tap(() => Effect.sync(() => hooks.interruptAfterWrite?.())))
                 return write.pipe(
                   Effect.flatMap(() => Effect.fail(fileSystemError('writeAll', 'partial write failed'))),
                 )
@@ -111,7 +112,7 @@ beforeEach(() => {
   hooks.failPartialWrite = false
   hooks.failRename = false
   hooks.renameCalls = 0
-  hooks.abortAfterWrite = undefined
+  hooks.interruptAfterWrite = undefined
   hooks.openedFile = undefined
   hooks.closedBeforeRename = false
   dbPath = join(root, 'state.vscdb')
@@ -149,17 +150,20 @@ describe('Cursor cache native Effects', () => {
     expect(readdirSync(join(root, '.cache', 'watchtower'))).toEqual([])
   })
 
-  it('removes the staged file when abort arrives after the filesystem write settles', async () => {
-    const controller = new AbortController()
-    hooks.abortAfterWrite = () => controller.abort()
+  it.effect('removes the staged file when interruption arrives after the filesystem write settles', () =>
+    Effect.gen(function* () {
+      hooks.interruptAfterWrite = () => write.interruptUnsafe()
 
-    await expect(
-      run(
-        Effect.scoped(writeCachedResultsEffect(dbPath, [call()], '2026-04-01T00:00:00.000Z', false, controller.signal)),
-      ),
-    ).rejects.toMatchObject({ _tag: 'ScanAbortedError' })
-    expect(readdirSync(join(root, '.cache', 'watchtower'))).toEqual([])
-  })
+      const write = yield* Effect.forkChild(
+        Effect.scoped(withFileSystem(writeCachedResultsEffect(dbPath, [call()], '2026-04-01T00:00:00.000Z', false))),
+      )
+      const exit = yield* Fiber.await(write)
+
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(hooks.renameCalls).toBe(0)
+      expect(readdirSync(join(root, '.cache', 'watchtower'))).toEqual([])
+    }),
+  )
 
   it('retains the previous cache and removes a partially written temporary file', async () => {
     const previous = [call()]

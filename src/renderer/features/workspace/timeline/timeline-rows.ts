@@ -4,7 +4,7 @@ import type {
   ConversationEntry,
   ConversationStatusNotice,
   ConversationUserMessage,
-} from '../conversation-view.js'
+} from '../conversation/conversation-view.js'
 import { buildTurnSegments, type TurnSegment } from './turn-segments.js'
 
 export type TimelineRow =

@@ -1,3 +1,4 @@
+import * as Cache from 'effect/Cache'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
@@ -20,8 +21,10 @@ import { ChatMessageService } from '@/core/application/commands/chat-message-ser
 import { DelegationService, type DelegationServiceOptions } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService, ExecutionServiceError } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
+import { makeOutboxDispatcher, type OutboxDispatcher } from '@/core/application/execution/outbox-dispatcher.js'
+import { shutdownBudget } from '@/core/application/execution/shutdown-budget.js'
 import type { AgentMcpEndpoint, AgentSessionContext } from '@/core/ports/agent-driver.js'
-import { AgentDriverError } from '@/core/ports/agent-driver.js'
+import { type AgentDriverFailure, InvalidDriverStateError, isAgentDriverFailure } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
 import { HarnessConnectionResolutionError, HarnessConnectionResolver } from '@/core/ports/harness-connections.js'
@@ -29,6 +32,7 @@ import { HarnessInstallationGate } from '@/core/ports/harness-maintenance.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import type { HarnessConnectionCatalog } from '@/infrastructure/agent-harnesses/connection-catalog.js'
 import { logCodeFor, safeLogOperationalEvent } from '@/infrastructure/logging/operational-log.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import {
   acquireOrchestratorMcp,
   type OrchestrationRunner,
@@ -40,18 +44,20 @@ import {
   inspectWorkspaceConnection,
 } from '@/platform/electron/main/workspace/connection-inspection.js'
 import { withEventWatermark } from '@/platform/electron/main/workspace/event-watermark.js'
+import { withOutboxSignal } from '@/platform/electron/main/workspace/outbox-signal.js'
 import type { WorkspaceWorkerSupervisorOptions } from '@/platform/electron/main/workspace/supervisor.js'
 import {
   WorkspaceWorkerSupervisor,
   WorkspaceWorkerSupervisorLive,
 } from '@/platform/electron/main/workspace/supervisor.js'
+import type { DamagedDatabaseInfo } from '@/shared/schemas/damaged-database.js'
 import { type AgentPromptCatalog, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import type { HarnessConnection } from '@/shared/schemas/harness-connections.js'
 import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 import { harnessKindSchema } from '@/shared/schemas/harness-settings.js'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
-import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
+import { WORKSPACE_DATABASE_DAMAGED, WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
 const UNAVAILABLE = 'Workspace execution is unavailable until owned resources are confirmed closed.'
 const isHarnessKind = Schema.is(harnessKindSchema)
@@ -70,7 +76,7 @@ export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
     instanceId: string,
     driver: HarnessDriver,
     stop: Effect.Effect<void, unknown>,
-  ) => Effect.Effect<void, AgentDriverError, Scope.Scope>
+  ) => Effect.Effect<void, AgentDriverFailure, Scope.Scope>
   readonly resolveAttachments?: import('@/core/application/commands/execution-service.js').ExecutionServiceOptions['resolveAttachments']
   readonly loadConnections?: () => Effect.Effect<ReadonlyArray<HarnessConnection>, unknown>
   /** Loads the immutable execution definitions and their renderer-safe catalog rows together. */
@@ -97,6 +103,8 @@ export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
 /** How long a successful connection inspection is reused before it is inspected again. */
 const INSPECTION_TTL = '10 minutes'
 const PROMPT_CATALOG_TTL = '5 minutes'
+/** Prompt catalogs kept at once, one per connection and workspace folder. */
+const PROMPT_CATALOG_CAPACITY = 64
 
 type SupervisorContext = Context.Context<WorkspaceWorkerSupervisor>
 type Execution = ExecutionService['Service']
@@ -105,6 +113,7 @@ interface OwnedExecution {
   readonly ownerEpoch: number
   readonly service: Execution
   readonly delegations: DelegationService['Service']
+  readonly outbox: OutboxDispatcher
   readonly scope: Scope.Closeable
   readonly leases: Set<Fiber.Fiber<unknown, unknown>>
   retiring: boolean
@@ -128,40 +137,58 @@ export class WorkspaceHost extends Context.Service<
       E | WorkspaceHostError | WorkspaceStoreError | ExecutionServiceError | HarnessConnectionResolutionError,
       R | ChildProcessSpawner.ChildProcessSpawner
     >
-    readonly wakeQueuedFollowUps?: Effect.Effect<void>
-    /** Lazy catalog read that does not open the workspace worker or acquire ExecutionService. */
-    readonly listConnections?: Effect.Effect<ReadonlyArray<WorkspaceConnection>, WorkspaceHostError>
-    readonly invalidateConnections?: Effect.Effect<void>
-    readonly reInspectConnections?: Effect.Effect<void, WorkspaceHostError, ChildProcessSpawner.ChildProcessSpawner>
-    readonly refreshHarnessSettings?: Effect.Effect<void, unknown>
-    /** Already observed facts, read without starting a native catalog probe. */
-    readonly observedConnectionInspections?: Effect.Effect<ReadonlyArray<WorkspaceConnectionInspection>>
-    readonly inspectConnection?: (
-      connectionId: string,
-      request?: { readonly refresh?: boolean },
-    ) => Effect.Effect<
-      WorkspaceConnectionInspection,
-      WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverError,
-      ChildProcessSpawner.ChildProcessSpawner
-    >
-    readonly discoverPromptCatalog?: (
-      connectionId: string,
-      workspacePath: string,
-    ) => Effect.Effect<
-      AgentPromptCatalog,
-      WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverError,
-      ChildProcessSpawner.ChildProcessSpawner
-    >
-    /** Starts inspecting every connection in the background, so model choices are ready when a picker opens. */
-    readonly prewarmConnections?: Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner>
     readonly eventHighWatermark: SubscriptionRef.SubscriptionRef<number>
+    /** Counts Runs whose worker ended (settled, released or failed) in this host. A wait for a Run to stop reads it
+     *  before checking the store and waits for it to move, so no end is missed. */
+    readonly finishedRuns: SubscriptionRef.SubscriptionRef<number>
+    /** Outbox entries given up (settled `dead`) since this host started; each one is also an Operational log record. */
+    readonly deadOutboxEntries: SubscriptionRef.SubscriptionRef<number>
     readonly status: SubscriptionRef.SubscriptionRef<WorkspaceHostStatus>
   }
 >()('watchtower/platform/electron/WorkspaceHost') {}
 
+type ConnectionFailure =
+  WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverFailure
+
+/**
+ * The harness connection catalog and its inspections. Lazy: reading it opens neither the workspace worker nor
+ * ExecutionService.
+ */
+export class WorkspaceConnections extends Context.Service<
+  WorkspaceConnections,
+  {
+    readonly list: Effect.Effect<ReadonlyArray<WorkspaceConnection>, WorkspaceHostError>
+    /** Drops the catalog, the inspections and the prompt catalogs; the next read loads them again. */
+    readonly invalidate: Effect.Effect<void>
+    readonly reInspect: Effect.Effect<void, WorkspaceHostError, ChildProcessSpawner.ChildProcessSpawner>
+    /** Already observed facts, read without starting a native catalog probe. */
+    readonly observedInspections: Effect.Effect<ReadonlyArray<WorkspaceConnectionInspection>>
+    readonly inspect: (
+      connectionId: string,
+      request?: { readonly refresh?: boolean },
+    ) => Effect.Effect<WorkspaceConnectionInspection, ConnectionFailure, ChildProcessSpawner.ChildProcessSpawner>
+    /** Starts inspecting every connection in the background, so model choices are ready when a picker opens. A no-op
+     *  unless the host was built with `prewarmConnections`. */
+    readonly prewarm: Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner>
+  }
+>()('watchtower/platform/electron/WorkspaceConnections') {}
+
+/** The provider prompt catalog (skills, commands) of one connection in one workspace folder, cached per pair. */
+export class WorkspacePromptCatalogs extends Context.Service<
+  WorkspacePromptCatalogs,
+  {
+    readonly discover: (
+      connectionId: string,
+      workspacePath: string,
+    ) => Effect.Effect<AgentPromptCatalog, ConnectionFailure, ChildProcessSpawner.ChildProcessSpawner>
+  }
+>()('watchtower/platform/electron/WorkspacePromptCatalogs') {}
+
 export interface WorkspaceHostStatus {
   readonly state: 'not-started' | 'opening' | 'ready' | 'replacing' | 'unavailable' | 'stopped'
   readonly ownerEpoch: number | undefined
+  /** The store file could not be opened because it is damaged; the user moves it aside or restores a backup. */
+  readonly damaged?: DamagedDatabaseInfo
 }
 
 function unavailableStore(message = 'Workspace storage is unavailable.'): WorkspaceStoreError {
@@ -171,17 +198,19 @@ function unavailableStore(message = 'Workspace storage is unavailable.'): Worksp
 const closedExecution = () =>
   new ExecutionServiceError({ reason: 'service-stopped', message: UNAVAILABLE, nativeCleanup: 'unconfirmed' })
 
-/** A Delegation still active, or a wake still pending, means the last app session ended before its recovery ran. */
+/**
+ * A Delegation still active, or an outbox entry still owed (a wake, a follow-up pump), means the last app session ended
+ * before its recovery ran.
+ */
 const delegationRecoveryDue = (store: WorkspaceStore['Service']) =>
-  Effect.all([store.listDelegations({ activeOnly: true, limit: 1 }), store.listDueDelegationWakes(1)]).pipe(
-    Effect.map(([active, wakes]) => active.items.length > 0 || wakes.length > 0),
+  Effect.all([store.listDelegations({ activeOnly: true, limit: 1 }), store.readOutboxDueAt()]).pipe(
+    Effect.map(([active, outboxDueAt]) => active.items.length > 0 || outboxDueAt !== null),
     Effect.catch(() => Effect.succeed(true)),
   )
 
-/** The service itself is inert at acquisition. Its child application scope is opened on demand. */
+/** The services themselves are inert at acquisition. The host's child application scope is opened on demand. */
 export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
-  Layer.effect(
-    WorkspaceHost,
+  Layer.effectContext(
     Effect.gen(function* () {
       const appScope = yield* Scope.Scope
       const filesystem = yield* FileSystem.FileSystem
@@ -191,7 +220,12 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const gate = yield* Semaphore.make(1)
       const executionGate = yield* Semaphore.make(1)
       const eventHighWatermark = yield* SubscriptionRef.make(0)
+      const finishedRuns = yield* SubscriptionRef.make(0)
+      const deadOutboxEntries = yield* SubscriptionRef.make(0)
       const status = yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'not-started', ownerEpoch: undefined })
+      const damaged: DamagedDatabaseInfo = { store: 'workspace', filename: options.filename }
+      const damagedStatus: WorkspaceHostStatus = { state: 'unavailable', ownerEpoch: undefined, damaged }
+      const unavailableStatus: WorkspaceHostStatus = { state: 'unavailable', ownerEpoch: undefined }
       const advanceEventWatermark = (store: WorkspaceStore['Service']) =>
         store.pageEvents(0, 1).pipe(
           Effect.tap(page => SubscriptionRef.update(eventHighWatermark, value => Math.max(value, page.highWatermark))),
@@ -211,12 +245,21 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       let opening: Deferred.Deferred<SupervisorContext, WorkspaceStoreError> | undefined
       let queuedRecoveryEpoch: number | undefined
       let stopped = false
+      /** The current execution owner's outbox; store writes made through the host signal it after they commit. */
+      let outboxDispatcher: OutboxDispatcher | undefined
+      const signalOutbox = Effect.suspend(() => outboxDispatcher?.wake ?? Effect.void)
+      const adaptStore = (store: WorkspaceStore['Service']) =>
+        withOutboxSignal(withEventWatermark(store, advanceEventWatermark(store)), signalOutbox)
 
       const retireExecution = Effect.fn('WorkspaceHost.retireExecution')(function* () {
         const owned = execution
         if (!owned) return
         if (owned.retirementFailure) return yield* owned.retirementFailure
         const startedAt = yield* Clock.currentTimeMillis
+        // The outbox stops first, inside the forced-fiber share of the shutdown budget, so no handler starts work the
+        // execution service is about to refuse. An entry it interrupts stays claimed; the next owner releases it.
+        if (outboxDispatcher === owned.outbox) outboxDispatcher = undefined
+        yield* owned.outbox.stop.pipe(Effect.timeoutOption(shutdownBudget(closeDeadlineMs).forcedFiberMs))
         const shutdown = yield* Effect.exit(owned.service.stopAll())
         owned.retiring = true
         const remainingMs = Math.max(1, closeDeadlineMs - ((yield* Clock.currentTimeMillis) - startedAt))
@@ -253,10 +296,13 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         })
         const context = yield* Layer.buildWithScope(layer, scope)
         const current = Context.get(context, WorkspaceWorkerSupervisor)
-        if ((yield* SubscriptionRef.get(current.status)).state !== 'ready') {
+        const opened = yield* SubscriptionRef.get(current.status)
+        if (opened.state !== 'ready') {
           yield* Scope.close(scope, Exit.void)
-          yield* SubscriptionRef.set(status, { state: 'unavailable', ownerEpoch: undefined })
-          return yield* unavailableStore()
+          yield* SubscriptionRef.set(status, opened.damaged ? damagedStatus : unavailableStatus)
+          return yield* opened.damaged
+            ? new WorkspaceStoreError({ code: 'database-damaged', message: WORKSPACE_DATABASE_DAMAGED })
+            : unavailableStore()
         }
         // Coach chats are ephemeral: any left by the last app session go before the context is published. A failed
         // sweep keeps the leftover chat (Coach & Skills still shows it and can discard it) instead of failing Workspace.
@@ -278,10 +324,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           const workerStatus = yield* SubscriptionRef.get(current.status)
           const ownerEpoch = yield* SubscriptionRef.get(current.ownerEpoch)
           const state: WorkspaceHostStatus['state'] = workerStatus.state === 'starting' ? 'opening' : workerStatus.state
-          yield* SubscriptionRef.set(status, {
-            state,
-            ownerEpoch,
-          })
+          yield* SubscriptionRef.set(status, workerStatus.damaged ? damagedStatus : { state, ownerEpoch })
         })
         const syncHighWatermark = advanceEventWatermark(current.store)
         yield* Effect.forkIn(
@@ -315,7 +358,18 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                   Effect.tapError(error =>
                     Effect.gen(function* () {
                       openFailure = error
-                      if (!stopped) yield* SubscriptionRef.set(status, { state: 'unavailable', ownerEpoch: undefined })
+                      if (error.code === 'database-damaged')
+                        safeLogOperationalEvent('error', 'workspace.open', {
+                          outcome: 'failed',
+                          code: 'database-damaged',
+                          file: options.filename,
+                          label: 'move the file and its -wal and -shm files aside, or restore a backup',
+                        })
+                      if (!stopped)
+                        yield* SubscriptionRef.set(
+                          status,
+                          error.code === 'database-damaged' ? damagedStatus : unavailableStatus,
+                        )
                     }),
                   ),
                   Effect.exit,
@@ -427,20 +481,25 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             error instanceof WorkspaceHostError ||
             error instanceof ConnectionInspectionError ||
             error instanceof HarnessConnectionResolutionError ||
-            error instanceof AgentDriverError
+            isAgentDriverFailure(error)
               ? error
               : new WorkspaceHostError({ message: 'Provider prompt catalog could not be loaded.' }),
           ),
         )
-      type PromptCatalogRead = ReturnType<typeof discoverPromptCatalogOnce>
-      type CachedPromptCatalog = readonly [get: PromptCatalogRead, invalidate: Effect.Effect<void>]
-      const promptCatalogs = new Map<string, CachedPromptCatalog>()
+      // One shared discovery per connection and folder; failures are never kept, so a retry discovers anew.
+      const promptCatalogs = yield* Cache.makeWith(
+        (key: readonly [connectionId: string, workspacePath: string]) => discoverPromptCatalogOnce(key[0], key[1]),
+        {
+          capacity: PROMPT_CATALOG_CAPACITY,
+          timeToLive: exit => (Exit.isSuccess(exit) ? PROMPT_CATALOG_TTL : 0),
+          requireServicesAt: 'lookup',
+        },
+      )
       const invalidateConnections = Effect.map(makeCatalogCache, replacement => {
         cachedCatalog = replacement
         inspections.clear()
         observedInspections.clear()
-        promptCatalogs.clear()
-      })
+      }).pipe(Effect.andThen(Cache.invalidateAll(promptCatalogs)))
       const reInspectConnections = Effect.flatMap(getConnectionCatalog, catalog =>
         Effect.forEach(catalog.rows, row => Effect.ignore(inspectConnection(row.connectionId)), {
           concurrency: 2,
@@ -448,23 +507,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         }),
       )
       const discoverPromptCatalog = (connectionId: string, workspacePath: string) =>
-        Effect.gen(function* () {
-          const key = JSON.stringify([connectionId, workspacePath])
-          let cached = promptCatalogs.get(key)
-          if (!cached) {
-            const created = yield* discoverPromptCatalogOnce(connectionId, workspacePath).pipe(
-              Effect.cachedInvalidateWithTTL(exit => (Exit.isSuccess(exit) ? PROMPT_CATALOG_TTL : 0)),
-            )
-            cached = promptCatalogs.get(key) ?? created
-            promptCatalogs.set(key, cached)
-            while (promptCatalogs.size > 64) {
-              const oldest = promptCatalogs.keys().next()
-              if (oldest.done) break
-              promptCatalogs.delete(oldest.value)
-            }
-          }
-          return yield* cached[0]
-        })
+        Cache.get(promptCatalogs, [connectionId, workspacePath] as const)
 
       const getDrivers = Effect.fn('WorkspaceHost.getDrivers')(function* () {
         if (driverRegistry) return driverRegistry
@@ -550,7 +593,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         if (!isCurrent(ownerEpoch)) return yield* closedExecution()
         yield* initialCatalog.resolveContext
         const layers = Layer.mergeAll(
-          Layer.succeed(WorkspaceStore, withEventWatermark(owner.store, advanceEventWatermark(owner.store))),
+          IdGeneratorLive,
+          Layer.succeed(WorkspaceStore, adaptStore(owner.store)),
           Layer.succeed(CheckoutResolver, checkoutResolver),
           Layer.succeed(AgentDriverRegistry, driverRegistry),
           Layer.succeed(
@@ -574,7 +618,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         } = {}
         const composeSession = (
           context: AgentSessionContext,
-        ): Effect.Effect<AgentSessionContext, AgentDriverError, Scope.Scope> =>
+        ): Effect.Effect<AgentSessionContext, AgentDriverFailure, Scope.Scope> =>
           Effect.gen(function* () {
             const prepared = options.prepareSession ? yield* options.prepareSession(context) : context
             // Coaching never delegates: a Coach session gets no orchestrator endpoint.
@@ -582,7 +626,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             const delegations = delegationBox.delegations
             const chats = delegationBox.chats
             if (!delegations || !chats)
-              return yield* new AgentDriverError({ code: 'invalid-state', message: 'Orchestration is not ready.' })
+              // Orchestration is not ready yet.
+              return yield* new InvalidDriverStateError({ operation: 'prepareSession' })
             const endpoint = yield* acquireOrchestratorMcp({
               caller: {
                 projectId: context.projectId,
@@ -616,8 +661,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                     Effect.gen(function* () {
                       const catalog = yield* getLaunchCatalog.pipe(
                         Effect.mapError(
-                          () =>
-                            new AgentDriverError({ code: 'invalid-state', message: 'The provider is unavailable.' }),
+                          // The provider is unavailable.
+                          error => new InvalidDriverStateError({ operation: 'connect', cause: error }),
                         ),
                       )
                       const row = catalog.rows.find(
@@ -655,6 +700,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                 Effect.andThen(
                   Effect.suspend(() => (delegationBox.chats ? delegationBox.chats.runFinished(claim) : Effect.void)),
                 ),
+                // Last, once the Run's store state is final: waits for a Run to stop read the store again.
+                Effect.ensuring(SubscriptionRef.update(finishedRuns, count => count + 1)),
               ),
           }),
           serviceScope,
@@ -692,12 +739,26 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         delegationBox.coordinator = Context.get(delegationContext, DelegationCoordinator)
         delegationBox.delegations = Context.get(delegationContext, DelegationService)
         delegationBox.chats = Context.get(delegationContext, ChatMessageService)
-        // Settle children whose Runs ended while the app was closed, and deliver wakes that were due.
-        yield* delegationBox.coordinator.recover(ownerEpoch).pipe(Effect.catch(() => Effect.void))
+        const coordinator = delegationBox.coordinator
+        const outbox = yield* makeOutboxDispatcher({
+          store: owner.store,
+          ownerEpoch,
+          handlers: {
+            'delegation.wake': effect => coordinator.deliverWake(effect.delegationId, effect.settledAt),
+            'followUp.pump': () => service.wakeQueuedFollowUps(),
+          },
+          onDead: () => SubscriptionRef.update(deadOutboxEntries, count => count + 1),
+        }).pipe(Scope.provide(serviceScope))
+        outboxDispatcher = outbox
+        // Settle children whose Runs ended while the app was closed; their wakes are enqueued as outbox entries.
+        yield* coordinator.recover(ownerEpoch).pipe(Effect.catch(() => Effect.void))
+        // The startup sweep: entries the last owner left owed, released to this one by acquireOwnerEpoch.
+        yield* outbox.wake
         execution = {
           ownerEpoch,
           service,
           delegations: delegationBox.delegations,
+          outbox,
           scope: serviceScope,
           leases: new Set(),
           retiring: false,
@@ -717,10 +778,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
               getSupervisor().pipe(
                 Effect.flatMap(context => {
                   const service = Context.get(context, WorkspaceWorkerSupervisor).store
-                  const operation: unknown = Reflect.get(
-                    withEventWatermark(service, advanceEventWatermark(service)),
-                    key,
-                  )
+                  const operation: unknown = Reflect.get(adaptStore(service), key)
                   if (typeof operation !== 'function')
                     return Effect.fail(
                       new WorkspaceStoreError({ code: 'invalid-data', message: 'Unknown workspace operation.' }),
@@ -846,27 +904,32 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           if (Exit.isFailure(closed)) return yield* Effect.failCause(closed.cause)
         }),
       )
-      return WorkspaceHost.of({
-        store,
-        ensureOpen,
-        withExecution,
-        wakeQueuedFollowUps: Effect.suspend(() => {
-          if (!execution || execution.retiring) return Effect.void
-          return execution.service.wakeQueuedFollowUps().pipe(Effect.ignore)
+      return Context.make(
+        WorkspaceHost,
+        WorkspaceHost.of({
+          store,
+          ensureOpen,
+          withExecution,
+          eventHighWatermark,
+          finishedRuns,
+          deadOutboxEntries,
+          status,
         }),
-        listConnections: getConnectionCatalog.pipe(Effect.map(catalog => catalog.rows)),
-        invalidateConnections,
-        reInspectConnections,
-        inspectConnection,
-        observedConnectionInspections: Effect.sync(() => [...observedInspections.values()]),
-        discoverPromptCatalog,
-        ...(options.prewarmConnections
-          ? {
-              prewarmConnections: reInspectConnections.pipe(Effect.ignore, Effect.forkIn(appScope), Effect.asVoid),
-            }
-          : {}),
-        eventHighWatermark,
-        status,
-      })
+      ).pipe(
+        Context.add(
+          WorkspaceConnections,
+          WorkspaceConnections.of({
+            list: getConnectionCatalog.pipe(Effect.map(catalog => catalog.rows)),
+            invalidate: invalidateConnections,
+            reInspect: reInspectConnections,
+            inspect: inspectConnection,
+            observedInspections: Effect.sync(() => [...observedInspections.values()]),
+            prewarm: options.prewarmConnections
+              ? reInspectConnections.pipe(Effect.ignore, Effect.forkIn(appScope), Effect.asVoid)
+              : Effect.void,
+          }),
+        ),
+        Context.add(WorkspacePromptCatalogs, WorkspacePromptCatalogs.of({ discover: discoverPromptCatalog })),
+      )
     }),
   )

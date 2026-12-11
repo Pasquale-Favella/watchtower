@@ -19,7 +19,7 @@ import {
   promptTrigger,
   skillPromptToken,
   visiblePromptAttachments,
-} from '@/renderer/features/workspace/prompt-editor.js'
+} from '@/renderer/features/workspace/prompt/prompt-editor.js'
 import {
   PROMPT_ATTACHMENT_MAX_BYTES,
   type PromptAttachment,

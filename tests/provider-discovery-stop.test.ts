@@ -3,16 +3,17 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Stream from 'effect/Stream'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, vi } from 'vitest'
 
+import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { Env } from '../src/infrastructure/config/environment.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import { discoverAllSessionsEffect, safeDiscoverSessionsEffect } from '../src/infrastructure/provider-adapters/index.js'
 import type { Provider, ProviderScanContext, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
 import { deferred } from './helpers/deferred.js'
+import { describe, expect, it } from './support/effect.js'
 
 function provider(name: string, discoverSessionsEffect: Provider['discoverSessionsEffect']): Provider {
   return {
@@ -31,6 +32,15 @@ afterEach(() => {
 
 const discoveryEnv = Env.layerWithGatewayKey(null)
 
+const isInterrupted = (exit: Exit.Exit<unknown, unknown>): boolean =>
+  Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+
+function discoverAllSessionsTestEffect(providerList: Provider[], context?: ProviderScanContext) {
+  return withProviderFileSystem(
+    discoverAllSessionsEffect(undefined, providerList, context).pipe(Effect.provide(discoveryEnv)),
+  )
+}
+
 function discoverAllSessionsForTest(providerFilter?: string, providerList?: Provider[], context?: ProviderScanContext) {
   return Effect.runPromise(
     withProviderFileSystem(
@@ -46,72 +56,71 @@ function safeDiscoverSessionsForTest(provider: Provider, context?: ProviderScanC
 }
 
 describe('provider discovery stop', () => {
-  it('does not start discovery when the scan is already stopped', async () => {
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    controller.abort(abort)
-    const discover = vi.fn(() => Effect.succeed([]))
+  it.effect('does not start discovery when the scan is interrupted before it runs', () =>
+    Effect.gen(function* () {
+      const discover = vi.fn(() => Effect.succeed([]))
+      const fiber = yield* Effect.forkChild(discoverAllSessionsTestEffect([provider('pre-stopped', discover)]))
+      yield* Fiber.interrupt(fiber)
 
-    await expect(
-      discoverAllSessionsForTest(undefined, [provider('pre-stopped', discover)], { signal: controller.signal }),
-    ).rejects.toBe(abort)
-    expect(discover).not.toHaveBeenCalled()
-    expect(takeQueuedLogRecords()).toEqual([])
-  })
+      expect(isInterrupted(yield* Fiber.await(fiber))).toBe(true)
+      expect(discover).not.toHaveBeenCalled()
+      expect(takeQueuedLogRecords()).toEqual([])
+    }),
+  )
 
-  it('passes the scan context intact and rejects late discovery without starting another provider', async () => {
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    const pending = deferred<SessionSource[]>()
-    const started = deferred<undefined>()
-    const context: ProviderScanContext = {
-      signal: controller.signal,
-      gatewayEnabled: true,
-      fetchGatewayReport: vi.fn(() => Effect.succeed([])),
-    }
-    const first = vi.fn((received?: ProviderScanContext) =>
-      Effect.sync(() => {
-        expect(received).toBe(context)
+  it.effect('passes the scan context intact and starts no other provider after interruption', () =>
+    Effect.gen(function* () {
+      const pending = deferred<SessionSource[]>()
+      const started = deferred<undefined>()
+      const context: ProviderScanContext = {
+        gatewayEnabled: true,
+        fetchGatewayReport: vi.fn(() => Effect.succeed([])),
+      }
+      const first = vi.fn((received?: ProviderScanContext) =>
+        Effect.sync(() => {
+          expect(received).toBe(context)
+          started.resolve(undefined)
+        }).pipe(Effect.andThen(Effect.tryPromise({ try: () => pending.promise, catch: cause => cause as Error }))),
+      )
+      const second = vi.fn(() => Effect.succeed([]))
+      const fiber = yield* Effect.forkChild(
+        discoverAllSessionsTestEffect([provider('late-first', first), provider('late-second', second)], context),
+      )
+      yield* Effect.promise(() => started.promise)
+      yield* Fiber.interrupt(fiber)
+      pending.resolve([{ path: '/late', provider: 'late-first', project: 'late' }])
+
+      expect(isInterrupted(yield* Fiber.await(fiber))).toBe(true)
+      expect(first).toHaveBeenCalledOnce()
+      expect(second).not.toHaveBeenCalled()
+      expect(takeQueuedLogRecords()).toEqual([])
+    }),
+  )
+
+  it.effect('does not warn about a pending discovery that rejects after interruption', () =>
+    Effect.gen(function* () {
+      const pending = deferred<SessionSource[]>()
+      const started = deferred<undefined>()
+      const discover = vi.fn(() => {
         started.resolve(undefined)
-      }).pipe(Effect.andThen(Effect.tryPromise({ try: () => pending.promise, catch: cause => cause as Error }))),
-    )
-    const second = vi.fn(() => Effect.succeed([]))
-    const result = discoverAllSessionsForTest(
-      undefined,
-      [provider('late-first', first), provider('late-second', second)],
-      context,
-    )
-    const rejected = expect(result).rejects.toBe(abort)
-    await started.promise
-    controller.abort(abort)
-    pending.resolve([{ path: '/late', provider: 'late-first', project: 'late' }])
+        return Effect.tryPromise({ try: () => pending.promise, catch: cause => cause as Error })
+      })
+      const fiber = yield* Effect.forkChild(
+        withProviderFileSystem(
+          safeDiscoverSessionsEffect(provider('rejected-stop', discover)).pipe(Effect.provide(discoveryEnv)),
+        ),
+      )
+      yield* Effect.promise(() => started.promise)
+      expect(discover).toHaveBeenCalledOnce()
+      yield* Fiber.interrupt(fiber)
+      pending.reject(new Error('reader closed'))
 
-    await rejected
-    expect(second).not.toHaveBeenCalled()
-    expect(takeQueuedLogRecords()).toEqual([])
-  })
+      expect(isInterrupted(yield* Fiber.await(fiber))).toBe(true)
+      expect(takeQueuedLogRecords()).toEqual([])
+    }),
+  )
 
-  it('normalizes a pending discovery rejection during stop without warning', async () => {
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    const pending = deferred<SessionSource[]>()
-    const started = deferred<undefined>()
-    const discover = vi.fn(() => {
-      started.resolve(undefined)
-      return Effect.tryPromise({ try: () => pending.promise, catch: cause => cause as Error })
-    })
-    const result = safeDiscoverSessionsForTest(provider('rejected-stop', discover), { signal: controller.signal })
-    const rejected = expect(result).rejects.toBe(abort)
-    await started.promise
-    expect(discover).toHaveBeenCalledOnce()
-    controller.abort(abort)
-    pending.reject(new Error('reader closed'))
-
-    await rejected
-    expect(takeQueuedLogRecords()).toEqual([])
-  })
-
-  it('preserves a provider cancellation error even without a signal', async () => {
+  it('preserves a typed provider cancellation error', async () => {
     const abort = new ScanAbortedError({ message: 'scan aborted' })
     await expect(safeDiscoverSessionsForTest(provider('typed-stop', () => Effect.fail(abort)))).rejects.toBe(abort)
     expect(takeQueuedLogRecords()).toEqual([])
@@ -128,36 +137,30 @@ describe('provider discovery stop', () => {
     ])
   })
 
-  it('native discovery preserves abort identity and stops before the next provider', async () => {
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    const pending = deferred<SessionSource[]>()
-    const started = deferred<undefined>()
-    const first = vi.fn(() =>
-      Effect.sync(() => started.resolve(undefined)).pipe(
-        Effect.andThen(Effect.tryPromise({ try: () => pending.promise, catch: cause => cause as Error })),
-      ),
-    )
-    const second = vi.fn(() => Effect.succeed([]))
-    const context: ProviderScanContext = { signal: controller.signal }
-    const result = Effect.runPromise(
-      withProviderFileSystem(
-        discoverAllSessionsEffect(
-          undefined,
-          [provider('native-first', first), provider('native-second', second)],
-          context,
-        ).pipe(Effect.provide(discoveryEnv)),
-      ),
-    )
+  it.effect('native discovery stops before the next provider when interrupted', () =>
+    Effect.gen(function* () {
+      const pending = deferred<SessionSource[]>()
+      const started = deferred<undefined>()
+      const first = vi.fn(() =>
+        Effect.sync(() => started.resolve(undefined)).pipe(
+          Effect.andThen(Effect.tryPromise({ try: () => pending.promise, catch: cause => cause as Error })),
+        ),
+      )
+      const second = vi.fn(() => Effect.succeed([]))
+      const fiber = yield* Effect.forkChild(
+        discoverAllSessionsTestEffect([provider('native-first', first), provider('native-second', second)]),
+      )
 
-    await started.promise
-    controller.abort(abort)
-    pending.resolve([{ path: '/late', provider: 'native-first', project: 'late' }])
+      yield* Effect.promise(() => started.promise)
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+      pending.resolve([{ path: '/late', provider: 'native-first', project: 'late' }])
+      yield* Fiber.join(interruption)
 
-    await expect(result).rejects.toBe(abort)
-    expect(second).not.toHaveBeenCalled()
-    expect(takeQueuedLogRecords()).toEqual([])
-  })
+      expect(isInterrupted(yield* Fiber.await(fiber))).toBe(true)
+      expect(second).not.toHaveBeenCalled()
+      expect(takeQueuedLogRecords()).toEqual([])
+    }),
+  )
 
   it('runs native discovery once through the registry hook', async () => {
     const source = { path: '/native-hook', provider: 'native-hook', project: 'native' }

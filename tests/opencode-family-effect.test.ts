@@ -251,7 +251,7 @@ describe('OpenCode family native SQLite Effects', () => {
 
     const result = await Effect.runPromise(Effect.result(Stream.runDrain(parser.parseStream!())))
     expect(result._tag).toBe('Failure')
-    if (result._tag === 'Failure') expect(result.failure).toMatchObject({ operation: 'close', message: 'close failed' })
+    if (result._tag === 'Failure') expect(result.failure).toMatchObject({ operation: 'close', cause: closeError })
   })
 
   it('keeps an open failure on the legacy empty-source path', async () => {
@@ -298,8 +298,7 @@ describe('OpenCode family native SQLite Effects', () => {
     )
     const result = await Effect.runPromise(Effect.result(Stream.runDrain(parser.parseStream!())))
     expect(result._tag).toBe('Failure')
-    if (result._tag === 'Failure')
-      expect(result.failure).toMatchObject({ operation: 'close', message: closeError.message })
+    if (result._tag === 'Failure') expect(result.failure).toMatchObject({ operation: 'close', cause: closeError })
 
     closeFails = false
     const readParser = createSqliteSessionParser(
@@ -311,7 +310,6 @@ describe('OpenCode family native SQLite Effects', () => {
     )
     const readResult = await Effect.runPromise(Effect.result(Stream.runDrain(readParser.parseStream!())))
     expect(readResult._tag).toBe('Failure')
-    if (readResult._tag === 'Failure')
-      expect(readResult.failure).toMatchObject({ operation: 'read', message: readError.message })
+    if (readResult._tag === 'Failure') expect(readResult.failure).toMatchObject({ operation: 'read', cause: readError })
   })
 })

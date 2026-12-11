@@ -3,8 +3,8 @@ import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
 import { runHarnessCommand } from '@/renderer/features/settings/harness-command'
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import type {
   HarnessAuthCancelInput,
   HarnessAuthCompleteInput,
@@ -18,12 +18,12 @@ export const harnessAuthKey = (request: HarnessAuthInstanceInput) => `harness-au
 
 export function createHarnessAuthAtoms(client: typeof ApplicationClient = ApplicationClient) {
   /** The sign-in state of one Harness Instance. */
-  const stateQuery = createRpcQuerySlot({
+  const stateSlot = createRpcQuerySlot({
     key: harnessAuthKey,
     query: (request: HarnessAuthInstanceInput, selectionId) =>
       client.query('harnessAuth:state', request, { serializationKey: selectionId }),
   })
-  const refresh = (registry: AtomRegistry.AtomRegistry) => registry.set(stateQuery.refreshAtom, undefined)
+  const refresh = (registry: AtomRegistry.AtomRegistry) => registry.set(stateSlot.refreshAtom, undefined)
 
   const startHarnessAuth = (registry: AtomRegistry.AtomRegistry, request: HarnessAuthStartInput) =>
     runHarnessCommand(
@@ -69,12 +69,12 @@ export function createHarnessAuthAtoms(client: typeof ApplicationClient = Applic
 
   /** Written by the app lifecycle on `HarnessAuthChanged`; re-reads the state query. */
   const harnessAuthChangedAtom = Atom.writable(
-    get => get(stateQuery.resultAtom),
-    (context, _state: HarnessAuthState) => context.set(stateQuery.refreshAtom, undefined),
+    get => get(stateSlot.resultAtom),
+    (context, _state: HarnessAuthState) => context.set(stateSlot.refreshAtom, undefined),
   )
 
   return {
-    stateQuery,
+    stateSlot,
     startHarnessAuth,
     respondHarnessAuth,
     completeHarnessAuth,
@@ -87,7 +87,7 @@ export function createHarnessAuthAtoms(client: typeof ApplicationClient = Applic
 const defaultHarnessAuthAtoms = createHarnessAuthAtoms()
 
 export const {
-  stateQuery: harnessAuthStateQuery,
+  stateSlot: harnessAuthStateSlot,
   startHarnessAuth,
   respondHarnessAuth,
   completeHarnessAuth,

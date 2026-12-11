@@ -7,19 +7,28 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
-import * as Schedule from 'effect/Schedule'
 
 import { WORKER_REQUEST_CAPACITY } from '@/shared/rpc/worker.js'
 import { logCodeFor } from '@/infrastructure/logging/operational-log.js'
-import { type DbWorkerData, type DbWorkerEvent, DEDUPABLE_OPS } from '@/platform/electron/workers/protocol.js'
-import { workerOperation } from '@/platform/electron/workers/rpc-operations.js'
+import { type DbWorkerRpc, makeDbWorkerRpc } from '@/platform/electron/workers/db-worker.js'
+import type { DbWorkerData, DbWorkerEvent } from '@/platform/electron/workers/protocol.js'
+import {
+  type DbWorkerCall,
+  type DbWorkerResult,
+  type DbWorkerTag,
+  readFlightKey,
+  sendWorkerCall,
+} from '@/platform/electron/workers/rpc-operations.js'
 import { openWorkerRpcTransport } from '@/platform/electron/workers/rpc-transport.js'
+import { nextRespawnAttempt, respawnBackoffDelayForAttempt } from '@/platform/electron/workers/supervised-rpc-worker.js'
 
 /**
- * Main-side handle to the db-worker thread (ADR 0023). `request(op, ...args)`
- * remains a local main-process compatibility boundary. Explicit schema-backed
- * RPC operations cross the worker transport; typed failures retain their safe
- * codes. Ordered worker events arrive on `onEvent` before related replies settle.
+ * Main-side handle to the db-worker thread (ADR 0023). `rpc` exposes one typed
+ * method per worker operation; `call` is its Promise form, and `callRead` is a
+ * cancellable read for the ledger MCP query adapter. Every form is one typed
+ * `DbWorkerCall` before any supervision applies; typed failures retain their
+ * safe codes. Ordered
+ * worker events arrive on `onEvent` before related replies settle.
  *
  * Robustness policy:
  * - Boot handshake: `ready` resolves once the worker owns the ledger. A boot
@@ -29,8 +38,8 @@ import { openWorkerRpcTransport } from '@/platform/electron/workers/rpc-transpor
  *   (fresh ledger connection — WAL-safe) while in-flight requests reject,
  *   exactly as an IPC failure surfaces today. No silent replay: writes must
  *   never run twice.
- * - Read coalescing: an identical pure-read op+args already in flight shares
- *   one execution (double-mounts, tick+mount races). Writes always execute.
+ * - Read coalescing: an identical pure-read tag+payload already in flight
+ *   shares one execution (double-mounts, tick+mount races). Writes always execute.
  */
 /** The sliver of `node:worker_threads.Worker` the client drives — structural
  * so tests can inject a fake port instead of spawning a real thread. */
@@ -44,7 +53,7 @@ export type DbWorkerFactory = (scriptPath: string, workerData: DbWorkerData) => 
 
 export interface DbWorkerTransport {
   readonly ready: Promise<void>
-  request(operation: string, args: unknown[], signal?: AbortSignal): Promise<unknown>
+  request(call: DbWorkerCall, signal?: AbortSignal): Promise<unknown>
   close(): Promise<void>
 }
 
@@ -97,7 +106,7 @@ const defaultTransportFactory: DbWorkerTransportFactory = (worker, callbacks) =>
   ready.catch(() => {})
   return {
     ready,
-    request: (operation, args, signal) =>
+    request: (call, signal) =>
       Effect.runPromise(
         Effect.tryPromise({
           try: async () => {
@@ -106,7 +115,7 @@ const defaultTransportFactory: DbWorkerTransportFactory = (worker, callbacks) =>
             return handle
           },
           catch: cause => cause,
-        }).pipe(Effect.flatMap(handle => workerOperation(handle.client, operation, args))),
+        }).pipe(Effect.flatMap(handle => sendWorkerCall(handle.client, call))),
         { signal },
       ),
     close: () =>
@@ -134,24 +143,15 @@ const awaitGracefulShutdown = Effect.fn('awaitGracefulShutdown')(function* (
   }).pipe(Effect.timeoutOption(Duration.millis(timeoutMs)), Effect.ignore)
 })
 
-/**
- * Crash-respawn backoff (Wave 7 §4.4 scheduling hygiene).
- *
- * Rationale:
- * - Base 1s: the first post-ready crash respawns fast (~0.8–1.2s jittered) —
- *   a lone crash is usually a flake, and downtime dominates any backoff gain.
- * - ×2 exponential: repeated rapid crashes are a poisoned worker until
- *   proven otherwise; growth buys the host and ledger room without a manual cap.
- * - Cap 30s (`Schedule.min` with `spaced(30s)`, then `jittered` — the
- *   production retry shape from Effect's Schedule docs): the worst case lands
- *   ~24–36s, i.e. tens of seconds, never minutes of dead UI.
- * - Reset 60s: a respawned worker that stays up longer than this has served
- *   at least two fastest cadence ticks (30s preset) — sustained health, so
- *   the streak clears and the next crash counts as attempt 1 again.
- */
-export const RESPAWN_BACKOFF_BASE_MS = 1_000
-export const RESPAWN_BACKOFF_CAP_MS = 30_000
-export const RESPAWN_BACKOFF_RESET_AFTER_MS = 60_000
+/** Crash-respawn backoff policy, shared with every supervised worker. */
+export {
+  RESPAWN_BACKOFF_BASE_MS,
+  RESPAWN_BACKOFF_CAP_MS,
+  RESPAWN_BACKOFF_RESET_AFTER_MS,
+  nextRespawnAttempt,
+  respawnBackoffDelayForAttempt,
+  respawnBackoffSchedule,
+} from '@/platform/electron/workers/supervised-rpc-worker.js'
 
 /** A scan abort normally waits for the worker's real parser/callback drain.
  * If that never arrives, kill the owning thread under the same bound as
@@ -159,41 +159,6 @@ export const RESPAWN_BACKOFF_RESET_AFTER_MS = 60_000
 export const SCAN_ABORT_DRAIN_TIMEOUT_MS = 2_000
 /** Bounds distinct ordinary logical requests, including requests awaiting recovery. */
 export const DB_WORKER_REQUEST_CAPACITY = WORKER_REQUEST_CAPACITY
-
-/** Capped exponential respawn backoff with jitter: attempt N (1-based) waits
- * `min(base * 2^(N-1), cap)`, scaled by `jittered` (±20%, mean-preserving) so
- * fleet/host timers don't thunder. `Schedule.min` is the v4 cap combinator
- * (no `whileOutput`/`intersect` in `effect@4.0.0-rc.115`). */
-export const respawnBackoffSchedule = Schedule.min([
-  Schedule.exponential(Duration.millis(RESPAWN_BACKOFF_BASE_MS)),
-  Schedule.spaced(Duration.millis(RESPAWN_BACKOFF_CAP_MS)),
-]).pipe(Schedule.jittered)
-
-/** Pure streak rule: a crash landing more than `RESET_AFTER` past the
- * previous one closes the incident — the worker proved sustained health, so
- * the streak restarts at 1; otherwise it increments. Pure (wall ms in, count
- * out) so tests pin the rule without timers. */
-export function nextRespawnAttempt(streak: number, nowMs: number, lastCrashMs: number | null): number {
-  if (lastCrashMs === null || nowMs - lastCrashMs > RESPAWN_BACKOFF_RESET_AFTER_MS) return 1
-  return streak + 1
-}
-
-/** The attempt-N backoff delay: steps the capped+jittered exponential N times
- * (`now` fixed — `exponential`/`jittered` are attempt-driven, not wall-clock,
- * so the Nth step IS the attempt-N delay). Exposed so tests assert growth,
- * jitter bounds, and the cap without sleeping. */
-export const respawnBackoffDelayForAttempt = (attempt: number): Effect.Effect<Duration.Duration> =>
-  Effect.gen(function* () {
-    const step = yield* Schedule.toStep(respawnBackoffSchedule)
-    const steps: number = Math.max(1, Math.floor(attempt))
-    let delay: Duration.Duration = Duration.millis(0)
-    for (let i = 0; i < steps; i++) {
-      // `orDie`: the capped exponential never completes, so the step's `Done`
-      // channel is unreachable — a completion would be a bug, fail loud.
-      delay = (yield* Effect.orDie(step(0, undefined)))[1]
-    }
-    return delay
-  })
 
 export class DbWorkerClient {
   private worker: DbWorkerPort | null = null
@@ -231,6 +196,8 @@ export class DbWorkerClient {
   private initError: string | null = null
   /** Resolves when the worker owns the ledger; rejects on boot failure. */
   readonly ready: Promise<void>
+  /** Typed operations of the worker group, supervised by this client. */
+  readonly rpc: DbWorkerRpc = makeDbWorkerRpc(call => this.dispatch(call))
 
   constructor(
     private init: DbWorkerData,
@@ -350,8 +317,8 @@ export class DbWorkerClient {
     return closed
   }
 
-  private send(op: string, args: unknown[] = [], beforeDispatch?: () => void, signal?: AbortSignal): Promise<unknown> {
-    const isShutdown = op === 'shutdown'
+  private send(call: DbWorkerCall, beforeDispatch?: () => void, signal?: AbortSignal): Promise<unknown> {
+    const isShutdown = call.tag === 'worker:shutdown'
     if (this.intentionalTeardown && !isShutdown && this.worker)
       return Promise.reject(new Error('data worker shut down'))
     const recovery = this.recovery
@@ -360,10 +327,10 @@ export class DbWorkerClient {
         if (this.intentionalTeardown && !isShutdown && this.worker)
           return Promise.reject(new Error('data worker shut down'))
         beforeDispatch?.()
-        return this.sendTo(this.worker, op, args, signal)
+        return this.sendTo(this.worker, call, signal)
       })
     beforeDispatch?.()
-    return this.sendTo(this.worker, op, args, signal)
+    return this.sendTo(this.worker, call, signal)
   }
 
   private admitOrdinaryRequest(start: () => Promise<unknown>): Promise<unknown> {
@@ -390,14 +357,13 @@ export class DbWorkerClient {
   }
 
   /** Repeat a read if a mutation broadcast overtook its worker response. */
-  private stableReadEffect(op: string, args: unknown[]): Effect.Effect<unknown, unknown> {
+  private stableReadEffect(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
     const isShuttingDown = (): boolean => this.intentionalTeardown
     const revision = (): number => this.dataRevision
     let requestedRevision = 0
     const send = (signal: AbortSignal): Promise<unknown> =>
       this.send(
-        op,
-        args,
+        call,
         () => {
           // Recovery may replace the ledger owner before this read is dispatched.
           // Only changes after dispatch can make its response stale.
@@ -417,7 +383,7 @@ export class DbWorkerClient {
     })
   }
 
-  private sendTo(worker: DbWorkerPort | null, op: string, args: unknown[], signal?: AbortSignal): Promise<unknown> {
+  private sendTo(worker: DbWorkerPort | null, call: DbWorkerCall, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(signal.reason)
     if (!worker) return Promise.reject(new Error('data worker unavailable'))
     const transport = this.transports.get(worker)
@@ -429,7 +395,7 @@ export class DbWorkerClient {
         if (this.pending.delete(pending)) settle()
       }
       try {
-        transport.request(op, args, signal).then(
+        transport.request(call, signal).then(
           value => finish(() => resolve(value)),
           error => finish(() => reject(error)),
         )
@@ -439,29 +405,40 @@ export class DbWorkerClient {
     })
   }
 
-  /** A scoped read has its own RPC so cancelling it leaves other callers' reads intact. */
-  requestRead(op: string, args: unknown[], signal: AbortSignal): Promise<unknown> {
-    if (!DEDUPABLE_OPS.has(op)) return Promise.reject(new Error('operation is not a database worker read'))
-    return this.admitOrdinaryRequest(() => Effect.runPromise(this.stableReadEffect(op, args), { signal }))
+  /** A cancellable read has its own flight, so aborting it leaves other callers' reads intact. */
+  callRead<Tag extends DbWorkerTag>(call: DbWorkerCall<Tag>, signal: AbortSignal): Promise<DbWorkerResult<Tag>> {
+    if (readFlightKey(call as DbWorkerCall) === null)
+      return Promise.reject(new Error('operation is not a database worker read'))
+    // The transport decoded the result with the success codec of this tag.
+    return this.admitOrdinaryRequest(() =>
+      Effect.runPromise(this.stableReadEffect(call as DbWorkerCall), { signal }),
+    ) as Promise<DbWorkerResult<Tag>>
   }
 
-  /** Invoke one worker op. Identical pure-read ops share one flight; if a
-   * mutation overtakes its response, that flight re-reads before resolving. */
-  request(op: string, ...args: unknown[]): Promise<unknown> {
-    if (op === 'scan:abort') return this.abortScan(args)
-    if (op === 'shutdown') return this.send(op, args)
-    if (!DEDUPABLE_OPS.has(op)) return this.admitOrdinaryRequest(() => this.send(op, args))
-    let flightArgs: unknown[]
-    let key: string
+  /** Invoke one typed worker operation. Identical pure reads (same tag and
+   * payload) share one flight; if a mutation overtakes its response, that
+   * flight re-reads before resolving. */
+  call<Tag extends DbWorkerTag>(call: DbWorkerCall<Tag>): Promise<DbWorkerResult<Tag>> {
+    // The transport decoded the result with the success codec of this tag.
+    return this.dispatch(call as DbWorkerCall) as Promise<DbWorkerResult<Tag>>
+  }
+
+  private dispatch(call: DbWorkerCall): Promise<unknown> {
+    if (call.tag === 'scan:abort') return this.abortScan()
+    if (call.tag === 'worker:shutdown') return this.send(call)
+    let flightCall: DbWorkerCall
+    let key: string | null
     try {
-      flightArgs = structuredClone(args)
-      key = `${op}\n${JSON.stringify(flightArgs)}`
+      // A snapshot, so a caller mutating its payload cannot change a shared flight.
+      flightCall = structuredClone(call)
+      key = readFlightKey(flightCall)
     } catch {
-      return this.admitOrdinaryRequest(() => this.send(op, args))
+      return this.admitOrdinaryRequest(() => this.send(call))
     }
+    if (key === null) return this.admitOrdinaryRequest(() => this.send(call))
     const hit = this.inflightReads.get(key)
     if (hit) return hit
-    const flight = this.admitOrdinaryRequest(() => Effect.runPromise(this.stableReadEffect(op, flightArgs)))
+    const flight = this.admitOrdinaryRequest(() => Effect.runPromise(this.stableReadEffect(flightCall)))
     this.inflightReads.set(key, flight)
     const forget = (): void => {
       if (this.inflightReads.get(key) === flight) this.inflightReads.delete(key)
@@ -473,14 +450,13 @@ export class DbWorkerClient {
   /** Await the worker's cooperative abort. A deadline never abandons a live
    * Promise in place: expiry tears down that Promise's entire worker isolate,
    * waits for actual termination, and only then admits the replacement. */
-  private abortScan(args: unknown[]): Promise<unknown> {
-    return Effect.runPromise(this.scanAbortEffect(args))
+  private abortScan(): Promise<unknown> {
+    return Effect.runPromise(this.scanAbortEffect())
   }
 
   /** Effect form keeps the abort-drain deadline deterministic under TestClock.
-   * Production enters it only through `request('scan:abort')`. */
+   * Production enters it only through a `scan:abort` call. */
   scanAbortEffect(
-    args: unknown[],
     timeoutMs = SCAN_ABORT_DRAIN_TIMEOUT_MS,
     replacementTimeoutMs = SCAN_ABORT_DRAIN_TIMEOUT_MS,
   ): Effect.Effect<unknown, unknown> {
@@ -493,7 +469,7 @@ export class DbWorkerClient {
       const sendAbort = (): Promise<unknown> => {
         const hit = this.abortFlight
         if (hit) return hit
-        const flight = this.sendTo(worker, 'scan:abort', args)
+        const flight = this.sendTo(worker, { tag: 'scan:abort', payload: undefined })
         this.abortFlight = flight
         const clear = (): void => {
           if (this.abortFlight === flight) this.abortFlight = null
@@ -667,7 +643,7 @@ export class DbWorkerClient {
       Effect.andThen(this.interruptRespawnEffect()),
       Effect.andThen(
         awaitGracefulShutdown(async () => {
-          await this.send('shutdown')
+          await this.send({ tag: 'worker:shutdown', payload: undefined })
           const worker = this.worker
           if (worker) await this.closeTransport(worker)
         }, timeoutMs),

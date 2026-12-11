@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { projectConversationView } from '@/renderer/features/workspace/conversation-view.js'
+import { projectConversationView } from '@/renderer/features/workspace/conversation/conversation-view.js'
 import type { WorkspaceConversationPageItem } from '@/shared/schemas/workspace-store.js'
 
 describe('delegated task prompts', () => {

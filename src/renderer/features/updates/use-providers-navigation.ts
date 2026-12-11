@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useCallback, useContext, useEffect } from 'react'
 
-import { useSettingsDialogStore } from '@/renderer/features/settings/use-settings-dialog-store'
+import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store'
 import { consumeProvidersFocus, providersFocusAtom } from '@/renderer/features/updates/harness-pill-atoms'
 import type { HarnessKind } from '@/shared/schemas/harness-settings.js'
 

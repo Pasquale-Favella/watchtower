@@ -5,10 +5,10 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 
 import { ExecutionService, type ExecutionServiceError } from '@/core/application/commands/execution-service.js'
+import { makeKeyedMutex } from '@/core/application/execution/keyed-mutex.js'
 import { captureRunResult } from '@/core/application/execution/run-result.js'
 import { delegationStatusFromRun, isSettledDelegationStatus } from '@/core/domain/delegation/status.js'
 import { delegationWakePrompt } from '@/core/domain/delegation/wake.js'
@@ -43,32 +43,6 @@ const RECOVERY_BATCH = 200
 const now = Effect.map(DateTime.now, DateTime.formatIso)
 
 const notFound = () => new DelegationError({ code: 'not-found', message: 'Delegation was not found.' })
-
-/** One lock per key. A key's lock is dropped when its last holder or waiter leaves, so settled keys do not pile up. */
-export function makeKeyedLock<K>() {
-  const entries = new Map<K, { readonly semaphore: Semaphore.Semaphore; users: number }>()
-  const withLock = <A, E, R>(key: K, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.uninterruptibleMask(restore =>
-      Effect.suspend(() => {
-        let entry = entries.get(key)
-        if (!entry) {
-          entry = { semaphore: Semaphore.makeUnsafe(1), users: 0 }
-          entries.set(key, entry)
-        }
-        const held = entry
-        held.users += 1
-        return restore(held.semaphore.withPermit(effect)).pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              held.users -= 1
-              if (held.users === 0) entries.delete(key)
-            }),
-          ),
-        )
-      }),
-    )
-  return { withLock, size: () => entries.size }
-}
 
 /**
  * The first child Run keeps the original wake id, so a wake queued before resume existed is not queued twice. A resumed
@@ -145,11 +119,19 @@ export class DelegationCoordinator extends Context.Service<
       delegationId: DelegationId,
     ) => Effect.Effect<DelegationRecord, WorkspaceStoreError | ExecutionServiceError | DelegationError>
     /**
-     * Owner-epoch recovery: settle children whose Runs ended while the app was down, settle children that were
-     * queued but never claimed as failed, and deliver due wakes. A child is never re-dispatched after a restart,
-     * because the parent Run that asked for it has ended.
+     * Owner-epoch recovery: settle children whose Runs ended while the app was down and settle children that were
+     * queued but never claimed as failed. A child is never re-dispatched after a restart, because the parent Run that
+     * asked for it has ended. Owed wakes are not replayed here: they are `delegation.wake` outbox entries.
      */
     readonly recover: (ownerEpoch: number) => Effect.Effect<void, WorkspaceStoreError | ExecutionServiceError>
+    /**
+     * The `delegation.wake` outbox handler: queues the wake the settlement at `settledAt` owes, if it is still owed.
+     * Idempotent: the follow-up is keyed by the wake command id, so running it again queues nothing new.
+     */
+    readonly deliverWake: (
+      delegationId: DelegationId,
+      settledAt: string,
+    ) => Effect.Effect<void, WorkspaceStoreError | ExecutionServiceError>
   }
 >()('watchtower/core/application/DelegationCoordinator') {
   static readonly layer = Layer.effect(
@@ -158,7 +140,7 @@ export class DelegationCoordinator extends Context.Service<
       const store = yield* WorkspaceStore
       const execution = yield* ExecutionService
       const waiters = new Map<DelegationId, Deferred.Deferred<DelegationRecord>>()
-      const { withLock } = makeKeyedLock<DelegationId>()
+      const { withLock } = makeKeyedMutex<DelegationId>()
 
       /**
        * Queues the wake in the parent's follow-up queue. The wake stays `pending` while it waits there, held or not;
@@ -226,57 +208,48 @@ export class DelegationCoordinator extends Context.Service<
       })
 
       /**
-       * Decides the wake for a settled child. A `wait` caller that is still attached receives the result directly
-       * and no wake is queued. Otherwise the wake is queued, which covers `async` and a `wait` that timed out.
-       */
-      const deliverWake = Effect.fn('DelegationCoordinator.deliverWake')(function* (
-        settled: DelegationRecord,
-        waiterAttached: boolean,
-      ) {
-        if (settled.wakeState === 'disposed') return
-        if (settled.wake === 'settledOnly' && waiterAttached) {
-          yield* store.setDelegationWake({
-            commandId: `delegation-wake-disposed:${settled.id}`,
-            delegationId: settled.id,
-            wakeState: 'disposed',
-            occurredAt: yield* now,
-          })
-          return
-        }
-        const pending = yield* store.setDelegationWake({
-          commandId: `delegation-wake-pending:${settled.id}`,
-          delegationId: settled.id,
-          wakeState: 'pending',
-          occurredAt: yield* now,
-        })
-        yield* enqueueWake(pending)
-      })
-
-      /**
-       * Writes the terminal state, hands it to an attached waiter and decides the wake. Runs under the Delegation lock,
-       * so a waiter is either attached here or has already detached, never both.
+       * Writes the terminal state with the wake it owes, then hands it to an attached waiter. Runs under the Delegation
+       * lock, so a waiter is either attached here or has already detached, never both. A `settledOnly` wake whose
+       * waiter is attached receives the result directly and owes nothing; otherwise the settlement owes a wake (an
+       * `async` Delegation, or a `wait` that timed out), which the store enqueues as an outbox entry in the same
+       * transaction. A cancelled Delegation was already disposed and stays so.
        */
       const finish = Effect.fn('DelegationCoordinator.finish')(function* (
-        delegationId: DelegationId,
+        record: Pick<DelegationRecord, 'id' | 'wake'>,
         outcome: {
           readonly status: DelegationSettledStatus
           readonly resultText: string | null
           readonly resultTruncated: boolean
         },
       ) {
+        const waiter = waiters.get(record.id)
         const settled = yield* store.settleDelegation({
-          commandId: `delegation-settle:${delegationId}`,
-          delegationId,
+          commandId: `delegation-settle:${record.id}`,
+          delegationId: record.id,
           status: outcome.status,
           resultText: outcome.resultText,
           resultTruncated: outcome.resultTruncated,
           occurredAt: yield* now,
+          wakeState: record.wake === 'settledOnly' && waiter !== undefined ? 'disposed' : 'pending',
         })
-        const waiter = waiters.get(delegationId)
-        waiters.delete(delegationId)
+        waiters.delete(record.id)
         if (waiter) yield* Deferred.succeed(waiter, settled)
-        yield* deliverWake(settled, waiter !== undefined)
         return settled
+      })
+
+      const deliverWake = Effect.fn('DelegationCoordinator.deliverWake')(function* (
+        delegationId: DelegationId,
+        settledAt: string,
+      ) {
+        yield* withLock(
+          delegationId,
+          Effect.gen(function* () {
+            const current = yield* store.getDelegation(delegationId)
+            // Delivered, disposed, or replaced by a later settlement since the entry was written: nothing is owed.
+            if (!current || current.wakeState !== 'pending' || current.settledAt !== settledAt) return
+            yield* enqueueWake(current)
+          }),
+        )
       })
 
       /** Settles a child from its Run's final status. Runs under the Delegation lock. */
@@ -298,7 +271,7 @@ export class DelegationCoordinator extends Context.Service<
               DELEGATION_RESULT_MAX_CHARS,
             ).pipe(Effect.catch(() => Effect.succeed({ text: '', truncated: false })))
           : { text: '', truncated: false }
-        return yield* finish(record.id, {
+        return yield* finish(record, {
           status,
           resultText: result.text.length > 0 ? result.text : null,
           resultTruncated: result.truncated,
@@ -320,7 +293,7 @@ export class DelegationCoordinator extends Context.Service<
             const current = yield* store.getDelegation(delegationId)
             if (!current) return yield* Effect.fail(notFound())
             if (current.settledAt !== null) return current
-            return yield* finish(delegationId, launchFailure)
+            return yield* finish(current, launchFailure)
           }),
         )
       })
@@ -356,7 +329,7 @@ export class DelegationCoordinator extends Context.Service<
             const reopened = yield* store.reopenDelegation(reopen)
             const started = yield* Effect.exit(execution.start(command, { parentRunId: reopened.parentRunId }))
             if (started._tag === 'Success') return reopened
-            return yield* finish(delegationId, launchFailure)
+            return yield* finish(reopened, launchFailure)
           }),
         )
       })
@@ -398,7 +371,7 @@ export class DelegationCoordinator extends Context.Service<
             }
             const runStatus = yield* childRunStatus(requested)
             if (runStatus === null || runStatus === 'queued')
-              return yield* finish(delegationId, { status: 'cancelled', resultText: null, resultTruncated: false })
+              return yield* finish(requested, { status: 'cancelled', resultText: null, resultTruncated: false })
             if (requested.childRunId)
               yield* execution.interrupt(requested.childRunId).pipe(Effect.catch(() => Effect.void))
             return (yield* store.getDelegation(delegationId)) ?? requested
@@ -508,7 +481,7 @@ export class DelegationCoordinator extends Context.Service<
             Effect.gen(function* () {
               const current = yield* store.getDelegation(record.id)
               if (!current || current.settledAt !== null || (yield* childRunStatus(current)) !== null) return
-              yield* finish(current.id, launchFailure)
+              yield* finish(current, launchFailure)
             }),
           ).pipe(Effect.catch(() => Effect.void))
           return
@@ -526,7 +499,7 @@ export class DelegationCoordinator extends Context.Service<
                 outcome: 'failed',
                 reason: 'launch-failed',
               })
-              yield* finish(current.id, launchFailure)
+              yield* finish(current, launchFailure)
             }),
           ).pipe(Effect.catch(() => Effect.void))
           return
@@ -538,29 +511,19 @@ export class DelegationCoordinator extends Context.Service<
             const current = yield* store.getDelegation(record.id)
             if (!current || current.settledAt !== null) return
             // Owner recovery fails a child Run that was never claimed; it settles like any other failed launch.
-            if (run.status === 'failed' && run.failure === 'launch-failed') yield* finish(current.id, launchFailure)
+            if (run.status === 'failed' && run.failure === 'launch-failed') yield* finish(current, launchFailure)
             else yield* settleFromRun(current, run.status)
           }),
         )
       })
 
       const recover = Effect.fn('DelegationCoordinator.recover')(function* (ownerEpoch: number) {
-        // Candidates are listed before any wake is replayed. A replayed wake can start its parent, and a Delegation that
-        // parent creates meanwhile belongs to this owner, so recovery never treats it as abandoned.
+        // Candidates are listed first. The outbox replays owed wakes meanwhile, a replayed wake can start its parent,
+        // and a Delegation that parent creates belongs to this owner, so recovery never treats it as abandoned.
         const candidates: Array<DelegationId> = []
         yield* Stream.runForEach(delegations({ activeOnly: true }), record =>
           Effect.sync(() => candidates.push(record.id)),
         )
-        // Replay older wakes first. Each child settled below enqueues its own wake. A page is cut by size as well as
-        // count, so paging stops only at an empty page.
-        let after: DelegationQuery['before']
-        while (true) {
-          const due = yield* store.listDueDelegationWakes(50, after)
-          const last = due.at(-1)
-          if (!last) break
-          for (const record of due) yield* enqueueWake(record).pipe(Effect.catch(() => Effect.void))
-          after = { createdAt: last.createdAt, id: last.id }
-        }
         for (const delegationId of candidates) yield* recoverDelegation(delegationId, ownerEpoch)
       })
 
@@ -573,6 +536,7 @@ export class DelegationCoordinator extends Context.Service<
         resume,
         cancel: cancelRecord,
         recover,
+        deliverWake,
       })
     }),
   )

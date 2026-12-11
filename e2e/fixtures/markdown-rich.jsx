@@ -4,7 +4,7 @@ import './markdown-rich.css'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { Markdown } from '@/renderer/components/Markdown'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { MarkdownNavigationContext } from '@/renderer/components/markdown/MarkdownNavigation'
 import { Button } from '@/renderer/components/ui/button'
 import { TooltipProvider } from '@/renderer/components/ui/tooltip'

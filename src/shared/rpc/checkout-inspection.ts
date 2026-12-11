@@ -33,7 +33,12 @@ export class CheckoutInspectionRpcError extends Schema.TaggedError<CheckoutInspe
     ]),
     message: Schema.Literals(Object.values(checkoutInspectionRpcMessages)),
   },
-) {}
+) {
+  /** The error for a code, with its fixed message. */
+  static of(code: CheckoutInspectionRpcError['code']): CheckoutInspectionRpcError {
+    return new CheckoutInspectionRpcError({ code, message: checkoutInspectionRpcMessages[code] })
+  }
+}
 
 const error = CheckoutInspectionRpcError
 

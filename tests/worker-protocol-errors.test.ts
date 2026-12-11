@@ -13,12 +13,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { CurrencyCommandValidationError } from '../src/core/application/commands/currency-commands.js'
 import { LedgerConfigValidationError } from '../src/core/application/commands/ledger-config-commands.js'
-import { workerRpcError } from '../src/platform/electron/workers/rpc-errors.js'
-import { openWorkerRpcTransport, type WorkerRpcClient } from '../src/platform/electron/workers/rpc-transport.js'
 import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import { UnsupportedLedgerSchemaVersion } from '../src/infrastructure/sqlite/ledger-initialization.js'
 import { LedgerIngest, LedgerQueries } from '../src/core/ports/repository.js'
 import { openEngineRuntime } from '../src/infrastructure/runtime/engine-runtime.js'
+import { UnsupportedLedgerSchemaVersion } from '../src/infrastructure/sqlite/ledger-initialization.js'
+import { DbWorkerShuttingDownError, workerRpcError } from '../src/platform/electron/workers/rpc-errors.js'
+import { openWorkerRpcTransport, type WorkerRpcClient } from '../src/platform/electron/workers/rpc-transport.js'
 import { type WorkerEvent, WorkerRpcError } from '../src/shared/rpc/worker.js'
 import { buildFixtureCachedFile, FIXTURE_SOURCE_PATH } from './fixtures/cached-file.js'
 
@@ -247,7 +247,8 @@ describe('typed worker RPC error mapping', () => {
   it('maps scan cancellation, Effect interruption, and shutdown without exposing details', () => {
     expect(workerRpcError(new ScanAbortedError({ message: 'scan aborted' }), 'query-failed').code).toBe('cancelled')
     expect(workerRpcError(Cause.interrupt(7), 'query-failed').code).toBe('cancelled')
-    expect(workerRpcError(new Error('db-worker is shutting down'), 'command-failed').code).toBe('shutting-down')
+    expect(workerRpcError(DbWorkerShuttingDownError.make(), 'command-failed').code).toBe('shutting-down')
+    expect(workerRpcError(Cause.fail(DbWorkerShuttingDownError.make()), 'command-failed').code).toBe('shutting-down')
   })
 
   it('uses the caller fallback for unknown failures and defects without leaking causes', () => {
@@ -258,7 +259,10 @@ describe('typed worker RPC error mapping', () => {
     expect(mappedError).toMatchObject({ code: 'initialization-failed', message: genericMessage })
     expect(mappedDefect).toMatchObject({ code: 'query-failed', message: genericMessage })
     expect(JSON.stringify([mappedError, mappedDefect])).not.toMatch(/private|ledger\.db|SQL/i)
-    expect(workerRpcError(new Error('scan aborted'), 'query-failed').code).toBe('cancelled')
+    // Error text never classifies a failure: only typed errors and causes do.
+    expect(workerRpcError(new Error('scan aborted'), 'query-failed').code).toBe('query-failed')
+    expect(workerRpcError(new Error('db-worker is shutting down'), 'command-failed').code).toBe('command-failed')
+    expect(workerRpcError(new Error('model must be a non-empty string'), 'command-failed').code).toBe('command-failed')
 
     const alreadyTyped = new WorkerRpcError({
       code: 'invalid-stored-data',
