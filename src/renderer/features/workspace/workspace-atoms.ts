@@ -8,8 +8,8 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Stream from 'effect/Stream'
 
+import { createRpcQuerySlot, type RpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
 import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
-import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
 import { RendererConnection } from '@/shared/rpc/reconnecting-protocol.js'
 import type { WorkspaceEventFrame, WorkspaceRpcError } from '@/shared/rpc/workspace.js'
 import type { ProjectId } from '@/shared/schemas/workspace.js'
@@ -35,11 +35,11 @@ import {
   rememberPayloadOutcome,
   verifiedPayloadOutcome,
 } from './conversation/conversation-transcript.js'
+import { deliverConversationSubmission } from './conversation/submission-lifecycle.js'
 import { applyWorkspaceFrame, createWorkspaceProjection, workspaceResume } from './events.js'
 import { workspaceQueryKey, type WorkspaceRequest } from './lib.js'
 import { newChatProject } from './new-chat/new-chat-atoms.js'
 import { createWorkspaceQueryPolling, type WorkspaceQueryRefreshTarget } from './polling.js'
-import { deliverConversationSubmission } from './conversation/submission-lifecycle.js'
 
 export interface WorkspaceStreamState {
   readonly status: 'inactive' | 'connecting' | 'live' | 'reconnecting' | 'error'
@@ -60,6 +60,48 @@ export interface WorkspaceSubscriptionOptions {
   readonly runtime?: Atom.RegistryRuntimeFactory
   readonly layer?: Layer.Layer<RendererConnection>
   readonly events?: (afterSequence: number) => Stream.Stream<WorkspaceEventFrame, unknown>
+}
+
+/**
+ * One query slot per key (a cited chat, a side chat's Task), so a per-entity reader never takes over the window's own
+ * slot. Every reader of one key shares its slot: the first selects the request and the last clears it, so a reader that
+ * unmounts never blanks the others. Past 128 keys, a slot nobody reads is dropped.
+ */
+function createKeyedQuerySlots<Request, Value, Error>(
+  makeSlot: () => RpcQuerySlot<Request, Value, Error>,
+  retainPolling: (registry: AtomRegistry.AtomRegistry, slot: RpcQuerySlot<Request, Value, Error>) => () => void,
+) {
+  const slots = new Map<string, RpcQuerySlot<Request, Value, Error>>()
+  const readers = new Map<RpcQuerySlot<Request, Value, Error>, number>()
+  const slotFor = (key: string): RpcQuerySlot<Request, Value, Error> => {
+    const cached = slots.get(key)
+    if (cached) return cached
+    const slot = makeSlot()
+    slots.set(key, slot)
+    if (slots.size > 128) {
+      for (const [id, candidate] of slots) {
+        if (id === key || readers.has(candidate)) continue
+        slots.delete(id)
+        break
+      }
+    }
+    return slot
+  }
+  const retain = (registry: AtomRegistry.AtomRegistry, slot: RpcQuerySlot<Request, Value, Error>, request: Request) => {
+    const count = readers.get(slot) ?? 0
+    readers.set(slot, count + 1)
+    if (count === 0) registry.set(slot.requestAtom, request)
+    const release = retainPolling(registry, slot)
+    return () => {
+      const remaining = (readers.get(slot) ?? 1) - 1
+      if (remaining === 0) {
+        readers.delete(slot)
+        registry.set(slot.requestAtom, null)
+      } else readers.set(slot, remaining)
+      release()
+    }
+  }
+  return { slotFor, retain, slots: () => [...slots.values()] }
 }
 
 /** Descriptors are shared, but every value and subscription belongs to the window's registry. */
@@ -116,31 +158,34 @@ export function createWorkspaceAtoms(
       client.query('workspace:readTaskDetail', request, queryOptions(id)),
   })
   // One slot per cited chat, so a chat chip never takes over the `workspaceTask` slot of the chat that is open.
-  const chatReferenceSlots = new Map<string, typeof workspaceTask>()
-  const chatReferenceReaders = new Map<typeof workspaceTask, number>()
-  const workspaceTaskForChatReference = (taskId: string) => {
-    const cached = chatReferenceSlots.get(taskId)
-    if (cached) return cached
-    const slot = createRpcQuerySlot({
-      key: workspaceQueryKey,
-      query: (request: WorkspaceRequest<'workspace:readTaskDetail'>, id: string) =>
-        client.query('workspace:readTaskDetail', request, queryOptions(id)),
-    })
-    chatReferenceSlots.set(taskId, slot)
-    if (chatReferenceSlots.size > 128) {
-      for (const [id, candidate] of chatReferenceSlots) {
-        if (id === taskId || chatReferenceReaders.has(candidate)) continue
-        chatReferenceSlots.delete(id)
-        break
-      }
-    }
-    return slot
-  }
+  const chatReferences = createKeyedQuerySlots(
+    () =>
+      createRpcQuerySlot({
+        key: workspaceQueryKey,
+        query: (request: WorkspaceRequest<'workspace:readTaskDetail'>, id: string) =>
+          client.query('workspace:readTaskDetail', request, queryOptions(id)),
+      }),
+    (registry: AtomRegistry.AtomRegistry, slot: WorkspaceQueryRefreshTarget): (() => void) =>
+      queryPolling.retain(registry, slot),
+  )
+  const workspaceTaskForChatReference = chatReferences.slotFor
   const workspaceTaskSnapshot = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:readTaskSnapshot'>, id: string) =>
       client.query('workspace:readTaskSnapshot', request, queryOptions(id)),
   })
+  // One snapshot slot per side chat Task, so each side chat row reads its own status beside the open chat's snapshot.
+  const sideChatSnapshots = createKeyedQuerySlots(
+    () =>
+      createRpcQuerySlot({
+        key: workspaceQueryKey,
+        query: (request: WorkspaceRequest<'workspace:readTaskSnapshot'>, id: string) =>
+          client.query('workspace:readTaskSnapshot', request, queryOptions(id)),
+      }),
+    (registry: AtomRegistry.AtomRegistry, slot: WorkspaceQueryRefreshTarget): (() => void) =>
+      queryPolling.retain(registry, slot),
+  )
+  const workspaceTaskSnapshotForSideChat = sideChatSnapshots.slotFor
   const workspaceNativeAgentSessions = createRpcQuerySlot({
     key: workspaceQueryKey,
     query: (request: WorkspaceRequest<'workspace:listNativeAgentSessions'>, id: string) =>
@@ -214,6 +259,7 @@ export function createWorkspaceAtoms(
       targets: () => [
         ...fallbackTargets,
         ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
+        ...sideChatSnapshots.slots(),
         ...scopedQueries,
       ],
       returnTargets: () => [...returnTargets, ...scopedReturnQueries],
@@ -230,28 +276,8 @@ export function createWorkspaceAtoms(
       release()
     }
   }
-  /**
-   * Every chip of one chat shares its slot: the first reader selects the request and the last one clears it, so a chip
-   * that unmounts never blanks the others.
-   */
-  const retainWorkspaceChatReferenceQuery = (
-    registry: AtomRegistry.AtomRegistry,
-    slot: typeof workspaceTask,
-    request: WorkspaceRequest<'workspace:readTaskDetail'>,
-  ) => {
-    const readers = chatReferenceReaders.get(slot) ?? 0
-    chatReferenceReaders.set(slot, readers + 1)
-    if (readers === 0) registry.set(slot.requestAtom, request)
-    const release = queryPolling.retain(registry, slot)
-    return () => {
-      const remaining = (chatReferenceReaders.get(slot) ?? 1) - 1
-      if (remaining === 0) {
-        chatReferenceReaders.delete(slot)
-        registry.set(slot.requestAtom, null)
-      } else chatReferenceReaders.set(slot, remaining)
-      release()
-    }
-  }
+  const retainWorkspaceChatReferenceQuery = chatReferences.retain
+  const retainWorkspaceSideChatSnapshotQuery = sideChatSnapshots.retain
   const refreshWorkspace = (registry: AtomRegistry.AtomRegistry, source: 'command' | 'event') => {
     const targets =
       source === 'command'
@@ -261,7 +287,8 @@ export function createWorkspaceAtoms(
             ...scopedReturnQueries,
             workspaceRequests,
             ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
-            ...chatReferenceSlots.values(),
+            ...chatReferences.slots(),
+            ...sideChatSnapshots.slots(),
           ]
         : [
             workspaceStatus,
@@ -275,7 +302,8 @@ export function createWorkspaceAtoms(
             workspaceRequestResponses,
             workspaceSteerIntents,
             ...[...sidebarTaskSlots.values()].flatMap(pages => [...pages.values()]),
-            ...chatReferenceSlots.values(),
+            ...chatReferences.slots(),
+            ...sideChatSnapshots.slots(),
           ]
     queryPolling.refresh(registry, [...targets, ...scopedQueries])
   }
@@ -523,7 +551,9 @@ export function createWorkspaceAtoms(
     retainWorkspaceQuery: queryPolling.retain,
     retainWorkspaceSidebarQuery,
     retainWorkspaceChatReferenceQuery,
+    retainWorkspaceSideChatSnapshotQuery,
     workspaceTaskForChatReference,
+    workspaceTaskSnapshotForSideChat,
     workspaceStatus,
     workspaceProjects,
     workspaceProject,
@@ -569,7 +599,9 @@ export const {
   retainWorkspaceQuery,
   retainWorkspaceSidebarQuery,
   retainWorkspaceChatReferenceQuery,
+  retainWorkspaceSideChatSnapshotQuery,
   workspaceTaskForChatReference,
+  workspaceTaskSnapshotForSideChat,
   workspaceStatus,
   workspaceProjects,
   workspaceProject,

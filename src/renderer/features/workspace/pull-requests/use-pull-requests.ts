@@ -1,9 +1,10 @@
-import { useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react'
 import * as Cause from 'effect/Cause'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
-import { useRef, useState } from 'react'
+import { useContext } from 'react'
 
+import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import {
   selectSettingsGroupAtom,
   selectSettingsPaneAtom,
@@ -13,7 +14,7 @@ import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { openExternalAtom } from '@/renderer/platform/lib/native-capabilities.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
-import { useWorkspaceOperation } from '../use-workspace-operation.js'
+import type { PullRequestCommand, PullRequestInput } from './lib.js'
 import {
   pullRequestChecksQueryAtom,
   pullRequestCommandAtom,
@@ -24,7 +25,6 @@ import {
   type PullRequestReadAtom,
   pullRequestThreadsQueryAtom,
 } from './pull-request-atoms.js'
-import type { PullRequestCommand, PullRequestInput } from './lib.js'
 import { pullRequestPollAtom, pullRequestsKey, refreshPullRequestsAtom } from './pull-request-refresh-atoms.js'
 
 interface ReadState<A> {
@@ -63,37 +63,49 @@ export const usePullRequestThreads = (request: PullRequestInput<'pull-requests:t
 /** One toast slot for pull request commands, so a repeated failure updates the visible toast. */
 const PULL_REQUEST_COMMAND_TOAST_ID = 'workspace:pull-request:command'
 
+// Every run goes through its own atom, so two in flight never resolve with each other's result.
+const pullRequestCommand = isolatedCommand(pullRequestCommandAtom)
+const pullRequestCreate = isolatedCommand(pullRequestCreateAtom)
+
+function showCommandFailure(cause: unknown): void {
+  showErrorToast(
+    PULL_REQUEST_COMMAND_TOAST_ID,
+    'Pull request action failed',
+    cause instanceof Error
+      ? cause.message
+      : 'The pull request operation could not be confirmed. Refresh before retrying.',
+  )
+}
+
+/**
+ * Pull request writes. `pending` is true while any of the window's pull request writes is in flight, and a write asked
+ * for meanwhile is dropped (it resolves as not done); a failure shows the shared toast.
+ */
 export function usePullRequestCommands() {
-  const executeCommand = useWorkspaceOperation(pullRequestCommandAtom)
-  const createCommand = useWorkspaceOperation(pullRequestCreateAtom)
+  const registry = useContext(RegistryContext)
+  const commandsInFlight = useAtomValue(pullRequestCommand.inFlightAtom)
+  const createsInFlight = useAtomValue(pullRequestCreate.inFlightAtom)
   const openExternal = useAtomSet(openExternalAtom, { mode: 'promise' })
-  const lock = useRef(false)
-  const [pending, setPending] = useState(false)
-  async function perform<A>(operation: () => Promise<A>): Promise<{ readonly value: A } | null> {
-    if (lock.current) return null
-    lock.current = true
-    setPending(true)
-    try {
-      return { value: await operation() }
-    } catch (cause) {
-      showErrorToast(
-        PULL_REQUEST_COMMAND_TOAST_ID,
-        'Pull request action failed',
-        cause instanceof Error
-          ? cause.message
-          : 'The pull request operation could not be confirmed. Refresh before retrying.',
-      )
-      return null
-    } finally {
-      lock.current = false
-      setPending(false)
-    }
-  }
+  const busy = () => registry.get(pullRequestCommand.inFlightAtom) + registry.get(pullRequestCreate.inFlightAtom) > 0
   return {
-    pending,
-    execute: async (command: PullRequestCommand) => (await perform(() => executeCommand(command))) !== null,
-    create: async (request: PullRequestInput<'pull-requests:create'>) =>
-      (await perform(() => createCommand(request)))?.value ?? null,
+    pending: commandsInFlight + createsInFlight > 0,
+    execute: (command: PullRequestCommand): Promise<boolean> =>
+      busy()
+        ? Promise.resolve(false)
+        : pullRequestCommand.run(registry, command).then(
+            () => true,
+            (cause: unknown) => {
+              showCommandFailure(cause)
+              return false
+            },
+          ),
+    create: (request: PullRequestInput<'pull-requests:create'>) =>
+      busy()
+        ? Promise.resolve(null)
+        : pullRequestCreate.run(registry, request).catch((cause: unknown) => {
+            showCommandFailure(cause)
+            return null
+          }),
     openExternal: (url: string) => {
       void openExternal(url).catch(() =>
         showErrorToast(PULL_REQUEST_COMMAND_TOAST_ID, 'Could not open link', 'Could not open this link.'),

@@ -1,19 +1,20 @@
-import { useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import * as Cause from 'effect/Cause'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
-import { useState } from 'react'
+import { useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { checkoutInspectionKey } from '../right-panel/checkout-refresh-atoms.js'
-import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import {
+  checkoutActionsInFlightAtom,
   checkoutCommitAtom,
   checkoutStageAtom,
   checkoutStatusQueryAtom,
   checkoutUnstageAtom,
+  runCheckoutAction,
 } from './checkout-actions-atoms.js'
 
 /** One toast slot for stage, unstage and commit, so a repeated failure updates the visible toast. */
@@ -25,35 +26,37 @@ function statusFailure(result: AsyncResult.AsyncResult<unknown, unknown>): strin
   return cause instanceof Error ? cause.message : 'Could not read Git status.'
 }
 
-/** The checkout's Git status and the changes that stage, unstage and commit; a confirmed change refreshes the checkout. */
-export function useCheckoutActions(scope: CheckoutScope) {
-  const status = useAtomValue(checkoutStatusQueryAtom(checkoutInspectionKey(scope)))
-  const stageCommand = useWorkspaceOperation(checkoutStageAtom)
-  const unstageCommand = useWorkspaceOperation(checkoutUnstageAtom)
-  const commitCommand = useWorkspaceOperation(checkoutCommitAtom)
-  const [pending, setPending] = useState(false)
-  async function run(action: () => Promise<unknown>): Promise<boolean> {
-    setPending(true)
-    try {
-      await action()
-      return true
-    } catch (cause) {
+/** Resolves true once a change is confirmed; a failure shows the shared toast and resolves false. */
+function confirmed(change: Promise<unknown>): Promise<boolean> {
+  return change.then(
+    () => true,
+    (cause: unknown) => {
       showErrorToast(
         CHECKOUT_ACTION_TOAST_ID,
         'Checkout update failed',
         cause instanceof Error ? cause.message : 'Could not update the checkout.',
       )
       return false
-    } finally {
-      setPending(false)
-    }
-  }
+    },
+  )
+}
+
+/**
+ * The checkout's Git status and the changes that stage, unstage and commit. `pending` is true while any change of this
+ * checkout is in flight; a confirmed change refreshes the checkout.
+ */
+export function useCheckoutActions(scope: CheckoutScope) {
+  const registry = useContext(RegistryContext)
+  const checkoutKey = checkoutInspectionKey(scope)
+  const status = useAtomValue(checkoutStatusQueryAtom(checkoutKey))
+  const inFlight = useAtomValue(checkoutActionsInFlightAtom(checkoutKey))
   return {
     status: Option.getOrNull(AsyncResult.value(status)),
     error: statusFailure(status),
-    pending,
-    stage: (paths: readonly string[]) => run(() => stageCommand({ ...scope, paths })),
-    unstage: (paths: readonly string[]) => run(() => unstageCommand({ ...scope, paths })),
-    commit: (message: string) => run(() => commitCommand({ ...scope, message })),
+    pending: inFlight > 0,
+    stage: (paths: readonly string[]) => confirmed(runCheckoutAction(registry, checkoutStageAtom, { ...scope, paths })),
+    unstage: (paths: readonly string[]) =>
+      confirmed(runCheckoutAction(registry, checkoutUnstageAtom, { ...scope, paths })),
+    commit: (message: string) => confirmed(runCheckoutAction(registry, checkoutCommitAtom, { ...scope, message })),
   }
 }

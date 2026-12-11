@@ -3,12 +3,15 @@ import type * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { useCallback, useContext, useEffect, useId, useMemo } from 'react'
 
-import type { Remote, RemoteError } from '@/renderer/platform/lib/remote.js'
 import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import type { RpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
 import { pinWindowAtom, remoteErrorOf, useRemote, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
+import type { Remote, RemoteError } from '@/renderer/platform/lib/remote.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
+import { conversationInstanceKey, type PayloadTarget } from './conversation/conversation-transcript.js'
+import { type WorkspaceCommandInput, type WorkspaceRequest, type WorkspaceResult } from './lib.js'
+import { WorkspaceQueryScopeContext } from './side-chat/scope-context.js'
 import {
   cancelQueuedFollowUpAtom,
   cloneProjectAtom,
@@ -29,6 +32,7 @@ import {
   retainWorkspaceChatReferenceQuery,
   retainWorkspaceQuery,
   retainWorkspaceSidebarQuery,
+  retainWorkspaceSideChatSnapshotQuery,
   setTaskArchivedAtom,
   startRunAtom,
   steerAtom,
@@ -50,10 +54,8 @@ import {
   workspaceTasks,
   workspaceTasksForSidebar,
   workspaceTaskSnapshot,
+  workspaceTaskSnapshotForSideChat,
 } from './workspace-atoms.js'
-import { conversationInstanceKey, type PayloadTarget } from './conversation/conversation-transcript.js'
-import { type WorkspaceCommandInput, type WorkspaceRequest, type WorkspaceResult } from './lib.js'
-import { WorkspaceQueryScopeContext } from './side-chat/scope-context.js'
 
 function useWorkspaceLifetime() {
   const registry = useContext(RegistryContext)
@@ -96,6 +98,7 @@ export const useWorkspaceTasks = (request: WorkspaceRequest<'workspace:listTasks
   useWorkspaceQuery(workspaceTasks, request)
 type TaskListSlot = ReturnType<typeof workspaceTasksForSidebar>
 type TaskDetailSlot = ReturnType<typeof workspaceTaskForChatReference>
+type TaskSnapshotSlot = ReturnType<typeof workspaceTaskSnapshotForSideChat>
 
 /** A sidebar page holds its request only while its loader is mounted; the merged pages read the slots it selected. */
 function retainSidebarPage(
@@ -120,6 +123,14 @@ function retainChatReference(
   return request === null ? undefined : retainWorkspaceChatReferenceQuery(registry, slot, request)
 }
 
+function retainSideChatSnapshot(
+  registry: AtomRegistry.AtomRegistry,
+  slot: TaskSnapshotSlot,
+  request: WorkspaceRequest<'workspace:readTaskSnapshot'> | null,
+): (() => void) | undefined {
+  return request === null ? undefined : retainWorkspaceSideChatSnapshotQuery(registry, slot, request)
+}
+
 export function useWorkspaceSidebarTasks(
   projectId: ProjectId,
   request: WorkspaceRequest<'workspace:listTasks'> | null,
@@ -135,6 +146,15 @@ export function useWorkspaceChatReferenceTask(taskId: TaskId): Remote<WorkspaceR
   useWorkspaceLifetime()
   const request = useMemo(() => ({ taskId }), [taskId])
   return useRemote(workspaceTaskForChatReference(taskId), request, retainChatReference)
+}
+/**
+ * A side chat Task's snapshot, read through its own slot per Task (never the open chat's `workspaceTaskSnapshot` slot),
+ * so every side chat row reads its own status; `sideChatRunningCountAtom` counts the running ones from the same slots.
+ */
+export function useWorkspaceSideChatSnapshot(taskId: TaskId): Remote<WorkspaceResult<'workspace:readTaskSnapshot'>> {
+  useWorkspaceLifetime()
+  const request = useMemo(() => ({ taskId, runLimit: 100 }), [taskId])
+  return useRemote(workspaceTaskSnapshotForSideChat(taskId), request, retainSideChatSnapshot)
 }
 export const useWorkspaceTask = (request: WorkspaceRequest<'workspace:readTaskDetail'> | null) =>
   useWorkspaceQuery(workspaceTask, request)

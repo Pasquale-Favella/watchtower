@@ -1,9 +1,6 @@
-import * as Effect from 'effect/Effect'
-import * as Layer from 'effect/Layer'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { useStableHandler } from '@/renderer/platform/hooks/use-stable-handler.js'
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type {
   CheckoutCommitList,
   CheckoutScope,
@@ -14,44 +11,21 @@ import type {
 
 import { settleWhileLive } from '../settle-while-live.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
-import { checkoutFilePatchAtom } from './checkout-inspection-atoms.js'
+import { checkoutCommitsQueryAtom, checkoutFilePatchAtom } from './checkout-inspection-atoms.js'
 import { resolvedDiffSelector } from './diff-review-state.js'
 import { diffFileKey } from './diff-tree.js'
 import { createReadQueue } from './patch-read-queue.js'
-import { describeInspectionFailure, type InspectionFailure } from './use-checkout-inspection.js'
+import { describeInspectionFailure, type InspectionFailure, useCheckoutRead } from './use-checkout-inspection.js'
 import { useCheckoutRevision } from './use-checkout-refresh.js'
 
-const runtime = ApplicationClient.runtime.factory(get =>
-  Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
-)
-const commitsAtom = () =>
-  runtime.fn<CheckoutScope>()(request =>
-    Effect.flatMap(ApplicationClient, client => client('checkout:commits', request)),
-  )
-
-export function useDiffCommits(scope: CheckoutScope, enabled: boolean) {
-  const revision = useCheckoutRevision(scope)
-  const execute = useWorkspaceOperation(commitsAtom)
-  const identity = JSON.stringify(scope)
-  const [settled, setSettled] = useState<{
-    readonly identity: string
-    readonly data?: CheckoutCommitList
-    readonly error?: string
-  } | null>(null)
-  useEffect(() => {
-    if (!enabled) return
-    let active = true
-    settleWhileLive(
-      execute(scope),
-      () => active,
-      data => setSettled({ identity, data }),
-      cause => setSettled({ identity, error: describeInspectionFailure(cause).message }),
-    )
-    return () => {
-      active = false
-    }
-  }, [identity, enabled, revision, execute, scope])
-  return settled?.identity === identity ? settled : null
+/** The checkout's recent commits while `enabled`; null until they first arrive. A refresh keeps them on screen. */
+export function useDiffCommits(
+  scope: CheckoutScope,
+  enabled: boolean,
+): { readonly data?: CheckoutCommitList; readonly error?: string } | null {
+  const commits = useCheckoutRead(checkoutCommitsQueryAtom, enabled ? scope : null)
+  if (commits.data !== null) return { data: commits.data }
+  return commits.error === null ? null : { error: commits.error.message }
 }
 
 export interface DiffPatchState {
