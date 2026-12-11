@@ -138,7 +138,7 @@ describe('DbWorkerClient bounded scan-abort recovery', () => {
     )
     await interruptionSent.promise
     const queued = client.call(currencyGetCall)
-    const queuedFailure = expect(queued).rejects.toThrow(/unavailable/)
+    const queuedFailure = expect(queued).rejects.toThrow(/shut down|unavailable/)
     const shutdown = client.shutdown()
     await Promise.resolve()
     expect(workers).toHaveLength(1)

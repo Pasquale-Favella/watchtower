@@ -522,14 +522,12 @@ const ledgerWorkerLayer = LedgerWorker.layer(
     const config = yield* AppConfig
     const lifecycle = yield* LifecycleEvents
     const dataDir = app.getPath('userData')
-    return yield* Effect.sync(() => {
-      const db = new DbWorkerClient(
-        { dbPath: join(dataDir, 'ledger.db'), dataDir, cacheDir: config.paths.cacheDir, appPaths: config.paths },
-        join(__dirname, 'db-worker.js'),
-      )
-      relayWorkerEvents(db, lifecycle)
-      return db
-    })
+    const db = yield* DbWorkerClient.make(
+      { dbPath: join(dataDir, 'ledger.db'), dataDir, cacheDir: config.paths.cacheDir, appPaths: config.paths },
+      join(__dirname, 'db-worker.js'),
+    )
+    relayWorkerEvents(db, lifecycle)
+    return db
   }),
 )
 
