@@ -2,13 +2,11 @@ import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { mergeHarnessEntries } from '@/renderer/features/harnesses/public'
-import { releasePageUrl, REPO_URL } from '@/renderer/features/updates/updates'
 import {
   useHarnessMaintenanceStore,
   useHarnessRowsStore,
   useHarnessSettingsStore,
 } from '@/renderer/features/harnesses/public'
-import { useSettingsUpdatesStore } from '@/renderer/features/updates/use-update-status-store'
 import { dismissHarnessPillAtom, harnessPillStateAtom } from '@/renderer/features/updates/harness-pill-atoms'
 import { resolveHarnessPill } from '@/renderer/features/updates/harness-update-pill'
 import { releaseNotesView } from '@/renderer/features/updates/release-notes'
@@ -26,9 +24,11 @@ import {
   startUpdateEverythingAtom,
   updateEverythingRunAtom,
 } from '@/renderer/features/updates/update-everything-atoms'
+import { releasePageUrl, REPO_URL } from '@/renderer/features/updates/updates'
 import { useOpenProvidersSettings } from '@/renderer/features/updates/use-providers-navigation'
-import { showErrorToast } from '@/renderer/platform/lib/error-toast'
+import { useSettingsUpdatesStore } from '@/renderer/features/updates/use-update-status-store'
 import { pinWindowAtom } from '@/renderer/platform/hooks/use-remote-query'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast'
 import type { HarnessKind } from '@/shared/schemas/harness-settings.js'
 
 /** Keeps a manual check's spinner visible long enough to notice when the check itself returns instantly. */

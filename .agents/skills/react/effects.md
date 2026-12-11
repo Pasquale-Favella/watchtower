@@ -39,7 +39,7 @@ const label = `${task.title} (${task.status})`
 Lint: `react-hooks/set-state-in-effect` (error), `react-you-might-not-need-an-effect/no-derived-state`.
 
 **Do not copy query results into local state.**
-Derive from the `QuerySnapshot` during render. Accumulate pages in an atom, or in a reducer fed by the handler that asks for the next page.
+Derive from the hook's `Remote<V>` during render. Accumulate pages in an atom, or in a reducer fed by the handler that asks for the next page.
 **Why:** one render with stale or empty data per update, plus order-dependent merges.
 ```tsx
 // BAD

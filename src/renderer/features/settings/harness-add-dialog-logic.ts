@@ -1,13 +1,5 @@
 import * as Schema from 'effect/Schema'
 
-import {
-  binaryPathIssue,
-  type EnvironmentDraft,
-  environmentDraftsToInput,
-  isAccentColor,
-  launchArgsIssue,
-  normalizeLaunchArgs,
-} from '@/renderer/features/harnesses/public'
 import type { AcpRegistryAgent, AcpRegistrySearchInput } from '@/shared/schemas/acp-registry.js'
 import { ACP_REGISTRY_LIMITS } from '@/shared/schemas/acp-registry.js'
 import {
@@ -32,6 +24,9 @@ import {
   type HarnessInstanceEntry,
   type HarnessInstanceView,
 } from '@/shared/schemas/harness-settings.js'
+
+import { type EnvironmentDraft, environmentDraftsToInput } from './harness-environment-drafts'
+import { binaryPathIssue, isAccentColor, launchArgsIssue, normalizeLaunchArgs } from './harness-runtime-config'
 
 /** The ACP driver behind registry agents and local ACP commands; it never appears in the driver grids. */
 export const ACP_DRIVER: HarnessDriver = 'acp-registry'

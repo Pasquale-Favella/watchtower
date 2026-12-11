@@ -11,7 +11,6 @@ import { Input } from '@/renderer/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/renderer/components/ui/radio-group'
 import { Textarea } from '@/renderer/components/ui/textarea'
 import { HarnessIcon } from '@/renderer/features/harnesses/public'
-import { type EnvironmentDraft } from '@/renderer/features/harnesses/public'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import type { AcpRegistryAgent } from '@/shared/schemas/acp-registry.js'
 import {
@@ -51,6 +50,7 @@ import {
   wizardMoreDrivers,
 } from './harness-add-dialog-logic'
 import { HarnessAuthSection } from './harness-auth-section'
+import { type EnvironmentDraft } from './harness-environment-drafts'
 import { useAction } from './harness-pane-hooks'
 import { AcpRegistrySearchStep } from './harness-registry-search'
 import { WizardConfigFields, WizardEnvironmentEditor, WizardField } from './harness-wizard-fields'

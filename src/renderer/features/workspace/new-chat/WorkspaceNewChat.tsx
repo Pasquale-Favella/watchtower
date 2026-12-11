@@ -6,7 +6,6 @@ import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
 import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
-import { useWorkspaceAgentPreferences } from '../model-picker/agent-preferences.js'
 import type { AgentPickerControl } from '../composer/AgentPicker.js'
 import {
   ComposerActions,
@@ -19,41 +18,53 @@ import {
   ComposerRoot,
   ComposerSendButton,
 } from '../composer/Composer.js'
+import { shouldSubmitComposerKey } from '../composer/composer-state.js'
 import type { CreationIntent } from '../composer/new-chat-creation.js'
+import { useComposerDraftRef } from '../composer/use-composer-draft-ref.js'
 import { useNewChatCheckout } from '../composer/use-new-chat-checkout.js'
 import { useNewChatCreation } from '../composer/use-new-chat-creation.js'
 import { useNewChatProjectPicker } from '../composer/use-new-chat-project-picker.js'
-import { shouldSubmitComposerKey } from '../composer/composer-state.js'
-import { configOptionsForModel, configValuesForOptions } from '../model-picker/config-values.js'
+import { CheckoutStrip } from '../composer/WorkspaceCheckoutStrip.js'
 import { useSelectedConnectionInspection, useWorkspaceConnections } from '../connections/connection-hooks.js'
+import {
+  ChatHeader,
+  ChatHeaderBreadcrumb,
+  ChatHeaderProject,
+  ChatHeaderTitle,
+  ChatHeaderToggles,
+} from '../conversation/chat-header.js'
+import {
+  ChatHeaderDetailsToggle,
+  ChatHeaderPanelToggle,
+  ChatHeaderTerminalToggle,
+} from '../conversation/chat-header-toggles.js'
 import { isDiffAvailable } from '../conversation/diff-availability.js'
-import { resolveAccessMode } from '../model-picker/access-mode.js'
-import { useNewChatDraft, useNewChatProject } from './new-chat-hooks.js'
-import { NEW_CHAT_DRAFT_MAX_LENGTH } from './new-chat-state.js'
-import { parseWorkspacePromptCommand } from '../prompt/prompt-command.js'
-import { usePromptAttachments } from '../prompt/prompt-context-hooks.js'
-import { attachmentPromptToken, filePromptToken, promptWithAttachments } from '../prompt/prompt-editor.js'
-import { promptWithReviewComments, reviewCommentsIncludedInPrompt } from '../review/review-comments.js'
-import { useReviewComments } from '../review/use-review-comments.js'
-import { useRightPanel } from '../right-panel/use-right-panel.js'
-import { useTerminalDrawer } from '../terminal/use-terminal-drawer.js'
-import { type TerminalExcerpt, WorkspaceTerminalDrawer } from '../terminal/WorkspaceTerminalDrawer.js'
-import { useAgentChoice } from '../model-picker/use-agent-choice.js'
-import { useComposerDraftRef } from '../composer/use-composer-draft-ref.js'
 import {
   CONVERSATION_DETAILS_LANE_STYLE,
   useConversationDetailsLayout,
 } from '../conversation-details/use-conversation-details-layout.js'
 import { useConversationDetailsVisibility } from '../conversation-details/use-conversation-details-visibility.js'
+import { WorkspaceConversationDetails } from '../conversation-details/WorkspaceConversationDetails.js'
+import { resolveAccessMode } from '../model-picker/access-mode.js'
+import { useWorkspaceAgentPreferences } from '../model-picker/agent-preferences.js'
+import { configOptionsForModel, configValuesForOptions } from '../model-picker/config-values.js'
+import { useAgentChoice } from '../model-picker/use-agent-choice.js'
 import { useDraftPanelContext } from '../panel-host/use-workspace-panel-context.js'
 import { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
-import { WorkspaceChatHeader } from '../conversation/WorkspaceChatHeader.js'
-import { CheckoutStrip } from '../composer/WorkspaceCheckoutStrip.js'
-import { WorkspaceConversationDetails } from '../conversation-details/WorkspaceConversationDetails.js'
 import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { WorkspacePanelHost } from '../panel-host/WorkspacePanelHost.js'
 import { WorkspaceProjectPicker } from '../projects/WorkspaceProjectPicker.js'
+import { parseWorkspacePromptCommand } from '../prompt/prompt-command.js'
+import { usePromptAttachments } from '../prompt/prompt-context-hooks.js'
+import { attachmentPromptToken, filePromptToken, promptWithAttachments } from '../prompt/prompt-editor.js'
 import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
+import { promptWithReviewComments, reviewCommentsIncludedInPrompt } from '../review/review-comments.js'
+import { useReviewComments } from '../review/use-review-comments.js'
+import { useRightPanel } from '../right-panel/use-right-panel.js'
+import { useTerminalDrawer } from '../terminal/use-terminal-drawer.js'
+import { type TerminalExcerpt, WorkspaceTerminalDrawer } from '../terminal/WorkspaceTerminalDrawer.js'
+import { useNewChatDraft, useNewChatProject } from './new-chat-hooks.js'
+import { NEW_CHAT_DRAFT_MAX_LENGTH } from './new-chat-state.js'
 
 type Props = {
   readonly projectId: ProjectId | null
@@ -257,17 +268,17 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
   return (
     <Popover open={!coach && detailsOpen && detailsMode === 'popover'} onOpenChange={setDetailsOpen}>
       {!coach && (
-        <WorkspaceChatHeader
-          project={selectedProject?.name ?? 'No project'}
-          title="New chat"
-          terminalOpen={terminal.open}
-          onToggleTerminal={terminal.toggle}
-          panelOpen={panel.open}
-          onTogglePanel={panel.toggle}
-          detailsOpen={detailsOpen}
-          detailsMode={detailsMode}
-          onToggleDetails={toggleDetails}
-        />
+        <ChatHeader>
+          <ChatHeaderBreadcrumb>
+            <ChatHeaderProject>{selectedProject?.name ?? 'No project'}</ChatHeaderProject>
+            <ChatHeaderTitle>New chat</ChatHeaderTitle>
+          </ChatHeaderBreadcrumb>
+          <ChatHeaderToggles>
+            <ChatHeaderDetailsToggle open={detailsOpen} mode={detailsMode} onToggle={toggleDetails} />
+            <ChatHeaderTerminalToggle open={terminal.open} onToggle={terminal.toggle} />
+            <ChatHeaderPanelToggle open={panel.open} onToggle={panel.toggle} />
+          </ChatHeaderToggles>
+        </ChatHeader>
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div

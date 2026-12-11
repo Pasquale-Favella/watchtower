@@ -53,7 +53,7 @@ React Compiler is on for the renderer build (react-19.md). A hit from a compiler
 | Rule | Scope | Catches | Fix |
 |---|---|---|---|
 | `no-effect-in-component` | `src/renderer/**/*.tsx` | `useEffect` / `useLayoutEffect` / `useInsertionEffect`, bare or `React.*` | derive, handle in the event, `key`, a callback ref (effects.md), or a named `use-*.ts` hook |
-| `no-async-effect` | `src/renderer/**/*.{ts,tsx}` | any `async` function or `.then(...)` anywhere inside an effect callback | query atom / `useRemoteQuery`; or call a module-level function that starts the work and returns its cancel function (`usePdfDocument` in `file-previews/use-pdf-preview.ts`) |
+| `no-async-effect` | `src/renderer/**/*.{ts,tsx}` | any `async` function or `.then(...)` anywhere inside an effect callback | query atom / `RpcQuerySlot` read with `useRemote`; or call a module-level function that starts the work and returns its cancel function (`usePdfDocument` in `file-previews/use-pdf-preview.ts`) |
 | `no-run-outside-composition-root` | `src/**` | static `Effect.run*` outside the roots in `EFFECT_COMPOSITION_ROOTS` (ADR 0032) | return the Effect; let its owner run it |
 | `no-bare-throw-in-sync` | `src/**` | a throw inside `Effect.sync` (becomes a defect) | `Effect.try` |
 

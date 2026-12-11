@@ -8,15 +8,25 @@ import { type DraftTerminalTarget, terminalOwnerKey, type TerminalTarget } from 
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
 import { currentConversationRuns, isRunActive } from '../composer/composer-state.js'
+import { WorkspaceComposer } from '../composer/WorkspaceComposer.js'
+import {
+  CONVERSATION_DETAILS_LANE_STYLE,
+  useConversationDetailsLayout,
+} from '../conversation-details/use-conversation-details-layout.js'
+import { useConversationDetailsVisibility } from '../conversation-details/use-conversation-details-visibility.js'
+import { WorkspaceConversationDetails } from '../conversation-details/WorkspaceConversationDetails.js'
 import { useParentTaskLink } from '../delegation/chat-delegation-hooks.js'
 import { useDelegations } from '../delegation/hooks.js'
-import { isDiffAvailable } from './diff-availability.js'
+import { useDraftAppend, useDraftReference, useWorkspaceCheckoutPreference } from '../drafts/use-workspace-draft.js'
 import {
   useWorkspaceNativeAgentSessions,
   useWorkspaceProject,
   useWorkspaceTask,
   useWorkspaceTaskSnapshot,
 } from '../hooks.js'
+import { useTaskPanelResourceKey } from '../panel-host/use-workspace-panel-context.js'
+import { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
+import { WorkspacePanelHost } from '../panel-host/WorkspacePanelHost.js'
 import { usePromptAttachments } from '../prompt/prompt-context-hooks.js'
 import { attachmentPromptToken } from '../prompt/prompt-editor.js'
 import { checkoutScope, surfaceKind, surfaceResource } from '../right-panel/right-panel-state.js'
@@ -28,18 +38,16 @@ import { useRetainedTaskTerminalTarget } from '../terminal/use-terminal-adoption
 import { useTerminalDrawer } from '../terminal/use-terminal-drawer.js'
 import { WorkspaceTerminalDrawer } from '../terminal/WorkspaceTerminalDrawer.js'
 import {
-  CONVERSATION_DETAILS_LANE_STYLE,
-  useConversationDetailsLayout,
-} from '../conversation-details/use-conversation-details-layout.js'
-import { useConversationDetailsVisibility } from '../conversation-details/use-conversation-details-visibility.js'
-import { useDraftAppend, useDraftReference, useWorkspaceCheckoutPreference } from '../drafts/use-workspace-draft.js'
-import { useTaskPanelResourceKey } from '../panel-host/use-workspace-panel-context.js'
-import { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
-import { WorkspaceChatHeader } from './WorkspaceChatHeader.js'
-import { WorkspaceComposer } from '../composer/WorkspaceComposer.js'
+  ChatHeader,
+  ChatHeaderBreadcrumb,
+  ChatHeaderParentTask,
+  ChatHeaderProject,
+  ChatHeaderTitle,
+  ChatHeaderToggles,
+} from './chat-header.js'
+import { ChatHeaderDetailsToggle, ChatHeaderPanelToggle, ChatHeaderTerminalToggle } from './chat-header-toggles.js'
+import { isDiffAvailable } from './diff-availability.js'
 import { WorkspaceConversation } from './WorkspaceConversation.js'
-import { WorkspaceConversationDetails } from '../conversation-details/WorkspaceConversationDetails.js'
-import { WorkspacePanelHost } from '../panel-host/WorkspacePanelHost.js'
 
 export function WorkspaceChatColumn({
   taskId,
@@ -113,27 +121,32 @@ export function WorkspaceChatColumn({
   )
   const parentTask = useParentTaskLink(detail.data?.task.projectId ?? null, taskId, onSelectTask)
 
+  const detailsPopoverOpen = !coach && detailsOpen && detailsMode === 'popover'
   const header = !coach && (
-    <WorkspaceChatHeader
-      project={project.data?.project.name ?? 'Loading project…'}
-      title={detail.data?.task.title ?? 'Loading chat…'}
-      parentTask={parentTask}
-      terminalOpen={terminal.open}
-      onToggleTerminal={detail.data ? terminal.toggle : undefined}
-      panelOpen={panel.open}
-      onTogglePanel={detail.data ? panel.toggle : undefined}
-      detailsOpen={detailsOpen}
-      detailsMode={detailsMode}
-      onToggleDetails={detail.data ? toggleDetails : undefined}
-      relatedDelegationCount={
-        delegations.items.filter(item => !conversation || item.parentConversationId === conversation.id).length
-      }
-    />
+    <ChatHeader>
+      <ChatHeaderBreadcrumb>
+        <ChatHeaderProject>{project.data?.project.name ?? 'Loading project…'}</ChatHeaderProject>
+        {parentTask && <ChatHeaderParentTask title={parentTask.title} onOpen={parentTask.open} />}
+        <ChatHeaderTitle>{detail.data?.task.title ?? 'Loading chat…'}</ChatHeaderTitle>
+      </ChatHeaderBreadcrumb>
+      <ChatHeaderToggles>
+        <ChatHeaderDetailsToggle
+          open={detailsOpen}
+          mode={detailsMode}
+          onToggle={detail.data ? toggleDetails : undefined}
+          relatedDelegationCount={
+            delegations.items.filter(item => !conversation || item.parentConversationId === conversation.id).length
+          }
+        />
+        <ChatHeaderTerminalToggle open={terminal.open} onToggle={detail.data ? terminal.toggle : undefined} />
+        <ChatHeaderPanelToggle open={panel.open} onToggle={detail.data ? panel.toggle : undefined} />
+      </ChatHeaderToggles>
+    </ChatHeader>
   )
 
   if (detail.error) {
     return (
-      <Popover open={!coach && detailsOpen && detailsMode === 'popover'} onOpenChange={setDetailsOpen}>
+      <Popover open={detailsPopoverOpen} onOpenChange={setDetailsOpen}>
         {header}
         <div className="m-4 space-y-2" role="alert">
           <p>
@@ -150,7 +163,7 @@ export function WorkspaceChatColumn({
   }
   if (!detail.data)
     return (
-      <Popover open={!coach && detailsOpen && detailsMode === 'popover'} onOpenChange={setDetailsOpen}>
+      <Popover open={detailsPopoverOpen} onOpenChange={setDetailsOpen}>
         {header}
         <div className="p-4">
           <LoadingRegion label="Loading Task…" className="max-w-chat mx-auto flex flex-col gap-4">
@@ -196,7 +209,7 @@ export function WorkspaceChatColumn({
     : undefined
 
   return (
-    <Popover open={!coach && detailsOpen && detailsMode === 'popover'} onOpenChange={setDetailsOpen}>
+    <Popover open={detailsPopoverOpen} onOpenChange={setDetailsOpen}>
       {header}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div

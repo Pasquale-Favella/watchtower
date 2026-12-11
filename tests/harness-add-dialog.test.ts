@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { emptyEnvironmentDraft } from '@/renderer/features/harnesses/harness-state.js'
 import {
   acpSelectionIssue,
   buildHarnessInstance,
@@ -27,6 +26,7 @@ import {
   wizardIdsInUse,
   wizardMoreDrivers,
 } from '@/renderer/features/settings/harness-add-dialog-logic.js'
+import { emptyEnvironmentDraft } from '@/renderer/features/settings/harness-environment-drafts.js'
 import {
   authAccountDescription,
   authStartLabel,

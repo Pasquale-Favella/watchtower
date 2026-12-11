@@ -7,16 +7,15 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createHarnessMaintenanceAtoms } from '@/renderer/features/harnesses/harness-maintenance-atoms.js'
+import { mergeHarnessEntries, resolveSelectedInstanceId } from '@/renderer/features/harnesses/harness-state.js'
 import {
   editEnvironmentDraftValue,
   environmentDraftsToInput,
   environmentToDrafts,
   isEnvironmentUnchanged,
-  mergeHarnessEntries,
   reconcileEnvironmentDrafts,
-  resolveSelectedInstanceId,
   setDraftSensitive,
-} from '@/renderer/features/harnesses/harness-state.js'
+} from '@/renderer/features/settings/harness-environment-drafts.js'
 import {
   createSerialSettingsWriter,
   WRITE_TARGET_MISSING_MESSAGE,

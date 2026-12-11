@@ -33,7 +33,7 @@ ADR 0014: the router owns route identity only; no `loader`, no `beforeLoad` IPC,
 Lint: none — check by hand.
 
 **Atom updates are not transition updates.**
-Atom values reach React through an external-store subscription. `useSyncExternalStore` updates always render synchronously, even when the write happens inside `startTransition`, so a store update that suspends shows the fallback instead of keeping old UI. Use `isPending` for the command's pending state and keep the atom read non-suspending (the `QuerySnapshot` `status: 'loading' | 'ready'` shape).
+Atom values reach React through an external-store subscription. `useSyncExternalStore` updates always render synchronously, even when the write happens inside `startTransition`, so a store update that suspends shows the fallback instead of keeping old UI. Use `isPending` for the command's pending state and keep the atom read non-suspending (the `Remote<V>` shape: `Loading | Ready{refreshing} | Failed`).
 **Why:** wrapping an atom write in a transition and expecting "keep old content" gives a spinner flash anyway.
 Lint: none — check by hand.
 

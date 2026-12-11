@@ -5,12 +5,15 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { type HarnessModelPreferences } from '@/renderer/features/harnesses/public'
+import { cn } from '@/renderer/platform/lib/utils'
+import type { HarnessCustomModel } from '@/shared/schemas/harness-settings.js'
+
 import {
   buildModelList,
   checkCustomModel,
   type DiscoveredModel,
   filterModelRows,
-  type HarnessModelPreferences,
   type HarnessModelRow,
   MODEL_FILTER_THRESHOLD,
   modelCounts,
@@ -20,10 +23,7 @@ import {
   removeCustomModel,
   toggleSlug,
   upsertCustomModel,
-} from '@/renderer/features/harnesses/public'
-import { cn } from '@/renderer/platform/lib/utils'
-import type { HarnessCustomModel } from '@/shared/schemas/harness-settings.js'
-
+} from './harness-model-list'
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
 import { InlineError } from './harness-pane-parts'
 import { SettingsSection } from './settings-row'

@@ -1,12 +1,8 @@
 import { CopyCommandButton } from '@/renderer/components/blocks/CopyCommandButton'
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
-import {
-  describeUpdateState,
-  type HarnessInstanceItem,
-  isUpdateInFlight,
-  supportsMaintenance,
-} from '@/renderer/features/harnesses/public'
+import { type HarnessInstanceItem } from '@/renderer/features/harnesses/public'
+import { describeUpdateState, isUpdateInFlight, supportsMaintenance } from '@/renderer/features/updates/public'
 import { cn } from '@/renderer/platform/lib/utils'
 import type { HarnessInstanceId } from '@/shared/schemas/harness-drivers.js'
 

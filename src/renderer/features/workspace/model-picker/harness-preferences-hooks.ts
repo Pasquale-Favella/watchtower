@@ -7,8 +7,8 @@ import {
   harnessSettingsQuery,
   updateHarnessSettings,
 } from '@/renderer/features/harnesses/public'
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import {
   type HarnessCustomModel,
   harnessInstanceModelPreferences,
