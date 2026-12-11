@@ -203,7 +203,11 @@ const openGeneration = (
         const client = yield* RpcClient.make(WorkspaceWorkerRpcGroup).pipe(
           Effect.provideService(RpcClient.Protocol, Context.get(context, RpcClient.Protocol)),
         )
-        yield* client['workspace-worker:ready'](undefined)
+        // A typed refusal settles `opened` at once: closing the protocol below ends the worker, and its exit must not
+        // be read as a transport failure first.
+        yield* client['workspace-worker:ready'](undefined).pipe(
+          Effect.tapError(error => (error instanceof WorkspaceStoreError ? Deferred.fail(opened, error) : Effect.void)),
+        )
         yield* Deferred.succeed(opened, client)
         yield* Deferred.await(stop)
       }),
@@ -218,9 +222,16 @@ const openGeneration = (
     // Not scope-owned on purpose: see the generation comment above.
     const protocolFiber = yield* Effect.forkDetach(protocol)
 
+    // A handshake the worker answered with a typed error (a damaged store) settles `opened` before `failed`: report
+    // that error rather than a generic transport failure.
     const startup = yield* Effect.raceFirst(
       Deferred.await(opened),
-      Effect.andThen(Deferred.await(failed), Effect.fail(transportFailure())),
+      Effect.andThen(
+        Deferred.await(failed),
+        Effect.suspend(() =>
+          Deferred.isDoneUnsafe(opened) ? Deferred.await(opened) : Effect.fail(transportFailure()),
+        ),
+      ),
     ).pipe(Effect.timeoutOption(Duration.millis(options.initializationTimeoutMs)), Effect.exit)
 
     if (Exit.isFailure(startup) || Option.isNone(startup.value)) {

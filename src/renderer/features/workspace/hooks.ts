@@ -7,6 +7,7 @@ import type { Remote, RemoteError } from '@/renderer/platform/lib/remote.js'
 import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import type { RpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
 import { pinWindowAtom, remoteErrorOf, useRemote, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
+import type { DamagedDatabaseInfo } from '@/shared/schemas/damaged-database.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
 import {
@@ -88,6 +89,10 @@ export function useWorkspaceEvents() {
 
 const statusRequest = {}
 export const useWorkspaceStatus = () => useWorkspaceQuery(workspaceStatus, statusRequest)
+/** The damaged store file while Workspace cannot open because of it; null otherwise (and while the status loads). */
+export function useWorkspaceDamage(): DamagedDatabaseInfo | null {
+  return useWorkspaceStatus().data?.damaged ?? null
+}
 export const useWorkspaceProjects = (request: WorkspaceRequest<'workspace:listProjects'> | null) =>
   useWorkspaceQuery(workspaceProjects, request)
 export const useWorkspaceProject = (request: WorkspaceRequest<'workspace:getProject'> | null) =>
