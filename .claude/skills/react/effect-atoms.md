@@ -73,24 +73,22 @@ const featureRuntime = ApplicationClient.runtime.factory(get =>
 )
 ```
 
-**P1. Scoped analytical reads go through an RpcQuerySlot.** Build the slot with `createRpcQuerySlot({ key, query })` (`src/renderer/platform/atoms/rpc-query.ts`) and read it with `useRemote(slot, request | null, retain?, key?)` (`use-remote-query.ts`), which returns a `Remote<V>` (`platform/lib/remote.ts`: `Loading | Ready{data, refreshing, staleError} | Failed{error}`). Pass `null` to stay lazy. The slot holds one request identity: a new key hides old data, same-key refresh keeps it, superseded responses never land, and by default the slot is pinned for the window. `useRemoteQuery(slot, request, key)` is the older adapter returning `QuerySnapshot { data, error, status }`; most Analytics stores still use it, new code returns `Remote<V>`.
+**P1. Scoped analytical reads go through an RpcQuerySlot.** Build the slot with `createRpcQuerySlot({ key, query })` (`src/renderer/platform/atoms/rpc-query.ts`) and read it with `useRemote(slot, request | null, retain?, key?)` (`use-remote-query.ts`), which returns a `Remote<V>` (`platform/lib/remote.ts`: `Loading | Ready{data, refreshing, staleError} | Failed{error}`). Pass `null` to stay lazy. The slot holds one request identity: a new key hides old data, same-key refresh keeps it, superseded responses never land, and by default the slot is pinned for the window. A slot constant is named `*Slot` (`overviewSlot`, `pricingAliasesSlot`). The Analytics views and the settings panes read `Remote<V>`; `useRemoteQuery(slot, request, key)` is the older adapter returning `QuerySnapshot { data, error, status }`, still used by the workspace feature and a few settings/coach stores: do not add users. A nullable payload (`V | null`, where null means not ready yet) goes through `remoteNonNull(remote, missing?)` so the view gets `Remote<V>`.
 **Why:** hand-rolled fetch-in-effect shows the previous scope's data under the new scope and misses `store:changed` invalidation.
 ```ts
 // features/overview/overview-atoms.ts
 const applicationOverviewQuery: OverviewQuery = (scope, selectionId) =>
   ApplicationClient.query('overview:query', { scope }, { serializationKey: selectionId, reactivityKeys: ['ledger', 'pricing'] })
-export const { overviewQuery } = createOverviewAtoms() // createRpcQuerySlot({ key: keyOfScope, query })
+export const { overviewSlot } = createOverviewAtoms() // createRpcQuerySlot({ key: keyOfScope, query })
 
 // features/overview/use-overview-store.ts
 export function useOverviewStore() {
   const scope = useOverviewScope()
-  return useRemoteQuery(overviewQuery, scope, keyOfScope) // older adapter: QuerySnapshot { data, error, status }
+  return { overview: remoteNonNull(useRemote(overviewSlot, scope, undefined, keyOfScope)) } // Remote<OverviewPayload>
 }
 
-// new code: return the Remote and render it with <RemoteBoundary remote={…}>{data => …}</RemoteBoundary>
-export function useOverview() {
-  return useRemote(overviewQuery, useOverviewScope(), undefined, keyOfScope) // Remote<OverviewPayload | null>
-}
+// features/overview/OverviewView.tsx
+<RemoteBoundary remote={overview} loading={<OverviewSkeleton />}>{payload => <OverviewContent payload={payload} />}</RemoteBoundary>
 ```
 Workspace queries use `useWorkspaceQuery` (`src/renderer/features/workspace/hooks.ts`), which adds the subscription lifetime and side-chat slot overrides; per-entity workspace reads (`useWorkspaceSidebarTasks`, `useWorkspaceChatReferenceTask`) call `useRemote` with their own `retain` function and return `Remote<V>`.
 Lint: none — check by hand.
@@ -141,7 +139,7 @@ export const connectionIdsAtom = Atom.readable(get =>
 Repo precedents: `overviewScopeAtom` (`src/renderer/platform/atoms/scope-atoms.ts`), `unpricedModelsAtom` / `pricedModelsAtom` in `features/models/pricing-atoms.ts`.
 Lint: `react-hooks/use-memo` only checks useMemo shape; placement by hand.
 
-**P5. Fold AsyncResult in the hook, render plain data in the component.** Components cannot import `effect/reactivity`, so the hook returns plain data. Use the repo folds first: `remoteOf` (`use-remote-query.ts`; `AsyncResult` → `Remote<V>`, a failed refresh keeps the old value as `staleError`, `RpcClientError` reads as "Reconnecting"), rendered with `<RemoteBoundary>` (`components/blocks/RemoteBoundary.tsx`); `readInspection` (`inspection-family.ts`; keeps last value on failure). A command's pending state is `result.waiting` (`useWorkspaceCommand` in `workspace/hooks.ts`) or an `isolatedCommand` in-flight count (`platform/atoms/rpc-command.ts`). For typed branches use the builder.
+**P5. Fold AsyncResult in the hook, render plain data in the component.** Components cannot import `effect/reactivity`, so the hook returns plain data. Use the repo folds first: `remoteOf` (`use-remote-query.ts`; `AsyncResult` → `Remote<V>`, a failed refresh keeps the old value as `staleError`, `RpcClientError` reads as "Reconnecting"), rendered with `<RemoteBoundary>` (`components/blocks/RemoteBoundary.tsx`), or with `<RemoteNotice remote>` beside content that renders without the data (a settings pane showing its controls while the read loads); `readInspection` (`inspection-family.ts`; keeps last value on failure). A command's pending state is `result.waiting` (`useWorkspaceCommand` in `workspace/hooks.ts`) or an `isolatedCommand` in-flight count (`platform/atoms/rpc-command.ts`). For typed branches use the builder.
 **Why:** three useStates for loading/error/data drift apart and miss `waiting`.
 ```ts
 export function useFocusedInspection() {
@@ -185,7 +183,7 @@ export function useRefreshPricing() {
 A second call interrupts the first unless the fn has `{ concurrent: true }`. Independent concurrent commands that must not share a result use `() => runtime.fn(…)` factories called through `useWorkspaceOperation` (`delegation/delegation-atoms.ts`, `pull-requests/atoms.ts`). Existing shapes: `useWorkspaceCommand` (`workspace/hooks.ts`), `features/models/use-pricing-store.ts`. To fold typed failures into a return value, wrap with `Effect.result` (`features/settings/capability-atoms.ts`).
 Lint: none — check by hand.
 
-**P7. Refresh after writes by key or by slot, never by a React counter.** Queries declare `reactivityKeys`; writers call `Reactivity.invalidate(keys)` inside the same runtime, or set a slot's `refreshAtom` (`capability-atoms.ts`: `get.registry.set(mcpStatusQuery.refreshAtom, undefined)`). A manual refresh button is `useAtomRefresh(atom)`. For a custom Effect atom, attach keys with the window runtime: `runtime.withReactivity(keys)(atom)` or `ApplicationClient.runtime.factory.withReactivity` (`compare/atoms.ts`).
+**P7. Refresh after writes by key or by slot, never by a React counter.** Queries declare `reactivityKeys`; writers call `Reactivity.invalidate(keys)` inside the same runtime, or set a slot's `refreshAtom` (`capability-atoms.ts`: `get.registry.set(mcpStatusSlot.refreshAtom, undefined)`). A manual refresh button is `useAtomRefresh(atom)`. For a custom Effect atom, attach keys with the window runtime: `runtime.withReactivity(keys)(atom)` or `ApplicationClient.runtime.factory.withReactivity` (`compare/atoms.ts`).
 **Why:** the global `Atom.withReactivity` / `Atom.runtime` bind a different Reactivity instance; invalidations from `ApplicationClient` never reach them.
 ```ts
 import { runtime } from '@/renderer/platform/renderer-runtime.js'
@@ -308,7 +306,7 @@ export function usePullRequestRefresh(scope: Pick<CheckoutScope, 'projectId' | '
 ```
 The sources (`ticks`, `windowFocus`, `documentVisible`) are injected through `createPullRequestRefreshAtoms` so tests drive them without timers. Checkout inspection reads follow the same key scheme (`right-panel/checkout-refresh-atoms.ts`: `checkoutInspectionKey`, `runCheckoutCommand` = `Reactivity.mutation`), but `use-checkout-inspection.ts` still loads in an Effect behind `checkoutRevisionAtom`, and `usePullRequestCommands` still keeps `pending` + a lock ref + `try/finally`: both are known leftovers, not patterns to copy.
 
-**M3. Imperative read in render + reconcile effect** — done in `src/renderer/features/compare/`: `effectiveCompareSelectionAtom` is an `Atom.readable(get => reconcile(get(compareSelectionAtom), AsyncResult.value(get(compareQuery.resultAtom))))`; the hook reads it, the user's choice stays in `compareSelectionAtom`, nothing is written back. The BEFORE shape to avoid: `registry.get(...)` inside `useMemo` (not subscribed) plus an effect writing the selection atom from the payload.
+**M3. Imperative read in render + reconcile effect** — done in `src/renderer/features/compare/`: `effectiveCompareSelectionAtom` is an `Atom.readable(get => reconcile(get(compareSelectionAtom), AsyncResult.value(get(compareSlot.resultAtom))))`; the hook reads it, the user's choice stays in `compareSelectionAtom`, nothing is written back. The BEFORE shape to avoid: `registry.get(...)` inside `useMemo` (not subscribed) plus an effect writing the selection atom from the payload.
 
 **M4. Device panel** — `src/renderer/features/workspace/devices/use-workspace-devices.ts`: five useStates, latest-ref effect, `mounted` ref, 5 s `setInterval`, `lock` ref + `pending`, hand-written localStorage. After: list query with `Atom.withRefresh('5 seconds')` read only by the visible panel (P9); commands as fn atoms that refresh the list on success (P6, `pending = result.waiting`); selection as a keepAlive family keyed by `JSON.stringify([ownerKey, tabId])`, persisted from its writable.
 

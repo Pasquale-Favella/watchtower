@@ -9,11 +9,11 @@ import { RpcClientDefect, RpcClientError } from 'effect/rpc/RpcClientError'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { RemoteBoundary } from '../src/renderer/components/blocks/RemoteBoundary.js'
+import { RemoteBoundary, RemoteNotice } from '../src/renderer/components/blocks/RemoteBoundary.js'
 import { isolatedCommand } from '../src/renderer/platform/atoms/rpc-command.js'
 import { createRpcQuerySlot } from '../src/renderer/platform/atoms/rpc-query.js'
 import { querySnapshot, remoteOf, useRemoteQuery } from '../src/renderer/platform/hooks/use-remote-query.js'
-import type { Remote } from '../src/renderer/platform/lib/remote.js'
+import { type Remote, remoteNonNull } from '../src/renderer/platform/lib/remote.js'
 import { describe, expect, it } from './support/effect.js'
 
 const disconnected = () =>
@@ -63,6 +63,24 @@ describe('Remote', () => {
         refreshing: false,
         staleError: { kind: 'disconnected', message: 'Application connection unavailable. Reconnecting.' },
       })
+    }),
+  )
+
+  it.effect('reads a ready null payload as loading, or as failed when the read carried an error', () =>
+    Effect.sync(() => {
+      const missing = { kind: 'failed', message: 'Not found.' } as const
+      const stale = { kind: 'disconnected', message: 'Reconnecting.' } as const
+      const ready = (data: string | null, staleError: typeof stale | null = null): Remote<string | null> => ({
+        _tag: 'Ready',
+        data,
+        refreshing: false,
+        staleError,
+      })
+      expect(remoteNonNull(ready(null))).toEqual({ _tag: 'Loading' })
+      expect(remoteNonNull(ready(null), missing)).toEqual({ _tag: 'Failed', error: missing })
+      expect(remoteNonNull(ready(null, stale), missing)).toEqual({ _tag: 'Failed', error: stale })
+      expect(remoteNonNull(ready('a', stale))).toEqual(ready('a', stale))
+      expect(remoteNonNull({ _tag: 'Loading' })).toEqual({ _tag: 'Loading' })
     }),
   )
 
@@ -181,6 +199,29 @@ describe('RemoteBoundary', () => {
       })
       expect(stale).toContain('Refresh failed: Reconnecting.')
       expect(stale).toContain('<span>chats</span>')
+    }),
+  )
+})
+
+describe('RemoteNotice', () => {
+  const notice = (remote: Remote<string>) => renderToStaticMarkup(createElement(RemoteNotice, { remote }))
+
+  it.effect('shows a blocking error before data, a refresh notice beside stale data, and nothing otherwise', () =>
+    Effect.sync(() => {
+      expect(notice({ _tag: 'Loading' })).toBe('')
+      expect(notice({ _tag: 'Ready', data: 'a', refreshing: false, staleError: null })).toBe('')
+      const failed = notice({ _tag: 'Failed', error: { kind: 'failed', message: 'boom' } })
+      expect(failed).toContain('role="alert"')
+      expect(failed).toContain('boom')
+      const stale = notice({
+        _tag: 'Ready',
+        data: 'a',
+        refreshing: false,
+        staleError: { kind: 'disconnected', message: 'Reconnecting.' },
+      })
+      expect(stale).toContain('role="status"')
+      expect(stale).toContain('Refresh failed: Reconnecting.')
+      expect(stale).not.toContain('role="alert"')
     }),
   )
 })

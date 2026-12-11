@@ -5,9 +5,9 @@ import { preferencesAtom } from '@/renderer/platform/atoms/preferences-atoms.js'
 import { useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query.js'
 import { useOverviewScope } from '@/renderer/platform/hooks/use-scope-store.js'
 
-import { coachSkillDetection } from './skill-detection-atoms.js'
+import { coachSkillDetectionSlot } from './skill-detection-atoms.js'
 
-export function useCoachSkillDetection(slot = coachSkillDetection) {
+export function useCoachSkillDetection(slot = coachSkillDetectionSlot) {
   const scope = useOverviewScope()
   const { skillsFrequency, skillsSpread } = useAtomValue(preferencesAtom)
   const request = useMemo(

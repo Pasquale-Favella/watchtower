@@ -1,5 +1,5 @@
 import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/blocks/Panel'
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
@@ -9,6 +9,7 @@ import { useCompareStore } from '@/renderer/features/compare/use-compare-store'
 import { categoryLabel } from '@/renderer/platform/lib/models'
 import { seriesColorForModel } from '@/renderer/platform/lib/modelSeries'
 import { motionClass } from '@/renderer/platform/lib/motion'
+import { remoteData } from '@/renderer/platform/lib/remote'
 import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 import { cn } from '@/renderer/platform/lib/utils'
@@ -226,7 +227,8 @@ function ModelPicker({
 }
 
 export function CompareView(): React.JSX.Element {
-  const { payload, error, pair, selectPair, provider, setProvider, detectedProviders } = useCompareStore()
+  const { compare, pair, selectPair, provider, setProvider, detectedProviders } = useCompareStore()
+  const payload = remoteData(compare)
 
   const providerOptions = providerOptionsFromDetected(detectedProviders)
 
@@ -242,8 +244,6 @@ export function CompareView(): React.JSX.Element {
     }
   }
 
-  const models = payload?.models ?? []
-
   return (
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
@@ -252,10 +252,9 @@ export function CompareView(): React.JSX.Element {
         </div>
       )}
 
-      {payload === null ? (
-        error ? (
-          <QueryErrorNotice error={error} hasData={false} />
-        ) : (
+      <RemoteBoundary
+        remote={compare}
+        loading={
           <LoadingRegion label="Loading comparison…" className="flex flex-col gap-4">
             <div className="flex items-center justify-center gap-2.5">
               <Skeleton className="h-[26px] w-44 rounded-md" />
@@ -274,57 +273,57 @@ export function CompareView(): React.JSX.Element {
               </SkeletonCard>
             </div>
           </LoadingRegion>
-        )
-      ) : models.length < 2 ? (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <div className="border-border bg-card text-muted-foreground rounded-lg border px-3.5 py-6 text-center text-[12px]">
-            Need at least two models with usage in this range to compare.
-          </div>
-        </>
-      ) : (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <div className="flex items-center justify-center gap-2.5" aria-label="Models being compared">
-            <ModelPicker
-              models={models}
-              value={pair?.modelA ?? null}
-              onChange={next => pick('a', next)}
-              label="First model"
-            />
-            <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">vs</span>
-            <ModelPicker
-              models={models}
-              value={pair?.modelB ?? null}
-              onChange={next => pick('b', next)}
-              label="Second model"
-            />
-          </div>
-
-          {payload.report && (
+        }
+      >
+        {payload =>
+          payload.models.length < 2 ? (
+            <div className="border-border bg-card text-muted-foreground rounded-lg border px-3.5 py-6 text-center text-[12px]">
+              Need at least two models with usage in this range to compare.
+            </div>
+          ) : (
             <>
-              <MetricsCard
-                rows={payload.report.metrics}
-                modelA={payload.report.modelA.displayName}
-                modelB={payload.report.modelB.displayName}
-              />
-
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <CategoryCard
-                  categories={payload.report.categories}
-                  modelA={payload.report.modelA.displayName}
-                  modelB={payload.report.modelB.displayName}
+              <div className="flex items-center justify-center gap-2.5" aria-label="Models being compared">
+                <ModelPicker
+                  models={payload.models}
+                  value={pair?.modelA ?? null}
+                  onChange={next => pick('a', next)}
+                  label="First model"
                 />
-                <WorkingStyleCard
-                  rows={payload.report.workingStyle}
-                  modelA={payload.report.modelA.displayName}
-                  modelB={payload.report.modelB.displayName}
+                <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">vs</span>
+                <ModelPicker
+                  models={payload.models}
+                  value={pair?.modelB ?? null}
+                  onChange={next => pick('b', next)}
+                  label="Second model"
                 />
               </div>
+
+              {payload.report && (
+                <>
+                  <MetricsCard
+                    rows={payload.report.metrics}
+                    modelA={payload.report.modelA.displayName}
+                    modelB={payload.report.modelB.displayName}
+                  />
+
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <CategoryCard
+                      categories={payload.report.categories}
+                      modelA={payload.report.modelA.displayName}
+                      modelB={payload.report.modelB.displayName}
+                    />
+                    <WorkingStyleCard
+                      rows={payload.report.workingStyle}
+                      modelA={payload.report.modelA.displayName}
+                      modelB={payload.report.modelB.displayName}
+                    />
+                  </div>
+                </>
+              )}
             </>
-          )}
-        </>
-      )}
+          )
+        }
+      </RemoteBoundary>
     </div>
   )
 }

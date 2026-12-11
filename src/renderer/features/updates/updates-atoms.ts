@@ -107,7 +107,7 @@ const UPDATE_STATUS_REQUEST = {}
 export const createUpdatesAtoms = (client: UpdatesClient = ApplicationClient) => {
   const machineAtom = Atom.keepAlive(Atom.make<UpdatesMachine>({ state: 'uninitialized' }))
   let nextRequestId = 0
-  const statusQuery = createRpcQuerySlot({
+  const statusSlot = createRpcQuerySlot({
     key: () => 'updates-status',
     query: (_request: typeof UPDATE_STATUS_REQUEST, selectionId) =>
       client.query('updates:status', undefined, { serializationKey: selectionId }),
@@ -128,9 +128,9 @@ export const createUpdatesAtoms = (client: UpdatesClient = ApplicationClient) =>
         const machine = get.registry.get(machineAtom)
         if (machine.state !== 'loading' || machine.requestId !== requestId) return
 
-        get.registry.set(statusQuery.resetAtom, undefined)
-        get.registry.set(statusQuery.requestAtom, UPDATE_STATUS_REQUEST)
-        const result = yield* Effect.result(get.result(statusQuery.resultAtom, { suspendOnWaiting: true }))
+        get.registry.set(statusSlot.resetAtom, undefined)
+        get.registry.set(statusSlot.requestAtom, UPDATE_STATUS_REQUEST)
+        const result = yield* Effect.result(get.result(statusSlot.resultAtom, { suspendOnWaiting: true }))
         send(
           get,
           result._tag === 'Success'

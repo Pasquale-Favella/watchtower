@@ -17,7 +17,7 @@ React 19.2 with the React Compiler, Effect atoms as the data layer (ADR 0036), s
 
 - A read reaches a component as `Remote<V>` (`platform/lib/remote.ts`): `Loading | Ready{data, refreshing, staleError}
 | Failed{error}`, built with `remoteOf` / `useRemote`. Render it with `<RemoteBoundary>` or a match on `_tag`; never
-  parallel `loading`/`error`/`data` fields. `QuerySnapshot` / `useRemoteQuery` are the older adapter: do not add users.
+  parallel `loading`/`error`/`data` fields. Content that renders without the data shows the read's error with `<RemoteNotice>`; a nullable payload goes through `remoteNonNull`. `QuerySnapshot` / `useRemoteQuery` / `QueryErrorNotice` are the older adapter (the workspace feature still uses them): do not add users.
 - Errors shown to the user are fixed messages; a dropped connection reads as "Reconnecting", not as the RPC error.
 - Commands: `pending` comes from the atom's `waiting` (`useWorkspaceCommand`) or an `isolatedCommand` in-flight count;
   no `useState(pending)` + lock ref + `try/finally` in new code.

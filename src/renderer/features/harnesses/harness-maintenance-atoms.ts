@@ -24,7 +24,7 @@ const failureMessage = (error: HarnessMaintenanceRpcError | RpcClientError): str
   error instanceof RpcClientError ? 'Application connection unavailable. Reconnecting.' : error.message
 
 export function createHarnessMaintenanceAtoms(client: typeof ApplicationClient = ApplicationClient) {
-  const rowsQuery = createRpcQuerySlot({
+  const rowsSlot = createRpcQuerySlot({
     key: () => 'harness-maintenance',
     query: (_request: typeof HARNESS_MAINTENANCE_REQUEST, selectionId) =>
       client.query('harnessMaintenance:list', undefined, { serializationKey: selectionId }),
@@ -40,7 +40,7 @@ export function createHarnessMaintenanceAtoms(client: typeof ApplicationClient =
       const result = yield* Effect.result(Effect.flatMap(client, rpc => rpc('harnessMaintenance:check', payload)))
       if (result._tag === 'Failure')
         return { ok: false, message: failureMessage(result.failure) } satisfies HarnessMaintenanceCheckResult
-      registry.set(rowsQuery.refreshAtom, undefined)
+      registry.set(rowsSlot.refreshAtom, undefined)
       return { ok: true, rows: result.success } satisfies HarnessMaintenanceCheckResult
     })
   /** Runs version checks for one Harness Instance, or every detected one when `instanceId` is omitted. */
@@ -59,7 +59,7 @@ export function createHarnessMaintenanceAtoms(client: typeof ApplicationClient =
       )
       if (result._tag === 'Failure')
         return { ok: false, message: failureMessage(result.failure) } satisfies HarnessMaintenanceUpdateResult
-      registry.set(rowsQuery.refreshAtom, undefined)
+      registry.set(rowsSlot.refreshAtom, undefined)
       return { ok: true, row: result.success } satisfies HarnessMaintenanceUpdateResult
     })
   /** Concurrent calls for different instances each resolve with their own row. */
@@ -75,17 +75,17 @@ export function createHarnessMaintenanceAtoms(client: typeof ApplicationClient =
 
   /** Written by the app lifecycle on `HarnessMaintenanceChanged`; re-reads the rows query. */
   const harnessMaintenanceChangedAtom = Atom.writable(
-    get => get(rowsQuery.resultAtom),
-    (context, _rows: HarnessMaintenanceRows) => context.set(rowsQuery.refreshAtom, undefined),
+    get => get(rowsSlot.resultAtom),
+    (context, _rows: HarnessMaintenanceRows) => context.set(rowsSlot.refreshAtom, undefined),
   )
 
-  return { rowsQuery, checkHarnessVersions, updateHarness, updateHarnessEffect, harnessMaintenanceChangedAtom }
+  return { rowsSlot, checkHarnessVersions, updateHarness, updateHarnessEffect, harnessMaintenanceChangedAtom }
 }
 
 const defaultHarnessMaintenanceAtoms = createHarnessMaintenanceAtoms()
 
 export const {
-  rowsQuery: harnessMaintenanceQuery,
+  rowsSlot: harnessMaintenanceSlot,
   checkHarnessVersions,
   updateHarness,
   updateHarnessEffect,

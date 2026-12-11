@@ -20,15 +20,15 @@ export const createSettingsAtoms = (client: typeof ApplicationClient = Applicati
   const currencyRevisionAtom = Atom.keepAlive(Atom.make(0))
   const currencyOptionsAtom = Atom.keepAlive(Atom.make<CurrencyOption[]>([]))
 
-  const cadenceQuery = createRpcQuerySlot({
+  const cadenceSlot = createRpcQuerySlot({
     key: () => 'cadence',
     query: (_request, selectionId) => client.query('cadence:get', undefined, { serializationKey: selectionId }),
   })
-  const currencyQuery = createRpcQuerySlot({
+  const currencySlot = createRpcQuerySlot({
     key: () => 'currency',
     query: (_request, selectionId) => client.query('currency:get', undefined, { serializationKey: selectionId }),
   })
-  const currencyOptionsQuery = createRpcQuerySlot({
+  const currencyOptionsSlot = createRpcQuerySlot({
     key: () => 'currency-options',
     query: (_request, selectionId) => client.query('currency:list', undefined, { serializationKey: selectionId }),
   })
@@ -37,10 +37,10 @@ export const createSettingsAtoms = (client: typeof ApplicationClient = Applicati
     (_, get) =>
       Effect.gen(function* () {
         const revision = get(cadenceRevisionAtom)
-        if (get.registry.get(cadenceQuery.requestAtom) === null)
-          get.registry.set(cadenceQuery.requestAtom, CADENCE_REQUEST)
-        else get.registry.set(cadenceQuery.refreshAtom, undefined)
-        const cadence = yield* get.result(cadenceQuery.resultAtom, { suspendOnWaiting: true })
+        if (get.registry.get(cadenceSlot.requestAtom) === null)
+          get.registry.set(cadenceSlot.requestAtom, CADENCE_REQUEST)
+        else get.registry.set(cadenceSlot.refreshAtom, undefined)
+        const cadence = yield* get.result(cadenceSlot.resultAtom, { suspendOnWaiting: true })
         if (get(cadenceRevisionAtom) === revision) get.set(cadenceAtom, cadence)
         return cadence
       }),
@@ -51,10 +51,10 @@ export const createSettingsAtoms = (client: typeof ApplicationClient = Applicati
     (_, get) =>
       Effect.gen(function* () {
         const revision = get(currencyRevisionAtom)
-        if (get.registry.get(currencyQuery.requestAtom) === null)
-          get.registry.set(currencyQuery.requestAtom, CURRENCY_REQUEST)
-        else get.registry.set(currencyQuery.refreshAtom, undefined)
-        const currency = yield* get.result(currencyQuery.resultAtom, { suspendOnWaiting: true })
+        if (get.registry.get(currencySlot.requestAtom) === null)
+          get.registry.set(currencySlot.requestAtom, CURRENCY_REQUEST)
+        else get.registry.set(currencySlot.refreshAtom, undefined)
+        const currency = yield* get.result(currencySlot.resultAtom, { suspendOnWaiting: true })
         if (get(currencyRevisionAtom) === revision) get.set(activeCurrencyAtom, currency)
         return currency
       }),
@@ -64,10 +64,10 @@ export const createSettingsAtoms = (client: typeof ApplicationClient = Applicati
   const loadCurrencyOptionsAtom = client.runtime.fn<undefined>()(
     (_, get) =>
       Effect.gen(function* () {
-        if (get.registry.get(currencyOptionsQuery.requestAtom) === null)
-          get.registry.set(currencyOptionsQuery.requestAtom, CURRENCY_OPTIONS_REQUEST)
-        else get.registry.set(currencyOptionsQuery.refreshAtom, undefined)
-        const options = yield* get.result(currencyOptionsQuery.resultAtom, { suspendOnWaiting: true })
+        if (get.registry.get(currencyOptionsSlot.requestAtom) === null)
+          get.registry.set(currencyOptionsSlot.requestAtom, CURRENCY_OPTIONS_REQUEST)
+        else get.registry.set(currencyOptionsSlot.refreshAtom, undefined)
+        const options = yield* get.result(currencyOptionsSlot.resultAtom, { suspendOnWaiting: true })
         get.set(currencyOptionsAtom, options)
         return options
       }),
@@ -124,9 +124,9 @@ export const createSettingsAtoms = (client: typeof ApplicationClient = Applicati
     cadenceAtom,
     activeCurrencyAtom,
     currencyOptionsAtom,
-    cadenceQuery,
-    currencyQuery,
-    currencyOptionsQuery,
+    cadenceSlot,
+    currencySlot,
+    currencyOptionsSlot,
     loadCadenceAtom,
     loadCurrencyAtom,
     loadCurrencyOptionsAtom,

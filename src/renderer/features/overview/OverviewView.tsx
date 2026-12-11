@@ -1,5 +1,5 @@
 import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/blocks/Panel'
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { LoadingRegion, SkeletonBars, SkeletonCard, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { type BarItem, BarList } from '@/renderer/features/overview/BarList'
 import { DailySpendChart } from '@/renderer/features/overview/DailySpendChart'
@@ -239,19 +239,114 @@ function LocalSavingsPanel({ payload }: { payload: OverviewPayload }) {
   )
 }
 
-export function OverviewView() {
+function OverviewContent({ payload }: { payload: OverviewPayload }) {
   const { currency } = useCurrencyFormatter()
-  const { data: payload, error } = useOverviewStore()
+  const chartData = payload.daily
+  const topModel = payload.models[0]
+  return (
+    <>
+      <KpiBento payload={payload} />
 
-  const chartData = payload?.daily ?? []
-  const topModel = payload?.models[0]
+      <Panel>
+        <PanelHeader>
+          <PanelTitle>Spend over time</PanelTitle>
+          <PanelAction>{topModel ? `Biggest driver: ${topModel.name}` : 'No model driver yet'}</PanelAction>
+        </PanelHeader>
+        <PanelContent>
+          {chartData.length === 0 ? (
+            emptyNote('No spend yet.')
+          ) : (
+            <DailySpendChart
+              data={chartData}
+              formatDate={formatChartDate}
+              formatValue={value => formatChartValue(value, currency)}
+            />
+          )}
+          {payload.dataStart !== null && (chartData[0]?.date ?? '') < payload.dataStart && (
+            <p className="text-muted-foreground mt-1.5 text-[10.5px]">
+              Days before {formatChartDate(payload.dataStart)} recorded no activity.
+            </p>
+          )}
+        </PanelContent>
+      </Panel>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Panel>
+          <PanelHeader>
+            <PanelTitle>Top models</PanelTitle>
+            <PanelAction>
+              {
+                <button type="button" className="text-primary font-medium" onClick={() => navigateToSection('models')}>
+                  See all ›
+                </button>
+              }
+            </PanelAction>
+          </PanelHeader>
+          <PanelContent>
+            <ModelsTable payload={payload} />
+          </PanelContent>
+        </Panel>
+        <Panel>
+          <PanelHeader>
+            <PanelTitle>Top activities</PanelTitle>
+            <PanelAction>Sorted by cost</PanelAction>
+          </PanelHeader>
+          <PanelContent>
+            <ActivitiesPanel payload={payload} />
+          </PanelContent>
+        </Panel>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Panel>
+          <PanelHeader>
+            <PanelTitle>Efficiency</PanelTitle>
+          </PanelHeader>
+          <PanelContent>
+            <EfficiencyPanel payload={payload} />
+          </PanelContent>
+        </Panel>
+        <Panel>
+          <PanelHeader>
+            <PanelTitle>Workflow</PanelTitle>
+          </PanelHeader>
+          <PanelContent>
+            <WorkflowPanel payload={payload} />
+          </PanelContent>
+        </Panel>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Panel>
+          <PanelHeader>
+            <PanelTitle>Breakdown</PanelTitle>
+            <PanelAction>Tools · MCP · skills · subagents</PanelAction>
+          </PanelHeader>
+          <PanelContent>
+            <BreakdownPanel payload={payload} />
+          </PanelContent>
+        </Panel>
+        <Panel>
+          <PanelHeader>
+            <PanelTitle>Local model savings</PanelTitle>
+          </PanelHeader>
+          <PanelContent>
+            <LocalSavingsPanel payload={payload} />
+          </PanelContent>
+        </Panel>
+      </div>
+    </>
+  )
+}
+
+export function OverviewView() {
+  const { overview } = useOverviewStore()
 
   return (
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-4', 'section-fade'))}>
-      {payload === null ? (
-        error ? (
-          <QueryErrorNotice error={error} hasData={false} />
-        ) : (
+      <RemoteBoundary
+        remote={overview}
+        loading={
           <LoadingRegion label="Loading overview…" className="flex flex-col gap-4">
             <KpiBentoSkeleton />
             <SkeletonCard title>
@@ -274,106 +369,10 @@ export function OverviewView() {
               </SkeletonCard>
             </div>
           </LoadingRegion>
-        )
-      ) : (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <KpiBento payload={payload} />
-
-          <Panel>
-            <PanelHeader>
-              <PanelTitle>Spend over time</PanelTitle>
-              <PanelAction>{topModel ? `Biggest driver: ${topModel.name}` : 'No model driver yet'}</PanelAction>
-            </PanelHeader>
-            <PanelContent>
-              {chartData.length === 0 ? (
-                emptyNote('No spend yet.')
-              ) : (
-                <DailySpendChart
-                  data={chartData}
-                  formatDate={formatChartDate}
-                  formatValue={value => formatChartValue(value, currency)}
-                />
-              )}
-              {payload.dataStart !== null && (chartData[0]?.date ?? '') < payload.dataStart && (
-                <p className="text-muted-foreground mt-1.5 text-[10.5px]">
-                  Days before {formatChartDate(payload.dataStart)} recorded no activity.
-                </p>
-              )}
-            </PanelContent>
-          </Panel>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Panel>
-              <PanelHeader>
-                <PanelTitle>Top models</PanelTitle>
-                <PanelAction>
-                  {
-                    <button
-                      type="button"
-                      className="text-primary font-medium"
-                      onClick={() => navigateToSection('models')}
-                    >
-                      See all ›
-                    </button>
-                  }
-                </PanelAction>
-              </PanelHeader>
-              <PanelContent>
-                <ModelsTable payload={payload} />
-              </PanelContent>
-            </Panel>
-            <Panel>
-              <PanelHeader>
-                <PanelTitle>Top activities</PanelTitle>
-                <PanelAction>Sorted by cost</PanelAction>
-              </PanelHeader>
-              <PanelContent>
-                <ActivitiesPanel payload={payload} />
-              </PanelContent>
-            </Panel>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Panel>
-              <PanelHeader>
-                <PanelTitle>Efficiency</PanelTitle>
-              </PanelHeader>
-              <PanelContent>
-                <EfficiencyPanel payload={payload} />
-              </PanelContent>
-            </Panel>
-            <Panel>
-              <PanelHeader>
-                <PanelTitle>Workflow</PanelTitle>
-              </PanelHeader>
-              <PanelContent>
-                <WorkflowPanel payload={payload} />
-              </PanelContent>
-            </Panel>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Panel>
-              <PanelHeader>
-                <PanelTitle>Breakdown</PanelTitle>
-                <PanelAction>Tools · MCP · skills · subagents</PanelAction>
-              </PanelHeader>
-              <PanelContent>
-                <BreakdownPanel payload={payload} />
-              </PanelContent>
-            </Panel>
-            <Panel>
-              <PanelHeader>
-                <PanelTitle>Local model savings</PanelTitle>
-              </PanelHeader>
-              <PanelContent>
-                <LocalSavingsPanel payload={payload} />
-              </PanelContent>
-            </Panel>
-          </div>
-        </>
-      )}
+        }
+      >
+        {payload => <OverviewContent payload={payload} />}
+      </RemoteBoundary>
     </div>
   )
 }

@@ -127,22 +127,22 @@ describe('pricing atoms', () => {
     })
     const { atoms, registry } = setup({ request })
 
-    registry.set(atoms.aliasesQuery.requestAtom, PRICING_REQUEST)
-    registry.set(atoms.overridesQuery.requestAtom, PRICING_REQUEST)
-    registry.set(atoms.knownModelsQuery.requestAtom, KNOWN_MODELS_REQUEST)
+    registry.set(atoms.aliasesSlot.requestAtom, PRICING_REQUEST)
+    registry.set(atoms.overridesSlot.requestAtom, PRICING_REQUEST)
+    registry.set(atoms.knownModelsSlot.requestAtom, KNOWN_MODELS_REQUEST)
     const unpins = [
-      atoms.aliasesQuery.pin(registry),
-      atoms.overridesQuery.pin(registry),
-      atoms.knownModelsQuery.pin(registry),
+      atoms.aliasesSlot.pin(registry),
+      atoms.overridesSlot.pin(registry),
+      atoms.knownModelsSlot.pin(registry),
     ]
     try {
       await Promise.all([
-        waitForSuccess(registry, atoms.aliasesQuery.resultAtom),
-        waitForSuccess(registry, atoms.overridesQuery.resultAtom),
-        waitForSuccess(registry, atoms.knownModelsQuery.resultAtom),
+        waitForSuccess(registry, atoms.aliasesSlot.resultAtom),
+        waitForSuccess(registry, atoms.overridesSlot.resultAtom),
+        waitForSuccess(registry, atoms.knownModelsSlot.resultAtom),
       ])
-      expect(registry.get(atoms.aliasesQuery.resultAtom)).toMatchObject({ value: [alias] })
-      expect(registry.get(atoms.overridesQuery.resultAtom)).toMatchObject({ value: [override] })
+      expect(registry.get(atoms.aliasesSlot.resultAtom)).toMatchObject({ value: [alias] })
+      expect(registry.get(atoms.overridesSlot.resultAtom)).toMatchObject({ value: [override] })
       expect(registry.get(atoms.knownModelsAtom)).toEqual([priced, unpriced, savings])
       expect(registry.get(atoms.unpricedModelsAtom)).toEqual([unpriced])
       expect(registry.get(atoms.pricedModelsAtom)).toEqual([priced])
@@ -155,14 +155,14 @@ describe('pricing atoms', () => {
       expect(request).toHaveBeenCalledWith('models:view', { scope: { period: 'lifetime' } })
 
       getModels.mockRejectedValueOnce(new Error('refresh failed'))
-      registry.set(atoms.knownModelsQuery.refreshAtom, undefined)
+      registry.set(atoms.knownModelsSlot.refreshAtom, undefined)
       await vi.waitFor(() =>
-        expect(registry.get(atoms.knownModelsQuery.resultAtom)).toMatchObject({ _tag: 'Failure', waiting: false }),
+        expect(registry.get(atoms.knownModelsSlot.resultAtom)).toMatchObject({ _tag: 'Failure', waiting: false }),
       )
       expect(registry.get(atoms.knownModelsAtom)).toEqual([priced, unpriced, savings])
       expect(registry.get(atoms.unpricedModelsAtom)).toEqual([unpriced])
       expect(registry.get(atoms.pricedModelsAtom)).toEqual([priced])
-      expect(querySnapshot(registry.get(atoms.knownModelsQuery.resultAtom))).toMatchObject({
+      expect(querySnapshot(registry.get(atoms.knownModelsSlot.resultAtom))).toMatchObject({
         data: { byModel: [priced, unpriced, savings] },
         error: expect.any(String),
       })
@@ -187,10 +187,10 @@ describe('pricing atoms', () => {
     expect(getOverrides).not.toHaveBeenCalled()
     expect(getModels).not.toHaveBeenCalled()
 
-    registry.set(atoms.aliasesQuery.requestAtom, PRICING_REQUEST)
-    const unpin = atoms.aliasesQuery.pin(registry)
+    registry.set(atoms.aliasesSlot.requestAtom, PRICING_REQUEST)
+    const unpin = atoms.aliasesSlot.pin(registry)
     try {
-      await waitForSuccess(registry, atoms.aliasesQuery.resultAtom)
+      await waitForSuccess(registry, atoms.aliasesSlot.resultAtom)
       const invalidate = client.runtime.fn(() => Reactivity.invalidate(['pricing']))
       await dispatch(registry, invalidate, undefined)
       await vi.waitFor(() => expect(getAliases).toHaveBeenCalledTimes(2))
@@ -300,10 +300,10 @@ describe('pricing atoms', () => {
       return Promise.resolve({ ok: true })
     })
     const { atoms, registry, configEventAtom } = setup({ request, configRevision: () => 3 })
-    registry.set(atoms.aliasesQuery.requestAtom, PRICING_REQUEST)
-    const unpin = atoms.aliasesQuery.pin(registry)
+    registry.set(atoms.aliasesSlot.requestAtom, PRICING_REQUEST)
+    const unpin = atoms.aliasesSlot.pin(registry)
     try {
-      await waitForSuccess(registry, atoms.aliasesQuery.resultAtom)
+      await waitForSuccess(registry, atoms.aliasesSlot.resultAtom)
       registry.set(configInvalidationRevisionAtom, 1)
       let settled = false
       const write = dispatch(registry, atoms.addAliasAtom, { model: 'raw', aliasOf: 'priced' }).then(value => {
@@ -324,7 +324,7 @@ describe('pricing atoms', () => {
       finishRefresh?.()
 
       await expect(write).resolves.toEqual({ ok: true })
-      expect(registry.get(atoms.aliasesQuery.resultAtom)).toMatchObject({ _tag: 'Success', value: [] })
+      expect(registry.get(atoms.aliasesSlot.resultAtom)).toMatchObject({ _tag: 'Success', value: [] })
     } finally {
       unpin()
     }
@@ -341,17 +341,17 @@ describe('pricing atoms', () => {
       return Promise.resolve({ ok: true })
     })
     const { atoms, registry, configEventAtom } = setup({ request, configRevision: () => 1 })
-    registry.set(atoms.aliasesQuery.requestAtom, PRICING_REQUEST)
-    const unpin = atoms.aliasesQuery.pin(registry)
+    registry.set(atoms.aliasesSlot.requestAtom, PRICING_REQUEST)
+    const unpin = atoms.aliasesSlot.pin(registry)
     try {
-      await waitForSuccess(registry, atoms.aliasesQuery.resultAtom)
+      await waitForSuccess(registry, atoms.aliasesSlot.resultAtom)
       const write = dispatch(registry, atoms.addAliasAtom, { model: 'raw', aliasOf: 'priced' })
       await vi.waitFor(() =>
         expect(request).toHaveBeenCalledWith('models:addAlias', { model: 'raw', aliasOf: 'priced' }),
       )
       await dispatch(registry, configEventAtom, 1)
       await expect(write).resolves.toEqual({ ok: true })
-      expect(registry.get(atoms.aliasesQuery.resultAtom)).toMatchObject({ _tag: 'Failure', waiting: false })
+      expect(registry.get(atoms.aliasesSlot.resultAtom)).toMatchObject({ _tag: 'Failure', waiting: false })
       expect(request.mock.calls.filter(([operation]) => operation === 'models:addAlias')).toHaveLength(1)
     } finally {
       unpin()

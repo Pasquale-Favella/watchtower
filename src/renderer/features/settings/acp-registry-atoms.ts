@@ -16,7 +16,7 @@ export const acpRegistrySearchKey = (request: AcpRegistrySearchInput) =>
 
 export function createAcpRegistryAtoms(client: typeof ApplicationClient = ApplicationClient) {
   /** ACP Registry search results. Main fetches the index on the first search and reuses it for five minutes. */
-  const searchQuery = createRpcQuerySlot({
+  const searchSlot = createRpcQuerySlot({
     key: acpRegistrySearchKey,
     query: (request: AcpRegistrySearchInput, selectionId) =>
       client.query('acpRegistry:search', request, { serializationKey: selectionId }),
@@ -34,9 +34,9 @@ export function createAcpRegistryAtoms(client: typeof ApplicationClient = Applic
       Effect.flatMap(client, rpc => rpc('acpRegistry:uninstall', payload)),
     )
 
-  return { searchQuery, prepareAcpAgent, uninstallAcpAgent }
+  return { searchSlot, prepareAcpAgent, uninstallAcpAgent }
 }
 
 const defaultAcpRegistryAtoms = createAcpRegistryAtoms()
 
-export const { searchQuery: acpRegistrySearchQuery, prepareAcpAgent, uninstallAcpAgent } = defaultAcpRegistryAtoms
+export const { searchSlot: acpRegistrySearchSlot, prepareAcpAgent, uninstallAcpAgent } = defaultAcpRegistryAtoms

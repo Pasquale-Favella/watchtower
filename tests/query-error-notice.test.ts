@@ -9,14 +9,14 @@ import { describe, expect, it } from 'vitest'
 
 import { QueryErrorNotice } from '../src/renderer/components/blocks/QueryErrorNotice.js'
 import { TooltipProvider } from '../src/renderer/components/ui/tooltip.js'
-import { overviewQuery } from '../src/renderer/features/overview/overview-atoms.js'
+import { overviewSlot } from '../src/renderer/features/overview/overview-atoms.js'
 import { OverviewView } from '../src/renderer/features/overview/OverviewView.js'
 import { AnalyticsPane } from '../src/renderer/features/settings/analytics-pane.js'
 import {
   PROVIDERS_REQUEST,
-  providersQuery,
+  providersSlot,
   SETTINGS_INFO_REQUEST,
-  settingsInfoQuery,
+  settingsInfoSlot,
 } from '../src/renderer/features/settings/capability-atoms.js'
 import { PrivacyPane } from '../src/renderer/features/settings/privacy-pane.js'
 import { ProvidersPane } from '../src/renderer/features/settings/providers-pane.js'
@@ -71,8 +71,8 @@ function renderFailedOverview(previous?: OverviewPayload): string {
   )
   const registry = AtomRegistry.make({
     initialValues: [
-      [overviewQuery.requestAtom, { period: 'today' }],
-      [overviewQuery.resultAtom, failure],
+      [overviewSlot.requestAtom, { period: 'today' }],
+      [overviewSlot.resultAtom, failure],
     ],
   })
   try {
@@ -163,7 +163,7 @@ describe('QueryErrorNotice', () => {
       subagents: [],
     }
     const markup = renderWithRetainedQueryError(
-      providersQuery,
+      providersSlot,
       PROVIDERS_REQUEST,
       analytics,
       createElement(ProvidersPane),
@@ -186,7 +186,7 @@ describe('QueryErrorNotice', () => {
       claudeConfigDirs: ['/config/claude'],
     }
     const markup = renderWithRetainedQueryError(
-      settingsInfoQuery,
+      settingsInfoSlot,
       SETTINGS_INFO_REQUEST,
       settings,
       createElement(AnalyticsPane),
@@ -208,7 +208,7 @@ describe('QueryErrorNotice', () => {
       cacheSize: 5,
     }
     const markup = renderWithRetainedQueryError(
-      settingsInfoQuery,
+      settingsInfoSlot,
       SETTINGS_INFO_REQUEST,
       settings,
       createElement(PrivacyPane),

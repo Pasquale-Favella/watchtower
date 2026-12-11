@@ -1,12 +1,13 @@
 import { Database, KeyRound, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Card } from '@/renderer/components/ui/card'
 import { Separator } from '@/renderer/components/ui/separator'
 import { formatBytes } from '@/renderer/features/settings/lib'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
 import { useSettingsPrivacyStore } from '@/renderer/features/settings/use-settings-store'
+import { remoteData } from '@/renderer/platform/lib/remote'
 
 /** Settings › Privacy & data: the local-only/no-API-keys claims, the SQLite
  * store's location and size, and a clear-data action. No telemetry toggle —
@@ -14,8 +15,8 @@ import { useSettingsPrivacyStore } from '@/renderer/features/settings/use-settin
 export function PrivacyPane() {
   const [clearing, setClearing] = useState(false)
   const [clearError, setClearError] = useState<string | null>(null)
-  const { info: infoQuery, clearData } = useSettingsPrivacyStore()
-  const { data: info, error: settingsInfoError } = infoQuery
+  const { info: infoRemote, clearData } = useSettingsPrivacyStore()
+  const info = remoteData(infoRemote)
 
   const clear = async (): Promise<void> => {
     setClearError(null)
@@ -31,7 +32,7 @@ export function PrivacyPane() {
   return (
     <div className="flex max-w-md flex-col gap-3">
       <PaneHeader title="Privacy & data" subtitle="What the app does, and does not do, with your data." />
-      <QueryErrorNotice error={settingsInfoError} hasData={info !== null} />
+      <RemoteNotice remote={infoRemote} />
       <Card className="flex flex-col gap-4 px-4 py-4">
         <div className="flex items-start gap-2.5">
           <ShieldCheck className="text-brand-text mt-0.5 size-4 shrink-0" />

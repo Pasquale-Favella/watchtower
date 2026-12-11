@@ -1,6 +1,6 @@
 import { ScanSearch } from 'lucide-react'
 
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Switch } from '@/renderer/components/ui/switch'
@@ -12,6 +12,7 @@ import {
   useSourceControlPreferences,
 } from '@/renderer/features/workspace/public'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
+import { remoteData } from '@/renderer/platform/lib/remote'
 import { FORGE_KINDS, forgeDefinition } from '@/shared/schemas/forges.js'
 
 import {
@@ -75,12 +76,13 @@ export function SourceControlPane(): React.JSX.Element {
   const settings = useSourceControlSettings()
   const preferences = useSourceControlPreferences()
   const { openExternal } = useNativeStore()
-  const found = discovery.data
+  const found = remoteData(discovery.remote)
+  const settingsView = remoteData(settings.remote)
   const git = found?.git ?? null
 
   return (
     <div className="flex max-w-lg flex-col gap-5">
-      <QueryErrorNotice error={discovery.error} hasData={discovery.data !== null} />
+      <RemoteNotice remote={discovery.remote} />
 
       <SettingsSection
         title="Version control"
@@ -114,14 +116,14 @@ export function SourceControlPane(): React.JSX.Element {
       </SettingsSection>
 
       <SettingsSection title="Source control providers">
-        <QueryErrorNotice error={settings.error} hasData={settings.data !== null} />
+        <RemoteNotice remote={settings.remote} />
         {FORGE_KINDS.map(kind => (
           <ForgeRow
             key={kind}
             definition={forgeDefinition(kind)}
             discovery={found?.forges.find(entry => entry.kind === kind) ?? null}
-            settings={settings.data?.forges.find(entry => entry.kind === kind) ?? null}
-            encryptionAvailable={settings.data?.encryptionAvailable ?? false}
+            settings={settingsView?.forges.find(entry => entry.kind === kind) ?? null}
+            encryptionAvailable={settingsView?.encryptionAvailable ?? false}
             onUpdate={settings.update}
             onOpenUrl={openExternal}
             action={

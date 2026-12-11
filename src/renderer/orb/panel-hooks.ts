@@ -8,14 +8,14 @@ import { registry, runtime } from '@/renderer/platform/renderer-runtime'
 
 import { PanelRoleClient } from '@/renderer/orb/panel-role-client'
 import { orbControls } from '@/renderer/orb/native-shell'
-import { loadOrbOverviewAtom, orbRecentQuery, orbTodayQuery } from '@/renderer/orb/panel-atoms'
+import { loadOrbOverviewAtom, orbRecentSlot, orbTodaySlot } from '@/renderer/orb/panel-atoms'
 import { panelEventsReadyAtom, subscribeToOrbPanel } from '@/renderer/orb/panel-wiring'
 import { placementAtom, requestPlacementAtom, syncPlacementAtom } from '@/renderer/orb/placement-atoms'
 
 const panelBootstrapAtom = PanelRoleClient.runtime.atom(get => {
   get.addFinalizer(subscribeToOrbPanel(get.registry))
-  pinWindowAtom(get.registry, orbTodayQuery.resultAtom)
-  pinWindowAtom(get.registry, orbRecentQuery.resultAtom)
+  pinWindowAtom(get.registry, orbTodaySlot.resultAtom)
+  pinWindowAtom(get.registry, orbRecentSlot.resultAtom)
   return Effect.gen(function* () {
     yield* Stream.runDrain(
       get.stream(panelEventsReadyAtom).pipe(

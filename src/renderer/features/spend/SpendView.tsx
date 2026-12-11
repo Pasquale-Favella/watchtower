@@ -3,7 +3,7 @@ import type { SankeyLinkProps, SankeyNodeProps } from 'recharts'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from 'recharts'
 
 import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/blocks/Panel'
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { LoadingRegion, SkeletonBars, SkeletonCard } from '@/renderer/components/blocks/skeletons'
 import {
@@ -20,7 +20,7 @@ import { motionClass } from '@/renderer/platform/lib/motion'
 import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 import { cn } from '@/renderer/platform/lib/utils'
-import type { SpendDayEntry, SpendFlow } from '@/shared/schemas/spend.js'
+import type { SpendDayEntry, SpendFlow, SpendPayload } from '@/shared/schemas/spend.js'
 
 /** Projects have no model-series color, so segments cycle the theme's series
  * tokens, assigned deterministically by name so a project keeps its color
@@ -201,13 +201,9 @@ function SankeyFlow({ flow }: { flow: SpendFlow }) {
   )
 }
 
-export function SpendView(): React.JSX.Element {
-  const { data: payload, error, provider, setProvider, detectedProviders } = useSpendStore()
-
-  const providerOptions = providerOptionsFromDetected(detectedProviders)
+function SpendContent({ payload, provider }: { payload: SpendPayload; provider: string }) {
   const modelProvenance = useMemo(() => {
     const map = new Map<string, string[]>()
-    if (!payload) return map
     for (const day of payload.byModel) {
       for (const seg of day.segments) {
         if (seg.sourceModels?.length && !map.has(seg.name)) map.set(seg.name, seg.sourceModels)
@@ -220,6 +216,56 @@ export function SpendView(): React.JSX.Element {
   }, [payload])
 
   return (
+    <>
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <Panel>
+          <PanelHeader>
+            <PanelTitle>Daily spend by model</PanelTitle>
+            <PanelAction>{providerLabel(provider)}</PanelAction>
+          </PanelHeader>
+          <PanelContent>
+            <DailyStackedChart
+              days={payload.byModel}
+              dataStart={payload.dataStart}
+              colorFor={seriesColorForModel}
+              emptyText="No model spend in this range yet."
+              provenance={modelProvenance}
+            />
+          </PanelContent>
+        </Panel>
+        <Panel>
+          <PanelHeader>
+            <PanelTitle>Daily spend by project</PanelTitle>
+          </PanelHeader>
+          <PanelContent>
+            <DailyStackedChart
+              days={payload.byProject}
+              dataStart={payload.dataStart}
+              colorFor={projectColorFor}
+              emptyText="No project spend in this range yet."
+            />
+          </PanelContent>
+        </Panel>
+      </div>
+
+      <Panel>
+        <PanelHeader>
+          <PanelTitle>Cost flow · model → project</PanelTitle>
+          <PanelAction>Model → project spend by cost</PanelAction>
+        </PanelHeader>
+        <PanelContent>
+          <SankeyFlow flow={payload.flow} />
+        </PanelContent>
+      </Panel>
+    </>
+  )
+}
+
+export function SpendView(): React.JSX.Element {
+  const { spend, provider, setProvider, detectedProviders } = useSpendStore()
+  const providerOptions = providerOptionsFromDetected(detectedProviders)
+
+  return (
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
@@ -227,10 +273,9 @@ export function SpendView(): React.JSX.Element {
         </div>
       )}
 
-      {payload === null ? (
-        error ? (
-          <QueryErrorNotice error={error} hasData={false} />
-        ) : (
+      <RemoteBoundary
+        remote={spend}
+        loading={
           <LoadingRegion label="Loading spend…" className="flex flex-col gap-3">
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               <SkeletonCard title>
@@ -244,52 +289,10 @@ export function SpendView(): React.JSX.Element {
               <SkeletonBars className="h-44" />
             </SkeletonCard>
           </LoadingRegion>
-        )
-      ) : (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <Panel>
-              <PanelHeader>
-                <PanelTitle>Daily spend by model</PanelTitle>
-                <PanelAction>{providerLabel(provider)}</PanelAction>
-              </PanelHeader>
-              <PanelContent>
-                <DailyStackedChart
-                  days={payload.byModel}
-                  dataStart={payload.dataStart}
-                  colorFor={seriesColorForModel}
-                  emptyText="No model spend in this range yet."
-                  provenance={modelProvenance}
-                />
-              </PanelContent>
-            </Panel>
-            <Panel>
-              <PanelHeader>
-                <PanelTitle>Daily spend by project</PanelTitle>
-              </PanelHeader>
-              <PanelContent>
-                <DailyStackedChart
-                  days={payload.byProject}
-                  dataStart={payload.dataStart}
-                  colorFor={projectColorFor}
-                  emptyText="No project spend in this range yet."
-                />
-              </PanelContent>
-            </Panel>
-          </div>
-
-          <Panel>
-            <PanelHeader>
-              <PanelTitle>Cost flow · model → project</PanelTitle>
-              <PanelAction>Model → project spend by cost</PanelAction>
-            </PanelHeader>
-            <PanelContent>
-              <SankeyFlow flow={payload.flow} />
-            </PanelContent>
-          </Panel>
-        </>
-      )}
+        }
+      >
+        {payload => <SpendContent payload={payload} provider={provider} />}
+      </RemoteBoundary>
     </div>
   )
 }

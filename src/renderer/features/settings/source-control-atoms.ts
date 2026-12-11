@@ -21,7 +21,7 @@ const failureMessage = (error: SourceControlSettingsRpcError | RpcClientError): 
   error instanceof RpcClientError ? 'Application connection unavailable. Reconnecting.' : error.message
 
 export function createSourceControlSettingsAtoms(client: typeof ApplicationClient = ApplicationClient) {
-  const settingsQuery = createRpcQuerySlot({
+  const settingsSlot = createRpcQuerySlot({
     key: sourceControlSettingsKey,
     query: (_request: typeof SOURCE_CONTROL_SETTINGS_REQUEST, selectionId) =>
       client.query('sourceControl:settings', undefined, { serializationKey: selectionId }),
@@ -42,15 +42,15 @@ export function createSourceControlSettingsAtoms(client: typeof ApplicationClien
             )
             if (result._tag === 'Failure')
               return { ok: false, message: failureMessage(result.failure) } satisfies SourceControlSettingsCommandResult
-            get.registry.set(settingsQuery.refreshAtom, undefined)
+            get.registry.set(settingsSlot.refreshAtom, undefined)
             return { ok: true, settings: result.success } satisfies SourceControlSettingsCommandResult
           }),
         ),
       mutation,
     )
 
-  return { settingsQuery, updateSourceControlSettings }
+  return { settingsSlot, updateSourceControlSettings }
 }
 
-export const { settingsQuery: sourceControlSettingsQuery, updateSourceControlSettings } =
+export const { settingsSlot: sourceControlSettingsSlot, updateSourceControlSettings } =
   createSourceControlSettingsAtoms()

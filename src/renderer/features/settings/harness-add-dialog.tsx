@@ -57,6 +57,7 @@ import { WizardConfigFields, WizardEnvironmentEditor, WizardField } from './harn
 import { focusAfterWizardSwap } from './harness-wizard-focus'
 import { useReleaseUnusedAcpAgent } from './use-add-harness-wizard-effects'
 import { useAcpRegistryUninstallStore, useHarnessAuthStore, useHarnessInstancesStore } from './use-settings-store'
+import { remoteData } from '@/renderer/platform/lib/remote'
 
 const LOCAL_ARGS_INPUT_ID = 'add-harness-command-args'
 const FEATURED_DRIVERS = wizardFeaturedDrivers()
@@ -164,7 +165,7 @@ function AddHarnessWizard({
   const { settings, instances, idsInUse: reservedIds, create, upsert } = useHarnessInstancesStore()
   const uninstallAgent = useAcpRegistryUninstallStore()
   const { openExternal } = useNativeStore()
-  const encryptionAvailable = settings.data?.encryptionAvailable ?? false
+  const encryptionAvailable = remoteData(settings)?.encryptionAvailable ?? false
   const saving = useAction()
 
   const [step, setStep] = useState(PROVIDER_STEP)

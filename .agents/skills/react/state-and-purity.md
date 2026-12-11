@@ -58,7 +58,7 @@ type Save = { kind: 'idle' } | { kind: 'saving' } | { kind: 'failed'; message: s
 const [save, setSave] = useState<Save>({ kind: 'idle' })
 const isSaving = save.kind === 'saving'
 ```
-For remote data the store hook already returns a `QuerySnapshot` (`status`, `data`, `error`) or an `AsyncResult`; branch on it, never rebuild `isLoading` in state. Exhaustive switch: `const _never: never = save` in `default`.
+For remote data the store hook already returns a `Remote<V>` (`Loading | Ready | Failed`) or an `AsyncResult`; branch on it, never rebuild `isLoading` in state. Exhaustive switch: `const _never: never = save` in `default`.
 Lint: none, check by hand.
 
 **Store ids, not object copies.**
@@ -201,7 +201,7 @@ Copy before changing. Don't mutate an object after putting it in JSX; build a se
 Lint: `react-hooks/immutability`.
 
 **Rules of Hooks.**
-Hooks only at the top level of components and `use*` functions, before any early return; never in conditions, loops, callbacks, `try`, or module scope. Put the condition inside the hook or in the argument (`useRemoteQuery(slot, enabled ? request : null, key)`). Need state per item: extract a component. `use()` is the one hook that may be conditional (not inside `try`). Never pass a hook as a value or prop.
+Hooks only at the top level of components and `use*` functions, before any early return; never in conditions, loops, callbacks, `try`, or module scope. Put the condition inside the hook or in the argument (`useRemote(slot, enabled ? request : null)`). Need state per item: extract a component. `use()` is the one hook that may be conditional (not inside `try`). Never pass a hook as a value or prop.
 Lint: `react-hooks/rules-of-hooks`.
 
 ## 6. Refs

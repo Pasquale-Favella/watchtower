@@ -1,10 +1,11 @@
 import { ExternalLink, ShieldAlert, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { QueryErrorNotice } from '@/renderer/components/blocks/QueryErrorNotice'
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { useSettingsGeneralStore } from '@/renderer/features/settings/use-settings-store'
+import { remoteData } from '@/renderer/platform/lib/remote'
 import { DEFAULT_PERIOD_OPTIONS } from '@/renderer/platform/lib/settings-constants'
 import { CADENCE_UI_OPTIONS } from '@/renderer/platform/lib/shell'
 
@@ -24,11 +25,11 @@ export function AnalyticsPane(): React.JSX.Element {
     cadenceError,
     currencyError,
     openSystemSettings,
-    settingsInfo: settingsInfoQuery,
+    settingsInfo: settingsInfoRemote,
   } = useSettingsGeneralStore()
   const [fdaDismissed, setFdaDismissed] = useState(false)
   const [fdaError, setFdaError] = useState<string | null>(null)
-  const { data: settingsInfo, error: settingsInfoError } = settingsInfoQuery
+  const settingsInfo = remoteData(settingsInfoRemote)
 
   function choosePeriod(value: string): void {
     setPreferences({ defaultPeriod: value as typeof preferences.defaultPeriod })
@@ -72,7 +73,7 @@ export function AnalyticsPane(): React.JSX.Element {
           </button>
         </div>
       )}
-      <QueryErrorNotice error={settingsInfoError} hasData={settingsInfo !== null} />
+      <RemoteNotice remote={settingsInfoRemote} />
 
       <div className="flex flex-col gap-2">
         <p className="text-muted-foreground text-[10.5px] font-semibold tracking-[0.05em] uppercase">Display</p>

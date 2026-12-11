@@ -71,7 +71,7 @@ const applicationCompareQuery = createCompareQuery(ApplicationClient.runtime, (s
 )
 
 export function createCompareAtoms(query: CompareQuery = applicationCompareQuery) {
-  const compareQuery = createRpcQuerySlot({
+  const compareSlot = createRpcQuerySlot({
     key: compareRequestKey,
     query,
   })
@@ -80,7 +80,7 @@ export function createCompareAtoms(query: CompareQuery = applicationCompareQuery
   /** The user's pick, corrected against the models the loaded payload offers. Nothing is written back to the pick. */
   const effectiveCompareSelectionAtom = Atom.readable(get => {
     const selection = get(compareSelectionAtom)
-    const payload = Option.getOrNull(AsyncResult.value(get(compareQuery.resultAtom)))
+    const payload = Option.getOrNull(AsyncResult.value(get(compareSlot.resultAtom)))
     return pairToSelect(payload?.models, selection ?? pairFromPayload(payload)) ?? selection
   }).pipe(Atom.withEquality(samePair))
   /**
@@ -91,10 +91,10 @@ export function createCompareAtoms(query: CompareQuery = applicationCompareQuery
     const scope = get(overviewScopeAtom)
     const pair =
       get(effectiveCompareSelectionAtom) ??
-      pairFromPayload(Option.getOrNull(AsyncResult.value(get.once(compareQuery.resultAtom))))
+      pairFromPayload(Option.getOrNull(AsyncResult.value(get.once(compareSlot.resultAtom))))
     return pair === undefined ? { scope } : { scope, pair }
   }).pipe(Atom.withEquality<CompareRequest>((a, b) => compareRequestKey(a) === compareRequestKey(b)))
-  return { compareQuery, compareSelectionAtom, compareRequestAtom }
+  return { compareSlot, compareSelectionAtom, compareRequestAtom }
 }
 
-export const { compareQuery, compareSelectionAtom, compareRequestAtom } = createCompareAtoms()
+export const { compareSlot, compareSelectionAtom, compareRequestAtom } = createCompareAtoms()

@@ -4,7 +4,7 @@ import { useCallback, useContext, useEffect, useMemo } from 'react'
 
 import {
   acpRegistrySearchKey,
-  acpRegistrySearchQuery,
+  acpRegistrySearchSlot,
   prepareAcpAgent,
   uninstallAcpAgent,
 } from '@/renderer/features/settings/acp-registry-atoms'
@@ -19,14 +19,14 @@ import {
   clearDataAtom,
   getMcpConnectionAtom,
   MCP_STATUS_REQUEST,
-  mcpStatusQuery,
+  mcpStatusSlot,
   openSystemSettingsAtom,
   PROVIDERS_REQUEST,
-  providersQuery,
+  providersSlot,
   regenerateMcpTokenAtom,
   setMcpStartupModeAtom,
   SETTINGS_INFO_REQUEST,
-  settingsInfoQuery,
+  settingsInfoSlot,
 } from '@/renderer/features/settings/capability-atoms'
 import {
   exportMachineAtom,
@@ -40,7 +40,7 @@ import {
   cancelHarnessAuth,
   completeHarnessAuth,
   harnessAuthKey,
-  harnessAuthStateQuery,
+  harnessAuthStateSlot,
   logoutHarnessAuth,
   respondHarnessAuth,
   startHarnessAuth,
@@ -48,7 +48,7 @@ import {
 import {
   cancelHarnessInstall,
   harnessInstallKey,
-  harnessInstallStateQuery,
+  harnessInstallStateSlot,
   removeHarnessInstall,
   startHarnessInstall,
 } from '@/renderer/features/settings/harness-install-atoms'
@@ -59,13 +59,14 @@ import {
   selectHarnessInstances,
   upsertHarnessInstance,
 } from '@/renderer/features/settings/harness-instances-atoms'
-import { HARNESS_SETTINGS_REQUEST, harnessSettingsQuery } from '@/renderer/features/harnesses/public'
+import { HARNESS_SETTINGS_REQUEST, harnessSettingsSlot } from '@/renderer/features/harnesses/public'
 import { useHarnessSettingsStore } from '@/renderer/features/harnesses/public'
 import { preferencesAtom, setPreferencesAtom } from '@/renderer/platform/atoms/preferences-atoms'
 import { useWorkspaceConnectionCatalog, useWorkspaceConnections } from '@/renderer/features/workspace/public'
 import { connectionForInstance } from '@/renderer/features/workspace/public'
 import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms'
-import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { pinWindowAtom, querySnapshot, useRemote, useRemoteQuery } from '@/renderer/platform/hooks/use-remote-query'
+import { remoteData, remoteNonNull } from '@/renderer/platform/lib/remote'
 import type {
   AcpRegistryPrepareInput,
   AcpRegistrySearchInput,
@@ -105,17 +106,17 @@ export function useSettingsGeneralStore() {
     cadenceError,
     currencyError,
     openSystemSettings: useAtomSet(openSystemSettingsAtom, { mode: 'promise' }),
-    settingsInfo: useRemoteQuery(settingsInfoQuery, SETTINGS_INFO_REQUEST, () => 'settings-info'),
+    settingsInfo: useRemote(settingsInfoSlot, SETTINGS_INFO_REQUEST),
   }
 }
 
 export function useSettingsProvidersStore() {
-  return useRemoteQuery(providersQuery, PROVIDERS_REQUEST, () => 'providers')
+  return remoteNonNull(useRemote(providersSlot, PROVIDERS_REQUEST))
 }
 
 export function useSettingsPrivacyStore() {
   return {
-    info: useRemoteQuery(settingsInfoQuery, SETTINGS_INFO_REQUEST, () => 'settings-info'),
+    info: useRemote(settingsInfoSlot, SETTINGS_INFO_REQUEST),
     clearData: useAtomSet(clearDataAtom, { mode: 'promise' }),
   }
 }
@@ -149,7 +150,7 @@ export function useSettingsMcpStore() {
   const resetConnection = useAtomSet(getMcpConnectionAtom)
   const clearConnection = useCallback(() => resetConnection(Atom.Reset), [resetConnection])
   return {
-    status: useRemoteQuery(mcpStatusQuery, MCP_STATUS_REQUEST, () => 'mcp-status'),
+    status: useRemoteQuery(mcpStatusSlot, MCP_STATUS_REQUEST, () => 'mcp-status'),
     setStartupMode: useAtomSet(setMcpStartupModeAtom, { mode: 'promise' }),
     getConnection: useAtomSet(getMcpConnectionAtom, { mode: 'promise' }),
     clearConnection,
@@ -191,7 +192,8 @@ export function useAutomaticUpdateChecksStore() {
  *  (ADR 0049). Commands resolve `{ ok, settings }` or `{ ok: false, message }`; writes may overlap. */
 export function useHarnessInstancesStore() {
   const registry = useContext(RegistryContext)
-  const settings = useRemoteQuery(harnessSettingsQuery, HARNESS_SETTINGS_REQUEST, () => 'harness-settings')
+  const settings = useRemote(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST)
+  const view = remoteData(settings)
   const create = useCallback(
     (instanceId: HarnessInstanceId, instance: HarnessInstanceConfig) =>
       createHarnessInstance(registry, instanceId, instance),
@@ -206,9 +208,9 @@ export function useHarnessInstancesStore() {
   return {
     settings,
     /** Null while loading. */
-    instances: selectHarnessInstances(settings.data),
+    instances: selectHarnessInstances(view),
     /** Ids a new instance must not take (for `deriveAvailableInstanceId`). */
-    idsInUse: harnessInstanceIdsInUse(settings.data),
+    idsInUse: harnessInstanceIdsInUse(view),
     create,
     upsert,
     remove,
@@ -220,10 +222,10 @@ export function useAcpRegistryStore(request: AcpRegistrySearchInput | null) {
   const registry = useContext(RegistryContext)
   const prepare = useCallback((input: AcpRegistryPrepareInput) => prepareAcpAgent(registry, input), [registry])
   const uninstall = useCallback((input: AcpRegistryUninstallInput) => uninstallAcpAgent(registry, input), [registry])
-  const reload = useAtomSet(acpRegistrySearchQuery.refreshAtom)
+  const reload = useAtomSet(acpRegistrySearchSlot.refreshAtom)
   const refresh = useCallback(() => reload(), [reload])
   return {
-    search: useRemoteQuery(acpRegistrySearchQuery, request, acpRegistrySearchKey),
+    search: useRemoteQuery(acpRegistrySearchSlot, request, acpRegistrySearchKey),
     /** Re-runs the current search, so a failed one can be retried. */
     refresh,
     prepare,
@@ -252,9 +254,9 @@ export function useHarnessInstallStore(driver: HarnessDriver | null) {
     (input: { readonly driver: HarnessDriver }) => removeHarnessInstall(registry, input),
     [registry],
   )
-  const reload = useAtomSet(harnessInstallStateQuery.refreshAtom)
+  const reload = useAtomSet(harnessInstallStateSlot.refreshAtom)
   const refresh = useCallback(() => reload(), [reload])
-  return { state: useRemoteQuery(harnessInstallStateQuery, request, harnessInstallKey), refresh, start, cancel, remove }
+  return { state: useRemoteQuery(harnessInstallStateSlot, request, harnessInstallKey), refresh, start, cancel, remove }
 }
 
 /** Sign-in of one Harness Instance and its commands. The renderer never receives a secret back. */
@@ -272,10 +274,10 @@ export function useHarnessAuthStore(instanceId: HarnessInstanceId | null) {
     (input: { readonly instanceId: HarnessInstanceId }) => logoutHarnessAuth(registry, input),
     [registry],
   )
-  const reload = useAtomSet(harnessAuthStateQuery.refreshAtom)
+  const reload = useAtomSet(harnessAuthStateSlot.refreshAtom)
   const refresh = useCallback(() => reload(), [reload])
   return {
-    state: useRemoteQuery(harnessAuthStateQuery, request, harnessAuthKey),
+    state: useRemoteQuery(harnessAuthStateSlot, request, harnessAuthKey),
     /** Re-runs the state query, so a failed load can be retried. */
     refresh,
     start,
