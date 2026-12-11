@@ -190,7 +190,7 @@ describe('workspace migrations', () => {
           status: 'pending',
           attempts: 0,
           available_at: 0,
-          dedupe_key: 'delegation.wake:dlg-a',
+          dedupe_key: 'delegation.wake:dlg-a:2026-01-04T00:00:00.000Z',
         },
         {
           id: 2,
@@ -199,7 +199,7 @@ describe('workspace migrations', () => {
           status: 'pending',
           attempts: 0,
           available_at: 0,
-          dedupe_key: 'delegation.wake:dlg-b',
+          dedupe_key: 'delegation.wake:dlg-b:2026-01-03T00:00:00.000Z',
         },
       ])
     })

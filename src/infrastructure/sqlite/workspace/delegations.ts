@@ -86,12 +86,16 @@ export function makeDelegations(
   const { sql, guard } = ctx
   const { lookupReceipt, enqueueOutboxEffect } = deps
 
-  /** One pending wake entry per Delegation; the handler reads the record, so a later request adds nothing. */
+  /**
+   * One pending wake entry per settlement. A resumed Delegation settles again and owes a new wake, so the key names the
+   * settlement: a pending entry of an earlier settlement (waiting for a retry) never swallows it. The handler drops an
+   * entry whose settlement was replaced, and a repeat request for the same settlement adds nothing.
+   */
   const enqueueWake = (delegationId: string, settledAt: string, occurredAt: string) =>
     enqueueOutboxEffect(
       { _tag: 'delegation.wake', delegationId: delegationId as DelegationRecord['id'], settledAt },
       occurredAt,
-      `delegation.wake:${delegationId}`,
+      `delegation.wake:${delegationId}:${settledAt}`,
     )
 
   // Delegation rows keep hot columns (status, wake state, settlement) in step with the decoded payload.

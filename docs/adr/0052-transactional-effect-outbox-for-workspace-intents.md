@@ -78,7 +78,10 @@ available_at <= now`, oldest first, at most 100) for its owner epoch in one stat
 
 - **Moved:** the delegation wake. `settleDelegation` takes the wake decision (`wakeState: pending | disposed`, made
   under the Delegation lock) and enqueues `delegation.wake { delegationId, settledAt }` with the settlement. The handler
-  (`DelegationCoordinator.deliverWake`) queues the wake follow-up if the wake is still owed by that settlement.
+  (`DelegationCoordinator.deliverWake`) queues the wake follow-up if the wake is still owed by that settlement. The
+  dedupe key names the settlement (`delegation.wake:<delegationId>:<settledAt>`): a resumed Delegation settles again
+  and owes a new wake, which an entry of the earlier settlement still pending for a retry must not swallow; that older
+  entry later finds its settlement replaced and settles `done` without queueing anything.
   Recovery of a promoted wake Run that never launched enqueues the entry again. Migration 020 copies wakes still
   pending into the outbox, so the coordinator's recovery no longer replays wakes (`listDueDelegationWakes` had no caller left and was
   removed in workspace worker protocol 22). `wake_state` stays the domain view.
