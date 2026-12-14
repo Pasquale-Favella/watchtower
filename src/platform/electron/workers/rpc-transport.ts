@@ -2,11 +2,14 @@ import type { Worker } from 'node:worker_threads'
 
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import { RpcClient } from 'effect/rpc'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
+import * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 
 import {
@@ -35,10 +38,10 @@ type WorkerRpcClientFacade = {
 export type WorkerRpcClient = WorkerRpcClientFacade
 
 export interface WorkerRpcTransport {
-  readonly ready: Promise<void>
+  /** Succeeds once the event subscription barrier and the worker's readiness
+   * acknowledgement have both been applied; fails with the generation failure. */
+  readonly ready: Effect.Effect<void, WorkerRpcError>
   readonly client: WorkerRpcClient
-  /** Close the RPC scope. The owner retains native Worker termination policy. */
-  close(): Promise<void>
 }
 
 export interface OpenWorkerRpcTransportOptions {
@@ -46,21 +49,9 @@ export interface OpenWorkerRpcTransportOptions {
   readonly onFailure: (error: WorkerRpcError) => void
 }
 
-interface DeferredPromise<A> {
-  readonly promise: Promise<A>
-  readonly resolve: (value: A) => void
-  readonly reject: (cause: unknown) => void
-}
-
-function deferred<A>(): DeferredPromise<A> {
-  let resolve!: (value: A) => void
-  let reject!: (cause: unknown) => void
-  const promise = new Promise<A>((done, fail) => {
-    resolve = done
-    reject = fail
-  })
-  promise.catch(() => {})
-  return { promise, resolve, reject }
+interface AppliedWaiter {
+  readonly sequence: number
+  readonly resume: (effect: Effect.Effect<undefined, WorkerRpcError>) => void
 }
 
 function workerFailure(code: WorkerRpcError['code']): WorkerRpcError {
@@ -81,28 +72,31 @@ const protocolLayer = (worker: Worker) =>
   workerRpcProtocolLayer(worker, { concurrency: WORKER_REQUEST_CAPACITY + 3, owner: 'db-worker' })
 
 /** Adapt one supervisor-owned native Worker to the typed db-worker contract.
- * This function never constructs, replaces, or terminates a native Worker. */
-export async function openWorkerRpcTransport(
+ * Succeeds once the typed client exists; `ready` then reports the readiness
+ * handshake. The transport lives in the caller's scope: closing it interrupts
+ * the event consumer and closes the RPC protocol. A generation failure (native
+ * `error`/`exit`, a broken event stream, a failed handshake) is reported once
+ * through `onFailure` and closes the protocol at once. This function never
+ * constructs, replaces, or terminates a native Worker. */
+export const openWorkerRpcTransport = Effect.fnUntraced(function* (
   worker: Worker,
   options: OpenWorkerRpcTransportOptions,
-): Promise<WorkerRpcTransport> {
-  const startup = deferred<{ client: WorkerRpcClient; fiber: Fiber.Fiber<void, unknown> }>()
-  const ready = deferred<undefined>()
-  const eventBarrier = deferred<undefined>()
-  const stop = deferred<undefined>()
-  const applied = new Set<{
-    readonly sequence: number
-    readonly resume: (effect: Effect.Effect<undefined, WorkerRpcError>) => void
-  }>()
+) {
+  const scope = yield* Effect.scope
+  const startup = Deferred.makeUnsafe<WorkerRpcClient, WorkerRpcError>()
+  const ready = Deferred.makeUnsafe<undefined, WorkerRpcError>()
+  const eventBarrier = Deferred.makeUnsafe<undefined, WorkerRpcError>()
+  /** Completed by a generation failure or by closing the transport: ends the
+   * generation fiber, whose scope owns the protocol and the raw client. */
+  const stop = Deferred.makeUnsafe<undefined>()
+  const applied = new Set<AppliedWaiter>()
 
-  let fiber: Fiber.Fiber<void, unknown> | null = null
-  let client: WorkerRpcClient | null = null
   let appliedSequence = -1
   let generationFailure: WorkerRpcError | null = null
   let eventBarrierReady = false
+  let readySettled = false
   let closing = false
   let failureReported = false
-  let closePromise: Promise<void> | null = null
 
   const settleApplied = (): void => {
     for (const waiter of applied) {
@@ -117,13 +111,12 @@ export async function openWorkerRpcTransport(
     applied.clear()
   }
 
+  /** Synchronous, so the native Worker callbacks can call it too. */
   const failGeneration = (error: WorkerRpcError): void => {
     if (closing || generationFailure) return
     generationFailure = error
-    if (!client) startup.reject(error)
-    eventBarrier.reject(error)
-    ready.reject(error)
-    failWaiters(error)
+    // Report before completing the deferreds: a waiter they resume may run
+    // synchronously and must already see the failure reported.
     if (!failureReported) {
       failureReported = true
       try {
@@ -132,11 +125,14 @@ export async function openWorkerRpcTransport(
         // Reporting cannot interfere with worker scope cleanup.
       }
     }
-    stop.resolve(undefined)
-    // The native Worker callback is the imperative edge that interrupts this scoped generation.
-    // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- the native Worker callback is the imperative edge that interrupts the scoped generation.
-    if (fiber) void Effect.runPromise(Fiber.interrupt(fiber)).catch(() => {})
+    Deferred.doneUnsafe(startup, Exit.fail(error))
+    Deferred.doneUnsafe(eventBarrier, Exit.fail(error))
+    Deferred.doneUnsafe(ready, Exit.fail(error))
+    failWaiters(error)
+    Deferred.doneUnsafe(stop, Exit.succeed(undefined))
   }
+
+  const lostWorker = (): WorkerRpcError => workerFailure(readySettled ? 'unavailable' : 'initialization-failed')
 
   const waitApplied = (sequence: number): Effect.Effect<undefined, WorkerRpcError> =>
     Effect.callback<undefined, WorkerRpcError>((resume, signal) => {
@@ -158,153 +154,118 @@ export async function openWorkerRpcTransport(
       return Effect.sync(remove)
     })
 
-  const awaitReady = Effect.tryPromise({
-    try: () => ready.promise,
-    catch: cause => (cause instanceof WorkerRpcError ? cause : workerFailure('unavailable')),
-  })
-
-  const onError = (): void => failGeneration(workerFailure(readySettled ? 'unavailable' : 'initialization-failed'))
+  const onError = (): void => failGeneration(lostWorker())
   const onExit = (): void => {
-    if (!closing) failGeneration(workerFailure(readySettled ? 'unavailable' : 'initialization-failed'))
+    if (!closing) failGeneration(lostWorker())
   }
-  let readySettled = false
+  const detach = Effect.sync(() => {
+    worker.off('error', onError)
+    worker.off('exit', onExit)
+  })
   worker.on('error', onError)
   worker.on('exit', onExit)
+  yield* Scope.addFinalizer(scope, detach)
 
-  const program = Effect.scoped(
-    Effect.gen(function* () {
-      const protocol = yield* Layer.build(protocolLayer(worker))
-      const rawClient = yield* RpcClient.make(WorkerRpcGroup).pipe(
-        Effect.provideService(RpcClient.Protocol, Context.get(protocol, RpcClient.Protocol)),
-      )
+  const generation = Effect.gen(function* () {
+    const protocol = yield* Layer.build(protocolLayer(worker))
+    const rawClient = yield* RpcClient.make(WorkerRpcGroup).pipe(
+      Effect.provideService(RpcClient.Protocol, Context.get(protocol, RpcClient.Protocol)),
+    )
 
-      const wrapped = new Proxy({} as WorkerRpcClient, {
-        get(_target, key: string) {
-          const call = rawClient[key as keyof GeneratedWorkerRpcClient]
-          if (typeof call !== 'function' || key === 'worker:events' || key === 'worker:ready') return undefined
-          return (...args: ReadonlyArray<unknown>) =>
-            Effect.flatMap(awaitReady, () => {
-              const operation = call as (
-                ...input: ReadonlyArray<unknown>
-              ) => Effect.Effect<WorkerRpcSuccess<unknown>, RpcClientError | WorkerRpcError>
-              const request = Effect.suspend(() => operation(...args)).pipe(
-                Effect.catch(error =>
-                  error instanceof WorkerRpcError && error.eventSequence !== undefined
-                    ? Effect.flatMap(waitApplied(error.eventSequence), () => Effect.fail(error))
-                    : Effect.fail(error),
-                ),
-              )
-              return Effect.flatMap(request, result => Effect.as(waitApplied(result.eventSequence), result.value))
-            })
-        },
-      })
-      client = wrapped
-      startup.resolve({ client: wrapped, fiber: Fiber.getCurrent() as Fiber.Fiber<void, unknown> })
+    const client = new Proxy({} as WorkerRpcClient, {
+      get(_target, key: string) {
+        const call = rawClient[key as keyof GeneratedWorkerRpcClient]
+        if (typeof call !== 'function' || key === 'worker:events' || key === 'worker:ready') return undefined
+        return (...args: ReadonlyArray<unknown>) =>
+          Effect.flatMap(Deferred.await(ready), () => {
+            const operation = call as (
+              ...input: ReadonlyArray<unknown>
+            ) => Effect.Effect<WorkerRpcSuccess<unknown>, RpcClientError | WorkerRpcError>
+            const request = Effect.suspend(() => operation(...args)).pipe(
+              Effect.catch(error =>
+                error instanceof WorkerRpcError && error.eventSequence !== undefined
+                  ? Effect.flatMap(waitApplied(error.eventSequence), () => Effect.fail(error))
+                  : Effect.fail(error),
+              ),
+            )
+            return Effect.flatMap(request, result => Effect.as(waitApplied(result.eventSequence), result.value))
+          })
+      },
+    })
+    yield* Deferred.succeed(startup, client)
 
-      const eventStream = rawClient['worker:events'](undefined)
-      const consumeEvents = Effect.gen(function* () {
-        yield* eventStream.pipe(
-          Stream.runForEach(event =>
-            Effect.suspend(() => {
-              if (!eventBarrierReady) {
-                if (event.sequence !== 0 || event.event.event !== 'worker:events-ready')
-                  return Effect.fail(workerFailure('unavailable'))
-                eventBarrierReady = true
-                appliedSequence = 0
-                settleApplied()
-                eventBarrier.resolve(undefined)
-                return Effect.succeed(undefined)
-              }
-              if (event.sequence !== appliedSequence + 1 || event.event.event === 'worker:events-ready')
-                return Effect.fail(workerFailure('unavailable'))
-              try {
-                options.onEvent(event.event)
-              } catch {
-                return Effect.fail(workerFailure('unavailable'))
-              }
-              appliedSequence = event.sequence
-              settleApplied()
-              return Effect.succeed(undefined)
-            }),
-          ),
-        )
-      }).pipe(
-        Effect.catchCause(cause => Effect.sync(() => failGeneration(safeWorkerFailure(cause, !readySettled)))),
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (!closing && !generationFailure)
-              failGeneration(workerFailure(readySettled ? 'unavailable' : 'initialization-failed'))
-          }),
-        ),
-      )
-      yield* Effect.forkChild(consumeEvents, { startImmediately: true })
-
-      yield* Effect.tryPromise({ try: () => eventBarrier.promise, catch: cause => cause })
-      const readyAck = yield* rawClient['worker:ready'](undefined)
-      yield* waitApplied(readyAck.eventSequence)
-      readySettled = true
-      ready.resolve(undefined)
-      yield* Effect.promise(() => stop.promise)
-    }).pipe(
-      // Preserve a typed readiness failure before scope teardown interrupts
-      // the event consumer and could replace it with a generic close failure.
-      Effect.catchCause(cause =>
-        Effect.sync(() => failGeneration(safeWorkerFailure(cause, !readySettled))).pipe(
-          Effect.andThen(Effect.failCause(cause)),
-        ),
+    const consumeEvents = rawClient['worker:events'](undefined).pipe(
+      Stream.runForEach(event =>
+        Effect.suspend(() => {
+          if (!eventBarrierReady) {
+            if (event.sequence !== 0 || event.event.event !== 'worker:events-ready')
+              return Effect.fail(workerFailure('unavailable'))
+            eventBarrierReady = true
+            appliedSequence = 0
+            settleApplied()
+            Deferred.doneUnsafe(eventBarrier, Exit.succeed(undefined))
+            return Effect.void
+          }
+          if (event.sequence !== appliedSequence + 1 || event.event.event === 'worker:events-ready')
+            return Effect.fail(workerFailure('unavailable'))
+          try {
+            options.onEvent(event.event)
+          } catch {
+            return Effect.fail(workerFailure('unavailable'))
+          }
+          appliedSequence = event.sequence
+          settleApplied()
+          return Effect.void
+        }),
       ),
+      Effect.catchCause(cause => Effect.sync(() => failGeneration(safeWorkerFailure(cause, !readySettled)))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (!closing && !generationFailure) failGeneration(lostWorker())
+        }),
+      ),
+    )
+    yield* Effect.forkScoped(consumeEvents, { startImmediately: true })
+
+    yield* Deferred.await(eventBarrier)
+    const readyAck = yield* rawClient['worker:ready'](undefined)
+    yield* waitApplied(readyAck.eventSequence)
+    readySettled = true
+    yield* Deferred.succeed(ready, undefined)
+    return yield* Effect.never
+  }).pipe(
+    // Preserve a typed readiness failure before scope teardown interrupts
+    // the event consumer and could replace it with a generic close failure.
+    Effect.catchCause(cause =>
+      Effect.sync(() => failGeneration(safeWorkerFailure(cause, !readySettled))).pipe(
+        Effect.andThen(Effect.failCause(cause)),
+      ),
+    ),
+    Effect.raceFirst(Deferred.await(stop)),
+    Effect.scoped,
+    Effect.onExit(exit =>
+      Effect.sync(() => {
+        if (Exit.isFailure(exit)) failGeneration(safeWorkerFailure(exit.cause, !readySettled))
+        else if (!closing && !generationFailure) failGeneration(lostWorker())
+      }),
     ),
   )
 
-  // Opening the native transport is its scoped Effect composition root.
-  // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- opening the native transport is its scoped Effect composition root.
-  fiber = Effect.runFork(program)
-  fiber.addObserver(exit => {
-    worker.off('error', onError)
-    worker.off('exit', onExit)
-    if (exit._tag === 'Failure') {
-      const error = safeWorkerFailure(exit.cause, !readySettled)
-      failGeneration(error)
-      startup.reject(error)
-    } else if (!closing && !generationFailure) {
-      const error = workerFailure(readySettled ? 'unavailable' : 'initialization-failed')
-      failGeneration(error)
-      startup.reject(error)
-    }
-  })
-
-  let exposed: { client: WorkerRpcClient; fiber: Fiber.Fiber<void, unknown> }
-  try {
-    exposed = await startup.promise
-  } catch (cause) {
-    if (fiber) {
-      // Failed opens cannot return a handle, so drain this partial scope before surfacing the error.
-      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- a failed open returns no handle, so the partial scope is drained here before the error surfaces.
-      await Effect.runPromise(Fiber.interrupt(fiber))
-      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- waits for the interrupted fiber's scoped cleanup to finish before rethrowing.
-      await Effect.runPromise(Fiber.await(fiber))
-    }
-    worker.off('error', onError)
-    worker.off('exit', onExit)
-    throw cause
-  }
-
-  const close = (): Promise<void> => {
-    if (closePromise) return closePromise
-    closePromise = (async () => {
+  const fiber = yield* Effect.forkIn(generation, scope, { startImmediately: true })
+  // Runs before the fork's own interruption: a closing transport is not a
+  // generation failure, so neither the consumer nor the native exit reports one.
+  yield* Scope.addFinalizer(
+    scope,
+    Effect.suspend(() => {
       closing = true
-      stop.resolve(undefined)
-      // `close()` is the Promise boundary exposed to the supervisor.
-      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- close() is the Promise boundary exposed to the supervisor.
-      await Effect.runPromise(Fiber.interrupt(exposed.fiber))
-      // Join scoped cleanup before allowing the supervisor to release this generation.
-      // eslint-disable-next-line watchtower-effect/no-run-outside-composition-root -- joins scoped cleanup before the supervisor releases this generation.
-      await Effect.runPromise(Fiber.await(exposed.fiber))
-      worker.off('error', onError)
-      worker.off('exit', onExit)
-    })()
-    return closePromise
-  }
+      Deferred.doneUnsafe(stop, Exit.succeed(undefined))
+      return Fiber.interrupt(fiber)
+    }),
+  )
 
-  return { ready: ready.promise, client: exposed.client, close }
-}
+  const client = yield* Deferred.await(startup).pipe(
+    // A failed open returns no handle: drain the partial generation first.
+    Effect.tapError(() => Fiber.interrupt(fiber).pipe(Effect.andThen(detach))),
+  )
+  return { ready: Deferred.await(ready), client } satisfies WorkerRpcTransport
+})

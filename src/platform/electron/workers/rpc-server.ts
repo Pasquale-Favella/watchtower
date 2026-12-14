@@ -10,10 +10,16 @@ import * as Stream from 'effect/Stream'
 
 import {
   SequencedWorkerEventSchema,
+  WorkerConfigRpcs,
+  WorkerCurrencyRpcs,
   WorkerEventSchema,
+  WorkerLifecycleRpcs,
+  WorkerQueryRpcs,
   WorkerRpcError,
   WorkerRpcGroup,
   type WorkerRpcSuccess,
+  WorkerScanRpcs,
+  WorkerSettingsRpcs,
 } from '@/shared/rpc/worker.js'
 import type { DbWorkerContext, DbWorkerEmit } from '@/platform/electron/workers/context.js'
 import type { DbWorkerEvent } from '@/platform/electron/workers/protocol.js'
@@ -278,9 +284,15 @@ export function dbWorkerRpcServerLayer(options: DbWorkerRpcServerOptions) {
   const command = <Tag extends DbWorkerTag>(tag: Tag, payload: DbWorkerPayload<Tag>) =>
     Effect.flatMap(WorkerRpcServerState, state => state.dispatch(tag, payload, 'command-failed'))
 
-  const handlers = WorkerRpcGroup.toLayer({
+  // One handler layer per service group; each `toLayer` record must name
+  // every RPC of its group, and the merged layer serves WorkerRpcGroup.
+  const lifecycle = WorkerLifecycleRpcs.toLayer({
     'worker:ready': () => Effect.flatMap(WorkerRpcServerState, state => state.ready()),
+    'worker:shutdown': payload => command('worker:shutdown', payload),
     'worker:events': () => Stream.unwrap(Effect.map(WorkerRpcServerState, state => state.events())),
+  })
+
+  const queries = WorkerQueryRpcs.toLayer({
     'store:views': payload => query('store:views', payload),
     'store:projects': payload => query('store:projects', payload),
     'store:sessions': payload => query('store:sessions', payload),
@@ -298,6 +310,11 @@ export function dbWorkerRpcServerLayer(options: DbWorkerRpcServerOptions) {
     'store:search': payload => query('store:search', payload),
     'export:csv': payload => command('export:csv', payload),
     'export:json': payload => command('export:json', payload),
+    'ledger-mcp:scope': payload => query('ledger-mcp:scope', payload),
+    'ledger-mcp:calls': payload => query('ledger-mcp:calls', payload),
+  })
+
+  const config = WorkerConfigRpcs.toLayer({
     'skills:dismiss': payload => command('skills:dismiss', payload),
     'models:addAlias': payload => command('models:addAlias', payload),
     'models:getAliases': payload => query('models:getAliases', payload),
@@ -307,22 +324,30 @@ export function dbWorkerRpcServerLayer(options: DbWorkerRpcServerOptions) {
     'models:setPrice': payload => command('models:setPrice', payload),
     'ledger-mcp:startup:get': payload => query('ledger-mcp:startup:get', payload),
     'ledger-mcp:startup:set': payload => command('ledger-mcp:startup:set', payload),
-    'ledger-mcp:scope': payload => query('ledger-mcp:scope', payload),
-    'ledger-mcp:calls': payload => query('ledger-mcp:calls', payload),
+    'cadence:get': payload => query('cadence:get', payload),
+    'cadence:set': payload => command('cadence:set', payload),
+  })
+
+  const scan = WorkerScanRpcs.toLayer({
     'scan:start': payload => command('scan:start', payload),
     'scan:active': payload => query('scan:active', payload),
     'scan:abort': payload => command('scan:abort', payload),
-    'worker:shutdown': payload => command('worker:shutdown', payload),
-    'cadence:get': payload => query('cadence:get', payload),
-    'cadence:set': payload => command('cadence:set', payload),
     'store:status': payload => query('store:status', payload),
+  })
+
+  const settings = WorkerSettingsRpcs.toLayer({
     'settings:info': payload => query('settings:info', payload),
     'settings:clear': payload => command('settings:clear', payload),
     'pricing:refresh': payload => command('pricing:refresh', payload),
+  })
+
+  const currency = WorkerCurrencyRpcs.toLayer({
     'currency:get': payload => query('currency:get', payload),
     'currency:set': payload => command('currency:set', payload),
     'currency:list': payload => query('currency:list', payload),
   })
+
+  const handlers = Layer.mergeAll(lifecycle, queries, config, scan, settings, currency)
 
   return handlers.pipe(Layer.provide(stateLayer))
 }

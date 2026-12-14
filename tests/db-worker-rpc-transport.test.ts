@@ -10,13 +10,14 @@ import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Scope from 'effect/Scope'
 import { build } from 'esbuild'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll } from 'vitest'
 
 import { DbWorkerClient } from '../src/platform/electron/workers/client.js'
 import { openWorkerRpcTransport } from '../src/platform/electron/workers/rpc-transport.js'
 import { acquireLedgerMcp } from '../src/platform/mcp/ledger-endpoint.js'
 import { createLedgerMcpQueries } from '../src/platform/mcp/query-api.js'
 import { WORKER_REQUEST_CAPACITY, type WorkerEvent, WorkerRpcError } from '../src/shared/rpc/worker.js'
+import { describe, expect, it } from './support/effect.js'
 
 let fixtureDir = ''
 let runnerPath = ''
@@ -44,168 +45,195 @@ interface Fixture {
   readonly counters: Int32Array
 }
 
-const makeFixture = (options: { readonly failReady?: boolean; readonly blockCommit?: boolean } = {}): Fixture => {
-  const counters = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
-  const worker = new Worker(runnerPath, {
-    workerData: { counters: counters.buffer, ...options },
+/** A fixture worker owned by the test scope; its release terminates the thread. */
+const makeFixture = (options: { readonly failReady?: boolean; readonly blockCommit?: boolean } = {}) =>
+  Effect.acquireRelease(
+    Effect.sync((): Fixture => {
+      const counters = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+      const worker = new Worker(runnerPath, {
+        workerData: { counters: counters.buffer, ...options },
+      })
+      return { worker, counters }
+    }),
+    ({ worker }) => Effect.promise(() => worker.terminate()),
+  )
+
+/** Atomics.waitAsync (ES2024); the test tsconfig targets the ES2023 library. */
+const waitAsync = (
+  Atomics as typeof Atomics & {
+    waitAsync(
+      typedArray: Int32Array,
+      index: number,
+      value: number,
+    ): { readonly async: false; readonly value: string } | { readonly async: true; readonly value: Promise<string> }
+  }
+).waitAsync
+
+/** Waits until the fixture's counter reads `expected`; the fixture notifies on every change. */
+const awaitCounter = (counter: Int32Array, expected: number) =>
+  Effect.promise(async () => {
+    for (let current = Atomics.load(counter, 0); current !== expected; current = Atomics.load(counter, 0)) {
+      const waited = waitAsync(counter, 0, current)
+      if (waited.async) await waited.value
+    }
   })
-  return { worker, counters }
-}
 
-const waitForCounter = async (counter: Int32Array, expected: number, timeoutMs = 2_000): Promise<void> => {
-  const deadline = Date.now() + timeoutMs
-  while (Atomics.load(counter, 0) !== expected && Date.now() < deadline)
-    await new Promise(resolve => setTimeout(resolve, 5))
-  expect(Atomics.load(counter, 0)).toBe(expected)
-}
-
-const waitForExit = (worker: Worker): Promise<void> =>
-  worker.threadId === -1 ? Promise.resolve() : new Promise(resolve => worker.once('exit', () => resolve()))
+const awaitExit = (worker: Worker) =>
+  Effect.callback<undefined>(resume => {
+    if (worker.threadId === -1) return resume(Effect.succeed(undefined))
+    worker.once('exit', () => resume(Effect.succeed(undefined)))
+  })
 
 describe('supervisor-owned worker RPC transport', () => {
-  it('interrupts an admitted ledger query in the worker when its MCP endpoint closes', async () => {
-    const counters = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
-    const worker = new DbWorkerClient(
-      { dbPath: 'unused', dataDir: fixtureDir, cacheDir: fixtureDir },
-      runnerPath,
-      (script, data) => new Worker(script, { workerData: { ...data, counters: counters.buffer } }),
-    )
-    const scope = Scope.makeUnsafe()
-    const client = new Client({ name: 'ledger-cancellation-test', version: '1.0.0' })
-    try {
-      await worker.ready
-      const endpoint = await Effect.runPromise(
-        Scope.provide(scope)(acquireLedgerMcp(createLedgerMcpQueries(worker), Effect.runPromise)),
-      )
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL(endpoint.url), {
-          requestInit: { headers: { Authorization: `Bearer ${endpoint.token}` } },
-        }),
-      )
-      const pending = client.callTool({ name: 'ledger_scope' })
-      void pending.catch(() => {})
-      await waitForCounter(counters, 1)
+  it.live(
+    'interrupts an admitted ledger query in the worker when its MCP endpoint closes',
+    () =>
+      Effect.gen(function* () {
+        const counters = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+        const worker = new DbWorkerClient(
+          { dbPath: 'unused', dataDir: fixtureDir, cacheDir: fixtureDir },
+          runnerPath,
+          (script, data) => new Worker(script, { workerData: { ...data, counters: counters.buffer } }),
+        )
+        yield* Effect.addFinalizer(() => Effect.promise(() => worker.shutdown()))
+        const client = new Client({ name: 'ledger-cancellation-test', version: '1.0.0' })
+        yield* Effect.addFinalizer(() => Effect.promise(() => client.close()))
+        const endpointScope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(endpointScope, Exit.void))
 
-      await Effect.runPromise(Scope.close(scope, Exit.void))
-      await waitForCounter(counters, 2)
-      await expect(worker.call({ tag: 'scan:active', payload: undefined })).resolves.toBe(false)
-    } finally {
-      await Effect.runPromise(Scope.close(scope, Exit.void))
-      await client.close()
-      await worker.shutdown()
-    }
-  }, 10_000)
-
-  it('waits for the event subscription barrier and applies event watermarks before returning unary results', async () => {
-    const fixture = makeFixture()
-    const events: Array<WorkerEvent> = []
-    const transport = await openWorkerRpcTransport(fixture.worker, {
-      onEvent: event => events.push(event),
-      onFailure: () => {},
-    })
-
-    try {
-      await transport.ready
-      expect(events).toEqual([])
-
-      let applied = false
-      const transportWithObserver = await Effect.runPromise(
-        transport.client['models:addAlias']({ model: 'friendly-name', aliasOf: 'provider/model' }).pipe(
-          Effect.tap(() => Effect.sync(() => (applied = events.some(event => event.event === 'config:changed')))),
-        ),
-      )
-      expect(transportWithObserver).toEqual({ ok: true })
-      expect(applied).toBe(true)
-      expect(events).toEqual([{ event: 'config:changed' }])
-    } finally {
-      if (fixture.worker.threadId !== -1) {
-        await Effect.runPromise(transport.client['worker:shutdown'](undefined)).catch(() => {})
-      }
-      await transport.close()
-      await waitForExit(fixture.worker)
-    }
-  }, 10_000)
-
-  it('keeps a pending committed command failed after disconnect without replaying it or spawning a replacement', async () => {
-    const fixture = makeFixture({ blockCommit: true })
-    const failures: Array<WorkerRpcError> = []
-    const transport = await openWorkerRpcTransport(fixture.worker, {
-      onEvent: () => {},
-      onFailure: error => failures.push(error),
-    })
-    await transport.ready
-
-    const pending = Effect.runPromise(
-      transport.client['models:addAlias']({ model: 'friendly-name', aliasOf: 'provider/model' }),
-    ).then(
-      () => 'success',
-      () => 'failure',
-    )
-
-    try {
-      await waitForCounter(fixture.counters, 1)
-      await fixture.worker.terminate()
-      await waitForExit(fixture.worker)
-      await expect(pending).resolves.toBe('failure')
-      await new Promise(resolve => setTimeout(resolve, 1_100))
-
-      expect(Atomics.load(fixture.counters, 0)).toBe(1)
-      expect(failures).toHaveLength(1)
-      expect(failures[0]).toBeInstanceOf(WorkerRpcError)
-      expect(failures[0]?.code).toBe('unavailable')
-    } finally {
-      await transport.close()
-      if (fixture.worker.threadId !== -1) await fixture.worker.terminate()
-    }
-  }, 10_000)
-
-  it('preserves a specific readiness error while its event consumer is interrupted', async () => {
-    const fixture = makeFixture({ failReady: true })
-    const failures: Array<WorkerRpcError> = []
-    const transport = await openWorkerRpcTransport(fixture.worker, {
-      onEvent: () => {},
-      onFailure: error => failures.push(error),
-    })
-
-    try {
-      await expect(transport.ready).rejects.toMatchObject({
-        _tag: 'WorkerRpcError',
-        code: 'unsupported-schema-version',
-      })
-      expect(failures).toHaveLength(1)
-      expect(failures[0]?.code).toBe('unsupported-schema-version')
-    } finally {
-      await transport.close()
-      await waitForExit(fixture.worker)
-    }
-  }, 10_000)
-
-  it('keeps abort and shutdown control calls available at the ordinary request limit', async () => {
-    const fixture = makeFixture({ blockCommit: true })
-    const transport = await openWorkerRpcTransport(fixture.worker, {
-      onEvent: () => {},
-      onFailure: () => {},
-    })
-    const pending: Array<Fiber.Fiber<unknown, unknown>> = []
-
-    try {
-      await transport.ready
-      for (let index = 0; index < WORKER_REQUEST_CAPACITY; index += 1) {
-        pending.push(
-          Effect.runFork(
-            transport.client['models:addAlias']({ model: `name-${index}`, aliasOf: `provider/model-${index}` }),
+        yield* Effect.promise(() => worker.ready)
+        const endpoint = yield* acquireLedgerMcp(createLedgerMcpQueries(worker), Effect.runPromise).pipe(
+          Scope.provide(endpointScope),
+        )
+        yield* Effect.promise(() =>
+          client.connect(
+            new StreamableHTTPClientTransport(new URL(endpoint.url), {
+              requestInit: { headers: { Authorization: `Bearer ${endpoint.token}` } },
+            }),
           ),
         )
-      }
-      await waitForCounter(fixture.counters, WORKER_REQUEST_CAPACITY)
+        const pending = client.callTool({ name: 'ledger_scope' })
+        void pending.catch(() => {})
+        yield* awaitCounter(counters, 1)
 
-      await expect(Effect.runPromise(transport.client['scan:abort'](undefined))).resolves.toBeNull()
-      await expect(Effect.runPromise(transport.client['worker:shutdown'](undefined))).resolves.toBeNull()
-      expect(Atomics.load(fixture.counters, 0)).toBe(WORKER_REQUEST_CAPACITY)
-    } finally {
-      for (const fiber of pending) await Effect.runPromise(Fiber.interrupt(fiber))
-      await transport.close()
-      if (fixture.worker.threadId !== -1) await fixture.worker.terminate()
-    }
-  }, 15_000)
+        yield* Scope.close(endpointScope, Exit.void)
+        yield* awaitCounter(counters, 2)
+        expect(yield* Effect.promise(() => worker.call({ tag: 'scan:active', payload: undefined }))).toBe(false)
+      }),
+    10_000,
+  )
+
+  it.live(
+    'waits for the event subscription barrier and applies event watermarks before returning unary results',
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture()
+        const events: Array<WorkerEvent> = []
+        const transportScope = yield* Scope.make()
+        const transport = yield* openWorkerRpcTransport(fixture.worker, {
+          onEvent: event => events.push(event),
+          onFailure: () => {},
+        }).pipe(Scope.provide(transportScope))
+
+        yield* transport.ready
+        expect(events).toEqual([])
+
+        let applied = false
+        const result = yield* transport.client['models:addAlias']({
+          model: 'friendly-name',
+          aliasOf: 'provider/model',
+        }).pipe(Effect.tap(() => Effect.sync(() => (applied = events.some(event => event.event === 'config:changed')))))
+        expect(result).toEqual({ ok: true })
+        expect(applied).toBe(true)
+        expect(events).toEqual([{ event: 'config:changed' }])
+
+        yield* Effect.ignore(transport.client['worker:shutdown'](undefined))
+        // Closing the transport closes the protocol, which ends the thread.
+        yield* Scope.close(transportScope, Exit.void)
+        yield* awaitExit(fixture.worker)
+      }),
+    10_000,
+  )
+
+  it.live(
+    'keeps a pending committed command failed after disconnect without replaying it',
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({ blockCommit: true })
+        const failures: Array<WorkerRpcError> = []
+        const transportScope = yield* Scope.make()
+        const transport = yield* openWorkerRpcTransport(fixture.worker, {
+          onEvent: () => {},
+          onFailure: error => failures.push(error),
+        }).pipe(Scope.provide(transportScope))
+        yield* transport.ready
+
+        const pending = yield* Effect.forkChild(
+          Effect.exit(transport.client['models:addAlias']({ model: 'friendly-name', aliasOf: 'provider/model' })),
+        )
+        yield* awaitCounter(fixture.counters, 1)
+        yield* Effect.promise(() => fixture.worker.terminate())
+        yield* awaitExit(fixture.worker)
+
+        expect(Exit.isFailure(yield* Fiber.join(pending))).toBe(true)
+        // Closing the failed generation reports nothing more and replays nothing.
+        yield* Scope.close(transportScope, Exit.void)
+        expect(Atomics.load(fixture.counters, 0)).toBe(1)
+        expect(failures).toHaveLength(1)
+        expect(failures[0]).toBeInstanceOf(WorkerRpcError)
+        expect(failures[0]?.code).toBe('unavailable')
+      }),
+    10_000,
+  )
+
+  it.live(
+    'preserves a specific readiness error while its event consumer is interrupted',
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({ failReady: true })
+        const failures: Array<WorkerRpcError> = []
+        const transportScope = yield* Scope.make()
+        const transport = yield* openWorkerRpcTransport(fixture.worker, {
+          onEvent: () => {},
+          onFailure: error => failures.push(error),
+        }).pipe(Scope.provide(transportScope))
+
+        const error = yield* Effect.flip(transport.ready)
+        expect(error).toMatchObject({ _tag: 'WorkerRpcError', code: 'unsupported-schema-version' })
+        expect(failures).toHaveLength(1)
+        expect(failures[0]?.code).toBe('unsupported-schema-version')
+
+        yield* Scope.close(transportScope, Exit.void)
+        yield* awaitExit(fixture.worker)
+      }),
+    10_000,
+  )
+
+  it.live(
+    'keeps abort and shutdown control calls available at the ordinary request limit',
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({ blockCommit: true })
+        const transport = yield* openWorkerRpcTransport(fixture.worker, {
+          onEvent: () => {},
+          onFailure: () => {},
+        })
+        yield* transport.ready
+
+        const pending = yield* Effect.forEach(
+          Array.from({ length: WORKER_REQUEST_CAPACITY }, (_, index) => index),
+          index =>
+            Effect.forkChild(
+              transport.client['models:addAlias']({ model: `name-${index}`, aliasOf: `provider/model-${index}` }),
+            ),
+        )
+        yield* awaitCounter(fixture.counters, WORKER_REQUEST_CAPACITY)
+
+        expect(yield* transport.client['scan:abort'](undefined)).toBeNull()
+        expect(yield* transport.client['worker:shutdown'](undefined)).toBeNull()
+        expect(Atomics.load(fixture.counters, 0)).toBe(WORKER_REQUEST_CAPACITY)
+        yield* Fiber.interruptAll(pending)
+      }),
+    15_000,
+  )
 })

@@ -136,12 +136,17 @@ const unary = <S extends Schema.ConstraintDecoder<unknown>>(success: S) => ({
   error,
 })
 
-/** Internal main ↔ db-worker application contract. Every operation has a
- * schema-validated payload and result; no `{ op, args }` escape hatch exists. */
-export const WorkerRpcGroup = RpcGroup.make(
+/** Worker generation lifecycle: the readiness probe, graceful shutdown and the
+ * ordered event subscription. */
+export const WorkerLifecycleRpcs = RpcGroup.make(
   /** Succeeds only after worker runtime/context initialization has completed. */
   Rpc.make('worker:ready', unary(Schema.Literal(true))),
+  Rpc.make('worker:shutdown', unary(nullValue)),
+  Rpc.make('worker:events', { success: SequencedWorkerEventSchema, error, stream: true }),
+)
 
+/** Ledger reads and exports answered by an application query. */
+export const WorkerQueryRpcs = RpcGroup.make(
   Rpc.make('store:views', unary(Schema.NullOr(dashboardViewsSchema))),
   Rpc.make('store:projects', unary(projectRows)),
   Rpc.make('store:sessions', { payload: sessionsRequest, ...unary(sessionRows) }),
@@ -159,7 +164,13 @@ export const WorkerRpcGroup = RpcGroup.make(
   Rpc.make('store:search', { payload: searchRequest, ...unary(searchHits) }),
   Rpc.make('export:csv', { payload: exportRequest, ...unary(exportResultSchema) }),
   Rpc.make('export:json', { payload: exportRequest, ...unary(exportResultSchema) }),
+  Rpc.make('ledger-mcp:scope', { payload: scopedRequest, ...unary(ledgerMcpScopeResultSchema) }),
+  Rpc.make('ledger-mcp:calls', { payload: ledgerMcpCallsRequestSchema, ...unary(ledgerMcpCallsSchema) }),
+)
 
+/** Ledger configuration: skill dismissals, model aliases and prices, the
+ * ledger MCP startup mode and the background refresh cadence. */
+export const WorkerConfigRpcs = RpcGroup.make(
   Rpc.make('skills:dismiss', { payload: skillsDismissalRequestSchema, ...unary(ok) }),
   Rpc.make('models:addAlias', { payload: modelAliasSchema, ...unary(ok) }),
   Rpc.make('models:getAliases', unary(aliases)),
@@ -169,22 +180,39 @@ export const WorkerRpcGroup = RpcGroup.make(
   Rpc.make('models:setPrice', { payload: priceOverrideSchema, ...unary(ok) }),
   Rpc.make('ledger-mcp:startup:get', unary(ledgerMcpStartupModeSchema)),
   Rpc.make('ledger-mcp:startup:set', { payload: startupModeRequest, ...unary(ledgerMcpStartupModeSchema) }),
-  Rpc.make('ledger-mcp:scope', { payload: scopedRequest, ...unary(ledgerMcpScopeResultSchema) }),
-  Rpc.make('ledger-mcp:calls', { payload: ledgerMcpCallsRequestSchema, ...unary(ledgerMcpCallsSchema) }),
+  Rpc.make('cadence:get', unary(cadenceValueSchema)),
+  Rpc.make('cadence:set', { payload: cadenceRequest, ...unary(cadenceValueSchema) }),
+)
 
+/** The scan lifecycle and its status. */
+export const WorkerScanRpcs = RpcGroup.make(
   Rpc.make('scan:start', { payload: scanStartRequest, ...unary(scanResult) }),
   Rpc.make('scan:active', unary(booleanValue)),
   Rpc.make('scan:abort', unary(nullValue)),
-  Rpc.make('worker:shutdown', unary(nullValue)),
-  Rpc.make('cadence:get', unary(cadenceValueSchema)),
-  Rpc.make('cadence:set', { payload: cadenceRequest, ...unary(cadenceValueSchema) }),
   Rpc.make('store:status', unary(scanStatusSchema)),
+)
+
+/** Settings: storage information, clearing the ledger and the pricing refresh. */
+export const WorkerSettingsRpcs = RpcGroup.make(
   Rpc.make('settings:info', unary(settingsInfoSchema)),
   Rpc.make('settings:clear', unary(settingsInfoSchema)),
   Rpc.make('pricing:refresh', unary(pricingRefreshResultSchema)),
+)
+
+/** The display currency (ADR 0009). */
+export const WorkerCurrencyRpcs = RpcGroup.make(
   Rpc.make('currency:get', unary(activeCurrencySchema)),
   Rpc.make('currency:set', { payload: currencyRequest, ...unary(activeCurrencySchema) }),
   Rpc.make('currency:list', unary(currencyOptionsSchema)),
+)
 
-  Rpc.make('worker:events', { success: SequencedWorkerEventSchema, error, stream: true }),
+/** Internal main ↔ db-worker application contract: the per-service groups
+ * above, merged. Every operation has a schema-validated payload and result; no
+ * `{ op, args }` escape hatch exists. */
+export const WorkerRpcGroup = WorkerLifecycleRpcs.merge(
+  WorkerQueryRpcs,
+  WorkerConfigRpcs,
+  WorkerScanRpcs,
+  WorkerSettingsRpcs,
+  WorkerCurrencyRpcs,
 )
