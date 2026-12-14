@@ -19,6 +19,7 @@ const DEFAULT_WAIT_MS = 30_000
 const DEFAULT_POLL_MS = 100
 const WINDOWS_RETRIES = 3
 const LockRecordSchema = Schema.Struct({ pid: Schema.Number, token: Schema.String, at: Schema.Number })
+const decodeUnknownResultLockRecord = Schema.decodeUnknownResult(LockRecordSchema)
 
 type LockRecord = { pid: number; token: string; at: number }
 
@@ -141,7 +142,7 @@ const observe = (
           catch: () => new Error('invalid lock JSON'),
         }).pipe(Effect.catch(() => Effect.succeed(null)))
         if (json === null) return 'invalid' as const
-        const parsed = Schema.decodeUnknownResult(LockRecordSchema)(json)
+        const parsed = decodeUnknownResultLockRecord(json)
         if (parsed._tag === 'Success') return { record: parsed.success, mtimeMs: afterMtime }
         return 'invalid' as const
       }).pipe(

@@ -11,6 +11,8 @@ import { LedgerViewReads } from '@/core/ports/ledger-view-reads.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
 
+const decodeUnknownEffectOverviewPayload = Schema.decodeUnknownEffect(overviewPayloadSchema)
+
 export type OverviewQueryInputs = ScopedViewQueryInputs & { readonly localSavings: LocalModelSavings }
 
 export const queryOverview = Effect.fn('queryOverview')(function* (
@@ -23,5 +25,5 @@ export const queryOverview = Effect.fn('queryOverview')(function* (
   const result = calculateOverviewFromData(data, input.scope, now, input.catalogue, input.localSavings)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(overviewPayloadSchema)(result.value)
+  return yield* decodeUnknownEffectOverviewPayload(result.value)
 })

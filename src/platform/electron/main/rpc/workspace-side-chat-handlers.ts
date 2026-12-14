@@ -8,11 +8,13 @@ import { WorkspaceHost } from '@/platform/electron/main/workspace/host.js'
 import { WorkspaceSideChatRpcGroup } from '@/shared/rpc/workspace-side-chats.js'
 import { SideChatError } from '@/shared/schemas/workspace-side-chats.js'
 
+const isSideChatError = Schema.is(SideChatError)
+
 const unavailable = () => new SideChatError({ code: 'unavailable', message: 'Side chats are unavailable.' })
 
 const safe = rpcBoundary({
   op: 'rpc.side-chats',
-  expected: (error: unknown) => (Schema.is(SideChatError)(error) ? error : undefined),
+  expected: (error: unknown) => (isSideChatError(error) ? error : undefined),
   unexpected: unavailable,
   interrupted: unavailable,
 }).effect

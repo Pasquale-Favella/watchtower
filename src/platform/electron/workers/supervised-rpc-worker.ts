@@ -60,18 +60,19 @@ export function nextRespawnAttempt(streak: number, nowMs: number, lastCrashMs: n
  * (`now` fixed — `exponential`/`jittered` are attempt-driven, not wall-clock,
  * so the Nth step IS the attempt-N delay). Exposed so tests assert growth,
  * jitter bounds, and the cap without sleeping. */
-export const respawnBackoffDelayForAttempt = (attempt: number): Effect.Effect<Duration.Duration> =>
-  Effect.gen(function* () {
-    const step = yield* Schedule.toStep(respawnBackoffSchedule)
-    const steps: number = Math.max(1, Math.floor(attempt))
-    let delay: Duration.Duration = Duration.millis(0)
-    for (let i = 0; i < steps; i++) {
-      // `orDie`: the capped exponential never completes, so the step's `Done`
-      // channel is unreachable — a completion would be a bug, fail loud.
-      delay = (yield* Effect.orDie(step(0, undefined)))[1]
-    }
-    return delay
-  })
+export const respawnBackoffDelayForAttempt: (attempt: number) => Effect.Effect<Duration.Duration> = Effect.fn(
+  'SupervisedRpcWorker.respawnBackoffDelayForAttempt',
+)(function* (attempt: number) {
+  const step = yield* Schedule.toStep(respawnBackoffSchedule)
+  const steps: number = Math.max(1, Math.floor(attempt))
+  let delay: Duration.Duration = Duration.millis(0)
+  for (let i = 0; i < steps; i++) {
+    // `orDie`: the capped exponential never completes, so the step's `Done`
+    // channel is unreachable — a completion would be a bug, fail loud.
+    delay = (yield* Effect.orDie(step(0, undefined)))[1]
+  }
+  return delay
+})
 
 /**
  * The official worker RPC protocol over one supervisor-owned native Worker.
@@ -213,10 +214,10 @@ interface Live<Client> {
  * asks the worker to close and then releases the generation, all under one
  * deadline.
  */
-export const make = <Client, Event, E, U>(
+export const make: <Client, Event, E, U>(
   options: SupervisedRpcWorkerOptions<Client, Event, E, U>,
-): Effect.Effect<SupervisedRpcWorker<Client, Event, U, E>, E, Scope.Scope> =>
-  Effect.gen(function* () {
+) => Effect.Effect<SupervisedRpcWorker<Client, Event, U, E>, E, Scope.Scope> = Effect.fn('SupervisedRpcWorker.make')(
+  function* <Client, Event, E, U>(options: SupervisedRpcWorkerOptions<Client, Event, E, U>) {
     const lifetime = yield* Effect.scope
     const status = yield* SubscriptionRef.make<SupervisedRpcWorkerStatus>({ state: 'starting', generation: 0 })
     const current = yield* SynchronizedRef.make<Option.Option<Live<Client>>>(Option.none())
@@ -462,7 +463,8 @@ export const make = <Client, Event, E, U>(
       events: Stream.fromPubSub(events),
       status,
     } satisfies SupervisedRpcWorker<Client, Event, U, E>
-  })
+  },
+)
 
 /** Service-factory namespace: `SupervisedRpcWorker.make(options)`. */
 export const SupervisedRpcWorker = { make } as const

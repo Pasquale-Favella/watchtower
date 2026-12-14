@@ -18,6 +18,7 @@ export const diffPreferencesSchema = Schema.Struct({
   hideTests: Schema.Boolean,
   ignoreWhitespace: Schema.Boolean,
 })
+const decodeUnknownOptionDiffPreferences = Schema.decodeUnknownOption(diffPreferencesSchema)
 export type DiffReviewPreferences = Schema.Schema.Type<typeof diffPreferencesSchema>
 
 export const DEFAULT_DIFF_PREFERENCES: DiffReviewPreferences = {
@@ -30,12 +31,11 @@ export const DEFAULT_DIFF_PREFERENCES: DiffReviewPreferences = {
 export const DIFF_PREFERENCES_KEY = 'watchtower.workspace.diff-preferences.v1'
 export const DIFF_EXPANDED_KEY = 'watchtower.workspace.diff-expanded.v1'
 const expandedSchema = Schema.Record(Schema.String, Schema.Array(Schema.String))
+const decodeUnknownOptionExpanded = Schema.decodeUnknownOption(expandedSchema)
 
 export function readDiffPreferences(storage: Pick<Storage, 'getItem'> | null): DiffReviewPreferences {
   try {
-    const value = Schema.decodeUnknownOption(diffPreferencesSchema)(
-      JSON.parse(storage?.getItem(DIFF_PREFERENCES_KEY) ?? 'null'),
-    )
+    const value = decodeUnknownOptionDiffPreferences(JSON.parse(storage?.getItem(DIFF_PREFERENCES_KEY) ?? 'null'))
     if (value._tag === 'Some') return value.value
   } catch {
     /* An unavailable store uses the default view. */
@@ -45,7 +45,7 @@ export function readDiffPreferences(storage: Pick<Storage, 'getItem'> | null): D
 
 export function readExpandedDiffs(storage: Pick<Storage, 'getItem'> | null, key: string): ReadonlySet<string> {
   try {
-    const value = Schema.decodeUnknownOption(expandedSchema)(JSON.parse(storage?.getItem(DIFF_EXPANDED_KEY) ?? '{}'))
+    const value = decodeUnknownOptionExpanded(JSON.parse(storage?.getItem(DIFF_EXPANDED_KEY) ?? '{}'))
     if (value._tag === 'Some') return new Set(value.value[key] ?? [])
   } catch {
     /* Folding remains local when storage is unavailable. */
@@ -59,7 +59,7 @@ export function writeExpandedDiffs(
   paths: ReadonlySet<string>,
 ): void {
   try {
-    const result = Schema.decodeUnknownOption(expandedSchema)(JSON.parse(storage?.getItem(DIFF_EXPANDED_KEY) ?? '{}'))
+    const result = decodeUnknownOptionExpanded(JSON.parse(storage?.getItem(DIFF_EXPANDED_KEY) ?? '{}'))
     const previous = result._tag === 'Some' ? result.value : {}
     const entries = Object.entries(previous)
       .filter(([id]) => id !== key)
@@ -160,6 +160,7 @@ const reviewSectionSchema = Schema.Struct({
   scope: checkoutScopeSchema,
   source: diffSourceSelectorSchema,
 })
+const decodeUnknownOptionReviewSection = Schema.decodeUnknownOption(reviewSectionSchema)
 
 export function diffReviewSectionId(scope: CheckoutScope, source: DiffSource, ignoreWhitespace: boolean): string {
   return JSON.stringify({ kind: 'checkout-diff', scope, source: resolvedDiffSelector(source, ignoreWhitespace) })
@@ -167,7 +168,7 @@ export function diffReviewSectionId(scope: CheckoutScope, source: DiffSource, ig
 
 export function readDiffReviewSection(value: string): Schema.Schema.Type<typeof reviewSectionSchema> | null {
   try {
-    const decoded = Schema.decodeUnknownOption(reviewSectionSchema)(JSON.parse(value))
+    const decoded = decodeUnknownOptionReviewSection(JSON.parse(value))
     return decoded._tag === 'Some' ? decoded.value : null
   } catch {
     return null

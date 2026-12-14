@@ -18,6 +18,8 @@ import type {
   SessionSource,
 } from '@/infrastructure/provider-adapters/types.js'
 
+const decodeUnknownResultString = Schema.decodeUnknownResult(Schema.String)
+
 export type ClaudeConfigSource = {
   id: string
   label: string
@@ -72,13 +74,21 @@ const claudeConfigSchema = Schema.Struct({
   claudeConfigDirs: writable(Schema.optional(Schema.mutable(Schema.Array(Schema.Unknown)))),
 })
 const claudeConfigJsonSchema = Schema.fromJsonString(claudeConfigSchema)
+const decodeUnknownEffectClaudeConfigJson = Schema.decodeUnknownEffect(claudeConfigJsonSchema)
 const coworkSpacesContainerSchema = Schema.Struct({ spaces: writable(Schema.mutable(Schema.Array(Schema.Unknown))) })
+const decodeUnknownEffectFromJsonStringCoworkSpacesContainer = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(coworkSpacesContainerSchema),
+)
 const coworkSpaceSchema = Schema.Struct({ id: writable(Schema.String), name: writable(Schema.String) })
+const decodeUnknownEffectCoworkSpace = Schema.decodeUnknownEffect(coworkSpaceSchema)
 const coworkSessionSchema = Schema.Struct({
   spaceId: writable(Schema.optional(Schema.Unknown)),
   userSelectedFolders: writable(Schema.optional(Schema.mutable(Schema.Array(Schema.Unknown)))),
   title: writable(Schema.optional(Schema.Unknown)),
 })
+const decodeUnknownEffectFromJsonStringCoworkSession = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(coworkSessionSchema),
+)
 
 function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
@@ -86,7 +96,7 @@ function toError(cause: unknown): Error {
 
 /** Ignore one malformed optional field without dropping valid sibling data. */
 function decodeOptionalString(value: unknown): string | undefined {
-  const decoded = Schema.decodeUnknownResult(Schema.String)(value)
+  const decoded = decodeUnknownResultString(value)
   return Result.isSuccess(decoded) ? decoded.success : undefined
 }
 
@@ -119,7 +129,7 @@ export const getClaudeConfigDirsEffect = Effect.fnUntraced(function* (
 
   const configRead = yield* Effect.result(readClaudeFile(join(homedir(), '.config', 'watchtower', 'config.json')))
   if (Result.isSuccess(configRead)) {
-    const decoded = yield* Schema.decodeUnknownEffect(claudeConfigJsonSchema)(configRead.success).pipe(
+    const decoded = yield* decodeUnknownEffectClaudeConfigJson(configRead.success).pipe(
       Effect.catch(() => Effect.succeed(null)),
     )
     if (decoded?.claudeConfigDirs) {
@@ -268,14 +278,12 @@ const loadSpacesJsonEffect = Effect.fnUntraced(function* (
     spacesJsonCache.set(workspaceDir, null)
     return null
   }
-  const container = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(coworkSpacesContainerSchema))(
-    read.success,
-  ).pipe(Effect.catch(() => Effect.succeed(null)))
+  const container = yield* decodeUnknownEffectFromJsonStringCoworkSpacesContainer(read.success).pipe(
+    Effect.catch(() => Effect.succeed(null)),
+  )
   const spaces: CoworkSpace[] = []
   for (const candidate of container?.spaces ?? []) {
-    const decoded = yield* Schema.decodeUnknownEffect(coworkSpaceSchema)(candidate).pipe(
-      Effect.catch(() => Effect.succeed(null)),
-    )
+    const decoded = yield* decodeUnknownEffectCoworkSpace(candidate).pipe(Effect.catch(() => Effect.succeed(null)))
     if (decoded) spaces.push(decoded)
   }
   const result = container ? { spaces } : null
@@ -292,9 +300,9 @@ const resolveCoworkSpaceNameEffect = Effect.fnUntraced(function* (
     Effect.result(readClaudeFile(join(workspaceDir, `${sessionId}.json`))),
   ])
   if (Result.isFailure(sessionMetaRead)) return null
-  const meta = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(coworkSessionSchema))(
-    sessionMetaRead.success,
-  ).pipe(Effect.catch(() => Effect.succeed(null)))
+  const meta = yield* decodeUnknownEffectFromJsonStringCoworkSession(sessionMetaRead.success).pipe(
+    Effect.catch(() => Effect.succeed(null)),
+  )
   if (!meta) return null
   const spaceId = decodeOptionalString(meta.spaceId)
   if (spaceId !== undefined && spacesFile) {

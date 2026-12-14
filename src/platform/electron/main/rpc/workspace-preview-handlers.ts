@@ -17,9 +17,13 @@ import {
 import { taskIdSchema } from '@/shared/schemas/workspace.js'
 import type { WorkspacePreviewState } from '@/shared/schemas/workspace-preview.js'
 
+const decodeUnknownEffectTaskId = Schema.decodeUnknownEffect(taskIdSchema)
+
+const isWorkspacePreviewRpcError = Schema.is(WorkspacePreviewRpcError)
+
 const safe = rpcBoundary({
   op: 'rpc.preview',
-  expected: (error: unknown) => (Schema.is(WorkspacePreviewRpcError)(error) ? error : undefined),
+  expected: (error: unknown) => (isWorkspacePreviewRpcError(error) ? error : undefined),
   unexpected: () => new WorkspacePreviewRpcError({ code: 'failed', message: workspacePreviewMessages.failed }),
 }).effect
 /** Runs one preview manager call; a thrown error crosses the boundary like any other failure. */
@@ -34,7 +38,7 @@ export function workspacePreviewHandlers(manager: WorkspacePreviewManager, sende
     'preview:configure': request => attemptPromise(() => manager.configure(host(), request)),
     'preview:bind': request =>
       Effect.gen(function* () {
-        const taskId = yield* Schema.decodeUnknownEffect(taskIdSchema)(request.taskId)
+        const taskId = yield* decodeUnknownEffectTaskId(request.taskId)
         const workspace = yield* WorkspaceHost
         yield* workspace.store.readTaskDetail(taskId, { limit: 1 })
         yield* attempt(() => manager.bind(host(), request.ownerKey, taskId))

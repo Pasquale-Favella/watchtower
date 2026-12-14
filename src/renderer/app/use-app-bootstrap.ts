@@ -30,18 +30,21 @@ export function shouldStartInitialScan(hydration: ScanHydrationState, scanning: 
   return hydration === 'unscanned' && !scanning
 }
 
-export function bootstrapInitialScan<R>(
+export const bootstrapInitialScan: <R>(
   waitForNativeEvents: Effect.Effect<unknown, never, R>,
   hydrateScan: Effect.Effect<ScanHydrationState, unknown, R>,
   isScanning: () => boolean,
   startScan: () => Effect.Effect<unknown, unknown, R>,
-): Effect.Effect<void, unknown, R> {
-  return Effect.gen(function* () {
-    yield* waitForNativeEvents
-    const hydration = yield* hydrateScan
-    if (shouldStartInitialScan(hydration, isScanning())) yield* startScan()
-  })
-}
+) => Effect.Effect<void, unknown, R> = Effect.fn('UseAppBootstrap.bootstrapInitialScan')(function* <R>(
+  waitForNativeEvents: Effect.Effect<unknown, never, R>,
+  hydrateScan: Effect.Effect<ScanHydrationState, unknown, R>,
+  isScanning: () => boolean,
+  startScan: () => Effect.Effect<unknown, unknown, R>,
+) {
+  yield* waitForNativeEvents
+  const hydration = yield* hydrateScan
+  if (shouldStartInitialScan(hydration, isScanning())) yield* startScan()
+})
 
 export const appBootstrapAtom = runtime(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),

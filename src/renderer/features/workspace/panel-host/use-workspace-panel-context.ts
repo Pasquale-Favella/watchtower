@@ -8,6 +8,7 @@ import type { ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 const DRAFT_CONTEXTS = 'watchtower.workspace.draft-panel-contexts.v1'
 const TASK_RESOURCES = 'watchtower.workspace.task-panel-resources.v1'
 const mapSchema = Schema.Record(Schema.String, Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)))
+const decodeUnknownOptionMap = Schema.decodeUnknownOption(mapSchema)
 
 interface DraftPanelContext {
   readonly target: DraftTerminalTarget
@@ -18,7 +19,7 @@ function readMap(key: string): Record<string, string> {
   try {
     const raw = window.localStorage.getItem(key)
     if (!raw) return {}
-    return Option.getOrElse(Schema.decodeUnknownOption(mapSchema)(JSON.parse(raw)), () => ({}))
+    return Option.getOrElse(decodeUnknownOptionMap(JSON.parse(raw)), () => ({}))
   } catch {
     return {}
   }

@@ -176,7 +176,9 @@ const antigravityCacheSchema = Schema.Struct({
   version: Schema.Literal(CACHE_VERSION),
   cascades: Schema.mutableKey(Schema.Record(Schema.String, Schema.mutableKey(cachedCascadeSchema))),
 })
+const encodeUnknownEffectAntigravityCache = Schema.encodeUnknownEffect(antigravityCacheSchema)
 const antigravityCacheJsonSchema = Schema.fromJsonString(antigravityCacheSchema)
+const decodeUnknownEffectAntigravityCacheJson = Schema.decodeUnknownEffect(antigravityCacheJsonSchema)
 type AntigravityCache = typeof antigravityCacheSchema.Type
 
 type ProtoField = {
@@ -473,7 +475,7 @@ const loadCacheEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
   const decoded =
     raw === null
       ? null
-      : yield* Schema.decodeUnknownEffect(antigravityCacheJsonSchema)(raw).pipe(
+      : yield* decodeUnknownEffectAntigravityCacheJson(raw).pipe(
           Effect.matchEffect({ onFailure: () => Effect.succeed(null), onSuccess: Effect.succeed }),
         )
   memCache = decoded ?? { version: CACHE_VERSION, cascades: {} }
@@ -514,7 +516,7 @@ export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffec
       yield* cacheIo('mkdir', fs.makeDirectory(dir, { recursive: true }))
       // Invalid in-memory data is a schema failure, not a recoverable filesystem
       // outcome. Let it escape and keep dirty set.
-      const encoded = yield* Schema.encodeUnknownEffect(antigravityCacheSchema)(memCache)
+      const encoded = yield* encodeUnknownEffectAntigravityCache(memCache)
       const payload = JSON.stringify(encoded)
       yield* writeFileAtomic(getCachePath(dir), payload, { mode: 0o600 }).pipe(
         // A completed rename attempt clears dirty even when it was rejected; earlier failures stay dirty.

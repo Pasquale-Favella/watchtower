@@ -16,6 +16,8 @@ import { AssistantSetup } from '@/core/ports/assistant-setup.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
 
+const decodeUnknownEffectOptimizePayload = Schema.decodeUnknownEffect(optimizePayloadSchema)
+
 export type OptimizeQueryInputs = ScopedViewQueryInputs & { readonly homeDir?: string }
 
 function diagnosticKey(row: { sourceId: number; sessionId: string; turnIndex: number; callIndex: number }): string {
@@ -60,7 +62,5 @@ export const queryOptimizeView = Effect.fn('queryOptimizeView')(function* (
           [...new Set(projects.map(project => project.projectPath || project.project))],
           input.homeDir,
         )
-  return yield* Schema.decodeUnknownEffect(optimizePayloadSchema)(
-    calculateOptimizePayload(projects, input.scope, setup, now),
-  )
+  return yield* decodeUnknownEffectOptimizePayload(calculateOptimizePayload(projects, input.scope, setup, now))
 })

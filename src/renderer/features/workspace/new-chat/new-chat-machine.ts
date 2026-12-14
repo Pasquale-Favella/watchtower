@@ -11,6 +11,7 @@ export const NEW_CHAT_DRAFT_MAX_LENGTH = WORKSPACE_PROMPT_MAX_LENGTH
 export const NEW_CHAT_DRAFT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
 const storedDraftSchema = Schema.Struct({ text: Schema.String, updatedAt: Schema.Number })
+const decodeUnknownOptionStoredDraft = Schema.decodeUnknownOption(storedDraftSchema)
 export type StoredNewChatDraft = Schema.Schema.Type<typeof storedDraftSchema>
 
 export type NewChatDraftEvent =
@@ -44,7 +45,7 @@ function hydrate(stored: string | null, now: number): NewChatDraftTransition {
   } catch {
     return { state: '', effects: [] }
   }
-  const draft = Schema.decodeUnknownOption(storedDraftSchema)(parsed)
+  const draft = decodeUnknownOptionStoredDraft(parsed)
   if (draft._tag === 'None' || now - draft.value.updatedAt > NEW_CHAT_DRAFT_RETENTION_MS)
     return { state: '', effects: [{ type: 'clear' }] }
   return { state: draft.value.text.slice(0, NEW_CHAT_DRAFT_MAX_LENGTH), effects: [] }

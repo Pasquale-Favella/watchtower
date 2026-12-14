@@ -46,6 +46,7 @@ const initializeResponse = Schema.Struct({
   info: Schema.optional(Schema.Struct({ name: Schema.String })),
   authMethods: Schema.optional(Schema.Array(rawMethod)),
 })
+const decodeUnknownEffectInitializeResponse = Schema.decodeUnknownEffect(initializeResponse)
 
 export interface RegistryAuthMethod {
   readonly id: string
@@ -73,7 +74,7 @@ export function registryAuthMethods(result: typeof initializeResponse.Type): rea
 }
 
 const initialize = Effect.fn('HarnessAuth.initialize')(function* (rpc: JsonRpcClient) {
-  return yield* Schema.decodeUnknownEffect(initializeResponse)(
+  return yield* decodeUnknownEffectInitializeResponse(
     yield* rpc.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: {},

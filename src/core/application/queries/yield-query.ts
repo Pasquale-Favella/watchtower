@@ -16,6 +16,8 @@ import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import { inspectYieldProjects, type RepositoryInspection } from '@/core/ports/repository-inspection.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
 
+const decodeUnknownEffectYieldPayload = Schema.decodeUnknownEffect(yieldPayloadSchema)
+
 export const queryYieldView = Effect.fn('queryYieldView')(function* (
   input: ScopedViewQueryInputs,
 ): Effect.fn.Return<
@@ -40,5 +42,5 @@ export const queryYieldView = Effect.fn('queryYieldView')(function* (
   const payload = calculateYieldPayload(groups, detectorRange, now, evidenceRange)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(calculation.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(yieldPayloadSchema)(payload)
+  return yield* decodeUnknownEffectYieldPayload(payload)
 })

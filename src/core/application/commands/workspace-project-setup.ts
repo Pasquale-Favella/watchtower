@@ -21,6 +21,10 @@ import {
 } from '@/shared/schemas/workspace-projects.js'
 import type { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
+const decodeUnknownEffectCloneWorkspaceProject = Schema.decodeUnknownEffect(cloneWorkspaceProjectSchema)
+
+const decodeUnknownEffectCreateWorkspaceProject = Schema.decodeUnknownEffect(createWorkspaceProjectSchema)
+
 type SetupFailure = ProjectSetupError | CheckoutResolverError | WorkspaceStoreError
 
 export class WorkspaceProjectSetup extends Context.Service<
@@ -60,7 +64,7 @@ export const WorkspaceProjectSetupLive = Layer.effect(
     })
 
     const create = Effect.fn('WorkspaceProjectSetup.create')(function* (input: CreateWorkspaceProject) {
-      const { publish, ...registration } = yield* Schema.decodeUnknownEffect(createWorkspaceProjectSchema)(input).pipe(
+      const { publish, ...registration } = yield* decodeUnknownEffectCreateWorkspaceProject(input).pipe(
         Effect.mapError(invalid),
       )
       yield* checkSetupPath(registration.path)
@@ -70,7 +74,7 @@ export const WorkspaceProjectSetupLive = Layer.effect(
     })
 
     const clone = Effect.fn('WorkspaceProjectSetup.clone')(function* (input: CloneWorkspaceProject) {
-      const { source, ...registration } = yield* Schema.decodeUnknownEffect(cloneWorkspaceProjectSchema)(input).pipe(
+      const { source, ...registration } = yield* decodeUnknownEffectCloneWorkspaceProject(input).pipe(
         Effect.mapError(invalid),
       )
       yield* checkSetupPath(registration.path)

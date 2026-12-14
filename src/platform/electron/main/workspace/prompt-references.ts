@@ -20,6 +20,18 @@ import {
 } from '@/shared/schemas/workspace-store.js'
 import { normalizeSearchQuery, scorePromptCommandMatch, scoreQueryMatch } from '@/shared/search-ranking.js'
 
+const decodeUnknownEffectWorkspaceExecutionEvent = Schema.decodeUnknownEffect(workspaceExecutionEventSchema)
+
+const decodeUnknownEffectWorkspaceConversationMessage = Schema.decodeUnknownEffect(workspaceConversationMessageSchema)
+
+const decodeUnknownEffectUnionTaskIdTupleTaskIdConversationId = Schema.decodeUnknownEffect(
+  Schema.Union([taskIdSchema, Schema.Tuple([taskIdSchema, conversationIdSchema])]),
+)
+
+const decodeUnknownOptionStructEventAgentDriverEvent = Schema.decodeUnknownOption(
+  Schema.Struct({ event: agentDriverEventSchema }),
+)
+
 type Item = PromptContextSearchResult['items'][number]
 const MAX_REFERENCE_BYTES = 2 * 1024 * 1024
 export interface MentionModel {
@@ -189,7 +201,7 @@ function transcriptEntry(item: WorkspaceConversationPageItem): string {
   const lines: string[] = []
   if (item.userMessage) lines.push(`User:\n${item.userMessage.content}`)
   const event = item.event.data
-  const decoded = Schema.decodeUnknownOption(Schema.Struct({ event: agentDriverEventSchema }))(event)
+  const decoded = decodeUnknownOptionStructEventAgentDriverEvent(event)
   if (Option.isSome(decoded)) {
     const activity = decoded.value.event
     if (activity.kind === 'textDelta') lines.push(`Assistant:\n${activity.text}`)
@@ -227,9 +239,7 @@ export function createPromptReferenceFiles(directory: string) {
     id: string,
   ) {
     const parsed = id.startsWith('[') ? yield* Effect.try(() => JSON.parse(id) as unknown) : id
-    const identity = yield* Schema.decodeUnknownEffect(
-      Schema.Union([taskIdSchema, Schema.Tuple([taskIdSchema, conversationIdSchema])]),
-    )(parsed)
+    const identity = yield* decodeUnknownEffectUnionTaskIdTupleTaskIdConversationId(parsed)
     const taskId = typeof identity === 'string' ? identity : identity[0]
     const selectedId = typeof identity === 'string' ? undefined : identity[1]
     let detail = yield* store.readTaskDetail(taskId)
@@ -287,13 +297,13 @@ export function createPromptReferenceFiles(directory: string) {
             else
               item = {
                 ...item,
-                userMessage: yield* Schema.decodeUnknownEffect(workspaceConversationMessageSchema)(payload),
+                userMessage: yield* decodeUnknownEffectWorkspaceConversationMessage(payload),
               }
           }
           if (row.event.payloadTruncated && row.event.payloadRef) {
             const payload = yield* readPayload(row.event.payloadRef)
             if (payload === undefined) append('[Agent event exceeds the snapshot limit and was not captured.]')
-            else item = { ...item, event: yield* Schema.decodeUnknownEffect(workspaceExecutionEventSchema)(payload) }
+            else item = { ...item, event: yield* decodeUnknownEffectWorkspaceExecutionEvent(payload) }
           }
           const text = transcriptEntry(item)
           if (!append(text)) {

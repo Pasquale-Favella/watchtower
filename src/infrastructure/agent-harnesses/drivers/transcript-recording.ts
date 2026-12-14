@@ -124,28 +124,30 @@ function fileSink(path: string): TranscriptSink {
 }
 
 /** Transcript files in `directory`, timed by the Clock; `secrets` are scrubbed from every frame. */
-export const makeTranscriptFiles = (
+export const makeTranscriptFiles: (
+  directory: string,
+  secrets?: ReadonlyArray<string>,
+) => Effect.Effect<TranscriptFiles> = Effect.fn('TranscriptRecording.makeTranscriptFiles')(function* (
   directory: string,
   secrets: ReadonlyArray<string> = [],
-): Effect.Effect<TranscriptFiles> =>
-  Effect.gen(function* () {
-    const clock = yield* Clock.Clock
-    const home = homedir()
-    return {
-      open: driver => {
-        let sink = discardingSink
-        try {
-          mkdirSync(directory, { recursive: true })
-          sink = fileSink(
-            join(directory, `${driver}-${clock.currentTimeMillisUnsafe()}-${randomUUID().slice(0, 8)}.ndjson`),
-          )
-        } catch {
-          /* Recording is best effort. */
-        }
-        return makeTranscriptRecorder(sink, () => clock.currentTimeMillisUnsafe(), { secrets, home })
-      },
-    }
-  })
+) {
+  const clock = yield* Clock.Clock
+  const home = homedir()
+  return {
+    open: driver => {
+      let sink = discardingSink
+      try {
+        mkdirSync(directory, { recursive: true })
+        sink = fileSink(
+          join(directory, `${driver}-${clock.currentTimeMillisUnsafe()}-${randomUUID().slice(0, 8)}.ndjson`),
+        )
+      } catch {
+        /* Recording is best effort. */
+      }
+      return makeTranscriptRecorder(sink, () => clock.currentTimeMillisUnsafe(), { secrets, home })
+    },
+  }
+})
 
 /** The transcript files `AppConfig` asks for, or `undefined` (the default) when recording is off or no config. */
 export const transcriptFilesFromConfig: Effect.Effect<TranscriptFiles | undefined> = Effect.gen(function* () {

@@ -26,6 +26,8 @@ import {
   toSourceControlSettingsView,
 } from '@/shared/schemas/source-control-settings.js'
 
+const decodeUnknownEffectStoredForgeSettings = Schema.decodeUnknownEffect(storedForgeSettingsSchema)
+
 /** Raw document IO, so tests can run the store in memory. `read` yields undefined when no file exists. */
 export interface SourceControlSettingsPersistence {
   readonly read: Effect.Effect<string | undefined, SourceControlSettingsError>
@@ -184,7 +186,7 @@ const makeSourceControlSettingsStore = Effect.fnUntraced(function* (options: Sou
       Effect.gen(function* () {
         const current = yield* Ref.get(state)
         const forge = compact(yield* nextForge(current.forges[mutation.forge] ?? {}, mutation))
-        const validated = yield* Schema.decodeUnknownEffect(storedForgeSettingsSchema)(forge).pipe(
+        const validated = yield* decodeUnknownEffectStoredForgeSettings(forge).pipe(
           Effect.mapError(() => new SourceControlSettingsError({ code: 'invalid-settings' })),
         )
         const forges: Partial<Record<ForgeKind, StoredForgeSettings>> = { ...current.forges }

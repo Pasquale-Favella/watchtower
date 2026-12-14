@@ -14,6 +14,8 @@ import {
 
 import { gitFailure as failure, makeGitRunner } from './git-runner.js'
 
+const decodeUnknownEffectSwitchBranchRequest = Schema.decodeUnknownEffect(switchBranchRequestSchema)
+
 const DEFAULT_BRANCH_NAMES = ['main', 'master', 'trunk', 'develop']
 
 /** Normalizes Windows separators and case so a worktree path can be compared with the inspected checkout. */
@@ -76,7 +78,7 @@ export const CheckoutBranchesLive = Layer.effect(
     })
 
     const switchBranch = Effect.fn('CheckoutBranches.switchBranch')(function* (input: SwitchBranchRequest) {
-      const request = yield* Schema.decodeUnknownEffect(switchBranchRequestSchema)(input).pipe(
+      const request = yield* decodeUnknownEffectSwitchBranchRequest(input).pipe(
         Effect.mapError(() => failure('invalid-input', 'Invalid branch switch request')),
       )
       const formatted = yield* runGit(request.checkoutPath, ['check-ref-format', '--branch', request.branch])

@@ -53,6 +53,16 @@ import {
   WorkspaceStoreError,
 } from '@/shared/schemas/workspace-store.js'
 
+const decodeEffectWorkspaceConversationPage = Schema.decodeEffect(workspaceConversationPageSchema)
+
+const decodeEffectWorkspacePendingRuntimeRequestPage = Schema.decodeEffect(workspacePendingRuntimeRequestPageSchema)
+
+const decodeEffectWorkspacePendingRuntimeRequest = Schema.decodeEffect(workspacePendingRuntimeRequestSchema)
+
+const decodeEffectAgentDriverEvent = Schema.decodeEffect(agentDriverEventSchema)
+
+const decodeEffectWorkspaceConversationMessage = Schema.decodeEffect(workspaceConversationMessageSchema)
+
 // Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 // They type the columns only; the stored documents are validated after the row, in the same order as before
 // (payload JSON first, then the assembled record), so every failure keeps its message.
@@ -375,7 +385,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                   orNotFound('Conversation message does not exist'),
                 )
                 const attachments = yield* decodeJson(promptAttachmentsSchema)(row.attachments ?? '[]')
-                value = yield* Schema.decodeEffect(workspaceConversationMessageSchema)({
+                value = yield* decodeEffectWorkspaceConversationMessage({
                   id: row.id,
                   content: row.content,
                   attachments,
@@ -524,7 +534,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
               if (row.payload === null)
                 return yield* Effect.fail(safeError('invalid-data', 'Stored workspace data failed validation'))
               const data = yield* decodeJson(driverEventPayload)(row.payload)
-              const request = yield* Schema.decodeEffect(agentDriverEventSchema)(data.event).pipe(
+              const request = yield* decodeEffectAgentDriverEvent(data.event).pipe(
                 Effect.flatMap(event =>
                   event.kind === 'requestPending'
                     ? Effect.succeed(event.request)
@@ -540,7 +550,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                 return yield* Effect.fail(
                   safeError('invalid-data', 'Stored pending request membership failed validation'),
                 )
-              const storedItem = yield* Schema.decodeEffect(workspacePendingRuntimeRequestSchema)({
+              const storedItem = yield* decodeEffectWorkspacePendingRuntimeRequest({
                 runId: row.runId,
                 taskId: row.taskId,
                 sequence: row.sequence ?? 0,
@@ -578,7 +588,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
               }
               next = following
             }
-            return yield* Schema.decodeEffect(workspacePendingRuntimeRequestPageSchema)({
+            return yield* decodeEffectWorkspacePendingRuntimeRequestPage({
               items,
               total,
               nextAfterSequence: hasMore ? cursor : null,
@@ -646,7 +656,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                 hasMore = more.length > 0
               }
               items.reverse()
-              return yield* Schema.decodeEffect(workspaceConversationPageSchema)({
+              return yield* decodeEffectWorkspaceConversationPage({
                 items,
                 highWatermark,
                 nextAfterSequence: null,
@@ -680,7 +690,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                 yield* sql`SELECT 1 AS found FROM workspace_execution_event e JOIN workspace_dispatch_intent i ON i.run_id = e.run_id WHERE i.conversation_id = ${conversationId} AND e.sequence > ${cursor} AND e.sequence <= ${highWatermark} LIMIT 1`
               hasMore = more.length > 0
             }
-            return yield* Schema.decodeEffect(workspaceConversationPageSchema)({
+            return yield* decodeEffectWorkspaceConversationPage({
               items,
               highWatermark,
               nextAfterSequence: hasMore ? cursor : null,

@@ -5,6 +5,8 @@ import type { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { agentDriverEventSchema } from '@/shared/schemas/execution.js'
 import type { AgentRunId, ConversationId } from '@/shared/schemas/workspace.js'
 
+const decodeUnknownOptionAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
+
 const MAX_PAGES = 200
 
 export interface RunResult {
@@ -34,7 +36,7 @@ export const captureRunResult = Effect.fnUntraced(function* (
     for (const item of page.items) {
       const event = item.event
       if (event.kind !== 'driverEvent' || event.runId !== runId || event.payloadTruncated) continue
-      const decoded = Schema.decodeUnknownOption(agentDriverEventSchema)(event.data['event'])
+      const decoded = decodeUnknownOptionAgentDriverEvent(event.data['event'])
       if (decoded._tag === 'None' || decoded.value.kind !== 'textDelta') continue
       chunks.push(decoded.value.text)
     }

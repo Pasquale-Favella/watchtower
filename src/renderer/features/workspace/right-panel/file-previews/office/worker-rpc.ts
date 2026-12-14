@@ -27,6 +27,7 @@ export class WorkerRpcError extends Schema.TaggedError<WorkerRpcError>()('Worker
   code: Schema.Literals(['closed', 'aborted', 'timeout', 'superseded', 'busy', 'failed']),
   message: Schema.String,
 }) {}
+const isWorkerRpcError = Schema.is(WorkerRpcError)
 
 const transfers = Transferable.schema(Schema.Array(Schema.Any), items => items as readonly globalThis.Transferable[])
 // Worker payloads use structured clone, which includes buffers outside JSON's value set.
@@ -96,138 +97,133 @@ function aborted(signal: AbortSignal): Effect.Effect<never, WorkerRpcError> {
 }
 
 /** The caller's Scope owns the official worker transport, pending requests and native worker. */
-export const makeWorkerClient = <M extends Methods>(
+export const makeWorkerClient: <M extends Methods>(
   worker: Worker,
   contracts: MethodContracts<M>,
-): Effect.Effect<WorkerClient<M>, WorkerRpcError, Scope.Scope> =>
-  Effect.gen(function* () {
-    const lifetime = yield* Scope.fork(yield* Effect.scope)
-    const stopped = yield* Deferred.make<never, WorkerRpcError>()
-    const gate = yield* Semaphore.make(1)
-    const keyed = new Map<string, ScheduledCall>()
-    let count = 0
-    let closed = false
+) => Effect.Effect<WorkerClient<M>, WorkerRpcError, Scope.Scope> = Effect.fn('WorkerRpc.makeWorkerClient')(function* <
+  M extends Methods,
+>(worker: Worker, contracts: MethodContracts<M>) {
+  const lifetime = yield* Scope.fork(yield* Effect.scope)
+  const stopped = yield* Deferred.make<never, WorkerRpcError>()
+  const gate = yield* Semaphore.make(1)
+  const keyed = new Map<string, ScheduledCall>()
+  let count = 0
+  let closed = false
 
-    const stop = (cause: WorkerRpcError) =>
-      Effect.gen(function* () {
-        if (closed) return
+  const stop = (cause: WorkerRpcError) =>
+    Effect.gen(function* () {
+      if (closed) return
+      closed = true
+      yield* Deferred.fail(stopped, cause)
+      yield* Effect.sync(() => worker.terminate())
+      yield* Scope.close(lifetime, Exit.void)
+    })
+  yield* Effect.addFinalizer(() => stop(failure('closed', 'The preview worker was closed.')))
+
+  const protocol = RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(
+    Layer.provide(BrowserWorker.layer(() => worker)),
+  )
+  const services = yield* Layer.buildWithScope(protocol, lifetime).pipe(
+    Effect.mapError(() => failure('failed', 'The preview worker could not start.')),
+  )
+  const client = yield* RpcClient.make(PreviewWorkerRpc).pipe(
+    Effect.provideContext(services),
+    Effect.provideService(Scope.Scope, lifetime),
+    Effect.mapError(() => failure('failed', 'The preview worker could not start.')),
+  )
+
+  yield* Deferred.await(stopped).pipe(Effect.exit, Effect.andThen(Scope.close(lifetime, Exit.void)), Effect.forkScoped)
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      function failWorker(): void {
         closed = true
-        yield* Deferred.fail(stopped, cause)
-        yield* Effect.sync(() => worker.terminate())
-        yield* Scope.close(lifetime, Exit.void)
-      })
-    yield* Effect.addFinalizer(() => stop(failure('closed', 'The preview worker was closed.')))
-
-    const protocol = RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(
-      Layer.provide(BrowserWorker.layer(() => worker)),
-    )
-    const services = yield* Layer.buildWithScope(protocol, lifetime).pipe(
-      Effect.mapError(() => failure('failed', 'The preview worker could not start.')),
-    )
-    const client = yield* RpcClient.make(PreviewWorkerRpc).pipe(
-      Effect.provideContext(services),
-      Effect.provideService(Scope.Scope, lifetime),
-      Effect.mapError(() => failure('failed', 'The preview worker could not start.')),
-    )
-
-    yield* Deferred.await(stopped).pipe(
-      Effect.exit,
-      Effect.andThen(Scope.close(lifetime, Exit.void)),
-      Effect.forkScoped,
-    )
-    yield* Effect.acquireRelease(
+        Deferred.doneUnsafe(stopped, Effect.fail(failure('failed', 'The preview worker stopped unexpectedly.')))
+        worker.terminate()
+      }
+      worker.addEventListener('error', failWorker)
+      worker.addEventListener('messageerror', failWorker)
+      return failWorker
+    }),
+    listener =>
       Effect.sync(() => {
-        function failWorker(): void {
-          closed = true
-          Deferred.doneUnsafe(stopped, Effect.fail(failure('failed', 'The preview worker stopped unexpectedly.')))
-          worker.terminate()
-        }
-        worker.addEventListener('error', failWorker)
-        worker.addEventListener('messageerror', failWorker)
-        return failWorker
+        worker.removeEventListener('error', listener)
+        worker.removeEventListener('messageerror', listener)
       }),
-      listener =>
-        Effect.sync(() => {
-          worker.removeEventListener('error', listener)
-          worker.removeEventListener('messageerror', listener)
-        }),
-    )
+  )
 
-    function call<K extends keyof M & string>(
-      method: K,
-      input: M[K]['input'],
-      options: CallOptions = {},
-    ): Effect.Effect<M[K]['output'], WorkerRpcError> {
-      return Effect.suspend(() => {
-        if (closed) return Effect.fail(failure('closed', 'The preview worker was closed.'))
-        if (options.signal?.aborted) return Effect.fail(failure('aborted', 'The preview request was canceled.'))
-        if (!Object.hasOwn(contracts, method))
-          return Effect.fail(failure('failed', 'The preview operation is unavailable.'))
-        const previous = options.key ? keyed.get(options.key) : undefined
-        if (previous && !previous.started) {
-          Deferred.doneUnsafe(
-            previous.canceled,
-            Effect.fail(failure('superseded', 'A newer preview request replaced this one.')),
-          )
-          previous.release()
-        }
-        if (count >= 32)
-          return Effect.fail(failure('busy', 'The preview queue is full. Retry when the current request finishes.'))
-        let counted = true
-        const scheduled: ScheduledCall = {
-          canceled: Deferred.makeUnsafe(),
-          started: false,
-          release() {
-            if (!counted) return
-            counted = false
-            count--
-            if (options.key && keyed.get(options.key) === scheduled) keyed.delete(options.key)
-          },
-        }
-        if (options.key) keyed.set(options.key, scheduled)
-        count++
-        const contract = contracts[method]
-        const invoke = gate.withPermit(
-          validate(contract.input, input, `Invalid input for preview operation "${method}".`).pipe(
-            Effect.flatMap(validatedInput =>
-              Effect.suspend(() => {
-                scheduled.started = true
-                return client['preview:invoke']({
-                  method,
-                  input: validatedInput,
-                  transfers: [...(options.transfer ?? [])],
-                }).pipe(
-                  Effect.flatMap(response =>
-                    validate(contract.output, response.value, `Invalid result for preview operation "${method}".`),
-                  ),
-                  Effect.mapError(cause =>
-                    Schema.is(WorkerRpcError)(cause)
-                      ? cause
-                      : failure('failed', 'The preview worker returned an invalid result.'),
-                  ),
-                )
-              }),
-            ),
+  function call<K extends keyof M & string>(
+    method: K,
+    input: M[K]['input'],
+    options: CallOptions = {},
+  ): Effect.Effect<M[K]['output'], WorkerRpcError> {
+    return Effect.suspend(() => {
+      if (closed) return Effect.fail(failure('closed', 'The preview worker was closed.'))
+      if (options.signal?.aborted) return Effect.fail(failure('aborted', 'The preview request was canceled.'))
+      if (!Object.hasOwn(contracts, method))
+        return Effect.fail(failure('failed', 'The preview operation is unavailable.'))
+      const previous = options.key ? keyed.get(options.key) : undefined
+      if (previous && !previous.started) {
+        Deferred.doneUnsafe(
+          previous.canceled,
+          Effect.fail(failure('superseded', 'A newer preview request replaced this one.')),
+        )
+        previous.release()
+      }
+      if (count >= 32)
+        return Effect.fail(failure('busy', 'The preview queue is full. Retry when the current request finishes.'))
+      let counted = true
+      const scheduled: ScheduledCall = {
+        canceled: Deferred.makeUnsafe(),
+        started: false,
+        release() {
+          if (!counted) return
+          counted = false
+          count--
+          if (options.key && keyed.get(options.key) === scheduled) keyed.delete(options.key)
+        },
+      }
+      if (options.key) keyed.set(options.key, scheduled)
+      count++
+      const contract = contracts[method]
+      const invoke = gate.withPermit(
+        validate(contract.input, input, `Invalid input for preview operation "${method}".`).pipe(
+          Effect.flatMap(validatedInput =>
+            Effect.suspend(() => {
+              scheduled.started = true
+              return client['preview:invoke']({
+                method,
+                input: validatedInput,
+                transfers: [...(options.transfer ?? [])],
+              }).pipe(
+                Effect.flatMap(response =>
+                  validate(contract.output, response.value, `Invalid result for preview operation "${method}".`),
+                ),
+                Effect.mapError(cause =>
+                  isWorkerRpcError(cause) ? cause : failure('failed', 'The preview worker returned an invalid result.'),
+                ),
+              )
+            }),
           ),
-        )
-        let result = Effect.raceFirst(invoke, Deferred.await(scheduled.canceled)).pipe(
-          Effect.raceFirst(Deferred.await(stopped)),
-        )
-        if (options.signal) result = Effect.raceFirst(result, aborted(options.signal))
-        return result.pipe(
-          Effect.timeoutOrElse({
-            duration: options.timeoutMs ?? 30_000,
-            orElse: () => {
-              const cause = failure('timeout', 'The preview worker exceeded its time limit. Reopen the file to retry.')
-              return stop(cause).pipe(Effect.andThen(Effect.fail(cause)))
-            },
-          }),
-          Effect.ensuring(Effect.sync(scheduled.release)),
-        )
-      })
-    }
-    return { call, close: stop(failure('closed', 'The preview worker was closed.')) }
-  })
+        ),
+      )
+      let result = Effect.raceFirst(invoke, Deferred.await(scheduled.canceled)).pipe(
+        Effect.raceFirst(Deferred.await(stopped)),
+      )
+      if (options.signal) result = Effect.raceFirst(result, aborted(options.signal))
+      return result.pipe(
+        Effect.timeoutOrElse({
+          duration: options.timeoutMs ?? 30_000,
+          orElse: () => {
+            const cause = failure('timeout', 'The preview worker exceeded its time limit. Reopen the file to retry.')
+            return stop(cause).pipe(Effect.andThen(Effect.fail(cause)))
+          },
+        }),
+        Effect.ensuring(Effect.sync(scheduled.release)),
+      )
+    })
+  }
+  return { call, close: stop(failure('closed', 'The preview worker was closed.')) }
+})
 
 type Handlers<M extends Methods> = {
   readonly [K in keyof M]: (

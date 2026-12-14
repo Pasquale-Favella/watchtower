@@ -18,6 +18,10 @@ import type { LedgerQueries } from '@/core/ports/repository.js'
 import { loadLedgerQuerySnapshotEffect } from '@/core/application/queries/ledger-query-snapshot.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 
+const decodeUnknownEffectLedgerMcpCalls = Schema.decodeUnknownEffect(ledgerMcpCallsSchema)
+
+const decodeUnknownEffectLedgerMcpScopeResult = Schema.decodeUnknownEffect(ledgerMcpScopeResultSchema)
+
 export type LedgerMcpSnapshotInputs = {
   readonly catalogue: PricingCatalogue
   readonly proxyPaths: ProxyPathConfig
@@ -40,7 +44,7 @@ export const queryLedgerMcpScope = Effect.fn('queryLedgerMcpScope')(function* (
   const result = calculateLedgerMcpScope(scoped.scope, input.scope, range)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(scoped.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(ledgerMcpScopeResultSchema)(result)
+  return yield* decodeUnknownEffectLedgerMcpScopeResult(result)
 })
 
 export const queryLedgerMcpCalls = Effect.fn('queryLedgerMcpCalls')(function* (
@@ -57,5 +61,5 @@ export const queryLedgerMcpCalls = Effect.fn('queryLedgerMcpCalls')(function* (
   const result = calculateLedgerMcpCalls(scoped.scope, input, range)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(scoped.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(ledgerMcpCallsSchema)(result)
+  return yield* decodeUnknownEffectLedgerMcpCalls(result)
 })

@@ -36,6 +36,7 @@ const resultCacheSchema = Schema.Struct({
   lookbackFloor: Schema.String,
   calls: Schema.mutable(Schema.Array(parsedProviderCallSchema)),
 })
+const encodeUnknownEffectResultCache = Schema.encodeUnknownEffect(resultCacheSchema)
 const resultCacheJsonSchema = Schema.fromJsonString(resultCacheSchema)
 const decodeResultCache = Schema.decodeUnknownResult(resultCacheJsonSchema)
 
@@ -106,9 +107,7 @@ export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(fu
     lookbackFloor,
     calls,
   }
-  const encoded = yield* Schema.encodeUnknownEffect(resultCacheSchema)(cache).pipe(
-    Effect.catch(() => Effect.succeed(null)),
-  )
+  const encoded = yield* encodeUnknownEffectResultCache(cache).pipe(Effect.catch(() => Effect.succeed(null)))
   if (encoded === null) return
   yield* writeFileAtomic(getCachePath(), JSON.stringify(encoded), { mode: 0o600 }).pipe(
     Effect.catchCause(cause => (isRecoverableCacheFailure(cause) ? Effect.void : Effect.failCause(cause))),

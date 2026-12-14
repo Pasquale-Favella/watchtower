@@ -264,10 +264,11 @@ const recordingSchema = Schema.Struct({
   ).check(Schema.isMaxLength(900)),
   truncated: Schema.Boolean,
 })
+const decodeUnknownResultRecording = Schema.decodeUnknownResult(recordingSchema)
 
 /** A standalone recording preserves CDP timestamps without adding a platform-specific video encoder. */
 export async function saveBrowserRecording(directory: string, value: unknown): Promise<unknown> {
-  const decoded = Schema.decodeUnknownResult(recordingSchema)(value)
+  const decoded = decodeUnknownResultRecording(value)
   if (decoded._tag === 'Failure') throw browserError('The browser returned an invalid recording.')
   const recording = decoded.success
   if (!recording.frames.length)

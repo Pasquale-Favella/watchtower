@@ -15,6 +15,8 @@ import {
   sideChatRecordSchema,
 } from '@/shared/schemas/workspace-side-chats.js'
 
+const decodeUnknownEffectSideChatRecord = Schema.decodeUnknownEffect(sideChatRecordSchema)
+
 const unavailable = () => new SideChatError({ code: 'unavailable', message: 'Side chat storage is unavailable.' })
 /** Individual atomic receipts keep a retry bound to the exact parent snapshot captured on its first attempt. */
 export const sideChatPersistenceLayer = (directory: string) =>
@@ -31,7 +33,7 @@ export const sideChatPersistenceLayer = (directory: string) =>
           return yield* unavailable()
         const raw = yield* fs.readFileString(file).pipe(Effect.mapError(unavailable))
         const value = yield* Effect.try({ try: () => JSON.parse(raw) as unknown, catch: unavailable })
-        return yield* Schema.decodeUnknownEffect(sideChatRecordSchema)(value).pipe(Effect.mapError(unavailable))
+        return yield* decodeUnknownEffectSideChatRecord(value).pipe(Effect.mapError(unavailable))
       })
       return SideChatPersistence.of({
         get: id =>

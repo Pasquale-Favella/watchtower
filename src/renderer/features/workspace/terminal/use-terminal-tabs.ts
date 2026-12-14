@@ -30,6 +30,8 @@ import {
   type TerminalSplitDirection,
 } from './terminal-storage.js'
 
+const isTerminalRpcError = Schema.is(TerminalRpcError)
+
 /** Shared owner allocation prevents drawer and side-panel shells from sharing a terminal id. */
 export function useTerminalTabs(owner: TerminalOwner, groupId = 'drawer') {
   const registry = useContext(RegistryContext)
@@ -64,7 +66,7 @@ export function useTerminalTabs(owner: TerminalOwner, groupId = 'drawer') {
       await closeTerminal({ ...terminalTargetPayload(owner), terminalId: id })
       command({ kind: 'close', id })
     } catch (cause) {
-      if (Schema.is(TerminalRpcError)(cause) && cause.code === 'not-found') command({ kind: 'close', id })
+      if (isTerminalRpcError(cause) && cause.code === 'not-found') command({ kind: 'close', id })
       else
         showErrorToast(
           'workspace:terminal:close',

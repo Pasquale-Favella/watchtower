@@ -1,6 +1,8 @@
 import * as Schema from 'effect/Schema'
 import { parse as parseYaml } from 'yaml'
 
+const decodeUnknownOptionRecordStringUnknown = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+
 export type SkillFrontmatter =
   | { readonly kind: 'missing' | 'malformed' }
   | {
@@ -51,7 +53,7 @@ export function parseSkillFrontmatter(content: string): SkillFrontmatter {
       return { kind: 'malformed' }
     }
   }
-  const decoded = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))(parsed)
+  const decoded = decodeUnknownOptionRecordStringUnknown(parsed)
   if (decoded._tag === 'None') return { kind: 'malformed' }
   const record = decoded.value
   const name = typeof record.name === 'string' ? record.name.trim() : ''

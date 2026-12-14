@@ -8,12 +8,14 @@ import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { WorkspaceDeviceRpcGroup } from '@/shared/rpc/workspace-devices.js'
 import { WorkspaceDeviceError, workspaceDeviceMessages } from '@/shared/schemas/workspace-devices.js'
 
+const isWorkspaceDeviceError = Schema.is(WorkspaceDeviceError)
+
 const commandFailed = () =>
   new WorkspaceDeviceError({ code: 'command-failed', message: workspaceDeviceMessages['command-failed'] })
 
 const safe = rpcBoundary({
   op: 'rpc.devices',
-  expected: (error: unknown) => (Schema.is(WorkspaceDeviceError)(error) ? error : undefined),
+  expected: (error: unknown) => (isWorkspaceDeviceError(error) ? error : undefined),
   unexpected: commandFailed,
   interrupted: commandFailed,
 }).effect

@@ -31,6 +31,8 @@ import {
   type CheckoutReadAtom,
 } from './checkout-inspection-atoms.js'
 
+const isCheckoutInspectionRpcError = Schema.is(CheckoutInspectionRpcError)
+
 export interface InspectionFailure {
   /** The RPC failure code, or null for transport and unexpected failures. */
   readonly code: string | null
@@ -45,7 +47,7 @@ export interface InspectionState<Value> {
 }
 
 export function describeInspectionFailure(error: unknown): InspectionFailure {
-  if (Schema.is(CheckoutInspectionRpcError)(error)) return { code: error.code, message: error.message }
+  if (isCheckoutInspectionRpcError(error)) return { code: error.code, message: error.message }
   if (error instanceof RpcClientError)
     return { code: null, message: 'Application connection unavailable. Reconnecting.' }
   return { code: null, message: 'Unable to inspect the checkout. Try again.' }

@@ -13,6 +13,8 @@ import {
   writePreferences,
 } from '@/renderer/platform/lib/preferences'
 
+const decodeUnknownResultPreferences = Schema.decodeUnknownResult(preferencesSchema)
+
 export const preferencesAtom = Atom.keepAlive(
   Atom.make(defaultPreferences).pipe(
     Atom.withEquality<Preferences>(
@@ -35,7 +37,7 @@ export const setPreferencesAtom = Atom.writable(
   get => get(preferencesAtom),
   (context, update: Partial<Preferences>) => {
     const candidate = { ...context.get(preferencesAtom), ...update }
-    const decoded = Schema.decodeUnknownResult(preferencesSchema)(candidate)
+    const decoded = decodeUnknownResultPreferences(candidate)
     if (decoded._tag === 'Failure') return
 
     context.set(preferencesAtom, decoded.success)

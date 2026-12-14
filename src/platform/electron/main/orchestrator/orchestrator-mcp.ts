@@ -141,9 +141,10 @@ export interface OrchestratorMcpScope {
 }
 
 const toolErrorSchema = Schema.Union([delegationToolErrorSchema, chatToolErrorSchema])
+const decodeUnknownResultToolError = Schema.decodeUnknownResult(toolErrorSchema)
 
 const toolError = (code: string, message: string) => {
-  const payload = Schema.decodeUnknownResult(toolErrorSchema)({ code, message })
+  const payload = decodeUnknownResultToolError({ code, message })
   const body =
     payload._tag === 'Success' ? payload.success : { code: 'unavailable', message: 'Delegation is unavailable.' }
   return { isError: true as const, content: [{ type: 'text' as const, text: JSON.stringify(body) }] }

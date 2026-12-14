@@ -26,6 +26,18 @@ import {
 
 import type { WorkspaceRequest } from '../lib.js'
 
+const decodeUnknownOptionWorkspaceConversationMessage = Schema.decodeUnknownOption(workspaceConversationMessageSchema)
+
+const decodeUnknownOptionWorkspaceExecutionEvent = Schema.decodeUnknownOption(workspaceExecutionEventSchema)
+
+const decodeUnknownOptionStructEventAgentDriverEvent = Schema.decodeUnknownOption(
+  Schema.Struct({ event: agentDriverEventSchema }),
+)
+
+const decodeUnknownSyncAgentToolMetadata = Schema.decodeUnknownSync(agentToolMetadataSchema)
+
+const decodeUnknownOptionConversationHandoffData = Schema.decodeUnknownOption(conversationHandoffDataSchema)
+
 /** One side of a handoff: the connection's display name and the model it ran, when known. */
 export interface HandoffEndpoint {
   readonly connectionId: string
@@ -139,6 +151,7 @@ const chatSteerDataSchema = Schema.Struct({
   chatSender: chatMessageSenderSchema,
   message: Schema.String,
 })
+const decodeUnknownOptionChatSteerData = Schema.decodeUnknownOption(chatSteerDataSchema)
 
 export interface ConversationUserMessage {
   readonly kind: 'user'
@@ -419,7 +432,7 @@ export function projectConversationView(
   const handoffTargetRunIds = new Set<string>(
     ordered.flatMap(({ event }) => {
       if (event.kind !== 'contextHandoff') return []
-      const decoded = Schema.decodeUnknownOption(conversationHandoffDataSchema)(event.data)
+      const decoded = decodeUnknownOptionConversationHandoffData(event.data)
       return Option.isSome(decoded) ? [event.runId] : []
     }),
   )
@@ -427,7 +440,7 @@ export function projectConversationView(
   for (const item of ordered) {
     const { event } = item
     if (event.kind === 'contextHandoff') {
-      const decoded = Schema.decodeUnknownOption(conversationHandoffDataSchema)(event.data)
+      const decoded = decodeUnknownOptionConversationHandoffData(event.data)
       if (Option.isSome(decoded)) {
         entries.push({
           kind: 'status',
@@ -464,7 +477,7 @@ export function projectConversationView(
     }
     if (event.kind === 'steerRecorded') {
       // A chat message steered into a running turn shows where the agent received it, as that chat's message.
-      const steered = Schema.decodeUnknownOption(chatSteerDataSchema)(event.data)
+      const steered = decodeUnknownOptionChatSteerData(event.data)
       const id = Option.isSome(steered) ? `steer:${steered.value.commandId}` : undefined
       if (Option.isSome(steered) && id && !users.has(id)) {
         const user: ConversationUserMessage = {
@@ -705,7 +718,7 @@ function appendTurnBlock(
     if (event.kind === 'toolCompleted') status = event.error ? 'failed' : 'completed'
     const tool: ConversationTurnBlock & { readonly kind: 'tool' } = {
       ...prior,
-      ...Schema.decodeUnknownSync(agentToolMetadataSchema)(event),
+      ...decodeUnknownSyncAgentToolMetadata(event),
       kind: 'tool',
       toolCallId: event.toolCallId,
       name: event.name ?? prior?.name ?? 'Tool',
@@ -809,7 +822,7 @@ export function conversationCatchupRequest(
 
 export function decodeConversationEvent(event: WorkspaceExecutionEvent): AgentDriverEvent | null {
   if (event.payloadTruncated) return null
-  const data = Schema.decodeUnknownOption(Schema.Struct({ event: agentDriverEventSchema }))(event.data)
+  const data = decodeUnknownOptionStructEventAgentDriverEvent(event.data)
   return Option.isSome(data) ? data.value.event : null
 }
 
@@ -824,11 +837,11 @@ export function decodeConversationPayload(
     return null
   }
   if (reference.kind === 'event') {
-    const decoded = Schema.decodeUnknownOption(workspaceExecutionEventSchema)(value)
+    const decoded = decodeUnknownOptionWorkspaceExecutionEvent(value)
     return Option.isSome(decoded) && String(decoded.value.sequence) === reference.id ? decoded.value : null
   }
   if (reference.kind === 'message') {
-    const decoded = Schema.decodeUnknownOption(workspaceConversationMessageSchema)(value)
+    const decoded = decodeUnknownOptionWorkspaceConversationMessage(value)
     return Option.isSome(decoded) && decoded.value.id === reference.id ? decoded.value : null
   }
   return null

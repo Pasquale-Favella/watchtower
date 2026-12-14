@@ -33,6 +33,7 @@ export const TRANSIENT_RETRY_CAP_MS = 1_000
 export const TRANSIENT_RETRY_RETRIES = 2
 
 const responseJsonSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeUnknownEffectResponseJson = Schema.decodeUnknownEffect(responseJsonSchema)
 
 /**
  * `Schedule.jittered`'s default spread: each stepped delay can be drawn up to
@@ -259,7 +260,7 @@ function makeHttpFetchLayer(counters: HttpFetchCounters = liveFetchCounters) {
               Effect.flatMap(text =>
                 text === ''
                   ? Effect.succeed(null)
-                  : Schema.decodeUnknownEffect(responseJsonSchema)(text).pipe(
+                  : decodeUnknownEffectResponseJson(text).pipe(
                       Effect.mapError(cause => new HttpFetchError({ reason: 'decode', message: cause.message, url })),
                     ),
               ),

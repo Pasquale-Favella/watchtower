@@ -11,6 +11,14 @@ import {
 } from '@/core/analytics/projections/store-rows-calculation.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 
+const decodeUnknownEffectMutableArraySessionRow = Schema.decodeUnknownEffect(
+  Schema.mutable(Schema.Array(sessionRowSchema)),
+)
+
+const decodeUnknownEffectMutableArrayProjectRow = Schema.decodeUnknownEffect(
+  Schema.mutable(Schema.Array(projectRowSchema)),
+)
+
 export const queryProjectRows = Effect.fn('queryProjectRows')(function* (input: {
   readonly catalogue: PricingCatalogue
 }): Effect.fn.Return<ProjectRow[], SqlError | Schema.SchemaError, LedgerSessionReads | PricingDiagnostics> {
@@ -19,7 +27,7 @@ export const queryProjectRows = Effect.fn('queryProjectRows')(function* (input: 
   const result = buildProjectRowsFromSessionData(data, input.catalogue)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(projectRowSchema)))(result.rows)
+  return yield* decodeUnknownEffectMutableArrayProjectRow(result.rows)
 })
 
 export const querySessionRows = Effect.fn('querySessionRows')(function* (input: {
@@ -31,5 +39,5 @@ export const querySessionRows = Effect.fn('querySessionRows')(function* (input: 
   const result = querySessionRowsFromSessionData(data, input.catalogue, input.filter)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(sessionRowSchema)))(result.rows)
+  return yield* decodeUnknownEffectMutableArraySessionRow(result.rows)
 })

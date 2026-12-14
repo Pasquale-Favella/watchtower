@@ -11,6 +11,10 @@ import { makeLedgerQuerySnapshot } from '@/core/application/queries/ledger-query
 import { LedgerSessionReads } from '@/core/ports/ledger-session-reads.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 
+const decodeUnknownEffectSessionDetail = Schema.decodeUnknownEffect(sessionDetailSchema)
+
+const decodeUnknownEffectSessionDetailRequest = Schema.decodeUnknownEffect(sessionDetailRequestSchema)
+
 /** Fetch full detail facts for the requested public ID, retaining source identity. */
 export const querySessionDetail = Effect.fn('querySessionDetail')(function* (input: {
   readonly catalogue: PricingCatalogue
@@ -18,7 +22,7 @@ export const querySessionDetail = Effect.fn('querySessionDetail')(function* (inp
   readonly sessionId: string
   readonly sourceId?: number
 }): Effect.fn.Return<SessionDetail | null, SqlError | Schema.SchemaError, LedgerSessionReads | PricingDiagnostics> {
-  const request = yield* Schema.decodeUnknownEffect(sessionDetailRequestSchema)(input)
+  const request = yield* decodeUnknownEffectSessionDetailRequest(input)
   const reads = yield* LedgerSessionReads
   const data = yield* request.sourceId === undefined
     ? reads.getSessionDetailData(request.sessionId)
@@ -35,5 +39,5 @@ export const querySessionDetail = Effect.fn('querySessionDetail')(function* (inp
       (request.sourceId === undefined || summary.sourceId === request.sourceId),
   )
   if (!session) return null
-  return yield* Schema.decodeUnknownEffect(sessionDetailSchema)(calculateSessionDetail(session))
+  return yield* decodeUnknownEffectSessionDetail(calculateSessionDetail(session))
 })

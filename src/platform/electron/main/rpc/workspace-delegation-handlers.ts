@@ -7,12 +7,14 @@ import { WorkspaceHost } from '@/platform/electron/main/workspace/host.js'
 import { WorkspaceDelegationRpcGroup } from '@/shared/rpc/workspace-delegations.js'
 import { DelegationError } from '@/shared/schemas/delegation.js'
 
+const isDelegationError = Schema.is(DelegationError)
+
 const unavailable = () => new DelegationError({ code: 'unavailable', message: 'Delegation is unavailable.' })
 
 /** Any failure outside the delegation contract is reported as unavailable, with no internal detail. */
 const safe = rpcBoundary({
   op: 'rpc.delegations',
-  expected: (error: unknown) => (Schema.is(DelegationError)(error) ? error : undefined),
+  expected: (error: unknown) => (isDelegationError(error) ? error : undefined),
   unexpected: unavailable,
   interrupted: unavailable,
 }).effect

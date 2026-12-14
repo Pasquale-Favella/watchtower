@@ -108,10 +108,12 @@ const preferenceSchema = Schema.Struct({
   maximized: Schema.Boolean,
 })
 const preferencesSchema = Schema.Record(Schema.String, preferenceSchema)
+const decodeUnknownOptionPreferences = Schema.decodeUnknownOption(preferencesSchema)
 const legacyPreferencesSchema = Schema.Record(
   Schema.String,
   Schema.Struct({ open: Schema.Boolean, tab: Schema.Literals(RIGHT_PANEL_SURFACES) }),
 )
+const decodeUnknownOptionLegacyPreferences = Schema.decodeUnknownOption(legacyPreferencesSchema)
 
 /** Storage can be absent, blocked or throw in private contexts; every access degrades to defaults. */
 export function browserStorage(): Storage | null {
@@ -135,10 +137,10 @@ export function readRightPanelPreferences(storage: Storage | null): Record<strin
   try {
     const current = readJson(storage, PANEL_STATE_KEY)
     if (current !== undefined) {
-      const decoded = Schema.decodeUnknownOption(preferencesSchema)(current)
+      const decoded = decodeUnknownOptionPreferences(current)
       return Option.isSome(decoded) ? normalizePreferences(decoded.value as Record<string, RightPanelPreference>) : {}
     }
-    const legacy = Schema.decodeUnknownOption(legacyPreferencesSchema)(readJson(storage, LEGACY_PANEL_STATE_KEY))
+    const legacy = decodeUnknownOptionLegacyPreferences(readJson(storage, LEGACY_PANEL_STATE_KEY))
     if (Option.isNone(legacy)) return {}
     return Object.fromEntries(
       Object.entries(legacy.value).map(([key, { open, tab }]) => [

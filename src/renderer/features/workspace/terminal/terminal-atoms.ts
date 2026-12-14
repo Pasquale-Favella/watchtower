@@ -26,6 +26,8 @@ import type { TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
 import type { TerminalSessionEvent } from './terminal-storage.js'
 
+const isTerminalRpcError = Schema.is(TerminalRpcError)
+
 const terminalRuntime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
 )
@@ -71,8 +73,7 @@ export function sendTerminalCommand(taskId: TerminalOwner, terminalId: TerminalI
   return queue !== undefined && Queue.offerUnsafe(queue, command)
 }
 
-const failureMessage = (error: unknown): string =>
-  Schema.is(TerminalRpcError)(error) ? error.message : CONNECTION_LOST
+const failureMessage = (error: unknown): string => (isTerminalRpcError(error) ? error.message : CONNECTION_LOST)
 
 /** Reconnect waits double from the minimum up to the maximum. */
 function reconnectDelayMs(attempt: number): number {
@@ -114,7 +115,7 @@ function createSessionAtom(taskId: TerminalOwner, terminalId: TerminalId) {
             if (Cause.hasInterruptsOnly(outcome.cause)) return
             const failure = Option.getOrUndefined(Cause.findErrorOption(outcome.cause))
             publish(key, { _tag: 'failed', message: failureMessage(failure) })
-            if (Schema.is(TerminalRpcError)(failure) && PERMANENT_CODES.has(failure.code)) return
+            if (isTerminalRpcError(failure) && PERMANENT_CODES.has(failure.code)) return
             yield* Effect.sleep(reconnectDelayMs(attempt))
             attempt += 1
             continue
@@ -135,11 +136,11 @@ function createSessionAtom(taskId: TerminalOwner, terminalId: TerminalId) {
         }
         if (Cause.hasInterruptsOnly(streamed.cause)) return
         const failure = Option.getOrUndefined(Cause.findErrorOption(streamed.cause))
-        if (Schema.is(TerminalRpcError)(failure) && failure.code === 'not-found') {
+        if (isTerminalRpcError(failure) && failure.code === 'not-found') {
           publish(key, { _tag: 'ended' })
           return
         }
-        if (Schema.is(TerminalRpcError)(failure) && failure.code === 'stream-overflow') {
+        if (isTerminalRpcError(failure) && failure.code === 'stream-overflow') {
           // The server ended a slow stream; a new attach begins with a fresh snapshot after a short pause.
           attempt = 0
           yield* Effect.sleep(RECONNECT_MIN_MS)
@@ -173,13 +174,14 @@ export function terminalSessionAtomKey(owner: TerminalOwner, terminalId: Termina
 }
 
 const sessionAtomKeySchema = Schema.fromJsonString(Schema.Tuple([terminalTargetSchema, terminalIdSchema]))
+const decodeUnknownSyncSessionAtomKey = Schema.decodeUnknownSync(sessionAtomKeySchema)
 
 /**
  * One live attachment per session, keyed by `terminalSessionAtomKey`. Mounting it opens the session if needed, then
  * streams its snapshot and output. Unmounting ends the stream; the server keeps the process running.
  */
 export const terminalSessionAtom = Atom.family((key: string) => {
-  const [target, terminalId] = Schema.decodeUnknownSync(sessionAtomKeySchema)(key)
+  const [target, terminalId] = decodeUnknownSyncSessionAtomKey(key)
   return createSessionAtom(target, terminalId)
 })
 

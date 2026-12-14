@@ -30,6 +30,8 @@ import type {
   WorkspaceStoreError,
 } from '@/shared/schemas/workspace-store.js'
 
+const decodeUnknownOptionAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
+
 const RUN_TERMINAL: ReadonlySet<AgentRunStatus> = new Set<AgentRunStatus>([
   'interrupted',
   'completed',
@@ -381,7 +383,7 @@ export class DelegationCoordinator extends Context.Service<
 
       const observe = Effect.fn('DelegationCoordinator.observe')(function* (event: WorkspaceExecutionEvent) {
         if (event.kind !== 'driverEvent') return
-        const decoded = Schema.decodeUnknownOption(agentDriverEventSchema)(event.data['event'])
+        const decoded = decodeUnknownOptionAgentDriverEvent(event.data['event'])
         if (Option.isNone(decoded)) return
         const driver = decoded.value
         if (driver.kind === 'turnStarted') yield* markWakesDelivered(event.taskId)

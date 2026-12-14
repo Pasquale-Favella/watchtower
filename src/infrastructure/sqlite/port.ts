@@ -16,6 +16,8 @@ import {
   type PortInput,
 } from '@/shared/schemas/port.js'
 
+const decodeSyncMappedFile = Schema.decodeSync(mappedFileSchema)
+
 export type {
   FileVerdict,
   MappedCall,
@@ -140,7 +142,7 @@ export function mapFileToLedgerRows(input: PortInput, pricing: ScanPricing): Map
 
   // Validate the assembled mapping at the seam before any ledger write: a bad
   // mapping fails loudly here, never as a silently corrupt ledger row.
-  return Schema.decodeSync(mappedFileSchema)({ source, session, turns, calls })
+  return decodeSyncMappedFile({ source, session, turns, calls })
 }
 
 function mapCallToLedgerRow(

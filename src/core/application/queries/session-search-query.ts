@@ -7,6 +7,10 @@ import type { PricingCatalogue } from '@/core/domain/pricing/pricing-calculation
 import { searchSessionsFromData } from '@/core/analytics/projections/session-search-calculation.js'
 import { LedgerSessionReads } from '@/core/ports/ledger-session-reads.js'
 
+const decodeUnknownEffectMutableArraySearchHit = Schema.decodeUnknownEffect(
+  Schema.mutable(Schema.Array(searchHitSchema)),
+)
+
 export const querySessionSearch = Effect.fn('querySessionSearch')(function* (input: {
   readonly catalogue: PricingCatalogue
   readonly query: string
@@ -15,7 +19,5 @@ export const querySessionSearch = Effect.fn('querySessionSearch')(function* (inp
   if (!term) return []
   const reads = yield* LedgerSessionReads
   const data = yield* reads.getSessionSearchData()
-  return yield* Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(searchHitSchema)))(
-    searchSessionsFromData(data, term, input.catalogue),
-  )
+  return yield* decodeUnknownEffectMutableArraySearchHit(searchSessionsFromData(data, term, input.catalogue))
 })

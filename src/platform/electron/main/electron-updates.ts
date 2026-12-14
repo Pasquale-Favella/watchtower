@@ -13,7 +13,9 @@ const metadataSchema = Schema.fromJsonString(
     watchtowerSignedUpdates: Schema.optional(Schema.Boolean),
   }),
 )
+const decodeUnknownEffectMetadata = Schema.decodeUnknownEffect(metadataSchema)
 const versionSchema = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/))
+const decodeUnknownEffectVersion = Schema.decodeUnknownEffect(versionSchema)
 
 export interface ElectronUpdatesOptions {
   readonly isPackaged: boolean
@@ -47,7 +49,7 @@ export const acquireElectronUpdates = Effect.fn('acquireElectronUpdates')(functi
   const fs = yield* FileSystem.FileSystem
   if (options.platform === 'darwin') {
     const metadata = yield* fs.readFileString(join(options.appPath, 'package.json')).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(metadataSchema)),
+      Effect.flatMap(decodeUnknownEffectMetadata),
       Effect.orElseSucceed(() => ({ watchtowerSignedUpdates: false })),
     )
     if (!metadata.watchtowerSignedUpdates)
@@ -77,7 +79,7 @@ export const acquireElectronUpdates = Effect.fn('acquireElectronUpdates')(functi
           }).pipe(
             Effect.flatMap(result => {
               if (!result) return Effect.fail(new UpdateError({ code: 'check-failed' }))
-              return Schema.decodeUnknownEffect(versionSchema)(result.updateInfo.version).pipe(
+              return decodeUnknownEffectVersion(result.updateInfo.version).pipe(
                 Effect.map(version => ({
                   version,
                   available: result.isUpdateAvailable,

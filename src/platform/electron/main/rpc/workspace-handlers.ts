@@ -57,6 +57,36 @@ import {
 import { MANAGED_PROJECT_FOLDER, ProjectSetupError } from '@/shared/schemas/workspace-projects.js'
 import * as Store from '@/shared/schemas/workspace-store.js'
 
+const decodeUnknownSyncConversationId = Schema.decodeUnknownSync(conversationIdSchema)
+
+const decodeUnknownSyncTaskId = Schema.decodeUnknownSync(taskIdSchema)
+
+const decodeUnknownSyncAgentRunId = Schema.decodeUnknownSync(agentRunIdSchema)
+
+const decodeUnknownSyncWorkspaceCheckoutId = Schema.decodeUnknownSync(workspaceCheckoutIdSchema)
+
+const decodeUnknownSyncProjectId = Schema.decodeUnknownSync(projectIdSchema)
+
+const isProjectSetupError = Schema.is(ProjectSetupError)
+
+const isPromptAttachmentError = Schema.is(PromptAttachmentError)
+
+const isCheckoutResolverError = Schema.is(CheckoutResolverError)
+
+const isHarnessConnectionResolutionError = Schema.is(HarnessConnectionResolutionError)
+
+const isExecutionServiceError = Schema.is(ExecutionServiceError)
+
+const isConnectionInspectionError = Schema.is(ConnectionInspectionError)
+
+const isWorkspaceHostError = Schema.is(WorkspaceHostError)
+
+const isStoreWorkspaceStoreError = Schema.is(Store.WorkspaceStoreError)
+
+const isScratchProjectInsideGitError = Schema.is(ScratchProjectInsideGitError)
+
+const isWorkspaceRpcError = Schema.is(WorkspaceRpcError)
+
 type WorkspaceCode = WorkspaceRpcFixedMessageCode
 const failure = (code: WorkspaceCode) => WorkspaceRpcError.of(code)
 
@@ -138,18 +168,18 @@ function storeFailure(error: Store.WorkspaceStoreError): WorkspaceRpcError {
 
 /** Expected workspace failures and their wire codes. Anything else is unexpected: the boundary logs it. */
 function expectedFailure(error: unknown): WorkspaceRpcError | undefined {
-  if (Schema.is(WorkspaceRpcError)(error)) return error
-  if (Schema.is(ScratchProjectInsideGitError)(error)) return failure('scratch-inside-git')
-  if (Schema.is(Store.WorkspaceStoreError)(error)) return storeFailure(error)
-  if (Schema.is(WorkspaceHostError)(error)) return failure('unavailable')
-  if (Schema.is(ConnectionInspectionError)(error)) return failure(connectionInspectionCodes[error.message])
-  if (Schema.is(ExecutionServiceError)(error)) return failure(executionCodes[error.reason])
-  if (Schema.is(HarnessConnectionResolutionError)(error)) return failure(connectionResolutionCodes[error.code])
+  if (isWorkspaceRpcError(error)) return error
+  if (isScratchProjectInsideGitError(error)) return failure('scratch-inside-git')
+  if (isStoreWorkspaceStoreError(error)) return storeFailure(error)
+  if (isWorkspaceHostError(error)) return failure('unavailable')
+  if (isConnectionInspectionError(error)) return failure(connectionInspectionCodes[error.message])
+  if (isExecutionServiceError(error)) return failure(executionCodes[error.reason])
+  if (isHarnessConnectionResolutionError(error)) return failure(connectionResolutionCodes[error.code])
   if (isAgentDriverFailure(error)) return failure(agentDriverFailureCodes[error._tag])
   if (isUnsupportedAgentOperation(error)) return failure('invalid-request')
-  if (Schema.is(CheckoutResolverError)(error)) return failure(checkoutResolverCodes[error.code])
+  if (isCheckoutResolverError(error)) return failure(checkoutResolverCodes[error.code])
   // A refused attachment is the user's input; an unreadable store stays unexpected, so it is logged.
-  if (Schema.is(PromptAttachmentError)(error) && error.code !== 'io') return failure('failed')
+  if (isPromptAttachmentError(error) && error.code !== 'io') return failure('failed')
   return undefined
 }
 
@@ -164,7 +194,7 @@ const safe = boundary.effect
 /** Like `safe`, but keeps the setup step's own fixed-message failure. */
 const setupBoundary = rpcBoundary<unknown, WorkspaceRpcError | ProjectSetupError>({
   op: 'rpc.workspace.setup',
-  expected: error => (Schema.is(ProjectSetupError)(error) ? ProjectSetupError.of(error.code) : expectedFailure(error)),
+  expected: error => (isProjectSetupError(error) ? ProjectSetupError.of(error.code) : expectedFailure(error)),
   unexpected: () => failure('failed'),
   interrupted: () => failure('failed'),
 })
@@ -176,8 +206,8 @@ function entityId(kind: string, commandId: string): string {
 }
 function registrationIds(commandId: string) {
   return {
-    projectId: Schema.decodeUnknownSync(projectIdSchema)(entityId('project', commandId)),
-    checkoutId: Schema.decodeUnknownSync(workspaceCheckoutIdSchema)(entityId('checkout', commandId)),
+    projectId: decodeUnknownSyncProjectId(entityId('project', commandId)),
+    checkoutId: decodeUnknownSyncWorkspaceCheckoutId(entityId('checkout', commandId)),
   }
 }
 /** How long discarding the Coach chat waits for its Runs to stop before reporting the conversation in use. */
@@ -228,7 +258,7 @@ export function workspaceHandlers<R = never>(
         return {
           ...request,
           issuedAt: yield* timestamp,
-          runId: Schema.decodeUnknownSync(agentRunIdSchema)(entityId('run', request.commandId)),
+          runId: decodeUnknownSyncAgentRunId(entityId('run', request.commandId)),
           provisionalAgentSessionId: entityId('session', request.commandId),
         }
       })
@@ -482,10 +512,8 @@ export function workspaceHandlers<R = never>(
         'workspace:createTask': request =>
           mutation(
             Effect.gen(function* () {
-              const taskId = Schema.decodeUnknownSync(taskIdSchema)(entityId('task', request.commandId))
-              const conversationId = Schema.decodeUnknownSync(conversationIdSchema)(
-                entityId('conversation', request.commandId),
-              )
+              const taskId = decodeUnknownSyncTaskId(entityId('task', request.commandId))
+              const conversationId = decodeUnknownSyncConversationId(entityId('conversation', request.commandId))
               const at = yield* timestamp
               return yield* store
                 .createTask({
@@ -521,7 +549,7 @@ export function workspaceHandlers<R = never>(
                   checkouts.value.createWorktree({
                     ...request,
                     token: createHash('sha256').update(JSON.stringify(request.commandId)).digest('hex').slice(0, 8),
-                    checkoutId: Schema.decodeUnknownSync(workspaceCheckoutIdSchema)(
+                    checkoutId: decodeUnknownSyncWorkspaceCheckoutId(
                       entityId('checkout', `worktree:${request.commandId}`),
                     ),
                   }),
