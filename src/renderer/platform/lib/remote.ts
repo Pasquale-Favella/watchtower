@@ -24,6 +24,11 @@ export interface RemoteError {
 
 export const remoteLoading: Remote<never> = { _tag: 'Loading' }
 
+/** The same read with its data mapped; loading and failed reads pass through. */
+export function remoteMap<A, B>(remote: Remote<A>, f: (data: A) => B): Remote<B> {
+  return remote._tag === 'Ready' ? { ...remote, data: f(remote.data) } : remote
+}
+
 /** The data a ready read holds, or null while it loads or after it failed with nothing to show. */
 export function remoteData<V>(remote: Remote<V>): V | null {
   return remote._tag === 'Ready' ? remote.data : null
