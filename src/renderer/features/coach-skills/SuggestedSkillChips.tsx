@@ -1,6 +1,7 @@
+import { DamagedLedgerPanel } from '@/renderer/components/blocks/DamagedLedgerPanel'
 import { LoadingRegion, SkeletonPills } from '@/renderer/components/blocks/skeletons'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
+import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote.js'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 import { candidateKey, craftSkillPrompt } from './lib.js'
@@ -29,6 +30,9 @@ export function SuggestedSkillChips({
       </LoadingRegion>
     )
   }
+  // The detected patterns come from the usage ledger: a damaged or rebuilding ledger shows its own state here, while the
+  // coaching chat (stored in the workspace) keeps working.
+  if (remoteLedgerUnavailable(detection)) return <DamagedLedgerPanel className="w-full" />
   if (remoteErrorMessage(detection))
     return (
       <p className="text-destructive text-center text-xs" role="alert">

@@ -5,6 +5,7 @@ import { exportResultSchema } from '@/shared/schemas/export.js'
 import { scanResultSchema } from '@/shared/schemas/ipc.js'
 import { ledgerMcpStartupModeSchema } from '@/shared/schemas/ledger-mcp.js'
 import { ledgerMcpConnectionSchema, ledgerMcpStatusSchema } from '@/shared/schemas/ledger-mcp.js'
+import { LedgerUnavailable } from '@/shared/schemas/ledger-status.js'
 import {
   skillsDismissalRequestSchema,
   skillsDismissalResultSchema,
@@ -21,6 +22,11 @@ export class NativeRpcError extends Schema.TaggedError<NativeRpcError>()('Native
   message: Schema.Literal('Native operation failed'),
 }) {}
 
+/** A native operation backed by the usage ledger failed: its own fixed error, or the ledger is damaged or being
+ * rebuilt, so the window shows the ledger's state instead of a generic failure. */
+export const NativeCallError = Schema.Union([NativeRpcError, LedgerUnavailable])
+export type NativeCallError = NativeRpcError | LedgerUnavailable
+
 const scanOptionsSchema = Schema.Struct({ provider: Schema.optional(Schema.String) })
 const exportRequestSchema = Schema.Struct({
   format: Schema.Literals(['csv', 'json']),
@@ -32,30 +38,30 @@ const exportRequestSchema = Schema.Struct({
 export const StartScan = Rpc.make('scan:start', {
   payload: scanOptionsSchema,
   success: scanResultSchema,
-  error: NativeRpcError,
+  error: NativeCallError,
 })
 
 export const NativeRpcGroup = RpcGroup.make(
   StartScan,
-  Rpc.make('scan:active', { success: Schema.Boolean, error: NativeRpcError }),
+  Rpc.make('scan:active', { success: Schema.Boolean, error: NativeCallError }),
   Rpc.make('updates:status', { success: updateStatusSchema, error: NativeRpcError }),
   Rpc.make('updates:check', { success: updateStatusSchema, error: NativeRpcError }),
   Rpc.make('updates:download', { success: updateStatusSchema, error: NativeRpcError }),
   Rpc.make('updates:install', { success: updateStatusSchema, error: NativeRpcError }),
-  Rpc.make('export', { payload: exportRequestSchema, success: exportResultSchema, error: NativeRpcError }),
-  Rpc.make('ledger-mcp:status', { success: ledgerMcpStatusSchema, error: NativeRpcError }),
+  Rpc.make('export', { payload: exportRequestSchema, success: exportResultSchema, error: NativeCallError }),
+  Rpc.make('ledger-mcp:status', { success: ledgerMcpStatusSchema, error: NativeCallError }),
   Rpc.make('ledger-mcp:startup:set', {
     payload: { mode: ledgerMcpStartupModeSchema },
     success: ledgerMcpStatusSchema,
-    error: NativeRpcError,
+    error: NativeCallError,
   }),
-  Rpc.make('ledger-mcp:connection', { success: ledgerMcpConnectionSchema, error: NativeRpcError }),
-  Rpc.make('ledger-mcp:token:regenerate', { success: ledgerMcpStatusSchema, error: NativeRpcError }),
+  Rpc.make('ledger-mcp:connection', { success: ledgerMcpConnectionSchema, error: NativeCallError }),
+  Rpc.make('ledger-mcp:token:regenerate', { success: ledgerMcpStatusSchema, error: NativeCallError }),
   Rpc.make('app:version', { success: appVersionSchema, error: NativeRpcError }),
   Rpc.make('skills:dismiss', {
     payload: skillsDismissalRequestSchema,
     success: skillsDismissalResultSchema,
-    error: NativeRpcError,
+    error: NativeCallError,
   }),
   Rpc.make('skills:save', { payload: skillsSaveRequestSchema, success: skillsSaveResultSchema, error: NativeRpcError }),
 )

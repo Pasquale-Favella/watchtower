@@ -4,14 +4,13 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 
-import { runtime as rendererRuntime } from '@/renderer/platform/renderer-runtime'
+import { configInvalidationRevisionAtom } from '@/renderer/platform/atoms/config-change-atoms.js'
 import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc'
 import { getPlatform } from '@/renderer/platform/lib/native-shell'
-
+import { runtime as rendererRuntime } from '@/renderer/platform/renderer-runtime'
 import type { StoreChangedMessage } from '@/shared/schemas/ipc.js'
 import type { SplashProviderProgress } from '@/shared/schemas/renderer.js'
 import { SCAN_STAGE_ORDER, type ScanMetadata, type ScanProgress, type ScanStage } from '@/shared/schemas/scan.js'
-import { configInvalidationRevisionAtom } from '@/renderer/platform/atoms/config-change-atoms.js'
 
 export interface ScanState {
   readonly hydrated: boolean
@@ -216,10 +215,12 @@ export function createScanAtoms(
       return true
     })
   const syncActivityAtom = client.runtime.fn<undefined>()((_, get) => syncActivity(get))
+  /** Starts a scan. Resolves to the ledger's message when the ledger refused it (damaged or being rebuilt), so the
+   *  caller can tell the user; null otherwise. */
   const refreshScanAtom = client.runtime.fn<undefined>()(
     (_, get) =>
       Effect.suspend(() => {
-        if (get.registry.get(scanCommandBusyAtom)) return Effect.void
+        if (get.registry.get(scanCommandBusyAtom)) return Effect.succeed(null)
         get.registry.set(scanCommandBusyAtom, true)
         const admission = get.registry.getNodes().get(scanCommandBusyAtom)
         get.registry.set(activityRevisionAtom, get.registry.get(activityRevisionAtom) + 1)
@@ -228,18 +229,23 @@ export function createScanAtoms(
           const api = yield* client
           const result = yield* Effect.result(api('scan:start', {}))
           if (result._tag === 'Failure') {
+            if (result.failure._tag === 'LedgerUnavailable') {
+              update(get, { scanError: result.failure.message })
+              return result.failure.message
+            }
             if (result.failure._tag === 'NativeRpcError') update(get, { scanError: 'Unable to start the scan.' })
-            return
+            return null
           }
           if (result.success.alreadyRunning) {
             update(get, { scanning: true })
-            return
+            return null
           }
           if (!result.success.ok && !result.success.aborted)
             update(get, {
               scanError: result.success.error ?? 'Scan failed. Check your provider sources and try again.',
               scanning: false,
             })
+          return null
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {

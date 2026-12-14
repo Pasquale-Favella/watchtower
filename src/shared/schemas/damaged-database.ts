@@ -5,10 +5,11 @@ export const ownedStoreSchema = Schema.Literals(['ledger', 'workspace'])
 export type OwnedStore = Schema.Schema.Type<typeof ownedStoreSchema>
 
 /**
- * An owned database file that is not readable SQLite: which store, and the file the user has to move aside or restore.
- * It holds no SQL, no row data and no driver text.
+ * The damaged-database state the window shows: which store, and the file the user has to move aside or restore. It
+ * holds no SQL, no row data and no driver text. Only the workspace store reaches the window this way; a damaged usage
+ * ledger has its own degraded mode (`LedgerStatus`, `DamagedLedgerPanel`) with a rebuild.
  */
-export const damagedDatabaseSchema = Schema.Struct({ store: ownedStoreSchema, filename: Schema.String })
+export const damagedDatabaseSchema = Schema.Struct({ store: Schema.Literal('workspace'), filename: Schema.String })
 export type DamagedDatabaseInfo = Schema.Schema.Type<typeof damagedDatabaseSchema>
 
 const storeLabel: Record<OwnedStore, string> = { ledger: 'usage ledger', workspace: 'workspace' }
@@ -19,11 +20,18 @@ export const DAMAGED_DATABASE_RECOVERY =
   'start Watchtower again.'
 
 /** One sentence naming the damaged store, without the path. */
-export function damagedDatabaseTitle(store: OwnedStore): string {
+export function damagedDatabaseTitle(store: DamagedDatabaseInfo['store']): string {
   return `The ${storeLabel[store]} database is damaged and cannot be opened.`
 }
 
-/** The whole recovery hint: the store, the file and what to do. */
-export function damagedDatabaseMessage({ store, filename }: DamagedDatabaseInfo): string {
+/** The whole recovery hint: the store, the file and what to do. The message of `DamagedDatabase` for either store
+ *  (the db-worker still fails a damaged ledger open with it before the ledger owner turns it into `LedgerStatus`). */
+export function damagedDatabaseMessage({
+  store,
+  filename,
+}: {
+  readonly store: OwnedStore
+  readonly filename: string
+}): string {
   return `The ${storeLabel[store]} database is damaged and cannot be opened: ${filename}. ${DAMAGED_DATABASE_RECOVERY}`
 }

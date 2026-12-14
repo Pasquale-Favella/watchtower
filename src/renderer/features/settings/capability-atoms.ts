@@ -9,7 +9,7 @@ import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
 import { refreshScanAtom } from '@/renderer/platform/atoms/scan-atoms'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import type { ConfigCallError } from '@/shared/rpc/errors.js'
-import type { NativeRpcError } from '@/shared/rpc/native.js'
+import type { NativeCallError } from '@/shared/rpc/native.js'
 
 export const SETTINGS_INFO_REQUEST = {}
 export const PROVIDERS_REQUEST = {}
@@ -19,7 +19,7 @@ export interface SettingsCapabilitiesOptions {
   readonly rescan?: (registry: AtomRegistry.AtomRegistry) => void
 }
 
-const safeFailureMessage = (error: ConfigCallError | NativeRpcError | RpcClientError): string =>
+const safeFailureMessage = (error: ConfigCallError | NativeCallError | RpcClientError): string =>
   error instanceof RpcClientError ? 'Application connection unavailable. Reconnecting.' : error.message
 
 export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, options: SettingsCapabilitiesOptions) {
