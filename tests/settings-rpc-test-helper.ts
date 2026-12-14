@@ -16,6 +16,7 @@ import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
 import {
   unexpectedCheckoutInspectionHandlers,
   unexpectedHarnessHandlers,
+  unexpectedLedgerHandlers,
   unexpectedShellRpcs,
   unexpectedSourceControlHandlers,
   unexpectedTerminalHandlers,
@@ -67,6 +68,7 @@ export function makeSettingsRpcTestClient(
     unexpectedSourceControlHandlers,
     unexpectedTerminalHandlers,
     unexpectedHarnessHandlers,
+    unexpectedLedgerHandlers,
     ShellRpcGroup.toLayer({ ...unexpectedShellRpcs, 'shell:open-settings': shellOverrides.openSettings ?? unexpected }),
     Layer.merge(
       analyticsHandlers(),

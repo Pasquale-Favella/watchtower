@@ -5,7 +5,7 @@ import type { RpcClientError } from 'effect/rpc/RpcClientError'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import { keyOfScope } from '@/renderer/platform/lib/query-keys'
-import type { AnalyticsRpcError } from '@/shared/rpc/errors.js'
+import type { AnalyticsCallError } from '@/shared/rpc/errors.js'
 import type { OptimizePayload } from '@/shared/schemas/optimize.js'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
 import type { YieldPayload } from '@/shared/schemas/yield.js'
@@ -13,11 +13,11 @@ import type { YieldPayload } from '@/shared/schemas/yield.js'
 type OptimizeQuery = (
   scope: OverviewScope,
   selectionId: string,
-) => Atom.Atom<AsyncResult.AsyncResult<OptimizePayload | null, AnalyticsRpcError | RpcClientError>>
+) => Atom.Atom<AsyncResult.AsyncResult<OptimizePayload | null, AnalyticsCallError | RpcClientError>>
 type YieldQuery = (
   scope: OverviewScope,
   selectionId: string,
-) => Atom.Atom<AsyncResult.AsyncResult<YieldPayload | null, AnalyticsRpcError | RpcClientError>>
+) => Atom.Atom<AsyncResult.AsyncResult<YieldPayload | null, AnalyticsCallError | RpcClientError>>
 
 const applicationOptimizeQuery: OptimizeQuery = (scope, selectionId) =>
   ApplicationClient.query(

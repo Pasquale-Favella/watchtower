@@ -21,8 +21,8 @@ import type { LedgerMcpConnection, LedgerMcpStatus } from '@/shared/schemas/ledg
 import type { SkillsSaveResult } from '@/shared/schemas/skills.js'
 
 export interface NativeApplicationPorts {
-  /** Resolves once the db-worker owns the ledger. */
-  readonly workerReady: Promise<void>
+  /** Succeeds once the db-worker owns the ledger; fails while the ledger is damaged or being rebuilt. Run per call. */
+  readonly workerReady: Effect.Effect<void, unknown>
   /** The ledger reads served by the local MCP endpoint. */
   readonly ledgerQueries: LedgerMcpQueries
   /** Asks the db-worker to write the CSV export into a staging folder. */
@@ -60,7 +60,7 @@ function connectionDetails(endpoint: LedgerMcpEndpoint): LedgerMcpConnection {
 export function createNativeApplicationCapabilities(
   ports: NativeApplicationPorts,
 ): NativeRpcCapabilities<NativeApplicationServices> {
-  const ready = Effect.tryPromise({ try: () => ports.workerReady, catch: cause => cause })
+  const ready = ports.workerReady
   const ledgerQueries = ports.ledgerQueries
   const mcpStatus = Effect.fn('nativeApplication.ledgerMcpStatus')(function* (): Effect.fn.Return<
     LedgerMcpStatus,

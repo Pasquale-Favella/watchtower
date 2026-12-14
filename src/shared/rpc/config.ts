@@ -5,7 +5,7 @@ import { cadenceValueSchema } from '@/shared/schemas/cadence.js'
 import { activeCurrencySchema, currencyOptionsSchema } from '@/shared/schemas/fx.js'
 import { pricingRefreshResultSchema, scanStatusSchema, settingsInfoSchema } from '@/shared/schemas/ipc.js'
 import { modelAliasSchema, priceOverrideSchema } from '@/shared/schemas/models.js'
-import { ConfigRpcError } from '@/shared/rpc/errors.js'
+import { ConfigCallError } from '@/shared/rpc/errors.js'
 
 const modelRequestSchema = Schema.Struct({ model: Schema.String })
 const cadenceRequestSchema = Schema.Struct({ value: cadenceValueSchema })
@@ -25,35 +25,35 @@ export const settingsClearReceiptSchema = Schema.Struct({
 export const ConfigRpcGroup = RpcGroup.make(
   Rpc.make('models:getAliases', {
     success: Schema.mutable(Schema.Array(modelAliasSchema)),
-    error: ConfigRpcError,
+    error: ConfigCallError,
   }),
-  Rpc.make('models:addAlias', { payload: modelAliasSchema, success: configWriteReceiptSchema, error: ConfigRpcError }),
+  Rpc.make('models:addAlias', { payload: modelAliasSchema, success: configWriteReceiptSchema, error: ConfigCallError }),
   Rpc.make('models:removeAlias', {
     payload: modelRequestSchema,
     success: configWriteReceiptSchema,
-    error: ConfigRpcError,
+    error: ConfigCallError,
   }),
   Rpc.make('models:getPriceOverrides', {
     success: Schema.mutable(Schema.Array(priceOverrideSchema)),
-    error: ConfigRpcError,
+    error: ConfigCallError,
   }),
   Rpc.make('models:setPrice', {
     payload: priceOverrideSchema,
     success: configWriteReceiptSchema,
-    error: ConfigRpcError,
+    error: ConfigCallError,
   }),
   Rpc.make('models:removePriceOverride', {
     payload: modelRequestSchema,
     success: configWriteReceiptSchema,
-    error: ConfigRpcError,
+    error: ConfigCallError,
   }),
-  Rpc.make('cadence:get', { success: cadenceValueSchema, error: ConfigRpcError }),
-  Rpc.make('cadence:set', { payload: cadenceRequestSchema, success: cadenceValueSchema, error: ConfigRpcError }),
-  Rpc.make('currency:get', { success: activeCurrencySchema, error: ConfigRpcError }),
-  Rpc.make('currency:set', { payload: currencyRequestSchema, success: activeCurrencySchema, error: ConfigRpcError }),
-  Rpc.make('currency:list', { success: currencyOptionsSchema, error: ConfigRpcError }),
-  Rpc.make('store:status', { success: scanStatusSchema, error: ConfigRpcError }),
-  Rpc.make('settings:info', { success: settingsInfoSchema, error: ConfigRpcError }),
-  Rpc.make('settings:clear', { success: settingsClearReceiptSchema, error: ConfigRpcError }),
-  Rpc.make('pricing:refresh', { success: pricingRefreshResultSchema, error: ConfigRpcError }),
+  Rpc.make('cadence:get', { success: cadenceValueSchema, error: ConfigCallError }),
+  Rpc.make('cadence:set', { payload: cadenceRequestSchema, success: cadenceValueSchema, error: ConfigCallError }),
+  Rpc.make('currency:get', { success: activeCurrencySchema, error: ConfigCallError }),
+  Rpc.make('currency:set', { payload: currencyRequestSchema, success: activeCurrencySchema, error: ConfigCallError }),
+  Rpc.make('currency:list', { success: currencyOptionsSchema, error: ConfigCallError }),
+  Rpc.make('store:status', { success: scanStatusSchema, error: ConfigCallError }),
+  Rpc.make('settings:info', { success: settingsInfoSchema, error: ConfigCallError }),
+  Rpc.make('settings:clear', { success: settingsClearReceiptSchema, error: ConfigCallError }),
+  Rpc.make('pricing:refresh', { success: pricingRefreshResultSchema, error: ConfigCallError }),
 )

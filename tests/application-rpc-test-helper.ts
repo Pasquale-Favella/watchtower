@@ -16,6 +16,7 @@ import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
 import {
   unexpectedCheckoutInspectionHandlers,
   unexpectedHarnessHandlers,
+  unexpectedLedgerHandlers,
   unexpectedShellHandlers,
   unexpectedSourceControlHandlers,
   unexpectedTerminalHandlers,
@@ -83,6 +84,7 @@ export function makeApplicationRpcTestClient(
     unexpectedSourceControlHandlers,
     unexpectedTerminalHandlers,
     unexpectedHarnessHandlers,
+    unexpectedLedgerHandlers,
     Layer.merge(analyticsHandlers(), configHandlers(Effect.succeed(0))).pipe(
       Layer.provide(fakeDbWorker(workerRequest)),
     ),

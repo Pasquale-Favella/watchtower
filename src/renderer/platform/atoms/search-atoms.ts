@@ -4,7 +4,7 @@ import type { RpcClientError } from 'effect/rpc/RpcClientError'
 
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
-import type { AnalyticsRpcError } from '@/shared/rpc/errors.js'
+import type { AnalyticsCallError } from '@/shared/rpc/errors.js'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
 import type { SearchHit } from '@/shared/schemas/views.js'
 
@@ -21,7 +21,7 @@ export const paletteSearchKey = (request: PaletteSearchRequest): string =>
 type SearchQuery = (
   request: PaletteSearchRequest,
   selectionId: string,
-) => Atom.Atom<AsyncResult.AsyncResult<SearchHit[], AnalyticsRpcError | RpcClientError>>
+) => Atom.Atom<AsyncResult.AsyncResult<SearchHit[], AnalyticsCallError | RpcClientError>>
 
 const applicationSearchQuery: SearchQuery = (request, selectionId) =>
   ApplicationClient.query(

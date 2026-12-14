@@ -12,7 +12,7 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as RpcServer from 'effect/rpc/RpcServer'
 import * as Scope from 'effect/Scope'
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { existsSync } from 'fs'
 import { join } from 'path'
 
@@ -79,7 +79,7 @@ import {
   harnessSettingsFilePersistence,
   harnessSettingsStoreLayer,
 } from '@/platform/electron/main/harness-settings-store.js'
-import { LedgerWorker } from '@/platform/electron/main/ledger-worker.js'
+import { ledgerUnavailableCause, LedgerWorker } from '@/platform/electron/main/ledger-worker.js'
 import { LifecycleEvents, LifecycleRelayLive } from '@/platform/electron/main/lifecycle-events.js'
 import {
   capturePromiseRunner,
@@ -101,6 +101,7 @@ import { harnessAuthHandlers } from '@/platform/electron/main/rpc/harness-auth-h
 import { harnessInstallHandlers } from '@/platform/electron/main/rpc/harness-install-handlers.js'
 import { harnessMaintenanceHandlers } from '@/platform/electron/main/rpc/harness-maintenance-handlers.js'
 import { harnessSettingsHandlers } from '@/platform/electron/main/rpc/harness-settings-handlers.js'
+import { ledgerHandlers } from '@/platform/electron/main/rpc/ledger-handlers.js'
 import { lifecycleHandlers, LifecycleHub, lifecycleLayer } from '@/platform/electron/main/rpc/lifecycle.js'
 import { nativeHandlers } from '@/platform/electron/main/rpc/native-handlers.js'
 import { RpcInstrumentationLive } from '@/platform/electron/main/rpc/rpc-instrumentation.js'
@@ -145,9 +146,8 @@ import { ApplicationRpcGroup, BeaconRpcGroup, PanelRpcGroup } from '@/shared/rpc
 import { CheckoutInspectionRpcError } from '@/shared/rpc/checkout-inspection.js'
 import { serverProtocolLayer } from '@/shared/rpc/port-protocol.js'
 import { TerminalRpcError } from '@/shared/rpc/terminal.js'
-import { WorkerRpcError } from '@/shared/rpc/worker.js'
 import { pullRequestRpcMessages, WorkspacePullRequestRpcError } from '@/shared/rpc/workspace-pull-requests.js'
-import { damagedDatabaseMessage } from '@/shared/schemas/damaged-database.js'
+import { LedgerUnavailable } from '@/shared/schemas/ledger-status.js'
 import type { WorkspaceCheckout } from '@/shared/schemas/workspace.js'
 
 /**
@@ -189,12 +189,12 @@ const appUpdatesLayer = Layer.unwrap(
 const rendererLifecycleLayer = lifecycleLayer<AppUpdates | HarnessSnapshot | LedgerWorker>({
   epoch: randomUUID(),
   readSnapshot: {
-    scanStatus: () => readWorkerSnapshot(worker => worker['store:status']()),
+    scanStatus: () => readWorkerSnapshot(worker => worker['store:status'](), { scanned: false }),
     scanActivity: () =>
-      readWorkerSnapshot(worker => worker['scan:active']()).pipe(
+      readWorkerSnapshot(worker => worker['scan:active'](), false).pipe(
         Effect.map(scanning => ({ scanning, progress: null, error: null })),
       ),
-    currency: () => readWorkerSnapshot(worker => worker['currency:get']()),
+    currency: () => readWorkerSnapshot(worker => worker['currency:get'](), { code: 'USD', symbol: '$', rate: 1 }),
     updater: () => Effect.flatMap(AppUpdates, updates => updates.status),
     harnesses: () => Effect.flatMap(HarnessSnapshot, snapshot => snapshot.current()),
   },
@@ -490,6 +490,7 @@ const appHandlers = Layer.mergeAll(
   acpRegistryHandlers(),
   harnessInstallHandlers(),
   harnessAuthHandlers(),
+  ledgerHandlers({ revealFile: filename => Effect.sync(() => shell.showItemInFolder(filename)) }),
 )
 
 /**
@@ -513,8 +514,9 @@ const appRpcHandlersLayer = Layer.effect(
   }),
 )
 
-const ledgerWorkerLayer = LedgerWorker.layer(
-  Effect.gen(function* () {
+const ledgerWorkerLayer = LedgerWorker.layer({
+  filename: join(app.getPath('userData'), 'ledger.db'),
+  spawn: Effect.gen(function* () {
     const config = yield* AppConfig
     const lifecycle = yield* LifecycleEvents
     const dataDir = app.getPath('userData')
@@ -525,7 +527,7 @@ const ledgerWorkerLayer = LedgerWorker.layer(
     relayWorkerEvents(db, lifecycle)
     return db
   }),
-)
+})
 
 const mainRuntime = makeMainRuntime(
   {
@@ -594,11 +596,17 @@ app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
 })
 
+/** A damaged or rebuilding ledger reads as `whileUnavailable`: the window snapshots and shows the ledger's own state. */
 function readWorkerSnapshot<A>(
   read: (worker: DbWorkerRpc) => Effect.Effect<A, unknown>,
+  whileUnavailable: A,
 ): Effect.Effect<A, Error, LedgerWorker> {
   return Effect.flatMap(LedgerWorker, ledger => ledger.current).pipe(
     Effect.flatMap(worker => (Option.isSome(worker) ? read(worker.value.rpc) : Effect.fail(undefined))),
+    Effect.catchIf(
+      error => ledgerUnavailableCause(error) !== undefined,
+      () => Effect.succeed(whileUnavailable),
+    ),
     Effect.mapError(() => new Error('Data worker unavailable')),
   )
 }
@@ -689,14 +697,14 @@ app.whenReady().then(async () => {
   // environment again.
   const fibers = await mainRuntime.runPromise(RendererRpcFibers)
   rendererRpc = fibers
-  const ledgerPath = join(dataDir, 'ledger.db')
-  const db = await mainRuntime.runPromise(Effect.flatMap(LedgerWorker, ledger => ledger.start))
+  const ledger = await mainRuntime.runPromise(LedgerWorker)
+  const db = await mainRuntime.runPromise(ledger.start)
   const previews = (await mainRuntime.runPromise(WorkspacePreviews)).manager
   const appRpc = await mainRuntime.runPromise(AppRpcHandlers)
   const dbWorker = DbWorkerLive(db.rpc)
   const ledgerQueries = createLedgerMcpQueries(db)
   const nativeCapabilities = createNativeApplicationCapabilities({
-    workerReady: db.ready,
+    workerReady: ledger.awaitReady,
     ledgerQueries,
     requestCsvFolder: outputPath => db.call({ tag: 'export:csv', payload: { outputPath } }),
     version: app.getVersion(),
@@ -787,7 +795,8 @@ app.whenReady().then(async () => {
   createWindow()
 
   // Prewarm the local MCP endpoint after the data worker is ready when requested.
-  void db.ready
+  const ledgerReady = mainRuntime.runPromise(ledger.awaitReady)
+  void ledgerReady
     .then(async () => {
       safeLogOperationalEvent('info', 'boot.ready', {})
       safeLogOperationalEvent('info', 'worker.ready', {}, 'worker')
@@ -797,33 +806,25 @@ app.whenReady().then(async () => {
       }
     })
     .catch(err => {
+      if (err instanceof LedgerUnavailable) return
       safeLogOperationalEvent('error', 'boot.error', {
         code: logCodeFor(err, 'prewarm-failed'),
       })
     })
 
   // The worker queues requests until its synchronous init finishes, so the
-  // window can paint immediately. A boot failure (unopenable ledger) cannot
-  // heal — surface it once and quit instead of serving IPC errors forever.
-  // The worker is never respawned in that case (client policy).
-  void db.ready.then(undefined, err => {
+  // window can paint immediately. A damaged ledger file does not stop the app:
+  // LedgerWorker logs it once, Workspace runs as usual and the ledger screens
+  // offer the rebuild. Any other boot failure cannot heal — surface it once and
+  // quit instead of serving IPC errors forever. The worker is never respawned
+  // in that case (client policy).
+  void ledgerReady.then(undefined, err => {
+    if (err instanceof LedgerUnavailable) return
     safeLogOperationalEvent('error', 'boot.error', { code: logCodeFor(err, 'boot-failed') })
     safeLogOperationalEvent('error', 'worker.error', { op: 'worker', code: logCodeFor(err, 'boot-failed') }, 'worker')
-    // A damaged ledger file is the one boot failure the user can fix: name the file and the recovery steps. The worker
-    // error carries only the code; the path is main's own.
-    const damaged = err instanceof WorkerRpcError && err.code === 'database-damaged'
-    if (damaged)
-      safeLogOperationalEvent('error', 'ledger.open', {
-        outcome: 'failed',
-        code: 'database-damaged',
-        file: ledgerPath,
-        label: 'move the file and its -wal and -shm files aside, or restore a backup',
-      })
     dialog.showErrorBox(
       'Watchtower',
-      damaged
-        ? damagedDatabaseMessage({ store: 'ledger', filename: ledgerPath })
-        : `The local data layer failed to start and the app cannot continue.\n\n${err instanceof Error ? err.message : String(err)}`,
+      `The local data layer failed to start and the app cannot continue.\n\n${err instanceof Error ? err.message : String(err)}`,
     )
     app.quit()
   })

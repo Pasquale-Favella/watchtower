@@ -17,8 +17,11 @@ export type Remote<V> =
   | { readonly _tag: 'Failed'; readonly error: RemoteError }
 
 export interface RemoteError {
-  /** `disconnected`: the application connection dropped and is reconnecting. `failed`: the read itself failed. */
-  readonly kind: 'disconnected' | 'failed'
+  /**
+   * `disconnected`: the application connection dropped and is reconnecting. `ledger-unavailable`: the usage ledger is
+   * damaged or being rebuilt, so the read shows the ledger's own state. `failed`: the read itself failed.
+   */
+  readonly kind: 'disconnected' | 'ledger-unavailable' | 'failed'
   readonly message: string
 }
 

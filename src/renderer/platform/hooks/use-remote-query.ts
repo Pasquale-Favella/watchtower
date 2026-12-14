@@ -38,9 +38,14 @@ export function releaseWindowQueries(registry: AtomRegistry.AtomRegistry): void 
 const DISCONNECTED: RemoteError = { kind: 'disconnected', message: 'Application connection unavailable. Reconnecting.' }
 const UNKNOWN_FAILURE = 'Unable to load data. Try again.'
 
-/** The displayable error of a failed read: a dropped connection reads as reconnecting, never as the raw RPC error. */
+/**
+ * The displayable error of a failed read: a dropped connection reads as reconnecting, never as the raw RPC error, and a
+ * damaged or rebuilding ledger keeps its own kind so the view renders the ledger's state.
+ */
 export function remoteErrorOf(error: unknown): RemoteError {
   if (error instanceof RpcClientError) return DISCONNECTED
+  if (Predicate.isTagged(error, 'LedgerUnavailable'))
+    return { kind: 'ledger-unavailable', message: Predicate.isError(error) ? error.message : UNKNOWN_FAILURE }
   return { kind: 'failed', message: Predicate.isError(error) ? error.message : UNKNOWN_FAILURE }
 }
 

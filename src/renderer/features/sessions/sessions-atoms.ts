@@ -6,18 +6,18 @@ import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import { keyOfScope } from '@/renderer/platform/lib/query-keys'
 import { type SessionRequest, sessionRequestKey } from '@/renderer/platform/lib/query-keys'
-import type { AnalyticsRpcError } from '@/shared/rpc/errors.js'
+import type { AnalyticsCallError } from '@/shared/rpc/errors.js'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
 import type { SessionDetail, SessionRow } from '@/shared/schemas/views.js'
 
 type SessionRowsQuery = (
   scope: OverviewScope,
   selectionId: string,
-) => Atom.Atom<AsyncResult.AsyncResult<SessionRow[], AnalyticsRpcError | RpcClientError>>
+) => Atom.Atom<AsyncResult.AsyncResult<SessionRow[], AnalyticsCallError | RpcClientError>>
 type SessionDetailQuery = (
   request: SessionRequest,
   selectionId: string,
-) => Atom.Atom<AsyncResult.AsyncResult<SessionDetail | null, AnalyticsRpcError | RpcClientError>>
+) => Atom.Atom<AsyncResult.AsyncResult<SessionDetail | null, AnalyticsCallError | RpcClientError>>
 
 const applicationSessionRowsQuery: SessionRowsQuery = (scope, selectionId) =>
   ApplicationClient.query(
