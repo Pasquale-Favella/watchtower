@@ -7,10 +7,12 @@ import * as SqlClient from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 import * as SqlSchema from 'effect/sql/SqlSchema'
 
-import type { PortResult } from '@/shared/schemas/ledger.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { LedgerIngest } from '@/core/ports/repository.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { mapFileToLedgerRows, type PortInput } from '@/infrastructure/sqlite/port.js'
+import type { PortResult } from '@/shared/schemas/ledger.js'
 
 type SourceInput = ReturnType<typeof mapFileToLedgerRows>['source']
 type RunResult = { changes: number | bigint; lastInsertRowid: number | bigint }
@@ -270,7 +272,12 @@ export const LedgerIngestLive = Layer.effect(
         }
       }
 
-      const mapped = mapFileToLedgerRows(input, pricing)
+      // A caller without the scan's capture prices with the caller's AppConfig, which gates the unpriced notice.
+      const config = yield* Effect.serviceOption(AppConfig)
+      const mapped = mapFileToLedgerRows(
+        input,
+        pricing ?? captureScanPricing(Option.getOrUndefined(Option.map(config, ({ paths }) => paths))),
+      )
       const now = DateTime.formatIso(yield* DateTime.now)
 
       return yield* sql.withTransaction(

@@ -8,6 +8,12 @@ import * as Schema from 'effect/Schema'
 import { describe, expect, it } from 'vitest'
 
 import { queryPullRequestsView } from '../src/core/application/queries/pull-requests-query.js'
+import type { JournalEntry } from '../src/core/domain/observations/types.js'
+import {
+  extractPrUrlsFromProviderCall,
+  extractPrUrlsFromText,
+} from '../src/core/ingestion/normalization/parser-calculations.js'
+import { LedgerIngest } from '../src/core/ports/repository.js'
 import {
   cachedTurnToClassified,
   collectPrUrlsFromEntry,
@@ -16,17 +22,12 @@ import {
   emptySessionMeta,
   groupIntoTurns,
 } from '../src/infrastructure/ingestion/parser.js'
-import {
-  extractPrUrlsFromProviderCall,
-  extractPrUrlsFromText,
-} from '../src/core/ingestion/normalization/parser-calculations.js'
-import { codex } from '../src/infrastructure/provider-adapters/codex.js'
-import { buildAssistantCallResult } from '../src/infrastructure/provider-adapters/session-message.js'
 import type { CachedFile } from '../src/infrastructure/ingestion/session-cache.js'
 import { sectionNeedsPrEvidenceReparse } from '../src/infrastructure/ingestion/session-cache.js'
 import { shortenPrUrl } from '../src/infrastructure/ingestion/sessions-report.js'
-import type { JournalEntry } from '../src/core/domain/observations/types.js'
-import { LedgerIngest } from '../src/core/ports/repository.js'
+import { captureScanPricing } from '../src/infrastructure/pricing/models.js'
+import { codex } from '../src/infrastructure/provider-adapters/codex.js'
+import { buildAssistantCallResult } from '../src/infrastructure/provider-adapters/session-message.js'
 import type { EngineRuntime } from '../src/infrastructure/runtime/engine-runtime.js'
 import type { PortInput } from '../src/shared/schemas/port.js'
 import { providerSectionSchema } from '../src/shared/schemas/session-cache.js'
@@ -175,7 +176,7 @@ describe('Claude assistant / tool-result PR capture', () => {
       message: { role: 'user', content: [{ type: 'text', text: 'implement the widget' }] },
     }
     const entries = [userEntry, assistantEntry(`Done, see ${GH}`), toolResultEntry(GHE)].map(raw => compactEntry(raw))
-    const turns = groupIntoTurns(entries, new Set())
+    const turns = groupIntoTurns(entries, new Set(), undefined, captureScanPricing())
     expect(turns).toHaveLength(1)
     expect(turns[0]!.prRefs).toEqual([GHE, GH])
   })
@@ -184,14 +185,14 @@ describe('Claude assistant / tool-result PR capture', () => {
 describe('cachedTurnToClassified fallback (pre-capture cache entries)', () => {
   it('re-extracts enterprise URLs from the stored user message', () => {
     const turn = buildFixtureCachedTurn(0, `please review ${GHE} today`)
-    const classified = cachedTurnToClassified(turn)
+    const classified = cachedTurnToClassified(turn, undefined, captureScanPricing())
     expect(classified.prRefs).toEqual([GHE])
   })
 
   it('re-extracts PR URLs from executed bash commands', () => {
     const call = { ...buildFixtureCachedCall(0), bashCommands: [`gh pr view ${GH} --json url`] }
     const turn = buildFixtureCachedTurn(0, 'check the pipeline', { calls: [call] })
-    const classified = cachedTurnToClassified(turn)
+    const classified = cachedTurnToClassified(turn, undefined, captureScanPricing())
     expect(classified.prRefs).toEqual([GH])
   })
 })

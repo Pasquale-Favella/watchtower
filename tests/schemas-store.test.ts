@@ -143,7 +143,8 @@ describe('port-in seam under Effect Schema (ADR 0002: mapping validation)', () =
   it('a valid mapping validates against mappedFileSchema', async () => {
     const input = { ...baseInput, verdict: 'new' as const, cachedFile: buildFixtureCachedFile() }
     const { mapFileToLedgerRows } = await import('../src/infrastructure/sqlite/port.js')
-    const mapped = mapFileToLedgerRows(input)
+    const { captureScanPricing } = await import('../src/infrastructure/pricing/models.js')
+    const mapped = mapFileToLedgerRows(input, captureScanPricing())
     expect(Schema.decodeUnknownResult(mappedFileSchema)(mapped)._tag).toBe('Success')
   })
 
