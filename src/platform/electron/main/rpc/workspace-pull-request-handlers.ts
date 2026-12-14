@@ -7,13 +7,17 @@ import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { WorkspacePullRequestRpcError, WorkspacePullRequestRpcGroup } from '@/shared/rpc/workspace-pull-requests.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
+const isWorkspacePullRequestError = Schema.is(WorkspacePullRequestError)
+
+const isWorkspacePullRequestRpcError = Schema.is(WorkspacePullRequestRpcError)
+
 const failure = (code: WorkspacePullRequestRpcError['code']) => WorkspacePullRequestRpcError.of(code)
 
 const safe = rpcBoundary({
   op: 'rpc.pull-requests',
   expected: (error: unknown) => {
-    if (Schema.is(WorkspacePullRequestRpcError)(error)) return error
-    if (Schema.is(WorkspacePullRequestError)(error)) return failure(error.code)
+    if (isWorkspacePullRequestRpcError(error)) return error
+    if (isWorkspacePullRequestError(error)) return failure(error.code)
     return undefined
   },
   unexpected: () => failure('failed'),

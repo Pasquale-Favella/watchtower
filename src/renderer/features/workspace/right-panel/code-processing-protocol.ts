@@ -75,8 +75,12 @@ const hunkShape = Schema.Struct({
   noEOFCRDeletions: Schema.Boolean,
   noEOFCRAdditions: Schema.Boolean,
 })
+const isHunkShape = Schema.is(hunkShape)
 type PierreHunk = FileDiffMetadata['hunks'][number]
-const hunkSchema = Schema.declare<PierreHunk>((value): value is PierreHunk => Schema.is(hunkShape)(value))
+const hunkSchema = Schema.declare<PierreHunk>((value): value is PierreHunk => isHunkShape(value))
+const isStructIsPartialBooleanHunksArrayHunk = Schema.is(
+  Schema.Struct({ isPartial: Schema.Boolean, hunks: Schema.Array(hunkSchema) }),
+)
 const metadataCoreShape = Schema.Struct({
   name: Schema.String,
   type: Schema.Literals(['change', 'rename-pure', 'rename-changed', 'new', 'deleted']),
@@ -89,12 +93,12 @@ const metadataCoreShape = Schema.Struct({
   deletionCharacterCount: index,
   additionCharacterCount: index,
 })
+const isMetadataCoreShape = Schema.is(metadataCoreShape)
 const fileDiffMetadataSchema = Schema.declare<FileDiffMetadata>((value): value is FileDiffMetadata =>
-  Schema.is(metadataCoreShape)(value),
+  isMetadataCoreShape(value),
 )
 const searchDiffSchema = Schema.declare<NonNullable<CodeSearchFile['diff']>>(
-  (value): value is NonNullable<CodeSearchFile['diff']> =>
-    Schema.is(Schema.Struct({ isPartial: Schema.Boolean, hunks: Schema.Array(hunkSchema) }))(value),
+  (value): value is NonNullable<CodeSearchFile['diff']> => isStructIsPartialBooleanHunksArrayHunk(value),
 )
 const searchFileSchema = Schema.Struct({
   id: Schema.String,

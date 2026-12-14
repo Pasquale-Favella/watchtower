@@ -38,6 +38,8 @@ import {
   resolveInstanceEnabled,
 } from '@/shared/schemas/harness-drivers.js'
 
+const isHarnessInstanceId = Schema.is(harnessInstanceIdSchema)
+
 export {
   HARNESS_REDACTED_VALUE,
   HARNESS_SETTINGS_LIMITS,
@@ -328,6 +330,7 @@ export const lenientHarnessInstanceSchema = Schema.Struct({
   ),
   config: lenient(lenientConfigSchema),
 })
+const decodeUnknownOptionLenientHarnessInstance = Schema.decodeUnknownOption(lenientHarnessInstanceSchema)
 
 const recordOrEmpty = Schema.Record(Schema.String, Schema.Unknown).pipe(
   Schema.withDecodingDefault(Effect.succeed({})),
@@ -344,6 +347,7 @@ export const harnessSettingsFileSchema = Schema.Struct({
   instances: recordOrEmpty,
   harnesses: recordOrEmpty,
 })
+const decodeUnknownOptionHarnessSettingsFile = Schema.decodeUnknownOption(harnessSettingsFileSchema)
 
 export const HARNESS_SETTINGS_FILE_VERSION = 2
 
@@ -378,7 +382,7 @@ function hasContent(instance: StoredHarnessInstance): boolean {
 
 /** Never fails: a malformed document decodes to defaults, a malformed entry to its valid remainder. */
 export function decodeHarnessSettingsFile(input: unknown): DecodedHarnessSettingsFile {
-  const file = Schema.decodeUnknownOption(harnessSettingsFileSchema)(input)
+  const file = decodeUnknownOptionHarnessSettingsFile(input)
   if (file._tag === 'None') return { settings: DEFAULT_HARNESS_SETTINGS, unknownInstances: {}, migrated: false }
   const { version, automaticUpdateChecks } = file.value
   const migrated = (version === undefined || version < 2) && Object.keys(file.value.instances).length === 0
@@ -391,11 +395,11 @@ export function decodeHarnessSettingsFile(input: unknown): DecodedHarnessSetting
   const unknownInstances: Record<string, unknown> = {}
   for (const [instanceId, entry] of Object.entries(raw)) {
     const driver = isRecord(entry) ? entry['driver'] : undefined
-    if (!Schema.is(harnessInstanceIdSchema)(instanceId) || typeof driver !== 'string' || !isHarnessDriver(driver)) {
+    if (!isHarnessInstanceId(instanceId) || typeof driver !== 'string' || !isHarnessDriver(driver)) {
       unknownInstances[instanceId] = entry
       continue
     }
-    const decoded = Schema.decodeUnknownOption(lenientHarnessInstanceSchema)(entry)
+    const decoded = decodeUnknownOptionLenientHarnessInstance(entry)
     if (decoded._tag === 'None') {
       unknownInstances[instanceId] = entry
       continue

@@ -11,6 +11,10 @@ import { loadLedgerQuerySnapshotEffect } from '@/core/application/queries/ledger
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
 
+const decodeUnknownEffectMutableArraySessionRow = Schema.decodeUnknownEffect(
+  Schema.mutable(Schema.Array(sessionRowSchema)),
+)
+
 export const querySessionsView = Effect.fn('querySessionsView')(function* (
   input: ScopedViewQueryInputs,
 ): Effect.fn.Return<SessionRow[], SqlError | Schema.SchemaError, LedgerQueries | PricingDiagnostics> {
@@ -20,5 +24,5 @@ export const querySessionsView = Effect.fn('querySessionsView')(function* (
   const result = calculateSessionsView(snapshot, input.scope, now)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(sessionRowSchema)))(result.rows)
+  return yield* decodeUnknownEffectMutableArraySessionRow(result.rows)
 })

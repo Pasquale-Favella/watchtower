@@ -115,6 +115,7 @@ interface OwnedExecution {
   readonly delegations: DelegationService['Service']
   readonly outbox: OutboxDispatcher
   readonly scope: Scope.Closeable
+  // eslint-disable-next-line watchtower-effect/no-fiber-collection -- each lease is forked into `scope`, which the last lease to finish closes during retirement; a FiberSet would close with its own scope instead.
   readonly leases: Set<Fiber.Fiber<unknown, unknown>>
   retiring: boolean
   retirementFailure?: ExecutionServiceError

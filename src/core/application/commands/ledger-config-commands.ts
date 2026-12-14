@@ -8,6 +8,8 @@ import type { SkillsDismissalRequest } from '@/shared/schemas/skills.js'
 import { CADENCE_OPTIONS, DEFAULT_CADENCE } from '@/core/domain/sessions/cadence.js'
 import { LedgerConfig } from '@/core/ports/repository.js'
 
+const decodeUnknownResultLedgerMcpStartupMode = Schema.decodeUnknownResult(ledgerMcpStartupModeSchema)
+
 export class LedgerConfigValidationError extends Schema.TaggedError<LedgerConfigValidationError>()(
   'LedgerConfigValidationError',
   {
@@ -20,15 +22,19 @@ export class LedgerConfigValidationError extends Schema.TaggedError<LedgerConfig
 ) {}
 
 const modelNameSchema = Schema.Trim.check(Schema.isNonEmpty())
+const decodeUnknownEffectModelName = Schema.decodeUnknownEffect(modelNameSchema)
 const aliasSchema = Schema.Struct({ model: modelNameSchema, aliasOf: modelNameSchema })
+const decodeUnknownEffectAlias = Schema.decodeUnknownEffect(aliasSchema)
 const priceSchema = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))
 const pricesSchema = Schema.Struct({ inputPricePerMillion: priceSchema, outputPricePerMillion: priceSchema })
+const decodeUnknownEffectPrices = Schema.decodeUnknownEffect(pricesSchema)
 const cadenceSchema = Schema.Literals(CADENCE_OPTIONS.map(option => option.value))
+const decodeUnknownResultCadence = Schema.decodeUnknownResult(cadenceSchema)
 
 const decodeModelName = Effect.fnUntraced(function* (
   model: unknown,
 ): Effect.fn.Return<string, LedgerConfigValidationError> {
-  return yield* Schema.decodeUnknownEffect(modelNameSchema)(model).pipe(
+  return yield* decodeUnknownEffectModelName(model).pipe(
     Effect.mapError(() => new LedgerConfigValidationError({ message: 'model must be a non-empty string' })),
   )
 })
@@ -37,7 +43,7 @@ export const addModelAlias = Effect.fn('addModelAlias')(function* (
   model: unknown,
   aliasOf: unknown,
 ): Effect.fn.Return<void, LedgerConfigValidationError | SqlError, LedgerConfig> {
-  const alias = yield* Schema.decodeUnknownEffect(aliasSchema)({ model, aliasOf }).pipe(
+  const alias = yield* decodeUnknownEffectAlias({ model, aliasOf }).pipe(
     Effect.mapError(
       () => new LedgerConfigValidationError({ message: 'model and alias target must be non-empty strings' }),
     ),
@@ -60,7 +66,7 @@ export const setModelPrice = Effect.fn('setModelPrice')(function* (
   outputPricePerMillion: unknown,
 ): Effect.fn.Return<void, LedgerConfigValidationError | SqlError, LedgerConfig> {
   const name = yield* decodeModelName(model)
-  const prices = yield* Schema.decodeUnknownEffect(pricesSchema)({ inputPricePerMillion, outputPricePerMillion }).pipe(
+  const prices = yield* decodeUnknownEffectPrices({ inputPricePerMillion, outputPricePerMillion }).pipe(
     Effect.mapError(() => new LedgerConfigValidationError({ message: 'prices must be non-negative numbers' })),
   )
   const config = yield* LedgerConfig
@@ -78,7 +84,7 @@ export const removeModelPrice = Effect.fn('removeModelPrice')(function* (
 export const setRefreshCadence = Effect.fn('setRefreshCadence')(function* (
   value: unknown,
 ): Effect.fn.Return<void, SqlError, LedgerConfig> {
-  const parsed = Schema.decodeUnknownResult(cadenceSchema)(value)
+  const parsed = decodeUnknownResultCadence(value)
   const config = yield* LedgerConfig
   yield* config.setRefreshCadence(parsed._tag === 'Success' ? parsed.success : DEFAULT_CADENCE)
 })
@@ -86,7 +92,7 @@ export const setRefreshCadence = Effect.fn('setRefreshCadence')(function* (
 export const setLedgerMcpStartupMode = Effect.fn('setLedgerMcpStartupMode')(function* (
   value: unknown,
 ): Effect.fn.Return<LedgerMcpStartupMode, SqlError, LedgerConfig> {
-  const parsed = Schema.decodeUnknownResult(ledgerMcpStartupModeSchema)(value)
+  const parsed = decodeUnknownResultLedgerMcpStartupMode(value)
   const startupMode = parsed._tag === 'Success' ? parsed.success : 'on-demand'
   const config = yield* LedgerConfig
   yield* config.setLedgerMcpStartupMode(startupMode)

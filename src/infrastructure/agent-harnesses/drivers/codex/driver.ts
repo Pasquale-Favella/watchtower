@@ -103,6 +103,7 @@ const ModelList = Schema.Struct({
   ),
   nextCursor: Schema.optional(Schema.NullOr(Schema.String)),
 })
+const decodeUnknownEffectModelList = Schema.decodeUnknownEffect(ModelList)
 const CodexSkillsList = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
@@ -127,6 +128,7 @@ const CodexSkillsList = Schema.Struct({
     }),
   ),
 })
+const decodeUnknownEffectCodexSkillsList = Schema.decodeUnknownEffect(CodexSkillsList)
 
 const EFFORT_LABELS: Readonly<Record<string, string>> = {
   none: 'None',
@@ -143,7 +145,7 @@ const discoverModels = Effect.fnUntraced(function* (client: JsonRpcClient): Effe
   let defaultModes: AgentCapabilities['modes'] = []
   for (let page = 0; page < 3; page++) {
     const result = yield* client.request('model/list', { limit: 80, ...(cursor ? { cursor } : {}) }).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(ModelList)),
+      Effect.flatMap(decodeUnknownEffectModelList),
       Effect.timeoutOption('3 seconds'),
       Effect.catch(() => Effect.succeed({ _tag: 'None' as const })),
     )
@@ -166,7 +168,7 @@ const discoverPromptCatalog = Effect.fnUntraced(function* (
   workspacePath: string,
 ): Effect.fn.Return<AgentPromptCatalog, AgentDriverFailure> {
   const response = yield* client.request('skills/list', { cwds: [workspacePath] }).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(CodexSkillsList)),
+    Effect.flatMap(decodeUnknownEffectCodexSkillsList),
     Effect.timeoutOption('5 seconds'),
     Effect.flatMap(
       Option.match({
@@ -434,63 +436,62 @@ function normalizeNativeGoal(value: unknown): AgentGoalState | null | undefined 
 }
 
 /** Native Codex App Server JSONL driver. The process and dispatcher belong to the caller's Scope. */
-export function codexAgentDriverConnect(options: AgentDriverConnectOptions, transcripts?: TranscriptFiles) {
-  return Effect.gen(function* () {
-    const command = options.configuration?.command ?? 'codex'
-    const runtime = options.runtime
-    const env = runtime ? harnessSpawnEnvironment(runtime.scrubEnv, runtime.environment) : undefined
-    const server = yield* spawnJsonRpcStdio(
-      command,
-      ['app-server', '--stdio', ...shimLaunchArgs(command, runtime?.args ?? [])],
-      env ? { env, extendEnv: false } : {},
-    ).pipe(Effect.mapError(error => failure(DriverUnavailableError, 'connect', error)))
-    const transport = transcripts ? yield* recordedTransport(server, transcripts, 'codex') : server
-    return yield* codexAgentDriverFromTransport(options, transport)
-  })
-}
+export const codexAgentDriverConnect = Effect.fn('CodexDriver.connect')(function* (
+  options: AgentDriverConnectOptions,
+  transcripts?: TranscriptFiles,
+) {
+  const command = options.configuration?.command ?? 'codex'
+  const runtime = options.runtime
+  const env = runtime ? harnessSpawnEnvironment(runtime.scrubEnv, runtime.environment) : undefined
+  const server = yield* spawnJsonRpcStdio(
+    command,
+    ['app-server', '--stdio', ...shimLaunchArgs(command, runtime?.args ?? [])],
+    env ? { env, extendEnv: false } : {},
+  ).pipe(Effect.mapError(error => failure(DriverUnavailableError, 'connect', error)))
+  const transport = transcripts ? yield* recordedTransport(server, transcripts, 'codex') : server
+  return yield* codexAgentDriverFromTransport(options, transport)
+})
 
 /** Protocol seam used by conformance tests and alternate scoped stdio adapters. */
-export function codexAgentDriverFromTransport(
+export const codexAgentDriverFromTransport = Effect.fn('CodexDriver.fromTransport')(function* (
   options: { readonly connectionId: string },
   server: import('@/infrastructure/agent-harnesses/drivers/json-rpc.js').JsonRpcTransport,
 ) {
-  return Effect.gen(function* () {
-    const client = yield* JsonRpcClient.make(server)
-    const connectionScope = yield* Effect.scope
-    const initialize = yield* client
-      .request('initialize', {
-        clientInfo: { name: 'watchtower', title: 'Watchtower', version: '0.1.0' },
-        capabilities: {},
-      })
-      .pipe(Effect.mapError(toDriverFailure('connect')))
-    const info = decode(Initialized, initialize)
-    if (!info) return yield* failure(ProtocolError, 'connect')
-    yield* client.notify('initialized', {}).pipe(Effect.mapError(toDriverFailure('connect')))
+  const client = yield* JsonRpcClient.make(server)
+  const connectionScope = yield* Effect.scope
+  const initialize = yield* client
+    .request('initialize', {
+      clientInfo: { name: 'watchtower', title: 'Watchtower', version: '0.1.0' },
+      capabilities: {},
+    })
+    .pipe(Effect.mapError(toDriverFailure('connect')))
+  const info = decode(Initialized, initialize)
+  if (!info) return yield* failure(ProtocolError, 'connect')
+  yield* client.notify('initialized', {}).pipe(Effect.mapError(toDriverFailure('connect')))
 
-    const sessions = new Map<string, SessionState>()
-    const requests = new Map<string, PendingRequest>()
-    const identity: AgentConnectionIdentity = {
-      id: options.connectionId,
-      driverId: 'codex-app-server',
-      authentication: 'unknown',
-    }
+  const sessions = new Map<string, SessionState>()
+  const requests = new Map<string, PendingRequest>()
+  const identity: AgentConnectionIdentity = {
+    id: options.connectionId,
+    driverId: 'codex-app-server',
+    authentication: 'unknown',
+  }
 
-    const connection: AgentDriverConnection = {
-      identity,
-      discover: () => discoverModels(client),
-      discoverPromptCatalog: workspacePath => discoverPromptCatalog(client, workspacePath),
-      openSession: context => openSession(client, context, undefined, sessions, requests, connectionScope),
-      loadSession: (context, native) => openSession(client, context, native, sessions, requests, connectionScope),
-      close: deadlineMs =>
-        Effect.flatMap(failActiveRuns(sessions, requests), () => client.close(deadlineMs)).pipe(
-          Effect.mapError(toDriverFailure('close')),
-        ),
-    }
+  const connection: AgentDriverConnection = {
+    identity,
+    discover: () => discoverModels(client),
+    discoverPromptCatalog: workspacePath => discoverPromptCatalog(client, workspacePath),
+    openSession: context => openSession(client, context, undefined, sessions, requests, connectionScope),
+    loadSession: (context, native) => openSession(client, context, native, sessions, requests, connectionScope),
+    close: deadlineMs =>
+      Effect.flatMap(failActiveRuns(sessions, requests), () => client.close(deadlineMs)).pipe(
+        Effect.mapError(toDriverFailure('close')),
+      ),
+  }
 
-    yield* Effect.forkScoped(dispatch(client, sessions, requests))
-    return connection
-  })
-}
+  yield* Effect.forkScoped(dispatch(client, sessions, requests))
+  return connection
+})
 
 /** The Codex driver; `transcripts` turns on development transcript recording (off by default). */
 export const makeCodexAgentDriverLayer = (options: { readonly transcripts?: TranscriptFiles | undefined } = {}) =>

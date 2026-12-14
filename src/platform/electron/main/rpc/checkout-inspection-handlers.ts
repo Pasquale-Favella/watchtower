@@ -7,14 +7,18 @@ import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { CheckoutInspectionRpcError, CheckoutInspectionRpcGroup } from '@/shared/rpc/checkout-inspection.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
+const isCheckoutInspectionError = Schema.is(CheckoutInspectionError)
+
+const isCheckoutInspectionRpcError = Schema.is(CheckoutInspectionRpcError)
+
 const failure = (code: CheckoutInspectionRpcError['code']) => CheckoutInspectionRpcError.of(code)
 
 /** Core diagnostics stay in the operational log. Only fixed messages cross the RPC boundary. */
 const safe = rpcBoundary({
   op: 'rpc.checkout-inspection',
   expected: (error: unknown) => {
-    if (Schema.is(CheckoutInspectionRpcError)(error)) return error
-    if (Schema.is(CheckoutInspectionError)(error)) return failure(error.code)
+    if (isCheckoutInspectionRpcError(error)) return error
+    if (isCheckoutInspectionError(error)) return failure(error.code)
     return undefined
   },
   unexpected: () => failure('failed'),

@@ -135,6 +135,7 @@ export const RequestDetails = Schema.Struct({
 export const ELICITATION_METHOD = 'mcpServer/elicitation/request'
 
 const ApprovalFormSchema = Schema.Struct({ properties: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)) })
+const decodeUnknownOptionApprovalForm = Schema.decodeUnknownOption(ApprovalFormSchema)
 
 /**
  * An MCP elicitation that asks only for consent: a form with no fields, which is how Codex asks before an MCP tool
@@ -145,7 +146,7 @@ export function approvalElicitation(
 ): { readonly serverName: string; readonly message: string; readonly params?: string } | undefined {
   if (!details.serverName || details.message === undefined) return undefined
   if (details.mode !== 'form' && details.mode !== 'openai/form' && details.mode !== 'openaiForm') return undefined
-  const form = Schema.decodeUnknownOption(ApprovalFormSchema)(details.requestedSchema ?? {})
+  const form = decodeUnknownOptionApprovalForm(details.requestedSchema ?? {})
   if (form._tag === 'None' || Object.keys(form.value.properties ?? {}).length > 0) return undefined
   const params = details._meta?.['tool_params']
   return {
@@ -177,6 +178,7 @@ export const PermissionRequestDetails = Schema.Struct({
   ),
   network: Schema.optional(Schema.Unknown),
 })
+const decodeUnknownOptionPermissionRequestDetails = Schema.decodeUnknownOption(PermissionRequestDetails)
 
 const MAX_TOOL_OUTPUT_BYTES = 128 * 1024
 
@@ -191,10 +193,11 @@ export const decode = <A>(schema: Schema.Decoder<A>, value: unknown): A | undefi
 const codexMcpResult = Schema.Struct({
   content: Schema.Array(Schema.Struct({ text: Schema.optional(Schema.String) })),
 })
+const decodeUnknownOptionCodexMcpResult = Schema.decodeUnknownOption(codexMcpResult)
 
 /** Codex wraps MCP results as `{ content: [{ type: 'text', text }] }`; the text is the tool's JSON. */
 function codexMcpResultText(result: unknown): string | undefined {
-  const decoded = Schema.decodeUnknownOption(codexMcpResult)(result)
+  const decoded = decodeUnknownOptionCodexMcpResult(result)
   if (decoded._tag === 'None') return undefined
   return decoded.value.content.find(part => part.text !== undefined)?.text
 }
@@ -262,7 +265,7 @@ export function codexRequestTool(
   details: Schema.Schema.Type<typeof RequestDetails>,
 ): AgentToolMetadata | undefined {
   if (method === 'item/permissions/requestApproval') {
-    const permissions = Schema.decodeUnknownOption(PermissionRequestDetails)(details.permissions)
+    const permissions = decodeUnknownOptionPermissionRequestDetails(details.permissions)
     if (permissions._tag !== 'Some') return { category: 'other', ...(details.cwd ? { cwd: details.cwd } : {}) }
     const fileSystem = permissions.value.fileSystem
     const read = [
@@ -754,7 +757,7 @@ export function reviewCodexRequest(input: {
       ? details.turnId != null && details.turnId !== run.nativeTurnId
       : details.turnId !== run.nativeTurnId) ||
     (method === 'item/permissions/requestApproval' &&
-      Schema.decodeUnknownOption(PermissionRequestDetails)(details.permissions)._tag !== 'Some') ||
+      decodeUnknownOptionPermissionRequestDetails(details.permissions)._tag !== 'Some') ||
     input.pendingCount >= MAX_PENDING_NATIVE_REQUESTS
   )
     return { _tag: 'Reject' }

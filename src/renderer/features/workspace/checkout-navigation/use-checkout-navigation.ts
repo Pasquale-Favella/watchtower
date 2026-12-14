@@ -9,6 +9,8 @@ import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import { downloadCheckoutFileAtom, openCheckoutFileAtom, revealCheckoutFileAtom } from './checkout-navigation-atoms.js'
 
+const isCheckoutEditor = Schema.is(checkoutEditorSchema)
+
 /** One toast slot for open, reveal and download, so a repeated failure updates the visible toast. */
 const CHECKOUT_NAVIGATION_TOAST_ID = 'workspace:checkout:navigation'
 const EDITOR_STORAGE_KEY = 'watchtower.workspace.file-editor.v1'
@@ -20,7 +22,7 @@ export function useOpenCheckoutFile() {
 function readEditor(): CheckoutEditor {
   try {
     const saved = localStorage.getItem(EDITOR_STORAGE_KEY)
-    return Schema.is(checkoutEditorSchema)(saved) ? saved : 'vscode'
+    return isCheckoutEditor(saved) ? saved : 'vscode'
   } catch {
     return 'vscode'
   }

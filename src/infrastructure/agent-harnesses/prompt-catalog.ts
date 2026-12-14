@@ -19,6 +19,28 @@ import {
 
 import { parseSkillFrontmatter } from './skill-frontmatter.js'
 
+const decodeUnknownSyncAgentPromptCatalog = Schema.decodeUnknownSync(agentPromptCatalogSchema)
+
+const decodeUnknownSyncStructNameOptionalNonEmptyStringSkillsOptionalUnionStringArrayString = Schema.decodeUnknownSync(
+  Schema.Struct({
+    name: Schema.optional(Schema.NonEmptyString),
+    skills: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+  }),
+)
+
+const decodeUnknownOptionStructScopeLiteralsInstallPathNonEmptyStringProjectPathOptionalNonEmptyString =
+  Schema.decodeUnknownOption(
+    Schema.Struct({
+      scope: Schema.Literals(['user', 'project', 'local', 'managed']),
+      installPath: Schema.NonEmptyString,
+      projectPath: Schema.optional(Schema.NonEmptyString),
+    }),
+  )
+
+const decodeUnknownSyncStructPluginsRecordStringArrayUnknown = Schema.decodeUnknownSync(
+  Schema.Struct({ plugins: Schema.Record(Schema.String, Schema.Array(Schema.Unknown)) }),
+)
+
 function isMissingPath(cause: unknown): boolean {
   return cause instanceof Error && 'code' in cause && (cause.code === 'ENOENT' || cause.code === 'ENOTDIR')
 }
@@ -114,11 +136,12 @@ const claudeSettingsSchema = Schema.Struct({
   skillOverrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 })
+const decodeUnknownSyncClaudeSettings = Schema.decodeUnknownSync(claudeSettingsSchema)
 
 async function readSettings(path: string): Promise<ClaudeSettings | undefined> {
   const contents = await readText(path)
   if (contents === undefined) return undefined
-  return Schema.decodeUnknownSync(claudeSettingsSchema)(parseLenientJson(contents))
+  return decodeUnknownSyncClaudeSettings(parseLenientJson(contents))
 }
 
 /** The environment Claude Code itself reads to find its configuration, as raw values. */
@@ -182,20 +205,13 @@ async function pluginSkillEntries(
   const registryPath = join(pluginDirectory, 'installed_plugins.json')
   const contents = await readText(registryPath)
   if (contents === undefined) return []
-  const registry = Schema.decodeUnknownSync(
-    Schema.Struct({ plugins: Schema.Record(Schema.String, Schema.Array(Schema.Unknown)) }),
-  )(JSON.parse(contents))
+  const registry = decodeUnknownSyncStructPluginsRecordStringArrayUnknown(JSON.parse(contents))
   const skills: AgentPromptCatalog['skills'][number][] = []
   for (const [pluginId, records] of Object.entries(registry.plugins).sort(([a], [b]) => a.localeCompare(b))) {
     if (enabledPlugins[pluginId] !== true) continue
     for (const record of records) {
-      const parsed = Schema.decodeUnknownOption(
-        Schema.Struct({
-          scope: Schema.Literals(['user', 'project', 'local', 'managed']),
-          installPath: Schema.NonEmptyString,
-          projectPath: Schema.optional(Schema.NonEmptyString),
-        }),
-      )(record)
+      const parsed =
+        decodeUnknownOptionStructScopeLiteralsInstallPathNonEmptyStringProjectPathOptionalNonEmptyString(record)
       if (parsed._tag === 'None') continue
       const install = parsed.value
       if (
@@ -207,12 +223,9 @@ async function pluginSkillEntries(
       const installPath = resolve(cwd, install.installPath)
       const manifestText = await readText(join(installPath, '.claude-plugin', 'plugin.json'))
       const manifest = manifestText
-        ? Schema.decodeUnknownSync(
-            Schema.Struct({
-              name: Schema.optional(Schema.NonEmptyString),
-              skills: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
-            }),
-          )(JSON.parse(manifestText))
+        ? decodeUnknownSyncStructNameOptionalNonEmptyStringSkillsOptionalUnionStringArrayString(
+            JSON.parse(manifestText),
+          )
         : undefined
       const prefix = manifest?.name ?? pluginId.split('@')[0] ?? basename(installPath)
       const defaultRoot = join(installPath, 'skills')
@@ -283,7 +296,7 @@ function dedupeCommands(
 export function normalizeAgentPromptCatalog(catalog: AgentPromptCatalog): AgentPromptCatalog {
   const skills = dedupeSkills(catalog.skills)
   const commands = dedupeCommands(catalog.commands, skills)
-  return Schema.decodeUnknownSync(agentPromptCatalogSchema)({
+  return decodeUnknownSyncAgentPromptCatalog({
     skills,
     skillsComplete: catalog.skillsComplete,
     commands,
@@ -310,7 +323,7 @@ export async function discoverClaudePromptCatalog(
     })),
   )
 
-  return Schema.decodeUnknownSync(agentPromptCatalogSchema)({
+  return decodeUnknownSyncAgentPromptCatalog({
     skills: skills.slice(0, 512),
     skillsComplete: true,
     commands: [],

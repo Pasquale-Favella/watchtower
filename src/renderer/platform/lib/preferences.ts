@@ -15,6 +15,7 @@ export const preferencesSchema = Schema.Struct({
   skillsFrequency: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   skillsSpread: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
 })
+const decodeUnknownResultPreferences = Schema.decodeUnknownResult(preferencesSchema)
 
 export type Preferences = Schema.Schema.Type<typeof preferencesSchema>
 
@@ -32,6 +33,7 @@ const storedPreferencesSchema = Schema.Struct({
   }),
   version: Schema.Literal(0),
 })
+const decodeUnknownResultStoredPreferences = Schema.decodeUnknownResult(storedPreferencesSchema)
 
 export const defaultPreferences: Preferences = Object.freeze({
   theme: 'system',
@@ -52,7 +54,7 @@ export interface PreferenceStorage {
 export function decodePreferencesValue(encoded: string | null): Preferences | undefined {
   if (encoded === null) return defaultPreferences
   try {
-    const decoded = Schema.decodeUnknownResult(storedPreferencesSchema)(JSON.parse(encoded))
+    const decoded = decodeUnknownResultStoredPreferences(JSON.parse(encoded))
     if (decoded._tag === 'Failure') return undefined
     return { ...defaultPreferences, ...decoded.success.state }
   } catch {
@@ -73,7 +75,7 @@ export function readPreferences(storage: PreferenceStorage): Preferences {
 /** Writes only the persisted preferences in the current Zustand envelope. */
 export function writePreferences(storage: PreferenceStorage, value: Preferences): void {
   try {
-    const validated = Schema.decodeUnknownResult(preferencesSchema)(value)
+    const validated = decodeUnknownResultPreferences(value)
     if (validated._tag === 'Failure') return
     storage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify({ state: validated.success, version: 0 }))
   } catch {

@@ -15,6 +15,7 @@ import { fileErrorCode } from '@/infrastructure/ingestion/file-errors.js'
  *  bounds a neighbour process stuffing the request pipe. */
 const MAX_BODY_BYTES = 1_000_000
 const JSON_BODY = Schema.fromJsonString(Schema.Unknown)
+const decodeUnknownEffectJSONBODY = Schema.decodeUnknownEffect(JSON_BODY)
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   if (res.destroyed || res.writableEnded) return
@@ -56,7 +57,7 @@ function readJsonBody(req: IncomingMessage, res: ServerResponse): Effect.Effect<
       settled = true
       cleanup()
       const json = Buffer.concat(chunks).toString('utf8')
-      resume(Schema.decodeUnknownEffect(JSON_BODY)(json).pipe(Effect.mapError(() => new Error('invalid JSON body'))))
+      resume(decodeUnknownEffectJSONBODY(json).pipe(Effect.mapError(() => new Error('invalid JSON body'))))
     }
     const onError = (error: Error): void => fail(error)
     const onAborted = (): void => fail(new Error('request aborted'))

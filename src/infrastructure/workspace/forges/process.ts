@@ -10,6 +10,8 @@ import * as Stream from 'effect/Stream'
 import { CommandRunner } from '@/core/ports/process.js'
 import { WorkspacePullRequestError } from '@/core/ports/workspace-pull-requests.js'
 
+const isWorkspacePullRequestError = Schema.is(WorkspacePullRequestError)
+
 export const FORGE_OUTPUT_MAX_BYTES = 4 * 1024 * 1024
 const STDERR_MAX_BYTES = 16 * 1024
 
@@ -77,7 +79,7 @@ export const runForgeCommand = Effect.fn('ForgeCommand.run')(function* (
           ),
         ],
         { concurrency: 2, discard: true },
-      ).pipe(Effect.mapError(error => (Schema.is(WorkspacePullRequestError)(error) ? error : forgeFailure('failed'))))
+      ).pipe(Effect.mapError(error => (isWorkspacePullRequestError(error) ? error : forgeFailure('failed'))))
       const exitCode = yield* process.exitCode.pipe(Effect.mapError(() => forgeFailure('failed')))
       if (!(options.accepted ?? [0]).includes(exitCode)) {
         const stderr = Buffer.concat(errors).toString('utf8')

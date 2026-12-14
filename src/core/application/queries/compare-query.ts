@@ -12,6 +12,8 @@ import { loadLedgerQuerySnapshotEffect } from '@/core/application/queries/ledger
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
 
+const decodeUnknownEffectComparePayload = Schema.decodeUnknownEffect(comparePayloadSchema)
+
 export type CompareQueryInputs = ScopedViewQueryInputs & { readonly pair?: ComparePair }
 
 export const queryCompareView = Effect.fn('queryCompareView')(function* (
@@ -27,5 +29,5 @@ export const queryCompareView = Effect.fn('queryCompareView')(function* (
   const payload = calculateComparePayload(calculation.summaries, snapshot.catalogue, input.pair)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(calculation.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(comparePayloadSchema)(payload)
+  return yield* decodeUnknownEffectComparePayload(payload)
 })

@@ -28,6 +28,8 @@ import {
   steerIntentSchema,
 } from '@/shared/schemas/workspace-store.js'
 
+const isTimestamp = Schema.is(timestampSchema)
+
 // Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 // Run payloads stay text and go through `decodeRun`, so a corrupt Run keeps failing as it always did.
 const delegationIdRow = Schema.Struct({ delegationId: Schema.String })
@@ -295,7 +297,7 @@ export function makeWorkerRecovery(
   const acquireOwnerEpoch = Effect.fn('WorkspaceStore.acquireOwnerEpoch')(function* (recoveredAt: string) {
     return yield* guard(
       Effect.gen(function* () {
-        if (!Schema.is(timestampSchema)(recoveredAt))
+        if (!isTimestamp(recoveredAt))
           return yield* Effect.fail(safeError('invalid-data', 'Owner epoch recovery timestamp is invalid'))
         return yield* sql.withTransaction(
           Effect.gen(function* () {

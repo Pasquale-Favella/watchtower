@@ -26,12 +26,14 @@ import {
   workspaceDeviceFrameAtom,
 } from './device-atoms.js'
 
+const decodeUnknownOptionFromJsonStringWorkspaceDeviceRef = Schema.decodeUnknownOption(
+  Schema.fromJsonString(workspaceDeviceRefSchema),
+)
+
 function readSelected(key: string): WorkspaceDeviceRef | null {
   try {
     const raw = window.localStorage.getItem(key)
-    return raw
-      ? Option.getOrNull(Schema.decodeUnknownOption(Schema.fromJsonString(workspaceDeviceRefSchema))(raw))
-      : null
+    return raw ? Option.getOrNull(decodeUnknownOptionFromJsonStringWorkspaceDeviceRef(raw)) : null
   } catch {
     return null
   }

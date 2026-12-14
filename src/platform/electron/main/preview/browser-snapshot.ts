@@ -36,6 +36,7 @@ const snapshotSchema = Schema.Struct({
     ),
   ),
 })
+const decodeUnknownSyncSnapshot = Schema.decodeUnknownSync(snapshotSchema)
 
 function cut(value: string, maximum: number): string {
   const end = Math.min(value.length, maximum)
@@ -49,7 +50,7 @@ export function compactBrowserSnapshot(
   includeDiagnostics = false,
   screenshotPath?: string,
 ): Record<string, unknown> {
-  const source = Schema.decodeUnknownSync(snapshotSchema)(value)
+  const source = decodeUnknownSyncSnapshot(value)
   const result = {
     url: cut(source.url, 2048),
     title: cut(source.title, 512),

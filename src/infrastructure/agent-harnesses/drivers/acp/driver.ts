@@ -117,6 +117,10 @@ import {
   translateUpdate,
 } from './translation.js'
 
+const decodeUnknownOptionElicitationForm = Schema.decodeUnknownOption(elicitationFormSchema)
+
+const decodeUnknownOptionElicitationRequest = Schema.decodeUnknownOption(elicitationRequestSchema)
+
 const MAX_FRAME_BYTES = 1024 * 1024
 const MAX_EVENTS = 128
 const MAX_EVENT_BYTES = 2 * 1024 * 1024
@@ -743,12 +747,12 @@ function makeClient(stateRef: AcpStateRef): Client {
       if (method !== 'elicitation/create' && method !== 'session/elicitation' && method !== '_session/elicitation') {
         throw RequestError.methodNotFound(method)
       }
-      const decoded = Schema.decodeUnknownOption(elicitationRequestSchema)(params)
+      const decoded = decodeUnknownOptionElicitationRequest(params)
       if (decoded._tag === 'None' || decoded.value.mode !== 'form' || decoded.value.requestedSchema === undefined)
         return { action: 'decline' }
       const toolApproval = mcpToolApproval(decoded.value, stateRef.current?.context.mcpEndpoints)
       if (toolApproval) return requestToolConsent(stateRef, decoded.value, toolApproval)
-      const form = Schema.decodeUnknownOption(elicitationFormSchema)(decoded.value.requestedSchema)
+      const form = decodeUnknownOptionElicitationForm(decoded.value.requestedSchema)
       if (form._tag === 'None') return { action: 'decline' }
       const questions = questionFields(form.value, decoded.value.message)
       if (!questions) return { action: 'decline' }

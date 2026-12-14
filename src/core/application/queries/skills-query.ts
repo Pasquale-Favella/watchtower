@@ -19,6 +19,8 @@ import { AssistantSetup } from '@/core/ports/assistant-setup.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
 
+const decodeUnknownEffectSkillsPayload = Schema.decodeUnknownEffect(skillsPayloadSchema)
+
 export type SkillsViewQueryInputs = ScopedViewQueryInputs & {
   readonly thresholds?: SkillsThresholds
   readonly homeDir?: string
@@ -54,5 +56,5 @@ export const querySkillsView = Effect.fn('querySkillsView')(function* (
   )
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(aggregation.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(skillsPayloadSchema)(payload)
+  return yield* decodeUnknownEffectSkillsPayload(payload)
 })

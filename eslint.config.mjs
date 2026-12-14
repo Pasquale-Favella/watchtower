@@ -41,10 +41,7 @@ const EFFECT_COMPOSITION_ROOTS = [
   'src/infrastructure/runtime/engine-runtime.ts',
   'src/infrastructure/agent-harnesses/drivers/claude/driver.ts',
   'src/infrastructure/agent-harnesses/drivers/acp/driver.ts',
-  'src/platform/mcp/sidecar.ts',
-  'src/platform/mcp/pool.ts',
   'src/infrastructure/agent-harnesses/auth-probe.ts',
-  'src/infrastructure/agent-harnesses/process-tree.ts',
   'src/platform/electron/workers/context.ts',
   'src/platform/electron/workers/client.ts',
   // db-worker thread entry point: it owns its runtime like the other worker roots.
@@ -237,6 +234,14 @@ export default tseslint.config(
       'effect/no-import-from-barrel-package': ['error', { packageNames: ['effect'] }],
       'watchtower-effect/no-run-outside-composition-root': ['error', EFFECT_COMPOSITION_ROOTS],
       'watchtower-effect/no-bare-throw-in-sync': 'error',
+      // Effect idioms (docs/agents/effect.md, "Lint rules"). Each has zero violations; the fixable ones carry
+      // an ESLint fixer, so `npm run lint:fix` applies the rewrite.
+      'watchtower-effect/prefer-catch-tags': 'error',
+      'watchtower-effect/prefer-effect-fn': 'error',
+      'watchtower-effect/no-inline-schema-compile': 'error',
+      'watchtower-effect/no-check-scan-abort': 'error',
+      'watchtower-effect/no-write-file-sync': 'error',
+      'watchtower-effect/no-fiber-collection': 'error',
     },
   },
   {

@@ -36,7 +36,9 @@ const resultCacheSchema = Schema.Struct({
   version: Schema.Literal(CODEX_CACHE_VERSION),
   files: Schema.mutableKey(Schema.Record(Schema.String, Schema.mutableKey(fileEntrySchema))),
 })
+const encodeUnknownEffectResultCache = Schema.encodeUnknownEffect(resultCacheSchema)
 const resultCacheJsonSchema = Schema.fromJsonString(resultCacheSchema)
+const decodeUnknownEffectResultCacheJson = Schema.decodeUnknownEffect(resultCacheJsonSchema)
 type FileEntry = typeof fileEntrySchema.Type
 type ResultCache = typeof resultCacheSchema.Type
 
@@ -62,9 +64,7 @@ const loadCacheEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
     Effect.catch(() => Effect.succeed(null as string | null)),
   )
   const decoded =
-    raw === null
-      ? null
-      : yield* Schema.decodeUnknownEffect(resultCacheJsonSchema)(raw).pipe(Effect.catch(() => Effect.succeed(null)))
+    raw === null ? null : yield* decodeUnknownEffectResultCacheJson(raw).pipe(Effect.catch(() => Effect.succeed(null)))
   // Cache corruption is recoverable: reject the entire snapshot and reparse
   // sources instead of treating malformed calls as an empty successful cache.
   memCache = decoded ?? { version: CODEX_CACHE_VERSION, files: {} }
@@ -148,7 +148,7 @@ export const flushCodexCacheEffect = Effect.fn('flushCodexCacheEffect')(
     }
     const dir = yield* configuredCacheDir
     yield* Effect.uninterruptible(fs.makeDirectory(dir, { recursive: true }))
-    const encoded = yield* Schema.encodeUnknownEffect(resultCacheSchema)(cache)
+    const encoded = yield* encodeUnknownEffectResultCache(cache)
     const payload = JSON.stringify(encoded)
     yield* writeFileAtomic(getCachePath(dir), payload, { mode: 0o600 })
     if (memCache === original) {

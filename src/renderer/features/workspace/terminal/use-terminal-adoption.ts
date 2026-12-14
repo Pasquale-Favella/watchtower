@@ -15,6 +15,8 @@ import {
 } from './terminal-owner-atoms.js'
 import { browserTerminalStorage, transferTerminalDrawerState } from './terminal-storage.js'
 
+const isTerminalRpcError = Schema.is(TerminalRpcError)
+
 export function useRetainedTaskTerminalTarget(taskId: TaskId): DraftTerminalTarget | undefined {
   const registry = useContext(RegistryContext)
   const owners = useAtomValue(retainedTerminalOwnersAtom)
@@ -48,7 +50,7 @@ export function useTerminalAdoption() {
         )
         return true
       } catch (error) {
-        if (!Schema.is(TerminalRpcError)(error) || error.code !== 'conflict') throw error
+        if (!isTerminalRpcError(error) || error.code !== 'conflict') throw error
         registry.set(retainDraftTerminalOwnerAtom, { taskId, draft })
         return false
       }

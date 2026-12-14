@@ -3,6 +3,14 @@ import { SaxesParser } from 'saxes'
 
 import type { NotebookCell, PreviewDocument } from './preview-types.js'
 
+const isArrayUnknown = Schema.is(Schema.Array(Schema.Unknown))
+
+const isString = Schema.is(Schema.String)
+
+const decodeUnknownSyncStructCellsArrayUnknown = Schema.decodeUnknownSync(
+  Schema.Struct({ cells: Schema.Array(Schema.Unknown) }),
+)
+
 export interface PreviewXmlNode {
   readonly name: string
   readonly attributes: Readonly<Record<string, string>>
@@ -108,11 +116,11 @@ export function documentMarkup(node: PreviewXmlNode, media?: (node: PreviewXmlNo
 
 export function parsePreviewNotebook(source: string): PreviewDocument {
   if (source.length > 8 * 1024 * 1024) throw new Error('Notebook exceeds the preview limit.')
-  const notebook = Schema.decodeUnknownSync(Schema.Struct({ cells: Schema.Array(Schema.Unknown) }))(JSON.parse(source))
+  const notebook = decodeUnknownSyncStructCellsArrayUnknown(JSON.parse(source))
   const record = Schema.Record(Schema.String, Schema.Unknown)
   const strings = Schema.Array(Schema.String)
   function text(value: unknown): string {
-    if (Schema.is(Schema.String)(value)) return value.slice(0, 1024 * 1024)
+    if (isString(value)) return value.slice(0, 1024 * 1024)
     return Schema.is(strings)(value) ? value.join('').slice(0, 1024 * 1024) : ''
   }
   const cells: NotebookCell[] = []
@@ -123,7 +131,7 @@ export function parsePreviewNotebook(source: string): PreviewDocument {
     if (cell.cell_type === 'markdown') kind = 'markdown'
     else if (cell.cell_type === 'code') kind = 'code'
     const outputs: { kind: 'text' | 'html' | 'image'; value: string }[] = []
-    for (const output of (Schema.is(Schema.Array(Schema.Unknown))(cell.outputs) ? cell.outputs : []).slice(0, 50)) {
+    for (const output of (isArrayUnknown(cell.outputs) ? cell.outputs : []).slice(0, 50)) {
       if (!Schema.is(record)(output)) continue
       if ('text' in output) outputs.push({ kind: 'text', value: text(output.text) })
       if ('ename' in output) outputs.push({ kind: 'text', value: `${text(output.ename)}: ${text(output.evalue)}` })

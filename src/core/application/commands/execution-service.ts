@@ -91,6 +91,12 @@ import {
 } from '@/shared/schemas/workspace-store.js'
 import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
+const decodeUnknownEffectAgentSessionIdentity = Schema.decodeUnknownEffect(agentSessionIdentitySchema)
+
+const decodeUnknownEffectAgentConnectionIdentity = Schema.decodeUnknownEffect(agentConnectionIdentitySchema)
+
+const decodeUnknownEffectAgentDriverEvent = Schema.decodeUnknownEffect(agentDriverEventSchema)
+
 export { ExecutionServiceError } from '@/core/application/execution/execution-service-error.js'
 
 const positiveInteger = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
@@ -101,11 +107,13 @@ const executionOptionsSchema = Schema.Struct({
   ownerEpoch: workerEpochSchema,
   closeDeadlineMs: Schema.optional(positiveInteger),
 })
+const decodeUnknownEffectExecutionOptions = Schema.decodeUnknownEffect(executionOptionsSchema)
 const nativeTurnAcceptanceSchema = Schema.Struct({
   nativeSessionId: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1)),
   nativeTurnId: Schema.optional(Schema.String),
   generation: workerEpochSchema,
 })
+const decodeUnknownEffectNativeTurnAcceptance = Schema.decodeUnknownEffect(nativeTurnAcceptanceSchema)
 
 export interface ExecutionServiceOptions {
   /** Reads the kind of the catalog connection before resolving its launch options under the permit. */
@@ -226,7 +234,7 @@ export class ExecutionService extends Context.Service<
 
 const makeExecutionService = (input: ExecutionServiceOptions) =>
   Effect.gen(function* () {
-    const parsedOptions = yield* Schema.decodeUnknownEffect(executionOptionsSchema)({
+    const parsedOptions = yield* decodeUnknownEffectExecutionOptions({
       ownerEpoch: input.ownerEpoch,
       closeDeadlineMs: input.closeDeadlineMs,
     }).pipe(
@@ -398,7 +406,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
 
     const handleCommittedEvent = (state: ManagedRun, value: AgentDriverEvent) =>
       Effect.gen(function* () {
-        const event = yield* Schema.decodeUnknownEffect(agentDriverEventSchema)(value)
+        const event = yield* decodeUnknownEffectAgentDriverEvent(value)
         if (
           isTerminalEvent(event) ||
           event.kind === 'goalUpdated' ||
@@ -501,9 +509,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
             scope,
             connection.close(closeDeadlineMs).pipe(Effect.catchCause(cause => recordUnconfirmedCleanup(state, cause))),
           )
-          const connectionIdentity = yield* Schema.decodeUnknownEffect(agentConnectionIdentitySchema)(
-            connection.identity,
-          )
+          const connectionIdentity = yield* decodeUnknownEffectAgentConnectionIdentity(connection.identity)
           if (
             connectionIdentity.driverId !== state.claim.driverId ||
             connectionIdentity.id !== state.claim.connectionId
@@ -533,7 +539,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
                   generation: state.claim.generation,
                 })
               : yield* connection.openSession(context)
-          const identity = yield* Schema.decodeUnknownEffect(agentSessionIdentitySchema)(session.identity)
+          const identity = yield* decodeUnknownEffectAgentSessionIdentity(session.identity)
           if (
             identity.generation !== state.claim.generation ||
             (requestedNativeSessionId !== undefined && identity.nativeSessionId !== requestedNativeSessionId)
@@ -589,7 +595,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
                 attachmentIds: [],
                 attachments: resolvedAttachments,
               })
-              const nativeAcceptance = yield* Schema.decodeUnknownEffect(nativeTurnAcceptanceSchema)(acceptedValue)
+              const nativeAcceptance = yield* decodeUnknownEffectNativeTurnAcceptance(acceptedValue)
               if (
                 nativeAcceptance.generation !== state.claim.generation ||
                 nativeAcceptance.nativeSessionId !== identity.nativeSessionId ||
@@ -1163,13 +1169,12 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           { concurrency: SHUTDOWN_CONCURRENCY, discard: true },
         ),
       )
-      const allFibers = Array.from(
-        new Set<Fiber.Fiber<unknown, unknown>>([
-          ...states.flatMap(state => (state.fiber ? [state.fiber] : [])),
-          interruption,
-          ...controlFibers,
-        ]),
-      )
+      // Every Run fiber, the interruption fiber and the control fibers, each once and in first-seen order.
+      const allFibers = [
+        ...states.flatMap(state => (state.fiber ? [state.fiber] : [])),
+        interruption,
+        ...controlFibers,
+      ].filter((fiber: Fiber.Fiber<unknown, unknown>, index, fibers) => fibers.indexOf(fiber) === index)
       const drain = Effect.forEach(allFibers, fiber => Fiber.await(fiber), {
         concurrency: 'unbounded',
       })

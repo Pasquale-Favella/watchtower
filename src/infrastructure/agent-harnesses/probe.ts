@@ -368,11 +368,11 @@ export function probeHarness(info: HarnessInfo, deps: ProbeDeps = {}): Effect.Ef
 }
 
 /** Live main-root path: auth probing stays in the supplied CommandRunner graph. */
-export function probeHarnessWithCommandRunner(
+export const probeHarnessWithCommandRunner: (
   info: HarnessInfo,
   clientVersion: string,
-): Effect.Effect<ProbeResult, never, CommandRunner> {
-  return Effect.gen(function* () {
+) => Effect.Effect<ProbeResult, never, CommandRunner> = Effect.fn('Probe.probeHarnessWithCommandRunner')(
+  function* (info: HarnessInfo, clientVersion: string) {
     if (info.nativeExecutable) return handshakeResult(info, 'unknown', info.nativeExecutable.version)
     const environment = yield* info.resolveEnvironment ?? Effect.succeed({})
     if (info.isRuntimeCurrent && !(yield* info.isRuntimeCurrent)) {
@@ -391,10 +391,12 @@ export function probeHarnessWithCommandRunner(
       harness => (harness.kind === 'claude' ? probeAuth : Effect.succeed('unknown')),
       environment,
     )
-  }).pipe(
-    Effect.catchTag('ProbeOperationalFailure', failure => Effect.succeed(errorResult(info, failure))),
-    Effect.catchTag('HarnessSettingsError', () =>
-      Effect.succeed<ProbeResult>({ status: 'error', auth: { status: 'unknown' }, message: UNAVAILABLE_ENVIRONMENT }),
+  },
+  (effect, info) =>
+    effect.pipe(
+      Effect.catchTag('ProbeOperationalFailure', failure => Effect.succeed(errorResult(info, failure))),
+      Effect.catchTag('HarnessSettingsError', () =>
+        Effect.succeed<ProbeResult>({ status: 'error', auth: { status: 'unknown' }, message: UNAVAILABLE_ENVIRONMENT }),
+      ),
     ),
-  )
-}
+)

@@ -22,6 +22,8 @@ import {
 } from '@/shared/schemas/workspace-projects.js'
 import { type InitializeProjectGitRequest, WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
+const decodeUnknownEffectRegisterWorkspaceProject = Schema.decodeUnknownEffect(registerWorkspaceProjectSchema)
+
 export class WorkspaceProjects extends Context.Service<
   WorkspaceProjects,
   {
@@ -45,7 +47,7 @@ export const WorkspaceProjectsLive = Layer.effect(
     const path = yield* Path.Path
     const ids = yield* IdGenerator
     const register = Effect.fn('WorkspaceProjects.register')(function* (input: RegisterWorkspaceProject) {
-      const request = yield* Schema.decodeUnknownEffect(registerWorkspaceProjectSchema)(input).pipe(
+      const request = yield* decodeUnknownEffectRegisterWorkspaceProject(input).pipe(
         Effect.mapError(
           () => new CheckoutResolverError({ code: 'invalid-input', message: 'Project registration is invalid.' }),
         ),

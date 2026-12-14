@@ -20,6 +20,8 @@ import {
   sessionCacheSchema,
 } from '@/shared/schemas/session-cache.js'
 
+const decodeUnknownResultCachedFile = Schema.decodeUnknownResult(cachedFileSchema)
+
 export type {
   CachedCall,
   CachedFile,
@@ -257,14 +259,15 @@ const sessionCacheFileSchema = sessionCacheSchema.mapFields(fields => ({
   providers: Schema.mutableKey(Schema.Record(Schema.String, Schema.mutableKey(providerSectionCacheSchema))),
   complete: normalizeOptionalFlag(fields.complete, value => value === true),
 }))
+const decodeUnknownResultSessionCacheFile = Schema.decodeUnknownResult(sessionCacheFileSchema)
 
 function decodeCachedFile(value: unknown): CachedFile | null {
-  const decoded = Schema.decodeUnknownResult(cachedFileSchema)(value)
+  const decoded = decodeUnknownResultCachedFile(value)
   return decoded._tag === 'Success' ? decoded.success : null
 }
 
 function decodeCache(value: unknown): SessionCache | null {
-  const decoded = Schema.decodeUnknownResult(sessionCacheFileSchema)(value)
+  const decoded = decodeUnknownResultSessionCacheFile(value)
   if (decoded._tag === 'Failure' || decoded.success.version !== CACHE_VERSION) return null
   return decoded.success
 }
@@ -433,8 +436,9 @@ export const saveCacheEffect = Effect.fn('saveCacheEffect')(function* (
 // append-only transcripts keep changing. Fixing this properly means
 // multi-file fingerprints per source.
 
-export const fingerprintFileEffect = (filePath: string): Effect.Effect<FileFingerprint | null, Error> =>
-  Effect.gen(function* () {
+// Untraced: runs once per session file in every scan, too granular for a span (see the operational tracer).
+export const fingerprintFileEffect: (filePath: string) => Effect.Effect<FileFingerprint | null, Error> =
+  Effect.fnUntraced(function* (filePath: string) {
     const paths = [filePath]
     const hashIdx = filePath.indexOf('#')
     if (hashIdx > 0) paths.push(filePath.slice(0, hashIdx))
@@ -507,6 +511,7 @@ const coldHydrationPermit = Semaphore.makeUnsafe(1)
 
 type LockRecord = { pid: number; at: number }
 const lockRecordSchema = Schema.Struct({ pid: Schema.Number, at: Schema.Number })
+const decodeUnknownResultLockRecord = Schema.decodeUnknownResult(lockRecordSchema)
 export type HydrationHandleEffect = { waited: boolean; release: Effect.Effect<void, Error> }
 
 function lockPathIn(cacheDir: string): string {
@@ -530,7 +535,7 @@ function pidLooksAlive(pid: number): boolean {
 const readLockRecordEffect = (fs: FileSystem.FileSystem, lockPath: string): Effect.Effect<LockRecord | null, Error> =>
   readJsonFileEffect(fs, lockPath).pipe(
     Effect.map(value => {
-      const decoded = Schema.decodeUnknownResult(lockRecordSchema)(value)
+      const decoded = decodeUnknownResultLockRecord(value)
       return decoded._tag === 'Success' ? decoded.success : null
     }),
     Effect.catch(() => Effect.succeed(null)),

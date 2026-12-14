@@ -28,6 +28,7 @@ const snapshots = Atom.family((key: string) =>
 )
 const sessions = new WeakMap<AtomRegistry.AtomRegistry, Map<string, FileEditSession>>()
 const retainedDraftSchema = Schema.Struct({ content: Schema.String, savedContent: Schema.String })
+const isRetainedDraft = Schema.is(retainedDraftSchema)
 
 function storageKey(key: string): string {
   return `watchtower.workspace.file-draft.v1:${key}`
@@ -36,7 +37,7 @@ function storageKey(key: string): string {
 function readDraft(key: string): Partial<FileEditState> {
   try {
     const draft: unknown = JSON.parse(localStorage.getItem(storageKey(key)) ?? 'null')
-    if (Schema.is(retainedDraftSchema)(draft)) {
+    if (isRetainedDraft(draft)) {
       return { content: draft.content, savedContent: draft.savedContent }
     }
   } catch {

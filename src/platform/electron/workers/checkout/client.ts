@@ -14,6 +14,8 @@ import { CheckoutInspection, CheckoutInspectionError } from '@/core/ports/checko
 
 import { CheckoutWorkerRpc } from './protocol.js'
 
+const isCheckoutInspectionError = Schema.is(CheckoutInspectionError)
+
 /** Lazily starts one scoped inspection worker; Git, encoding and filesystem work leave Electron main responsive. */
 export function checkoutInspectionWorkerLayer(
   workerPath: string | URL,
@@ -59,7 +61,7 @@ export function checkoutInspectionWorkerLayer(
           return gate.withPermit(Effect.flatMap(acquire, operation)).pipe(
             Effect.timeout('30 seconds'),
             Effect.mapError(cause =>
-              Schema.is(CheckoutInspectionError)(cause)
+              isCheckoutInspectionError(cause)
                 ? cause
                 : new CheckoutInspectionError({ code: 'unavailable', message: 'Checkout worker is unavailable' }),
             ),

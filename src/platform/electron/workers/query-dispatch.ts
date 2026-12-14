@@ -33,6 +33,8 @@ import type { LedgerSessionReads } from '@/core/ports/ledger-session-reads.js'
 import type { LedgerViewReads } from '@/core/ports/ledger-view-reads.js'
 import type { DbWorkerCall, DbWorkerTag } from '@/platform/electron/workers/rpc-operations.js'
 
+const decodeUnknownResultSkillsThresholds = Schema.decodeUnknownResult(skillsThresholdsSchema)
+
 type QueryServices =
   | LedgerQueries
   | LedgerConfig
@@ -165,7 +167,7 @@ export function ledgerQueryRequest(
       const { scope, thresholds } = call.payload
       // Schema decoding requires positive integer thresholds and applies
       // defaults. Invalid IPC values use the default pair (ADR 0005).
-      const parsed = Schema.decodeUnknownResult(skillsThresholdsSchema)(thresholds)
+      const parsed = decodeUnknownResultSkillsThresholds(thresholds)
       // Dismissals ride every fetch (ticket 25): the not-a-skill store filters
       // rejected patterns out of drafts AND opportunities before the gate.
       return querySkillsView({

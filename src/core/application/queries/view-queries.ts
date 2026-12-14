@@ -17,6 +17,10 @@ import {
 } from '@/core/analytics/metrics/view-aggregate-calculation.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 
+const decodeUnknownEffectAnalyticalViews = Schema.decodeUnknownEffect(analyticalViewsSchema)
+
+const decodeUnknownEffectDashboardViews = Schema.decodeUnknownEffect(dashboardViewsSchema)
+
 export type ViewQueryInputs = ViewCalculationInputs
 export type ScopedViewQueryInputs = ViewQueryInputs & { readonly scope: OverviewScope }
 
@@ -28,7 +32,7 @@ export const queryDashboardViews = Effect.fn('queryDashboardViews')(function* (
   const result = calculateDashboardViews(data, input)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(dashboardViewsSchema)(result.value)
+  return yield* decodeUnknownEffectDashboardViews(result.value)
 })
 
 export const queryAnalyticalViews = Effect.fn('queryAnalyticalViews')(function* (
@@ -39,5 +43,5 @@ export const queryAnalyticalViews = Effect.fn('queryAnalyticalViews')(function* 
   const result = calculateAnalyticalViews(data, input)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(analyticalViewsSchema)(result.value)
+  return yield* decodeUnknownEffectAnalyticalViews(result.value)
 })

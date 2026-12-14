@@ -7,6 +7,8 @@ import type { WorkspaceConversationPageItem } from '@/shared/schemas/workspace-s
 import type { ConversationUserMessage } from './conversation-view.js'
 import type { PendingStartRecord } from '../pending-start/pending-start-state.js'
 
+const isWorkspaceRpcError = Schema.is(WorkspaceRpcError)
+
 export interface ConversationSubmission {
   readonly record: PendingStartRecord
   readonly runId: AgentRunId | null
@@ -17,7 +19,7 @@ export interface ConversationSubmission {
 /** Request errors can be corrected in the editor; transport failures keep the original command. */
 export function isRejectedSubmission(error: unknown): boolean {
   return (
-    Schema.is(WorkspaceRpcError)(error) &&
+    isWorkspaceRpcError(error) &&
     [
       'invalid-request',
       'unsupported-access-mode',
@@ -32,7 +34,7 @@ export function isRejectedSubmission(error: unknown): boolean {
 }
 
 export function submissionErrorMessage(error: unknown): string {
-  if (Schema.is(WorkspaceRpcError)(error)) return error.message
+  if (isWorkspaceRpcError(error)) return error.message
   return 'The connection was interrupted while sending. Your message is saved.'
 }
 

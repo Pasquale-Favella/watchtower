@@ -12,6 +12,8 @@ import { loadLedgerQuerySnapshotEffect } from '@/core/application/queries/ledger
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
 
+const decodeUnknownEffectModelsPayload = Schema.decodeUnknownEffect(modelsPayloadSchema)
+
 export const queryModelsView = Effect.fn('queryModelsView')(function* (
   input: ScopedViewQueryInputs,
 ): Effect.fn.Return<ModelsPayload, SqlError | Schema.SchemaError, LedgerQueries | PricingDiagnostics> {
@@ -29,5 +31,5 @@ export const queryModelsView = Effect.fn('queryModelsView')(function* (
   const payload = calculateModelsPayload(calculation.summaries, config, snapshot.catalogue)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(calculation.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(modelsPayloadSchema)(payload)
+  return yield* decodeUnknownEffectModelsPayload(payload)
 })

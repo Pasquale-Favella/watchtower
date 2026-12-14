@@ -44,34 +44,32 @@ export const storedEventError = 'Stored workspace event failed validation'
 
 const sequenceRow = Schema.Struct({ sequence: Schema.Number })
 
-export function appendEvent(
+// Untraced: runs once per execution event, as granular as the per-statement SQL spans the operational log drops.
+export const appendEvent = Effect.fnUntraced(function* (
   run: AgentRun,
   kind: WorkspaceExecutionEvent['kind'],
   occurredAt: string,
   data: Readonly<Record<string, unknown>> = {},
 ) {
-  return Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    const insertEvent = SqlSchema.findOne({
-      Request: Schema.Void,
-      Result: sequenceRow,
-      execute: () => sql`
+  const sql = yield* SqlClient.SqlClient
+  const insertEvent = SqlSchema.findOne({
+    Request: Schema.Void,
+    Result: sequenceRow,
+    execute: () => sql`
         INSERT INTO workspace_execution_event (schema_version, kind, run_id, task_id, generation, occurred_at, payload)
         VALUES (1, ${kind}, ${run.id}, ${run.taskId}, ${run.generation}, ${occurredAt}, ${encode(data)})
         RETURNING sequence
       `,
-    })
-    const { sequence } = yield* insertEvent(undefined)
-    return sequence
   })
-}
+  const { sequence } = yield* insertEvent(undefined)
+  return sequence
+})
 
-export function persistRun(run: AgentRun) {
-  return Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    yield* sql`UPDATE workspace_agent_run SET status = ${run.status}, payload = ${encode(run)} WHERE id = ${run.id}`
-  })
-}
+// Untraced for the same reason as appendEvent: it runs on every Run transition.
+export const persistRun = Effect.fnUntraced(function* (run: AgentRun) {
+  const sql = yield* SqlClient.SqlClient
+  yield* sql`UPDATE workspace_agent_run SET status = ${run.status}, payload = ${encode(run)} WHERE id = ${run.id}`
+})
 
 export function transition(
   run: AgentRun,

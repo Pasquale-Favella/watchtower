@@ -18,6 +18,8 @@ import { LedgerConfig } from '@/core/ports/repository.js'
 import { exportFileErrorMessage, ExportFiles } from '@/core/ports/export-files.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 
+const decodeUnknownEffectExportResult = Schema.decodeUnknownEffect(exportResultSchema)
+
 export type ExportQueryInputs = {
   readonly kind: 'csv' | 'json'
   readonly outputPath: string
@@ -53,7 +55,7 @@ export const queryExport = Effect.fn('queryExport')(function* (
   yield* diagnostics.reportUnpricedModels(calculation.unpricedModels)
 
   if (calculation.sessionCount === 0) {
-    return yield* Schema.decodeUnknownEffect(exportResultSchema)({
+    return yield* decodeUnknownEffectExportResult({
       ok: false,
       error: 'no data to export yet — scan first',
     })
@@ -71,6 +73,6 @@ export const queryExport = Effect.fn('queryExport')(function* (
     Effect.catchTag('ExportFileError', error =>
       Effect.succeed({ ok: false as const, error: exportFileErrorMessage(error) }),
     ),
-    Effect.flatMap(result => Schema.decodeUnknownEffect(exportResultSchema)(result)),
+    Effect.flatMap(result => decodeUnknownEffectExportResult(result)),
   )
 })

@@ -16,14 +16,18 @@ import {
 } from '@/shared/schemas/terminal.js'
 import type { TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
+const isTerminalHostError = Schema.is(TerminalHostError)
+
+const isTerminalRpcError = Schema.is(TerminalRpcError)
+
 const failure = (code: TerminalRpcError['code']) => TerminalRpcError.of(code)
 
 /** Maps host and resolver failures onto fixed messages; raw causes stay in the operational log, not the wire. */
 const boundary = {
   op: 'rpc.terminal',
   expected: (error: unknown) => {
-    if (Schema.is(TerminalRpcError)(error)) return error
-    if (Schema.is(TerminalHostError)(error)) return failure(error.reason)
+    if (isTerminalRpcError(error)) return error
+    if (isTerminalHostError(error)) return failure(error.reason)
     return undefined
   },
   unexpected: () => failure('failed'),

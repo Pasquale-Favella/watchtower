@@ -1306,6 +1306,7 @@ const collectJsonlFilesEffect = Effect.fnUntraced(function* (dirPath: string): E
 // `.meta.json` carrying the `agentType` (e.g. `workflow-subagent`, `Explore`).
 // Returns undefined for ordinary session files, which carry no agent type.
 const claudeAgentMetadataSchema = Schema.fromJsonString(Schema.Struct({ agentType: Schema.optional(Schema.String) }))
+const decodeUnknownEffectClaudeAgentMetadata = Schema.decodeUnknownEffect(claudeAgentMetadataSchema)
 
 export const readAgentTypeEffect = Effect.fnUntraced(function* (
   filePath: string,
@@ -1314,7 +1315,7 @@ export const readAgentTypeEffect = Effect.fnUntraced(function* (
   const metaPath = filePath.replace(/\.jsonl$/, '.meta.json')
   const readResult = yield* Effect.result(parserFileIo(() => readFile(metaPath, { encoding: 'utf8' })))
   if (readResult._tag === 'Success') {
-    const decoded = yield* Effect.result(Schema.decodeUnknownEffect(claudeAgentMetadataSchema)(readResult.success))
+    const decoded = yield* Effect.result(decodeUnknownEffectClaudeAgentMetadata(readResult.success))
     if (decoded._tag === 'Success' && decoded.success.agentType?.trim()) {
       return decoded.success.agentType.trim().slice(0, 100)
     }
@@ -3451,17 +3452,18 @@ const parseAllSessionsWithReads = Effect.fnUntraced(function* (
 })
 
 /** Each parse gets its own provider read caches (Quickdesk, Devin, Kiro). */
-export const parseAllSessionsEffect = (...args: Parameters<typeof parseAllSessionsWithReads>) =>
-  Effect.gen(function* () {
-    const quickdeskReads = yield* createQuickdeskScanData()
-    const devinReads = yield* createDevinScanReads()
-    const kiroReads = yield* createKiroScanReads()
-    return yield* parseAllSessionsWithReads(...args).pipe(
-      Effect.provideService(QuickdeskScanReads, quickdeskReads),
-      Effect.provideService(DevinScanReads, devinReads),
-      Effect.provideService(KiroScanReads, kiroReads),
-    )
-  })
+export const parseAllSessionsEffect = Effect.fn('Parser.parseAllSessionsEffect')(function* (
+  ...args: Parameters<typeof parseAllSessionsWithReads>
+) {
+  const quickdeskReads = yield* createQuickdeskScanData()
+  const devinReads = yield* createDevinScanReads()
+  const kiroReads = yield* createKiroScanReads()
+  return yield* parseAllSessionsWithReads(...args).pipe(
+    Effect.provideService(QuickdeskScanReads, quickdeskReads),
+    Effect.provideService(DevinScanReads, devinReads),
+    Effect.provideService(KiroScanReads, kiroReads),
+  )
+})
 
 class RefreshFenceLostError extends Error {}
 class RefreshPublicationUnavailableError extends Error {}

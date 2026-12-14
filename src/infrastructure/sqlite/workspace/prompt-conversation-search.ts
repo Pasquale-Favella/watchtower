@@ -10,6 +10,8 @@ import {
 import { conversationIdSchema, taskIdSchema } from '@/shared/schemas/workspace.js'
 import { normalizeSearchQuery, scorePromptCommandMatch } from '@/shared/search-ranking.js'
 
+const decodeEffectPromptConversationMatches = Schema.decodeEffect(promptConversationMatchesSchema)
+
 const rowSchema = Schema.Struct({
   conversationId: conversationIdSchema,
   taskId: taskIdSchema,
@@ -58,7 +60,7 @@ export function makePromptConversationSearch(ctx: WorkspaceStoreContext) {
       )
       if (ranked.length > 8) ranked.pop()
     }
-    return yield* Schema.decodeEffect(promptConversationMatchesSchema)(
+    return yield* decodeEffectPromptConversationMatches(
       ranked.map(({ row }) => ({
         conversationId: row.conversationId,
         taskId: row.taskId,

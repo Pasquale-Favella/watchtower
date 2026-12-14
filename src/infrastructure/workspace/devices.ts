@@ -29,6 +29,16 @@ import {
   type WorkspaceDeviceScreenshot,
 } from '@/shared/schemas/workspace-devices.js'
 
+const decodeUnknownEffectWorkspaceDeviceConnect = Schema.decodeUnknownEffect(workspaceDeviceConnectSchema)
+
+const decodeUnknownEffectWorkspaceDeviceAction = Schema.decodeUnknownEffect(workspaceDeviceActionSchema)
+
+const decodeUnknownEffectWorkspaceDeviceRef = Schema.decodeUnknownEffect(workspaceDeviceRefSchema)
+
+const isWorkspaceDeviceError = Schema.is(WorkspaceDeviceError)
+
+const isWorkspaceDeviceId = Schema.is(workspaceDeviceIdSchema)
+
 function failure(code: WorkspaceDeviceError['code']): WorkspaceDeviceError {
   return new WorkspaceDeviceError({ code, message: workspaceDeviceMessages[code] })
 }
@@ -56,7 +66,7 @@ export function parseAndroidDeviceList(output: string): WorkspaceDevice[] {
   const devices: WorkspaceDevice[] = []
   for (const line of output.split(/\r?\n/)) {
     const match = /^(\S+)\s+(device|offline|unauthorized)\b(.*)$/.exec(line)
-    if (!match || !Schema.is(workspaceDeviceIdSchema)(match[1])) continue
+    if (!match || !isWorkspaceDeviceId(match[1])) continue
     const id = match[1]
     if (!id) continue
     let state: WorkspaceDevice['state'] = 'offline'
@@ -92,6 +102,7 @@ const simulatorListSchema = Schema.fromJsonString(
     ),
   }),
 )
+const decodeUnknownEffectSimulatorList = Schema.decodeUnknownEffect(simulatorListSchema)
 
 export function deviceScreenshotFromPng(
   ref: WorkspaceDeviceRef,
@@ -189,9 +200,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
                 )
               chunks.push(chunk)
               return Effect.void
-            }).pipe(
-              Effect.mapError(error => (Schema.is(WorkspaceDeviceError)(error) ? error : failure('command-failed'))),
-            )
+            }).pipe(Effect.mapError(error => (isWorkspaceDeviceError(error) ? error : failure('command-failed'))))
             const exitCode = yield* handle.exitCode.pipe(Effect.mapError(() => failure('command-failed')))
             return { bytes: Buffer.concat(chunks), exitCode }
           }),
@@ -239,7 +248,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
               .toString('utf8')
               .split(/\r?\n/)
               .map(value => value.trim())
-              .filter(value => value && Schema.is(workspaceDeviceIdSchema)(value))
+              .filter(value => value && isWorkspaceDeviceId(value))
             break
           }
         }
@@ -287,12 +296,12 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
         if (platform === 'darwin') {
           const raw = yield* ok('xcrun', ['simctl', 'list', 'devices', 'available', '--json']).pipe(Effect.option)
           if (Option.isSome(raw)) {
-            const decoded = yield* Schema.decodeUnknownEffect(simulatorListSchema)(raw.value).pipe(Effect.option)
+            const decoded = yield* decodeUnknownEffectSimulatorList(raw.value).pipe(Effect.option)
             if (Option.isSome(decoded)) {
               iosAvailable = true
               for (const group of Object.values(decoded.value.devices))
                 for (const simulator of group) {
-                  if (simulator.isAvailable === false || !Schema.is(workspaceDeviceIdSchema)(simulator.udid)) continue
+                  if (simulator.isAvailable === false || !isWorkspaceDeviceId(simulator.udid)) continue
                   const state = simulator.state === 'Booted' ? 'booted' : 'shutdown'
                   devices.push({
                     platform: 'ios',
@@ -318,9 +327,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
         return { devices: limited, tools }
       })
       const resolve = Effect.fn('WorkspaceDevices.resolve')(function* (ref: WorkspaceDeviceRef, requireBooted = true) {
-        yield* Schema.decodeUnknownEffect(workspaceDeviceRefSchema)(ref).pipe(
-          Effect.mapError(() => failure('invalid-request')),
-        )
+        yield* decodeUnknownEffectWorkspaceDeviceRef(ref).pipe(Effect.mapError(() => failure('invalid-request')))
         const now = yield* Clock.currentTimeMillis
         if (!known.has(deviceKey(ref)) || now - lastList > 30000) yield* list()
         const device = known.get(deviceKey(ref))
@@ -329,7 +336,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
         return device
       })
       const action = Effect.fn('WorkspaceDevices.action')(function* (input: WorkspaceDeviceAction) {
-        const request = yield* Schema.decodeUnknownEffect(workspaceDeviceActionSchema)(input).pipe(
+        const request = yield* decodeUnknownEffectWorkspaceDeviceAction(input).pipe(
           Effect.mapError(() => failure('invalid-request')),
         )
         const device = yield* resolve(request)
@@ -412,7 +419,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
         list: list(),
         connect: address =>
           Effect.gen(function* () {
-            yield* Schema.decodeUnknownEffect(workspaceDeviceConnectSchema)({ address }).pipe(
+            yield* decodeUnknownEffectWorkspaceDeviceConnect({ address }).pipe(
               Effect.mapError(() => failure('invalid-request')),
             )
             const current = yield* list()
@@ -478,7 +485,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
               const now = yield* Clock.currentTimeMillis
               return yield* Effect.try({
                 try: () => deviceScreenshotFromPng(ref, bytes, now),
-                catch: error => (Schema.is(WorkspaceDeviceError)(error) ? error : failure('command-failed')),
+                catch: error => (isWorkspaceDeviceError(error) ? error : failure('command-failed')),
               })
             }),
           ),

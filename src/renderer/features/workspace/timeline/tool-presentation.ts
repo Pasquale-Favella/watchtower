@@ -11,6 +11,7 @@ const hintsSchema = Schema.Struct({
   pattern: Schema.optional(Schema.NullOr(Schema.String)),
   url: Schema.optional(Schema.NullOr(Schema.String)),
 })
+const decodeUnknownOptionHints = Schema.decodeUnknownOption(hintsSchema)
 
 const delegationErrorMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ message: Schema.String })),
@@ -25,7 +26,7 @@ function delegationErrorDetail(tool: ToolBlock): string | null {
 function inputHints(input: string | null): Schema.Schema.Type<typeof hintsSchema> | null {
   if (!input || input.length > 262_144) return null
   try {
-    const decoded = Schema.decodeUnknownOption(hintsSchema)(JSON.parse(input))
+    const decoded = decodeUnknownOptionHints(JSON.parse(input))
     return decoded._tag === 'Some' ? decoded.value : null
   } catch {
     return null

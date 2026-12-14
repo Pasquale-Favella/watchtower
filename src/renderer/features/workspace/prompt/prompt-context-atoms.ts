@@ -12,6 +12,10 @@ import { type ConversationId, conversationIdSchema, type TaskId } from '@/shared
 import type { WorkspaceRequest } from '../lib.js'
 import { workspaceProjectionAtom } from '../workspace-atoms.js'
 
+const decodeUnknownOptionStructConversationIdConversationId = Schema.decodeUnknownOption(
+  Schema.Struct({ conversationId: conversationIdSchema }),
+)
+
 const runtime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
 )
@@ -60,7 +64,7 @@ const latestUserMessageSequenceAtom = Atom.family((key: string) =>
     const transcript = get(workspaceProjectionAtom).tasks[taskId]?.transcript ?? []
     return [...transcript].reverse().find(event => {
       if (event.kind !== 'runQueued') return false
-      const identity = Schema.decodeUnknownOption(Schema.Struct({ conversationId: conversationIdSchema }))(event.data)
+      const identity = decodeUnknownOptionStructConversationIdConversationId(event.data)
       return identity._tag === 'Some' && identity.value.conversationId === conversationId
     })?.sequence
   }),

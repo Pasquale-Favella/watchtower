@@ -12,6 +12,8 @@ import {
 } from '@/infrastructure/sqlite/workspace/store-support.js'
 import { projectIdSchema, workspaceCheckoutSchema } from '@/shared/schemas/workspace.js'
 
+const decodeEffectProjectId = Schema.decodeEffect(projectIdSchema)
+
 // Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 // Payload columns stay JSON text: they are decoded after the ownership checks, in the order the checks run.
 const ownedDispatchRow = Schema.Struct({
@@ -85,7 +87,7 @@ export function makeDispatchOwnership(ctx: WorkspaceStoreContext) {
   const readRetiredEpoch = () =>
     findRetiredEpoch(undefined).pipe(Effect.map(Option.match({ onNone: () => 0, onSome: row => row.retiredEpoch })))
 
-  const decodeProjectId = Schema.decodeEffect(projectIdSchema)
+  const decodeProjectId = decodeEffectProjectId
 
   const loadOwnedDispatch = (runId: string, ownerEpoch: number, requireSession = false) =>
     Effect.gen(function* () {

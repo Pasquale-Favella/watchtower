@@ -3,6 +3,12 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as Schema from 'effect/Schema'
 import { useCallback } from 'react'
 
+const isNumber = Schema.is(Schema.Number)
+
+const isString = Schema.is(Schema.String)
+
+const isBoolean = Schema.is(Schema.Boolean)
+
 function read(key: string): unknown {
   try {
     return JSON.parse(localStorage.getItem(key) ?? 'null')
@@ -33,7 +39,7 @@ function usePreference(key: string): readonly [unknown, (value: unknown) => void
 
 export function usePanelBoolean(key: string, defaultValue: boolean): readonly [boolean, (value: boolean) => void] {
   const [value, set] = usePreference(key)
-  return [Schema.is(Schema.Boolean)(value) ? value : defaultValue, set]
+  return [isBoolean(value) ? value : defaultValue, set]
 }
 
 export function usePanelString<Value extends string>(
@@ -42,10 +48,10 @@ export function usePanelString<Value extends string>(
   allowed: readonly Value[],
 ): readonly [Value, (value: Value) => void] {
   const [value, set] = usePreference(key)
-  return [Schema.is(Schema.String)(value) && allowed.includes(value as Value) ? (value as Value) : defaultValue, set]
+  return [isString(value) && allowed.includes(value as Value) ? (value as Value) : defaultValue, set]
 }
 
 export function usePanelNumber(key: string, defaultValue: number): readonly [number, (value: number) => void] {
   const [value, set] = usePreference(key)
-  return [Schema.is(Schema.Number)(value) && Number.isFinite(value) ? value : defaultValue, set]
+  return [isNumber(value) && Number.isFinite(value) ? value : defaultValue, set]
 }

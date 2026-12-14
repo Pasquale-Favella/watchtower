@@ -18,6 +18,8 @@ import {
 import { runGit } from './checkout-inspector-git.js'
 import { canonicalPath, resolveInCanonicalRoot } from './checkout-inspector-paths.js'
 
+const isCheckoutFilePath = Schema.is(checkoutFilePathSchema)
+
 function failure(code: CheckoutActionError['code']): CheckoutActionError {
   return new CheckoutActionError({ code, message: checkoutActionMessages[code] })
 }
@@ -35,10 +37,7 @@ export function parseCheckoutGitStatus(output: string): CheckoutGitStatus {
     const y = record[1] ?? ' '
     let previousPath: string | undefined
     if ('RC'.includes(x) || 'RC'.includes(y)) previousPath = records[++index]
-    if (
-      !Schema.is(checkoutFilePathSchema)(path) ||
-      (previousPath && !Schema.is(checkoutFilePathSchema)(previousPath))
-    ) {
+    if (!isCheckoutFilePath(path) || (previousPath && !isCheckoutFilePath(previousPath))) {
       truncated = true
       continue
     }

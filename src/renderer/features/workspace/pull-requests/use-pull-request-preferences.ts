@@ -9,6 +9,7 @@ import {
 
 const VIEWED_KEY = 'watchtower.workspace.pull-request-viewed.v1'
 const viewedSchema = Schema.Record(Schema.String, Schema.Array(Schema.String).check(Schema.isMaxLength(2000)))
+const decodeUnknownOptionFromJsonStringViewed = Schema.decodeUnknownOption(Schema.fromJsonString(viewedSchema))
 const REVIEW_KEY = 'watchtower.workspace.pull-request-review.v1'
 const reviewDraftSchema = Schema.Struct({
   body: Schema.String.check(Schema.isMaxLength(65_536)),
@@ -17,13 +18,16 @@ const reviewDraftSchema = Schema.Struct({
 })
 type ReviewDraft = Schema.Schema.Type<typeof reviewDraftSchema>
 const reviewDraftsSchema = Schema.Record(Schema.String, reviewDraftSchema)
+const decodeUnknownOptionFromJsonStringReviewDrafts = Schema.decodeUnknownOption(
+  Schema.fromJsonString(reviewDraftsSchema),
+)
 const EMPTY_DRAFT: ReviewDraft = { body: '', verdict: 'comment', comments: [] }
 
 function readReviewDrafts(): Record<string, ReviewDraft> {
   try {
     const raw = localStorage.getItem(REVIEW_KEY)
     if (!raw) return {}
-    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(reviewDraftsSchema))(raw)
+    const decoded = decodeUnknownOptionFromJsonStringReviewDrafts(raw)
     return Option.isSome(decoded) ? decoded.value : {}
   } catch {
     return {}
@@ -64,7 +68,7 @@ function readViewedFiles(): Record<string, readonly string[]> {
   try {
     const value = localStorage.getItem(VIEWED_KEY)
     if (!value) return {}
-    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(viewedSchema))(value)
+    const decoded = decodeUnknownOptionFromJsonStringViewed(value)
     return Option.isSome(decoded) ? decoded.value : {}
   } catch {
     return {}

@@ -18,6 +18,14 @@ import {
 
 import { describe, expect, it, observeSleeps } from './support/effect.js'
 
+/** An Exit's failure reasons without their annotations: `make` is an Effect.fn, so its causes carry a stack frame. */
+function reasonsOf(exit: Exit.Exit<unknown, unknown>): ReadonlyArray<readonly [string, unknown?]> {
+  if (Exit.isSuccess(exit)) return []
+  return exit.cause.reasons.map(reason =>
+    reason._tag === 'Fail' ? ['Fail', reason.error] : reason._tag === 'Die' ? ['Die', reason.defect] : [reason._tag],
+  )
+}
+
 class Refused {
   constructor(readonly reason: SupervisedRpcWorkerRefusal) {}
 }
@@ -128,7 +136,7 @@ describe('SupervisedRpcWorker', () => {
       const exit = yield* Effect.exit(
         SupervisedRpcWorker.make({ spawn: fake.spawn, capacity: 1, respawn: true, drainTimeout: '1 second', refused }),
       )
-      expect(exit).toEqual(Exit.fail('boot failed'))
+      expect(reasonsOf(exit)).toEqual([['Fail', 'boot failed']])
       expect(fake.generations).toHaveLength(0)
     }),
   )
@@ -273,7 +281,7 @@ describe('SupervisedRpcWorker', () => {
         refused,
       }).pipe(Scope.provide(scope))
       const exit = yield* Effect.exit(Scope.close(scope, Exit.void))
-      expect(exit).toEqual(Exit.die('cleanup unconfirmed'))
+      expect(reasonsOf(exit)).toEqual([['Die', 'cleanup unconfirmed']])
     }),
   )
 

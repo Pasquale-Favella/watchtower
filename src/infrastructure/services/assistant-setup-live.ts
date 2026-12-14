@@ -16,6 +16,7 @@ import type {
 } from '@/core/domain/evidence/setup-facts.js'
 
 const JsonRecordSchema = Schema.Record(Schema.String, Schema.Unknown)
+const decodeUnknownResultJsonRecord = Schema.decodeUnknownResult(JsonRecordSchema)
 type Config = { mcpServers?: Record<string, unknown>; env?: Record<string, unknown> }
 
 class SetupIoError extends Schema.TaggedError<SetupIoError>()('SetupIoError', { path: Schema.String }) {}
@@ -49,14 +50,11 @@ const parseConfig = (text: string | null): Config | null => {
   } catch {
     return null
   }
-  const root = Schema.decodeUnknownResult(JsonRecordSchema)(json)
+  const root = decodeUnknownResultJsonRecord(json)
   if (root._tag !== 'Success') return null
   const servers =
-    root.success.mcpServers === undefined
-      ? undefined
-      : Schema.decodeUnknownResult(JsonRecordSchema)(root.success.mcpServers)
-  const env =
-    root.success.env === undefined ? undefined : Schema.decodeUnknownResult(JsonRecordSchema)(root.success.env)
+    root.success.mcpServers === undefined ? undefined : decodeUnknownResultJsonRecord(root.success.mcpServers)
+  const env = root.success.env === undefined ? undefined : decodeUnknownResultJsonRecord(root.success.env)
   return {
     ...(servers?._tag === 'Success' ? { mcpServers: servers.success } : {}),
     ...(env?._tag === 'Success' ? { env: env.success } : {}),
