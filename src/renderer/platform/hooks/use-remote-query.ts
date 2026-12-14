@@ -56,13 +56,25 @@ function failureError<Value, Error>(result: AsyncResult.Failure<Value, Error>): 
 
 /** Folds an `AsyncResult` into the `Remote` a component renders; a failed refresh keeps the value it replaced. */
 export function remoteOf<Value, Error>(result: AsyncResult.AsyncResult<Value, Error>): Remote<Value> {
+  return remoteOfWith(result, failureError)
+}
+
+/**
+ * `remoteOf` for a read whose failures keep more than a message: `describe` turns the failure into the read's own
+ * error (a tagged error carrying its failure code, say). A failed refresh keeps the value it replaced.
+ */
+export function remoteOfWith<Value, Error, E extends RemoteError>(
+  result: AsyncResult.AsyncResult<Value, Error>,
+  describe: (failure: AsyncResult.Failure<Value, Error>) => E,
+): Remote<Value, E> {
   if (result._tag === 'Initial') return remoteLoading
   if (result._tag === 'Success')
     return { _tag: 'Ready', data: result.value, refreshing: result.waiting, staleError: null }
   const previous = AsyncResult.value(result)
+  const error = describe(result)
   return Option.isSome(previous)
-    ? { _tag: 'Ready', data: previous.value, refreshing: result.waiting, staleError: failureError(result) }
-    : { _tag: 'Failed', error: failureError(result) }
+    ? { _tag: 'Ready', data: previous.value, refreshing: result.waiting, staleError: error }
+    : { _tag: 'Failed', error }
 }
 
 /** The displayable message of a failed result (a failed refresh included), or null. */

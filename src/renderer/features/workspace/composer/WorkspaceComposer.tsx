@@ -192,7 +192,10 @@ function WorkspaceComposerContent({
   const connectionInspection = useSelectedConnectionInspection(connectionId || null)
   // Stop and steer read the running agent's shared inspection, which is warm from startup.
   const runConnection = useWorkspaceConnectionCatalog(target.activeRunContext?.connectionId ?? '').inspection
-  const inspected = composerInspection(connectionInspection.data, target)
+  const inspected = composerInspection(
+    connectionInspection.inspection && remoteData(connectionInspection.inspection),
+    target,
+  )
   // The picker resolves the same choice from the same input, so what is submitted is what it shows.
   const { resolved: agentChoice } = useAgentChoice({
     connections: connectionsData?.items ?? [],

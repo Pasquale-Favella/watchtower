@@ -121,7 +121,9 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
   const selectedConnection = connectionsData?.items.find(item => item.connectionId === connectionId) ?? null
   // Only a detected connection is inspected; a remembered one that is gone stays idle.
   const inspect = useSelectedConnectionInspection(selectedConnection ? connectionId : null)
-  const inspected = inspect.data?.connectionId === connectionId ? inspect.data : null
+  const inspection = inspect.inspection && remoteData(inspect.inspection)
+  const inspectionError = inspect.inspection && remoteErrorMessage(inspect.inspection)
+  const inspected = inspection?.connectionId === connectionId ? inspection : null
   // The picker resolves the same choice from the same input, so what is submitted is what it shows.
   const { resolved: agentChoice } = useAgentChoice({
     connections: connectionsData?.items ?? [],
@@ -419,9 +421,9 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
                       This agent cannot start a conversation with the selected setup.
                     </p>
                   )}
-                  {(error || inspect.error) && (
+                  {(error || inspectionError) && (
                     <div className="mt-3 flex items-center justify-center gap-2 text-sm" role="alert">
-                      <span className="text-destructive">{error ?? inspect.error}</span>
+                      <span className="text-destructive">{error ?? inspectionError}</span>
                       {intent && !creating && (
                         <Button type="button" size="sm" variant="outline" onClick={creation.retry}>
                           Retry

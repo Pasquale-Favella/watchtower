@@ -14,7 +14,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
-import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
+import { remoteData, remoteError, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 
@@ -349,7 +349,9 @@ function ConversationDiffRow({
 }): React.JSX.Element {
   useCheckoutFocusRefresh(true)
   const preview = useCheckoutDiffPreview(scope, { kind: 'working-tree' })
-  const totals = preview.data?.files.reduce(
+  const previewData = remoteData(preview)
+  const previewError = remoteError(preview)
+  const totals = previewData?.files.reduce(
     (total, file) => ({ additions: total.additions + file.additions, deletions: total.deletions + file.deletions }),
     { additions: 0, deletions: 0 },
   )
@@ -369,20 +371,20 @@ function ConversationDiffRow({
             <FileDiff aria-hidden="true" className="text-muted-foreground size-4" />
             <span className="min-w-0 flex-1 text-left">Diff</span>
             {totals && <ChangeStats additions={totals.additions} deletions={totals.deletions} />}
-            {preview.loading && (
+            {preview._tag === 'Loading' && (
               <LoaderCircle aria-label="Loading diff totals" className="text-muted-foreground size-3.5 animate-spin" />
             )}
           </Button>
         }
       />
-      {preview.data?.truncated && (
+      {previewData?.truncated && (
         <p className="text-muted-foreground px-2.5 text-xs">
           Totals cover the loaded files. More changes are available in Diff.
         </p>
       )}
-      {preview.error && (
+      {previewError && (
         <p role="alert" className="text-destructive px-2.5 pb-1.5 text-xs">
-          {preview.error.message}
+          {preview._tag === 'Ready' ? `Refresh failed: ${previewError.message}` : previewError.message}
         </p>
       )}
     </>

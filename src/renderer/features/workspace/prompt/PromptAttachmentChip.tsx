@@ -2,13 +2,14 @@ import { ImageIcon, X } from 'lucide-react'
 import { useState } from 'react'
 
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
 
+import { WorkspaceFileIcon } from '../file-icons/WorkspaceFileIcon.js'
 import { AttachmentPreview } from './attachment-preview.js'
 import { attachmentSize } from './prompt-editor.js'
 import { promptReferenceChipClass } from './PromptReferenceChip.js'
 import { usePromptAttachmentSource } from './use-prompt-attachment-source.js'
-import { WorkspaceFileIcon } from '../file-icons/WorkspaceFileIcon.js'
 
 type Props = {
   readonly attachment: PromptAttachment
@@ -20,14 +21,10 @@ export function PromptAttachmentChip({ attachment, onRemove, card = false }: Pro
   const [open, setOpen] = useState(false)
   const image = attachment.mediaType.startsWith('image/')
   const preview = usePromptAttachmentSource(attachment, image || open)
+  const source = remoteData(preview.source)
   const size = attachmentSize(attachment.size)
   let icon = <WorkspaceFileIcon path={attachment.name} />
-  if (image)
-    icon = preview.source ? (
-      <img src={preview.source} alt="" className="size-[1em] rounded-sm object-cover" />
-    ) : (
-      <ImageIcon />
-    )
+  if (image) icon = source ? <img src={source} alt="" className="size-[1em] rounded-sm object-cover" /> : <ImageIcon />
   return (
     <span
       data-prompt-file-chip=""

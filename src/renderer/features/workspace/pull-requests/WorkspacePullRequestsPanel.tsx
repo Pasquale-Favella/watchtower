@@ -1,12 +1,14 @@
 import { ArrowLeft, ExternalLink, GitPullRequest, Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
+import { RefreshFailedNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { WorkspacePullRequestDetail } from '@/shared/schemas/workspace-pull-requests.js'
 
@@ -67,14 +69,15 @@ function PullRequestList(
   const [reference, setReference] = useState('')
   const [referenceError, setReferenceError] = useState<string | null>(null)
   const list = usePullRequestList({ ...props.scope, state, query, currentBranchOnly })
-  const wording = forgeWording(list.data?.repositoryIdentity.kind)
+  const listData = remoteData(list)
+  const wording = forgeWording(listData?.repositoryIdentity.kind)
   const { singular, plural } = wording.terminology
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Pull requests">
       <div className="border-border space-y-2 border-b p-3">
         <div className="flex items-center gap-2">
           <GitPullRequest className="size-4" />
-          <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{list.data?.repository ?? capitalize(plural)}</h2>
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{listData?.repository ?? capitalize(plural)}</h2>
           <Button variant="ghost" size="icon-xs" aria-label={`Refresh ${plural}`} onClick={refresh}>
             <RefreshCw />
           </Button>
@@ -82,7 +85,7 @@ function PullRequestList(
             variant="ghost"
             size="icon-xs"
             aria-label={`Create ${singular}`}
-            disabled={!list.data}
+            disabled={!listData}
             onClick={() => setCreateOpen(true)}
           >
             <Plus />
@@ -126,7 +129,7 @@ function PullRequestList(
             checked={currentBranchOnly}
             onChange={event => setCurrentBranchOnly(event.target.checked)}
           />
-          Current branch{list.data?.currentBranch ? ` · ${list.data.currentBranch}` : ''}
+          Current branch{listData?.currentBranch ? ` · ${listData.currentBranch}` : ''}
         </label>
         <form
           className="flex gap-1"
@@ -134,7 +137,7 @@ function PullRequestList(
             event.preventDefault()
             const number = parsePullRequestNumber(
               reference,
-              list.data ? { kind: list.data.repositoryIdentity.kind, webUrl: list.data.repositoryUrl } : undefined,
+              listData ? { kind: listData.repositoryIdentity.kind, webUrl: listData.repositoryUrl } : undefined,
             )
             if (!number) {
               setReferenceError(`Enter a ${singular} number or a URL from this repository.`)
@@ -152,7 +155,7 @@ function PullRequestList(
             maxLength={8192}
             className="border-input bg-background h-7 min-w-0 flex-1 rounded-md border px-2 text-xs"
           />
-          <Button type="submit" size="xs" variant="outline" disabled={!reference.trim() || !list.data}>
+          <Button type="submit" size="xs" variant="outline" disabled={!reference.trim() || !listData}>
             Open
           </Button>
         </form>
@@ -163,7 +166,7 @@ function PullRequestList(
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-2">
-        {list.loading && (
+        {list._tag === 'Loading' && (
           <LoadingRegion label="Loading pull requests…" className="flex flex-col">
             {Array.from({ length: 6 }, (_, index) => (
               <div key={index} className="flex flex-col gap-1 px-2 py-2.5">
@@ -177,11 +180,14 @@ function PullRequestList(
             ))}
           </LoadingRegion>
         )}
-        {list.error && <PullRequestFailure message={list.error} subject={singular} onRetry={refresh} />}
-        {list.data?.items.length === 0 && (
+        {list._tag === 'Failed' && (
+          <PullRequestFailure message={list.error.message} subject={singular} onRetry={refresh} />
+        )}
+        {list._tag === 'Ready' && list.staleError && <RefreshFailedNotice message={list.staleError.message} />}
+        {listData?.items.length === 0 && (
           <p className="text-muted-foreground p-2 text-sm">No {plural} match these filters.</p>
         )}
-        {list.data?.items.map(item => (
+        {listData?.items.map(item => (
           <button
             key={item.number}
             type="button"
@@ -208,18 +214,18 @@ function PullRequestList(
             </span>
           </button>
         ))}
-        {list.data?.truncated && (
+        {listData?.truncated && (
           <p className="text-muted-foreground p-2 text-xs">
             Showing the first 100 {plural}. Refine the search to find another {singular}.
           </p>
         )}
       </div>
-      {createOpen && list.data && (
+      {createOpen && listData && (
         <CreatePullRequestDialog
           scope={props.scope}
-          repositoryIdentity={list.data.repositoryIdentity}
-          base={list.data?.defaultBranch ?? ''}
-          head={list.data?.currentBranch ?? ''}
+          repositoryIdentity={listData.repositoryIdentity}
+          base={listData?.defaultBranch ?? ''}
+          head={listData?.currentBranch ?? ''}
           onClose={() => setCreateOpen(false)}
           onCreated={number => {
             refresh()
@@ -241,8 +247,9 @@ function PullRequestDetail(
   const [path, setPath] = useState<string | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [line, setLine] = useState<ReviewLine | null>(null)
-  const checks = usePullRequestChecks(detail.data ? { ...props.scope, number: props.number } : null)
-  const data = detail.data
+  const data = remoteData(detail)
+  const checks = usePullRequestChecks(data ? { ...props.scope, number: props.number } : null)
+  const checksData = checks && remoteData(checks)
   const wording = forgeWording(data?.repositoryIdentity.kind)
   const { capabilities } = wording
   const reference = (selection?: string) => {
@@ -321,7 +328,7 @@ function PullRequestDetail(
         />
       </header>
       <div className="min-h-0 flex-1 overflow-auto p-3">
-        {detail.loading && (
+        {detail._tag === 'Loading' && (
           <LoadingRegion label="Loading pull request…" className="flex flex-col gap-4">
             <SkeletonLines lines={5} />
             <div className="flex flex-col gap-2">
@@ -330,9 +337,10 @@ function PullRequestDetail(
             </div>
           </LoadingRegion>
         )}
-        {detail.error && (
+        {detail._tag === 'Ready' && detail.staleError && <RefreshFailedNotice message={detail.staleError.message} />}
+        {detail._tag === 'Failed' && (
           <PullRequestFailure
-            message={detail.error}
+            message={detail.error.message}
             subject={wording.terminology.singular}
             onRetry={refresh}
             action={
@@ -402,7 +410,7 @@ function PullRequestDetail(
         )}
         {data && tab === 'checks' && capabilities.checks && (
           <div className="space-y-2" aria-label="Pull request checks">
-            {checks.loading && (
+            {checks?._tag === 'Loading' && (
               <LoadingRegion label="Loading checks…" className="flex flex-col gap-2">
                 {[0, 1, 2].map(index => (
                   <div key={index} className="flex items-center gap-2 rounded-md border px-2 py-2">
@@ -412,9 +420,12 @@ function PullRequestDetail(
                 ))}
               </LoadingRegion>
             )}
-            {checks.error && <InspectionNotice tone="error">{checks.error}</InspectionNotice>}
-            {checks.data?.items.length === 0 && <p className="text-muted-foreground text-xs">No checks reported.</p>}
-            {withOccurrenceKeys(checks.data?.items ?? [], check => `${check.name}:${check.workflow ?? ''}`).map(
+            {checks?._tag === 'Failed' && <InspectionNotice tone="error">{checks.error.message}</InspectionNotice>}
+            {checks?._tag === 'Ready' && checks.staleError && (
+              <RefreshFailedNotice message={checks.staleError.message} />
+            )}
+            {checksData?.items.length === 0 && <p className="text-muted-foreground text-xs">No checks reported.</p>}
+            {withOccurrenceKeys(checksData?.items ?? [], check => `${check.name}:${check.workflow ?? ''}`).map(
               ({ key, item: check }) => (
                 <div key={key} className="flex items-center gap-2 rounded-md border px-2 py-2 text-xs">
                   <span className="min-w-0 flex-1 truncate">
@@ -430,7 +441,7 @@ function PullRequestDetail(
                 </div>
               ),
             )}
-            {checks.data?.truncated && <p className="text-muted-foreground text-xs">Showing the first 200 checks.</p>}
+            {checksData?.truncated && <p className="text-muted-foreground text-xs">Showing the first 200 checks.</p>}
           </div>
         )}
       </div>

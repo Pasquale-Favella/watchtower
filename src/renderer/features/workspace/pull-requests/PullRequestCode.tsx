@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
 
-import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
+import { RefreshFailedNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { LoadingRegion, SkeletonCode } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type { WorkspacePullRequestDetail } from '@/shared/schemas/workspace-pull-requests.js'
@@ -37,7 +39,8 @@ export function PullRequestCode(props: Props): React.JSX.Element {
   const [wrap, setWrap] = useState(false)
   const path = props.path ?? detail.files[0]?.path ?? null
   const diff = usePullRequestDiff(path ? { ...props.scope, number: detail.number, path } : null)
-  const parsed = useMemo(() => parseUnifiedDiff(diff.data?.patch ?? ''), [diff.data])
+  const diffData = diff && remoteData(diff)
+  const parsed = useMemo(() => parseUnifiedDiff(diffData?.patch ?? ''), [diffData])
   const split = useMemo(() => splitDiffRows(parsed), [parsed])
   const [showAll, setShowAll] = useState(false)
   const maxRows = showAll ? Number.MAX_SAFE_INTEGER : 2000
@@ -77,8 +80,9 @@ export function PullRequestCode(props: Props): React.JSX.Element {
           Showing {detail.files.length} of {detail.changedFiles} files returned by {forge.label}.
         </p>
       )}
-      {diff.error && <InspectionNotice tone="error">{diff.error}</InspectionNotice>}
-      {diff.loading && (
+      {diff?._tag === 'Failed' && <InspectionNotice tone="error">{diff.error.message}</InspectionNotice>}
+      {diff?._tag === 'Ready' && diff.staleError && <RefreshFailedNotice message={diff.staleError.message} />}
+      {diff?._tag === 'Loading' && (
         <LoadingRegion
           label="Loading pull request diff…"
           className="border-border overflow-hidden rounded-md border p-2.5"
@@ -86,12 +90,12 @@ export function PullRequestCode(props: Props): React.JSX.Element {
           <SkeletonCode lines={12} />
         </LoadingRegion>
       )}
-      {diff.data && !diff.data.available && (
+      {diffData && !diffData.available && (
         <InspectionNotice>
           {forge.label} has no text diff for this file, for example because it is binary or too large.
         </InspectionNotice>
       )}
-      {diff.data?.available && (
+      {diffData?.available && (
         <div className="border-border overflow-auto rounded-md border" aria-label="Pull request diff">
           <div className={cn('min-w-full font-mono text-[11px] leading-5', !wrap && 'w-max')}>
             {layout === 'unified'
@@ -215,7 +219,7 @@ export function PullRequestCode(props: Props): React.JSX.Element {
           )}
         </div>
       )}
-      {diff.data?.truncated && (
+      {diffData?.truncated && (
         <p className="text-muted-foreground text-xs">
           This patch is incomplete. Open the {forge.terminology.singular} on {forge.label} to inspect the remaining
           changes.
@@ -224,10 +228,10 @@ export function PullRequestCode(props: Props): React.JSX.Element {
       <Button
         size="xs"
         variant="outline"
-        disabled={!diff.data?.patch}
+        disabled={!diffData?.patch}
         onClick={() => {
           const selection = window.getSelection()?.toString().trim()
-          props.onReference(`${path ?? ''}\n\n${selection || diff.data?.patch || ''}`)
+          props.onReference(`${path ?? ''}\n\n${selection || diffData?.patch || ''}`)
         }}
       >
         Add selection or diff to chat

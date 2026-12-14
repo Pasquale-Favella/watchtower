@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { memo, useMemo, useRef, useState } from 'react'
 
+import { RefreshFailedNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { LoadingRegion, SkeletonCode } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/renderer/components/ui/command'
@@ -38,6 +39,7 @@ import { Switch } from '@/renderer/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useStableHandler } from '@/renderer/platform/hooks/use-stable-handler.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutScope, DiffSourceSelector } from '@/shared/schemas/checkout-inspection.js'
 
 import type { ReviewAnnotationGroup } from '../review/AnnotationComment.js'
@@ -116,7 +118,7 @@ export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Ele
     return { kind: 'working-tree', ignoreWhitespace }
   }, [scopeKind, commit, baseRef, preferences.ignoreWhitespace])
   const preview = useCheckoutDiffPreview(scope, selector)
-  const source = preview.data
+  const source = remoteData(preview)
   const patches = useDiffReviewPatches(scope, source, preferences.ignoreWhitespace)
   const commits = useDiffCommits(scope, sourceMenuOpen)
   const collapseKey = JSON.stringify([scope, scopeKind, baseRef, commit])
@@ -346,9 +348,14 @@ export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Ele
       {showGitActions && (scopeKind === 'working-tree' || scopeKind === 'staged') && (
         <CheckoutChangeActions scope={scope} selectedPath={selectedPath} />
       )}
-      {preview.error ? (
+      {preview._tag === 'Ready' && preview.staleError && (
+        <div className="px-3 pt-2">
+          <RefreshFailedNotice message={preview.staleError.message} />
+        </div>
+      )}
+      {preview._tag === 'Failed' ? (
         <InspectionNotice tone="error">{preview.error.message}</InspectionNotice>
-      ) : preview.loading || !source ? (
+      ) : !source ? (
         <LoadingRegion label="Loading changes..." className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-3">
           <div className="flex items-center justify-between gap-3">
             <Skeleton className="h-3.5 w-2/5" />
@@ -451,7 +458,8 @@ interface BaseRefPickerProps {
 function BaseRefPicker({ scope, current, onSelect }: BaseRefPickerProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const branches = useCheckoutBranches(scope, open)
-  const items = diffBranchChoices(branches.data?.items ?? [])
+  const branchList = remoteData(branches)
+  const items = diffBranchChoices(branchList?.items ?? [])
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -472,17 +480,22 @@ function BaseRefPicker({ scope, current, onSelect }: BaseRefPickerProps): React.
       <PopoverContent className="w-72 p-0" align="start">
         <Command>
           <CommandInput placeholder="Search branches…" aria-label="Search branches" />
-          {branches.error && (
+          {branches._tag === 'Failed' && (
             <p role="alert" className="text-destructive p-2 text-xs">
               {branches.error.message}
             </p>
+          )}
+          {branches._tag === 'Ready' && branches.staleError && (
+            <div className="p-2">
+              <RefreshFailedNotice message={branches.staleError.message} />
+            </div>
           )}
           <div className="border-border text-muted-foreground flex justify-between border-b px-3 py-1.5 text-[10px]">
             <span>Branch</span>
             <span>Remote</span>
           </div>
           <CommandList className="max-h-64">
-            <CommandEmpty>{branches.loading ? 'Loading branches…' : 'No matching branches.'}</CommandEmpty>
+            <CommandEmpty>{branches._tag === 'Loading' ? 'Loading branches…' : 'No matching branches.'}</CommandEmpty>
             <CommandItem
               value="Automatic"
               onSelect={() => {
@@ -518,7 +531,7 @@ function BaseRefPicker({ scope, current, onSelect }: BaseRefPickerProps): React.
               </CommandItem>
             ))}
           </CommandList>
-          {branches.data?.truncated ? (
+          {branchList?.truncated ? (
             <p className="text-muted-foreground border-border border-t px-2 py-1.5 text-[10.5px]">
               Showing the first 200 branches. Search to narrow the list.
             </p>

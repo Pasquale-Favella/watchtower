@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { WorkspaceFileIcon } from '../file-icons/WorkspaceFileIcon.js'
@@ -23,11 +24,15 @@ interface Props {
 
 function BreadcrumbChildren({ directory, ...props }: Props & { readonly directory: string }): React.JSX.Element {
   const listing = useCheckoutDirectory(props.scope, directory)
+  const entries = remoteData(listing)?.entries
   return (
     <>
-      {listing.error && <DropdownMenuItem disabled>{listing.error.message}</DropdownMenuItem>}
-      {!listing.data && !listing.error && <DropdownMenuItem disabled>Loading folder…</DropdownMenuItem>}
-      {listing.data?.entries.map(entry => (
+      {listing._tag === 'Failed' && <DropdownMenuItem disabled>{listing.error.message}</DropdownMenuItem>}
+      {listing._tag === 'Ready' && listing.staleError && (
+        <DropdownMenuItem disabled>Refresh failed: {listing.staleError.message}</DropdownMenuItem>
+      )}
+      {listing._tag === 'Loading' && <DropdownMenuItem disabled>Loading folder…</DropdownMenuItem>}
+      {entries?.map(entry => (
         <DropdownMenuItem
           key={entry.path}
           onClick={() => {
@@ -39,7 +44,7 @@ function BreadcrumbChildren({ directory, ...props }: Props & { readonly director
           <span className="min-w-0 truncate">{entry.name}</span>
         </DropdownMenuItem>
       ))}
-      {listing.data?.entries.length === 0 && <DropdownMenuItem disabled>Empty folder</DropdownMenuItem>}
+      {entries?.length === 0 && <DropdownMenuItem disabled>Empty folder</DropdownMenuItem>}
     </>
   )
 }
