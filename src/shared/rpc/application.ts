@@ -11,6 +11,7 @@ import { HarnessInstallRpcGroup } from '@/shared/rpc/harness-install.js'
 import { HarnessMaintenanceRpcGroup } from '@/shared/rpc/harness-maintenance.js'
 import { HarnessSettingsRpcGroup } from '@/shared/rpc/harness-settings.js'
 import { named, RpcInstrumentation } from '@/shared/rpc/instrumentation.js'
+import { LedgerRpcGroup } from '@/shared/rpc/ledger.js'
 import { LifecycleRpcGroup } from '@/shared/rpc/lifecycle.js'
 import { NativeRpcGroup, StartScan } from '@/shared/rpc/native.js'
 import { OrbShellRpcGroup, ShellRpcGroup } from '@/shared/rpc/shell.js'
@@ -26,6 +27,7 @@ import { WorkspaceSideChatRpcGroup } from '@/shared/rpc/workspace-side-chats.js'
 // Each role's server instruments every method it serves; the group name labels its spans and metric series.
 export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
   .merge(named('config', ConfigRpcGroup))
+  .merge(named('ledger', LedgerRpcGroup))
   .merge(named('workspace', WorkspaceRpcGroup))
   .merge(named('workspace-preview', WorkspacePreviewRpcGroup))
   .merge(named('workspace-devices', WorkspaceDeviceRpcGroup))

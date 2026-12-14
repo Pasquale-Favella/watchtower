@@ -7,7 +7,7 @@ import type * as RpcClientError from 'effect/rpc/RpcClientError'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
 import { keyOfScope } from '@/renderer/platform/lib/query-keys'
 
-import type { AnalyticsRpcError } from '@/shared/rpc/errors.js'
+import type { AnalyticsCallError } from '@/shared/rpc/errors.js'
 import type { ScanResult } from '@/shared/schemas/ipc.js'
 import type { OverviewPayload, OverviewScope } from '@/shared/schemas/overview.js'
 import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms.js'
@@ -23,7 +23,7 @@ export const ORB_SCOPES = {
 export type PanelOverviewQuery = (
   scope: OverviewScope,
   selectionId: string,
-) => Atom.Atom<AsyncResult.AsyncResult<OverviewPayload | null, AnalyticsRpcError | RpcClientError.RpcClientError>>
+) => Atom.Atom<AsyncResult.AsyncResult<OverviewPayload | null, AnalyticsCallError | RpcClientError.RpcClientError>>
 
 const panelOverviewQuery: PanelOverviewQuery = (scope, selectionId) =>
   PanelRoleClient.query(

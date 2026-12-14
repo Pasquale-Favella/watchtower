@@ -11,6 +11,7 @@ import { HarnessAuthRpcGroup } from '../../src/shared/rpc/harness-auth.js'
 import { HarnessInstallRpcGroup } from '../../src/shared/rpc/harness-install.js'
 import { HarnessMaintenanceRpcGroup } from '../../src/shared/rpc/harness-maintenance.js'
 import { HarnessSettingsRpcGroup } from '../../src/shared/rpc/harness-settings.js'
+import { LedgerRpcGroup } from '../../src/shared/rpc/ledger.js'
 import { ShellRpcGroup } from '../../src/shared/rpc/shell.js'
 import { SourceControlRpcGroup } from '../../src/shared/rpc/source-control.js'
 import { TerminalRpcGroup } from '../../src/shared/rpc/terminal.js'
@@ -39,6 +40,13 @@ export const unexpectedCheckoutInspectionHandlers = CheckoutInspectionRpcGroup.t
   'checkout:listEntries': unexpected,
   'checkout:readFile': unexpected,
   'checkout:writeFile': unexpected,
+})
+
+/** The ledger reads as ready and is never rebuilt or revealed in a data-query test. */
+export const unexpectedLedgerHandlers = LedgerRpcGroup.toLayer({
+  'ledger:status': () => Stream.concat(Stream.make({ _tag: 'ready' } as const), Stream.never),
+  'ledger:rebuild': unexpected,
+  'ledger:reveal': unexpected,
 })
 
 export const unexpectedSourceControlHandlers = SourceControlRpcGroup.toLayer({
@@ -244,4 +252,5 @@ export const unexpectedNativeHandlers = Layer.mergeAll(
   unexpectedTerminalHandlers,
   unexpectedWorkspacePanelHandlers,
   unexpectedHarnessHandlers,
+  unexpectedLedgerHandlers,
 )

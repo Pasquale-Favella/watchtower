@@ -7,7 +7,7 @@ import type { RpcClientError } from 'effect/rpc/RpcClientError'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
 import { overviewScopeAtom } from '@/renderer/platform/atoms/scope-atoms'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
-import type { AnalyticsRpcError } from '@/shared/rpc/errors.js'
+import type { AnalyticsCallError } from '@/shared/rpc/errors.js'
 import type { ComparePair, ComparePayload } from '@/shared/schemas/compare.js'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
 
@@ -42,21 +42,21 @@ const samePair = (a: ComparePair | undefined, b: ComparePair | undefined): boole
 export type CompareQuery = (
   request: CompareRequest,
   selectionId: string,
-) => Atom.Atom<AsyncResult.AsyncResult<ComparePayload | null, AnalyticsRpcError | RpcClientError>>
+) => Atom.Atom<AsyncResult.AsyncResult<ComparePayload | null, AnalyticsCallError | RpcClientError>>
 
 export function createCompareQuery<Services>(
   runtime: Atom.AtomRuntime<Services, never>,
   call: (
     scope: OverviewScope,
     pair: ComparePair | undefined,
-  ) => Effect.Effect<ComparePayload | null, AnalyticsRpcError | RpcClientError, Services>,
+  ) => Effect.Effect<ComparePayload | null, AnalyticsCallError | RpcClientError, Services>,
 ): CompareQuery {
   return request =>
     runtime.factory.withReactivity(['ledger', 'pricing'])(
-      runtime.atom<ComparePayload | null, AnalyticsRpcError | RpcClientError>(get =>
+      runtime.atom<ComparePayload | null, AnalyticsCallError | RpcClientError>(get =>
         Effect.gen(function* () {
           const previous = Option.flatMap(
-            get.self<AsyncResult.AsyncResult<ComparePayload | null, AnalyticsRpcError | RpcClientError>>(),
+            get.self<AsyncResult.AsyncResult<ComparePayload | null, AnalyticsCallError | RpcClientError>>(),
             AsyncResult.value,
           )
           const pair = request.pair ?? pairFromPayload(Option.getOrNull(previous))

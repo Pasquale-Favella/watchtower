@@ -92,7 +92,7 @@ function serviceLayer(local = fakeLocal(), updates = fakeUpdates().service, work
 
 function ports(overrides: Partial<NativeApplicationPorts> = {}): NativeApplicationPorts {
   return {
-    workerReady: Promise.resolve(),
+    workerReady: Effect.void,
     ledgerQueries,
     requestCsvFolder: () => Promise.reject(new Error('unexpected CSV export')),
     version: '1.2.3',
@@ -272,7 +272,7 @@ describe('native application capability owner', () => {
           return endpoint('ready-token')
         }),
     })
-    const capabilities = createNativeApplicationCapabilities(ports({ workerReady: ready }))
+    const capabilities = createNativeApplicationCapabilities(ports({ workerReady: Effect.promise(() => ready) }))
 
     const pending = Effect.runPromise(provide(capabilities.getLedgerMcpConnection(), serviceLayer(local)))
     await new Promise<void>(resolve => setImmediate(resolve))
