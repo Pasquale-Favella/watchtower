@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 
+import { DamagedLedgerPanel } from '@/renderer/components/blocks/DamagedLedgerPanel'
 import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Card } from '@/renderer/components/ui/card'
@@ -14,7 +15,7 @@ import {
 } from '@/renderer/features/models/public'
 import { useAliasPricingStore } from '@/renderer/features/models/public'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
+import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
@@ -123,78 +124,84 @@ export function AliasesPane() {
         title="Model aliases"
         subtitle="Map an unrecognized model name to a priced model so its cost shows up."
       />
-      <Card className="px-4 py-3">
-        {aliasRows === null ? (
-          <LoadingRegion label="Loading aliases…" className="flex flex-col gap-3">
-            {SKELETON_ROW_IDS.map(id => (
-              <div key={id} className="flex items-center gap-2">
-                <Skeleton className="h-3.5 w-40" />
-                <Skeleton className="h-3 w-4" />
-                <Skeleton className="h-3.5 w-32" />
-                <Skeleton className="ml-auto h-6 w-16 rounded-md" />
-              </div>
-            ))}
-          </LoadingRegion>
-        ) : aliasRows.length === 0 ? (
-          <p className="text-muted-foreground text-[11.5px]">
-            No aliases configured. Unknown models are priced at $0 until aliased.
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {aliasRows.map(alias => (
-              <li key={alias.model} className="flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{alias.model}</code>
-                <span className="text-muted-foreground">→</span>
-                <code className="text-foreground min-w-0 flex-1 truncate font-mono text-[11.5px]">{alias.aliasOf}</code>
-                <ConfirmRemove label="Remove" prompt="Remove?" onConfirm={() => void removeAlias(alias.model)} />
-              </li>
-            ))}
-          </ul>
-        )}
-        <Separator className="my-3" />
-        <div className="flex flex-col gap-2">
-          <span className="text-muted-foreground text-[10.5px] font-medium">Unrecognized model</span>
-          <ModelPickerCombobox
-            groups={fromGroups}
-            value={from}
-            onPick={setFrom}
-            placeholder="Select an unrecognized model…"
-            emptyText="No unmapped models detected yet — type a name."
-            ariaLabel="Unrecognized model"
-          />
-          <span className="text-muted-foreground text-[10.5px] font-medium">Priced model</span>
-          <ModelPickerCombobox
-            groups={toGroups}
-            value={to}
-            onPick={setTo}
-            placeholder="Select a priced model…"
-            emptyText="No priced models configured yet — type a name."
-            ariaLabel="Priced model"
-          />
-          <Button
-            type="button"
-            size="sm"
-            className="self-end"
-            disabled={busy || !from.trim() || !to.trim()}
-            onClick={() => void add()}
-          >
-            Add
-          </Button>
-        </div>
-        {(remoteErrorMessage(aliases) ??
-          remoteErrorMessage(overrides) ??
-          remoteErrorMessage(knownModels) ??
-          commandErrors.addAlias ??
-          commandErrors.removeAlias) && (
-          <p className="text-destructive mt-2 text-[11px]">
-            {remoteErrorMessage(aliases) ??
-              remoteErrorMessage(overrides) ??
-              remoteErrorMessage(knownModels) ??
-              commandErrors.addAlias ??
-              commandErrors.removeAlias}
-          </p>
-        )}
-      </Card>
+      {remoteLedgerUnavailable(aliases, overrides, knownModels) ? (
+        <DamagedLedgerPanel />
+      ) : (
+        <Card className="px-4 py-3">
+          {aliasRows === null ? (
+            <LoadingRegion label="Loading aliases…" className="flex flex-col gap-3">
+              {SKELETON_ROW_IDS.map(id => (
+                <div key={id} className="flex items-center gap-2">
+                  <Skeleton className="h-3.5 w-40" />
+                  <Skeleton className="h-3 w-4" />
+                  <Skeleton className="h-3.5 w-32" />
+                  <Skeleton className="ml-auto h-6 w-16 rounded-md" />
+                </div>
+              ))}
+            </LoadingRegion>
+          ) : aliasRows.length === 0 ? (
+            <p className="text-muted-foreground text-[11.5px]">
+              No aliases configured. Unknown models are priced at $0 until aliased.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {aliasRows.map(alias => (
+                <li key={alias.model} className="flex items-center gap-2">
+                  <code className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{alias.model}</code>
+                  <span className="text-muted-foreground">→</span>
+                  <code className="text-foreground min-w-0 flex-1 truncate font-mono text-[11.5px]">
+                    {alias.aliasOf}
+                  </code>
+                  <ConfirmRemove label="Remove" prompt="Remove?" onConfirm={() => void removeAlias(alias.model)} />
+                </li>
+              ))}
+            </ul>
+          )}
+          <Separator className="my-3" />
+          <div className="flex flex-col gap-2">
+            <span className="text-muted-foreground text-[10.5px] font-medium">Unrecognized model</span>
+            <ModelPickerCombobox
+              groups={fromGroups}
+              value={from}
+              onPick={setFrom}
+              placeholder="Select an unrecognized model…"
+              emptyText="No unmapped models detected yet — type a name."
+              ariaLabel="Unrecognized model"
+            />
+            <span className="text-muted-foreground text-[10.5px] font-medium">Priced model</span>
+            <ModelPickerCombobox
+              groups={toGroups}
+              value={to}
+              onPick={setTo}
+              placeholder="Select a priced model…"
+              emptyText="No priced models configured yet — type a name."
+              ariaLabel="Priced model"
+            />
+            <Button
+              type="button"
+              size="sm"
+              className="self-end"
+              disabled={busy || !from.trim() || !to.trim()}
+              onClick={() => void add()}
+            >
+              Add
+            </Button>
+          </div>
+          {(remoteErrorMessage(aliases) ??
+            remoteErrorMessage(overrides) ??
+            remoteErrorMessage(knownModels) ??
+            commandErrors.addAlias ??
+            commandErrors.removeAlias) && (
+            <p className="text-destructive mt-2 text-[11px]">
+              {remoteErrorMessage(aliases) ??
+                remoteErrorMessage(overrides) ??
+                remoteErrorMessage(knownModels) ??
+                commandErrors.addAlias ??
+                commandErrors.removeAlias}
+            </p>
+          )}
+        </Card>
+      )}
       <p className="text-muted-foreground text-[11px]">
         Unknown models are priced at $0 until aliased. A local model can instead be credited with what it would have
         cost via model-savings.

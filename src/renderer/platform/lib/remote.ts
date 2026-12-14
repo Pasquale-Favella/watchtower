@@ -53,6 +53,15 @@ export function remoteError(remote: Remote<unknown>): RemoteError | null {
   return remote._tag === 'Ready' ? remote.staleError : null
 }
 
+/**
+ * True when one of the reads was refused because the usage ledger is damaged or being rebuilt: the view shows the
+ * damaged-ledger state (`DamagedLedgerPanel`) instead of the error text. `RemoteBoundary` and `RemoteNotice` do this
+ * on their own; content that reads `Remote`s as text checks it first.
+ */
+export function remoteLedgerUnavailable(...remotes: ReadonlyArray<Remote<unknown>>): boolean {
+  return remotes.some(remote => remoteError(remote)?.kind === 'ledger-unavailable')
+}
+
 /** The message of `remoteError`, for content that shows the error as text; null when there is none. */
 export function remoteErrorMessage(remote: Remote<unknown>): string | null {
   return remoteError(remote)?.message ?? null

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 
+import { DamagedLedgerPanel } from '@/renderer/components/blocks/DamagedLedgerPanel'
 import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Card } from '@/renderer/components/ui/card'
@@ -16,7 +17,7 @@ import {
 import { useOverridePricingStore } from '@/renderer/features/models/public'
 import { validatePricing } from '@/renderer/features/settings/lib'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
+import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
@@ -111,89 +112,97 @@ export function PricingPane() {
         title="Pricing"
         subtitle="Override or add per-model rates so local or self-hosted models are priced. Rates are USD per 1,000,000 tokens."
       />
-      <Card className="px-4 py-3">
-        {overrides === null ? (
-          <LoadingRegion label="Loading price overrides…" className="flex flex-col gap-3">
-            {SKELETON_ROW_IDS.map(id => (
-              <div key={id} className="flex items-center gap-2">
-                <Skeleton className="h-3.5 w-44" />
-                <Skeleton className="ml-auto h-3 w-28" />
-                <Skeleton className="h-6 w-16 rounded-md" />
-              </div>
-            ))}
-          </LoadingRegion>
-        ) : overrides.length === 0 ? (
-          <p className="text-muted-foreground text-[11.5px]">
-            No price overrides configured. Add one below to price an unrecognized or local model.
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {overrides.map(override => (
-              <li key={override.model} className="flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{override.model}</code>
-                <span className="text-muted-foreground shrink-0 font-mono text-[10.5px]">
-                  in {override.inputPricePerMillion} · out {override.outputPricePerMillion}
-                </span>
-                <ConfirmRemove label="Remove" prompt="Remove?" onConfirm={() => void removeOverride(override.model)} />
-              </li>
-            ))}
-          </ul>
-        )}
-        <Separator className="my-3" />
-        <div className="flex flex-col gap-2">
-          <span className="text-muted-foreground text-[10.5px] font-medium">Model</span>
-          <ModelPickerCombobox
-            groups={modelGroups}
-            value={model}
-            onPick={setModel}
-            placeholder="Select a model…"
-            emptyText="No models configured yet — type a name."
-            ariaLabel="Override model"
-          />
-          <div className="flex items-center gap-2">
-            <Input
-              aria-label="Input rate"
-              value={input}
-              onChange={event => setInput(event.target.value)}
-              placeholder="input"
-              inputMode="decimal"
-              className="h-7 flex-1 font-mono text-[11.5px]"
+      {remoteLedgerUnavailable(overrideQuery, aliasQuery, knownModelsQuery) ? (
+        <DamagedLedgerPanel />
+      ) : (
+        <Card className="px-4 py-3">
+          {overrides === null ? (
+            <LoadingRegion label="Loading price overrides…" className="flex flex-col gap-3">
+              {SKELETON_ROW_IDS.map(id => (
+                <div key={id} className="flex items-center gap-2">
+                  <Skeleton className="h-3.5 w-44" />
+                  <Skeleton className="ml-auto h-3 w-28" />
+                  <Skeleton className="h-6 w-16 rounded-md" />
+                </div>
+              ))}
+            </LoadingRegion>
+          ) : overrides.length === 0 ? (
+            <p className="text-muted-foreground text-[11.5px]">
+              No price overrides configured. Add one below to price an unrecognized or local model.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {overrides.map(override => (
+                <li key={override.model} className="flex items-center gap-2">
+                  <code className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{override.model}</code>
+                  <span className="text-muted-foreground shrink-0 font-mono text-[10.5px]">
+                    in {override.inputPricePerMillion} · out {override.outputPricePerMillion}
+                  </span>
+                  <ConfirmRemove
+                    label="Remove"
+                    prompt="Remove?"
+                    onConfirm={() => void removeOverride(override.model)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          <Separator className="my-3" />
+          <div className="flex flex-col gap-2">
+            <span className="text-muted-foreground text-[10.5px] font-medium">Model</span>
+            <ModelPickerCombobox
+              groups={modelGroups}
+              value={model}
+              onPick={setModel}
+              placeholder="Select a model…"
+              emptyText="No models configured yet — type a name."
+              ariaLabel="Override model"
             />
-            <Input
-              aria-label="Output rate"
-              value={output}
-              onChange={event => setOutput(event.target.value)}
-              placeholder="output"
-              inputMode="decimal"
-              className="h-7 flex-1 font-mono text-[11.5px]"
-            />
-            <Button
-              type="button"
-              size="sm"
-              className="shrink-0"
-              disabled={busy || !model.trim() || !input.trim() || !output.trim()}
-              onClick={() => void add()}
-            >
-              Add
-            </Button>
+            <div className="flex items-center gap-2">
+              <Input
+                aria-label="Input rate"
+                value={input}
+                onChange={event => setInput(event.target.value)}
+                placeholder="input"
+                inputMode="decimal"
+                className="h-7 flex-1 font-mono text-[11.5px]"
+              />
+              <Input
+                aria-label="Output rate"
+                value={output}
+                onChange={event => setOutput(event.target.value)}
+                placeholder="output"
+                inputMode="decimal"
+                className="h-7 flex-1 font-mono text-[11.5px]"
+              />
+              <Button
+                type="button"
+                size="sm"
+                className="shrink-0"
+                disabled={busy || !model.trim() || !input.trim() || !output.trim()}
+                onClick={() => void add()}
+              >
+                Add
+              </Button>
+            </div>
           </div>
-        </div>
-        {(error ??
-          remoteErrorMessage(overrideQuery) ??
-          remoteErrorMessage(aliasQuery) ??
-          remoteErrorMessage(knownModelsQuery) ??
-          commandErrors.setOverride ??
-          commandErrors.removeOverride) && (
-          <p className="text-destructive mt-2 text-[11px]">
-            {error ??
-              remoteErrorMessage(overrideQuery) ??
-              remoteErrorMessage(aliasQuery) ??
-              remoteErrorMessage(knownModelsQuery) ??
-              commandErrors.setOverride ??
-              commandErrors.removeOverride}
-          </p>
-        )}
-      </Card>
+          {(error ??
+            remoteErrorMessage(overrideQuery) ??
+            remoteErrorMessage(aliasQuery) ??
+            remoteErrorMessage(knownModelsQuery) ??
+            commandErrors.setOverride ??
+            commandErrors.removeOverride) && (
+            <p className="text-destructive mt-2 text-[11px]">
+              {error ??
+                remoteErrorMessage(overrideQuery) ??
+                remoteErrorMessage(aliasQuery) ??
+                remoteErrorMessage(knownModelsQuery) ??
+                commandErrors.setOverride ??
+                commandErrors.removeOverride}
+            </p>
+          )}
+        </Card>
+      )}
       <p className="text-muted-foreground text-[11px]">
         A configured model is overridden; an unknown one is added. Removing an override reverts its stored calls to the
         standard pricing — no rescan needed.

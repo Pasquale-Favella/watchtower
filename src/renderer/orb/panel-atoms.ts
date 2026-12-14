@@ -4,15 +4,15 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as RpcClientError from 'effect/rpc/RpcClientError'
 
+import { PanelRoleClient } from '@/renderer/orb/panel-role-client.js'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
+import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms.js'
 import { keyOfScope } from '@/renderer/platform/lib/query-keys'
-
+import { runtime } from '@/renderer/platform/renderer-runtime.js'
 import type { AnalyticsCallError } from '@/shared/rpc/errors.js'
 import type { ScanResult } from '@/shared/schemas/ipc.js'
+import { LedgerUnavailable } from '@/shared/schemas/ledger-status.js'
 import type { OverviewPayload, OverviewScope } from '@/shared/schemas/overview.js'
-import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms.js'
-import { runtime } from '@/renderer/platform/renderer-runtime.js'
-import { PanelRoleClient } from '@/renderer/orb/panel-role-client.js'
 
 /** The panel has no Scope selector: today is the headline and 30 days feed the trend. */
 export const ORB_SCOPES = {
@@ -81,7 +81,13 @@ export function createPanelScanCommandAtoms<Service, RuntimeError>(
         return Effect.gen(function* () {
           const result = yield* Effect.result(startScan(get))
           if (result._tag === 'Failure') {
-            registry.set(errorAtom, 'Could not start a scan. Check the connection and try again.')
+            // A damaged or rebuilding ledger refuses the scan with its own message; the app window offers the rebuild.
+            registry.set(
+              errorAtom,
+              result.failure instanceof LedgerUnavailable
+                ? result.failure.message
+                : 'Could not start a scan. Check the connection and try again.',
+            )
             return undefined
           }
           const scan = result.success

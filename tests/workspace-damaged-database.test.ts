@@ -5,6 +5,7 @@ import { Worker } from 'node:worker_threads'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Schema from 'effect/Schema'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { build } from 'esbuild'
 import { createElement } from 'react'
@@ -17,7 +18,11 @@ import {
 } from '@/platform/electron/main/workspace/supervisor.js'
 import { DamagedDatabasePanel } from '@/renderer/components/blocks/DamagedDatabasePanel'
 import { WorkspaceRpcError } from '@/shared/rpc/workspace.js'
-import { DAMAGED_DATABASE_RECOVERY, damagedDatabaseMessage } from '@/shared/schemas/damaged-database.js'
+import {
+  DAMAGED_DATABASE_RECOVERY,
+  damagedDatabaseMessage,
+  damagedDatabaseSchema,
+} from '@/shared/schemas/damaged-database.js'
 import { WORKSPACE_DATABASE_DAMAGED } from '@/shared/schemas/workspace-store.js'
 
 import { describe, expect, it } from './support/effect.js'
@@ -99,7 +104,7 @@ describe('a damaged workspace database', () => {
 })
 
 describe('DamagedDatabasePanel', () => {
-  it.effect('names the store, the recovery steps and a copyable path, for either store', () =>
+  it.effect('names the workspace store, the recovery steps and a copyable path', () =>
     Effect.sync(() => {
       const filename = 'C:\\Users\\someone\\AppData\\Roaming\\Watchtower\\workspace\\workspace.db'
       const workspace = renderToStaticMarkup(
@@ -111,10 +116,9 @@ describe('DamagedDatabasePanel', () => {
       expect(workspace).toContain(filename)
       expect(workspace).toContain('aria-label="Copy database file path"')
 
-      const ledger = renderToStaticMarkup(
-        createElement(DamagedDatabasePanel, { damaged: { store: 'ledger', filename: '/data/ledger.db' } }),
-      )
-      expect(ledger).toContain('The usage ledger database is damaged and cannot be opened.')
+      // The panel and its wire schema carry only the workspace store; a damaged ledger has its own degraded mode.
+      expect(Schema.is(damagedDatabaseSchema)({ store: 'ledger', filename: '/data/ledger.db' })).toBe(false)
+      expect(Schema.is(damagedDatabaseSchema)({ store: 'workspace', filename })).toBe(true)
       expect(damagedDatabaseMessage({ store: 'ledger', filename: '/data/ledger.db' })).toContain('/data/ledger.db')
     }),
   )

@@ -79,6 +79,7 @@ import {
   harnessSettingsFilePersistence,
   harnessSettingsStoreLayer,
 } from '@/platform/electron/main/harness-settings-store.js'
+import { LedgerMcpPrewarmLive } from '@/platform/electron/main/ledger-mcp-prewarm.js'
 import { ledgerUnavailableCause, LedgerWorker } from '@/platform/electron/main/ledger-worker.js'
 import { LifecycleEvents, LifecycleRelayLive } from '@/platform/electron/main/lifecycle-events.js'
 import {
@@ -576,6 +577,8 @@ const mainRuntime = makeMainRuntime(
         LifecycleRelayLive.pipe(Layer.provideMerge(rendererLifecycleLayer)),
         RendererRpcFibers.layer,
         TerminalHostLive,
+        // The launch prewarms the ledger MCP endpoint below; this prewarms it again after a rebuild.
+        LedgerMcpPrewarmLive,
       ),
     ),
     Layer.provideMerge(Layer.merge(ledgerWorkerLayer, WorkspacePreviews.layer)),

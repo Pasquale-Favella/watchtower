@@ -125,6 +125,8 @@ export function createNativeApplicationCapabilities(
       )
     }),
     exportData: Effect.fn('nativeApplication.exportData')(function* (input) {
+      // A damaged or rebuilding ledger refuses the export before a save dialog asks for a file it cannot write.
+      yield* ready
       const worker = yield* DbWorker
       if (input.destination) return yield* worker[`export:${input.format}`]({ outputPath: input.destination })
       if (input.format === 'csv') {

@@ -3,6 +3,7 @@ import * as Atom from 'effect/reactivity/Atom'
 
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import type { ExportResult } from '@/shared/schemas/export.js'
+import { LedgerUnavailable } from '@/shared/schemas/ledger-status.js'
 
 export type ExportFormat = 'csv' | 'json'
 
@@ -94,7 +95,14 @@ export const createExportAtoms = (client: ExportClient = ApplicationClient) => {
             : {
                 type: 'completed',
                 requestId,
-                outcome: { ok: false, message: 'Unable to reach the application.' },
+                // A damaged or rebuilding ledger refuses the export with its own message.
+                outcome: {
+                  ok: false,
+                  message:
+                    result.failure instanceof LedgerUnavailable
+                      ? result.failure.message
+                      : 'Unable to reach the application.',
+                },
               },
         )
       }),
