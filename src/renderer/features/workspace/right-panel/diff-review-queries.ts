@@ -2,6 +2,7 @@ import { useAtomValue } from '@effect/atom-react'
 import { useLayoutEffect } from 'react'
 
 import { useStableHandler } from '@/renderer/platform/hooks/use-stable-handler.js'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutCommitList, CheckoutScope, DiffFile, DiffSource } from '@/shared/schemas/checkout-inspection.js'
 
 import { checkoutCommitsQueryAtom } from './checkout-inspection-atoms.js'
@@ -9,14 +10,19 @@ import { diffPatchesAtom, diffPatchesKey, idleDiffPatchesAtom } from './diff-pat
 import { diffFileKey } from './diff-tree.js'
 import { useCheckoutRead } from './use-checkout-inspection.js'
 
-/** The checkout's recent commits while `enabled`; null until they first arrive. A refresh keeps them on screen. */
+/**
+ * The checkout's recent commits while `enabled`; null until they first arrive. A refresh keeps them on screen, and so
+ * does a failed refresh.
+ */
 export function useDiffCommits(
   scope: CheckoutScope,
   enabled: boolean,
 ): { readonly data?: CheckoutCommitList; readonly error?: string } | null {
   const commits = useCheckoutRead(checkoutCommitsQueryAtom, enabled ? scope : null)
-  if (commits.data !== null) return { data: commits.data }
-  return commits.error === null ? null : { error: commits.error.message }
+  const data = remoteData(commits)
+  if (data !== null) return { data }
+  const error = remoteErrorMessage(commits)
+  return error === null ? null : { error }
 }
 
 export type { DiffPatchState } from './diff-patch-atoms.js'

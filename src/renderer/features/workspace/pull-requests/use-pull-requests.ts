@@ -1,5 +1,4 @@
 import { RegistryContext, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react'
-import * as Cause from 'effect/Cause'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import { useContext } from 'react'
@@ -9,8 +8,10 @@ import {
   selectSettingsPaneAtom,
   setSettingsOpenAtom,
 } from '@/renderer/platform/atoms/settings-dialog-atoms.js'
+import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { openExternalAtom } from '@/renderer/platform/lib/native-capabilities.js'
+import type { Remote } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import type { PullRequestCommand, PullRequestInput } from './lib.js'
@@ -32,32 +33,33 @@ import {
   runPullRequestWrite,
 } from './pull-request-writes.js'
 
-interface ReadState<A> {
-  readonly data: A | null
-  readonly error: string | null
-  /** True until the first result for this request arrives; a refresh keeps the previous data. */
-  readonly loading: boolean
-}
-
 const idleReadAtom = Atom.make(AsyncResult.initial<never, never>())
 
-function readState<A>(result: AsyncResult.AsyncResult<A, unknown>): ReadState<A> {
-  if (AsyncResult.isSuccess(result)) return { data: result.value, error: null, loading: false }
-  if (AsyncResult.isInitial(result)) return { data: null, error: null, loading: true }
-  const cause = Cause.squash(result.cause)
-  return { data: null, error: cause instanceof Error ? cause.message : 'Could not read pull requests.', loading: false }
-}
-
-function usePullRequestRead<Request, A>(family: (key: string) => PullRequestReadAtom<A>, request: Request | null) {
+/**
+ * Reads one request of a pull request read family as `Remote`: a refresh (the poll, a write, the refresh button)
+ * keeps the data on screen, and a failed refresh keeps it with a stale error. `null` reads nothing and returns null,
+ * so a view that asked for nothing renders nothing rather than a loading state.
+ */
+function usePullRequestRead<Request, A>(
+  family: (key: string) => PullRequestReadAtom<A>,
+  request: Request | null,
+): Remote<A> | null {
   const atom: PullRequestReadAtom<A> = request === null ? idleReadAtom : family(JSON.stringify(request))
   const result = useAtomValue(atom)
-  return request === null ? { data: null, error: null, loading: false } : readState(result)
+  return request === null ? null : remoteOf(result)
 }
 
-export const usePullRequestList = (request: PullRequestInput<'pull-requests:list'> | null) =>
-  usePullRequestRead(pullRequestListQueryAtom, request)
-export const usePullRequestDetail = (request: PullRequestInput<'pull-requests:detail'> | null) =>
-  usePullRequestRead(pullRequestDetailQueryAtom, request)
+function useRequiredPullRequestRead<Request, A>(
+  family: (key: string) => PullRequestReadAtom<A>,
+  request: Request,
+): Remote<A> {
+  return remoteOf(useAtomValue(family(JSON.stringify(request))))
+}
+
+export const usePullRequestList = (request: PullRequestInput<'pull-requests:list'>) =>
+  useRequiredPullRequestRead(pullRequestListQueryAtom, request)
+export const usePullRequestDetail = (request: PullRequestInput<'pull-requests:detail'>) =>
+  useRequiredPullRequestRead(pullRequestDetailQueryAtom, request)
 export const usePullRequestChecks = (request: PullRequestInput<'pull-requests:checks'> | null) =>
   usePullRequestRead(pullRequestChecksQueryAtom, request)
 export const usePullRequestDiff = (request: PullRequestInput<'pull-requests:diff'> | null) =>

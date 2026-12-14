@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 
+import { RefreshFailedNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { LoadingRegion, SkeletonCode, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import {
@@ -23,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutEditor } from '@/shared/rpc/checkout-navigation.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
@@ -122,7 +124,8 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
   const { scope, path } = props
   const viewingFolder = (props.folder !== null && props.folder !== undefined) || path === null
   const file = useCheckoutFileContent(scope, viewingFolder ? null : path)
-  const edit = useFileEditSession(scope, path, file.data)
+  const fileData = remoteData(file)
+  const edit = useFileEditSession(scope, path, fileData)
   const loadImage = useMarkdownImageLoader(scope)
   const navigation = useCheckoutNavigation(scope, path)
   const [wrap, setWrap] = usePanelBoolean('watchtower.workspace.file-wrap.v1', false)
@@ -197,7 +200,7 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
                 {showRendered ? <Code2 /> : <Eye />}
               </FileAction>
             )}
-            {(!renderedKind || !showRendered) && !file.data?.binary && (
+            {(!renderedKind || !showRendered) && !fileData?.binary && (
               <FileAction label="Wrap file lines" pressed={wrap} onClick={() => setWrap(!wrap)}>
                 <WrapText />
               </FileAction>
@@ -306,6 +309,9 @@ interface ContentViewProps extends FilePanelProps {
 
 function FileContentView(props: ContentViewProps): React.JSX.Element {
   const { scope, path, file, edit, wrap, rendered } = props
+  const data = remoteData(file)
+  const failure = file._tag === 'Failed' ? file.error : null
+  const staleError = file._tag === 'Ready' ? file.staleError : null
   const renderedKind = path ? renderedFileKind(path) : null
   const source = path ? (
     <ReviewCodeSurface
@@ -320,9 +326,9 @@ function FileContentView(props: ContentViewProps): React.JSX.Element {
     />
   ) : null
   let body: React.ReactNode
-  if (edit.dirty && path && (file.error || !file.data)) body = source
-  else if (file.error) body = <InspectionNotice tone="error">{file.error.message}</InspectionNotice>
-  else if (!file.data || !path)
+  if (edit.dirty && path && (failure || !data)) body = source
+  else if (failure) body = <InspectionNotice tone="error">{failure.message}</InspectionNotice>
+  else if (!data || !path)
     body = (
       <LoadingRegion label="Loading file…" className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
         <SkeletonCode lines={20} />
@@ -337,20 +343,20 @@ function FileContentView(props: ContentViewProps): React.JSX.Element {
           </LoadingRegion>
         }
       >
-        <ExtendedFilePreview path={path} dataUrl={file.data.previewDataUrl} content={file.data.content} />
+        <ExtendedFilePreview path={path} dataUrl={data.previewDataUrl} content={data.content} />
       </Suspense>
     )
-  else if (file.data.previewDataUrl?.startsWith('data:image/'))
+  else if (data.previewDataUrl?.startsWith('data:image/'))
     body = (
       <ImageFilePreview
-        key={`${path}:${file.data.revision ?? file.data.previewDataUrl.length}`}
+        key={`${path}:${data.revision ?? data.previewDataUrl.length}`}
         path={path}
-        dataUrl={file.data.previewDataUrl}
+        dataUrl={data.previewDataUrl}
         onAddImage={props.onAddImage}
       />
     )
-  else if (file.data.previewDataUrl) body = <MediaFilePreview path={path} dataUrl={file.data.previewDataUrl} />
-  else if (file.data.content === null)
+  else if (data.previewDataUrl) body = <MediaFilePreview path={path} dataUrl={data.previewDataUrl} />
+  else if (data.content === null)
     body = (
       <InspectionNotice>
         Preview unavailable for this file type. Download the file or open it in an editor.
@@ -370,8 +376,13 @@ function FileContentView(props: ContentViewProps): React.JSX.Element {
   else body = source
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {file.error && edit.dirty && (
-        <InspectionNotice tone="error">{file.error.message} Your draft remains editable.</InspectionNotice>
+      {failure && edit.dirty && (
+        <InspectionNotice tone="error">{failure.message} Your draft remains editable.</InspectionNotice>
+      )}
+      {staleError && (
+        <div className="border-b px-3 py-1.5">
+          <RefreshFailedNotice message={staleError.message} />
+        </div>
       )}
       {edit.error && (
         <div role="alert" className="border-destructive/30 text-destructive border-b px-3 py-2 text-xs">
@@ -393,7 +404,7 @@ function FileContentView(props: ContentViewProps): React.JSX.Element {
           </div>
         </div>
       )}
-      {file.data?.truncated && (
+      {data?.truncated && (
         <InspectionNotice>Preview is limited. Open the complete file in an editor to edit it.</InspectionNotice>
       )}
       {body}

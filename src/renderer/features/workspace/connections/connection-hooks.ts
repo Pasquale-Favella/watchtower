@@ -3,7 +3,7 @@ import type * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import { useContext, useEffect } from 'react'
 
-import { pinWindowAtom, remoteOf, resultErrorMessage } from '@/renderer/platform/hooks/use-remote-query.js'
+import { pinWindowAtom, remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
 import { type Remote, remoteData } from '@/renderer/platform/lib/remote.js'
 import type {
   WorkspaceConnection,
@@ -87,10 +87,13 @@ function connectionListKey(items: readonly WorkspaceConnection[]): string {
 }
 
 export interface SelectedConnectionInspection {
-  /** The latest inspection of the connection. Kept while a refresh runs and after a later failure. */
-  readonly data: WorkspaceConnectionInspection | null
+  /**
+   * The inspection of the selected connection, or null when no connection is selected (nothing is read). A refresh
+   * keeps the previous facts on screen, and a failed refresh keeps them with a stale error.
+   */
+  readonly inspection: Remote<WorkspaceConnectionInspection> | null
+  /** An inspection of the selected connection is running: its first one or a refresh. */
   readonly pending: boolean
-  readonly error: string | null
 }
 
 /** The inspection of the connection a composer has selected, from the per-connection cache kept for the app session.
@@ -98,6 +101,5 @@ export interface SelectedConnectionInspection {
  *  nothing, so no inspection starts for a connection that is not selectable. */
 export function useSelectedConnectionInspection(connectionId: string | null): SelectedConnectionInspection {
   const result = useAtomValue(inspectionAtom(connectionId))
-  const reading = readInspection(result)
-  return { data: reading.value, pending: reading.pending, error: resultErrorMessage(result) }
+  return { inspection: connectionId ? remoteOf(result) : null, pending: result.waiting }
 }

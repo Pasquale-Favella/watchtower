@@ -5,6 +5,7 @@ import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skele
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
+import type { Remote } from '@/renderer/platform/lib/remote.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
 
 import { attachmentSize } from './prompt-editor.js'
@@ -12,16 +13,14 @@ const PdfPreview = lazy(() => import('../right-panel/file-previews/PdfPreview.js
 
 export function AttachmentPreview({
   attachment,
-  source,
-  error,
+  source: preview,
   retry,
   open,
   onOpenChange,
   navigation,
 }: {
   readonly attachment: PromptAttachment
-  readonly source: string | null
-  readonly error: string | null
+  readonly source: Remote<string>
   readonly retry: () => void
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
@@ -37,10 +36,11 @@ export function AttachmentPreview({
       <Skeleton className="h-[50vh] w-full rounded-md" />
     </LoadingRegion>
   )
-  if (error) {
+  const source = preview._tag === 'Ready' ? preview.data : null
+  if (preview._tag === 'Failed') {
     content = (
       <div role="status">
-        <p>{error}</p>
+        <p>{preview.error.message}</p>
         <Button variant="outline" onClick={retry}>
           Retry preview
         </Button>
