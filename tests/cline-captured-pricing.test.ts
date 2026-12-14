@@ -4,13 +4,14 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { setModelAliases, setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createClineProvider } from '../src/infrastructure/provider-adapters/cline.js'
 import { createIBMBobProvider } from '../src/infrastructure/provider-adapters/ibm-bob.js'
 import { createKiloCodeProvider } from '../src/infrastructure/provider-adapters/kilo-code.js'
 import { createRooCodeProvider } from '../src/infrastructure/provider-adapters/roo-code.js'
 import type { ParsedProviderCall, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 const tempDirs: string[] = []
@@ -49,7 +50,7 @@ function makeTask(): string {
   return taskDir
 }
 
-async function collect(parser: SessionParser): Promise<ParsedProviderCall[]> {
+async function collect(parser: SessionParser<AppConfig>): Promise<ParsedProviderCall[]> {
   const calls: ParsedProviderCall[] = []
   for await (const call of providerParserIterator(parser)) calls.push(call)
   return calls

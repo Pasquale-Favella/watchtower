@@ -2,21 +2,22 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { type AppPaths, appPaths, type ProviderOverrides } from '../src/infrastructure/config/environment.js'
+import type { AppPaths, ProviderOverrides } from '../src/infrastructure/config/environment.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import { readSessionFileSync } from '../src/infrastructure/ingestion/fs-utils.js'
-import { calculateCost } from '../src/infrastructure/pricing/models.js'
 import {
   emitScanProgress,
   PROGRESS_LINE_PREFIX,
   type ScanProgressEvent,
 } from '../src/infrastructure/ingestion/parser.js'
 import { renderTable, type SessionRow } from '../src/infrastructure/ingestion/sessions-report.js'
+import { calculateCost } from '../src/infrastructure/pricing/models.js'
+import { ambientAppPaths } from './support/app-config.js'
 
 // Pipeline-level `process.env` reads (Wave 9 rollout, step 2). ZERO
 // `process.env` mutation in this file: every record is built by spread and
-// passed as the trailing `paths` argument, and the unthreaded cases read the
-// ambient value in the assertion instead of writing to it.
+// passed as the trailing `paths` argument, and the ambient-record cases read
+// the ambient value in the assertion instead of writing to it.
 //
 // Every var these seams read is a `ProviderEnvKey` — `WATCHTOWER_VERBOSE`
 // (models.ts, fs-utils.ts), `WATCHTOWER_PROGRESS` (parser.ts) and `COLUMNS`
@@ -25,7 +26,7 @@ import { renderTable, type SessionRow } from '../src/infrastructure/ingestion/se
 // pin, is each reader's OWN normalization on top of the snapshot: the `=== '1'`
 // flags, the `?? ''` cache-key fingerprint, and the parseInt/NaN width chain.
 function pathsWith(overrides: ProviderOverrides): AppPaths {
-  return { ...appPaths(), overrides }
+  return { ...ambientAppPaths(), overrides }
 }
 
 // ── parser.ts: WATCHTOWER_PROGRESS ──
@@ -58,17 +59,17 @@ describe('emitScanProgress (WATCHTOWER_PROGRESS seam)', () => {
     spy.mockRestore()
   })
 
-  it('a record without the key behaves exactly like the unthreaded call', () => {
+  it('a record without the key behaves exactly like the ambient record', () => {
     const { spy, lines } = captureStderr()
     emitScanProgress(tickEvent, pathsWith({}))
-    emitScanProgress(tickEvent)
+    emitScanProgress(tickEvent, ambientAppPaths())
     expect(lines().length).toBe(progressIsOn ? 2 : 0)
     spy.mockRestore()
   })
 
-  it('unthreaded still reads the ambient gate (and only "1" opens it)', () => {
+  it('the ambient record still reads the ambient gate (and only "1" opens it)', () => {
     const { spy, lines } = captureStderr()
-    emitScanProgress(tickEvent)
+    emitScanProgress(tickEvent, ambientAppPaths())
     expect(lines().length).toBe(progressIsOn ? 1 : 0)
     if (progressIsOn) expect(lines()[0]).toContain(PROGRESS_LINE_PREFIX)
     spy.mockRestore()
@@ -86,11 +87,17 @@ function unpriced(model: string): string[] {
 describe('calculateCost (WATCHTOWER_VERBOSE seam, unknown-model warning)', () => {
   const verboseIsOn = process.env['WATCHTOWER_VERBOSE'] === '1'
 
-  it('unthreaded keeps the ambient gate: the warning is opt-in', () => {
+  it('the ambient record keeps the ambient gate: the warning is opt-in', () => {
     takeQueuedLogRecords()
     // A name that is neither priced nor "local" (no ':' tag, no quant suffix).
-    expect(calculateCost('zzz-unpriced-ambient', 1_000, 1_000, 0, 0, 0)).toBe(0)
+    expect(calculateCost('zzz-unpriced-ambient', 1_000, 1_000, 0, 0, 0, 'standard', 0, ambientAppPaths())).toBe(0)
     expect(unpriced('zzz-unpriced-ambient').length).toBe(verboseIsOn ? 1 : 0)
+  })
+
+  it('a call with no record queues no unpriced notice (no AppConfig, no verbose gate)', () => {
+    takeQueuedLogRecords()
+    expect(calculateCost('zzz-unpriced-no-record', 1_000, 1_000, 0, 0, 0)).toBe(0)
+    expect(unpriced('zzz-unpriced-no-record')).toHaveLength(0)
   })
 
   it('a threaded flag queues the unpriced record the warning is built from', () => {
@@ -101,7 +108,7 @@ describe('calculateCost (WATCHTOWER_VERBOSE seam, unknown-model warning)', () =>
     // `WATCHTOWER_VERBOSE` set. Same reason each case drains the queue first.
     takeQueuedLogRecords()
     const cost = calculateCost('zzz-unpriced-threaded', 1_000, 1_000, 0, 0, 0, 'standard', 0, {
-      ...appPaths(),
+      ...ambientAppPaths(),
     })
     expect(cost).toBe(0)
     takeQueuedLogRecords()
@@ -169,11 +176,10 @@ describe('readSessionFileSync (WATCHTOWER_VERBOSE gate on the warn path)', () =>
 
   it('a missing file warns nothing unless the ambient flag is exactly "1"', () => {
     const { spy, lines } = captureStderr()
-    expect(readSessionFileSync(missingSessionPath())).toBeNull()
-    // `verbose()` is private and every in-module caller passes no record (the
-    // file's other half is out of this slice's line budget), so the reachable
-    // half of the seam is the ambient comparison: no write for any value but
-    // '1' — 'true' included, which is why this is not a truthiness check.
+    expect(readSessionFileSync(missingSessionPath(), ambientAppPaths())).toBeNull()
+    // Under the ambient record the gate is the ambient comparison: no write for
+    // any value but '1' — 'true' included, which is why this is not a
+    // truthiness check.
     expect(lines().length).toBe(process.env['WATCHTOWER_VERBOSE'] === '1' ? 1 : 0)
     spy.mockRestore()
   })
@@ -241,8 +247,8 @@ describe('renderTable (COLUMNS seam, defaultTerminalWidth)', () => {
   it('a threaded COLUMNS value sizes the table exactly like the explicit width', () => {
     const narrow = withoutStdoutColumns(() => renderTable(rows, {}, pathsWith({ COLUMNS: '62' })))
     const wide = withoutStdoutColumns(() => renderTable(rows, {}, pathsWith({ COLUMNS: '200' })))
-    expect(narrow).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 62 })))
-    expect(wide).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 200 })))
+    expect(narrow).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 62 }, ambientAppPaths())))
+    expect(wide).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 200 }, ambientAppPaths())))
     // Non-vacuous: the two threaded widths really do lay out differently.
     expect(narrow).not.toBe(wide)
   })
@@ -250,22 +256,22 @@ describe('renderTable (COLUMNS seam, defaultTerminalWidth)', () => {
   it('unparseable, zero and empty values keep the 120 default (parseInt/NaN chain)', () => {
     for (const raw of ['0', 'abc', '', '-5']) {
       const rendered = withoutStdoutColumns(() => renderTable(rows, {}, pathsWith({ COLUMNS: raw })))
-      expect(rendered).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 120 })))
+      expect(rendered).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 120 }, ambientAppPaths())))
     }
   })
 
   it('the explicit terminalWidth option still wins over the threaded value', () => {
     const rendered = withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 100 }, pathsWith({ COLUMNS: '62' })))
-    expect(rendered).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 100 })))
+    expect(rendered).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 100 }, ambientAppPaths())))
   })
 
-  it('a record without the key is inert: same table as the unthreaded call', () => {
+  it('a record without the key is inert: same table as the ambient record', () => {
     const withRecord = withoutStdoutColumns(() => renderTable(rows, {}, pathsWith({})))
-    const unthreaded = withoutStdoutColumns(() => renderTable(rows))
+    const unthreaded = withoutStdoutColumns(() => renderTable(rows, {}, ambientAppPaths()))
     expect(withRecord).toBe(unthreaded)
   })
 
-  it('unthreaded resolves exactly what the ambient COLUMNS read resolved', () => {
+  it('the ambient record resolves exactly what the ambient COLUMNS read resolved', () => {
     // `process.stdout.columns` short-circuits first when the stream reports a
     // width, so the expectation mirrors that precedence instead of assuming
     // the env branch is live.
@@ -278,13 +284,15 @@ describe('renderTable (COLUMNS seam, defaultTerminalWidth)', () => {
             const fromEnv = raw ? Number.parseInt(raw, 10) : NaN
             return Number.isFinite(fromEnv) && fromEnv > 0 ? fromEnv : 120
           })()
-    const expected = withoutStdoutColumns(() => renderTable(rows, { terminalWidth: expectedWidth }))
+    const expected = withoutStdoutColumns(() => renderTable(rows, { terminalWidth: expectedWidth }, ambientAppPaths()))
     const ambientWidth = process.stdout.columns
     if (typeof ambientWidth === 'number' && ambientWidth > 0) {
       // The stub cannot override a real stream width: compare against it.
-      expect(withoutStdoutColumns(() => renderTable(rows))).toBe(renderTable(rows))
+      expect(withoutStdoutColumns(() => renderTable(rows, {}, ambientAppPaths()))).toBe(
+        renderTable(rows, {}, ambientAppPaths()),
+      )
     } else {
-      expect(withoutStdoutColumns(() => renderTable(rows))).toBe(expected)
+      expect(withoutStdoutColumns(() => renderTable(rows, {}, ambientAppPaths()))).toBe(expected)
     }
   })
 })

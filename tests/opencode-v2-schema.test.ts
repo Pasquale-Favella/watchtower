@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Effect } from 'effect'
 import { afterAll, describe, expect, it } from 'vitest'
 
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
+import { openDatabase, type SqliteDatabase } from '../src/infrastructure/ingestion/sqlite.js'
 import {
   createSqliteSessionParser,
   detectGeneration,
@@ -18,7 +20,6 @@ import {
   v2RowsToLegacyShape,
 } from '../src/infrastructure/provider-adapters/opencode-family-sqlite.js'
 import type { ParsedProviderCall, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
-import { openDatabase, type SqliteDatabase } from '../src/infrastructure/ingestion/sqlite.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 // OpenCode 2.x wrote sessions to `session_v2` and messages to `session_message`,
@@ -151,7 +152,7 @@ function insertV2Message(
   )
 }
 
-async function collect(parser: SessionParser): Promise<ParsedProviderCall[]> {
+async function collect(parser: SessionParser<AppConfig>): Promise<ParsedProviderCall[]> {
   const calls: ParsedProviderCall[] = []
   for await (const call of providerParserIterator(parser)) calls.push(call)
   return calls

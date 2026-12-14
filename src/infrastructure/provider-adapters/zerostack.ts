@@ -5,11 +5,12 @@ import * as Stream from 'effect/Stream'
 import { homedir, platform } from 'os'
 import { basename, join } from 'path'
 
+import type { DateRange } from '@/core/domain/observations/types.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import { readDirectoryOrEmpty } from '@/infrastructure/ingestion/scan-io.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -76,7 +77,7 @@ type ZerostackDiscovery = Schema.Schema.Type<typeof zerostackDiscoverySchema>
 // ~/Library/Application Support, everything else to $XDG_DATA_HOME or
 // ~/.local/share, then a `zerostack` subdir. ZS_DATA_DIR overrides the whole
 // data dir (sessions live directly under it). Matches src/session/storage.rs.
-function defaultSessionsDir(paths?: AppPaths): string {
+function defaultSessionsDir(paths: AppPaths): string {
   const override = overrideFor(paths, 'ZS_DATA_DIR')
   if (override) return join(override, 'sessions')
   const base =
@@ -181,8 +182,12 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createZerostackProvider(sessionsDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverZerostackSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
-    const dir = sessionsDir ?? defaultSessionsDir(paths)
+  const discoverEffect = Effect.fn('discoverZerostackSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const dir = sessionsDir ?? defaultSessionsDir(yield* resolveAppPaths(paths))
     const files = yield* readDirectoryOrEmpty(dir)
     const sources: SessionSource[] = []
     for (const file of files) {

@@ -20,7 +20,7 @@ import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
 import * as Redacted from 'effect/Redacted'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_PRICING_CACHE_TTL_MS, resolvePricingCacheTtlMs } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
@@ -28,6 +28,7 @@ import { getModelCosts, loadPricingEffect } from '../src/infrastructure/pricing/
 import {
   ambientAppConfig,
   type AppConfigTestValues,
+  appConfigWithPaths,
   appConfigWithValues,
   readConfigValues,
 } from './support/app-config.js'
@@ -168,9 +169,8 @@ describe('AppConfig reads WATCHTOWER_PRICING_TTL_HOURS through Config', () => {
 // the network calls. `tests/pricing-effect.test.ts` covers the same two paths
 // with a pinned ttl; these are the ones that fail if the default regresses.
 //
-// The cache DIRECTORY still has to come from `process.env` (it is the
-// `resolveCacheDir` seam, and there is no service for it), so it is set per case
-// and removed in `afterEach` like the sibling suites do.
+// The cache DIRECTORY is the case's temp dir, handed over as
+// `AppConfig.paths.cacheDir`; nothing here writes `process.env`.
 describe('the default TTL decides whether a disk cache is still live', () => {
   /** A cache file written `ageMs` ago, holding one model at `rate`. */
   function writeCache(dir: string, model: string, rate: number, ageMs: number): void {
@@ -208,26 +208,22 @@ describe('the default TTL decides whether a disk cache is still live', () => {
     return state
   }
 
-  /** `loadPricingEffect` against the LIVE `ambientAppConfig` with an explicit env
+  /** `loadPricingEffect` against a LIVE `AppConfig` layer with an explicit env
    *  record, so the ttl under test is whatever the PARSER makes of the record
-   *  — no `layerWithValues` shortcut around it. The cache DIRECTORY still has
-   *  to come from `process.env`, which is the `resolveCacheDir` seam. */
-  async function loadFromDisk(fetchImpl: typeof fetch): Promise<void> {
+   *  — no `layerWithValues` shortcut around it. Only the cache DIRECTORY is
+   *  pinned, to the case's temp dir. */
+  async function loadFromDisk(fetchImpl: typeof fetch, cacheDir: string): Promise<void> {
     await Effect.runPromise(
       loadPricingEffect()
         .pipe(Effect.provide(NodeFileSystem.layer))
         .pipe(
           Effect.provide(HttpFetch.layerWithFetch(fetchImpl)),
-          Effect.provide(ambientAppConfig),
+          Effect.provide(appConfigWithPaths({ cacheDir })),
           // No TTL var at all: the DEFAULT, which is the case the defect was in.
           Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({})),
         ),
     )
   }
-
-  afterEach(() => {
-    delete process.env['WATCHTOWER_CACHE_DIR']
-  })
 
   it('accepts a cache written inside the default window without going to the network', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tr-pricing-ttl-'))
@@ -235,8 +231,7 @@ describe('the default TTL decides whether a disk cache is still live', () => {
     const upstream = countingFetch({
       'ttl-refetched-model': { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 },
     })
-    process.env['WATCHTOWER_CACHE_DIR'] = dir
-    await loadFromDisk(upstream.fetch)
+    await loadFromDisk(upstream.fetch, dir)
     expect(upstream.calls).toBe(0)
     expect(getModelCosts('ttl-live-model')!.inputCostPerToken).toBe(1e-6)
   })
@@ -250,8 +245,7 @@ describe('the default TTL decides whether a disk cache is still live', () => {
     const upstream = countingFetch({
       'ttl-refetched-model': { input_cost_per_token: 5e-6, output_cost_per_token: 9e-6 },
     })
-    process.env['WATCHTOWER_CACHE_DIR'] = dir
-    await loadFromDisk(upstream.fetch)
+    await loadFromDisk(upstream.fetch, dir)
     expect(upstream.calls).toBe(1)
     expect(getModelCosts('ttl-refetched-model')!.inputCostPerToken).toBe(5e-6)
     // The stale entry is gone rather than merged: the fetch replaced the cache,

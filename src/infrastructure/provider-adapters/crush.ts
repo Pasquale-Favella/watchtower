@@ -7,18 +7,19 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
+import type { DateRange } from '@/core/domain/observations/types.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import {
   isProviderDatabaseError,
   makeProviderSqlite,
   toError,
 } from '@/infrastructure/provider-adapters/provider-sqlite.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -62,7 +63,7 @@ type SessionRow = Schema.Schema.Type<typeof sessionRowSchema>
 
 const sqlite = makeProviderSqlite('crush')
 
-export function getRegistryPath(paths?: AppPaths): string {
+export function getRegistryPath(paths: AppPaths): string {
   const explicit = overrideFor(paths, 'CRUSH_GLOBAL_DATA')
   if (explicit) return join(explicit, 'projects.json')
 
@@ -323,7 +324,8 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createCrushProvider(paths?: AppPaths): Provider {
-  const discover = () => Effect.suspend(() => discoverSessionsEffect(getRegistryPath(paths)))
+  const discover = () =>
+    resolveAppPaths(paths).pipe(Effect.flatMap(resolved => discoverSessionsEffect(getRegistryPath(resolved))))
   return {
     name: 'crush',
     displayName: 'Crush',

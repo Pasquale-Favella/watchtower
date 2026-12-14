@@ -7,7 +7,6 @@ import { homedir } from 'os'
 import { join } from 'path'
 
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { appPaths } from '@/infrastructure/config/environment.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-failure.js'
 import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
@@ -89,9 +88,9 @@ export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(fu
   dbPath: string,
   calls: ParsedProviderCall[],
   lookbackFloor: string,
-  suppressWrites?: boolean,
+  suppressWrites: boolean,
 ): Effect.fn.Return<void, Error, FileSystem.FileSystem> {
-  if (suppressWrites ?? appPaths().suppressCacheWrites) return
+  if (suppressWrites) return
   const fs = yield* FileSystem.FileSystem
   const fingerprint = yield* getDbFingerprint(dbPath)
   if (!fingerprint) return

@@ -1,10 +1,12 @@
 import * as Effect from 'effect/Effect'
+import * as Stream from 'effect/Stream'
 import { homedir } from 'os'
 import { join } from 'path'
 
+import type { DateRange } from '@/core/domain/observations/types.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, platformFor } from '@/infrastructure/config/environment.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import {
   createSqliteSessionParser,
   discoverSqliteSessionsEffect,
@@ -28,7 +30,7 @@ const PROVIDER_NAME = 'kilo-code'
 /// Exported as kilo-code's own declaration of which schema generations it may
 /// be read as. Deliberately 1.x only: naming no 2.x table here is the opt-out
 /// that keeps kilo-code outside OpenCode's migration (ADR 0006).
-export function getSqliteConfig(paths?: AppPaths): SqliteProviderConfig {
+export function getSqliteConfig(paths: AppPaths): SqliteProviderConfig {
   const base = platformFor(paths).xdgDataHome ?? join(homedir(), '.local', 'share')
   return {
     providerName: PROVIDER_NAME,
@@ -44,14 +46,14 @@ export function getSqliteConfig(paths?: AppPaths): SqliteProviderConfig {
   }
 }
 
-export function createKiloCodeProvider(overrideDir?: string | string[], paths?: AppPaths): Provider {
-  const sqliteConfig = () => getSqliteConfig(paths)
+export function createKiloCodeProvider(overrideDir?: string | string[], paths?: AppPaths): Provider<AppConfig> {
+  const sqliteConfig = Effect.map(resolveAppPaths(paths), getSqliteConfig)
   const discoverEffect = () =>
     Effect.gen(function* () {
       const [candidates, dbSessions] = yield* Effect.all(
         [
           discoverClineTaskCandidatesEffect(EXTENSION_ID, PROVIDER_NAME, 'KiloCode', overrideDir),
-          discoverSqliteSessionsEffect(sqliteConfig()),
+          Effect.flatMap(sqliteConfig, discoverSqliteSessionsEffect),
         ],
         { concurrency: 'unbounded' },
       )
@@ -79,10 +81,19 @@ export function createKiloCodeProvider(overrideDir?: string | string[], paths?: 
       seenKeys: Set<string>,
       _dateRange?: DateRange,
       context?: ProviderScanContext,
-    ): SessionParser {
-      const pricing = context?.pricing ?? captureScanPricing()
+    ): SessionParser<AppConfig> {
+      const pricing = context?.pricing ?? captureScanPricing(paths)
       if (source.path.includes('.db:')) {
-        return createSqliteSessionParser(source, seenKeys, sqliteConfig(), undefined, pricing, context)
+        return {
+          parseStream: onUnparsedCall =>
+            Stream.unwrap(
+              Effect.map(sqliteConfig, config =>
+                createSqliteSessionParser(source, seenKeys, config, paths, pricing, context).parseStream(
+                  onUnparsedCall,
+                ),
+              ),
+            ),
+        }
       }
       return createClineParser(source, seenKeys, PROVIDER_NAME, 'cline-auto', pricing, context)
     },

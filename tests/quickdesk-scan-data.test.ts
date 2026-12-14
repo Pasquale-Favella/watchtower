@@ -58,6 +58,7 @@ import {
   QuickdeskScanReads,
 } from '../src/infrastructure/provider-adapters/quickdesk.js'
 import type { ParsedProviderCall, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
+import { ambientAppConfig } from './support/app-config.js'
 
 let root = ''
 
@@ -91,7 +92,10 @@ async function parse(path: string, scanData: QuickdeskScanData): Promise<ParsedP
   const parser = createQuickdeskProvider(root).createSessionParser(source, new Set())
   if (!parser.parseStream) throw new Error('Missing native parser')
   return Effect.runPromise(
-    Stream.runCollect(parser.parseStream()).pipe(Effect.provideService(QuickdeskScanReads, scanData)),
+    Stream.runCollect(parser.parseStream()).pipe(
+      Effect.provideService(QuickdeskScanReads, scanData),
+      Effect.provide(ambientAppConfig),
+    ),
   )
 }
 

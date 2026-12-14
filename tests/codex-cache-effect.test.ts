@@ -7,27 +7,28 @@ import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import { Effect, FileSystem } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import type { ParsedProviderCall } from '../src/infrastructure/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { appConfigWithPaths } from './support/app-config.js'
 
 let root = ''
-let priorCacheDir = ''
 
-function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) {
-  return Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)))
+/** `AppConfig` whose cache dir is this case's temp dir, so no case touches the real cache. */
+function tempCacheConfig() {
+  return appConfigWithPaths({ cacheDir: join(root, 'cache') })
 }
 
-beforeEach(async () => {
+function run<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | AppConfig>) {
+  return Effect.runPromise(effect.pipe(Effect.provide(tempCacheConfig()), Effect.provide(NodeFileSystem.layer)))
+}
+
+beforeEach(() => {
   vi.resetModules()
   root = mkdtempSync(join(tmpdir(), 'watchtower-codex-cache-effect-'))
-  const { appPaths, initAppPaths } = await import('../src/infrastructure/config/environment.js')
-  priorCacheDir = appPaths().cacheDir
-  initAppPaths({ cacheDir: join(root, 'cache') })
 })
 
-afterEach(async () => {
-  const { initAppPaths } = await import('../src/infrastructure/config/environment.js')
-  initAppPaths({ cacheDir: priorCacheDir })
+afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -82,8 +83,6 @@ describe('Codex result cache Effects', () => {
     // Reload a fresh module so this assertion exercises the persisted Schema,
     // rather than the in-memory entry populated above.
     vi.resetModules()
-    const { initAppPaths } = await import('../src/infrastructure/config/environment.js')
-    initAppPaths({ cacheDir: join(root, 'cache') })
     const reloaded = await import('../src/infrastructure/ingestion/codex-cache.js')
     expect(await run(reloaded.lookupCachedCodexResultsEffect(path))).toEqual({
       calls: expected,
@@ -137,7 +136,7 @@ describe('Codex result cache Effects', () => {
       new Set(),
     )
     const calls: ParsedProviderCall[] = []
-    for await (const parsed of providerParserIterator(parser)) calls.push(parsed)
+    for await (const parsed of providerParserIterator(parser, tempCacheConfig())) calls.push(parsed)
 
     expect(calls).toHaveLength(1)
     expect(calls[0]?.sessionId).toBe('malformed-cache-session')

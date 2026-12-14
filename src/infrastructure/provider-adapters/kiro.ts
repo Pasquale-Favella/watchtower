@@ -10,20 +10,21 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, extname, join } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import type { DateRange } from '@/core/domain/observations/types.js'
+import type { ToolCall } from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import {
   MAX_SESSION_FILE_BYTES,
   readSessionFileEffect,
   readSessionLinesStream,
 } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
-import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
-import type { ToolCall } from '@/core/domain/observations/types.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -1287,14 +1288,16 @@ export function createKiroProvider(
 ): Provider {
   const configuredAgentDirs = getKiroAgentDir(agentDirOverride)
   const wsDir = getKiroWorkspaceStorageDir(workspaceStorageDirOverride)
-  const getCliDir = (): string =>
-    cliSessionsDirOverride ??
-    (agentDirOverride
-      ? join(agentDirOverride, '..', 'cli-sessions')
-      : join(overrideFor(paths, 'KIRO_HOME') || join(homedir(), '.kiro'), 'sessions', 'cli'))
-
-  const discoverEffect = Effect.fn('discoverKiroSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
-    const cliDir = getCliDir()
+  const discoverEffect = Effect.fn('discoverKiroSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const cliDir =
+      cliSessionsDirOverride ??
+      (agentDirOverride
+        ? join(agentDirOverride, '..', 'cli-sessions')
+        : join(overrideFor(yield* resolveAppPaths(paths), 'KIRO_HOME') || join(homedir(), '.kiro'), 'sessions', 'cli'))
     // v2 IDE sessions live beside the CLI store. When only agentDirOverride is
     // set (tests), its derived CLI path must not imply a v2 root.
     const v2Root =

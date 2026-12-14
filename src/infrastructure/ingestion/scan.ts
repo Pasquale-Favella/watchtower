@@ -5,7 +5,7 @@ import * as Exit from 'effect/Exit'
 import * as FileSystem from 'effect/FileSystem'
 
 import { ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import type { AppConfig } from '@/infrastructure/config/app-config.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import type { DeltaHandler } from '@/infrastructure/ingestion/parser.js'
 import { parseAllSessionsEffect } from '@/infrastructure/ingestion/parser.js'
@@ -99,7 +99,7 @@ export const runScan = Effect.fnUntraced(function* (
 
     onProgress?.({ stage: 'pricing' })
     yield* loadPricingEffect()
-    const pricing = providerServices.pricing ?? captureScanPricing()
+    const pricing = providerServices.pricing ?? captureScanPricing((yield* AppConfig).paths)
 
     onProgress?.({ stage: 'parse' })
     if (onDelta) onProgress?.({ stage: 'port-in' })

@@ -2,10 +2,11 @@ import * as Effect from 'effect/Effect'
 import { homedir } from 'os'
 import { join } from 'path'
 
+import type { DateRange } from '@/core/domain/observations/types.js'
+import { resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, platformFor } from '@/infrastructure/config/environment.js'
 import { getShortModelName } from '@/infrastructure/pricing/models.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   Provider,
   ProviderScanContext,
@@ -22,7 +23,7 @@ const DISPLAY_NAME = 'IBM Bob'
 const EXTENSION_ID = 'ibm.bob-code'
 const FALLBACK_MODEL = 'ibm-bob-auto'
 
-export function getIBMBobGlobalStorageDirs(paths?: AppPaths): string[] {
+export function getIBMBobGlobalStorageDirs(paths: AppPaths): string[] {
   const home = homedir()
   if (process.platform === 'darwin') {
     return [
@@ -45,12 +46,11 @@ export function getIBMBobGlobalStorageDirs(paths?: AppPaths): string[] {
 }
 
 export function createIBMBobProvider(overrideDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = () => {
-    const dirs = overrideDir ? [overrideDir] : getIBMBobGlobalStorageDirs(paths)
-    return discoverClineTaskCandidatesInBaseDirsEffect(dirs, PROVIDER_NAME, DISPLAY_NAME).pipe(
-      Effect.map(candidates => candidates.map(candidate => candidate.source)),
-    )
-  }
+  const discoverEffect = Effect.fnUntraced(function* () {
+    const dirs = overrideDir ? [overrideDir] : getIBMBobGlobalStorageDirs(yield* resolveAppPaths(paths))
+    const candidates = yield* discoverClineTaskCandidatesInBaseDirsEffect(dirs, PROVIDER_NAME, DISPLAY_NAME)
+    return candidates.map(candidate => candidate.source)
+  })
 
   return {
     name: PROVIDER_NAME,

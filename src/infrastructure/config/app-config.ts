@@ -16,8 +16,8 @@ import {
  * The startup configuration of one isolate, read once from the environment
  * through Effect `Config` and the `ConfigProvider` of the composition root.
  *
- * It is composed from the pieces in `environment.ts`: the path snapshot the
- * sync provider seams read (`paths`), credentials (`secrets`, always
+ * It is composed from the pieces in `environment.ts`: the path record the
+ * sync provider seams take as an argument (`paths`), credentials (`secrets`, always
  * `Redacted`) and behaviour switches (`features`). A consumer that needs one
  * section reads that section; nothing here re-reads `process.env`.
  */
@@ -51,4 +51,17 @@ export class AppConfig extends Context.Service<AppConfig, AppConfigShape>()('wat
 
   static readonly layerWithValues = (values: AppConfigShape): Layer.Layer<AppConfig> =>
     Layer.succeed(AppConfig, AppConfig.of(values))
+}
+
+/** Where this isolate keeps its caches (`AppConfig.paths.cacheDir`: `WATCHTOWER_CACHE_DIR`, else the root's default). */
+export const configuredCacheDir: Effect.Effect<string, never, AppConfig> = AppConfig.useSync(
+  config => config.paths.cacheDir,
+)
+
+/**
+ * The path record a provider seam reads: the one a caller pinned (a factory built for a test with its own record),
+ * else this isolate's `AppConfig.paths`, read when the Effect runs.
+ */
+export function resolveAppPaths(pinned: AppPaths | undefined): Effect.Effect<AppPaths, never, AppConfig> {
+  return pinned === undefined ? AppConfig.useSync(config => config.paths) : Effect.succeed(pinned)
 }

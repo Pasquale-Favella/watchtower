@@ -14,22 +14,21 @@ import { homedir } from 'os'
 import { basename, join } from 'path'
 import { fileURLToPath } from 'url'
 
-import { parsedProviderCallSchema } from '@/shared/schemas/providers.js'
-import { resolveCacheDir } from '@/infrastructure/config/environment.js'
-import { AtomicWriteError, writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
+import type { DateRange } from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { readSessionLinesStream, SessionLineReadError } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import {
   isRecoverableScanFailureCause,
   isScanAbortedError,
   ScanAbortedError,
 } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, configuredCacheDir } from '@/infrastructure/config/app-config.js'
+import { AtomicWriteError, writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
+import { readSessionLinesStream, SessionLineReadError } from '@/infrastructure/ingestion/fs-utils.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { blobToText, isSqliteAvailable, isSqliteBusyError } from '@/infrastructure/ingestion/sqlite.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { isProviderDatabaseError, makeProviderSqlite } from '@/infrastructure/provider-adapters/provider-sqlite.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -37,6 +36,7 @@ import type {
   SessionParser,
   SessionSource,
 } from '@/infrastructure/provider-adapters/types.js'
+import { parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 
 type AntigravityConversationRoot = {
   dir: string
@@ -220,16 +220,13 @@ function getAgent(): https.Agent {
   return httpsAgent
 }
 
-function getCacheDir(): string {
-  return resolveCacheDir()
+function getCachePath(cacheDir: string): string {
+  return join(cacheDir, 'antigravity-results.json')
 }
 
-function getCachePath(): string {
-  return join(getCacheDir(), 'antigravity-results.json')
-}
-
-export function getAntigravityStatusLineEventsPath(): string {
-  return join(getCacheDir(), 'antigravity-statusline.jsonl')
+/** The statusline events file under the cache dir (`AppConfig.paths.cacheDir`). */
+export function getAntigravityStatusLineEventsPath(cacheDir: string): string {
+  return join(cacheDir, 'antigravity-statusline.jsonl')
 }
 
 class AntigravityProcessError extends Schema.TaggedError<AntigravityProcessError>()('AntigravityProcessError', {
@@ -464,12 +461,13 @@ const cacheIo = Effect.fnUntraced(function* <A, R>(
 const loadCacheEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
   AntigravityCache,
   Error,
-  FileSystem.FileSystem
+  AppConfig | FileSystem.FileSystem
 > {
   const fs = yield* FileSystem.FileSystem
   if (memCache) return memCache
 
-  const raw = yield* cacheIo('read', fs.readFileString(getCachePath(), 'utf-8')).pipe(
+  const cachePath = getCachePath(yield* configuredCacheDir)
+  const raw = yield* cacheIo('read', fs.readFileString(cachePath, 'utf-8')).pipe(
     Effect.catchTag('AntigravityCacheIoError', () => Effect.succeed(null)),
   )
   const decoded =
@@ -488,7 +486,11 @@ function isRecoverableCacheIoCause<E>(cause: Cause.Cause<E>): boolean {
 
 export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffect')(function* (
   liveCascadeIds?: Set<string>,
-): Effect.fn.Return<void, AntigravityCacheIoError | ScanAbortedError | Schema.SchemaError, FileSystem.FileSystem> {
+): Effect.fn.Return<
+  void,
+  AntigravityCacheIoError | ScanAbortedError | Schema.SchemaError,
+  AppConfig | FileSystem.FileSystem
+> {
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -508,13 +510,13 @@ export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffec
       }
       if (!cacheDirty) return
 
-      const dir = getCacheDir()
+      const dir = yield* configuredCacheDir
       yield* cacheIo('mkdir', fs.makeDirectory(dir, { recursive: true }))
       // Invalid in-memory data is a schema failure, not a recoverable filesystem
       // outcome. Let it escape and keep dirty set.
       const encoded = yield* Schema.encodeUnknownEffect(antigravityCacheSchema)(memCache)
       const payload = JSON.stringify(encoded)
-      yield* writeFileAtomic(getCachePath(), payload, { mode: 0o600 }).pipe(
+      yield* writeFileAtomic(getCachePath(dir), payload, { mode: 0o600 }).pipe(
         // A completed rename attempt clears dirty even when it was rejected; earlier failures stay dirty.
         Effect.tapError(error =>
           Effect.sync(() => {
@@ -1222,8 +1224,8 @@ function isConversationFile(file: string, extensions: readonly string[]): boolea
   return extensions.some(ext => lowerFile.endsWith(ext))
 }
 
-export function isAntigravityStatusLineEventsPath(path: string): boolean {
-  return path === getAntigravityStatusLineEventsPath()
+export function isAntigravityStatusLineEventsPath(path: string, cacheDir: string): boolean {
+  return path === getAntigravityStatusLineEventsPath(cacheDir)
 }
 
 const discoverIo = Effect.fnUntraced(function* <A>(
@@ -1239,7 +1241,7 @@ const discoverIo = Effect.fnUntraced(function* <A>(
 
 export const discoverAntigravitySessionsEffect = Effect.fnUntraced(function* (
   roots?: readonly AntigravityConversationRoot[],
-): Effect.fn.Return<SessionSource[], Error> {
+): Effect.fn.Return<SessionSource[], Error, AppConfig> {
   // The statusline JSONL is a synthetic source only appended for the real
   // default roots, not when a caller passes an explicit (test) root set.
   const includeStatusLineEvents = roots === undefined
@@ -1265,7 +1267,7 @@ export const discoverAntigravitySessionsEffect = Effect.fnUntraced(function* (
   }
 
   if (includeStatusLineEvents) {
-    const statusLinePath = getAntigravityStatusLineEventsPath()
+    const statusLinePath = getAntigravityStatusLineEventsPath(yield* configuredCacheDir)
     const statusLineStat = yield* Effect.result(discoverIo('stat', () => stat(statusLinePath)))
     if (statusLineStat._tag === 'Success' && statusLineStat.success.isFile()) {
       sources.push({
@@ -1456,9 +1458,9 @@ function parseStatusLineCallsStream(
     )
 }
 
-export function shouldReparseAntigravitySource(path: string, cachedTurnCount: number): boolean {
+export function shouldReparseAntigravitySource(path: string, cachedTurnCount: number, cacheDir: string): boolean {
   if (cachedTurnCount === 0) return true
-  return isAntigravityStatusLineEventsPath(path)
+  return isAntigravityStatusLineEventsPath(path, cacheDir)
 }
 
 function sanitizeProject(path: string): string {
@@ -1759,11 +1761,10 @@ function createParser(
   source: SessionSource,
   seenKeys: Set<string>,
   pricing = captureScanPricing(),
-): SessionParser<FileSystem.FileSystem> {
-  const statusLineSource = isAntigravityStatusLineEventsPath(source.path)
+): SessionParser<FileSystem.FileSystem | AppConfig> {
   const parseConversationStream = (
     onUnparsedCall: Effect.Effect<void> = Effect.void,
-  ): Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem> =>
+  ): Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem | AppConfig> =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
@@ -1844,10 +1845,14 @@ function createParser(
       ),
     )
 
-  const parseStream: NonNullable<SessionParser<FileSystem.FileSystem>['parseStream']> = onUnparsedCall =>
-    statusLineSource
-      ? parseStatusLineCallsStream(source, seenKeys, pricing)(onUnparsedCall)
-      : parseConversationStream(onUnparsedCall)
+  const parseStream: SessionParser<FileSystem.FileSystem | AppConfig>['parseStream'] = onUnparsedCall =>
+    Stream.unwrap(
+      Effect.map(configuredCacheDir, cacheDir =>
+        isAntigravityStatusLineEventsPath(source.path, cacheDir)
+          ? parseStatusLineCallsStream(source, seenKeys, pricing)(onUnparsedCall)
+          : parseConversationStream(onUnparsedCall),
+      ),
+    )
 
   return {
     parseStream,
@@ -1874,7 +1879,7 @@ const modelDisplayNames: Record<string, string> = {
   'claude-sonnet-4-6': 'Sonnet 4.6',
 }
 
-export function createAntigravityProvider(): Provider<FileSystem.FileSystem> {
+export function createAntigravityProvider(): Provider<FileSystem.FileSystem | AppConfig> {
   const discover = () => discoverAntigravitySessionsEffect(undefined)
   return {
     name: 'antigravity',
@@ -1895,10 +1900,10 @@ export function createAntigravityProvider(): Provider<FileSystem.FileSystem> {
       seenKeys: Set<string>,
       _dateRange?: DateRange,
       context?: ProviderScanContext,
-    ): SessionParser<FileSystem.FileSystem> {
+    ): SessionParser<FileSystem.FileSystem | AppConfig> {
       return createParser(source, seenKeys, context?.pricing ?? captureScanPricing())
     },
   }
 }
 
-export const antigravity: Provider<FileSystem.FileSystem> = createAntigravityProvider()
+export const antigravity: Provider<FileSystem.FileSystem | AppConfig> = createAntigravityProvider()

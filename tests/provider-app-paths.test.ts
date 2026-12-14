@@ -6,17 +6,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { Effect } from 'effect'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import {
-  type AppPaths,
-  appPaths,
-  type PlatformPaths,
-  type ProviderOverrides,
-} from '../src/infrastructure/config/environment.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
+import type { AppPaths, PlatformPaths, ProviderOverrides } from '../src/infrastructure/config/environment.js'
 import { createCrushProvider, crush, getRegistryPath } from '../src/infrastructure/provider-adapters/crush.js'
 import { createOpenDesignProvider, getOpenDesignDir } from '../src/infrastructure/provider-adapters/open-design.js'
 import { createOpenCodeProvider, opencode } from '../src/infrastructure/provider-adapters/opencode.js'
 import type { Provider } from '../src/infrastructure/provider-adapters/types.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
+import { ambientAppConfig, ambientAppPaths } from './support/app-config.js'
 
 // Provider-home seams (Wave 9 rollout, step 2): `OPENCODE_DATA_DIR` /
 // `XDG_DATA_HOME` / `OPENCODE_DB_PREFIX` and `CRUSH_GLOBAL_DATA` /
@@ -35,7 +32,7 @@ const NO_PLATFORM: PlatformPaths = {
 /** The record the seams receive as their trailing `paths` argument: the ambient
  * snapshot with ONLY the two fields a provider reads replaced. */
 function pathsWith(overrides: ProviderOverrides, platform: PlatformPaths): AppPaths {
-  return { ...appPaths(), overrides, platform }
+  return { ...ambientAppPaths(), overrides, platform }
 }
 
 const isWindows = process.platform === 'win32'
@@ -50,9 +47,9 @@ function platformBranch(localAppData: string | null, xdgDataHome: string | null)
   return join(base, 'crush', 'projects.json')
 }
 
-async function probeRootPath(provider: Provider): Promise<string> {
+async function probeRootPath(provider: Provider<AppConfig>): Promise<string> {
   if (!provider.probeRootsEffect) throw new Error(`${provider.name} does not expose probe roots`)
-  const roots = await Effect.runPromise(provider.probeRootsEffect())
+  const roots = await Effect.runPromise(provider.probeRootsEffect().pipe(Effect.provide(ambientAppConfig)))
   expect(roots).toHaveLength(1)
   return roots[0]!.path
 }
@@ -160,7 +157,7 @@ function makeFixtureDataDir(): string {
 
 /** Session ids out of `<dbPath>:<sessionId>` — split from the right, because a
  *  Windows `dbPath` carries a drive colon. */
-async function discoveredSessions(provider: Provider): Promise<string[]> {
+async function discoveredSessions(provider: Provider<AppConfig>): Promise<string[]> {
   const sources = await discoverProviderSessions(provider)
   return sources.map(source => source.path.slice(source.path.lastIndexOf(':') + 1)).sort()
 }
@@ -291,12 +288,12 @@ describe('getRegistryPath (CRUSH_GLOBAL_DATA / LOCALAPPDATA / XDG_DATA_HOME seam
     expect(emptyBoth).toBe(join('', 'crush', 'projects.json'))
   })
 
-  it('unthreaded resolves exactly what the three process.env reads resolved', () => {
+  it('the ambient record resolves exactly what the three process.env reads resolved', () => {
     const explicit = process.env['CRUSH_GLOBAL_DATA']
     const expected = explicit
       ? join(explicit, 'projects.json')
       : platformBranch(process.env['LOCALAPPDATA'] ?? null, process.env['XDG_DATA_HOME'] ?? null)
-    expect(getRegistryPath()).toBe(expected)
+    expect(getRegistryPath(ambientAppPaths())).toBe(expected)
   })
 
   it('the module singleton and factory still construct with no argument', () => {

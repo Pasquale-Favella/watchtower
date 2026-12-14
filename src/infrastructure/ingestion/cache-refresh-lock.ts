@@ -9,7 +9,7 @@ import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import { join } from 'path'
 
-import { resolveCacheDir } from '@/infrastructure/config/environment.js'
+import { type AppConfig, configuredCacheDir } from '@/infrastructure/config/app-config.js'
 
 const LOCK_FILE = 'session-refresh.lock'
 const TAKEOVER_FILE = `${LOCK_FILE}.takeover`
@@ -165,8 +165,9 @@ function sameObservation(a: Observation, b: Observation): boolean {
 /** Native Effect workflow for the warm cache transaction's cross-process lock. */
 export const acquireCacheRefreshLockEffect = Effect.fn('acquireCacheRefreshLockEffect')(function* (
   options: RefreshLockOptions = {},
-): Effect.fn.Return<RefreshLockOutcome, Error, FileSystem.FileSystem> {
+): Effect.fn.Return<RefreshLockOutcome, Error, AppConfig | FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
+  const cacheDir = options.cacheDir ?? (yield* configuredCacheDir)
   let ownsPermit = false
   const leave = Effect.suspend(() => {
     if (!ownsPermit) return Effect.void
@@ -176,7 +177,6 @@ export const acquireCacheRefreshLockEffect = Effect.fn('acquireCacheRefreshLockE
 
   let acquiredHandle: RefreshLockHandle | undefined
   const acquire: Effect.Effect<RefreshLockOutcome, Error> = Effect.gen(function* () {
-    const cacheDir = options.cacheDir ?? resolveCacheDir()
     const injectedClock = options.clock
     const wallNow = (): Effect.Effect<number> =>
       injectedClock ? Effect.sync(() => injectedClock.wallNow()) : Clock.currentTimeMillis

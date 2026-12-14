@@ -7,6 +7,7 @@ import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { createClineProvider } from '../src/infrastructure/provider-adapters/cline.js'
 import { createIBMBobProvider } from '../src/infrastructure/provider-adapters/ibm-bob.js'
 import { createKiloCodeProvider } from '../src/infrastructure/provider-adapters/kilo-code.js'
@@ -36,7 +37,7 @@ function makeTask(baseDir: string, taskId: string, messages: unknown[], history:
   return taskDir
 }
 
-function nativeDiscovery(provider: Provider): Promise<SessionSource[]> {
+function nativeDiscovery(provider: Provider<AppConfig>): Promise<SessionSource[]> {
   if (!provider.discoverSessionsEffect) throw new Error(`${provider.name} has no native discovery`)
   return Effect.runPromise(provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig)))
 }

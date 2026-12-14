@@ -3,13 +3,38 @@ import * as Layer from 'effect/Layer'
 import * as Redacted from 'effect/Redacted'
 
 import { AppConfig } from '../../src/infrastructure/config/app-config.js'
-import { appPaths } from '../../src/infrastructure/config/environment.js'
+import { type AppPaths, appPathsFromEnv, defaultCacheDir } from '../../src/infrastructure/config/environment.js'
 
 /**
- * `AppConfig` as the db-worker builds it: paths from the installed snapshot, secrets and feature switches from the
- * ambient `ConfigProvider` (the process environment unless a test provides another one).
+ * This process's path record, read from the environment the way a root without main's record reads it (empty strings
+ * kept). Read on each call, so a test that sets an env var before calling sees it.
  */
-export const ambientAppConfig: Layer.Layer<AppConfig> = Layer.suspend(() => AppConfig.layerWithPaths(appPaths()))
+export function ambientAppPaths(): AppPaths {
+  return appPathsFromEnv(name => process.env[name], defaultCacheDir())
+}
+
+/** The ambient record with some fields replaced (`{ cacheDir }`, `{ overrides }`, …). */
+export function appPathsWith(fields: Partial<AppPaths>): AppPaths {
+  return { ...ambientAppPaths(), ...fields }
+}
+
+/**
+ * `AppConfig` as the db-worker builds it: paths from the environment (read when the layer is built), secrets and
+ * feature switches from the ambient `ConfigProvider` (the process environment unless a test provides another one).
+ */
+export const ambientAppConfig: Layer.Layer<AppConfig> = Layer.suspend(() => AppConfig.layerWithPaths(ambientAppPaths()))
+
+/** `AppConfig` whose paths are the ambient record with `fields` replaced; secrets and switches as in `ambientAppConfig`. */
+export function appConfigWithPaths(fields: Partial<AppPaths>): Layer.Layer<AppConfig> {
+  return Layer.suspend(() => AppConfig.layerWithPaths(appPathsWith(fields)))
+}
+
+/** Provides {@link appConfigWithPaths} to an Effect: `effect.pipe(withAppPaths({ cacheDir }))`. */
+export function withAppPaths(
+  fields: Partial<AppPaths>,
+): <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, AppConfig>> {
+  return effect => Effect.provide(effect, appConfigWithPaths(fields))
+}
 
 /** The two values Effect consumers read, as plain test inputs. */
 export interface AppConfigTestValues {
@@ -17,11 +42,11 @@ export interface AppConfigTestValues {
   readonly pricingCacheTtlMs: number
 }
 
-/** A fixed `AppConfig`: the given secret and TTL, the snapshot's paths, no other feature switch. */
+/** A fixed `AppConfig`: the given secret and TTL, the ambient paths, no other feature switch. */
 export function appConfigWithValues(values: AppConfigTestValues): Layer.Layer<AppConfig> {
   return Layer.suspend(() =>
     AppConfig.layerWithValues({
-      paths: appPaths(),
+      paths: ambientAppPaths(),
       secrets: { vercelGatewayApiKey: values.vercelGatewayApiKey },
       features: { pricingCacheTtlMs: values.pricingCacheTtlMs },
     }),

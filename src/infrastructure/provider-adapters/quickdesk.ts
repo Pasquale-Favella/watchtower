@@ -10,20 +10,21 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
 import { blobToText, isSqliteAvailable } from '@/infrastructure/ingestion/sqlite.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import {
   isProviderDatabaseError,
   makeProviderSqlite,
   toError,
 } from '@/infrastructure/provider-adapters/provider-sqlite.js'
-import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   ProbeRoot,
@@ -129,7 +130,7 @@ const decodeSessionRow = Schema.decodeUnknownResult(sessionRowSchema)
 const decodeMessageRow = Schema.decodeUnknownResult(messageRowSchema)
 const decodeToolNameArray = Schema.decodeUnknownResult(Schema.fromJsonString(toolNameArraySchema))
 
-function quickworkHome(override?: string, paths?: AppPaths): string {
+function quickworkHome(override: string | undefined, paths: AppPaths): string {
   return resolve(override || overrideFor(paths, 'QUICKWORK_HOME') || join(homedir(), '.quickwork'))
 }
 
@@ -155,11 +156,15 @@ function ordinaryFailureOr<A>(error: Error, fallback: A): Effect.Effect<A, Error
   return isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(fallback)
 }
 
-const resolveProfileBases = Effect.fnUntraced(function* (
-  quickworkHomeOverride?: string,
-  paths?: AppPaths,
-): Effect.fn.Return<ProfileBase[], Error> {
-  const root = quickworkHome(quickworkHomeOverride, paths)
+/** The Quick home for a factory: its explicit override, else the pinned or configured record's. */
+function resolveQuickworkHome(
+  quickworkHomeOverride: string | undefined,
+  paths: AppPaths | undefined,
+): Effect.Effect<string, never, AppConfig> {
+  return Effect.map(resolveAppPaths(paths), resolved => quickworkHome(quickworkHomeOverride, resolved))
+}
+
+const resolveProfileBases = Effect.fnUntraced(function* (root: string): Effect.fn.Return<ProfileBase[], Error> {
   const profilesPath = join(root, 'profiles.json')
   const profilesContents = yield* scanIo(() => readFile(profilesPath, 'utf8')).pipe(
     Effect.catch(error => ordinaryFailureOr(error, null as string | null)),
@@ -209,12 +214,9 @@ const metricsFiles = Effect.fnUntraced(function* (basePath: string): Effect.fn.R
     .sort()
 })
 
-const discoverSources = Effect.fnUntraced(function* (
-  quickworkHomeOverride?: string,
-  paths?: AppPaths,
-): Effect.fn.Return<SessionSource[], Error> {
+const discoverSources = Effect.fnUntraced(function* (root: string): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
-  for (const base of yield* resolveProfileBases(quickworkHomeOverride, paths)) {
+  for (const base of yield* resolveProfileBases(root)) {
     for (const metricsPath of yield* metricsFiles(base.path)) {
       sources.push({
         path: metricsPath,
@@ -470,12 +472,11 @@ const metricSessionIds = Effect.fnUntraced(function* (
 })
 
 const allMetricSessionIds = Effect.fnUntraced(function* (
-  quickworkHomeOverride: string | undefined,
+  root: string,
   readRecords?: (path: string) => Effect.Effect<MetricsRecord[], Error>,
-  paths?: AppPaths,
 ): Effect.fn.Return<Set<string>, Error> {
   const ids = new Set<string>()
-  for (const base of yield* resolveProfileBases(quickworkHomeOverride, paths)) {
+  for (const base of yield* resolveProfileBases(root)) {
     for (const id of yield* metricSessionIds(base.path, readRecords)) ids.add(id)
   }
   return ids
@@ -597,18 +598,18 @@ function createDatabaseParser(
   source: SessionSource,
   seenKeys: Set<string>,
   pricing: ScanPricing,
-  quickworkHomeOverride?: string,
-  paths?: AppPaths,
-): SessionParser {
-  const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
+  quickworkHomeOverride: string | undefined,
+  paths: AppPaths | undefined,
+): SessionParser<AppConfig> {
+  const parseStream = (): Stream.Stream<ParsedProviderCall, Error, AppConfig> =>
     Stream.unwrap(
       Effect.gen(function* () {
         const scanData = Option.getOrUndefined(yield* Effect.serviceOption(QuickdeskScanReads))
         const basePath = basePathFor(source)
         const snapshot = yield* scanData?.readSnapshot(basePath) ?? loadDatabaseSnapshot(basePath)
         if (!snapshot.canEstimate) return Stream.empty
-        const meteredSessions = yield* scanData?.readMeteredSessions(quickworkHome(quickworkHomeOverride, paths)) ??
-          allMetricSessionIds(quickworkHomeOverride, undefined, paths)
+        const root = yield* resolveQuickworkHome(quickworkHomeOverride, paths)
+        const meteredSessions = yield* scanData?.readMeteredSessions(root) ?? allMetricSessionIds(root)
 
         return Stream.fromIterable(snapshot.sessions.values()).pipe(
           Stream.mapEffect(
@@ -660,10 +661,13 @@ function createDatabaseParser(
   }
 }
 
-export function createQuickdeskProvider(quickworkHomeOverride?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverQuickdeskSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
-    const sources = yield* discoverSources(quickworkHomeOverride, paths)
-    return sources
+export function createQuickdeskProvider(quickworkHomeOverride?: string, paths?: AppPaths): Provider<AppConfig> {
+  const discoverEffect = Effect.fn('discoverQuickdeskSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    return yield* discoverSources(yield* resolveQuickworkHome(quickworkHomeOverride, paths))
   })
 
   return {
@@ -680,8 +684,9 @@ export function createQuickdeskProvider(quickworkHomeOverride?: string, paths?: 
       return toolNameMap[rawTool] ?? rawTool
     },
 
-    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
-      return resolveProfileBases(quickworkHomeOverride, paths).pipe(
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error, AppConfig> {
+      return resolveQuickworkHome(quickworkHomeOverride, paths).pipe(
+        Effect.flatMap(resolveProfileBases),
         Effect.map(bases => bases.map(base => ({ path: base.path, label: base.profile }))),
       )
     },
@@ -693,7 +698,7 @@ export function createQuickdeskProvider(quickworkHomeOverride?: string, paths?: 
       seenKeys: Set<string>,
       _dateRange?: DateRange,
       context?: ProviderScanContext,
-    ): SessionParser {
+    ): SessionParser<AppConfig> {
       const pricing = context?.pricing ?? captureScanPricing()
       return source.sourceId === 'sessions-db' || basename(source.path) === 'sessions.db'
         ? createDatabaseParser(source, seenKeys, pricing, quickworkHomeOverride, paths)

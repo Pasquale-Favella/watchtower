@@ -291,6 +291,7 @@ describe('response body transport participates in the shared retry policy', () =
         refreshPricingNowEffect().pipe(
           Effect.provide(NodeFileSystem.layer),
           Effect.provide(HttpFetch.layerWithFetch(down.fetch)),
+          Effect.provide(appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity })),
           Effect.flip,
         ),
         RETRY_ENVELOPE_MS,

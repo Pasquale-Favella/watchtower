@@ -15,28 +15,31 @@ import {
 } from '../src/infrastructure/ingestion/session-cache.js'
 import { sessionCacheSchema } from '../src/shared/schemas/session-cache.js'
 import { buildFixtureCachedFile } from './fixtures/cached-file.js'
+import { withAppPaths } from './support/app-config.js'
 
-const ORIGINAL_CACHE_DIR = process.env['WATCHTOWER_CACHE_DIR']
 const tempDirs: string[] = []
+/** The cache dir of the running case, handed to the cache Effects as `AppConfig.paths.cacheDir`. */
+let cacheDir = ''
 
 function loadCache() {
-  return Effect.runPromise(loadCacheEffect().pipe(Effect.provide(NodeFileSystem.layer)))
+  return Effect.runPromise(loadCacheEffect().pipe(withAppPaths({ cacheDir }), Effect.provide(NodeFileSystem.layer)))
 }
 
 function saveCache(cache: ReturnType<typeof emptyCache>) {
-  return Effect.runPromise(saveCacheEffect(cache).pipe(Effect.provide(NodeFileSystem.layer)))
+  return Effect.runPromise(
+    saveCacheEffect(cache).pipe(withAppPaths({ cacheDir }), Effect.provide(NodeFileSystem.layer)),
+  )
 }
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-  if (ORIGINAL_CACHE_DIR === undefined) delete process.env['WATCHTOWER_CACHE_DIR']
-  else process.env['WATCHTOWER_CACHE_DIR'] = ORIGINAL_CACHE_DIR
+  cacheDir = ''
 })
 
 function useCacheDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   tempDirs.push(dir)
-  process.env['WATCHTOWER_CACHE_DIR'] = dir
+  cacheDir = dir
   return dir
 }
 
@@ -59,7 +62,7 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
         },
       },
     }
-    writeFileSync(sessionCachePath(), JSON.stringify(cache))
+    writeFileSync(sessionCachePath(cacheDir), JSON.stringify(cache))
 
     const loaded = await loadCache()
     expect(loaded.providers['demo']?.files['/demo.jsonl']?.turns[0]?.userMessage).toBe('Refactor the auth module')
@@ -93,10 +96,10 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
     expect(loaded.providers['demo']?.durable).toBe(false)
     expect(loaded.providers['demo']?.prEvidenceV1).toBe(false)
     expect(loaded.providers['demo']?.files['/demo.jsonl']).not.toHaveProperty('futureFileField')
-    const rewritten = JSON.parse(readFileSync(sessionCachePath(), 'utf8'))
+    const rewritten = JSON.parse(readFileSync(sessionCachePath(cacheDir), 'utf8'))
     expect(rewritten.providers.demo.files['/demo.jsonl']).not.toHaveProperty('futureFileField')
     expect(await saveCache(loaded)).toBe(true)
-    const normalized = JSON.parse(readFileSync(sessionCachePath(), 'utf8'))
+    const normalized = JSON.parse(readFileSync(sessionCachePath(cacheDir), 'utf8'))
     expect(normalized.complete).toBe(false)
     expect(normalized.providers.demo.durable).toBe(false)
     expect(normalized.providers.demo.prEvidenceV1).toBe(false)
@@ -118,7 +121,7 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
         },
       },
     }
-    writeFileSync(sessionCachePath(), JSON.stringify(rawCache))
+    writeFileSync(sessionCachePath(cacheDir), JSON.stringify(rawCache))
     expect(Schema.decodeUnknownResult(sessionCacheSchema)(rawCache)._tag).toBe('Failure')
 
     const loaded = await loadCache()
@@ -195,7 +198,7 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
     const activePath = join(dir, 'active.jsonl')
     const stalePath = join(dir, 'stale-v6.jsonl')
     writeFileSync(
-      sessionCachePath(),
+      sessionCachePath(cacheDir),
       JSON.stringify({
         version: 7,
         providers: {

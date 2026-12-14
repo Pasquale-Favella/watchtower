@@ -8,13 +8,14 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, delimiter, dirname, join, resolve } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -107,7 +108,7 @@ function getDefaultLingTaiHome(options: LingTaiProviderOptions): string {
   return options.defaultHomeOverride ?? join(homedir(), '.lingtai')
 }
 
-function getLingTaiGlobalDir(options: LingTaiProviderOptions, paths?: AppPaths): string {
+function getLingTaiGlobalDir(options: LingTaiProviderOptions, paths: AppPaths): string {
   return options.globalDirOverride ?? overrideFor(paths, 'LINGTAI_TUI_GLOBAL_DIR') ?? join(homedir(), '.lingtai-tui')
 }
 
@@ -233,9 +234,10 @@ function existingDirEffect(path: string): Effect.Effect<string | null, Error> {
 
 const getLingTaiHomesEffect = Effect.fnUntraced(function* (
   options: LingTaiProviderOptions,
-  context?: ProviderScanContext,
-  paths?: AppPaths,
-): Effect.fn.Return<LingTaiHome[], Error> {
+  context: ProviderScanContext | undefined,
+  pinnedPaths: AppPaths | undefined,
+): Effect.fn.Return<LingTaiHome[], Error, AppConfig> {
+  const paths = yield* resolveAppPaths(pinnedPaths)
   const explicit = splitPathList(
     options.lingtaiHomeOverride ?? overrideFor(paths, 'LINGTAI_HOME') ?? overrideFor(paths, 'LINGTAI_TUI_HOME'),
   )

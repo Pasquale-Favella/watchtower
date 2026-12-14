@@ -109,23 +109,24 @@ import { readdir, stat } from 'fs/promises'
 import { homedir, platform } from 'os'
 import { basename, dirname, join, posix, win32 } from 'path'
 
-import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import type { DateRange } from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import {
   MAX_SESSION_FILE_BYTES,
   readSessionFileEffect,
   readSessionLinesStream,
 } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { blobToText, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
-import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -399,7 +400,7 @@ const decodeSessionStoreUsageRow = Schema.decodeUnknownResult(sessionStoreUsageR
 // reader keeps its own `??` / truthy / `isAbsolute` chain, so a `null` from
 // the snapshot produces exactly what `process.env[...] === undefined` did.
 
-export function getCopilotSessionStateDir(override?: string, paths?: AppPaths): string {
+export function getCopilotSessionStateDir(override: string | undefined, paths: AppPaths): string {
   return (
     override ??
     overrideFor(paths, 'WATCHTOWER_COPILOT_SESSION_STATE_DIR') ??
@@ -437,12 +438,12 @@ export function getCopilotSessionStateDir(override?: string, paths?: AppPaths): 
  * never run the Copilot CLI, and the case that must leave every other Copilot
  * source byte-for-byte unchanged.
  */
-export function getCopilotSessionStoreDbPath(sessionStateDir?: string, paths?: AppPaths): string | null {
+export function getCopilotSessionStoreDbPath(sessionStateDir: string | undefined, paths: AppPaths): string | null {
   const candidate = getCopilotSessionStoreDbCandidate(sessionStateDir, paths)
   return existsSync(candidate) ? candidate : null
 }
 
-function getCopilotSessionStoreDbCandidate(sessionStateDir?: string, paths?: AppPaths): string {
+function getCopilotSessionStoreDbCandidate(sessionStateDir: string | undefined, paths: AppPaths): string {
   const override = overrideFor(paths, 'WATCHTOWER_COPILOT_SESSION_STORE_DB')
   // The store sits beside `session-state/` in the CLI home, so the registered
   // session-state override doubles as a way to move the whole CLI root. The
@@ -461,11 +462,11 @@ function getCopilotSessionStoreDbCandidate(sessionStateDir?: string, paths?: App
  *   2. Platform-specific default VS Code global storage path
  *   3. VSCodium variant paths
  */
-export function getAgentTracesDbPath(paths?: AppPaths): string | null {
+export function getAgentTracesDbPath(paths: AppPaths): string | null {
   return getAgentTracesDbCandidates(paths).find(candidate => existsSync(candidate)) ?? null
 }
 
-function getAgentTracesDbCandidates(paths?: AppPaths): string[] {
+function getAgentTracesDbCandidates(paths: AppPaths): string[] {
   // Allow explicit override
   const envOverride = overrideFor(paths, 'WATCHTOWER_COPILOT_OTEL_DB')
   if (envOverride) {
@@ -547,7 +548,7 @@ function getAgentTracesDbCandidates(paths?: AppPaths): string[] {
  * Ultimate, `intellij` for the community edition) containing
  * chat-agent-sessions/, chat-sessions/, and chat-edit-sessions/.
  */
-export function getJetBrainsCopilotRoot(override?: string, paths?: AppPaths): string {
+export function getJetBrainsCopilotRoot(override: string | undefined, paths: AppPaths): string {
   const envOverride = override ?? overrideFor(paths, 'WATCHTOWER_COPILOT_JETBRAINS_DIR')
   if (envOverride) return envOverride
 
@@ -4004,16 +4005,16 @@ export function createCopilotProvider(
    * single-dir override (useful for tests). Otherwise all platform-default VS
    * Code variant paths are returned.
    */
-  function getWsDirs(): string[] {
+  function getWsDirs(resolved: AppPaths): string[] {
     if (workspaceStorageDir !== undefined) return [workspaceStorageDir]
-    const envDir = overrideFor(paths, 'WATCHTOWER_COPILOT_WS_STORAGE_DIR')
+    const envDir = overrideFor(resolved, 'WATCHTOWER_COPILOT_WS_STORAGE_DIR')
     if (envDir) return [envDir]
     return getVSCodeWorkspaceStorageDirs(homedir(), platform())
   }
 
-  function getGlobalDirs(): string[] {
+  function getGlobalDirs(resolved: AppPaths): string[] {
     if (globalStorageDir !== undefined) return [globalStorageDir]
-    const envDir = overrideFor(paths, 'WATCHTOWER_COPILOT_GLOBAL_STORAGE_DIR')
+    const envDir = overrideFor(resolved, 'WATCHTOWER_COPILOT_GLOBAL_STORAGE_DIR')
     if (envDir) return [envDir]
     return getVSCodeGlobalStorageDirs(homedir(), platform())
   }
@@ -4025,21 +4026,26 @@ export function createCopilotProvider(
    * override set after module load is respected, and derived from the CLI home
    * so the one session-state seam redirects both roots.
    */
-  function getSessionStorePath(): string {
-    return getCopilotSessionStoreDbCandidate(sessionStateDir, paths)
+  function getSessionStorePath(resolved: AppPaths): string {
+    return getCopilotSessionStoreDbCandidate(sessionStateDir, resolved)
   }
 
-  const discoverEffect = Effect.fn('discoverCopilotSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
+  const discoverEffect = Effect.fn('discoverCopilotSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
     const sources: SessionSource[] = []
+    const resolved = yield* resolveAppPaths(paths)
 
     // Store first: its parser populates covered session/model keys before events.jsonl rollups.
-    sources.push(...(yield* discoverSessionStoreSessions(getSessionStorePath())))
+    sources.push(...(yield* discoverSessionStoreSessions(getSessionStorePath(resolved))))
 
     // OTel carries richer token data and takes precedence over chat journals.
-    const disableOtel = overrideFor(paths, 'WATCHTOWER_COPILOT_DISABLE_OTEL') === '1'
+    const disableOtel = overrideFor(resolved, 'WATCHTOWER_COPILOT_DISABLE_OTEL') === '1'
     let discoveredOtel = false
     if (!disableOtel) {
-      const dbPath = yield* findExistingFile(getAgentTracesDbCandidates(paths))
+      const dbPath = yield* findExistingFile(getAgentTracesDbCandidates(resolved))
       if (dbPath) {
         const otelSources = yield* discoverOtelSessions(dbPath)
         discoveredOtel = otelSources.length > 0
@@ -4047,13 +4053,15 @@ export function createCopilotProvider(
       }
     }
 
-    sources.push(...(yield* discoverJsonlSessions(getCopilotSessionStateDir(sessionStateDir, paths), localSessionIds)))
+    sources.push(
+      ...(yield* discoverJsonlSessions(getCopilotSessionStateDir(sessionStateDir, resolved), localSessionIds)),
+    )
     if (!discoveredOtel) {
-      sources.push(...(yield* discoverWorkspaceChatSessions(getWsDirs())))
-      sources.push(...(yield* discoverEmptyWindowChatSessions(getGlobalDirs())))
+      sources.push(...(yield* discoverWorkspaceChatSessions(getWsDirs(resolved))))
+      sources.push(...(yield* discoverEmptyWindowChatSessions(getGlobalDirs(resolved))))
     }
-    sources.push(...(yield* discoverTranscriptSessions(getWsDirs())))
-    sources.push(...(yield* discoverJetBrainsSessions(getJetBrainsCopilotRoot(jetbrainsDir, paths))))
+    sources.push(...(yield* discoverTranscriptSessions(getWsDirs(resolved))))
+    sources.push(...(yield* discoverJetBrainsSessions(getJetBrainsCopilotRoot(jetbrainsDir, resolved))))
     return sources
   })
 

@@ -6,14 +6,15 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
-import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
-import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
+import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
+import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -120,7 +121,7 @@ function warpDbPath(bundleId: string): string {
   )
 }
 
-function getDbCandidates(dbPathOverride?: string, paths?: AppPaths): string[] {
+function getDbCandidates(dbPathOverride: string | undefined, paths: AppPaths): string[] {
   if (dbPathOverride) return [dbPathOverride]
   const configuredPath = overrideFor(paths, 'WARP_DB_PATH')
   if (configuredPath) return [configuredPath]
@@ -598,10 +599,11 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 const discoverSessionsEffect = Effect.fn('discoverWarpSessions')(function* (
-  dbPathOverride?: string,
-  paths?: AppPaths,
-): Effect.fn.Return<SessionSource[], Error> {
+  dbPathOverride: string | undefined,
+  pinnedPaths: AppPaths | undefined,
+): Effect.fn.Return<SessionSource[], Error, AppConfig> {
   const sessions: SessionSource[] = []
+  const paths = yield* resolveAppPaths(pinnedPaths)
   for (const candidate of getDbCandidates(dbPathOverride, paths)) {
     sessions.push(...(yield* discoverFromDb(candidate)))
   }

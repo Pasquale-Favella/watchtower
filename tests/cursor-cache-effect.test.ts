@@ -126,7 +126,7 @@ afterEach(() => {
 describe('Cursor cache native Effects', () => {
   it('writes atomically and reads a schema-validated matching v6 cache', async () => {
     const expected = [call()]
-    await run(Effect.scoped(writeCachedResultsEffect(dbPath, expected, '2026-04-01T00:00:00.000Z')))
+    await run(Effect.scoped(writeCachedResultsEffect(dbPath, expected, '2026-04-01T00:00:00.000Z', false)))
 
     const actual = await run(readCachedResultsEffect(dbPath, '2026-06-01T00:00:00.000Z'))
 
@@ -136,7 +136,7 @@ describe('Cursor cache native Effects', () => {
   })
 
   it('keeps the cache floor and database fingerprint checks', async () => {
-    await run(Effect.scoped(writeCachedResultsEffect(dbPath, [call()], '2026-06-01T00:00:00.000Z')))
+    await run(Effect.scoped(writeCachedResultsEffect(dbPath, [call()], '2026-06-01T00:00:00.000Z', false)))
     expect(await run(readCachedResultsEffect(dbPath, '2026-04-01T00:00:00.000Z'))).toBeNull()
 
     writeFileSync(dbPath, 'cursor database changed')
@@ -145,7 +145,7 @@ describe('Cursor cache native Effects', () => {
 
   it('removes an owned temporary file after write failure', async () => {
     hooks.failWrite = true
-    await run(Effect.scoped(writeCachedResultsEffect(dbPath, [call()], '2026-04-01T00:00:00.000Z')))
+    await run(Effect.scoped(writeCachedResultsEffect(dbPath, [call()], '2026-04-01T00:00:00.000Z', false)))
 
     expect(readdirSync(join(root, '.cache', 'watchtower'))).toEqual([])
   })
@@ -168,9 +168,9 @@ describe('Cursor cache native Effects', () => {
   it('retains the previous cache and removes a partially written temporary file', async () => {
     const previous = [call()]
     const floor = '2026-04-01T00:00:00.000Z'
-    await run(Effect.scoped(writeCachedResultsEffect(dbPath, previous, floor)))
+    await run(Effect.scoped(writeCachedResultsEffect(dbPath, previous, floor, false)))
     hooks.failPartialWrite = true
-    await run(Effect.scoped(writeCachedResultsEffect(dbPath, [{ ...call(), costUSD: 1 }], floor)))
+    await run(Effect.scoped(writeCachedResultsEffect(dbPath, [{ ...call(), costUSD: 1 }], floor, false)))
 
     expect(hooks.renameCalls).toBe(1)
     expect(await run(readCachedResultsEffect(dbPath, floor))).toEqual(previous)
@@ -180,9 +180,9 @@ describe('Cursor cache native Effects', () => {
   it('retains the previous cache and removes the staged file after rename failure', async () => {
     const previous = [call()]
     const floor = '2026-04-01T00:00:00.000Z'
-    await run(Effect.scoped(writeCachedResultsEffect(dbPath, previous, floor)))
+    await run(Effect.scoped(writeCachedResultsEffect(dbPath, previous, floor, false)))
     hooks.failRename = true
-    await run(Effect.scoped(writeCachedResultsEffect(dbPath, [{ ...call(), costUSD: 1 }], floor)))
+    await run(Effect.scoped(writeCachedResultsEffect(dbPath, [{ ...call(), costUSD: 1 }], floor, false)))
 
     expect(await run(readCachedResultsEffect(dbPath, floor))).toEqual(previous)
     expect(readdirSync(join(root, '.cache', 'watchtower'))).toEqual(['cursor-results.json'])

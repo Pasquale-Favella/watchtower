@@ -5,18 +5,19 @@ import * as Stream from 'effect/Stream'
 import { readdir } from 'fs/promises'
 import { join } from 'path'
 
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import {
   blobToText,
   isSqliteAvailable,
   isSqliteBusyError,
   type SqliteDatabase,
 } from '@/infrastructure/ingestion/sqlite.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { makeProviderSqlite, tableIsReadable, toError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import {
   buildAssistantCallResult,
@@ -717,16 +718,12 @@ export const OPENCODE_FAMILY_2X: SqliteGeneration = {
 }
 
 /// The shared reader, parameterized by whichever tools the family covers — so
-/// the AppPaths seam is ONE trailing slot for the whole family, not one per
-/// tool: `paths` is the binding seam convention from `env.ts` (one optional
-/// trailing param, always last, read only your own key out of it). The reader
-/// reads exactly one key, `WATCHTOWER_VERBOSE`, and only through it — the
-/// notice below is the reader's sole env consumer, and it was the last direct
-/// `process.env` read left in this file.
+/// the AppPaths seam is ONE slot for the whole family, not one per tool. The
+/// reader reads exactly one key, `WATCHTOWER_VERBOSE`, and only through it —
+/// the notice below is the reader's sole env consumer.
 ///
-/// A caller with no seam to thread (`kilo-code.ts` today) omits it and resolves
-/// `appPaths()`, which reads the same ambient value the bare read did — so
-/// omitting the argument is behavior-preserving, not a silent opt-out.
+/// `paths` is the record the factory was pinned to, if any; without one the
+/// stream reads this isolate's `AppConfig.paths` when it runs.
 export function createSqliteSessionParser(
   source: SessionSource,
   seenKeys: Set<string>,
@@ -734,17 +731,18 @@ export function createSqliteSessionParser(
   paths?: AppPaths,
   pricing?: ScanPricing,
   context?: ProviderScanContext,
-): SessionParser {
+): SessionParser<AppConfig> {
   const activePricing = context?.pricing ?? pricing ?? captureScanPricing(paths)
   const segments = source.path.split(':')
   const sessionId = segments[segments.length - 1]!
   const dbPath = segments.slice(0, -1).join(':')
   const sqlite = makeProviderSqlite(config.providerName)
 
-  const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
+  const parseStream: SessionParser<AppConfig>['parseStream'] = onUnparsedCall =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
+          const verbose = overrideFor(yield* resolveAppPaths(paths), 'WATCHTOWER_VERBOSE') === '1'
           if (!isSqliteAvailable()) {
             reportProviderIssue(config.displayName, 'sqlite-unavailable')
             return Stream.empty
@@ -931,7 +929,7 @@ export function createSqliteSessionParser(
                   }
                 }
               }
-              if (yieldCount === 0 && overrideFor(paths, 'WATCHTOWER_VERBOSE') === '1') {
+              if (yieldCount === 0 && verbose) {
                 process.stderr.write(
                   `watchtower: ${config.displayName} session has ${initialized.messages.length} messages ` +
                     `(${parseFailCount} unparseable, ${roleSkipCount} non-user/assistant roles) ` +

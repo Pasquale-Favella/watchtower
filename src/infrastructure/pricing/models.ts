@@ -28,8 +28,8 @@ import {
   normalizeProxyPath as normalizeProxyPathPure,
   type ProxyPathConfig,
 } from '@/core/domain/sessions/proxy-paths.js'
-import { AppConfig } from '@/infrastructure/config/app-config.js'
-import { type AppPaths, resolveCacheDir } from '@/infrastructure/config/environment.js'
+import { AppConfig, configuredCacheDir } from '@/infrastructure/config/app-config.js'
+import type { AppPaths } from '@/infrastructure/config/environment.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { DEFAULT_FETCH_TIMEOUT_MS, fetchJsonWithRetry, HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import snapshotData from '@/infrastructure/pricing/data/litellm-snapshot.json'
@@ -48,9 +48,10 @@ export function calculateRepricedCost(
   catalogue: PricingCatalogue,
   config: PricingConfigLookup,
   call: RepricedCall,
+  paths?: AppPaths,
 ): number {
   const result = calculateRepricedCostResult(catalogue, config, call)
-  if (!result.priced) warnAboutUnknownModel(call.effectiveModel)
+  if (!result.priced) warnAboutUnknownModel(call.effectiveModel, paths)
   return result.cost
 }
 
@@ -259,17 +260,10 @@ const fallbackCosts: Map<string, ModelCosts> = (() => {
 let pricingCache: Map<string, ModelCosts> = applyBuiltinPriceOverrides(loadSnapshot())
 let capturedPricingCatalogue: PricingCatalogue | null = null
 
-// The pricing cache directory is ALREADY the AppPaths cache-dir seam:
-// `resolveCacheDir()` resolves `AppPaths.cacheDir` (boot-initialized) →
-// `process.env['WATCHTOWER_CACHE_DIR']` → `~/.cache/watchtower`, so there is no
-// `process.env` read to migrate here and no `paths` parameter to add. Anything
-// that wants a threaded record reads `AppPaths.cacheDir` from it.
-function getCacheDir(): string {
-  return resolveCacheDir()
-}
-
-function getCachePath(): string {
-  return join(getCacheDir(), 'litellm-pricing.json')
+// The pricing cache lives in `AppConfig.paths.cacheDir` (`WATCHTOWER_CACHE_DIR`,
+// else the root's default); the Effects below read it from the service.
+function getCachePath(cacheDir: string): string {
+  return join(cacheDir, 'litellm-pricing.json')
 }
 
 /// Clamp a per-token rate to a sane non-negative value. Defense in depth
@@ -910,8 +904,10 @@ export function captureModelPricingCatalogue(): PricingCatalogue {
 }
 
 /** Capture both pricing and local-savings mappings before parser IO begins.
- * Production scans call this once after loading pricing. Remove standalone
- * parser and ingest defaults when their direct callers supply that capture. */
+ * Production scans call this once after loading pricing, with the scan's
+ * `AppConfig.paths` (it gates the verbose unpriced-model notice). Standalone
+ * parser and ingest defaults call it without a record, so they report nothing;
+ * remove them when their direct callers supply that capture. */
 export function captureScanPricing(paths?: AppPaths): ScanPricing {
   return createScanPricing(captureModelPricingCatalogue(), captureLocalModelSavings(), model =>
     warnAboutUnknownModel(model, paths),
@@ -956,9 +952,7 @@ export function getShortModelName(model: string): string {
 // Same contracts as the Promise adapters above, with the network entering
 // through the `HttpFetch` service (Effect Clock timeout, fiber interruption
 // aborts the underlying fetch) and filesystem cache access through the shared
-// `FileSystem` service. `resolveCacheDir()` resolves `AppPaths.cacheDir` →
-// `WATCHTOWER_CACHE_DIR` → the homedir default, so the cache location needs no
-// `paths` parameter here.
+// `FileSystem` service. The cache location is `AppConfig.paths.cacheDir`.
 // Pure pricing math stays plain TypeScript. Both effects write through to the
 // live cache; its captured catalogue is invalidated and rebuilt on next use.
 
@@ -1005,7 +999,8 @@ const loadCachedPricingEffect = Effect.fn('loadCachedPricingEffect')(function* (
   AppConfig | FileSystem.FileSystem
 > {
   const fs = yield* FileSystem.FileSystem
-  const raw = yield* Effect.uninterruptible(fs.readFileString(getCachePath(), 'utf-8')).pipe(
+  const cachePath = getCachePath(yield* configuredCacheDir)
+  const raw = yield* Effect.uninterruptible(fs.readFileString(cachePath, 'utf-8')).pipe(
     Effect.orElseSucceed(() => null),
   )
   if (raw === null) {
@@ -1018,7 +1013,7 @@ const loadCachedPricingEffect = Effect.fn('loadCachedPricingEffect')(function* (
 
 const fetchAndCachePricingEffect = Effect.fn('fetchAndCachePricingEffect')(function* (
   timeoutMs?: number,
-): Effect.fn.Return<Map<string, ModelCosts>, PricingRefreshError, HttpFetch | FileSystem.FileSystem> {
+): Effect.fn.Return<Map<string, ModelCosts>, PricingRefreshError, HttpFetch | AppConfig | FileSystem.FileSystem> {
   // Bounded transient retry (F15/A1), applied BEFORE the `mapError` so the
   // schedule sees the raw `HttpFetchError` and its `reason`. Without it a blip
   // sent the whole refresh to the on-disk cache for its full TTL. The non-2xx
@@ -1084,9 +1079,10 @@ const fetchAndCachePricingEffect = Effect.fn('fetchAndCachePricingEffect')(funct
   const cacheError = (cause: unknown) =>
     new PricingRefreshError({ reason: 'cache', message: describeErrorCause(cause) })
   const fs = yield* FileSystem.FileSystem
-  yield* Effect.uninterruptible(fs.makeDirectory(getCacheDir(), { recursive: true })).pipe(Effect.mapError(cacheError))
+  const cacheDir = yield* configuredCacheDir
+  yield* Effect.uninterruptible(fs.makeDirectory(cacheDir, { recursive: true })).pipe(Effect.mapError(cacheError))
   const timestamp = yield* Clock.currentTimeMillis
-  yield* writeFileAtomic(getCachePath(), JSON.stringify({ timestamp, data: Object.fromEntries(pricing) })).pipe(
+  yield* writeFileAtomic(getCachePath(cacheDir), JSON.stringify({ timestamp, data: Object.fromEntries(pricing) })).pipe(
     Effect.mapError(cacheError),
   )
   return pricing
@@ -1119,7 +1115,7 @@ export const loadPricingEffect = Effect.fn('loadPricingEffect')(function* (
  */
 export const refreshPricingNowEffect = Effect.fn('refreshPricingNowEffect')(function* (
   options: PricingEffectOptions = {},
-): Effect.fn.Return<void, PricingRefreshError, HttpFetch | FileSystem.FileSystem> {
+): Effect.fn.Return<void, PricingRefreshError, HttpFetch | AppConfig | FileSystem.FileSystem> {
   const pricing = yield* fetchAndCachePricingEffect(options.timeoutMs)
   yield* Effect.sync(() => writeThroughPricingCache(pricing))
 })

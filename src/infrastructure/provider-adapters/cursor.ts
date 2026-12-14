@@ -10,12 +10,13 @@ import { existsSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 
-import { parsedProviderCallSchema } from '@/shared/schemas/providers.js'
-import { type AppPaths, readOptionalEnv } from '@/infrastructure/config/environment.js'
+import type { DateRange } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, readOptionalEnv } from '@/infrastructure/config/environment.js'
 import { readCachedResultsEffect, writeCachedResultsEffect } from '@/infrastructure/ingestion/cursor-cache.js'
 import { fileErrorCode, queueLogRecord, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import {
   blobToText,
@@ -23,9 +24,8 @@ import {
   isSqliteBusyError,
   type SqliteDatabase,
 } from '@/infrastructure/ingestion/sqlite.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
-import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -33,6 +33,7 @@ import type {
   SessionParser,
   SessionSource,
 } from '@/infrastructure/provider-adapters/types.js'
+import { parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 
 /** Matches cli-date.ts "all" period cap (6 months). */
 const CURSOR_MAX_LOOKBACK_MONTHS = 6
@@ -1174,14 +1175,14 @@ function emitCursorCalls(
 function createParser(
   source: SessionSource,
   seenKeys: Set<string>,
-  dateRange?: DateRange,
-  paths?: AppPaths,
-  pricing = captureScanPricing(),
-): SessionParser<FileSystem.FileSystem> {
+  dateRange: DateRange | undefined,
+  paths: AppPaths | undefined,
+  pricing = captureScanPricing(paths),
+): SessionParser<FileSystem.FileSystem | AppConfig> {
   const { dbPath, workspaceTag } = decodeSourcePath(source.path)
   const workspacePath = workspaceFsPath(workspaceTag)
 
-  const parseStream: NonNullable<SessionParser<FileSystem.FileSystem>['parseStream']> = () =>
+  const parseStream: SessionParser<FileSystem.FileSystem | AppConfig>['parseStream'] = () =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
@@ -1273,7 +1274,11 @@ function createParser(
           )
           return Stream.concat(
             publicCalls,
-            Stream.fromEffectDrain(writeCachedResultsEffect(dbPath, cacheCalls, timeFloor, paths?.suppressCacheWrites)),
+            Stream.fromEffectDrain(
+              Effect.flatMap(resolveAppPaths(paths), resolved =>
+                writeCachedResultsEffect(dbPath, cacheCalls, timeFloor, resolved.suppressCacheWrites),
+              ),
+            ),
           )
         }),
       ),
@@ -1310,7 +1315,10 @@ const discoverCursorSessionsEffect = Effect.fn('discoverCursorSessions')(functio
   return sources
 })
 
-export function createCursorProvider(dbPathOverride?: string, paths?: AppPaths): Provider<FileSystem.FileSystem> {
+export function createCursorProvider(
+  dbPathOverride?: string,
+  paths?: AppPaths,
+): Provider<FileSystem.FileSystem | AppConfig> {
   return {
     name: 'cursor',
     displayName: 'Cursor',
@@ -1330,8 +1338,8 @@ export function createCursorProvider(dbPathOverride?: string, paths?: AppPaths):
       seenKeys: Set<string>,
       dateRange?: DateRange,
       context?: ProviderScanContext,
-    ): SessionParser<FileSystem.FileSystem> {
-      return createParser(source, seenKeys, dateRange, paths, context?.pricing ?? captureScanPricing())
+    ): SessionParser<FileSystem.FileSystem | AppConfig> {
+      return createParser(source, seenKeys, dateRange, paths, context?.pricing ?? captureScanPricing(paths))
     },
   }
 }

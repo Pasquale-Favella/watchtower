@@ -44,7 +44,6 @@ import { ExportFiles } from '../src/core/ports/export-files.js'
 import { GatewayReports } from '../src/core/ports/gateway-reports.js'
 import { CommandRunner } from '../src/core/ports/process.js'
 import { AppConfig } from '../src/infrastructure/config/app-config.js'
-import { appPaths } from '../src/infrastructure/config/environment.js'
 import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { OperationalLog, type OperationalLogSink } from '../src/infrastructure/logging/operational-log.js'
 import { NodePlatformLive } from '../src/infrastructure/platform/platform-live.js'
@@ -58,7 +57,7 @@ import {
 } from '../src/infrastructure/runtime/engine-runtime.js'
 import { LedgerConfig, LedgerIngest, LedgerQueries } from '../src/infrastructure/sqlite/ledger-repository.js'
 import { DbWorkerContext } from '../src/platform/electron/workers/context.js'
-import { appConfigWithValues } from './support/app-config.js'
+import { ambientAppPaths, appConfigWithValues } from './support/app-config.js'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -159,7 +158,7 @@ describe('WorkerLive: AppConfig is constructed once per worker lifetime', () => 
         Effect.sync(() => {
           builds.push('env')
           return AppConfig.of({
-            paths: appPaths(),
+            paths: ambientAppPaths(),
             secrets: { vercelGatewayApiKey: Redacted.make('root-test-key') },
             features: { pricingCacheTtlMs: Infinity },
           })
@@ -199,7 +198,7 @@ describe('WorkerLive: AppConfig is constructed once per worker lifetime', () => 
       Effect.sync(() => {
         builds += 1
         return AppConfig.of({
-          paths: appPaths(),
+          paths: ambientAppPaths(),
           secrets: { vercelGatewayApiKey: null },
           features: { pricingCacheTtlMs: Infinity },
         })

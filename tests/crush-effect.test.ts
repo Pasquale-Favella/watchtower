@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 
-import { ambientAppConfig } from './support/app-config.js'
+import { ambientAppConfig, ambientAppPaths } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 const hooks = vi.hoisted(() => ({
@@ -44,7 +44,6 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { appPaths } from '../src/infrastructure/config/environment.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import { setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createCrushProvider } from '../src/infrastructure/provider-adapters/crush.js'
@@ -119,7 +118,7 @@ function writeRegistry(entries: unknown, name = 'projects.json'): string {
 }
 
 function pathsAt(registryRoot: string) {
-  const paths = appPaths()
+  const paths = ambientAppPaths()
   return { ...paths, overrides: { ...paths.overrides, CRUSH_GLOBAL_DATA: registryRoot } }
 }
 

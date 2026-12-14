@@ -7,6 +7,7 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, delimiter as pathDelimiter, join, resolve } from 'path'
 
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { getShortModelName } from '@/infrastructure/pricing/models.js'
@@ -100,8 +101,9 @@ function readClaudeFile(path: string): Effect.Effect<string, Error> {
 
 export const getClaudeConfigDirsEffect = Effect.fnUntraced(function* (
   context?: ProviderScanContext,
-  paths?: AppPaths,
-): Effect.fn.Return<string[], Error> {
+  pinnedPaths?: AppPaths,
+): Effect.fn.Return<string[], Error, AppConfig> {
+  const paths = yield* resolveAppPaths(pinnedPaths)
   const multi = overrideFor(paths, 'CLAUDE_CONFIG_DIRS')
   if (multi !== undefined && multi !== '') {
     const dirs = multi
@@ -133,7 +135,7 @@ export const getClaudeConfigDirsEffect = Effect.fnUntraced(function* (
 
 const discoverClaudeConfigSourcesEffect = Effect.fnUntraced(function* (
   context?: ProviderScanContext,
-): Effect.fn.Return<ClaudeConfigSource[], Error> {
+): Effect.fn.Return<ClaudeConfigSource[], Error, AppConfig> {
   const dirs = yield* getClaudeConfigDirsEffect(context)
   return makeUniqueLabels(
     dirs.map(path => ({
@@ -153,7 +155,7 @@ function cacheDesktopSessionsDirs(key: string, candidates: string[]): string[] {
   return [...dirs]
 }
 
-export function getDesktopSessionsDirs(paths?: AppPaths): string[] {
+export function getDesktopSessionsDirs(paths: AppPaths): string[] {
   const override = overrideFor(paths, 'WATCHTOWER_DESKTOP_SESSIONS_DIR')
   // `appDataInput` / `localAppDataInput` are `string | null` on the snapshot
   // ("null means unset"), so both normalization sites below stay byte-identical
@@ -308,7 +310,7 @@ const resolveCoworkSpaceNameEffect = Effect.fnUntraced(function* (
 
 const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
   context?: ProviderScanContext,
-): Effect.fn.Return<SessionSource[], Error> {
+): Effect.fn.Return<SessionSource[], Error, AppConfig> {
   const sources: SessionSource[] = []
   const seenProjectDirs = new Set<string>()
   const configSources = yield* discoverClaudeConfigSourcesEffect(context)
@@ -353,13 +355,14 @@ const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
   // misconfiguration: a Windows user typing `:` (POSIX delimiter) when
   // the platform expects `;`, which produces a single bogus path that
   // silently resolves to nothing on disk.
-  const explicitMulti = overrideFor(undefined, 'CLAUDE_CONFIG_DIRS')
+  const paths = yield* resolveAppPaths(undefined)
+  const explicitMulti = overrideFor(paths, 'CLAUDE_CONFIG_DIRS')
   if (!anyDirReadable && explicitMulti !== undefined && explicitMulti !== '' && configSources.length > 0) {
     // User-configured paths never reach any output — provider + code only.
     yield* Effect.sync(() => reportProviderIssue('claude', 'config-unreadable'))
   }
 
-  for (const desktopBase of getDesktopSessionsDirs()) {
+  for (const desktopBase of getDesktopSessionsDirs(paths)) {
     const desktopDirs = yield* findDesktopProjectDirsEffect(desktopBase)
     const sep = desktopBase.includes('\\') ? '\\' : '/'
     // Desktop / Cowork sessions belong to no CLAUDE_CONFIG_DIR. Tag them with a
@@ -428,10 +431,10 @@ export const claude: DiscoverableProvider = {
   // Each config dir's `projects/` subdir is what discoverSessions readdir's,
   // plus the Claude Desktop sessions base. Resolved via the same helpers so a
   // CLAUDE_CONFIG_DIR(S) override is reflected exactly.
-  probeRootsEffect: Effect.fnUntraced(function* (): Effect.fn.Return<ProbeRoot[], Error> {
+  probeRootsEffect: Effect.fnUntraced(function* (): Effect.fn.Return<ProbeRoot[], Error, AppConfig> {
     const dirs = yield* getClaudeConfigDirsEffect()
     const roots: ProbeRoot[] = dirs.map(dir => ({ path: join(dir, 'projects'), label: 'projects' }))
-    roots.push(...getDesktopSessionsDirs().map(path => ({ path, label: 'desktop' })))
+    roots.push(...getDesktopSessionsDirs(yield* resolveAppPaths(undefined)).map(path => ({ path, label: 'desktop' })))
     return roots
   }),
 

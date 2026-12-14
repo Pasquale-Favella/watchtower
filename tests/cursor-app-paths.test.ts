@@ -7,11 +7,13 @@ import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import { Effect, FileSystem, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type AppPaths, appPaths } from '../src/infrastructure/config/environment.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
+import type { AppPaths } from '../src/infrastructure/config/environment.js'
 import { writeCachedResultsEffect } from '../src/infrastructure/ingestion/cursor-cache.js'
 import { createCursorProvider } from '../src/infrastructure/provider-adapters/cursor.js'
 import type { ParsedProviderCall, Provider } from '../src/infrastructure/provider-adapters/types.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
+import { ambientAppConfig, ambientAppPaths } from './support/app-config.js'
 
 const state = vi.hoisted(() => ({ fsCalls: [] as string[], home: '' }))
 const { fsCalls } = state
@@ -25,7 +27,7 @@ const ENV_SUPPRESSES = Boolean(process.env['WATCHTOWER_SUPPRESS_CACHE_WRITES'])
 let root = ''
 
 function snapshotOf(suppressCacheWrites: boolean): AppPaths {
-  return { ...appPaths(), suppressCacheWrites }
+  return { ...ambientAppPaths(), suppressCacheWrites }
 }
 
 function observedFileSystem(fs: FileSystem.FileSystem): FileSystem.FileSystem {
@@ -91,7 +93,7 @@ function cursorDb(): string {
   return dbPath
 }
 
-async function parseAll(provider: Provider<FileSystem.FileSystem>): Promise<ParsedProviderCall[]> {
+async function parseAll(provider: Provider<FileSystem.FileSystem | AppConfig>): Promise<ParsedProviderCall[]> {
   const fs = observedFileSystem(
     await Effect.runPromise(FileSystem.FileSystem.pipe(Effect.provide(NodeFileSystem.layer))),
   )
@@ -99,7 +101,9 @@ async function parseAll(provider: Provider<FileSystem.FileSystem>): Promise<Pars
   for (const source of await discoverProviderSessions(provider)) {
     const stream = provider.createSessionParser(source, new Set()).parseStream()
     if (!stream) continue
-    for await (const call of Stream.toAsyncIterable(stream.pipe(Stream.provideService(FileSystem.FileSystem, fs))))
+    for await (const call of Stream.toAsyncIterable(
+      stream.pipe(Stream.provideService(FileSystem.FileSystem, fs), Stream.provide(ambientAppConfig)),
+    ))
       calls.push(call)
   }
   return calls
@@ -128,19 +132,11 @@ describe('Cursor cache suppress-writes seam', () => {
     expect(wroteCache()).toBe(true)
   })
 
-  it('uses the current process environment when no override is supplied', async () => {
-    await runWithFileSystem(Effect.scoped(writeCachedResultsEffect(emptyDb(), [], FLOOR)))
+  it('the ambient AppPaths record carries the process environment suppression value', async () => {
+    const ambient = ambientAppPaths()
+    expect(ambient.suppressCacheWrites).toBe(ENV_SUPPRESSES)
+    await runWithFileSystem(Effect.scoped(writeCachedResultsEffect(emptyDb(), [], FLOOR, ambient.suppressCacheWrites)))
     expect(wroteCache()).toBe(!ENV_SUPPRESSES)
-  })
-
-  it('uses the same suppression value from an AppPaths snapshot', async () => {
-    const snapshot = appPaths()
-    expect(snapshot.suppressCacheWrites).toBe(ENV_SUPPRESSES)
-    await runWithFileSystem(Effect.scoped(writeCachedResultsEffect(emptyDb(), [], FLOOR)))
-    const fromEnv = wroteCache()
-    fsCalls.length = 0
-    await runWithFileSystem(Effect.scoped(writeCachedResultsEffect(emptyDb(), [], FLOOR, snapshot.suppressCacheWrites)))
-    expect(wroteCache()).toBe(fromEnv)
   })
 
   it('threads a snapshot that suppresses the provider cache write', async () => {
@@ -155,7 +151,7 @@ describe('Cursor cache suppress-writes seam', () => {
     expect(wroteCache()).toBe(true)
   })
 
-  it('an unthreaded provider follows the ambient environment value', async () => {
+  it('an unpinned provider follows the ambient AppConfig value', async () => {
     const dbPath = cursorDb()
     await parseAll(createCursorProvider(dbPath))
     expect(wroteCache()).toBe(!ENV_SUPPRESSES)

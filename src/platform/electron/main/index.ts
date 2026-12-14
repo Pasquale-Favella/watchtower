@@ -47,7 +47,6 @@ import { HarnessSetupActivity } from '@/infrastructure/agent-harnesses/harness-a
 import { refreshHarnessPath } from '@/infrastructure/agent-harnesses/refresh-path.js'
 import { HarnessSnapshot } from '@/infrastructure/agent-harnesses/snapshot.js'
 import { AppConfig } from '@/infrastructure/config/app-config.js'
-import { initAppPaths } from '@/infrastructure/config/environment.js'
 import { CheckoutBranchesLive } from '@/infrastructure/filesystem/checkout-branches.js'
 import { CheckoutResolverLive } from '@/infrastructure/filesystem/checkout-resolver.js'
 import { ProjectProvisionerLive } from '@/infrastructure/filesystem/project-provisioner.js'
@@ -689,12 +688,10 @@ app.whenReady().then(async () => {
   }
   // The data plane boots first: the worker owns the ledger from here on —
   // requests simply queue on its port until its synchronous init finishes.
-  // AppConfig read the environment once through the main runtime's
-  // ConfigProvider. Its paths become the sync snapshot the provider seams read,
-  // and the worker receives the same paths, so both isolates share one snapshot
-  // without the worker reading the environment again.
-  const appConfig = await mainRuntime.runPromise(AppConfig)
-  initAppPaths(appConfig.paths)
+  // AppConfig reads the environment once through the main runtime's
+  // ConfigProvider; the worker receives its paths (see the db worker client
+  // below), so both isolates use one record without the worker reading the
+  // environment again.
   const fibers = await mainRuntime.runPromise(RendererRpcFibers)
   rendererRpc = fibers
   const ledgerPath = join(dataDir, 'ledger.db')

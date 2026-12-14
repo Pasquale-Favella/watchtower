@@ -20,7 +20,7 @@
     "tests/chat-references.test.ts": 2,
     "tests/checkout-inspection-handlers.test.ts": 3,
     "tests/checkout-navigation.test.ts": 1,
-    "tests/claude-app-paths.test.ts": 10,
+    "tests/claude-app-paths.test.ts": 1,
     "tests/claude-discovery-effect.test.ts": 6,
     "tests/claude-driver.test.ts": 24,
     "tests/claude-native-scan.test.ts": 5,

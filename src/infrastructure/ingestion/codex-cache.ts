@@ -5,7 +5,7 @@ import { stat } from 'fs/promises'
 import { join } from 'path'
 
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { resolveCacheDir } from '@/infrastructure/config/environment.js'
+import { type AppConfig, configuredCacheDir } from '@/infrastructure/config/app-config.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-failure.js'
 import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
@@ -40,12 +40,8 @@ const resultCacheJsonSchema = Schema.fromJsonString(resultCacheSchema)
 type FileEntry = typeof fileEntrySchema.Type
 type ResultCache = typeof resultCacheSchema.Type
 
-function getCacheDir(): string {
-  return resolveCacheDir()
-}
-
-function getCachePath(): string {
-  return join(getCacheDir(), CACHE_FILE)
+function getCachePath(cacheDir: string): string {
+  return join(cacheDir, CACHE_FILE)
 }
 
 let memCache: ResultCache | null = null
@@ -54,10 +50,15 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause))
 }
 
-const loadCacheEffect = Effect.fnUntraced(function* (): Effect.fn.Return<ResultCache, Error, FileSystem.FileSystem> {
+const loadCacheEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
+  ResultCache,
+  Error,
+  AppConfig | FileSystem.FileSystem
+> {
   if (memCache) return memCache
   const fs = yield* FileSystem.FileSystem
-  const raw = yield* Effect.uninterruptible(fs.readFileString(getCachePath(), 'utf-8')).pipe(
+  const cachePath = getCachePath(yield* configuredCacheDir)
+  const raw = yield* Effect.uninterruptible(fs.readFileString(cachePath, 'utf-8')).pipe(
     Effect.catch(() => Effect.succeed(null as string | null)),
   )
   const decoded =
@@ -91,7 +92,7 @@ function fingerprintEffect(filePath: string): Effect.Effect<FileFingerprint, Err
 /** Native lookup returns the stat fingerprint so a cold parser reuses it. */
 export const lookupCachedCodexResultsEffect = Effect.fn('lookupCachedCodexResultsEffect')(function* (
   filePath: string,
-): Effect.fn.Return<CodexCacheLookup, Error, FileSystem.FileSystem> {
+): Effect.fn.Return<CodexCacheLookup, Error, AppConfig | FileSystem.FileSystem> {
   const fingerprint = yield* fingerprintEffect(filePath).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
@@ -103,7 +104,7 @@ export const lookupCachedCodexResultsEffect = Effect.fn('lookupCachedCodexResult
 
 export const getCachedCodexProjectEffect = Effect.fn('getCachedCodexProjectEffect')(function* (
   filePath: string,
-): Effect.fn.Return<string | null, Error, FileSystem.FileSystem> {
+): Effect.fn.Return<string | null, Error, AppConfig | FileSystem.FileSystem> {
   const fingerprint = yield* fingerprintEffect(filePath).pipe(
     Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
   )
@@ -117,7 +118,7 @@ export const writeCachedCodexResultsEffect = Effect.fn('writeCachedCodexResultsE
   project: string,
   calls: ParsedProviderCall[],
   fingerprint: FileFingerprint,
-): Effect.fn.Return<void, Error, FileSystem.FileSystem> {
+): Effect.fn.Return<void, Error, AppConfig | FileSystem.FileSystem> {
   const cache = yield* loadCacheEffect()
   cache.files[filePath] = {
     mtimeMs: fingerprint.mtimeMs,
@@ -128,7 +129,7 @@ export const writeCachedCodexResultsEffect = Effect.fn('writeCachedCodexResultsE
 })
 
 export const flushCodexCacheEffect = Effect.fn('flushCodexCacheEffect')(
-  function* (): Effect.fn.Return<void, Error, import('effect/Scope').Scope | FileSystem.FileSystem> {
+  function* (): Effect.fn.Return<void, Error, AppConfig | import('effect/Scope').Scope | FileSystem.FileSystem> {
     if (!memCache) return
     const fs = yield* FileSystem.FileSystem
     const original = memCache
@@ -145,11 +146,11 @@ export const flushCodexCacheEffect = Effect.fn('flushCodexCacheEffect')(
     if (missing.size > 0) {
       cache.files = Object.fromEntries(Object.entries(cache.files).filter(([path]) => !missing.has(path)))
     }
-    const dir = getCacheDir()
+    const dir = yield* configuredCacheDir
     yield* Effect.uninterruptible(fs.makeDirectory(dir, { recursive: true }))
     const encoded = yield* Schema.encodeUnknownEffect(resultCacheSchema)(cache)
     const payload = JSON.stringify(encoded)
-    yield* writeFileAtomic(getCachePath(), payload, { mode: 0o600 })
+    yield* writeFileAtomic(getCachePath(dir), payload, { mode: 0o600 })
     if (memCache === original) {
       const concurrentWrites = Object.fromEntries(
         Object.entries(original.files).filter(([path, entry]) => originalFiles[path] !== entry),
