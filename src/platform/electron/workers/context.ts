@@ -3,11 +3,11 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as FiberHandle from 'effect/FiberHandle'
-import { absurd } from 'effect/Function'
 import * as Schedule from 'effect/Schedule'
 import type { SchemaError } from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import type { SqlError } from 'effect/sql/SqlError'
+import type * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { clearLedger } from '@/core/application/commands/clear-ledger.js'
 import { queryActiveCurrency, selectDisplayCurrency } from '@/core/application/commands/currency-commands.js'
@@ -36,11 +36,25 @@ import {
 } from '@/infrastructure/ingestion/scan.js'
 import { LedgerConfig, LedgerQueries } from '@/core/ports/repository.js'
 import type { EngineRuntime, EngineServices } from '@/infrastructure/runtime/engine-runtime.js'
-import { isLedgerConfigCall, ledgerConfigRequest } from '@/platform/electron/workers/config-dispatch.js'
+import { type LedgerConfigTag, ledgerConfigRequest } from '@/platform/electron/workers/config-dispatch.js'
 import type { DbWorkerData, DbWorkerEvent } from '@/platform/electron/workers/protocol.js'
-import { isLedgerQueryCall, ledgerQueryRequest } from '@/platform/electron/workers/query-dispatch.js'
-import { type DbWorkerCall, legacyWorkerPayload } from '@/platform/electron/workers/rpc-operations.js'
+import { type LedgerQueryTag, ledgerQueryRequest } from '@/platform/electron/workers/query-dispatch.js'
+import {
+  type DbWorkerCall,
+  type DbWorkerPayload,
+  type DbWorkerTag,
+  legacyWorkerPayload,
+} from '@/platform/electron/workers/rpc-operations.js'
 import { DbWorkerShuttingDownError } from '@/platform/electron/workers/rpc-errors.js'
+import {
+  type WorkerConfigRpcs,
+  type WorkerCurrencyRpcs,
+  type WorkerLifecycleRpcs,
+  type WorkerQueryRpcs,
+  type WorkerRpcGroup,
+  type WorkerScanRpcs,
+  type WorkerSettingsRpcs,
+} from '@/shared/rpc/worker.js'
 
 export type DbWorkerEmit = (event: DbWorkerEvent) => void
 
@@ -78,6 +92,15 @@ function manualScanResult(exit: Exit.Exit<unknown, unknown>): ManualScanResult {
   if (Exit.isSuccess(exit)) return { ok: true }
   const aborted = isScanAbortCause(exit.cause)
   return { ok: false, aborted, error: aborted ? SCAN_ABORTED_MESSAGE : SCAN_FAILURE_MESSAGE }
+}
+
+/** One handler per unary operation of a worker RPC group: a missing or extra
+ * tag is a type error. The readiness probe and the event stream belong to the
+ * RPC server, not the context. */
+type OperationHandlers<Group extends RpcGroup.Any> = {
+  readonly [Tag in Extract<RpcGroup.Rpcs<Group>['_tag'], DbWorkerTag>]: (
+    payload: DbWorkerPayload<Tag>,
+  ) => Effect.Effect<unknown, unknown>
 }
 
 type ScanRequirements = ReturnType<typeof scanLedger> extends Effect.Effect<unknown, unknown, infer R> ? R : never
@@ -394,80 +417,94 @@ export class DbWorkerContext {
     )
   }
 
-  /** One arm per operation of the worker group; queries and ledger
-   * configuration have their own selectors. The switch is exhaustive over
-   * `DbWorkerCall`. */
+  /** Runs one call through its handler. The tag selects both the handler and
+   * its payload type; TypeScript cannot correlate the two members of the
+   * closed call union. */
   private operation(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
-    if (isLedgerQueryCall(call)) {
-      return this.provideRuntime(
-        ledgerQueryRequest(call).pipe(
-          Effect.tapError(error =>
-            Effect.logError('ledger.query.error').pipe(
-              Effect.annotateLogs({ event: 'ledger.query.error', op: 'ledger.query', code: logCodeFor(error) }),
-              Effect.catchCause(() => Effect.void),
+    const handler = this.operations[call.tag] as (payload: unknown) => Effect.Effect<unknown, unknown>
+    return handler(call.payload)
+  }
+
+  /** Every operation of the worker group, merged from the per-service
+   * records; the type requires one handler per unary tag. */
+  private readonly operations: OperationHandlers<typeof WorkerRpcGroup> = {
+    ...this.lifecycleOperations(),
+    ...this.queryOperations(),
+    ...this.configOperations(),
+    ...this.scanOperations(),
+    ...this.settingsOperations(),
+    ...this.currencyOperations(),
+  }
+
+  /** Graceful shutdown (quit path): stop background work and close the
+   * ledger after its outstanding scan and FX requests have settled. */
+  private lifecycleOperations(): OperationHandlers<typeof WorkerLifecycleRpcs> {
+    return {
+      'worker:shutdown': () => Effect.as(this.closeEffect(), null),
+    }
+  }
+
+  /** Application queries; a failure is filed to the operational log before it
+   * crosses the RPC boundary. */
+  private queryOperations(): OperationHandlers<typeof WorkerQueryRpcs> {
+    const query =
+      <Tag extends LedgerQueryTag>(tag: Tag) =>
+      (payload: DbWorkerPayload<Tag>): Effect.Effect<unknown, unknown> =>
+        this.provideRuntime(
+          // The tag and its payload come from the same record entry.
+          ledgerQueryRequest({ tag, payload } as DbWorkerCall<LedgerQueryTag>).pipe(
+            Effect.tapError(error =>
+              Effect.logError('ledger.query.error').pipe(
+                Effect.annotateLogs({ event: 'ledger.query.error', op: 'ledger.query', code: logCodeFor(error) }),
+                Effect.catchCause(() => Effect.void),
+              ),
             ),
           ),
-        ),
-      )
-    }
-
-    if (isLedgerConfigCall(call)) {
-      return this.provideRuntime(
-        ledgerConfigRequest(
-          call,
-          Effect.sync(() => this.emit({ event: 'config:changed' })),
-        ),
-      )
-    }
-
-    switch (call.tag) {
-      case 'scan:start': {
-        const options = call.payload
-        // A scan is already in flight (background cadence or a concurrent call).
-        // This is NOT a failure: its progress and store:changed events will land
-        // on their own, so the renderer must not surface an error box or a retry
-        // button for it — hence the explicit flag instead of an error string.
-        // Coalescing retains ownership through parser Promise drainage.
-        // The scan fiber belongs to scanHandle, not to this request: a caller
-        // that stops waiting leaves the scan running.
-        return this.provideRuntime(
-          Effect.uninterruptibleMask(restore =>
-            Effect.gen({ self: this }, function* () {
-              if (this.activeScan !== null) return { ok: false, alreadyRunning: true }
-              const fiber = yield* this.admitScan(true, options)
-              if (!fiber) return manualScanResult(Exit.failCause(Cause.interrupt()))
-              return manualScanResult(yield* restore(Fiber.await(fiber)))
-            }),
-          ),
         )
-      }
+    return {
+      'store:views': query('store:views'),
+      'store:projects': query('store:projects'),
+      'store:sessions': query('store:sessions'),
+      'store:session': query('store:session'),
+      'store:analytics': query('store:analytics'),
+      'overview:query': query('overview:query'),
+      'sessions:view': query('sessions:view'),
+      'pullRequests:view': query('pullRequests:view'),
+      'spend:view': query('spend:view'),
+      'models:view': query('models:view'),
+      'compare:view': query('compare:view'),
+      'optimize:view': query('optimize:view'),
+      'optimize:yield': query('optimize:yield'),
+      'skills:view': query('skills:view'),
+      'store:search': query('store:search'),
+      'export:csv': query('export:csv'),
+      'export:json': query('export:json'),
+      'ledger-mcp:scope': query('ledger-mcp:scope'),
+      'ledger-mcp:calls': query('ledger-mcp:calls'),
+    }
+  }
 
-      /** Whether a scan (manual or background) is in flight — the worker owns
-       * the scan, so it is the one authority; a window reads it once at boot
-       * and follows the broadcast lifecycle from there. */
-      case 'scan:active':
-        return Effect.sync(() => this.activeScan !== null)
-
-      case 'scan:abort': {
-        // Interrupts the scan fiber and waits until it has finished; its
-        // completion events report the abort. An owner admitted without a
-        // fiber yet records the request instead.
-        return Effect.suspend(() => {
-          if (this.activeScan) this.activeScan.abortRequested = true
-          return Effect.as(FiberHandle.clear(this.scanHandle), null)
-        })
-      }
-
-      /** Graceful shutdown (quit path): stop background work and close the
-       * ledger after its outstanding scan and FX requests have settled. */
-      case 'worker:shutdown':
-        return Effect.as(this.closeEffect(), null)
-
-      case 'cadence:get':
-        return this.provideRuntime(Effect.flatMap(LedgerConfig, config => config.getRefreshCadence()))
-
-      case 'cadence:set': {
-        const { value } = call.payload
+  /** Ledger configuration commands and reads, plus the refresh cadence, whose
+   * change reschedules the background scan. */
+  private configOperations(): OperationHandlers<typeof WorkerConfigRpcs> {
+    const configChanged = Effect.sync(() => this.emit({ event: 'config:changed' }))
+    const config =
+      <Tag extends LedgerConfigTag>(tag: Tag) =>
+      (payload: DbWorkerPayload<Tag>): Effect.Effect<unknown, unknown> =>
+        // The tag and its payload come from the same record entry.
+        this.provideRuntime(ledgerConfigRequest({ tag, payload } as DbWorkerCall<LedgerConfigTag>, configChanged))
+    return {
+      'skills:dismiss': config('skills:dismiss'),
+      'models:addAlias': config('models:addAlias'),
+      'models:getAliases': config('models:getAliases'),
+      'models:removeAlias': config('models:removeAlias'),
+      'models:getPriceOverrides': config('models:getPriceOverrides'),
+      'models:removePriceOverride': config('models:removePriceOverride'),
+      'models:setPrice': config('models:setPrice'),
+      'ledger-mcp:startup:get': config('ledger-mcp:startup:get'),
+      'ledger-mcp:startup:set': config('ledger-mcp:startup:set'),
+      'cadence:get': () => this.provideRuntime(Effect.flatMap(LedgerConfig, config => config.getRefreshCadence())),
+      'cadence:set': ({ value }) => {
         const reschedule = this.scheduleCadenceEffect()
         return this.provideRuntime(
           Effect.gen(function* () {
@@ -477,23 +514,63 @@ export class DbWorkerContext {
             return yield* config.getRefreshCadence()
           }),
         )
-      }
+      },
+    }
+  }
+
+  private scanOperations(): OperationHandlers<typeof WorkerScanRpcs> {
+    return {
+      // A scan is already in flight (background cadence or a concurrent call).
+      // This is NOT a failure: its progress and store:changed events will land
+      // on their own, so the renderer must not surface an error box or a retry
+      // button for it — hence the explicit flag instead of an error string.
+      // Coalescing retains ownership through parser Promise drainage.
+      // The scan fiber belongs to scanHandle, not to this request: a caller
+      // that stops waiting leaves the scan running.
+      'scan:start': options =>
+        this.provideRuntime(
+          Effect.uninterruptibleMask(restore =>
+            Effect.gen({ self: this }, function* () {
+              if (this.activeScan !== null) return { ok: false, alreadyRunning: true }
+              const fiber = yield* this.admitScan(true, options)
+              if (!fiber) return manualScanResult(Exit.failCause(Cause.interrupt()))
+              return manualScanResult(yield* restore(Fiber.await(fiber)))
+            }),
+          ),
+        ),
+
+      /** Whether a scan (manual or background) is in flight — the worker owns
+       * the scan, so it is the one authority; a window reads it once at boot
+       * and follows the broadcast lifecycle from there. */
+      'scan:active': () => Effect.sync(() => this.activeScan !== null),
+
+      // Interrupts the scan fiber and waits until it has finished; its
+      // completion events report the abort. An owner admitted without a
+      // fiber yet records the request instead.
+      'scan:abort': () =>
+        Effect.suspend(() => {
+          if (this.activeScan) this.activeScan.abortRequested = true
+          return Effect.as(FiberHandle.clear(this.scanHandle), null)
+        }),
 
       /** Scan status (ADR 0004): the most recent completed scan's metadata,
        * or a "never scanned" sentinel when the ledger has no rows at all. */
-      case 'store:status': {
+      'store:status': () => {
         const metadata = this.lastScanMetadata
         return this.provideRuntime(
           Effect.flatMap(LedgerQueries, queries => queries.hasSources()).pipe(
             Effect.map(hasRows => ({ scanned: hasRows || metadata !== null, ...(metadata ? { metadata } : {}) })),
           ),
         )
-      }
+      },
+    }
+  }
 
-      case 'settings:info':
-        return this.provideRuntime(settingsInfoEffect(this.dataDir, this.cacheDir))
+  private settingsOperations(): OperationHandlers<typeof WorkerSettingsRpcs> {
+    return {
+      'settings:info': () => this.provideRuntime(settingsInfoEffect(this.dataDir, this.cacheDir)),
 
-      case 'settings:clear': {
+      'settings:clear': () => {
         const emit = this.emit
         const resetMetadata = Effect.sync(() => {
           this.lastScanMetadata = null
@@ -507,35 +584,37 @@ export class DbWorkerContext {
             return yield* settingsInfo
           }),
         )
-      }
+      },
 
       /** Pricing-table live refresh. NOTE: the pricing table is module-level
        * in-memory state (pipeline/models.ts), so the refresh MUST run on the
        * thread that scans — this worker — or it would update a copy nothing
        * reads. `HttpFetch` and `AppConfig` come from the worker runtime, so a test can
-       * substitute either without touching this arm; the `{ok:true}` /
+       * substitute either without touching this handler; the `{ok:true}` /
        * `{ok:false, error}` envelopes are unchanged. */
-      case 'pricing:refresh': {
-        return this.provideRuntime(
+      'pricing:refresh': () =>
+        this.provideRuntime(
           refreshPricingNowEffect().pipe(
             Effect.map(() => ({ ok: true as const })),
             Effect.catch(() => Effect.succeed({ ok: false as const, error: PRICING_REFRESH_FAILURE_MESSAGE })),
           ),
-        )
-      }
+        ),
+    }
+  }
 
+  private currencyOperations(): OperationHandlers<typeof WorkerCurrencyRpcs> {
+    return {
       /** The active display currency (ADR 0009): the persisted code plus its
        * CACHED rate from the FX side-table. Never touches the network. */
-      case 'currency:get':
-        return this.provideRuntime(queryActiveCurrency())
+      'currency:get': () => this.provideRuntime(queryActiveCurrency()),
 
       /** Select a display currency (ADR 0009): persists the choice, kicks off a
        * non-blocking Frankfurter refresh in the background when the cached rate
        * is missing/stale, and returns the current state immediately — readers
        * keep working on the last cached rate (or USD) while the fetch runs.
        * When the fetch lands, `currency:changed` is emitted. */
-      case 'currency:set': {
-        const { code } = call.payload // Validated by selectDisplayCurrency.
+      'currency:set': ({ code }) => {
+        // Validated by selectDisplayCurrency.
         const emit = this.emit
         const isClosed = (): boolean => this.closed
         return this.provideRuntime(
@@ -552,14 +631,10 @@ export class DbWorkerContext {
             return selected
           }),
         )
-      }
+      },
 
       /** The full ISO 4217 currency list (162 codes) for the Settings selector. */
-      case 'currency:list':
-        return Effect.sync(() => listCurrencies() satisfies CurrencyOption[])
-
-      default:
-        return absurd(call)
+      'currency:list': () => Effect.sync(() => listCurrencies() satisfies CurrencyOption[]),
     }
   }
 

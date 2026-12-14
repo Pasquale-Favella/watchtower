@@ -107,20 +107,14 @@ const defaultTransportFactory: DbWorkerTransportFactory = (worker, callbacks) =>
   Effect.gen(function* () {
     if (!(worker instanceof Worker))
       return yield* Effect.fail(new Error('The worker RPC transport requires a native Worker.'))
-    const transport = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () =>
-          openWorkerRpcTransport(worker, {
-            onEvent: event => {
-              if (event.event !== 'worker:events-ready') callbacks.onEvent(event)
-            },
-            onFailure: callbacks.onFailure,
-          }),
-        catch: toError,
-      }),
-      handle => Effect.promise(() => handle.close()),
-    )
-    yield* Effect.tryPromise({ try: () => transport.ready, catch: toError })
+    // The transport lives in the generation scope, which closes it.
+    const transport = yield* openWorkerRpcTransport(worker, {
+      onEvent: event => {
+        if (event.event !== 'worker:events-ready') callbacks.onEvent(event)
+      },
+      onFailure: callbacks.onFailure,
+    })
+    yield* transport.ready
     return { request: call => sendWorkerCall(transport.client, call) } satisfies DbWorkerTransport
   })
 
