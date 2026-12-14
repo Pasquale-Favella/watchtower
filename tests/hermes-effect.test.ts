@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Effect, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { ambientAppConfig } from './support/app-config.js'
 
 const hooks = vi.hoisted(() => ({
@@ -167,7 +168,7 @@ function insertMessage(
   )
 }
 
-function nativeDiscovery(provider: Provider) {
+function nativeDiscovery(provider: Provider<AppConfig>) {
   if (!provider.discoverSessionsEffect) throw new Error('Hermes Effect discovery is unavailable')
   return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
@@ -177,7 +178,7 @@ function parser(
   seen = new Set<string>(),
   pricing?: ScanPricing,
   hermesHome = root,
-): SessionParser {
+): SessionParser<AppConfig> {
   return createHermesProvider(hermesHome).createSessionParser(
     source,
     seen,
@@ -186,12 +187,12 @@ function parser(
   )
 }
 
-function parserStream(value: SessionParser) {
+function parserStream(value: SessionParser<AppConfig>, onUnparsedCall?: Effect.Effect<void>) {
   if (!value.parseStream) throw new Error('Hermes parser has no native Stream')
-  return value.parseStream()
+  return value.parseStream(onUnparsedCall).pipe(Stream.provide(ambientAppConfig))
 }
 
-async function collect(value: SessionParser): Promise<ParsedProviderCall[]> {
+async function collect(value: SessionParser<AppConfig>): Promise<ParsedProviderCall[]> {
   return [...(await Effect.runPromise(Stream.runCollect(parserStream(value))))]
 }
 
@@ -386,10 +387,9 @@ describe('Hermes Effect provider', () => {
       calculateCost,
       calculateLocalModelSavings: () => null,
     })
-    if (!value.parseStream) throw new Error('Hermes native parser is unavailable')
     const rejected = vi.fn()
 
-    const calls = await Effect.runPromise(Stream.runCollect(value.parseStream(Effect.sync(rejected))))
+    const calls = await Effect.runPromise(Stream.runCollect(parserStream(value, Effect.sync(rejected))))
 
     expect([...calls]).toEqual([])
     expect(calculateCost).toHaveBeenCalledOnce()

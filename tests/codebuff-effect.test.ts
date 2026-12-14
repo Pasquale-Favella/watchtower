@@ -6,7 +6,7 @@ import { Cause, Effect, Exit, Fiber, Option, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, vi } from 'vitest'
 
-import { ambientAppConfig } from './support/app-config.js'
+import { ambientAppConfig, ambientAppPaths } from './support/app-config.js'
 
 const nativeIo = vi.hoisted(() => ({
   home: '',
@@ -48,7 +48,7 @@ vi.mock('fs/promises', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { type AppPaths, appPaths } from '../src/infrastructure/config/environment.js'
+import type { AppPaths } from '../src/infrastructure/config/environment.js'
 import { createCodebuffProvider } from '../src/infrastructure/provider-adapters/codebuff.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { describe, expect, it } from './support/effect.js'
@@ -74,7 +74,7 @@ afterEach(() => {
 })
 
 function pathsWithCodebuffOverride(value: string | undefined): AppPaths {
-  const current = appPaths()
+  const current = ambientAppPaths()
   return {
     ...current,
     overrides: { ...current.overrides, CODEBUFF_DATA_DIR: value },

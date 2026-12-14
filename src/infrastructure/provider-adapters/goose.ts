@@ -7,19 +7,20 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
+import type { ToolCall } from '@/core/domain/observations/types.js'
+import type { DateRange } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import { blobToText, isSqliteAvailable, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import {
   makeProviderSqlite,
   type OwnedDatabase,
   type ProviderDatabaseError,
   toError,
 } from '@/infrastructure/provider-adapters/provider-sqlite.js'
-import type { ToolCall } from '@/core/domain/observations/types.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -98,7 +99,7 @@ function sanitize(dir: string): string {
   return dir.replace(/^\//, '').replace(/\//g, '-')
 }
 
-export function getGooseDbPath(paths?: AppPaths): string {
+export function getGooseDbPath(paths: AppPaths): string {
   const root = overrideFor(paths, 'GOOSE_PATH_ROOT')
   if (root) return join(root, 'data', 'sessions', 'sessions.db')
 
@@ -382,7 +383,8 @@ const modelDisplayNames: Record<string, string> = {
 }
 
 export function createGooseProvider(paths?: AppPaths): Provider {
-  const discover = () => discoverFromDb(getGooseDbPath(paths))
+  const discover = () =>
+    resolveAppPaths(paths).pipe(Effect.flatMap(resolved => discoverFromDb(getGooseDbPath(resolved))))
 
   return {
     name: 'goose',

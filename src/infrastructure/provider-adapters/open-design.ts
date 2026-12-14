@@ -6,14 +6,15 @@ import { stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
 
-import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
-import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
+import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -91,7 +92,7 @@ function parseUsage(data: OpenDesignEntry): TokenUsage | null {
   }
 }
 
-export function getOpenDesignDir(paths?: AppPaths): string {
+export function getOpenDesignDir(paths: AppPaths): string {
   const override = overrideFor(paths, ENV_DIR)
   // The environment override historically used a truthiness check. An empty
   // factory override is distinct because createOpenDesignProvider uses ??.
@@ -267,9 +268,10 @@ function createParser(source: SessionSource, seenKeys: Set<string>, pricing: Sca
 export function createOpenDesignProvider(overrideDir?: string, paths?: AppPaths): Provider {
   const discoverEffect = Effect.fn('discoverOpenDesignSessions')(function* (): Effect.fn.Return<
     SessionSource[],
-    Error
+    Error,
+    AppConfig
   > {
-    const baseDir = overrideDir ?? getOpenDesignDir(paths)
+    const baseDir = overrideDir ?? getOpenDesignDir(yield* resolveAppPaths(paths))
     return yield* discoverOpenDesignSessionsEffect(baseDir)
   })
 

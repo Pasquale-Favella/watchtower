@@ -8,7 +8,7 @@ import { Cause, ConfigProvider, Deferred, Effect, Exit, Fiber, Stream } from 'ef
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { appConfigWithGatewayKey } from './support/app-config.js'
+import { ambientAppConfig, appConfigWithGatewayKey } from './support/app-config.js'
 
 const hooks = vi.hoisted(() => ({
   openCount: 0,
@@ -147,7 +147,7 @@ function parser(pricing?: ScanPricing) {
 function nativeStream(pricing?: ScanPricing): Stream.Stream<ParsedProviderCall, Error> {
   const stream = parser(pricing).parseStream
   if (!stream) throw new Error('Cursor parser did not expose its native stream')
-  return stream().pipe(Stream.provide(NodeFileSystem.layer))
+  return stream().pipe(Stream.provide(NodeFileSystem.layer), Stream.provide(ambientAppConfig))
 }
 
 beforeEach(() => {

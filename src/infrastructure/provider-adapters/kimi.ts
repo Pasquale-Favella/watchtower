@@ -8,13 +8,14 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
 
-import { type AppPaths, overrideFor, readOptionalEnv } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor, readOptionalEnv } from '@/infrastructure/config/environment.js'
+import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -74,8 +75,18 @@ const toolNameMap: Record<string, string> = {
   SendDMail: 'DMail',
 }
 
-function getShareDir(overrideDir?: string, paths?: AppPaths): string {
+function getShareDir(overrideDir: string | undefined, paths: AppPaths): string {
   return overrideDir ?? overrideFor(paths, 'KIMI_SHARE_DIR') ?? join(homedir(), '.kimi')
+}
+
+/** The share dir for a factory: its explicit override, else the pinned or configured record's. */
+function resolveShareDir(
+  overrideDir: string | undefined,
+  paths: AppPaths | undefined,
+): Effect.Effect<string, never, AppConfig> {
+  return overrideDir !== undefined
+    ? Effect.succeed(overrideDir)
+    : Effect.map(resolveAppPaths(paths), resolved => getShareDir(undefined, resolved))
 }
 
 function md5(text: string): string {
@@ -373,19 +384,20 @@ function parseLine(line: string):
 
 function createParser(
   source: SessionSource,
-  shareDir: string,
+  shareDirEffect: Effect.Effect<string, never, AppConfig>,
   seenKeys: Set<string>,
   context?: ProviderScanContext,
-): SessionParser {
+): SessionParser<AppConfig> {
   const pricing = context?.pricing ?? captureScanPricing()
   const sessionId = basename(dirname(source.path))
 
   const parseEffect = Effect.fn('parseKimiSession')(function* (): Effect.fn.Return<
     Stream.Stream<ParsedProviderCall, Error>,
-    Error
+    Error,
+    AppConfig
   > {
     const envModel = yield* readOptionalEnv('KIMI_MODEL_NAME')
-    const configuredModel = yield* getConfiguredModel(shareDir, envModel)
+    const configuredModel = yield* getConfiguredModel(yield* shareDirEffect, envModel)
     let currentUserMessage = ''
     let index = 0
     const tools = new Set<string>()
@@ -478,9 +490,14 @@ const readDirectories = Effect.fnUntraced(function* (path: string): Effect.fn.Re
   )
 })
 
-export function createKimiProvider(overrideDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverKimiSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
-    const shareDir = getShareDir(overrideDir, paths)
+export function createKimiProvider(overrideDir?: string, paths?: AppPaths): Provider<AppConfig> {
+  const shareDirEffect = resolveShareDir(overrideDir, paths)
+  const discoverEffect = Effect.fn('discoverKimiSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const shareDir = yield* shareDirEffect
     const sessionsDir = join(shareDir, 'sessions')
     const sources: SessionSource[] = []
     const projectNames = yield* loadProjectNames(shareDir)
@@ -525,7 +542,7 @@ export function createKimiProvider(overrideDir?: string, paths?: AppPaths): Prov
       _dateRange?: DateRange,
       context?: ProviderScanContext,
     ) {
-      return createParser(source, getShareDir(overrideDir, paths), seenKeys, context)
+      return createParser(source, shareDirEffect, seenKeys, context)
     },
   }
 }

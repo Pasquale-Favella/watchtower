@@ -11,7 +11,7 @@ import * as Stream from 'effect/Stream'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import type { AppConfig } from '@/infrastructure/config/app-config.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
@@ -146,7 +146,7 @@ function timestampIso(value: unknown): string {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
 
-function kimicodeHomes(override?: string, paths?: AppPaths): string[] {
+function kimicodeHomes(override: string | undefined, paths: AppPaths): string[] {
   const explicit = override || overrideFor(paths, 'KIMI_CODE_HOME')
   if (explicit) return [resolve(explicit)]
   // Default stores. Beyond the CLI's own ~/.kimi-code, embedded runtimes keep
@@ -443,9 +443,14 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createKimicodeProvider(homeOverride?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverKimicodeSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
+  const homesEffect = Effect.map(resolveAppPaths(paths), resolved => kimicodeHomes(homeOverride, resolved))
+  const discoverEffect = Effect.fn('discoverKimicodeSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
     const all: SessionSource[] = []
-    for (const home of kimicodeHomes(homeOverride, paths)) {
+    for (const home of yield* homesEffect) {
       all.push(...(yield* discoverSourcesEffect(home)))
     }
     return all.sort((a, b) => a.path.localeCompare(b.path))
@@ -463,8 +468,8 @@ export function createKimicodeProvider(homeOverride?: string, paths?: AppPaths):
       return toolNameMap[rawTool] ?? rawTool
     },
 
-    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
-      return Effect.sync(() => kimicodeHomes(homeOverride, paths).map(path => ({ path, label: 'Kimi Code home' })))
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error, AppConfig> {
+      return Effect.map(homesEffect, homes => homes.map(path => ({ path, label: 'Kimi Code home' })))
     },
 
     discoverSessionsEffect(): Effect.Effect<SessionSource[], Error, AppConfig> {

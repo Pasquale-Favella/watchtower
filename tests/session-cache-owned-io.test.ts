@@ -5,31 +5,30 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { emptyCache, loadCacheEffect, saveCacheEffect } from '../src/infrastructure/ingestion/session-cache.js'
+import { withAppPaths } from './support/app-config.js'
 
 type Hook = (fs: FileSystem.FileSystem) => FileSystem.FileSystem
 
+/** Runs a cache Effect against this case's temp cache dir (`AppConfig.paths.cacheDir`) on a hooked filesystem. */
 function withFileSystem<A, E>(
-  effect: Effect.Effect<A, E, FileSystem.FileSystem>,
+  effect: Effect.Effect<A, E, FileSystem.FileSystem | AppConfig>,
   hook: Hook,
 ): Effect.Effect<A, E, never> {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     return yield* Effect.provideService(effect, FileSystem.FileSystem, hook(fs))
-  }).pipe(Effect.provide(NodeFileSystem.layer))
+  }).pipe(withAppPaths({ cacheDir }), Effect.provide(NodeFileSystem.layer))
 }
 
-const originalCacheDir = process.env['WATCHTOWER_CACHE_DIR']
 let cacheDir: string
 
 beforeEach(async () => {
   cacheDir = await mkdtemp(join(tmpdir(), 'watchtower-session-owned-'))
-  process.env['WATCHTOWER_CACHE_DIR'] = cacheDir
 })
 
 afterEach(async () => {
-  if (originalCacheDir === undefined) delete process.env['WATCHTOWER_CACHE_DIR']
-  else process.env['WATCHTOWER_CACHE_DIR'] = originalCacheDir
   await rm(cacheDir, { recursive: true, force: true })
 })
 

@@ -183,7 +183,7 @@ vi.mock('../src/infrastructure/ingestion/fs-utils.js', async importOriginal => {
   }
 })
 
-import { appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import {
   captureScanPricing,
   setLocalModelSavings,
@@ -196,17 +196,18 @@ import {
 } from '../src/infrastructure/provider-adapters/antigravity.js'
 import type { ParsedProviderCall, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { appConfigWithPaths, withAppPaths } from './support/app-config.js'
 
 const MODEL = 'antigravity-captured-pricing-model'
 
 let root = ''
-let priorCacheDir = ''
+
+/** The cache dir is the fixture root, which is also the mocked home. */
+const rootConfig = () => appConfigWithPaths({ cacheDir: root })
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'watchtower-antigravity-captured-pricing-'))
   hooks.homeDir = root
-  priorCacheDir = appPaths().cacheDir
-  initAppPaths({ cacheDir: root })
   hooks.pauseNextRead = false
   hooks.pauseSuffix = 'antigravity-statusline.jsonl'
   hooks.pauseNextRpc = false
@@ -220,11 +221,12 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  await Effect.runPromise(flushAntigravityCacheEffect().pipe(Effect.provide(NodeFileSystem.layer)))
+  await Effect.runPromise(
+    flushAntigravityCacheEffect().pipe(withAppPaths({ cacheDir: root }), Effect.provide(NodeFileSystem.layer)),
+  )
   setPriceOverrides({})
   setModelAliases({})
   setLocalModelSavings({})
-  initAppPaths({ cacheDir: priorCacheDir })
   hooks.homeDir = ''
   rmSync(root, { recursive: true, force: true })
 })
@@ -299,7 +301,7 @@ async function collect(parser: AsyncGenerator<ParsedProviderCall>): Promise<Pars
 }
 
 function parserIteratorWithPausedCacheRead(
-  parser: SessionParser<FileSystem.FileSystem>,
+  parser: SessionParser<FileSystem.FileSystem | AppConfig>,
 ): AsyncGenerator<ParsedProviderCall> {
   return (async function* () {
     const fs = await Effect.runPromise(Effect.provide(FileSystem.FileSystem, NodeFileSystem.layer))
@@ -317,7 +319,9 @@ function parserIteratorWithPausedCacheRead(
         ).pipe(Effect.andThen(fs.readFileString(path, encoding)))
       },
     }
-    const stream = parser.parseStream().pipe(Stream.provideService(FileSystem.FileSystem, hookedFs))
+    const stream = parser
+      .parseStream()
+      .pipe(Stream.provideService(FileSystem.FileSystem, hookedFs), Stream.provide(rootConfig()))
     yield* Stream.toAsyncIterable(stream)
   })()
 }
@@ -336,7 +340,7 @@ describe('Antigravity captured scan pricing', () => {
       started = resolve
     })
     hooks.onReadStarted = started
-    const pendingFirst = collect(providerParserIterator(parser))
+    const pendingFirst = collect(providerParserIterator(parser, rootConfig()))
     try {
       await readStarted
       setPriceOverrides({ [MODEL]: { input: 1000, output: 2000, cacheCreation: 3000, cacheRead: 4000 } })
@@ -349,7 +353,9 @@ describe('Antigravity captured scan pricing', () => {
     expect(firstCalls[0]?.costUSD).toBe(firstPricing.calculateCost(MODEL, 10, 5, 3, 2, 0))
 
     const nextPricing = captureScanPricing()
-    const nextCalls = await collect(providerParserIterator(provider.createSessionParser(sourceValue, new Set())))
+    const nextCalls = await collect(
+      providerParserIterator(provider.createSessionParser(sourceValue, new Set()), rootConfig()),
+    )
     expect(nextCalls).toHaveLength(1)
     expect(nextCalls[0]?.costUSD).toBe(nextPricing.calculateCost(MODEL, 10, 5, 3, 2, 0))
     expect(nextCalls[0]?.costUSD).not.toBe(firstCalls[0]?.costUSD)
@@ -400,6 +406,7 @@ describe('Antigravity captured scan pricing', () => {
     hooks.onReadStarted = started
     const pending = providerParserIterator(
       createAntigravityProvider().createSessionParser(source(path), new Set()),
+      rootConfig(),
     ).next()
     try {
       await rpcStarted
@@ -419,6 +426,7 @@ describe('Antigravity captured scan pricing', () => {
     const nextPricing = captureScanPricing()
     const nextResult = await providerParserIterator(
       createAntigravityProvider().createSessionParser(source(nextPath), new Set()),
+      rootConfig(),
     ).next()
     expect(nextResult.done).toBe(false)
     if (nextResult.done) throw new Error('Antigravity next RPC parser returned no call')
@@ -433,6 +441,7 @@ describe('Antigravity captured scan pricing', () => {
     const calls = await collect(
       providerParserIterator(
         createAntigravityProvider().createSessionParser(source(path), new Set(), undefined, { pricing }),
+        rootConfig(),
       ),
     )
     expect(calls).toHaveLength(1)

@@ -10,6 +10,7 @@ import { calculateCost } from '../src/infrastructure/pricing/models.js'
 import { createCopilotProvider, getCopilotSessionStoreDbPath } from '../src/infrastructure/provider-adapters/copilot.js'
 import type { ParsedProviderCall, Provider, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { discoverProviderSessions, providerParserIterator } from './fixtures/provider-effects.js'
+import { ambientAppPaths } from './support/app-config.js'
 
 // The Copilot CLI session-store.db source: per-request token rows from
 // ~/.copilot/session-store.db, read with the same node:sqlite fixture approach
@@ -803,8 +804,8 @@ describe('session-store.db: discovery', () => {
     const { dbPath, sessionState } = makeStore('tr-store-path-', [{ sessionId: 'sess-1', input: 1_000, output: 100 }])
     // The session-state override argument wins, so the store is looked for
     // BESIDE it — one seam moves the whole ~/.copilot root.
-    expect(getCopilotSessionStoreDbPath(sessionState)).toBe(dbPath)
+    expect(getCopilotSessionStoreDbPath(sessionState, ambientAppPaths())).toBe(dbPath)
     // A CLI root with no store beside it yields null, never a bogus source.
-    expect(getCopilotSessionStoreDbPath(isolatedDirs('tr-store-path-none-').sessionState)).toBeNull()
+    expect(getCopilotSessionStoreDbPath(isolatedDirs('tr-store-path-none-').sessionState, ambientAppPaths())).toBeNull()
   })
 })

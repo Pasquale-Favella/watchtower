@@ -164,7 +164,6 @@ const PROCESS_ENV_READS: Readonly<Record<string, string>> = {
   'src/infrastructure/agent-harnesses/maintenance/host.ts': 'host environment for maintenance commands',
   'src/infrastructure/agent-harnesses/refresh-path.ts': 'refreshes PATH inherited by spawned harnesses',
   'src/infrastructure/agent-harnesses/runtime-settings.ts': 'base environment of spawned harnesses',
-  'src/infrastructure/config/environment.ts': 'fallback of the sync path snapshot before a root initializes it',
   'src/infrastructure/filesystem/project-provisioner.ts': 'clears inherited GIT_* variables for git init',
   'src/infrastructure/process/executable.ts': 'PATH lookup for spawned executables',
   'src/infrastructure/terminal/terminal-host.ts': 'environment of terminal shells',

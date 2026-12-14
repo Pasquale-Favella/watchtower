@@ -37,13 +37,16 @@ import type {
 } from '@/infrastructure/provider-adapters/types.js'
 import { zerostack } from '@/infrastructure/provider-adapters/zerostack.js'
 
-type OptionalProvider = { readonly name: string; readonly load: () => Promise<Provider<FileSystem.FileSystem>> }
+/** What a registered provider's discovery and parse may require: the scan provides both. */
+export type ScanProviderServices = FileSystem.FileSystem | AppConfig
+
+type OptionalProvider = { readonly name: string; readonly load: () => Promise<Provider<ScanProviderServices>> }
 
 // Dynamic imports are native Promise leaves. Cache the Promise itself so
 // concurrent lookups join the same import and a failed optional import is
 // remembered as absent for this process lifetime.
 const optionalProviders: ReadonlyArray<
-  OptionalProvider & { promise?: Promise<Provider<FileSystem.FileSystem> | null> }
+  OptionalProvider & { promise?: Promise<Provider<ScanProviderServices> | null> }
 > = [
   {
     name: 'antigravity',
@@ -67,7 +70,7 @@ const optionalProviders: ReadonlyArray<
   { name: 'zed', load: async () => (await import('@/infrastructure/provider-adapters/zed.js')).zed },
 ]
 
-const coreProviders: DiscoverableProvider<FileSystem.FileSystem>[] = [
+const coreProviders: DiscoverableProvider<ScanProviderServices>[] = [
   claude,
   cline,
   codewhale,
@@ -108,7 +111,7 @@ export function allProviderNames(): readonly string[] {
 
 function loadOptionalProvider(
   entry: (typeof optionalProviders)[number],
-): Promise<Provider<FileSystem.FileSystem> | null> {
+): Promise<Provider<ScanProviderServices> | null> {
   entry.promise ??= Promise.resolve()
     .then(entry.load)
     .catch(() => null)
@@ -117,7 +120,7 @@ function loadOptionalProvider(
 
 function loadOptionalProviderEffect(
   entry: (typeof optionalProviders)[number],
-): Effect.Effect<Provider<FileSystem.FileSystem> | null, Error> {
+): Effect.Effect<Provider<ScanProviderServices> | null, Error> {
   return runOwnedProviderImport(() => loadOptionalProvider(entry)).pipe(
     Effect.mapError(cause => (cause instanceof Error ? cause : new Error(String(cause)))),
   )
@@ -134,7 +137,7 @@ function runOwnedProviderImport<A>(start: () => Promise<A>): Effect.Effect<A, un
 
 /** Compose the lazy module imports in the scan's native Effect workflow. */
 export const getAllProvidersEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
-  DiscoverableProvider<FileSystem.FileSystem>[],
+  DiscoverableProvider<ScanProviderServices>[],
   Error
 > {
   const optional = yield* Effect.all(
@@ -145,7 +148,7 @@ export const getAllProvidersEffect = Effect.fnUntraced(function* (): Effect.fn.R
   )
   return [
     ...coreProviders,
-    ...optional.filter((provider): provider is Provider<FileSystem.FileSystem> => provider !== null),
+    ...optional.filter((provider): provider is Provider<ScanProviderServices> => provider !== null),
   ]
 })
 
@@ -156,7 +159,7 @@ export const getAllProvidersEffect = Effect.fnUntraced(function* (): Effect.fn.R
 // per-file in parser.ts.
 const warnedDiscoveryFailures = new Set<string>()
 export const safeDiscoverSessionsEffect = Effect.fnUntraced(function* (
-  provider: DiscoverableProvider<FileSystem.FileSystem>,
+  provider: DiscoverableProvider<ScanProviderServices>,
   context: DiscoveryContext = {},
 ): Effect.fn.Return<SessionSource[], ScanAbortedError, AppConfig | FileSystem.FileSystem> {
   const discovered = yield* Effect.result(provider.discoverSessionsEffect(context))
@@ -173,7 +176,7 @@ export const discoverAllSessionsEffect = Effect.fnUntraced(function* (
   providerFilter?: string,
   // Injectable for tests so the isolation loop itself is exercised, not just
   // the helper. Defaults to the real registry.
-  providerList?: DiscoverableProvider<FileSystem.FileSystem>[],
+  providerList?: DiscoverableProvider<ScanProviderServices>[],
   context: DiscoveryContext = {},
 ): Effect.fn.Return<SessionSource[], Error, AppConfig | FileSystem.FileSystem> {
   const allProviders = providerList ?? (yield* getAllProvidersEffect())
@@ -189,7 +192,7 @@ export const discoverAllSessionsEffect = Effect.fnUntraced(function* (
 
 export const getProviderEffect = Effect.fnUntraced(function* (
   name: string,
-): Effect.fn.Return<DiscoverableProvider<FileSystem.FileSystem> | undefined, Error> {
+): Effect.fn.Return<DiscoverableProvider<ScanProviderServices> | undefined, Error> {
   const optional = optionalProviders.find(provider => provider.name === name)
   if (optional) {
     const provider = yield* loadOptionalProviderEffect(optional)

@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Effect } from 'effect'
 import { afterAll, describe, expect, it } from 'vitest'
 
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
+import { openDatabase } from '../src/infrastructure/ingestion/sqlite.js'
 import { getSqliteConfig as kiloSqliteConfig } from '../src/infrastructure/provider-adapters/kilo-code.js'
 import { getSqliteConfig as opencodeSqliteConfig } from '../src/infrastructure/provider-adapters/opencode.js'
 import {
@@ -18,8 +20,8 @@ import {
   type SqliteProviderConfig,
 } from '../src/infrastructure/provider-adapters/opencode-family-sqlite.js'
 import type { ParsedProviderCall, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
-import { openDatabase } from '../src/infrastructure/ingestion/sqlite.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { ambientAppPaths } from './support/app-config.js'
 
 // ADR 0006: a provider is an isolated, replaceable unit. That only holds if the
 // SHARED reader holds no opinion about which tools have migrated.
@@ -119,7 +121,7 @@ function insertV2Message(
   )
 }
 
-async function collect(parser: SessionParser): Promise<ParsedProviderCall[]> {
+async function collect(parser: SessionParser<AppConfig>): Promise<ParsedProviderCall[]> {
   const calls: ParsedProviderCall[] = []
   for await (const call of providerParserIterator(parser)) calls.push(call)
   return calls
@@ -164,19 +166,19 @@ describe('per-provider generation declaration', () => {
     // Asserted on the CONFIG OBJECT the provider hands the shared reader, not
     // by reading its source, so this fails if the list is ever computed,
     // inherited, reordered or dropped.
-    const config = opencodeSqliteConfig(tempDir('oc-config-'))
+    const config = opencodeSqliteConfig(tempDir('oc-config-'), ambientAppPaths())
     expect(config.generations.map(g => g.label)).toEqual(['2.x', '1.x'])
   })
 
   it('kilo-code.ts declares only the 1.x generation', () => {
-    const config = kiloSqliteConfig()
+    const config = kiloSqliteConfig(ambientAppPaths())
     expect(config.generations.map(g => g.label)).toEqual(['1.x'])
   })
 
   it('kilo-code.ts names no 2.x table anywhere in its declaration', () => {
     // The declaration, walked field by field. A generation added to kilo's list
     // by copy-paste fails here even if it were somehow labelled '1.x'.
-    const tables = kiloSqliteConfig().generations.flatMap(g =>
+    const tables = kiloSqliteConfig(ambientAppPaths()).generations.flatMap(g =>
       g.partTable === null ? [g.sessionTable, g.messageTable] : [g.sessionTable, g.messageTable, g.partTable],
     )
     expect(tables).not.toContain('session_v2')

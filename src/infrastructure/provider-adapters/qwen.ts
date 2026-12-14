@@ -6,14 +6,15 @@ import { stat } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { MAX_SESSION_FILE_BYTES, readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { MAX_SESSION_FILE_BYTES, readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -85,7 +86,7 @@ const toolNameMap: Record<string, string> = {
   attempt_completion: 'Complete',
 }
 
-function getQwenProjectsDir(paths?: AppPaths): string {
+function getQwenProjectsDir(paths: AppPaths): string {
   return overrideFor(paths, 'QWEN_DATA_DIR') ?? join(homedir(), '.qwen', 'projects')
 }
 
@@ -231,8 +232,12 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createQwenProvider(overrideDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverQwenSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
-    const projectsDir = overrideDir ?? getQwenProjectsDir(paths)
+  const discoverEffect = Effect.fn('discoverQwenSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const projectsDir = overrideDir ?? getQwenProjectsDir(yield* resolveAppPaths(paths))
     const sources: SessionSource[] = []
     const projectDirs = yield* readDirectoryOrEmpty(projectsDir)
 

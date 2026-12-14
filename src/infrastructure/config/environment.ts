@@ -1,4 +1,5 @@
 import * as Config from 'effect/Config'
+import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
@@ -24,15 +25,14 @@ import { join } from 'path'
  *    GONE. The cost of expiry is bounded — `loadPricingEffect` never fails and
  *    falls back to the bundled snapshot (ADR 0010).
  *
- * 2. `appPaths()` — the **sync** startup snapshot for the ~25 provider-home /
- *    platform-path `process.env` readers. Those readers sit on sync discovery /
- *    parse paths (`createCodexProvider`, `getAgentTracesDbPath`,
- *    `getRegistryPath`, …) that Effect `Config` cannot reach without wrapping
- *    each in an Effect, so they read a module-global snapshot instead:
- *    `initAppPaths` captures it once at boot through Effect Config (db-worker
- *    entry from `init.cacheDir`; the main isolate from the same
- *    `join(dataDir, 'cache')` it hands the worker) and `appPaths()` is the
- *    single sync reader.
+ * 2. `AppPaths` — the path record (`AppConfig.paths`) the ~25 provider-home /
+ *    platform-path seams read. Those seams are plain synchronous functions
+ *    (`getRegistryPath`, `getAgentTracesDbPath`, …) that take the record as a
+ *    required argument; the Effect that calls them reads it once with
+ *    `(yield* AppConfig).paths` (or `resolveAppPaths` in `app-config.ts`). There
+ *    is no module-global snapshot: the main isolate builds `AppConfig` from its
+ *    environment and hands `paths` to the db worker, which builds its own
+ *    `AppConfig` around them (`AppConfig.layerWithPaths`).
  *
  * Both seams are built from the small `Config` pieces at the bottom of this file
  * (`pathsConfig`, `gatewayKeyConfig`, `pricingCacheTtlConfig`, …). `AppConfig`
@@ -45,13 +45,13 @@ import { join } from 'path'
  *
  * ── SEAM CONVENTION (binding for the provider-seam slices) ──
  *
- * Every provider-home / platform-path seam takes **ONE optional trailing
+ * Every provider-home / platform-path seam takes **ONE required trailing
  * `paths: AppPaths` parameter** — not one parameter per env var — reads only
  * its own field out of it, and keeps `override`-wins precedence. Real migrated
  * seams (`providers/crush.ts:getRegistryPath`, `providers/claude.ts:getDesktopSessionsDirs`):
  *
  * ```ts
- * export function getRegistryPath(paths?: AppPaths): string {
+ * export function getRegistryPath(paths: AppPaths): string {
  *   const explicit = overrideFor(paths, 'CRUSH_GLOBAL_DATA')
  *   if (explicit) return explicit
  *   const local = platformFor(paths).localAppData ?? join(homedir(), 'AppData', 'Local')
@@ -66,13 +66,9 @@ import { join } from 'path'
  * - The seam keeps its OWN `??` fallback chain on top of `paths`. The snapshot
  *   REPORTS; it never DECIDES. A field the seam does not understand must not
  *   change what the seam does when it is `null`.
- * - Sync callers that cannot thread the parameter (provider registries deep in
- *   discovery) call `appPaths()` directly. Same lookup, resolved at the call
- *   site instead of at the root.
- * - The `process.env` fallbacks inside the resolvers below stay until every
- *   reader in every isolate is snapshot-initialized AND the env-mutating tests
- *   migrate to `initAppPaths` (named removal condition on the snapshot block).
- *   They are what keeps existing env-mutating tests green with zero edits.
+ * - Required, so the compiler finds every caller that has no record. A caller
+ *   inside an Effect reads `AppConfig.paths`; a provider factory may be handed
+ *   a pinned record (tests), else it reads `AppConfig` when discovery runs.
  */
 
 export function resolveGatewayKey(primaryRaw: string | undefined, fallbackRaw: string | undefined): string | null {
@@ -291,23 +287,20 @@ export function resolveProviderOverrides(read: EnvReader): ProviderOverrides {
 
 /**
  * The expression every provider seam uses for its own override var:
- * `(paths ?? appPaths()).overrides.KEY` written once so the lookup cannot drift
- * per provider. When no snapshot is threaded this is the identical
- * `process.env` read the seam did before, because `appPaths()` resolves
- * uninitialized fields through the same pure resolvers.
+ * `paths.overrides.KEY` written once so the lookup cannot drift per provider.
  *
- * A threaded record REPLACES the overrides map rather than merging with the
- * ambient env, so a key it does not carry resolves to `undefined` — the same as
- * `process.env` not setting it. Threading a record is therefore a full
- * statement about that seam's environment, not a partial override of it.
+ * The record REPLACES the ambient env rather than merging with it, so a key it
+ * does not carry resolves to `undefined` — the same as `process.env` not
+ * setting it. A record is therefore a full statement about that seam's
+ * environment, not a partial override of it.
  */
-export function overrideFor(paths: AppPaths | undefined, key: ProviderEnvKey): string | undefined {
-  return (paths ?? appPaths()).overrides[key]
+export function overrideFor(paths: AppPaths, key: ProviderEnvKey): string | undefined {
+  return paths.overrides[key]
 }
 
 /** Same one-liner for the platform roots (`APPDATA`, `XDG_*`, …). */
-export function platformFor(paths: AppPaths | undefined): PlatformPaths {
-  return (paths ?? appPaths()).platform
+export function platformFor(paths: AppPaths): PlatformPaths {
+  return paths.platform
 }
 
 /**
@@ -448,10 +441,9 @@ function overrideValue(record: AppPaths, name: SnapshotEnvVar): string | undefin
 
 /**
  * The expression a snapshot-driven INVENTORY READ uses — the third and last
- * `(paths ?? appPaths())` one-liner beside `overrideFor` / `platformFor`. Pure
- * and injectable like the two `resolve*` resolvers above: pass a record and it
- * answers from that record with no `process.env` at all, pass nothing and it
- * resolves the same ambient value the seam read before.
+ * one-liner beside `overrideFor` / `platformFor`. Pure like the two `resolve*`
+ * resolvers above: it answers from the record it is given, with no
+ * `process.env` at all.
  *
  * It is the value the SEAM reads, so a `field`-shaped name answers with the
  * resolved field (never `''` for an unset var) while an `override` / `platform`
@@ -463,8 +455,7 @@ function overrideValue(record: AppPaths, name: SnapshotEnvVar): string | undefin
  * `overrideFor` / `platformFor` stay as they are: those are the two expressions
  * the provider seams use, and a seam never needs this one.
  */
-export function resolveSnapshotEnvVar(name: SnapshotEnvVar, paths?: AppPaths): string | undefined {
-  const record = paths ?? appPaths()
+export function resolveSnapshotEnvVar(name: SnapshotEnvVar, record: AppPaths): string | undefined {
   const source: EnvVarSource | undefined = ENV_VAR_SOURCES[name]
   switch (source?.kind) {
     case 'platform':
@@ -502,40 +493,12 @@ export function resolvePlatformPaths(read: EnvReader): PlatformPaths {
   }
 }
 
-// ── App-paths startup snapshot (§5.2 env-only Config, sync discovery seams) ──
+// ── App-paths startup read ──
 //
-// The sync provider-home / platform-path readers sit on discovery paths, so
-// Effect Config captures their inputs once at each composition root and
-// `appPaths()` exposes that startup-immutable snapshot to synchronous seams.
-//
-// Precedence, per field: (1) the explicitly initialized snapshot, (2) the
-// `process.env` value the seam would have read anyway — kept so every existing
-// env-mutating test stays green with zero edits, (3) the resolver default.
-// Every default derives from the SAME pure resolver the fallback path uses
-// today; there is no second source of truth.
-//
-// `initAppPaths` REPLACES the record wholesale (deterministic re-init so tests
-// can re-init per case, mirroring `AppConfig.layerWithValues` fakes). It is
-// write-once at boot in production: the main isolate initializes from the
-// value the reader already resolved (the documented `WATCHTOWER_CACHE_DIR`
-// override, else `join(dataDir, 'cache')`), the worker initializes from
-// `init.cacheDir`.
-//
-// Tests may still initialize partial records to exercise compatibility
-// fallback behavior; both production roots initialize all fields. Remove the
-// fallback once env-mutating direct-provider tests initialize full snapshots.
-let appPathsSnapshot: Partial<AppPaths> | null = null
-
-/**
- * Boot-time snapshot init. REPLACES the record wholesale. Partial records are
- * retained as a test seam; production roots provide every field.
- *
- * Provider singletons resolve this snapshot lazily when discovery runs, so the
- * registry can be imported before startup without freezing pre-boot values.
- */
-export function initAppPaths(input: { cacheDir: string } & Partial<Omit<AppPaths, 'cacheDir'>>): void {
-  appPathsSnapshot = { ...input }
-}
+// Each composition root reads the path inputs once through Effect Config
+// (`AppConfig.layer` in main, `readAppPathsEffect` for a worker fixture that was
+// not handed main's record). Nothing here keeps a copy: the record lives in the
+// isolate's `AppConfig` and is passed to the seams that need it.
 
 /** Capture all path-related env inputs through Effect Config at a composition
  * root. The root supplies its resolved cache fallback; an explicit
@@ -543,33 +506,16 @@ export function initAppPaths(input: { cacheDir: string } & Partial<Omit<AppPaths
 export const readAppPathsEffect = (defaultCacheDir: string): Effect.Effect<AppPaths> =>
   pathsConfig(defaultCacheDir).pipe(Effect.orDie)
 
-const readProcessEnv: EnvReader = name => process.env[name]
+/** {@link readAppPathsEffect} over this process's environment, empty strings kept (they are real values to the
+ * seams). For a root that was not handed a record: a worker fixture, a test or script opening the engine directly. */
+export const readProcessAppPathsEffect = (defaultCacheDir: string): Effect.Effect<AppPaths> =>
+  readAppPathsEffect(defaultCacheDir).pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })),
+  )
 
 /** Where the cache lives when neither a root nor `WATCHTOWER_CACHE_DIR` says otherwise. */
 export function defaultCacheDir(): string {
   return join(homedir(), '.cache', 'watchtower')
-}
-
-export function resolveCacheDir(): string {
-  return appPathsSnapshot?.cacheDir ?? process.env['WATCHTOWER_CACHE_DIR'] ?? defaultCacheDir()
-}
-
-/**
- * Reads the startup snapshot. Fields the boot call did not initialize fall back
- * to the same `process.env`-derived value the fallback path uses today, resolved
- * by the same pure resolvers — so an uninitialized isolate behaves
- * byte-identically to the pre-snapshot code.
- */
-export function appPaths(): AppPaths {
-  return {
-    cacheDir: resolveCacheDir(),
-    codexHome: appPathsSnapshot?.codexHome ?? resolveCodexHome(process.env['CODEX_HOME']),
-    suppressCacheWrites:
-      appPathsSnapshot?.suppressCacheWrites ??
-      resolveCursorCacheSuppressWrites(process.env['WATCHTOWER_SUPPRESS_CACHE_WRITES']),
-    platform: appPathsSnapshot?.platform ?? resolvePlatformPaths(readProcessEnv),
-    overrides: appPathsSnapshot?.overrides ?? resolveProviderOverrides(readProcessEnv),
-  }
 }
 
 // ── Config pieces ──
@@ -604,7 +550,7 @@ export function readOptionalEnv(name: string): Effect.Effect<string | undefined>
   return optionalEnvString(name).pipe(Effect.orDie)
 }
 
-/** Every path-related input of the sync snapshot, resolved through the pure resolvers above. */
+/** Every path-related input of `AppConfig.paths`, resolved through the pure resolvers above. */
 export function pathsConfig(defaultCacheDir: string): Config.Config<AppPaths> {
   const variables = Object.fromEntries(SNAPSHOT_ENV_VARS.map(name => [name, optionalEnvString(name)])) as Record<
     SnapshotEnvVar,
@@ -614,17 +560,25 @@ export function pathsConfig(defaultCacheDir: string): Config.Config<AppPaths> {
     values: Config.all(variables),
     suppressCacheWrites: optionalEnvString('WATCHTOWER_SUPPRESS_CACHE_WRITES'),
   }).pipe(
-    Config.map(({ values, suppressCacheWrites }): AppPaths => {
-      const read: EnvReader = name => values[name as SnapshotEnvVar]
-      return {
-        cacheDir: values['WATCHTOWER_CACHE_DIR'] ?? defaultCacheDir,
-        codexHome: resolveCodexHome(values['CODEX_HOME']),
-        suppressCacheWrites: resolveCursorCacheSuppressWrites(suppressCacheWrites),
-        platform: resolvePlatformPaths(read),
-        overrides: resolveProviderOverrides(read),
-      }
-    }),
+    Config.map(({ values, suppressCacheWrites }) =>
+      appPathsFromEnv(
+        name => (name === 'WATCHTOWER_SUPPRESS_CACHE_WRITES' ? suppressCacheWrites : values[name as SnapshotEnvVar]),
+        defaultCacheDir,
+      ),
+    ),
   )
+}
+
+/** The path record from raw env reads (`''` is a value, `undefined` is unset): the one mapping {@link pathsConfig}
+ * applies, exported so a caller holding a plain env record (a test) resolves it the same way. */
+export function appPathsFromEnv(read: EnvReader, defaultCacheDir: string): AppPaths {
+  return {
+    cacheDir: read('WATCHTOWER_CACHE_DIR') ?? defaultCacheDir,
+    codexHome: resolveCodexHome(read('CODEX_HOME')),
+    suppressCacheWrites: resolveCursorCacheSuppressWrites(read('WATCHTOWER_SUPPRESS_CACHE_WRITES')),
+    platform: resolvePlatformPaths(read),
+    overrides: resolveProviderOverrides(read),
+  }
 }
 
 /** `AI_GATEWAY_API_KEY`, else `VERCEL_OIDC_TOKEN`, trimmed; `null` when neither holds a key. */

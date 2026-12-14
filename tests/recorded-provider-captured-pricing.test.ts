@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { captureScanPricing, setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createCodebuffProvider } from '../src/infrastructure/provider-adapters/codebuff.js'
 import { createCodeWhaleProvider } from '../src/infrastructure/provider-adapters/codewhale.js'
@@ -14,7 +16,6 @@ import { createOpenClawProvider } from '../src/infrastructure/provider-adapters/
 import { quickdesk } from '../src/infrastructure/provider-adapters/quickdesk.js'
 import type { ParsedProviderCall } from '../src/infrastructure/provider-adapters/types.js'
 import type { Provider, ProviderScanContext, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 const directories: string[] = []
@@ -33,7 +34,7 @@ function fixedPricing(cost: number): ScanPricing {
 }
 
 async function firstCall(
-  provider: Provider,
+  provider: Provider<AppConfig>,
   source: SessionSource,
   context?: ProviderScanContext,
 ): Promise<IteratorResult<ParsedProviderCall>> {

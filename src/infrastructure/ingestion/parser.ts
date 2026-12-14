@@ -87,7 +87,11 @@ import {
 } from '@/infrastructure/provider-adapters/antigravity.js'
 import { getDesktopSessionsDirs } from '@/infrastructure/provider-adapters/claude.js'
 import { createDevinScanReads, DevinScanReads } from '@/infrastructure/provider-adapters/devin.js'
-import { discoverAllSessionsEffect, getProviderEffect } from '@/infrastructure/provider-adapters/index.js'
+import {
+  discoverAllSessionsEffect,
+  getProviderEffect,
+  type ScanProviderServices,
+} from '@/infrastructure/provider-adapters/index.js'
 import { createKiroScanReads, KiroScanReads } from '@/infrastructure/provider-adapters/kiro.js'
 import { createQuickdeskScanData, QuickdeskScanReads } from '@/infrastructure/provider-adapters/quickdesk.js'
 import type {
@@ -111,8 +115,8 @@ export type { DeltaHandler } from '@/core/ports/ingestion.js'
 import type { DeltaHandler } from '@/core/ports/ingestion.js'
 
 function isSessionProvider(
-  provider: DiscoverableProvider<FileSystem.FileSystem>,
-): provider is Provider<FileSystem.FileSystem> {
+  provider: DiscoverableProvider<ScanProviderServices>,
+): provider is Provider<ScanProviderServices> {
   return 'createSessionParser' in provider
 }
 
@@ -192,10 +196,10 @@ export function claudeSlugFallbackPath(dirName: string): string {
 //      and must not become the canonical project key.
 // In both cases the grouping key comes from the Cowork space name resolved in
 // claude.ts::discoverSessions().
-function isCoworkSession(cwd: string, filePath: string): boolean {
+function isCoworkSession(cwd: string, filePath: string, paths: AppPaths): boolean {
   const resolvedCwd = resolve(cwd)
   const resolvedFilePath = resolve(filePath)
-  return getDesktopSessionsDirs().some(base => {
+  return getDesktopSessionsDirs(paths).some(base => {
     const resolvedBase = resolve(base)
     const inBase = (p: string) => p.startsWith(resolvedBase + sep) || p.startsWith(resolvedBase + '/')
     return inBase(resolvedCwd) || inBase(resolvedFilePath)
@@ -1326,12 +1330,13 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
   // Cold-run robustness: called after every parsed Claude file so a throttled
   // caller (parseAllSessionsEffect) can persist partial progress. A run killed
   // mid-scan then resumes from a warm cache instead of re-parsing from zero.
-  onFileParsed?: () => Effect.Effect<void, Error, FileSystem.FileSystem>,
+  onFileParsed?: () => Effect.Effect<void, Error, AppConfig | FileSystem.FileSystem>,
   readOnly = false,
   onDelta?: DeltaHandler,
   pricing: ScanPricing = captureScanPricing(),
-): Effect.fn.Return<ProjectSummary[], Error, FileSystem.FileSystem> {
-  const section = getOrCreateProviderSection(diskCache, 'claude')
+): Effect.fn.Return<ProjectSummary[], Error, AppConfig | FileSystem.FileSystem> {
+  const { paths } = yield* AppConfig
+  const section = getOrCreateProviderSection(diskCache, 'claude', paths)
   const allDiscoveredFiles = new Set<string>()
 
   type FileInfo = {
@@ -1449,7 +1454,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
   const parseProgress = createScanProgress('parsing changed claude sessions', changedFiles.length)
   const progressTotal = changedFiles.length
   let filesDone = 0
-  emitScanProgress({ kind: 'tick', provider: 'claude', done: 0, total: progressTotal })
+  emitScanProgress({ kind: 'tick', provider: 'claude', done: 0, total: progressTotal }, paths)
   for (const { filePath, info, append, verdict } of changedFiles) {
     const priorEntry = section.files[filePath]
     delete section.files[filePath]
@@ -1529,7 +1534,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
             const cwd = extractCanonicalCwd(newEntries)
             workingDirectory = workingDirectory ?? cwd
             const canonical =
-              cwd && !isCoworkSession(cwd, filePath) ? yield* resolveCanonicalProjectPathEffect(cwd) : undefined
+              cwd && !isCoworkSession(cwd, filePath, paths) ? yield* resolveCanonicalProjectPathEffect(cwd) : undefined
             canonicalCwd = canonical?.path
             canonicalProjectName = canonical?.isWorktree ? projectNameFromPath(canonical.path, info.dirName) : undefined
           }
@@ -1583,7 +1588,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
       const turns = groupIntoTurns(dedupeStreamingMessageIds(entries), seenMsgIds, toolResultMeta, pricing)
       const cwd = extractCanonicalCwd(entries)
       const canonical =
-        cwd && !isCoworkSession(cwd, filePath) ? yield* resolveCanonicalProjectPathEffect(cwd) : undefined
+        cwd && !isCoworkSession(cwd, filePath, paths) ? yield* resolveCanonicalProjectPathEffect(cwd) : undefined
       const agentType = yield* readAgentTypeEffect(filePath)
       section.files[filePath] = {
         fingerprint: info.fp,
@@ -1623,7 +1628,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
       yield* parseProgress.tick(filesDone)
       if (settledVerdict === undefined) return
       if (filesDone % 50 === 0 || filesDone === progressTotal) {
-        emitScanProgress({ kind: 'tick', provider: 'claude', done: filesDone, total: progressTotal })
+        emitScanProgress({ kind: 'tick', provider: 'claude', done: filesDone, total: progressTotal }, paths)
       }
       yield* emitDelta(filePath, settledVerdict, section.files[filePath]!)
       if (onFileParsed) yield* onFileParsed()
@@ -2218,8 +2223,8 @@ export const parseClaudeEntriesEffect = Effect.fnUntraced(function* (
   return entries.length === 0 ? null : entries
 })
 
-function getOrCreateProviderSection(cache: SessionCache, provider: string): ProviderSection {
-  const envFp = computeEnvFingerprint(provider)
+function getOrCreateProviderSection(cache: SessionCache, provider: string, paths: AppPaths): ProviderSection {
+  const envFp = computeEnvFingerprint(provider, paths)
   const existing = cache.providers[provider]
   if (existing && existing.envFingerprint === envFp) return existing
   const section: ProviderSection = { envFingerprint: envFp, files: {} }
@@ -2239,10 +2244,15 @@ function getOrCreateProviderSection(cache: SessionCache, provider: string): Prov
   return section
 }
 
-function cachedFileNeedsProviderReparse(providerName: string, sourcePath: string, cached: CachedFile): boolean {
+function cachedFileNeedsProviderReparse(
+  providerName: string,
+  sourcePath: string,
+  cached: CachedFile,
+  cacheDir: string,
+): boolean {
   // Antigravity data comes from the live server, not from the conversation file.
   // A 0-turn cache entry may just mean the server was unavailable last run.
-  if (providerName === 'antigravity') return shouldReparseAntigravitySource(sourcePath, cached.turns.length)
+  if (providerName === 'antigravity') return shouldReparseAntigravitySource(sourcePath, cached.turns.length, cacheDir)
 
   // Devin transcript usage is enriched from sessions.db. The cache fingerprint
   // only tracks the transcript JSON, so reparse to pick up DB-side project,
@@ -2349,7 +2359,7 @@ export type ScanProgressEvent =
   | { kind: 'provider'; provider: string; state: 'start' | 'done' | 'skipped'; files?: number }
   | { kind: 'tick'; provider: string; done: number; total: number }
 
-export function emitScanProgress(event: ScanProgressEvent, paths?: AppPaths): void {
+export function emitScanProgress(event: ScanProgressEvent, paths: AppPaths): void {
   // The `WATCHTOWER_PROGRESS` read through the `AppPaths` seam: `overrideFor` is
   // the same `process.env` value for an unthreaded caller and the snapshot value
   // for a threaded one. The `!== '1'` comparison is unchanged — anything but the
@@ -2403,13 +2413,14 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
   onDelta?: DeltaHandler,
   onUnparsed?: (provider: string, count: number) => void,
   context: ProviderScanContext = {},
-): Effect.fn.Return<ProjectSummary[], Error, FileSystem.FileSystem> {
-  const pricing = context.pricing ?? captureScanPricing()
+): Effect.fn.Return<ProjectSummary[], Error, AppConfig | FileSystem.FileSystem> {
+  const { paths } = yield* AppConfig
+  const pricing = context.pricing ?? captureScanPricing(paths)
   const discoveredProvider = yield* getProviderEffect(providerName)
   if (!discoveredProvider || !isSessionProvider(discoveredProvider)) return []
   const provider = discoveredProvider
 
-  const section = getOrCreateProviderSection(diskCache, providerName)
+  const section = getOrCreateProviderSection(diskCache, providerName, paths)
   const allDiscoveredFiles = new Set<string>()
   const servedSources = [...sources]
 
@@ -2479,7 +2490,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
       !forceEvidenceReparse &&
       (readOnly ||
         (action.action === 'unchanged' &&
-          (cached.failed || !cachedFileNeedsProviderReparse(providerName, source.path, cached))))
+          (cached.failed || !cachedFileNeedsProviderReparse(providerName, source.path, cached, paths.cacheDir))))
     ) {
       unchangedSources.push({ source, cached })
     } else if (!readOnly) {
@@ -2899,7 +2910,7 @@ const CACHE_TTL_MS = 180_000
 const MAX_CACHE_ENTRIES = 10
 const sessionCache = new Map<string, { data: ProjectSummary[]; ts: number }>()
 
-function cacheKey(dateRange?: DateRange, providerFilter?: string, paths?: AppPaths): string {
+function cacheKey(dateRange: DateRange | undefined, providerFilter: string | undefined, paths: AppPaths): string {
   const s = dateRange ? `${dateRange.start.getTime()}:${dateRange.end.getTime()}` : 'none'
   // Include the Claude config-dir env so a config change in a long-lived
   // process (menubar / GNOME extension / test workers) does not return
@@ -3356,7 +3367,8 @@ const parseAllSessionsWithReads = Effect.fnUntraced(function* (
   onUnparsed?: (provider: string, count: number) => void,
   services: ProviderScanServices = {},
 ): Effect.fn.Return<ProjectSummary[], Error, AppConfig | HttpFetch | FileSystem.FileSystem> {
-  const pricing = services.pricing ?? captureScanPricing()
+  const { paths } = yield* AppConfig
+  const pricing = services.pricing ?? captureScanPricing(paths)
   const gatewayEnabled = services.gatewayEnabled ?? (yield* AppConfig).secrets.vercelGatewayApiKey !== null
   const fetchGatewayReport =
     services.fetchGatewayReport ??
@@ -3376,7 +3388,7 @@ const parseAllSessionsWithReads = Effect.fnUntraced(function* (
     pricing,
   }
   const pricedDelta: DeltaHandler | undefined = onDelta ? delta => onDelta(delta, pricing) : undefined
-  const key = cacheKey(dateRange, providerFilter)
+  const key = cacheKey(dateRange, providerFilter, paths)
   const cached = sessionCache.get(key)
   if (cached) {
     const nowMs = yield* Clock.currentTimeMillis
@@ -3465,6 +3477,7 @@ const runParseEffect = Effect.fnUntraced(function* (
   context: ProviderScanContext = {},
 ): Effect.fn.Return<ProjectSummary[], Error, AppConfig | FileSystem.FileSystem> {
   const { isCold = false, readOnly = false, refreshLock } = options
+  const { paths } = yield* AppConfig
   const seenMsgIds = new Set<string>()
   const seenKeys = new Set<string>()
   const allSources = yield* discoverAllSessionsEffect(providerFilter, undefined, context)
@@ -3484,7 +3497,11 @@ const runParseEffect = Effect.fnUntraced(function* (
   // cache behind. saveCacheEffect is atomic (temp + rename) and clears `_dirty`, so this
   // never races the final save below.
   let lastSaveAt = yield* Clock.currentTimeMillis
-  const saveProgress = Effect.fnUntraced(function* (): Effect.fn.Return<void, Error, FileSystem.FileSystem> {
+  const saveProgress = Effect.fnUntraced(function* (): Effect.fn.Return<
+    void,
+    Error,
+    AppConfig | FileSystem.FileSystem
+  > {
     if (!isCold || readOnly) return
     if (!(diskCache as { _dirty?: boolean })._dirty) return
     const nowMs = yield* Clock.currentTimeMillis
@@ -3493,11 +3510,14 @@ const runParseEffect = Effect.fnUntraced(function* (
     yield* saveCacheEffect(diskCache).pipe(Effect.catch(() => Effect.void))
   })
 
-  emitScanProgress({
-    kind: 'providers',
-    cold: isCold,
-    providers: [...(claudeSources.length > 0 ? ['claude'] : []), ...providerGroups.keys()],
-  })
+  emitScanProgress(
+    {
+      kind: 'providers',
+      cold: isCold,
+      providers: [...(claudeSources.length > 0 ? ['claude'] : []), ...providerGroups.keys()],
+    },
+    paths,
+  )
 
   const claudeDirs = claudeSources.map(s => ({
     path: s.path,
@@ -3507,7 +3527,7 @@ const runParseEffect = Effect.fnUntraced(function* (
         ? { id: s.sourceId, label: s.sourceLabel, path: s.sourcePath, kind: s.sourceKind }
         : undefined,
   }))
-  if (claudeSources.length > 0) emitScanProgress({ kind: 'provider', provider: 'claude', state: 'start' })
+  if (claudeSources.length > 0) emitScanProgress({ kind: 'provider', provider: 'claude', state: 'start' }, paths)
   let claudeProjects: ProjectSummary[] = []
   const claudeResult = yield* Effect.result(
     scanProjectDirsEffect(
@@ -3524,7 +3544,7 @@ const runParseEffect = Effect.fnUntraced(function* (
   if (claudeResult._tag === 'Success') {
     claudeProjects = claudeResult.success
     if (claudeSources.length > 0)
-      emitScanProgress({ kind: 'provider', provider: 'claude', state: 'done', files: claudeSources.length })
+      emitScanProgress({ kind: 'provider', provider: 'claude', state: 'done', files: claudeSources.length }, paths)
   } else {
     const err = claudeResult.failure
     if (!isPermissionError(err)) return yield* Effect.fail(err)
@@ -3533,12 +3553,12 @@ const runParseEffect = Effect.fnUntraced(function* (
       level: 'warn',
       fields: { op: 'scan', provider: 'claude', code: 'denied' },
     })
-    emitScanProgress({ kind: 'provider', provider: 'claude', state: 'skipped' })
+    emitScanProgress({ kind: 'provider', provider: 'claude', state: 'skipped' }, paths)
   }
 
   const otherProjects: ProjectSummary[] = []
   for (const [providerName, sources] of providerGroups) {
-    emitScanProgress({ kind: 'provider', provider: providerName, state: 'start' })
+    emitScanProgress({ kind: 'provider', provider: providerName, state: 'start' }, paths)
     const providerResult = yield* Effect.result(
       parseProviderSourcesEffect(
         providerName,
@@ -3554,7 +3574,7 @@ const runParseEffect = Effect.fnUntraced(function* (
     )
     if (providerResult._tag === 'Success') {
       const projects = providerResult.success
-      emitScanProgress({ kind: 'provider', provider: providerName, state: 'done', files: sources.length })
+      emitScanProgress({ kind: 'provider', provider: providerName, state: 'done', files: sources.length }, paths)
       otherProjects.push(...projects)
     } else {
       const err = providerResult.failure
@@ -3566,7 +3586,7 @@ const runParseEffect = Effect.fnUntraced(function* (
         level: 'warn',
         fields: { op: 'scan', provider: providerName, code: 'denied' },
       })
-      emitScanProgress({ kind: 'provider', provider: providerName, state: 'skipped' })
+      emitScanProgress({ kind: 'provider', provider: providerName, state: 'skipped' }, paths)
     }
     yield* saveProgress()
   }

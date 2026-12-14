@@ -12,7 +12,7 @@ import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ToolCall } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import type { AppConfig } from '@/infrastructure/config/app-config.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import type { AppPaths } from '@/infrastructure/config/environment.js'
 import { overrideFor } from '@/infrastructure/config/environment.js'
 import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
@@ -286,7 +286,7 @@ const readDirectoryEntries = Effect.fnUntraced(function* (dir: string): Effect.f
   )
 })
 
-function defaultSessionDirs(paths?: AppPaths): string[] {
+function defaultSessionDirs(paths: AppPaths): string[] {
   const configuredHome = overrideFor(paths, 'CODEWHALE_HOME')?.trim()
   if (configuredHome) return [join(configuredHome, 'sessions')]
   return [join(homedir(), '.codewhale', 'sessions'), join(homedir(), '.deepseek', 'sessions')]
@@ -549,14 +549,17 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 export function createCodeWhaleProvider(overrideDirs?: string | string[], paths?: AppPaths): Provider {
   const configuredDirs =
     overrideDirs === undefined ? undefined : Array.isArray(overrideDirs) ? overrideDirs : [overrideDirs]
-  const sessionDirs = (): string[] => configuredDirs ?? defaultSessionDirs(paths)
-
-  const discoverEffect = Effect.fn('discoverCodeWhaleSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
+  const discoverEffect = Effect.fn('discoverCodeWhaleSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
     const seenSessionIds = new Set<string>()
     const sources: SessionSource[] = []
+    const sessionDirs = configuredDirs ?? defaultSessionDirs(yield* resolveAppPaths(paths))
 
     // Primary roots precede legacy roots; duplicate ids retain the primary copy.
-    for (const dir of sessionDirs()) {
+    for (const dir of sessionDirs) {
       for (const candidate of yield* discoverInDir(dir)) {
         if (seenSessionIds.has(candidate.id)) continue
         seenSessionIds.add(candidate.id)

@@ -9,8 +9,9 @@ import { readFileSync, unlinkSync } from 'fs'
 import { stat as nativeStat } from 'fs/promises'
 import { join } from 'path'
 
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, resolveSnapshotEnvVar, type SnapshotEnvVar } from '@/infrastructure/config/environment.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
-
 import type { CachedCall, CachedFile, FileFingerprint } from '@/shared/schemas/session-cache.js'
 import {
   cachedFileSchema,
@@ -18,12 +19,6 @@ import {
   type SessionCache,
   sessionCacheSchema,
 } from '@/shared/schemas/session-cache.js'
-import {
-  type AppPaths,
-  resolveCacheDir,
-  resolveSnapshotEnvVar,
-  type SnapshotEnvVar,
-} from '@/infrastructure/config/environment.js'
 
 export type {
   CachedCall,
@@ -152,21 +147,20 @@ export const PROVIDER_PARSE_VERSIONS: Record<string, string> = {
 
 // ── Cache Dir ──────────────────────────────────────────────────────────
 
-function getCacheDir(): string {
-  return resolveCacheDir()
+// The cache dir is `AppConfig.paths.cacheDir`, read by each Effect below and
+// passed to these path helpers.
+
+function getCachePath(cacheDir: string): string {
+  return join(cacheDir, CACHE_FILE)
 }
 
-function getCachePath(): string {
-  return join(getCacheDir(), CACHE_FILE)
+function getLegacyCachePath(cacheDir: string): string {
+  return join(cacheDir, LEGACY_CACHE_FILE)
 }
 
-function getLegacyCachePath(): string {
-  return join(getCacheDir(), LEGACY_CACHE_FILE)
-}
-
-/** Absolute path of the active (version-suffixed) session cache file. */
-export function sessionCachePath(): string {
-  return getCachePath()
+/** Absolute path of the active (version-suffixed) session cache file under `cacheDir`. */
+export function sessionCachePath(cacheDir: string): string {
+  return getCachePath(cacheDir)
 }
 
 // ── Env Fingerprint ────────────────────────────────────────────────────
@@ -197,7 +191,7 @@ export function sessionCachePath(): string {
  * still. Every other var is override- or platform-shaped, so it still hashes `''`
  * when unset and no other cached row moves.
  */
-export function computeEnvFingerprint(provider: string, paths?: AppPaths): string {
+export function computeEnvFingerprint(provider: string, paths: AppPaths): string {
   const vars = PROVIDER_ENV_VARS[provider] ?? []
   const parts = vars.map(v => `${v}=${resolveSnapshotEnvVar(v as SnapshotEnvVar, paths) ?? ''}`)
   const parseVersion = PROVIDER_PARSE_VERSIONS[provider]
@@ -315,14 +309,15 @@ const readJsonFileEffect = (fs: FileSystem.FileSystem, path: string): Effect.Eff
 export const loadCacheEffect = Effect.fn('loadCacheEffect')(function* (): Effect.fn.Return<
   SessionCache,
   Error,
-  FileSystem.FileSystem
+  AppConfig | FileSystem.FileSystem
 > {
   const fs = yield* FileSystem.FileSystem
-  const current = yield* readJsonFileEffect(fs, getCachePath()).pipe(
+  const { paths } = yield* AppConfig
+  const current = yield* readJsonFileEffect(fs, getCachePath(paths.cacheDir)).pipe(
     Effect.map(decodeCache),
     Effect.catch(() => Effect.succeed(null)),
   )
-  return current ?? (yield* afterMissingVersionedCacheEffect(fs))
+  return current ?? (yield* afterMissingVersionedCacheEffect(fs, paths))
 })
 
 // The current versioned file is absent/unreadable. Prefer adopting the newest
@@ -331,19 +326,21 @@ export const loadCacheEffect = Effect.fn('loadCacheEffect')(function* (): Effect
 // minted on the next save.
 const afterMissingVersionedCacheEffect = Effect.fn('afterMissingVersionedCacheEffect')(function* (
   fs: FileSystem.FileSystem,
-): Effect.fn.Return<SessionCache, Error, FileSystem.FileSystem> {
-  const prior = yield* adoptNewestPriorCacheEffect(fs)
+  paths: AppPaths,
+): Effect.fn.Return<SessionCache, Error, AppConfig | FileSystem.FileSystem> {
+  const prior = yield* adoptNewestPriorCacheEffect(fs, paths)
   if (prior) return prior
   // validateCache requires version === CACHE_VERSION, so a different-version
   // legacy file is ignored (left intact). We copy it into the versioned file once
   // via saveCache; the legacy file is never modified.
-  return yield* adoptLegacyCacheEffect(fs)
+  return yield* adoptLegacyCacheEffect(fs, paths.cacheDir)
 })
 
 const adoptLegacyCacheEffect = Effect.fn('adoptLegacyCacheEffect')(function* (
   fs: FileSystem.FileSystem,
-): Effect.fn.Return<SessionCache, Error, FileSystem.FileSystem> {
-  const decoded = yield* readJsonFileEffect(fs, getLegacyCachePath()).pipe(
+  cacheDir: string,
+): Effect.fn.Return<SessionCache, Error, AppConfig | FileSystem.FileSystem> {
+  const decoded = yield* readJsonFileEffect(fs, getLegacyCachePath(cacheDir)).pipe(
     Effect.map(decodeCache),
     Effect.catch(() => Effect.succeed(null)),
   )
@@ -355,8 +352,9 @@ const adoptLegacyCacheEffect = Effect.fn('adoptLegacyCacheEffect')(function* (
 const adoptPriorCacheEffect = Effect.fn('adoptPriorCacheEffect')(function* (
   version: number,
   fs: FileSystem.FileSystem,
+  paths: AppPaths,
 ): Effect.fn.Return<SessionCache | null, Error, FileSystem.FileSystem> {
-  const parsed = yield* readJsonFileEffect(fs, join(getCacheDir(), priorCacheFile(version))).pipe(
+  const parsed = yield* readJsonFileEffect(fs, join(paths.cacheDir, priorCacheFile(version))).pipe(
     Effect.catch(() => Effect.succeed(null)),
   )
   if (!isCacheEnvelope(parsed, version)) return null
@@ -378,7 +376,7 @@ const adoptPriorCacheEffect = Effect.fn('adoptPriorCacheEffect')(function* (
       }
     }
     migrated.providers[provider] = {
-      envFingerprint: computeEnvFingerprint(provider),
+      envFingerprint: computeEnvFingerprint(provider, paths),
       files,
       ...((section as Record<string, unknown>)['durable'] ? { durable: true } : {}),
     }
@@ -388,10 +386,11 @@ const adoptPriorCacheEffect = Effect.fn('adoptPriorCacheEffect')(function* (
 
 const adoptNewestPriorCacheEffect = Effect.fn('adoptNewestPriorCacheEffect')(function* (
   fs: FileSystem.FileSystem,
+  paths: AppPaths,
 ): Effect.fn.Return<SessionCache | null, Error, FileSystem.FileSystem> {
   let merged: SessionCache | null = null
   for (const version of [...PRIOR_CACHE_VERSIONS].sort((a, b) => a - b)) {
-    const adopted = yield* adoptPriorCacheEffect(version, fs)
+    const adopted = yield* adoptPriorCacheEffect(version, fs, paths)
     if (!adopted) continue
     if (!merged) {
       merged = adopted
@@ -412,11 +411,12 @@ const adoptNewestPriorCacheEffect = Effect.fn('adoptNewestPriorCacheEffect')(fun
 export const saveCacheEffect = Effect.fn('saveCacheEffect')(function* (
   cache: SessionCache,
   verifyStillOwner?: () => Effect.Effect<boolean, Error>,
-): Effect.fn.Return<boolean, Error, FileSystem.FileSystem> {
+): Effect.fn.Return<boolean, Error, AppConfig | FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
-  yield* Effect.uninterruptible(fs.makeDirectory(getCacheDir(), { recursive: true }))
+  const cacheDir = (yield* AppConfig).paths.cacheDir
+  yield* Effect.uninterruptible(fs.makeDirectory(cacheDir, { recursive: true }))
   delete (cache as { _dirty?: boolean })._dirty
-  return yield* writeFileAtomic(getCachePath(), JSON.stringify(cache), {
+  return yield* writeFileAtomic(getCachePath(cacheDir), JSON.stringify(cache), {
     mode: 0o600,
     ...(verifyStillOwner ? { commitIf: Effect.suspend(verifyStillOwner) } : {}),
   })
@@ -461,17 +461,17 @@ export const fingerprintFileEffect = (filePath: string): Effect.Effect<FileFinge
 // ── Reconciliation ─────────────────────────────────────────────────────
 
 export {
-  reconcileFile,
   mergeCallByDedupKey,
   type ReconcileAction,
+  reconcileFile,
 } from '@/core/ingestion/reconciliation/session-cache-policy.js'
 
 // ── Temp Cleanup ───────────────────────────────────────────────────────
 
 export const cleanupOrphanedTempFilesEffect = Effect.fn('cleanupOrphanedTempFilesEffect')(
-  function* (): Effect.fn.Return<void, Error, FileSystem.FileSystem> {
+  function* (): Effect.fn.Return<void, Error, AppConfig | FileSystem.FileSystem> {
     const fs = yield* FileSystem.FileSystem
-    const dir = getCacheDir()
+    const dir = (yield* AppConfig).paths.cacheDir
     const entries = yield* Effect.uninterruptible(fs.readDirectory(dir)).pipe(
       Effect.catch(() => Effect.succeed([] as string[])),
     )
@@ -509,8 +509,8 @@ type LockRecord = { pid: number; at: number }
 const lockRecordSchema = Schema.Struct({ pid: Schema.Number, at: Schema.Number })
 export type HydrationHandleEffect = { waited: boolean; release: Effect.Effect<void, Error> }
 
-function lockPath(): string {
-  return join(getCacheDir(), HYDRATION_LOCK_FILE)
+function lockPathIn(cacheDir: string): string {
+  return join(cacheDir, HYDRATION_LOCK_FILE)
 }
 
 // Our own pid never counts as a foreign holder: a same-process lock is either
@@ -527,8 +527,8 @@ function pidLooksAlive(pid: number): boolean {
   }
 }
 
-const readLockRecordEffect = (fs: FileSystem.FileSystem): Effect.Effect<LockRecord | null, Error> =>
-  readJsonFileEffect(fs, lockPath()).pipe(
+const readLockRecordEffect = (fs: FileSystem.FileSystem, lockPath: string): Effect.Effect<LockRecord | null, Error> =>
+  readJsonFileEffect(fs, lockPath).pipe(
     Effect.map(value => {
       const decoded = Schema.decodeUnknownResult(lockRecordSchema)(value)
       return decoded._tag === 'Success' ? decoded.success : null
@@ -536,11 +536,11 @@ const readLockRecordEffect = (fs: FileSystem.FileSystem): Effect.Effect<LockReco
     Effect.catch(() => Effect.succeed(null)),
   )
 
-const writeOurLockEffect = (fs: FileSystem.FileSystem): Effect.Effect<boolean, Error> =>
+const writeOurLockEffect = (fs: FileSystem.FileSystem, cacheDir: string): Effect.Effect<boolean, Error> =>
   Effect.gen(function* () {
-    yield* Effect.uninterruptible(fs.makeDirectory(getCacheDir(), { recursive: true }))
+    yield* Effect.uninterruptible(fs.makeDirectory(cacheDir, { recursive: true }))
     const result = yield* fs
-      .writeFileString(lockPath(), JSON.stringify({ pid: process.pid, at: Date.now() }), {
+      .writeFileString(lockPathIn(cacheDir), JSON.stringify({ pid: process.pid, at: Date.now() }), {
         flag: 'wx',
         mode: 0o600,
       })
@@ -551,12 +551,12 @@ const writeOurLockEffect = (fs: FileSystem.FileSystem): Effect.Effect<boolean, E
     return result
   }).pipe(Effect.catch(() => Effect.succeed(false)))
 
-const removeOurLockEffect = (fs: FileSystem.FileSystem): Effect.Effect<void, never> =>
+const removeOurLockEffect = (fs: FileSystem.FileSystem, lockPath: string): Effect.Effect<void, never> =>
   Effect.uninterruptible(
-    readLockRecordEffect(fs).pipe(
+    readLockRecordEffect(fs, lockPath).pipe(
       Effect.flatMap(current =>
         current?.pid === process.pid
-          ? Effect.uninterruptible(fs.remove(lockPath(), { force: true })).pipe(Effect.catch(() => Effect.void))
+          ? Effect.uninterruptible(fs.remove(lockPath, { force: true })).pipe(Effect.catch(() => Effect.void))
           : Effect.void,
       ),
     ),
@@ -565,9 +565,11 @@ const removeOurLockEffect = (fs: FileSystem.FileSystem): Effect.Effect<void, nev
 // Synchronous variant for the signal path: a handler can't await, so read + unlink
 // synchronously. Only unlinks a lock we actually own.
 function removeOurLockSync(): void {
+  const lockPath = signalLockPath
+  if (lockPath === undefined) return
   try {
-    const parsed = JSON.parse(readFileSync(lockPath(), 'utf-8')) as Partial<LockRecord>
-    if (parsed?.pid === process.pid) unlinkSync(lockPath())
+    const parsed = JSON.parse(readFileSync(lockPath, 'utf-8')) as Partial<LockRecord>
+    if (parsed?.pid === process.pid) unlinkSync(lockPath)
   } catch {
     /* best-effort; nothing to clean or already gone */
   }
@@ -577,8 +579,12 @@ function removeOurLockSync(): void {
 // SIGTERM from a parent) clean our lock before dying so a killed cold parse leaves
 // no leftover. SIGKILL can't be caught, so that path still relies on the next cold
 // start's stale-lock takeover. process.once + re-raise preserves the default exit.
+// The handler unlinks the lock this process claimed last (the cache dir comes
+// from the claiming fiber's AppConfig, so the handler keeps the path it used).
 let signalCleanupArmed = false
-function armSignalCleanup(): void {
+let signalLockPath: string | undefined
+function armSignalCleanup(lockPath: string): void {
+  signalLockPath = lockPath
   if (signalCleanupArmed) return
   signalCleanupArmed = true
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
@@ -605,9 +611,11 @@ const noopHydrationEffect: HydrationHandleEffect = { waited: false, release: Eff
  */
 export const beginColdHydrationEffect = Effect.fn('beginColdHydrationEffect')(function* (
   isCold: boolean,
-): Effect.fn.Return<HydrationHandleEffect, Error, FileSystem.FileSystem> {
+): Effect.fn.Return<HydrationHandleEffect, Error, AppConfig | FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
   if (!isCold) return noopHydrationEffect
+  const cacheDir = (yield* AppConfig).paths.cacheDir
+  const lockPath = lockPathIn(cacheDir)
   let ownsPermit = false
   let ownsLock = false
   let handedOff = false
@@ -621,9 +629,9 @@ export const beginColdHydrationEffect = Effect.fn('beginColdHydrationEffect')(fu
   const claimLock = (): Effect.Effect<boolean, Error> =>
     Effect.uninterruptible(
       Effect.gen(function* () {
-        if (!(yield* writeOurLockEffect(fs))) return false
+        if (!(yield* writeOurLockEffect(fs, cacheDir))) return false
         ownsLock = true
-        armSignalCleanup()
+        armSignalCleanup(lockPath)
         return true
       }),
     )
@@ -631,14 +639,14 @@ export const beginColdHydrationEffect = Effect.fn('beginColdHydrationEffect')(fu
   const acquire = Effect.gen(function* () {
     if (waitedForLocalOwner) return { waited: true }
     if (yield* claimLock()) return { waited: false }
-    const existing = yield* readLockRecordEffect(fs)
+    const existing = yield* readLockRecordEffect(fs, lockPath)
     const now = yield* Effect.clockWith(clock => clock.currentTimeMillis)
     if (existing && now - existing.at < LOCK_FRESH_MS && pidLooksAlive(existing.pid)) {
       const deadline = now + LOCK_WAIT_MAX_MS
       let takeover = false
       while ((yield* Effect.clockWith(clock => clock.currentTimeMillis)) < deadline) {
         yield* Effect.sleep(`${LOCK_POLL_MS} millis`)
-        const current = yield* readLockRecordEffect(fs)
+        const current = yield* readLockRecordEffect(fs, lockPath)
         if (!current) break
         const time = yield* Effect.clockWith(clock => clock.currentTimeMillis)
         if (time - current.at >= LOCK_FRESH_MS || !pidLooksAlive(current.pid)) {
@@ -647,12 +655,12 @@ export const beginColdHydrationEffect = Effect.fn('beginColdHydrationEffect')(fu
         }
       }
       if (takeover) {
-        yield* Effect.uninterruptible(fs.remove(lockPath(), { force: true })).pipe(Effect.catch(() => Effect.void))
+        yield* Effect.uninterruptible(fs.remove(lockPath, { force: true })).pipe(Effect.catch(() => Effect.void))
         if (yield* claimLock()) return { waited: false }
       }
       return { waited: true }
     }
-    yield* Effect.uninterruptible(fs.remove(lockPath(), { force: true })).pipe(Effect.catch(() => Effect.void))
+    yield* Effect.uninterruptible(fs.remove(lockPath, { force: true })).pipe(Effect.catch(() => Effect.void))
     yield* claimLock()
     return { waited: false }
   })
@@ -669,7 +677,7 @@ export const beginColdHydrationEffect = Effect.fn('beginColdHydrationEffect')(fu
             release: Effect.suspend(() => {
               if (released) return Effect.void
               released = true
-              return (ownsLock ? removeOurLockEffect(fs) : Effect.void).pipe(
+              return (ownsLock ? removeOurLockEffect(fs, lockPath) : Effect.void).pipe(
                 Effect.ensuring(
                   Effect.sync(() => {
                     ownsLock = false
@@ -683,7 +691,7 @@ export const beginColdHydrationEffect = Effect.fn('beginColdHydrationEffect')(fu
           Effect.suspend(() =>
             handedOff
               ? Effect.void
-              : (ownsLock ? removeOurLockEffect(fs) : Effect.void).pipe(Effect.ensuring(releasePermit)),
+              : (ownsLock ? removeOurLockEffect(fs, lockPath) : Effect.void).pipe(Effect.ensuring(releasePermit)),
           ),
         ),
       )

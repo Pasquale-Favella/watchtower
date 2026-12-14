@@ -6,13 +6,14 @@ import { readdir, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, join } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { readSessionFileEffect, readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { readSessionFileEffect, readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -141,8 +142,7 @@ type MetadataInput = Schema.Schema.Type<typeof metadataInputSchema>
 type ModelConfigInput = Schema.Schema.Type<typeof modelConfigInputSchema>
 type MessageInput = Schema.Schema.Type<typeof messageInputSchema>
 
-function getMistralVibeSessionsDir(override?: string, paths?: AppPaths): string {
-  if (override) return override
+function getMistralVibeSessionsDir(paths: AppPaths): string {
   const configuredHome = overrideFor(paths, 'VIBE_HOME')
   const vibeHome = configuredHome ? expandHome(configuredHome) : join(homedir(), '.vibe')
   return join(vibeHome, 'logs', 'session')
@@ -553,9 +553,10 @@ function createParser(source: SessionSource, seenKeys: Set<string>, pricing: Sca
 export function createMistralVibeProvider(sessionsDir?: string, paths?: AppPaths): Provider {
   const discoverEffect = Effect.fn('discoverMistralVibeSessions')(function* (): Effect.fn.Return<
     SessionSource[],
-    Error
+    Error,
+    AppConfig
   > {
-    const dir = getMistralVibeSessionsDir(sessionsDir, paths)
+    const dir = sessionsDir || getMistralVibeSessionsDir(yield* resolveAppPaths(paths))
     const dirs = yield* discoverSessionDirsEffect(dir)
     const sources: SessionSource[] = []
     for (const sessionDir of dirs) {

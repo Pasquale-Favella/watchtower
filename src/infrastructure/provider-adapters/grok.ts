@@ -6,17 +6,18 @@ import { stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import type { DateRange } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import {
   MAX_SESSION_FILE_BYTES,
   readSessionFileEffect,
   readSessionLinesStream,
 } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -59,7 +60,7 @@ const toolNameMap: Record<string, string> = {
   spawn_subagent: 'Agent',
 }
 
-function defaultSessionsDir(paths?: AppPaths): string {
+function defaultSessionsDir(paths: AppPaths): string {
   const home = overrideFor(paths, 'GROK_HOME') ?? join(homedir(), '.grok')
   return join(home, 'sessions')
 }
@@ -364,8 +365,12 @@ const isDirectory = Effect.fnUntraced(function* (path: string): Effect.fn.Return
 })
 
 export function createGrokProvider(sessionsDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverGrokSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
-    const dir = sessionsDir ?? defaultSessionsDir(paths)
+  const discoverEffect = Effect.fn('discoverGrokSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const dir = sessionsDir ?? defaultSessionsDir(yield* resolveAppPaths(paths))
     const sources: SessionSource[] = []
     const cwdDirs = yield* readDirectoryOrEmpty(dir)
     for (const cwdName of cwdDirs) {

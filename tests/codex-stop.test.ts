@@ -7,8 +7,6 @@ import { Cause, Effect, Exit, Fiber, FileSystem, PlatformError, Stream } from 'e
 import * as Scope from 'effect/Scope'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ambientAppConfig } from './support/app-config.js'
-
 const hooks = vi.hoisted(() => ({
   statCalls: 0,
   readCalls: 0,
@@ -73,13 +71,13 @@ vi.mock('fs/promises', async importOriginal => {
 
 import { writeFile } from 'node:fs/promises'
 
-import { appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { flushCodexCacheEffect, lookupCachedCodexResultsEffect } from '../src/infrastructure/ingestion/codex-cache.js'
 import { createCodexProvider } from '../src/infrastructure/provider-adapters/codex.js'
 import type { SessionParser } from '../src/infrastructure/provider-adapters/types.js'
+import { appConfigWithPaths, withAppPaths } from './support/app-config.js'
 
 let root = ''
-let priorCacheDir = ''
 
 function fileSystemError(method: string, message: string): PlatformError.PlatformError {
   return PlatformError.systemError({ _tag: 'Unknown', module: 'FileSystem', method, cause: new Error(message) })
@@ -196,32 +194,40 @@ function observedFileSystem(fs: FileSystem.FileSystem): FileSystem.FileSystem {
   }
 }
 
-function withCacheFileSystem<A, E, R extends FileSystem.FileSystem>(effect: Effect.Effect<A, E, R>) {
+/** This case's cache dir, handed to the Codex cache as `AppConfig.paths.cacheDir`. */
+function cacheDir(): string {
+  return join(root, 'cache')
+}
+
+function withCacheFileSystem<A, E, R extends FileSystem.FileSystem | AppConfig>(effect: Effect.Effect<A, E, R>) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     return yield* Effect.provideService(effect, FileSystem.FileSystem, observedFileSystem(fs))
-  }).pipe(Effect.provide(NodeFileSystem.layer))
+  }).pipe(withAppPaths({ cacheDir: cacheDir() }), Effect.provide(NodeFileSystem.layer))
 }
 
-function runWithCacheFileSystem<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) {
+function runWithCacheFileSystem<A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | AppConfig>) {
   return Effect.runPromise(withCacheFileSystem(effect))
 }
 
-function providerParserIterator(parser: SessionParser<FileSystem.FileSystem>) {
+function providerParserIterator(parser: SessionParser<FileSystem.FileSystem | AppConfig>) {
   return (async function* () {
     const fs = observedFileSystem(
       await Effect.runPromise(FileSystem.FileSystem.pipe(Effect.provide(NodeFileSystem.layer))),
     )
     const stream = parser.parseStream()
     if (!stream) return
-    yield* Stream.toAsyncIterable(stream.pipe(Stream.provideService(FileSystem.FileSystem, fs)))
+    yield* Stream.toAsyncIterable(
+      stream.pipe(
+        Stream.provideService(FileSystem.FileSystem, fs),
+        Stream.provide(appConfigWithPaths({ cacheDir: cacheDir() })),
+      ),
+    )
   })()
 }
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'watchtower-codex-stop-'))
-  priorCacheDir = appPaths().cacheDir
-  initAppPaths({ cacheDir: join(root, 'cache') })
   hooks.statCalls = 0
   hooks.readCalls = 0
   hooks.streamOpens = 0
@@ -250,7 +256,6 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  initAppPaths({ cacheDir: priorCacheDir })
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -304,7 +309,7 @@ function flush(): Promise<void> {
 
 /** Forks `effect`, interrupts it once `started` settles, then runs `release` so a held native leaf can settle. */
 function interruptOnceStarted<A, E>(
-  effect: Effect.Effect<A, E, FileSystem.FileSystem>,
+  effect: Effect.Effect<A, E, FileSystem.FileSystem | AppConfig>,
   started: Promise<void>,
   release: () => void = () => undefined,
 ): Promise<Exit.Exit<A, E>> {
@@ -403,7 +408,7 @@ describe('Codex scan cancellation', () => {
 
     const discover = createCodexProvider(codexHome).discoverSessionsEffect
     if (!discover) throw new Error('Codex Effect discovery is unavailable')
-    const fiber = Effect.runFork(withCacheFileSystem(discover().pipe(Effect.provide(ambientAppConfig))))
+    const fiber = Effect.runFork(withCacheFileSystem(discover()))
     await started
     await Effect.runPromise(Fiber.interrupt(fiber))
 

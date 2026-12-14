@@ -7,7 +7,7 @@ import { Cause, Deferred, Effect, Exit, Fiber, type FileSystem } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
-import { ambientAppConfig } from './support/app-config.js'
+import { withAppPaths } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 const homes = vi.hoisted(() => ({ home: '' }))
@@ -22,7 +22,7 @@ vi.mock('fs/promises', async importOriginal => {
   return { ...actual, stat: vi.fn(actual.stat), readdir: vi.fn(actual.readdir) }
 })
 
-import { appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import {
   antigravity,
   discoverAntigravitySessionsEffect,
@@ -31,24 +31,27 @@ import {
 import type { Provider } from '../src/infrastructure/provider-adapters/types.js'
 
 let root = ''
-let priorCacheDir = ''
+/** This case's cache dir, handed to the provider as `AppConfig.paths.cacheDir`. */
+const cacheDir = (): string => join(root, 'cache')
+
+/** Node filesystem plus this case's cache dir. */
+function withRootPaths<A, E, R>(effect: Effect.Effect<A, E, R>) {
+  return withProviderFileSystem(effect).pipe(withAppPaths({ cacheDir: cacheDir() }))
+}
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'watchtower-antigravity-discovery-effect-'))
   homes.home = join(root, 'home')
-  priorCacheDir = appPaths().cacheDir
-  initAppPaths({ cacheDir: join(root, 'cache') })
 })
 
 afterEach(() => {
-  initAppPaths({ cacheDir: priorCacheDir })
   vi.restoreAllMocks()
   rmSync(root, { recursive: true, force: true })
 })
 
 function nativeDiscovery(
-  provider: Provider<FileSystem.FileSystem>,
-): Provider<FileSystem.FileSystem>['discoverSessionsEffect'] {
+  provider: Provider<FileSystem.FileSystem | AppConfig>,
+): Provider<FileSystem.FileSystem | AppConfig>['discoverSessionsEffect'] {
   if (!provider.discoverSessionsEffect) throw new Error('Antigravity Effect discovery is unavailable')
   return provider.discoverSessionsEffect
 }
@@ -77,7 +80,7 @@ describe('Antigravity Effect discovery', () => {
         { path: join(first, 'z.pb'), project: 'first-project', provider: 'antigravity' },
         { path: join(second, 'b.pb'), project: 'second-project', provider: 'antigravity' },
       ])
-    }),
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
   )
 
   it.effect('adds the statusline file last for default roots only', () =>
@@ -88,18 +91,16 @@ describe('Antigravity Effect discovery', () => {
         await mkdir(conversationDir, { recursive: true })
         await mkdir(join(root, 'cache'), { recursive: true })
         await writeFile(join(conversationDir, 'conversation.pb'), '')
-        await writeFile(getAntigravityStatusLineEventsPath(), '')
+        await writeFile(getAntigravityStatusLineEventsPath(cacheDir()), '')
       })
 
-      const nativeSources = yield* withProviderFileSystem(
-        nativeDiscovery(antigravity)().pipe(Effect.provide(ambientAppConfig)),
-      )
+      const nativeSources = yield* withRootPaths(nativeDiscovery(antigravity)())
       expect(nativeSources.map(source => source.path)).toEqual([
         join(conversationDir, 'conversation.pb'),
-        getAntigravityStatusLineEventsPath(),
+        getAntigravityStatusLineEventsPath(cacheDir()),
       ])
       expect(nativeSources.at(-1)).toEqual({
-        path: getAntigravityStatusLineEventsPath(),
+        path: getAntigravityStatusLineEventsPath(cacheDir()),
         project: 'antigravity-cli',
         provider: 'antigravity',
       })
@@ -108,7 +109,7 @@ describe('Antigravity Effect discovery', () => {
         { dir: conversationDir, project: 'antigravity', extensions: ['.pb'] },
       ])
       expect(explicitSources.map(source => source.path)).toEqual([join(conversationDir, 'conversation.pb')])
-    }),
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
   )
 
   it.effect('skips missing roots and per-file stat failures', () =>
@@ -129,7 +130,7 @@ describe('Antigravity Effect discovery', () => {
         { dir: directory, project: 'present', extensions: ['.pb'] },
       ])
       expect(sources).toEqual([{ path: join(directory, 'good.pb'), project: 'present', provider: 'antigravity' }])
-    }),
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
   )
 
   it.effect('waits for pending stat work to settle before an interruption ends discovery', () =>
@@ -150,9 +151,7 @@ describe('Antigravity Effect discovery', () => {
         await release.promise
         return await vi.importActual<typeof import('fs/promises')>('fs/promises').then(fs => fs.stat(file))
       })
-      const discovery = yield* withProviderFileSystem(
-        nativeDiscovery(antigravity)().pipe(Effect.provide(ambientAppConfig)),
-      ).pipe(Effect.forkChild)
+      const discovery = yield* withRootPaths(nativeDiscovery(antigravity)()).pipe(Effect.forkChild)
       yield* Deferred.await(started)
       const interrupting = yield* Fiber.interrupt(discovery).pipe(Effect.forkChild)
       // One scheduler turn runs the interruption: discovery is still parked on the uninterruptible stat.
@@ -162,6 +161,6 @@ describe('Antigravity Effect discovery', () => {
       yield* Fiber.join(interrupting)
       const exit = yield* Fiber.await(discovery)
       expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
-    }),
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
   )
 })

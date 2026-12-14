@@ -163,6 +163,7 @@ vi.mock('https', async importOriginal => {
 
 import type { SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { appConfigWithPaths, withAppPaths } from './support/app-config.js'
 import { describe, expect, it } from './support/effect.js'
 
 let createAntigravityProvider: typeof import('../src/infrastructure/provider-adapters/antigravity.js').createAntigravityProvider
@@ -170,7 +171,13 @@ let extractAntigravityModelMap: typeof import('../src/infrastructure/provider-ad
 
 /** Forks the pull of the first parsed call; interrupting the fiber stops the scan. */
 function forkFirstParsedCall(parser: Parameters<typeof providerParserIterator>[0]) {
-  return Effect.forkChild(Stream.runHead(parser.parseStream().pipe(Stream.provide(NodeFileSystem.layer))))
+  return Effect.forkChild(
+    Stream.runHead(
+      parser
+        .parseStream()
+        .pipe(Stream.provide(NodeFileSystem.layer), Stream.provide(appConfigWithPaths({ cacheDir: cacheDir() }))),
+    ),
+  )
 }
 
 /** Interrupts the scan fiber (which settles any in-flight native work) and asserts it ended interrupted. */
@@ -182,6 +189,9 @@ const interruptScan = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   })
 
 let root = ''
+/** This case's cache dir, handed to the provider as `AppConfig.paths.cacheDir`. */
+const cacheDir = (): string => join(root, 'cache')
+
 const source = (): SessionSource => ({
   path: join(root, '.gemini', 'antigravity-cli', 'conversations', 'rpc-effect.pb'),
   project: 'antigravity-cli',
@@ -191,8 +201,6 @@ const source = (): SessionSource => ({
 beforeEach(async () => {
   vi.resetModules()
   root = mkdtempSync(join(tmpdir(), 'watchtower-antigravity-rpc-effect-'))
-  const { initAppPaths } = await import('../src/infrastructure/config/environment.js')
-  initAppPaths({ cacheDir: join(root, 'cache') })
   ;({ createAntigravityProvider, extractAntigravityModelMap } =
     await import('../src/infrastructure/provider-adapters/antigravity.js'))
   const file = source().path
@@ -255,11 +263,14 @@ describe('Antigravity RPC Effects', () => {
       yield* Deferred.await(execStarted)
       yield* interruptScan(fiber)
       expect(state.processKill).toHaveBeenCalledTimes(1)
-    }),
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
   )
 
   it('resolves ephemeral ports after process inspection and applies the local RPC protocol', async () => {
-    const pending = providerParserIterator(createAntigravityProvider().createSessionParser(source(), new Set())).next()
+    const pending = providerParserIterator(
+      createAntigravityProvider().createSessionParser(source(), new Set()),
+      appConfigWithPaths({ cacheDir: cacheDir() }),
+    ).next()
     await pending
 
     expect(state.calls.map(call => call.command)).toEqual(
@@ -288,7 +299,10 @@ describe('Antigravity RPC Effects', () => {
     'accepts probe headers without waiting for or reading the unused response body',
     async () => {
       state.holdProbeBody = true
-      await providerParserIterator(createAntigravityProvider().createSessionParser(source(), new Set())).next()
+      await providerParserIterator(
+        createAntigravityProvider().createSessionParser(source(), new Set()),
+        appConfigWithPaths({ cacheDir: cacheDir() }),
+      ).next()
       expect(state.requests).toHaveLength(3)
       expect(state.requests[0]?.destroy).toHaveBeenCalledTimes(1)
     },
@@ -303,12 +317,15 @@ describe('Antigravity RPC Effects', () => {
       yield* Deferred.await(requested)
       yield* interruptScan(fiber)
       expect(state.requests[0]?.destroy).toHaveBeenCalledTimes(1)
-    }),
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
   )
 
   it('falls back from an invalid model-map RPC response and continues to metadata', async () => {
     state.invalidJsonCountdown = process.platform === 'win32' ? 2 : 1
-    await providerParserIterator(createAntigravityProvider().createSessionParser(source(), new Set())).next()
+    await providerParserIterator(
+      createAntigravityProvider().createSessionParser(source(), new Set()),
+      appConfigWithPaths({ cacheDir: cacheDir() }),
+    ).next()
     expect(state.requests.map(request => request.path.endsWith('GetCascadeTrajectoryGeneratorMetadata'))).toEqual(
       process.platform === 'win32' ? [false, false, true] : [false, true],
     )
@@ -316,7 +333,10 @@ describe('Antigravity RPC Effects', () => {
 
   it('closes an oversized model-map response and continues with the empty fallback map', async () => {
     state.oversizedCountdown = process.platform === 'win32' ? 2 : 1
-    await providerParserIterator(createAntigravityProvider().createSessionParser(source(), new Set())).next()
+    await providerParserIterator(
+      createAntigravityProvider().createSessionParser(source(), new Set()),
+      appConfigWithPaths({ cacheDir: cacheDir() }),
+    ).next()
     expect(state.requests[process.platform === 'win32' ? 1 : 0]?.destroy).toHaveBeenCalledTimes(1)
     expect(state.requests.at(-1)?.path.endsWith('GetCascadeTrajectoryGeneratorMetadata')).toBe(true)
   })

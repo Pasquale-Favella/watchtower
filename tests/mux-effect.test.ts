@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { Cause, Effect, Exit, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ambientAppConfig } from './support/app-config.js'
+import { ambientAppConfig, ambientAppPaths } from './support/app-config.js'
 
 const nativeIo = vi.hoisted(() => ({
   configPath: undefined as string | undefined,
@@ -54,7 +54,7 @@ vi.mock('fs', async importOriginal => {
 })
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { type AppPaths, appPaths, type ProviderOverrides } from '../src/infrastructure/config/environment.js'
+import type { AppPaths, ProviderOverrides } from '../src/infrastructure/config/environment.js'
 import { setModelAliases, setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createMuxProvider } from '../src/infrastructure/provider-adapters/mux.js'
 import type {
@@ -95,7 +95,7 @@ afterEach(() => {
 })
 
 function pathsWith(overrides: ProviderOverrides): AppPaths {
-  return { ...appPaths(), overrides }
+  return { ...ambientAppPaths(), overrides }
 }
 
 function source(path: string, project = 'fixture-project'): SessionSource {

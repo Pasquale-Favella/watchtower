@@ -6,14 +6,15 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, join, resolve } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -97,8 +98,7 @@ function expandHome(path: string): string {
   return path
 }
 
-function getMuxRoot(override?: string, paths?: AppPaths): string {
-  if (override) return resolve(expandHome(override))
+function getMuxRoot(paths: AppPaths): string {
   const watchtowerOverride = overrideFor(paths, MUX_DIR_ENV)
   if (watchtowerOverride) return resolve(expandHome(watchtowerOverride))
   const muxRoot = overrideFor(paths, MUX_ROOT_ENV)
@@ -357,8 +357,15 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createMuxProvider(muxRoot?: string, paths?: AppPaths): Provider {
-  const root = getMuxRoot(muxRoot, paths)
-  const discoverEffect = Effect.fn('discoverMuxSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
+  // An explicit root or a pinned record fixes the root when the provider is built; without either, discovery reads
+  // the AppConfig it runs under.
+  const pinnedRoot = muxRoot ? resolve(expandHome(muxRoot)) : paths ? getMuxRoot(paths) : undefined
+  const discoverEffect = Effect.fn('discoverMuxSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const root = pinnedRoot ?? getMuxRoot(yield* resolveAppPaths(undefined))
     return yield* discoverSessionsEffect(root)
   })
 

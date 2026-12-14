@@ -7,13 +7,15 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { acquireCacheRefreshLockEffect } from '../src/infrastructure/ingestion/cache-refresh-lock.js'
+import { withAppPaths } from './support/app-config.js'
 
 let cacheDir: string
 
 const withFileSystem = <A, E>(
-  effect: Effect.Effect<A, E, import('effect/FileSystem').FileSystem>,
-): Effect.Effect<A, E, never> => effect.pipe(Effect.provide(NodeFileSystem.layer))
+  effect: Effect.Effect<A, E, import('effect/FileSystem').FileSystem | AppConfig>,
+): Effect.Effect<A, E, never> => effect.pipe(withAppPaths({ cacheDir }), Effect.provide(NodeFileSystem.layer))
 
 beforeEach(async () => {
   cacheDir = await mkdtemp(join(tmpdir(), 'watchtower-refresh-effect-'))

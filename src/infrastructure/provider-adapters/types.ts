@@ -48,7 +48,7 @@ export type DiscoverableProvider<R = never> = {
   // Optional: providers that implement it let the diagnostic probe show and
   // existence-check the probed paths even when zero sessions are found (so
   // "tool not installed" vs "wrong override" is distinguishable).
-  probeRootsEffect?(): Effect.Effect<ProbeRoot[], Error>
+  probeRootsEffect?(): Effect.Effect<ProbeRoot[], Error, AppConfig>
 }
 
 /** Providers with per-source session parsing expose a native Effect stream. */

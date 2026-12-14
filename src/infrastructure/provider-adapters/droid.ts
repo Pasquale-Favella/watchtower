@@ -6,19 +6,20 @@ import { readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import type { DateRange } from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import {
   MAX_SESSION_FILE_BYTES,
   MAX_STREAM_SESSION_FILE_BYTES,
   readSessionLinesStream,
 } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -92,7 +93,7 @@ const decodeString = Schema.decodeUnknownResult(Schema.String)
 const decodeUnknownArray = Schema.decodeUnknownResult(Schema.Array(Schema.Unknown))
 const decodeContentBlock = Schema.decodeUnknownResult(contentBlockSchema)
 
-function getFactoryDir(paths?: AppPaths): string {
+function getFactoryDir(paths: AppPaths): string {
   return overrideFor(paths, 'FACTORY_DIR') ?? join(homedir(), '.factory')
 }
 
@@ -362,8 +363,12 @@ function createParser(source: SessionSource, seenKeys: Set<string>, pricing: Sca
 }
 
 export function createDroidProvider(factoryDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverDroidSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
-    const base = factoryDir ?? getFactoryDir(paths)
+  const discoverEffect = Effect.fn('discoverDroidSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const base = factoryDir ?? getFactoryDir(yield* resolveAppPaths(paths))
     const sessionsDir = join(base, 'sessions')
     return yield* discoverSessionsInDir(sessionsDir, base)
   })

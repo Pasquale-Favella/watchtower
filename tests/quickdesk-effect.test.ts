@@ -8,6 +8,7 @@ import { afterEach } from 'vitest'
 
 import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { estimateTokensFromChars } from '../src/core/ingestion/parsers/token-estimate.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createQuickdeskProvider } from '../src/infrastructure/provider-adapters/quickdesk.js'
 import type { ParsedProviderCall, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
@@ -41,12 +42,12 @@ function makeDatabaseSource(path: string, sourcePath: string): SessionSource {
   return { path, project: 'fixture', provider: 'quickdesk', sourceId: 'sessions-db', sourcePath }
 }
 
-function parseStream(parser: SessionParser): Stream.Stream<ParsedProviderCall, Error> {
+function parseStream(parser: SessionParser<AppConfig>): Stream.Stream<ParsedProviderCall, Error> {
   if (!parser.parseStream) throw new Error('QuickDesk parser did not provide parseStream')
-  return parser.parseStream()
+  return parser.parseStream().pipe(Stream.provide(ambientAppConfig))
 }
 
-async function collect(parser: SessionParser): Promise<ParsedProviderCall[]> {
+async function collect(parser: SessionParser<AppConfig>): Promise<ParsedProviderCall[]> {
   return Array.from(await Effect.runPromise(Stream.runCollect(parseStream(parser))))
 }
 
@@ -112,7 +113,7 @@ describe('QuickDesk Effect provider', () => {
     ])
     const provider = providerAt(root)
     if (!provider.probeRootsEffect) throw new Error('QuickDesk provider did not provide probeRootsEffect')
-    expect(await Effect.runPromise(provider.probeRootsEffect())).toEqual([
+    expect(await Effect.runPromise(provider.probeRootsEffect().pipe(Effect.provide(ambientAppConfig)))).toEqual([
       { path: first, label: 'first-profile' },
       { path: second, label: 'second-profile' },
       { path: root, label: 'default' },

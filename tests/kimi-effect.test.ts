@@ -7,6 +7,7 @@ import { Cause, ConfigProvider, Effect, Exit, Option, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { ambientAppConfig } from './support/app-config.js'
 
 const nativeIo = vi.hoisted(() => ({
@@ -87,17 +88,17 @@ function source(path: string): SessionSource {
   return { path, project: 'fixture', provider: 'kimi' }
 }
 
-function parser(path: string, seenKeys = new Set<string>(), pricing?: ScanPricing): SessionParser {
+function parser(path: string, seenKeys = new Set<string>(), pricing?: ScanPricing): SessionParser<AppConfig> {
   const context = pricing ? { pricing } : undefined
   return createKimiProvider(root).createSessionParser(source(path), seenKeys, undefined, context)
 }
 
-function parserStream(value: SessionParser): ReturnType<NonNullable<SessionParser['parseStream']>> {
+function parserStream(value: SessionParser<AppConfig>) {
   if (!value.parseStream) throw new Error('Kimi parser did not expose its native Stream')
-  return value.parseStream()
+  return value.parseStream().pipe(Stream.provide(ambientAppConfig))
 }
 
-function discovery(provider: Provider) {
+function discovery(provider: Provider<AppConfig>) {
   if (!provider.discoverSessionsEffect) throw new Error('Kimi provider did not expose native discovery')
   return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }

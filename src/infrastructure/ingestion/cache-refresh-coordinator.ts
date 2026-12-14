@@ -17,7 +17,7 @@ type CacheRefreshCoordinatorOptions = {
     cache: SessionCache,
     options: CacheRefreshParseOptions,
   ) => Effect.Effect<ProjectSummary[], Error, AppConfig | FileSystem.FileSystem>
-  readonly loadLatest: () => Effect.Effect<SessionCache, Error, FileSystem.FileSystem>
+  readonly loadLatest: () => Effect.Effect<SessionCache, Error, AppConfig | FileSystem.FileSystem>
   readonly isRefreshFallbackError: (error: Error) => boolean
 }
 

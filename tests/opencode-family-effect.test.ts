@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Stream } from 'effect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import * as sqlite from '../src/infrastructure/ingestion/sqlite.js'
 import {
   createSqliteSessionParser,
   discoverSqliteSessionsEffect,
@@ -13,8 +15,7 @@ import {
   OPENCODE_FAMILY_2X,
   type SqliteProviderConfig,
 } from '../src/infrastructure/provider-adapters/opencode-family-sqlite.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import * as sqlite from '../src/infrastructure/ingestion/sqlite.js'
+import { ambientAppConfig } from './support/app-config.js'
 
 const temporaryDirectories: string[] = []
 
@@ -121,7 +122,9 @@ describe('OpenCode family native SQLite Effects', () => {
       const cost = vi.fn(() => 0.125)
       const seen = new Set<string>()
       const parser = createSqliteSessionParser(sessions[0]!, seen, config, undefined, pricing(cost))
-      const calls = await Effect.runPromise(Stream.runCollect(parser.parseStream!()))
+      const calls = await Effect.runPromise(
+        Stream.runCollect(parser.parseStream!().pipe(Stream.provide(ambientAppConfig))),
+      )
       expect(Array.from(calls)).toEqual([
         expect.objectContaining({
           provider: 'opencode',
@@ -185,7 +188,7 @@ describe('OpenCode family native SQLite Effects', () => {
       undefined,
       { pricing: captured },
     )
-    const stream = parser.parseStream!()
+    const stream = parser.parseStream!().pipe(Stream.provide(ambientAppConfig))
     expect(calculateCost).not.toHaveBeenCalled()
     const first = await Effect.runPromise(Stream.runHead(stream))
     expect(first._tag).toBe('Some')
@@ -218,7 +221,9 @@ describe('OpenCode family native SQLite Effects', () => {
         undefined,
         pricing(),
       )
-    const exit = await Effect.runPromise(Effect.exit(Stream.runHead(createParser().parseStream!())))
+    const exit = await Effect.runPromise(
+      Effect.exit(Stream.runHead(createParser().parseStream!().pipe(Stream.provide(ambientAppConfig)))),
+    )
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
       expect(Cause.hasDies(exit.cause)).toBe(true)
@@ -249,7 +254,9 @@ describe('OpenCode family native SQLite Effects', () => {
       pricing(),
     )
 
-    const result = await Effect.runPromise(Effect.result(Stream.runDrain(parser.parseStream!())))
+    const result = await Effect.runPromise(
+      Effect.result(Stream.runDrain(parser.parseStream!().pipe(Stream.provide(ambientAppConfig)))),
+    )
     expect(result._tag).toBe('Failure')
     if (result._tag === 'Failure') expect(result.failure).toMatchObject({ operation: 'close', cause: closeError })
   })
@@ -266,7 +273,9 @@ describe('OpenCode family native SQLite Effects', () => {
       undefined,
       pricing(),
     )
-    const calls = await Effect.runPromise(Stream.runCollect(parser.parseStream!()))
+    const calls = await Effect.runPromise(
+      Stream.runCollect(parser.parseStream!().pipe(Stream.provide(ambientAppConfig))),
+    )
     expect(Array.from(calls)).toEqual([])
   })
 
@@ -296,7 +305,9 @@ describe('OpenCode family native SQLite Effects', () => {
       undefined,
       pricing(),
     )
-    const result = await Effect.runPromise(Effect.result(Stream.runDrain(parser.parseStream!())))
+    const result = await Effect.runPromise(
+      Effect.result(Stream.runDrain(parser.parseStream!().pipe(Stream.provide(ambientAppConfig)))),
+    )
     expect(result._tag).toBe('Failure')
     if (result._tag === 'Failure') expect(result.failure).toMatchObject({ operation: 'close', cause: closeError })
 
@@ -308,7 +319,9 @@ describe('OpenCode family native SQLite Effects', () => {
       undefined,
       pricing(),
     )
-    const readResult = await Effect.runPromise(Effect.result(Stream.runDrain(readParser.parseStream!())))
+    const readResult = await Effect.runPromise(
+      Effect.result(Stream.runDrain(readParser.parseStream!().pipe(Stream.provide(ambientAppConfig)))),
+    )
     expect(readResult._tag).toBe('Failure')
     if (readResult._tag === 'Failure') expect(readResult.failure).toMatchObject({ operation: 'read', cause: readError })
   })

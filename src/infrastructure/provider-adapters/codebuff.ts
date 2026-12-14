@@ -6,12 +6,13 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -110,7 +111,7 @@ function field(record: JsonRecord | null, key: string): unknown {
   return record?.[key]
 }
 
-function getCodebuffBaseDir(override: string | undefined, paths: AppPaths | undefined): string {
+function getCodebuffBaseDir(override: string | undefined, paths: AppPaths): string {
   if (override && override.trim()) return override
   const envPath = overrideFor(paths, ENV_DIR)
   if (envPath && envPath.trim()) return envPath
@@ -474,14 +475,19 @@ function createParser(
 }
 
 export function createCodebuffProvider(baseDir?: string, paths?: AppPaths): Provider {
-  const envOverride = overrideFor(paths, ENV_DIR)
-  const dir = getCodebuffBaseDir(baseDir, paths)
   const defaultDir = join(homedir(), '.config', 'manicode')
-  // Match the old resolver: raw truthy env overrides force one root even if
-  // trimming resolves them back to the default path.
-  const singleRoot = Boolean(envOverride) || dir !== defaultDir
 
-  const discoverEffect = Effect.fn('discoverCodebuffSessions')(function* (): Effect.fn.Return<SessionSource[], Error> {
+  const discoverEffect = Effect.fn('discoverCodebuffSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const resolved = yield* resolveAppPaths(paths)
+    const envOverride = overrideFor(resolved, ENV_DIR)
+    const dir = getCodebuffBaseDir(baseDir, resolved)
+    // Match the old resolver: raw truthy env overrides force one root even if
+    // trimming resolves them back to the default path.
+    const singleRoot = Boolean(envOverride) || dir !== defaultDir
     return yield* discoverSessionsInBaseEffect(dir, singleRoot)
   })
 

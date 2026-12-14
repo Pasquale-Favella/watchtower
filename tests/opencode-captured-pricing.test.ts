@@ -5,10 +5,11 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { setModelAliases, setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createOpenCodeProvider } from '../src/infrastructure/provider-adapters/opencode.js'
 import type { ParsedProviderCall, SessionParser } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 const tempDirs: string[] = []
@@ -33,7 +34,7 @@ function setPricing(target = FIRST, input = 1, output = 2, alias = ALIAS): void 
   setPriceOverrides({ [FIRST]: { input, output }, [SECOND]: { input: 10, output: 20 } })
 }
 
-async function collect(parser: SessionParser): Promise<ParsedProviderCall[]> {
+async function collect(parser: SessionParser<AppConfig>): Promise<ParsedProviderCall[]> {
   const calls: ParsedProviderCall[] = []
   for await (const call of providerParserIterator(parser)) calls.push(call)
   return calls

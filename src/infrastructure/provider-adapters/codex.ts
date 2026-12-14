@@ -6,19 +6,20 @@ import { createReadStream } from 'fs'
 import { readdir, stat } from 'fs/promises'
 import { basename, join } from 'path'
 
-import { type AppPaths, appPaths, resolveCodexHome } from '@/infrastructure/config/environment.js'
+import type { DateRange, ToolCall } from '@/core/domain/observations/types.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { normalizeContentBlocks } from '@/core/ingestion/parsers/content-utils.js'
+import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
+import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, resolveCodexHome } from '@/infrastructure/config/environment.js'
 import {
   getCachedCodexProjectEffect,
   lookupCachedCodexResultsEffect,
   writeCachedCodexResultsEffect,
 } from '@/infrastructure/ingestion/codex-cache.js'
-import { normalizeContentBlocks } from '@/core/ingestion/parsers/content-utils.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import type { DateRange, ToolCall } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   ProbeRoot,
@@ -348,7 +349,7 @@ const statForDiscovery = Effect.fn('codexDiscoveryStat')(function* (
 
 const discoverSessionFile = Effect.fn('discoverCodexSessionFile')(function* (
   filePath: string,
-): Effect.fn.Return<SessionSource | null, Error, FileSystem.FileSystem> {
+): Effect.fn.Return<SessionSource | null, Error, FileSystem.FileSystem | AppConfig> {
   if (!(yield* statForDiscovery(filePath))) return null
 
   const cachedProject = yield* getCachedCodexProjectEffect(filePath)
@@ -377,7 +378,7 @@ const readdirOrEmpty = Effect.fn('codexDiscoveryReaddir')(function* (path: strin
 
 const discoverSessionsInDir = Effect.fn('discoverCodexSessionsInDir')(function* (
   codexDir: string,
-): Effect.fn.Return<SessionSource[], Error, FileSystem.FileSystem> {
+): Effect.fn.Return<SessionSource[], Error, FileSystem.FileSystem | AppConfig> {
   const sources: SessionSource[] = []
   const years = yield* readdirOrEmpty(join(codexDir, 'sessions'))
 
@@ -420,9 +421,9 @@ function createParser(
   source: SessionSource,
   seenKeys: Set<string>,
   context?: ProviderScanContext,
-): SessionParser<FileSystem.FileSystem> {
+): SessionParser<FileSystem.FileSystem | AppConfig> {
   const pricing = context?.pricing ?? captureScanPricing()
-  const parseStream = (): Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem> =>
+  const parseStream = (): Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem | AppConfig> =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
@@ -827,23 +828,19 @@ function createParser(
   }
 }
 
-export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provider<FileSystem.FileSystem> {
-  // One trailing snapshot param, never a second "override" slot: the explicit
+export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provider<FileSystem.FileSystem | AppConfig> {
+  // One trailing record param, never a second "override" slot: the explicit
   // `codexDir` wins, then `AppPaths.codexHome` — the `CODEX_HOME` value the
-  // startup snapshot reports, or the homedir default when the var is unset.
-  // The seam keeps its own `??` chain, so an uninitialized snapshot resolves
-  // exactly the `process.env['CODEX_HOME']` the pre-snapshot read saw.
+  // record reports, or the homedir default when the var is unset.
   //
-  // A FUNCTION, not a value: the dir is resolved per call so this factory is
-  // safe to run at module-evaluation time (the registry imports the singleton
-  // below, and module bodies evaluate before any importer's body, so a value
-  // captured here would freeze the pre-`initAppPaths` snapshot). Every other
-  // seam already resolves `appPaths()` inside its call; this one now does too.
-  const dir = (): string => resolveCodexHome((paths ?? appPaths()).codexHome, codexDir)
-  const discoverEffect = (): Effect.Effect<SessionSource[], Error, FileSystem.FileSystem> =>
+  // An EFFECT, not a value: the record is read from `AppConfig` (unless the
+  // factory was pinned to one) each time discovery runs, so this factory is
+  // safe to run at module-evaluation time for the registry singleton below.
+  const dir = Effect.map(resolveAppPaths(paths), resolved => resolveCodexHome(resolved.codexHome, codexDir))
+  const discoverEffect = (): Effect.Effect<SessionSource[], Error, FileSystem.FileSystem | AppConfig> =>
     Effect.scoped(
       Effect.gen(function* () {
-        return yield* discoverSessionsInDir(dir())
+        return yield* discoverSessionsInDir(yield* dir)
       }),
     )
 
@@ -863,16 +860,13 @@ export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provid
     },
 
     // `<home>/sessions` (dated rollout files) and `<home>/archived_sessions`
-    // are the two roots `discoverSessionsInDir` walks, where `home` is `dir()`
+    // are the two roots `discoverSessionsInDir` walks, where `home` is `dir`
     // resolved at this call. Honors CODEX_HOME.
-    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
-      return Effect.sync(() => {
-        const home = dir()
-        return [
-          { path: join(home, 'sessions'), label: 'sessions' },
-          { path: join(home, 'archived_sessions'), label: 'archived' },
-        ]
-      })
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error, AppConfig> {
+      return Effect.map(dir, home => [
+        { path: join(home, 'sessions'), label: 'sessions' },
+        { path: join(home, 'archived_sessions'), label: 'archived' },
+      ])
     },
 
     discoverSessionsEffect: discoverEffect,
@@ -882,24 +876,12 @@ export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provid
       seenKeys: Set<string>,
       _dateRange?: DateRange,
       context?: ProviderScanContext,
-    ): SessionParser<FileSystem.FileSystem> {
+    ): SessionParser<FileSystem.FileSystem | AppConfig> {
       return createParser(source, seenKeys, context)
     },
   }
 }
 
-// The registry (`providers/index.ts`) imports this singleton, and it is built
-// with NO threaded record for the same reason `export const opencode =
-// createOpenCodeProvider()` is: the seam falls back to `appPaths()` at CALL
-// time, so the record the importer's `initAppPaths` installs is honoured.
-//
-// LAZY, deliberately — and the ordering constraint that used to force the
-// opposite is gone. Module bodies evaluate BEFORE any importer's body, so the
-// previous `createCodexProvider(undefined, appPaths())` captured the snapshot
-// from BEFORE `initAppPaths` runs in either isolate: a boot-time
-// `initAppPaths({ codexHome })` would have been ignored by `codex` while every
-// other provider honoured it. That was invisible only because an uninitialized
-// `codexHome` falls back to the same `process.env['CODEX_HOME']` the seam
-// always read. Per-call resolution is what makes `codex` report the pin the
-// moment boot makes it, with no import-order contract to maintain.
+// The registry (`providers/index.ts`) imports this singleton, built with NO
+// pinned record: discovery reads the running isolate's `AppConfig.paths`.
 export const codex = createCodexProvider()

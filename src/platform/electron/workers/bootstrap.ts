@@ -1,12 +1,11 @@
 import * as NodeWorkerRunner from '@effect/platform-node/NodeWorkerRunner'
-import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import { RpcServer, RpcWorker } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import { WorkerRpcGroup } from '@/shared/rpc/worker.js'
-import { initAppPaths, readAppPathsEffect } from '@/infrastructure/config/environment.js'
+import { readProcessAppPathsEffect } from '@/infrastructure/config/environment.js'
 import { openEngineRuntime } from '@/infrastructure/runtime/engine-runtime.js'
 import { DbWorkerContext, type DbWorkerDeps, type DbWorkerEmit } from '@/platform/electron/workers/context.js'
 import { makeWorkerOperationalLogSink } from '@/platform/electron/workers/operational-log-sink.js'
@@ -36,7 +35,8 @@ export function createDbWorkerContext(
       const dependencies = { ...defaultDependencies, ...overrides }
       const logSink = yield* Effect.sync(() => dependencies.makeLogSink(emit))
       const runtime = yield* Effect.try({
-        try: () => dependencies.openRuntime(init.dbPath, logSink),
+        try: () =>
+          dependencies.openRuntime(init.dbPath, logSink, undefined, init.appPaths ? { appPaths: init.appPaths } : {}),
         catch: error => error,
       })
       const context = yield* Effect.exit(
@@ -63,19 +63,16 @@ export function dbWorkerServerProgram(
 ): Effect.Effect<never, unknown> {
   return Effect.scoped(
     Effect.gen(function* () {
-      // Main passes its AppConfig paths; only a fixture without them reads the environment here.
-      const appPaths =
-        init.appPaths ??
-        (yield* readAppPathsEffect(init.cacheDir).pipe(
-          Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })),
-        ))
-      yield* Effect.sync(() => initAppPaths(appPaths))
+      // Main passes its AppConfig paths; only a fixture without them reads the environment here. The engine runtime
+      // builds this isolate's AppConfig around them.
+      const appPaths = init.appPaths ?? (yield* readProcessAppPathsEffect(init.cacheDir))
+      const worker: DbWorkerData = { ...init, appPaths }
 
       const protocol = yield* RpcServer.makeProtocolWorkerRunner.pipe(Effect.provide(NodeWorkerRunner.layer))
       yield* RpcWorker.initialMessage(Schema.Void).pipe(Effect.provideService(RpcServer.Protocol, protocol))
 
       const handlers = dbWorkerRpcServerLayer({
-        createContext: emit => runContextEffect(createDbWorkerContext(init, emit)),
+        createContext: emit => runContextEffect(createDbWorkerContext(worker, emit)),
         onFatal: () => {
           // The main-side worker supervisor owns termination after the typed
           // stream or readiness failure has crossed the RPC boundary.

@@ -375,8 +375,8 @@ describe('effect: MainLive flat composition (§4.3 — one runtime, test fakes)'
         }
       }).pipe(Effect.provide(testLive)),
     )
-    // AppConfig carries the Effect-reachable values; the sync
-    // provider-home/platform roots moved to `appPaths()` (see tests/env.test.ts).
+    // AppConfig carries the Effect-reachable values; the provider-home/platform
+    // roots are its `paths` record (see tests/env.test.ts).
     expect(rows).toEqual({
       gatewayKey: 'test-gateway-key',
       ttlMs: Infinity,

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ambientAppConfig } from './support/app-config.js'
+import { ambientAppConfig, ambientAppPaths } from './support/app-config.js'
 
 const fileHooks = vi.hoisted(() => ({ oversizePath: null as string | null, readPaths: [] as string[] }))
 
@@ -27,7 +27,6 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { appPaths } from '../src/infrastructure/config/environment.js'
 import { createCopilotProvider } from '../src/infrastructure/provider-adapters/copilot.js'
 import type { Provider, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 
@@ -64,9 +63,9 @@ describe('Copilot Effect discovery', () => {
     await makeFile(join(root, 'workspace', 'hash', 'chatSessions', 'chat.jsonl'))
 
     const paths = {
-      ...appPaths(),
+      ...ambientAppPaths(),
       overrides: {
-        ...appPaths().overrides,
+        ...ambientAppPaths().overrides,
         WATCHTOWER_COPILOT_SESSION_STORE_DB: cliHome,
         WATCHTOWER_COPILOT_OTEL_DB: otelDb,
       },
@@ -97,8 +96,8 @@ describe('Copilot Effect discovery', () => {
       join(root, 'missing-global'),
       join(root, 'missing-jb'),
       {
-        ...appPaths(),
-        overrides: { ...appPaths().overrides, WATCHTOWER_COPILOT_DISABLE_OTEL: '1' },
+        ...ambientAppPaths(),
+        overrides: { ...ambientAppPaths().overrides, WATCHTOWER_COPILOT_DISABLE_OTEL: '1' },
       },
     )
     const sources: SessionSource[] = await Effect.runPromise(nativeDiscovery(provider))
@@ -126,8 +125,8 @@ describe('Copilot Effect discovery', () => {
       join(root, 'missing-global'),
       join(root, 'missing-jb'),
       {
-        ...appPaths(),
-        overrides: { ...appPaths().overrides, WATCHTOWER_COPILOT_DISABLE_OTEL: '1' },
+        ...ambientAppPaths(),
+        overrides: { ...ambientAppPaths().overrides, WATCHTOWER_COPILOT_DISABLE_OTEL: '1' },
       },
     )
 

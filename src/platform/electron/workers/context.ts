@@ -14,6 +14,7 @@ import { queryActiveCurrency, selectDisplayCurrency } from '@/core/application/c
 import { setRefreshCadence } from '@/core/application/commands/ledger-config-commands.js'
 import { scanLedger } from '@/core/application/commands/scan-ledger.js'
 import { abortedScanError, hasScanAbortCause } from '@/core/ingestion/reconciliation/scan-control.js'
+import type { AppConfig } from '@/infrastructure/config/app-config.js'
 import { settingsInfoEffect } from '@/infrastructure/filesystem/settings-info.js'
 import { resolveCadenceMs } from '@/core/domain/sessions/cadence.js'
 import {
@@ -54,7 +55,7 @@ const PRICING_REFRESH_FAILURE_MESSAGE = 'Pricing refresh failed.'
 export interface DbWorkerDeps {
   readonly runtime: EngineRuntime
   /** Testable boundary for the fallible post-clear response hydration. */
-  readonly readSettingsInfo?: (dataDir: string, cacheDir: string) => Effect.Effect<unknown, unknown>
+  readonly readSettingsInfo?: (dataDir: string, cacheDir: string) => Effect.Effect<unknown, unknown, AppConfig>
 }
 
 /** The single-flight owner of the running scan: set when the scan is admitted,
