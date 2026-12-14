@@ -61,7 +61,7 @@ import { TerminalHostLive } from '@/infrastructure/terminal/terminal-host.js'
 import { CheckoutActionsLive } from '@/infrastructure/workspace/checkout-actions.js'
 import { WorkspaceDevicesLive } from '@/infrastructure/workspace/devices.js'
 import { ForgePullRequestAdaptersLive } from '@/infrastructure/workspace/forges/index.js'
-import { createPromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
+import { PromptAttachments, PromptAttachmentsLive } from '@/infrastructure/workspace/prompt-attachments.js'
 import { nativePromptPathSearch } from '@/infrastructure/workspace/prompt-native-search.js'
 import { WorkspacePullRequestsLive } from '@/infrastructure/workspace/pull-requests.js'
 import { sideChatPersistenceLayer } from '@/infrastructure/workspace/side-chat-store.js'
@@ -233,6 +233,7 @@ const workspaceHostLayer = Layer.effectContext(
     const setupActivity = yield* HarnessSetupActivity
     const lifecycle = yield* LifecycleEvents
     const worktrees = yield* WorktreeCheckouts
+    const attachments = yield* PromptAttachments
     // Promise-only APIs (the MCP request handlers) run on the captured main services, never on mainRuntime itself.
     const runPromise = yield* capturePromiseRunner
     const scope = yield* Effect.acquireRelease(Scope.make(), scope =>
@@ -323,14 +324,10 @@ const workspaceHostLayer = Layer.effectContext(
             Effect.flatMap(prompt => withChatReferences(prompt, store, chatReferenceFiles)),
           ),
         resolveAttachments: references =>
-          Effect.tryPromise({
-            try: () =>
-              createPromptAttachmentStore(join(app.getPath('userData'), 'workspace', 'attachments')).resolve(
-                references,
-              ),
+          attachments.resolve(references).pipe(
             // A saved attachment is missing or failed integrity validation.
-            catch: error => new InvalidDriverStateError({ operation: 'submit', cause: error }),
-          }),
+            Effect.mapError(error => new InvalidDriverStateError({ operation: 'submit', cause: error })),
+          ),
         filename: join(app.getPath('userData'), 'workspace.db'),
         prewarmConnections: true,
         workerPath: join(__dirname, 'workspace-worker.js'),
@@ -398,12 +395,12 @@ const workspaceLayer = Layer.merge(WorkspaceProjectSetupLive, WorktreeCheckouts.
     }).pipe(Layer.provide(electronSecretCipherLayer())),
   ),
   Layer.provideMerge(WorktreeCheckouts.layer),
+  Layer.provideMerge(PromptAttachmentsLive(join(app.getPath('userData'), 'workspace', 'attachments'))),
 )
 
 /** The application window's handlers. They hold no per-connection state, so they are built once (AppRpcHandlers). */
 const appHandlers = Layer.mergeAll(
   workspaceHandlers<Effect.Services<ReturnType<typeof ensureScratchProject | typeof ensureCoachProject>>>({
-    attachments: createPromptAttachmentStore(join(app.getPath('userData'), 'workspace', 'attachments')),
     promptReferences: createPromptReferenceFiles(
       join(app.getPath('userData'), 'workspace', PROMPT_REFERENCE_DIRECTORY),
     ),

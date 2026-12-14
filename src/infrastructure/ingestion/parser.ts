@@ -767,8 +767,8 @@ export function collectSessionMeta(entry: JournalEntry, meta: SessionMeta): void
 
 export function parseApiCall(
   entry: JournalEntry,
-  toolResultMeta?: Map<string, ToolResultMeta>,
-  pricing: ScanPricing = captureScanPricing(),
+  toolResultMeta: Map<string, ToolResultMeta> | undefined,
+  pricing: ScanPricing,
 ): ParsedApiCall | null {
   if (entry.type !== 'assistant') return null
   const msg = entry.message as AssistantMessageContent | undefined
@@ -879,7 +879,7 @@ export function parseApiCall(
 /// are excluded from the top-level `message.usage` totals that `parseApiCall`
 /// reads. Emit them as separate calls so the advisor's spend is counted and
 /// attributed to the advisor model rather than silently dropped.
-export function parseAdvisorCalls(entry: JournalEntry, pricing: ScanPricing = captureScanPricing()): ParsedApiCall[] {
+export function parseAdvisorCalls(entry: JournalEntry, pricing: ScanPricing): ParsedApiCall[] {
   if (entry.type !== 'assistant') return []
   const msg = entry.message as AssistantMessageContent | undefined
   const iterations = msg?.usage?.iterations
@@ -972,8 +972,8 @@ export function dedupeStreamingMessageIds(entries: JournalEntry[]): JournalEntry
 export function groupIntoTurns(
   entries: JournalEntry[],
   seenMsgIds: Set<string>,
-  toolResultMeta?: Map<string, ToolResultMeta>,
-  pricing: ScanPricing = captureScanPricing(),
+  toolResultMeta: Map<string, ToolResultMeta> | undefined,
+  pricing: ScanPricing,
 ): ParsedTurn[] {
   const turns: ParsedTurn[] = []
   let currentUserMessage = ''
@@ -1326,14 +1326,14 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
   dirs: Array<{ path: string; name: string; source?: SessionSourceMetadata }>,
   seenMsgIds: Set<string>,
   diskCache: SessionCache,
-  dateRange?: DateRange,
+  dateRange: DateRange | undefined,
   // Cold-run robustness: called after every parsed Claude file so a throttled
   // caller (parseAllSessionsEffect) can persist partial progress. A run killed
   // mid-scan then resumes from a warm cache instead of re-parsing from zero.
-  onFileParsed?: () => Effect.Effect<void, Error, AppConfig | FileSystem.FileSystem>,
-  readOnly = false,
-  onDelta?: DeltaHandler,
-  pricing: ScanPricing = captureScanPricing(),
+  onFileParsed: (() => Effect.Effect<void, Error, AppConfig | FileSystem.FileSystem>) | undefined,
+  readOnly: boolean,
+  onDelta: DeltaHandler | undefined,
+  pricing: ScanPricing,
 ): Effect.fn.Return<ProjectSummary[], Error, AppConfig | FileSystem.FileSystem> {
   const { paths } = yield* AppConfig
   const section = getOrCreateProviderSection(diskCache, 'claude', paths)
@@ -2130,8 +2130,8 @@ function cachedCallToApiCall(call: CachedCall, pricing: ScanPricing): ParsedApiC
 // and downstream date/day filtering can slice turns without losing the anchor.
 export function cachedTurnToClassified(
   turn: CachedTurn,
-  resolvedBranch?: string,
-  pricing: ScanPricing = captureScanPricing(),
+  resolvedBranch: string | undefined,
+  pricing: ScanPricing,
 ): ClassifiedTurn {
   const branch = turn.gitBranch ?? resolvedBranch
   // Re-extract when the cached turn predates PR capture (or a narrower URL
@@ -2558,7 +2558,13 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
             clearedPaths.add(source.path)
           }
 
-          const parser = provider.createSessionParser(source, parserDedup, dateRange, context)
+          // The adapters price with the scan's capture, so an unpriced model reaches the verbose notice.
+          const parser = provider.createSessionParser(
+            source,
+            parserDedup,
+            dateRange,
+            context.pricing ? context : { ...context, pricing },
+          )
 
           try {
             // Extraction seam (ADR 0003): every provider's emitted call runs through
@@ -3538,7 +3544,7 @@ const runParseEffect = Effect.fnUntraced(function* (
       saveProgress,
       readOnly,
       onDelta,
-      context.pricing,
+      context.pricing ?? captureScanPricing(paths),
     ),
   )
   if (claudeResult._tag === 'Success') {

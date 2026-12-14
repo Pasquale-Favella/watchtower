@@ -22,7 +22,7 @@ import { HarnessConnectionResolutionError } from '@/core/ports/harness-connectio
 import { WorkspaceCheckouts } from '@/core/ports/workspace-checkouts.js'
 import { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
 import { mergePromptContextSearch } from '@/infrastructure/agent-harnesses/prompt-catalog.js'
-import type { PromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
+import { PromptAttachmentError, PromptAttachments } from '@/infrastructure/workspace/prompt-attachments.js'
 import { nativePromptPathSearch } from '@/infrastructure/workspace/prompt-native-search.js'
 import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import { ConnectionInspectionError } from '@/platform/electron/main/workspace/connection-inspection.js'
@@ -148,6 +148,8 @@ function expectedFailure(error: unknown): WorkspaceRpcError | undefined {
   if (isAgentDriverFailure(error)) return failure(agentDriverFailureCodes[error._tag])
   if (isUnsupportedAgentOperation(error)) return failure('invalid-request')
   if (Schema.is(CheckoutResolverError)(error)) return failure(checkoutResolverCodes[error.code])
+  // A refused attachment is the user's input; an unreadable store stays unexpected, so it is logged.
+  if (Schema.is(PromptAttachmentError)(error) && error.code !== 'io') return failure('failed')
   return undefined
 }
 
@@ -190,7 +192,6 @@ const MAX_PENDING_BYTES = 2 * MAX_FRAME_BYTES
  */
 export function workspaceHandlers<R = never>(
   options: {
-    readonly attachments?: PromptAttachmentStore
     readonly promptReferences?: PromptReferenceFiles
     readonly chooseProjectDirectory?: () => Effect.Effect<string | null, unknown, R>
     readonly prepareScratchProject?: (
@@ -201,7 +202,6 @@ export function workspaceHandlers<R = never>(
     ) => Effect.Effect<import('@/shared/schemas/workspace-projects.js').WorkspaceProjectRegistration, unknown, R>
   } = {},
 ) {
-  const attachmentStore = options.attachments
   return Layer.unwrap(
     Effect.gen(function* () {
       const host = yield* WorkspaceHost
@@ -211,6 +211,7 @@ export function workspaceHandlers<R = never>(
       const pullRequests = yield* Effect.serviceOption(WorkspacePullRequests)
       const connections = yield* Effect.serviceOption(WorkspaceConnections)
       const promptCatalogs = yield* Effect.serviceOption(WorkspacePromptCatalogs)
+      const attachments = yield* Effect.serviceOption(PromptAttachments)
       const store = host.store
       yield* Effect.addFinalizer(() => Effect.promise(() => nativePromptPathSearch.dispose()))
       const referenceIndex = createPromptReferenceIndex(store)
@@ -279,15 +280,11 @@ export function workspaceHandlers<R = never>(
 
       return WorkspaceRpcGroup.toLayer({
         'workspace:importAttachment': request =>
-          attachmentStore
-            ? safe(Effect.tryPromise(() => attachmentStore.import(request)))
-            : Effect.fail(failure('unavailable')),
+          Option.isSome(attachments) ? safe(attachments.value.import(request)) : Effect.fail(failure('unavailable')),
         'workspace:previewAttachment': request =>
-          attachmentStore
-            ? safe(Effect.tryPromise(() => attachmentStore.preview(request)))
-            : Effect.fail(failure('unavailable')),
+          Option.isSome(attachments) ? safe(attachments.value.preview(request)) : Effect.fail(failure('unavailable')),
         'workspace:searchPromptContext': request =>
-          attachmentStore
+          Option.isSome(attachments)
             ? safe(
                 Effect.gen(function* () {
                   if (request.kind === 'pullRequest') {
@@ -338,12 +335,12 @@ export function workspaceHandlers<R = never>(
                       { concurrency: 'unbounded' },
                     )
                     const files = yield* Effect.flatMap(searchRoot(request), root =>
-                      Effect.tryPromise(() => attachmentStore.search(root, 'file', request.query)),
+                      attachments.value.search(root, 'file', request.query),
                     )
                     return { items: [...chats, ...models, ...files.items], truncated: files.truncated }
                   }
                   const root = yield* searchRoot(request)
-                  const local = yield* Effect.tryPromise(() => attachmentStore.search(root, 'command', request.query))
+                  const local = yield* attachments.value.search(root, 'command', request.query)
                   if (!request.connectionId) return local
                   if (Option.isNone(promptCatalogs)) return yield* failure('unavailable')
                   const catalog = yield* promptCatalogs.value.discover(request.connectionId, root)
@@ -374,11 +371,9 @@ export function workspaceHandlers<R = never>(
             }),
           ),
         'workspace:attachPromptContext': request =>
-          attachmentStore
+          Option.isSome(attachments)
             ? safe(
-                Effect.flatMap(searchRoot(request), root =>
-                  Effect.tryPromise(() => attachmentStore.attach(root, request.path, request.kind)),
-                ),
+                Effect.flatMap(searchRoot(request), root => attachments.value.attach(root, request.path, request.kind)),
               )
             : Effect.fail(failure('unavailable')),
         'workspace:chooseProjectDirectory': () =>

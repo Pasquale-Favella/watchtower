@@ -1,37 +1,38 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, it } from 'vitest'
+import { NodeServices } from '@effect/platform-node'
+import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
 
-import { createPromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
 import { promptContextAttachmentIsReferenced } from '@/renderer/features/workspace/prompt/prompt-editor.js'
 
-it('captures local skill aliases and nested command names with their immutable context', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'watchtower-local-invocations-'))
-  try {
+import { expect, it } from './support/effect.js'
+import { promptAttachmentStore } from './support/prompt-attachments.js'
+
+it.effect('captures local skill aliases and nested command names with their immutable context', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'watchtower-local-invocations-' })
     const root = join(directory, 'repository')
     const skillPath = '.agents/skills/disk-name/SKILL.md'
     const commandPath = '.claude/commands/tools/review.md'
-    await mkdir(join(root, '.agents/skills/disk-name'), { recursive: true })
-    await mkdir(join(root, '.claude/commands/tools'), { recursive: true })
-    await writeFile(
+    yield* fs.makeDirectory(join(root, '.agents/skills/disk-name'), { recursive: true })
+    yield* fs.makeDirectory(join(root, '.claude/commands/tools'), { recursive: true })
+    yield* fs.writeFileString(
       join(root, skillPath),
       '---\nname: custom-review\ndescription: Review changes\n---\nCheck the tests.',
     )
-    await writeFile(join(root, commandPath), 'Review the selected tools.')
-    const store = createPromptAttachmentStore(join(directory, 'assets'))
-    const skill = await store.attach(root, skillPath, 'skill')
-    const command = await store.attach(root, commandPath, 'command')
+    yield* fs.writeFileString(join(root, commandPath), 'Review the selected tools.')
+    const store = yield* promptAttachmentStore(join(directory, 'assets'))
+    const skill = yield* store.attach(root, skillPath, 'skill')
+    const command = yield* store.attach(root, commandPath, 'command')
     expect(skill.token).toBe('$custom-review')
     expect(command.token).toBe('/tools/review')
     expect(promptContextAttachmentIsReferenced('Please use $custom-review ', skill)).toBe(true)
     expect(promptContextAttachmentIsReferenced('Please use $disk-name ', skill)).toBe(false)
     expect(promptContextAttachmentIsReferenced('/tools/review ', command)).toBe(true)
     expect(promptContextAttachmentIsReferenced('/review ', command)).toBe(false)
-    expect((await store.resolve([skill]))[0]?.content).toContain('Check the tests.')
-    await expect(store.resolve([{ ...skill, token: '$other' }])).rejects.toThrow('integrity')
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-})
+    expect((yield* store.resolve([skill]))[0]?.content).toContain('Check the tests.')
+    expect((yield* Effect.flip(store.resolve([{ ...skill, token: '$other' }]))).code).toBe('integrity')
+  }).pipe(Effect.provide(NodeServices.layer)),
+)

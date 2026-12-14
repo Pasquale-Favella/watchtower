@@ -9,7 +9,7 @@ import {
   OUTPUT_INCLUSIVE_REASONING_PROVIDERS,
 } from '../src/core/ingestion/normalization/billable-output.js'
 import { cachedTurnToClassified } from '../src/infrastructure/ingestion/parser.js'
-import { calculateCost } from '../src/infrastructure/pricing/models.js'
+import { calculateCost, captureScanPricing } from '../src/infrastructure/pricing/models.js'
 import { codex } from '../src/infrastructure/provider-adapters/codex.js'
 import { buildFixtureCachedCall } from './fixtures/cached-file.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
@@ -165,7 +165,7 @@ describe('codex through the real parser path', () => {
         },
       ],
     }
-    const classified = cachedTurnToClassified(turn)
+    const classified = cachedTurnToClassified(turn, undefined, captureScanPricing())
     const roundTripped = classified.assistantCalls[0]!
     expect(roundTripped.usage.outputTokens).toBe(30)
     expect(roundTripped.usage.reasoningTokens).toBe(10)
@@ -183,7 +183,7 @@ describe('refactor regression: a non-set provider still gets the fold', () => {
       // The shared fixture: opencode / demo-model, output 50 + reasoning 5.
       calls: [buildFixtureCachedCall(0)],
     }
-    const classified = cachedTurnToClassified(turn)
+    const classified = cachedTurnToClassified(turn, undefined, captureScanPricing())
     const call = classified.assistantCalls[0]!
 
     // The fixture pins a recorded costUSD, so the re-derivation is bypassed;
@@ -201,7 +201,7 @@ describe('refactor regression: a non-set provider still gets the fold', () => {
       userMessage: 'Refactor the auth module',
       calls: [{ ...base, costUSD: undefined }],
     }
-    const call = cachedTurnToClassified(turn).assistantCalls[0]!
+    const call = cachedTurnToClassified(turn, undefined, captureScanPricing()).assistantCalls[0]!
     // demo-model output 50 + reasoning 5 = 55 billed output tokens.
     expect(call.costUSD).toBeCloseTo(calculateCost('demo-model', 100, 55, 0, 20, 0), 12)
   })

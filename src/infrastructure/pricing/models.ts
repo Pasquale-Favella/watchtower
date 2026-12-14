@@ -904,10 +904,10 @@ export function captureModelPricingCatalogue(): PricingCatalogue {
 }
 
 /** Capture both pricing and local-savings mappings before parser IO begins.
- * Production scans call this once after loading pricing, with the scan's
- * `AppConfig.paths` (it gates the verbose unpriced-model notice). Standalone
- * parser and ingest defaults call it without a record, so they report nothing;
- * remove them when their direct callers supply that capture. */
+ * Scans call this once after loading pricing, with the scan's `AppConfig.paths`
+ * (it gates the verbose unpriced-model notice), and hand the capture to every
+ * parser, adapter and port-in. A call without a record reports nothing; only a
+ * provider adapter used directly, outside a scan, still makes one. */
 export function captureScanPricing(paths?: AppPaths): ScanPricing {
   return createScanPricing(captureModelPricingCatalogue(), captureLocalModelSavings(), model =>
     warnAboutUnknownModel(model, paths),
