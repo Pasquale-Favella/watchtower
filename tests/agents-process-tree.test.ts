@@ -1,107 +1,387 @@
-import * as childProcess from 'node:child_process'
+import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { describe, expect, it, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
+import * as TestClock from 'effect/testing/TestClock'
+import { vi } from 'vitest'
 
-import { killProcessTree, killProcessTreeSync } from '../src/infrastructure/agent-harnesses/process-tree.js'
+import {
+  killProcessTree,
+  killProcessTreeSync,
+  liveWindowsProcesses,
+  parseWindowsProcessTable,
+  survivingTree,
+  terminateWindowsTree,
+  type WindowsProcessEntry,
+  type WindowsProcesses,
+} from '../src/infrastructure/agent-harnesses/process-tree.js'
+import { describe, expect, it } from './support/effect.js'
 
 const TASKKILL_COMMAND = 'taskkill'
 const TASKKILL_ARGS = ['/pid', '4321', '/T', '/F']
+const BUDGET_MS = 5_000
+/** `taskkill`'s share of the budget before the PID sweep takes over. */
+const TASKKILL_WAIT_MS = 2_000
 
-describe('killProcessTree', () => {
-  it('reports an unconfirmed tree when taskkill never acknowledges before the deadline', async () => {
-    const run = new Proxy(childProcess.execFile, {
-      apply() {
-        return new childProcess.ChildProcess()
+interface FakeWindows {
+  readonly processes: WindowsProcesses
+  readonly taskkilled: number[]
+  readonly terminated: number[]
+  readonly listed: () => number
+}
+
+/** Windows primitives over an in-memory process set: `terminate` ends a process unless it is `stubborn`. */
+function fakeWindows(options: {
+  readonly alive: Iterable<number>
+  readonly taskkill?: (pid: number, alive: Set<number>) => Effect.Effect<boolean>
+  readonly table?: ReadonlyArray<WindowsProcessEntry> | undefined
+  readonly stubborn?: ReadonlySet<number>
+}): FakeWindows {
+  const alive = new Set(options.alive)
+  const taskkilled: number[] = []
+  const terminated: number[] = []
+  let listed = 0
+  return {
+    taskkilled,
+    terminated,
+    listed: () => listed,
+    processes: {
+      taskkill: pid =>
+        Effect.suspend(() => {
+          taskkilled.push(pid)
+          return options.taskkill?.(pid, alive) ?? Effect.succeed(true)
+        }),
+      list: Effect.sync(() => {
+        listed += 1
+        return options.table === undefined ? undefined : options.table.filter(entry => alive.has(entry.pid))
+      }),
+      isAlive: pid => alive.has(pid),
+      terminate: pid => {
+        terminated.push(pid)
+        if (!options.stubborn?.has(pid)) alive.delete(pid)
       },
-    })
-    const started = Date.now()
-    await expect(killProcessTree(4321, 'win32', run, 30)).resolves.toEqual({
-      status: 'unconfirmed',
-      reason: 'deadline',
-    })
-    expect(Date.now() - started).toBeLessThan(500)
-  })
+    },
+  }
+}
 
-  it('uses taskkill tree termination on win32 and reports callback errors', async () => {
-    const calls: unknown[][] = []
-    const run = new Proxy(childProcess.execFile, {
-      apply(_target, _thisArg, args) {
-        calls.push(args)
-        const callback = args[3]
-        if (typeof callback === 'function') Reflect.apply(callback, undefined, [new Error('already exited'), '', ''])
-        return new childProcess.ChildProcess()
-      },
-    })
+/** A `cmd.exe` shim leader (4321) whose node (4400) runs the agent (4500), all created before the kill at t=0. */
+const shimTree: ReadonlyArray<WindowsProcessEntry> = [
+  { pid: 4321, parentPid: 1000, createdAtMs: -3_000 },
+  { pid: 4400, parentPid: 4321, createdAtMs: -2_900 },
+  { pid: 4500, parentPid: 4400, createdAtMs: -2_800 },
+  { pid: 9999, parentPid: 1000, createdAtMs: -5_000 },
+]
 
-    await expect(killProcessTree(4321, 'win32', run)).resolves.toEqual({ status: 'unconfirmed', reason: 'failed' })
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.slice(0, 3)).toEqual([
-      TASKKILL_COMMAND,
-      TASKKILL_ARGS,
-      expect.objectContaining({ windowsHide: true, timeout: 2000 }),
-    ])
-    expect(calls[0]?.[3]).toEqual(expect.any(Function))
-  })
-
-  it('reports synchronous taskkill launch failure without rejecting', async () => {
-    const calls: unknown[][] = []
-    const run = new Proxy(childProcess.execFile, {
-      apply(_target, _thisArg, args) {
-        calls.push(args)
-        throw new Error('taskkill missing')
-      },
-    })
-
-    await expect(killProcessTree(4321, 'win32', run)).resolves.toEqual({ status: 'unconfirmed', reason: 'failed' })
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.slice(0, 3)).toEqual([
-      TASKKILL_COMMAND,
-      TASKKILL_ARGS,
-      expect.objectContaining({ windowsHide: true, timeout: 2000 }),
-    ])
-    expect(calls[0]?.[3]).toEqual(expect.any(Function))
-  })
-
-  it('does not confirm termination while the process still exists after taskkill acknowledges', async () => {
-    const kill = vi.spyOn(process, 'kill').mockReturnValue(true)
-    const run = new Proxy(childProcess.execFile, {
-      apply(_target, _thisArg, args) {
-        Reflect.apply(args[3] as (...args: unknown[]) => void, undefined, [null, '', ''])
-        return new childProcess.ChildProcess()
-      },
-    })
-    try {
-      await expect(killProcessTree(4321, 'win32', run, 30)).resolves.toEqual({
-        status: 'unconfirmed',
-        reason: 'deadline',
+describe('terminateWindowsTree', () => {
+  it.effect('confirms on taskkill success once the leader is gone, without listing processes', () =>
+    Effect.gen(function* () {
+      const fake = fakeWindows({
+        alive: [4321],
+        taskkill: (pid, alive) => Effect.sync(() => alive.delete(pid)),
+        table: shimTree,
       })
-      expect(kill).toHaveBeenCalledWith(4321, 0)
-    } finally {
-      kill.mockRestore()
-    }
+      expect(yield* terminateWindowsTree(4321, BUDGET_MS, fake.processes)).toEqual({ status: 'confirmed' })
+      expect(fake.taskkilled).toEqual([4321])
+      expect(fake.listed()).toBe(0)
+    }),
+  )
+
+  it.effect('counts a taskkill failure on processes that already exited as success, checked by PID', () =>
+    Effect.gen(function* () {
+      // taskkill exits 128/255 ("not found", "operation not supported") while the whole tree is in fact gone.
+      const fake = fakeWindows({
+        alive: [4321, 9999],
+        taskkill: (_pid, alive) =>
+          Effect.sync(() => {
+            alive.delete(4321)
+            return false
+          }),
+        table: shimTree,
+      })
+      expect(yield* terminateWindowsTree(4321, BUDGET_MS, fake.processes)).toEqual({ status: 'confirmed' })
+      expect(fake.listed()).toBe(1)
+      expect(fake.terminated).toEqual([])
+    }),
+  )
+
+  it.effect('skips taskkill for a leader that already exited and still ends its orphaned descendants', () =>
+    Effect.gen(function* () {
+      const fake = fakeWindows({ alive: [4400, 4500, 9999], table: shimTree })
+      expect(yield* terminateWindowsTree(4321, BUDGET_MS, fake.processes)).toEqual({ status: 'confirmed' })
+      expect(fake.taskkilled).toEqual([])
+      expect(fake.terminated).toEqual([4400, 4500])
+    }),
+  )
+
+  it.effect('kills a real leftover the tree kill missed and confirms it is gone', () =>
+    Effect.gen(function* () {
+      // The shim died first and taskkill failed on the rest: node and its agent are still running, orphaned.
+      const fake = fakeWindows({
+        alive: [4321, 4400, 4500, 9999],
+        taskkill: (_pid, alive) =>
+          Effect.sync(() => {
+            alive.delete(4321)
+            return false
+          }),
+        table: shimTree,
+      })
+      expect(yield* terminateWindowsTree(4321, BUDGET_MS, fake.processes)).toEqual({ status: 'confirmed' })
+      expect(fake.terminated).toEqual([4400, 4500])
+      expect(fake.processes.isAlive(9999)).toBe(true)
+    }),
+  )
+
+  it.effect('reports a leftover that outlives its kill as unconfirmed exactly at the deadline', () =>
+    Effect.gen(function* () {
+      const fake = fakeWindows({
+        alive: [4321, 4400, 4500],
+        taskkill: (_pid, alive) =>
+          Effect.sync(() => {
+            alive.delete(4321)
+            return false
+          }),
+        table: shimTree,
+        stubborn: new Set([4500]),
+      })
+      const killing = yield* Effect.forkChild(terminateWindowsTree(4321, BUDGET_MS, fake.processes))
+      yield* TestClock.adjust(BUDGET_MS - 1)
+      expect(killing.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust(1)
+      expect(yield* Fiber.join(killing)).toEqual({ status: 'unconfirmed', reason: 'deadline' })
+      expect(fake.terminated).toEqual([4400, 4500])
+    }),
+  )
+
+  it.effect('stops waiting on a taskkill that does not answer and ends the tree by PID within the budget', () =>
+    Effect.gen(function* () {
+      const fake = fakeWindows({ alive: [4321, 4400, 4500], taskkill: () => Effect.never, table: shimTree })
+      const killing = yield* Effect.forkChild(terminateWindowsTree(4321, BUDGET_MS, fake.processes))
+      yield* TestClock.adjust(TASKKILL_WAIT_MS - 1)
+      expect(fake.listed()).toBe(0)
+      yield* TestClock.adjust(1)
+      expect(yield* Fiber.join(killing)).toEqual({ status: 'confirmed' })
+      expect(fake.terminated).toEqual([4321, 4400, 4500])
+    }),
+  )
+
+  it.effect('takes a late taskkill confirmation while the process listing is still running', () =>
+    Effect.gen(function* () {
+      const alive = new Set([4321])
+      const fake = fakeWindows({ alive, table: shimTree })
+      const processes: WindowsProcesses = {
+        ...fake.processes,
+        taskkill: target =>
+          Effect.sleep(TASKKILL_WAIT_MS + 1_000).pipe(
+            Effect.andThen(Effect.sync(() => fake.processes.terminate(target))),
+            Effect.as(true),
+          ),
+        list: Effect.never,
+      }
+      const killing = yield* Effect.forkChild(terminateWindowsTree(4321, BUDGET_MS, processes))
+      yield* TestClock.adjust(TASKKILL_WAIT_MS + 1_000)
+      expect(yield* Fiber.join(killing)).toEqual({ status: 'confirmed' })
+    }),
+  )
+
+  it.effect('reports a process table it cannot read as a failed confirmation once the deadline passes', () =>
+    Effect.gen(function* () {
+      const fake = fakeWindows({
+        alive: [4321],
+        taskkill: () => Effect.succeed(false),
+        table: undefined,
+      })
+      const killing = yield* Effect.forkChild(terminateWindowsTree(4321, BUDGET_MS, fake.processes))
+      // Until then a late taskkill could still confirm the kill.
+      yield* TestClock.adjust(BUDGET_MS - 1)
+      expect(killing.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust(1)
+      expect(yield* Fiber.join(killing)).toEqual({ status: 'unconfirmed', reason: 'failed' })
+    }),
+  )
+})
+
+describe('survivingTree', () => {
+  it('walks orphans through their dead parent and never takes a reused PID for a member', () => {
+    const table: ReadonlyArray<WindowsProcessEntry> = [
+      // The shim (4321) is gone; its node child (4400) is an orphan that still names it.
+      { pid: 4400, parentPid: 4321, createdAtMs: -2_900 },
+      { pid: 4500, parentPid: 4400, createdAtMs: -2_800 },
+      // 4600 names 4500 as parent but predates it: 4500 is a reused PID for it, not its parent.
+      { pid: 4600, parentPid: 4500, createdAtMs: -4_000 },
+    ]
+    expect(survivingTree(4321, table, 0).map(entry => entry.pid)).toEqual([4400, 4500])
   })
 
-  it('swallows an already-exited process on posix', async () => {
-    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
-      throw Object.assign(new Error('no such process'), { code: 'ESRCH' })
+  it('leaves a newer process holding the root PID and its children alone', () => {
+    const table: ReadonlyArray<WindowsProcessEntry> = [
+      { pid: 4321, parentPid: 1000, createdAtMs: 500 },
+      { pid: 4700, parentPid: 4321, createdAtMs: 600 },
+      // Created before the newer 4321, so it is an orphan of the leader that held the PID before.
+      { pid: 4400, parentPid: 4321, createdAtMs: -2_900 },
+    ]
+    expect(survivingTree(4321, table, 0).map(entry => entry.pid)).toEqual([4400])
+  })
+})
+
+describe('liveWindowsProcesses', () => {
+  it.effect('runs taskkill /T /F hidden and reads any error as an unconfirmed report', () =>
+    Effect.gen(function* () {
+      const calls: unknown[][] = []
+      let failure: Error | null = null
+      const run = new Proxy(execFile, {
+        apply(_target, _thisArg, args) {
+          calls.push(args)
+          Reflect.apply(args[3] as (...callbackArgs: unknown[]) => void, undefined, [failure, '', ''])
+          return undefined
+        },
+      })
+      expect(yield* liveWindowsProcesses(run).taskkill(4321)).toBe(true)
+      failure = Object.assign(new Error('not found'), { code: 128 })
+      expect(yield* liveWindowsProcesses(run).taskkill(4321)).toBe(false)
+      expect(calls[0]?.slice(0, 3)).toEqual([
+        TASKKILL_COMMAND,
+        TASKKILL_ARGS,
+        expect.objectContaining({ windowsHide: true, timeout: 30_000 }),
+      ])
+    }),
+  )
+
+  it.effect('reports a taskkill that cannot start as unconfirmed without failing', () =>
+    Effect.gen(function* () {
+      const run = new Proxy(execFile, {
+        apply() {
+          throw new Error('taskkill missing')
+        },
+      })
+      expect(yield* liveWindowsProcesses(run).taskkill(4321)).toBe(false)
+      expect(yield* liveWindowsProcesses(run).list).toBeUndefined()
+    }),
+  )
+
+  it.effect('lists the process table through PowerShell as locale-free numbers', () =>
+    Effect.gen(function* () {
+      const run = new Proxy(execFile, {
+        apply(_target, _thisArg, args) {
+          Reflect.apply(args[3] as (...callbackArgs: unknown[]) => void, undefined, [
+            null,
+            '4 0 0\r\n4321 1000 1796000000000\r\nWARNING: ignored\r\n',
+            '',
+          ])
+          return undefined
+        },
+      })
+      expect(yield* liveWindowsProcesses(run).list).toEqual([
+        { pid: 4, parentPid: 0, createdAtMs: 0 },
+        { pid: 4321, parentPid: 1000, createdAtMs: 1_796_000_000_000 },
+      ])
+    }),
+  )
+
+  it('parses only lines of three integers', () => {
+    expect(parseWindowsProcessTable('12 3 45\n\n x 1 2\n7 8 9 10\n')).toEqual([
+      { pid: 12, parentPid: 3, createdAtMs: 45 },
+    ])
+  })
+})
+
+describe('killProcessTree on POSIX', () => {
+  it.effect('swallows an already-exited process group', () =>
+    Effect.gen(function* () {
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+        throw Object.assign(new Error('no such process'), { code: 'ESRCH' })
+      })
+      try {
+        expect(yield* killProcessTree(4321, { platform: 'linux' })).toEqual({ status: 'confirmed' })
+        expect(kill).toHaveBeenCalledWith(-4321, 'SIGKILL')
+      } finally {
+        kill.mockRestore()
+      }
+    }),
+  )
+})
+
+const isWindows = process.platform === 'win32'
+
+/** Starts `cmd.exe /c shim.cmd` -> node -> node, the shape of an npm-shimmed agent; resolves the two node PIDs. */
+function spawnShimTree(directory: string): {
+  readonly leader: ChildProcessWithoutNullStreams
+  readonly pids: Promise<readonly [number, number]>
+} {
+  const middle = join(directory, 'middle.js')
+  writeFileSync(
+    middle,
+    [
+      "const { spawn } = require('node:child_process')",
+      "const agent = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true })",
+      "console.log(process.pid + ' ' + agent.pid)",
+      'setTimeout(() => {}, 60000)',
+    ].join('\n'),
+  )
+  const shim = join(directory, 'agent.cmd')
+  writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${middle}"\r\n`)
+  const leader = spawn('cmd.exe', ['/c', shim], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  const pids = new Promise<readonly [number, number]>((resolve, reject) => {
+    let output = ''
+    leader.stdout.on('data', chunk => {
+      output += String(chunk)
+      const match = /(\d+) (\d+)/.exec(output)
+      if (match) resolve([Number(match[1]), Number(match[2])])
     })
-
-    await expect(killProcessTree(4321, 'linux')).resolves.toEqual({ status: 'confirmed' })
-    expect(kill).toHaveBeenCalledWith(-4321, 'SIGKILL')
-    kill.mockRestore()
+    leader.on('error', reject)
   })
+  return { leader, pids }
+}
+
+const isRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe('killProcessTree on Windows processes', () => {
+  it.live.skipIf(!isWindows)(
+    'leaves nothing of a .cmd shim tree, also once the shim itself has died first',
+    () =>
+      Effect.gen(function* () {
+        const directory = mkdtempSync(join(tmpdir(), 'watchtower-tree-kill-'))
+        const started: number[] = []
+        try {
+          for (const shimDiesFirst of [false, true]) {
+            const { leader, pids } = spawnShimTree(directory)
+            const [node, agent] = yield* Effect.promise(() => pids)
+            started.push(node, agent)
+            if (shimDiesFirst) {
+              // The shim's death orphans node and its agent: `taskkill /T` can no longer reach them from the leader.
+              const exited = new Promise(resolve => leader.once('exit', resolve))
+              leader.kill('SIGKILL')
+              yield* Effect.promise(() => exited)
+            }
+            expect(yield* killProcessTree(leader.pid ?? 0, { timeoutMs: 15_000 })).toEqual({ status: 'confirmed' })
+            expect([leader.pid ?? 0, node, agent].filter(isRunning)).toEqual([])
+          }
+        } finally {
+          for (const pid of started.filter(isRunning)) process.kill(pid, 'SIGKILL')
+          rmSync(directory, { recursive: true, force: true })
+        }
+      }),
+    60_000,
+  )
 })
 
 describe('killProcessTreeSync', () => {
   it('runs taskkill /T /F synchronously on Windows and swallows its failure', () => {
     const calls: unknown[][] = []
-    const run = new Proxy(childProcess.execFileSync, {
-      apply(_target, _thisArg, args) {
-        calls.push(args)
-        throw new Error('not found')
-      },
+    const run = vi.fn((...args: unknown[]) => {
+      calls.push(args)
+      throw new Error('not found')
     })
-    expect(() => killProcessTreeSync(4321, run, 'win32')).not.toThrow()
+    expect(() => killProcessTreeSync(4321, run as never, 'win32')).not.toThrow()
     expect(calls).toHaveLength(1)
     expect(calls[0]?.slice(0, 2)).toEqual([TASKKILL_COMMAND, TASKKILL_ARGS])
     expect(calls[0]?.[2]).toMatchObject({ windowsHide: true })

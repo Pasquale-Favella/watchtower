@@ -114,7 +114,7 @@ const spawnSetupProcess = Effect.fn('HarnessAuth.spawnSetupProcess')(function* (
       yield* closeChildProcess(
         () =>
           Effect.gen(function* () {
-            if (process.platform === 'win32') yield* Effect.promise(() => killProcessTree(child.pid))
+            if (process.platform === 'win32') yield* killProcessTree(child.pid)
             else yield* Effect.promise(() => terminateProcessGroup(child.pid, 500))
             yield* child.kill()
           }),
