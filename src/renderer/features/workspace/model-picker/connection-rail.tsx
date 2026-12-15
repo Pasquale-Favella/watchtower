@@ -9,14 +9,12 @@ import { statusLabel } from '@/renderer/features/harnesses/public.js'
 import { cn } from '@/renderer/platform/lib/utils'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
-import { useWorkspaceConnectionCatalog, type WorkspaceConnectionCatalog } from '../connections/connection-hooks.js'
+import { useWorkspaceConnectionCatalog } from '../connections/connection-hooks.js'
 import { useHarnessSettingsView } from './harness-preferences-hooks.js'
-import { connectionDetail, connectionStatus } from './catalog.js'
+import { connectionDetail, type ConnectionReading, connectionStatus } from './catalog.js'
 import { connectionIdentity } from './connection-identity.js'
 
 const LOCKED_CONNECTION_MESSAGE = 'Start a new chat to use another agent'
-
-type ConnectionReading = Pick<WorkspaceConnectionCatalog, 'inspection' | 'pending' | 'failed'>
 
 /**
  * Harness rail: one icon per detected agent, each with its status. Browsing previews an

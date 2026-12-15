@@ -170,10 +170,11 @@ export function useHarnessDiscoveredModelsStore(instanceId: string): HarnessDisc
   const connections = remoteData(useWorkspaceConnections())?.items ?? null
   const connection = connectionForInstance(connections, instanceId)
   const catalog = useWorkspaceConnectionCatalog(connection?.connectionId ?? '')
-  const items = catalog.inspection?.capabilities.models
+  const items = remoteData(catalog.inspection)?.capabilities.models
   const retry = catalog.retry
   if (connections !== null && connection === null) return { state: 'unavailable', models: [], retry }
-  if (items === undefined) return { state: catalog.failed ? 'unavailable' : 'loading', models: [], retry }
+  if (items === undefined)
+    return { state: catalog.inspection._tag === 'Failed' ? 'unavailable' : 'loading', models: [], retry }
   if (items.state === 'connection-scoped') return { state: 'listed', models: items.items, retry }
   return { state: 'session', models: items.items, retry }
 }

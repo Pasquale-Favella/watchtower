@@ -11,7 +11,7 @@ import type {
   WorkspaceConnectionList,
 } from '@/shared/schemas/workspace-connections.js'
 
-import { readInspection } from '../model-picker/inspection-family.js'
+import type { ConnectionReading } from '../model-picker/catalog.js'
 import {
   connectionInspectionAtom,
   idleConnectionInspectionAtom,
@@ -34,25 +34,22 @@ export function useWorkspaceConnections(): Remote<WorkspaceConnectionList> {
   return remoteOf(result)
 }
 
-export interface WorkspaceConnectionCatalog {
-  readonly inspection: WorkspaceConnectionInspection | null
-  readonly pending: boolean
-  readonly failed: boolean
+export interface WorkspaceConnectionCatalog extends ConnectionReading {
   readonly retry: () => void
 }
 
 /** Inspection state of one connection, cached per connection for the app session. Switching back shows the cached
- *  facts at once. A refresh keeps the previous value on screen. A changed connection list re-inspects this one. */
+ *  facts at once. A refresh keeps the previous value on screen, and a failed refresh keeps it with a stale error. A
+ *  changed connection list re-inspects this one. An unknown connection reads nothing and stays loading. */
 export function useWorkspaceConnectionCatalog(connectionId: string): WorkspaceConnectionCatalog {
   const registry = useContext(RegistryContext)
   const items = remoteData(useWorkspaceConnections())?.items ?? null
   const known = items !== null && items.some(item => item.connectionId === connectionId)
-  const reading = readInspection(useAtomValue(inspectionAtom(known ? connectionId : null)))
+  const result = useAtomValue(inspectionAtom(known ? connectionId : null))
   useReinspectOnConnectionListChange(connectionId)
   return {
-    inspection: reading.value,
-    pending: reading.pending,
-    failed: reading.failed,
+    inspection: remoteOf(result),
+    pending: result.waiting,
     retry: () => {
       if (known) registry.refresh(connectionInspectionAtom(connectionId))
     },
