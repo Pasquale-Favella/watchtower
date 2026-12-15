@@ -38,6 +38,8 @@ const bareNodeCores = builtinModules.filter(name => !name.startsWith('node:') &&
 const EFFECT_COMPOSITION_ROOTS = [
   'src/platform/electron/preload/rpc.ts',
   'src/platform/electron/main/main-runtime.ts',
+  // Electron's before-quit callback: the quit phases run on the Effect Clock outside the runtime they dispose.
+  'src/platform/electron/main/quit-coordinator.ts',
   'src/infrastructure/runtime/engine-runtime.ts',
   'src/infrastructure/agent-harnesses/drivers/claude/driver.ts',
   'src/infrastructure/agent-harnesses/drivers/acp/driver.ts',

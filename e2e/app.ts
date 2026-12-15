@@ -1,7 +1,7 @@
 import { type ChildProcess, execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 
 import {
   _electron as electron,
@@ -139,6 +139,21 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   )
 }
 
+/**
+ * `WATCHTOWER_E2E_KEEP_LOGS=<dir>` copies each launch's operational log folder into `<dir>/<profile name>` once the app
+ * has closed, so a repeated run can be searched for shutdown records after its profiles are gone.
+ */
+function keepOperationalLog(userDataDir: string): void {
+  const archive = process.env.WATCHTOWER_E2E_KEEP_LOGS
+  const logs = join(userDataDir, 'logs')
+  if (!archive || !existsSync(logs)) return
+  try {
+    cpSync(logs, join(archive, basename(userDataDir)), { recursive: true })
+  } catch {
+    /* diagnostics only: never fail a spec over a copy */
+  }
+}
+
 async function closeAndRemoveProfile(
   app: ElectronApplication,
   state: ElectronProcessState,
@@ -153,6 +168,7 @@ async function closeAndRemoveProfile(
 
   const { child } = state
   const safeToRemoveProfile = child ? childHasExited(child) && state.closeCompleted : closeError === undefined
+  keepOperationalLog(userDataDir)
   if (safeToRemoveProfile) {
     try {
       rmSync(userDataDir, { recursive: true, force: true })
