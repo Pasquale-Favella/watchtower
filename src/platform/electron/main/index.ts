@@ -90,7 +90,16 @@ import {
 } from '@/platform/electron/main/main-runtime.js'
 import { acquireBrowserMcp, BrowserToolError } from '@/platform/electron/main/preview/browser-mcp.js'
 import { WorkspacePreviews, workspacePreviewWindow } from '@/platform/electron/main/preview/electron-preview.js'
-import { closeMainResources, createQuitCoordinator, settleWithin } from '@/platform/electron/main/quit-coordinator.js'
+import {
+  closeMainResources,
+  createQuitCoordinator,
+  MAIN_RESOURCE_BUDGETS,
+  type MainResourcePhaseReport,
+  MainResourcesUnconfirmed,
+  settleWithin,
+  shutdownPhaseRecord,
+  startHarnessSnapshotStop,
+} from '@/platform/electron/main/quit-coordinator.js'
 import { RendererRpcFibers } from '@/platform/electron/main/renderer-rpc-fibers.js'
 import { acpRegistryHandlers } from '@/platform/electron/main/rpc/acp-registry-handlers.js'
 import { checkoutActionsHandlers } from '@/platform/electron/main/rpc/checkout-actions-handlers.js'
@@ -857,27 +866,45 @@ function showUpdateInstallError(): void {
 const RENDERER_RPC_DRAIN_MS = 1_500
 /** The native file search runs indexer and watcher threads; the process must not exit while they run. */
 const NATIVE_SEARCH_DISPOSE_MS = 3_000
+/**
+ * The harness snapshot stops from the start of the quit until the producers phase would end at the latest, so its
+ * probe teardowns get the renderer drain and native search time too while the quit's worst case stays the same.
+ */
+const HARNESS_SNAPSHOT_STOP_MS = RENDERER_RPC_DRAIN_MS + NATIVE_SEARCH_DISPOSE_MS + MAIN_RESOURCE_BUDGETS.producersMs
+
+function logShutdownPhases(phases: ReadonlyArray<MainResourcePhaseReport>): void {
+  for (const report of phases) {
+    const record = shutdownPhaseRecord(report, error => logCodeFor(error))
+    safeLogOperationalEvent(record.level, 'app.shutdown.phase', record.fields)
+  }
+}
 
 const quitCoordinator = createQuitCoordinator({
   markQuitting: () => backgroundShell?.markQuitting(),
   cleanup: async () => {
+    const harnessSnapshot = startHarnessSnapshotStop(stopHarnessSnapshot, HARNESS_SNAPSHOT_STOP_MS)
     disposeRendererRpc?.()
     await mainRuntime.runPromise(Effect.flatMap(WorkspacePreviews, previews => previews.dispose)).catch(() => {})
     if (rendererRpc) await settleWithin(mainRuntime.runPromise(rendererRpc.interruptAll), RENDERER_RPC_DRAIN_MS)
     await settleWithin(nativePromptPathSearch.dispose(), NATIVE_SEARCH_DISPOSE_MS)
     try {
-      await closeMainResources({
-        stopCoach: () =>
-          mainRuntime
-            .runPromise(Effect.flatMap(LocalLedgerMcp, local => local.shutdown()))
-            .finally(() => stopHarnessSnapshot()),
+      const phases = await closeMainResources({
+        stopLedgerMcp: () => mainRuntime.runPromise(Effect.flatMap(LocalLedgerMcp, local => local.shutdown())),
+        harnessSnapshot,
         stopWorker: () => mainRuntime.runPromise(Effect.flatMap(LedgerWorker, ledger => ledger.shutdown)),
         disposeRuntime: () => mainRuntime.dispose(),
       })
+      logShutdownPhases(phases)
     } catch (error) {
+      const unconfirmed = error instanceof MainResourcesUnconfirmed ? error.unconfirmed : []
+      if (error instanceof MainResourcesUnconfirmed) logShutdownPhases(error.phases)
       safeLogOperationalEvent('error', 'app.shutdown', {
         outcome: 'failed',
         code: logCodeFor(error, 'resources-unconfirmed'),
+        // Which phases did not confirm and the longest of their waits; each one's own record precedes this one.
+        label: unconfirmed.map(report => report.phase).join(','),
+        count: unconfirmed.length,
+        durationMs: Math.max(0, ...unconfirmed.map(report => report.durationMs)),
       })
       throw error
     } finally {
