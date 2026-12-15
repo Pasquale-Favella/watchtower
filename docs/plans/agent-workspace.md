@@ -286,7 +286,11 @@ The first full Playwright run passed 10/12 specs; both RPC specs exited with
 Windows code 2147483651 during close. Both pass in isolation with exit code zero.
 A second run was interrupted after further close failures while other gates ran.
 The clean serial run passes all 12 specs in 2 minutes. The cause of the earlier
-close failures remains unproven; do not treat reruns as a shutdown guarantee.
+close failures was later traced to a Node.js shutdown bug in the Node bundled
+with Electron 43.2.0: a V8 background task posts to the already-closed delayed
+task queue and libuv aborts (nodejs/node#56645, fixed by nodejs/node#61999).
+Electron ships the fix from 43.5.0; with 43.9.2 a 102-launch serial e2e run had
+no close crashes.
 
 M3.1 remains partial. The next slice needs authoritative active Run/session reads
 and negotiated capabilities for composer, resume, interrupt, queued prompts,
