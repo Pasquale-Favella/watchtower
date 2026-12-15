@@ -52,6 +52,7 @@ import {
   OperationalLogTracerLayer,
 } from '@/infrastructure/logging/operational-log.js'
 import { NodePlatformLive, type NodePlatformServices } from '@/infrastructure/platform/platform-live.js'
+import { withBoundedRelease } from '@/infrastructure/process/bounded-release.js'
 import { CommandRunnerLive } from '@/infrastructure/process/command-runner.js'
 import { type DesktopConfig, desktopConfig } from '@/platform/electron/main/desktop-config.js'
 import { harnessLaunchersLayer } from '@/platform/electron/main/harness-launchers.js'
@@ -59,6 +60,7 @@ import { HarnessSettingsRefresh } from '@/platform/electron/main/harness-setting
 import { harnessSettingsMemoryLayer } from '@/platform/electron/main/harness-settings-store.js'
 import { LifecycleEvents } from '@/platform/electron/main/lifecycle-events.js'
 import { OperationalLogErrorReporterLayer } from '@/platform/electron/main/rpc/error-reporter.js'
+import { guardSpawner, ShutdownGate } from '@/platform/electron/main/shutdown-gate.js'
 import { LocalLedgerMcp, localLedgerMcpLayer } from '@/platform/mcp/local-ledger-mcp.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
 import type { HarnessAuthState } from '@/shared/schemas/harness-auth.js'
@@ -68,6 +70,7 @@ import type { HarnessMaintenanceRows } from '@/shared/schemas/harness-maintenanc
 /** Stable services available through the Electron main isolate's one runtime. */
 export type MainServices =
   | NodePlatformServices
+  | ShutdownGate
   | FileWriter
   | HttpFetch
   | AppConfig
@@ -129,7 +132,7 @@ export interface MainRuntimeOverrides {
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>
 }
 
-type MainBaseServices = NodePlatformServices | FileWriter | HttpFetch | AppConfig | OperationalLog
+type MainBaseServices = NodePlatformServices | FileWriter | HttpFetch | AppConfig | OperationalLog | ShutdownGate
 
 /** Shared main-process dependencies with no Electron or harness state. */
 function mainLive(
@@ -140,8 +143,21 @@ function mainLive(
   const config = Layer.succeed(ConfigProvider.ConfigProvider, configProvider)
   // The environment is read once, into AppConfig.
   const appConfig = AppConfig.layer(cacheDir).pipe(Layer.provide(config))
+  const shutdownGate = ShutdownGate.layer
+  // Every process the main isolate starts goes through this spawner: refused once the quit begins, and each child's
+  // release bounded, so a stuck `taskkill` cannot hold the scope that owns the child.
+  const spawner = Layer.effect(
+    ChildProcessSpawner,
+    Effect.gen(function* () {
+      const gate = yield* ShutdownGate
+      return guardSpawner(withBoundedRelease(yield* ChildProcessSpawner), gate)
+    }),
+  ).pipe(Layer.provide(Layer.merge(platform, shutdownGate)))
   return Layer.mergeAll(
     platform,
+    // After `platform`, so this spawner replaces the platform's own.
+    spawner,
+    shutdownGate,
     FileWriterLive.pipe(Layer.provide(platform)),
     HttpFetch.layer.pipe(Layer.provide(FetchHttpClient.layer)),
     appConfig,
@@ -194,10 +210,19 @@ export function makeMainLive(
       : MainLive
   const commandRunner = CommandRunnerLive.pipe(Layer.provide(mainServices))
   const probeImpl = overrides.probe
-  const probe = probeImpl
+  const unguardedProbe = probeImpl
     ? HarnessProbe.layerWithProbe(info => probeImpl(info, options.clientVersion))
-    : HarnessProbe.layerWithClientVersion(options.clientVersion)
-  const probeAndRunner = probe.pipe(Layer.provideMerge(commandRunner))
+    : HarnessProbe.layerWithClientVersion(options.clientVersion).pipe(Layer.provide(commandRunner))
+  // The ACP probe spawns its child directly, not through the guarded spawner: the quit interrupts it here instead.
+  const probe = Layer.effect(
+    HarnessProbe,
+    Effect.gen(function* () {
+      const gate = yield* ShutdownGate
+      const inner = yield* HarnessProbe
+      return HarnessProbe.of({ probe: info => gate.guard(inner.probe(info)) })
+    }),
+  ).pipe(Layer.provide(Layer.merge(unguardedProbe, mainServices)))
+  const probeAndRunner = Layer.merge(probe, commandRunner)
   const lifecycleEvents = LifecycleEvents.layer
   const harnessSettings = (options.harnessSettings ?? harnessSettingsMemoryLayer()).pipe(Layer.provide(lifecycleEvents))
   const acpRegistry = acpRegistryLayer({

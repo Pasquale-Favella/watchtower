@@ -125,6 +125,7 @@ import { workspaceHandlers } from '@/platform/electron/main/rpc/workspace-handle
 import { workspacePreviewHandlers } from '@/platform/electron/main/rpc/workspace-preview-handlers.js'
 import { workspacePullRequestHandlers } from '@/platform/electron/main/rpc/workspace-pull-request-handlers.js'
 import { workspaceSideChatHandlers } from '@/platform/electron/main/rpc/workspace-side-chat-handlers.js'
+import { ShutdownGate } from '@/platform/electron/main/shutdown-gate.js'
 import {
   sourceControlSettingsFilePersistence,
   sourceControlSettingsStoreLayer,
@@ -882,6 +883,9 @@ function logShutdownPhases(phases: ReadonlyArray<MainResourcePhaseReport>): void
 const quitCoordinator = createQuitCoordinator({
   markQuitting: () => backgroundShell?.markQuitting(),
   cleanup: async () => {
+    // From here on no agent or CLI process starts: guarded work in flight (connection inspections, probes) is
+    // interrupted and new spawns are refused, so nothing started after the quit began counts against its budgets.
+    await mainRuntime.runPromise(Effect.flatMap(ShutdownGate, gate => gate.begin)).catch(() => {})
     const harnessSnapshot = startHarnessSnapshotStop(stopHarnessSnapshot, HARNESS_SNAPSHOT_STOP_MS)
     disposeRendererRpc?.()
     await mainRuntime.runPromise(Effect.flatMap(WorkspacePreviews, previews => previews.dispose)).catch(() => {})

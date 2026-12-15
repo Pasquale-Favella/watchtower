@@ -37,6 +37,7 @@ import {
   acquireOrchestratorMcp,
   type OrchestrationRunner,
 } from '@/platform/electron/main/orchestrator/orchestrator-mcp.js'
+import { ShutdownGate } from '@/platform/electron/main/shutdown-gate.js'
 import { COACH_PROJECT_ID, sweepCoachChats } from '@/platform/electron/main/workspace/coach-project.js'
 import {
   ConnectionInspectionError,
@@ -217,6 +218,11 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const filesystem = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const installationGate = yield* Effect.serviceOption(HarnessInstallationGate)
+      const shutdownGate = yield* Effect.serviceOption(ShutdownGate)
+      // Inspections start agent processes. The quit interrupts one in flight and refuses new ones (prewarm, refresh,
+      // a picker), so no agent starts while the app quits.
+      const untilQuit = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+        Option.isSome(shutdownGate) ? shutdownGate.value.guard(effect) : effect
       const closeDeadlineMs = options.closeDeadlineMs ?? 10_000
       const gate = yield* Semaphore.make(1)
       const executionGate = yield* Semaphore.make(1)
@@ -444,6 +450,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
               ? error
               : new WorkspaceHostError({ message: 'Connection inspection failed.' }),
           ),
+          untilQuit,
         )
       type CachedInspection = readonly [get: ReturnType<typeof inspectOnce>, invalidate: Effect.Effect<void>]
       // One shared inspection per connection: a picker opened after startup reads
@@ -486,6 +493,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
               ? error
               : new WorkspaceHostError({ message: 'Provider prompt catalog could not be loaded.' }),
           ),
+          untilQuit,
         )
       // One shared discovery per connection and folder; failures are never kept, so a retry discovers anew.
       const promptCatalogs = yield* Cache.makeWith(
