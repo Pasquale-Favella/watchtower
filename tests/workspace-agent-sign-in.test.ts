@@ -88,7 +88,10 @@ const inspection = (overrides: Partial<WorkspaceConnectionInspection>): Workspac
   },
   ...overrides,
 })
-const read = (value: WorkspaceConnectionInspection) => ({ inspection: value, pending: false, failed: false })
+const read = (value: WorkspaceConnectionInspection) => ({
+  inspection: { _tag: 'Ready', data: value, refreshing: false, staleError: null } as const,
+  pending: false,
+})
 
 describe('connection status in the agent rail', () => {
   it('is ready with the account when signed in', () => {

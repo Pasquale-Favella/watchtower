@@ -1,9 +1,10 @@
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { WorkspaceConnection, WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
 import { useRememberedAgentChoices } from './agent-preferences.js'
 import { useWorkspaceConnectionCatalog } from '../connections/connection-hooks.js'
 import { useHarnessModelPreferences } from './harness-preferences-hooks.js'
-import { catalogView, connectionEffort, knownModels, type ModelChoice } from './catalog.js'
+import { catalogView, connectionEffort, knownModels, type ModelChoice, withCallerInspection } from './catalog.js'
 import { connectionInstanceId } from './connection-identity.js'
 import { withCustomModels } from './model-preferences.js'
 import { resolveAgentChoice } from './selection.js'
@@ -32,11 +33,13 @@ export function useAgentChoice(input: AgentChoiceInput) {
   const selectedConnection = input.connections.find(connection => connection.connectionId === connectionId) ?? null
   const own = useWorkspaceConnectionCatalog(connectionId)
   const callerInspection = input.inspection && input.inspection.connectionId === connectionId ? input.inspection : null
-  const inspection = callerInspection ?? own.inspection
+  // The caller's facts win; the own read still reports a running refresh and a failed one.
+  const catalog = withCallerInspection(own.inspection, callerInspection)
+  const inspection = remoteData(catalog)
   const preferences = useHarnessModelPreferences(selectedConnection ? connectionInstanceId(selectedConnection) : null)
   // Selections validate against live plus custom models. Hidden models stay valid, so a hidden choice is kept.
   const view = withCustomModels(
-    catalogView({ inspection, failed: own.failed, sessionModels: input.sessionModels }),
+    catalogView({ inspection: catalog, sessionModels: input.sessionModels }),
     preferences.customModels,
   )
   const models = knownModels(view)
@@ -46,5 +49,5 @@ export function useAgentChoice(input: AgentChoiceInput) {
     models,
     connectionEffort: connectionEffort(inspection),
   }).choice
-  return { remembered, selectedConnection, own, inspection, view, models, resolved }
+  return { remembered, selectedConnection, own, catalog, inspection, view, models, resolved }
 }

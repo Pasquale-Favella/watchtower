@@ -2,6 +2,8 @@ import { useAtomValue } from '@effect/atom-react'
 import * as Atom from 'effect/reactivity/Atom'
 import { useMemo } from 'react'
 
+import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
 import { connectionInspectionAtom } from '../connections/connection-atoms.js'
@@ -9,7 +11,6 @@ import type { WorkspaceConnectionCatalog } from '../connections/connection-hooks
 import { useHarnessSettingsView } from './harness-preferences-hooks.js'
 import { catalogView, connectionEffort, type ModelChoice } from './catalog.js'
 import { type CatalogReading, type FavoriteModel, favoriteModels, favoritesPending } from './favorites.js'
-import { readInspection } from './inspection-family.js'
 
 const SEPARATOR = '\x00'
 
@@ -20,7 +21,7 @@ const inspectionsAtom = Atom.family((key: string) =>
       ? []
       : key
           .split(SEPARATOR)
-          .map(connectionId => [connectionId, readInspection(get(connectionInspectionAtom(connectionId)))] as const),
+          .map(connectionId => [connectionId, remoteOf(get(connectionInspectionAtom(connectionId)))] as const),
   ),
 )
 
@@ -32,7 +33,7 @@ const inspectionsAtom = Atom.family((key: string) =>
 export function useFavoriteModels(input: {
   readonly connections: readonly WorkspaceConnection[]
   readonly activeConnectionId: string
-  readonly activeCatalog: Pick<WorkspaceConnectionCatalog, 'inspection' | 'failed'>
+  readonly activeCatalog: Pick<WorkspaceConnectionCatalog, 'inspection'>
   readonly sessionModels: readonly ModelChoice[] | undefined
   readonly lockedConnectionId: string | undefined
 }): { readonly entries: readonly FavoriteModel[]; readonly pending: boolean } {
@@ -41,32 +42,19 @@ export function useFavoriteModels(input: {
   const inspections = useAtomValue(
     inspectionsAtom(connections.map(connection => connection.connectionId).join(SEPARATOR)),
   )
-  const { inspection: activeInspection, failed: activeFailed } = activeCatalog
+  const activeInspection = activeCatalog.inspection
   return useMemo(() => {
     const byConnection = new Map(inspections)
     const readingOf = (connectionId: string): CatalogReading | undefined => {
       const own = connectionId === activeConnectionId
-      const reading = own ? { value: activeInspection, failed: activeFailed } : byConnection.get(connectionId)
-      if (!reading) return undefined
+      const inspection = own ? activeInspection : byConnection.get(connectionId)
+      if (!inspection) return undefined
       return {
-        view: catalogView({
-          inspection: reading.value,
-          failed: reading.failed,
-          sessionModels: own ? sessionModels : undefined,
-        }),
-        connectionEffort: connectionEffort(reading.value),
+        view: catalogView({ inspection, sessionModels: own ? sessionModels : undefined }),
+        connectionEffort: connectionEffort(remoteData(inspection)),
       }
     }
     const scope = { connections, settings, readingOf, lockedConnectionId }
     return { entries: favoriteModels(scope), pending: favoritesPending(scope) }
-  }, [
-    inspections,
-    connections,
-    settings,
-    activeConnectionId,
-    activeInspection,
-    activeFailed,
-    sessionModels,
-    lockedConnectionId,
-  ])
+  }, [inspections, connections, settings, activeConnectionId, activeInspection, sessionModels, lockedConnectionId])
 }

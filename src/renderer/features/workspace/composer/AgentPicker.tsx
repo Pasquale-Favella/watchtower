@@ -109,7 +109,7 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
     [],
   )
 
-  const { remembered, selectedConnection, own, inspection, view, models, resolved } = useAgentChoice({
+  const { remembered, selectedConnection, own, catalog, inspection, view, models, resolved } = useAgentChoice({
     connections: props.connections,
     connectionId,
     modelId: props.modelId,
@@ -119,7 +119,7 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
   })
   const activeCatalog = {
     ...own,
-    inspection,
+    inspection: catalog,
     pending: own.pending || (props.pending === true && inspection === null),
   }
 

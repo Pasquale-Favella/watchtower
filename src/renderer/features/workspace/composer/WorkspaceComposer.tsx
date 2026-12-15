@@ -191,7 +191,9 @@ function WorkspaceComposerContent({
   const branchesData = remoteData(branches)
   const connectionInspection = useSelectedConnectionInspection(connectionId || null)
   // Stop and steer read the running agent's shared inspection, which is warm from startup.
-  const runConnection = useWorkspaceConnectionCatalog(target.activeRunContext?.connectionId ?? '').inspection
+  const runConnection = remoteData(
+    useWorkspaceConnectionCatalog(target.activeRunContext?.connectionId ?? '').inspection,
+  )
   const inspected = composerInspection(
     connectionInspection.inspection && remoteData(connectionInspection.inspection),
     target,

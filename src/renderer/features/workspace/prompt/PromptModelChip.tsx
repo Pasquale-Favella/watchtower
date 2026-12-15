@@ -21,7 +21,8 @@ export function PromptModelChip({
   const connection = remoteData(useWorkspaceConnections())?.items.find(item => item.connectionId === connectionId)
   const catalog = useWorkspaceConnectionCatalog(connectionId)
   if (!connection) return <span>{source}</span>
-  const label = catalog.inspection?.capabilities.models.items.find(model => model.id === modelId)?.label ?? modelId
+  const label =
+    remoteData(catalog.inspection)?.capabilities.models.items.find(model => model.id === modelId)?.label ?? modelId
   return (
     <PromptReferenceChip
       kind="model"
