@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'path'
 
 import type { DateRange } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, readOptionalEnv } from '@/infrastructure/config/environment.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
@@ -100,7 +100,7 @@ function projectNameFromPath(pathValue: string): string {
 
 const loadProjectNames = Effect.fnUntraced(function* (shareDir: string): Effect.fn.Return<Map<string, string>, Error> {
   const raw = yield* scanIo(() => readFile(join(shareDir, 'kimi.json'), 'utf-8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
   const projects = new Map<string, string>()
   if (raw === null) return projects
@@ -190,7 +190,7 @@ const getConfiguredModel = Effect.fnUntraced(function* (
   if (envModel) return envModel
 
   const raw = yield* scanIo(() => readFile(join(shareDir, 'config.toml'), 'utf-8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
   if (!raw) return 'kimi-auto'
   const defaultModel = parseDefaultModelKey(raw)
@@ -470,7 +470,7 @@ function createParser(
 const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
   return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
@@ -486,7 +486,7 @@ const addWireSource = Effect.fnUntraced(function* (
 const readDirectories = Effect.fnUntraced(function* (path: string): Effect.fn.Return<Dirent[], Error> {
   return yield* scanIo(() => readdir(path, { withFileTypes: true })).pipe(
     Effect.map(entries => entries.filter(entry => entry.isDirectory())),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
 })
 

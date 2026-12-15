@@ -16,7 +16,7 @@ import type {
   SessionSource,
 } from '@/infrastructure/provider-adapters/types.js'
 
-const decodeUnknownEffectGatewayReport = Schema.decodeUnknownEffect(gatewayReportSchema)
+const decodeGatewayReport = Schema.decodeUnknownEffect(gatewayReportSchema)
 
 const REPORT_URL = 'https://ai-gateway.vercel.sh/v1/report'
 
@@ -83,7 +83,7 @@ export const fetchVercelGatewayReportEffect = Effect.fn('fetchVercelGatewayRepor
       return []
     }
 
-    const report = yield* decodeUnknownEffectGatewayReport(res.body)
+    const report = yield* decodeGatewayReport(res.body)
     return report.results ?? []
   }).pipe(
     Effect.catch(err =>

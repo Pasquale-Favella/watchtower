@@ -51,7 +51,7 @@ const JsonRpcEnvelope = Schema.Struct({
     }),
   ),
 })
-const decodeUnknownSyncJsonRpcEnvelope = Schema.decodeUnknownSync(JsonRpcEnvelope)
+const decodeJsonRpcEnvelope = Schema.decodeUnknownSync(JsonRpcEnvelope)
 
 export type JsonRpcEvent =
   | { readonly _tag: 'Notification'; readonly sequence: number; readonly method: string; readonly params: unknown }
@@ -157,7 +157,7 @@ interface Pending {
 const encode = (message: object): Uint8Array => new TextEncoder().encode(`${JSON.stringify(message)}\n`)
 
 function decodeFrame(line: string): JsonRpcMessage | undefined {
-  const value = decodeUnknownSyncJsonRpcEnvelope(JSON.parse(line))
+  const value = decodeJsonRpcEnvelope(JSON.parse(line))
   if (value.method !== undefined) {
     return value.id !== undefined
       ? { id: value.id, method: value.method, params: value.params }

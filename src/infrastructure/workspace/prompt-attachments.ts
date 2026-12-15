@@ -27,7 +27,7 @@ import { insertRankedSearchResult, scorePromptCommandMatch, scorePromptSkillMatc
 
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const metadataSchema = Schema.Struct({ ...promptAttachmentSchema.fields, content: Schema.String })
-const decodeUnknownEffectMetadata = Schema.decodeUnknownEffect(metadataSchema)
+const decodeMetadata = Schema.decodeUnknownEffect(metadataSchema)
 
 /** The media type the bytes prove, or `undefined` when they contradict a declared image or PDF type. */
 function identifyContent(bytes: Buffer, declared: string): { mediaType: string; content: string } | undefined {
@@ -221,7 +221,7 @@ export const PromptAttachmentsLive = (
           try: () => JSON.parse(text) as unknown,
           catch: cause => new PromptAttachmentError({ code: 'integrity', cause }),
         }).pipe(
-          Effect.flatMap(decodeUnknownEffectMetadata),
+          Effect.flatMap(decodeMetadata),
           Effect.mapError(cause =>
             cause instanceof PromptAttachmentError ? cause : new PromptAttachmentError({ code: 'integrity', cause }),
           ),

@@ -207,7 +207,7 @@ const acpSessionModelStateSchema = Schema.Struct({
   availableModels: Schema.Array(acpModelInfoSchema),
   currentModelId: Schema.String,
 })
-const decodeUnknownOptionAcpSessionModelState = Schema.decodeUnknownOption(acpSessionModelStateSchema)
+const decodeAcpSessionModelState = Schema.decodeUnknownOption(acpSessionModelStateSchema)
 
 const acpSessionModeSchema = Schema.Struct({
   _meta: Schema.optional(metadataRecordSchema),
@@ -221,13 +221,13 @@ const acpSessionModeStateSchema = Schema.Struct({
   availableModes: Schema.Array(acpSessionModeSchema),
   currentModeId: Schema.String,
 })
-const decodeUnknownOptionAcpSessionModeState = Schema.decodeUnknownOption(acpSessionModeStateSchema)
+const decodeAcpSessionModeState = Schema.decodeUnknownOption(acpSessionModeStateSchema)
 
 const acpInitializeMetadataSchema = Schema.Struct({
   modelState: Schema.optional(Schema.Unknown),
   modeState: Schema.optional(Schema.Unknown),
 })
-const decodeUnknownOptionAcpInitializeMetadata = Schema.decodeUnknownOption(acpInitializeMetadataSchema)
+const decodeAcpInitializeMetadata = Schema.decodeUnknownOption(acpInitializeMetadataSchema)
 
 const modelEffortSchema = Schema.Struct({
   id: Schema.String,
@@ -238,13 +238,13 @@ const modelEffortSchema = Schema.Struct({
 const modelMetadataSchema = Schema.Struct({
   reasoningEfforts: Schema.optional(Schema.Array(modelEffortSchema)),
 })
-const decodeUnknownOptionModelMetadata = Schema.decodeUnknownOption(modelMetadataSchema)
+const decodeModelMetadata = Schema.decodeUnknownOption(modelMetadataSchema)
 
 export function initializeCatalog(metadata: unknown): Pick<SessionCatalog, 'models' | 'modes'> {
-  const decoded = decodeUnknownOptionAcpInitializeMetadata(metadata)
+  const decoded = decodeAcpInitializeMetadata(metadata)
   if (decoded._tag === 'None') return {}
-  const modelState = decodeUnknownOptionAcpSessionModelState(decoded.value.modelState)
-  const modeState = decodeUnknownOptionAcpSessionModeState(decoded.value.modeState)
+  const modelState = decodeAcpSessionModelState(decoded.value.modelState)
+  const modeState = decodeAcpSessionModeState(decoded.value.modeState)
   return {
     ...(modelState._tag === 'Some' ? { models: modelState.value } : {}),
     ...(modeState._tag === 'Some' ? { modes: modeState.value } : {}),
@@ -252,7 +252,7 @@ export function initializeCatalog(metadata: unknown): Pick<SessionCatalog, 'mode
 }
 
 function modelEfforts(metadata: unknown): AgentCapabilities['models'][number]['modes'] | undefined {
-  const decoded = decodeUnknownOptionModelMetadata(metadata)
+  const decoded = decodeModelMetadata(metadata)
   if (decoded._tag === 'None' || decoded.value.reasoningEfforts === undefined) return undefined
   return decoded.value.reasoningEfforts.map(effort => ({
     id: effort.id,

@@ -34,7 +34,7 @@ Lint: `watchtower-effect/no-run-outside-composition-root` (error) for imperative
 |---|---|
 | `useEffect(() => { load().then(setData) }, [])` | Query atom (`ApplicationClient.query` or `createRpcQuerySlot`), read in the hook, return `remoteOf(result)` (a `Remote<V>`) |
 | Refetch when a prop/id changes, `let active` flag | `Atom.family((id: string) => query)` + idle atom for `null`; or an Effect atom that `get`s a source atom |
-| `loading` / `error` / `data` useStates | The `AsyncResult` folded once: `remoteOf` → `Remote<V>` rendered with `<RemoteBoundary>`, `readInspection`, `AsyncResult.builder` in the hook |
+| `loading` / `error` / `data` useStates | The `AsyncResult` folded once: `remoteOf` → `Remote<V>` rendered with `<RemoteBoundary>`; `remoteOfWith` when the view branches on a typed failure |
 | `useMemo`/effect computing from atom data | Derived atom: `Atom.readable(get => …)`, `Atom.mapResult` |
 | `pending` state + `lock` ref + try/finally | `runtime.fn` atom; `pending = result.waiting`; `useAtomSet(fn, { mode: 'promise' })` only when the caller sequences |
 | `setRevision(r => r + 1)` after a write | `reactivityKeys` + `Reactivity.invalidate` / `Reactivity.mutation`, or the slot's `refreshAtom`, or `useAtomRefresh` |
@@ -139,19 +139,30 @@ export const connectionIdsAtom = Atom.readable(get =>
 Repo precedents: `overviewScopeAtom` (`src/renderer/platform/atoms/scope-atoms.ts`), `unpricedModelsAtom` / `pricedModelsAtom` in `features/models/pricing-atoms.ts`.
 Lint: `react-hooks/use-memo` only checks useMemo shape; placement by hand.
 
-**P5. Fold AsyncResult in the hook, render plain data in the component.** Components cannot import `effect/reactivity`, so the hook returns plain data. Use the repo folds first: `remoteOf` (`use-remote-query.ts`; `AsyncResult` → `Remote<V>`, a failed refresh keeps the old value as `staleError`, `RpcClientError` reads as "Reconnecting"), rendered with `<RemoteBoundary>` (`components/blocks/RemoteBoundary.tsx`), or with `<RemoteNotice remote>` beside content that renders without the data (a settings pane showing its controls while the read loads); `readInspection` (`inspection-family.ts`; keeps last value on failure). A command's pending state is `result.waiting` (`useWorkspaceCommand` in `workspace/hooks.ts`) or an `isolatedCommand` in-flight count (`platform/atoms/rpc-command.ts`). For typed branches use the builder.
-**Why:** three useStates for loading/error/data drift apart and miss `waiting`.
+**P5. Fold AsyncResult in the hook, render plain data in the component.** Components cannot import `effect/reactivity`, so the hook returns plain data. Use the repo folds first: `remoteOf` (`use-remote-query.ts`; `AsyncResult` → `Remote<V>`, a failed refresh keeps the old value as `staleError`, `RpcClientError` reads as "Reconnecting"), rendered with `<RemoteBoundary>` (`components/blocks/RemoteBoundary.tsx`), or with `<RemoteNotice remote>` beside content that renders without the data (a settings pane showing its controls while the read loads). When the view branches on more than the message (an RPC failure code), give the `Remote` its own tagged error: `Remote<V, E extends RemoteError>`, folded with `remoteOfWith(result, describe)` (`use-remote-query.ts`), which keeps the same stale-data rules. A command's pending state is `result.waiting` (`useWorkspaceCommand` in `workspace/hooks.ts`) or an `isolatedCommand` in-flight count (`platform/atoms/rpc-command.ts`).
+**Why:** three useStates for loading/error/data drift apart and miss `waiting`, and a hand-rolled `{ status: 'loading' | 'error' | 'ready' }` union is a second `Remote` that `<RemoteBoundary>` cannot render.
 ```ts
-export function useFocusedInspection() {
-  const result = useAtomValue(focusedInspectionAtom)
-  return AsyncResult.builder(result)
-    .onInitial(() => ({ status: 'loading' as const }))
-    .onFailure(() => ({ status: 'error' as const, message: 'Could not inspect the connection.' }))
-    .onSuccess((inspection, r) => ({ status: 'ready' as const, inspection, refreshing: r.waiting }))
-    .exhaustive()
+// workspace/right-panel/use-checkout-inspection.ts
+/** Why a checkout read failed: the displayable message, and the RPC failure code the view can branch on. */
+export interface InspectionFailure extends RemoteError {
+  readonly _tag: 'InspectionFailure'
+  readonly code: CheckoutInspectionRpcError['code'] | null // null for transport and unexpected failures
 }
+export type InspectionRemote<Value> = Remote<Value, InspectionFailure>
+
+export function inspectionRemote<Value>(result: AsyncResult.AsyncResult<Value, unknown>): InspectionRemote<Value> {
+  return remoteOfWith(result, failure => describeInspectionFailure(Cause.squash(failure.cause)))
+}
+
+export function useCheckoutDirectory(scope: CheckoutScope, path: string): InspectionRemote<DirectoryListing> {
+  return inspectionRemote(useAtomValue(checkoutDirectoryQueryAtom(JSON.stringify({ ...scope, path, includeIgnored: true }))))
+}
+
+// the component renders it like any Remote, and branches on the code where it matters
+const listing = useCheckoutDirectory(scope, path)
+const missing = remoteError(listing)?.code === 'path-not-found'
 ```
-Also: `AsyncResult.match(r, { onInitial, onFailure, onSuccess })`, `onErrorTag(tag, f)`, `AsyncResult.all([a, b])`.
+`describeInspectionFailure` maps a `CheckoutInspectionRpcError` to its code and fixed message and an `RpcClientError` to `kind: 'disconnected'`. In the hook, `AsyncResult.match(r, { onInitial, onFailure, onSuccess })`, `onErrorTag(tag, f)` and `AsyncResult.all([a, b])` are there for folds that are not a `Remote`.
 Lint: none — check by hand.
 
 **P6. Commands are fn atoms; pending and error come from their result.** Define with `featureRuntime.fn<Arg>()(…)` or `ApplicationClient.mutation(tag)` + `get.setResult`. Pin for the window when the command must survive section navigation (`docs/development.md`: `keepAlive` alone does not mount an async atom). Use `{ mode: 'promise' }` only when the caller awaits to toast or navigate, and catch the rejection.

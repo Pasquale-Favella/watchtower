@@ -9,11 +9,11 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, join } from 'path'
 
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
-import { getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { getShortModelName } from '@/infrastructure/pricing/models.js'
 import {
   isProviderDatabaseError,
   makeProviderSqlite,
@@ -397,9 +397,7 @@ function configPath(): string {
 }
 
 const loadCostFactor = Effect.fnUntraced(function* (path: string): Effect.fn.Return<number | null, Error> {
-  const raw = yield* scanIo(() => readFile(path, 'utf-8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
+  const raw = yield* scanIo(() => readFile(path, 'utf-8')).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
   if (raw === null) return null
   const decoded = decodeConfig(raw)
   if (Result.isFailure(decoded)) return null
@@ -431,7 +429,7 @@ function createParser(
     onUnparsedCall?: Effect.Effect<void>,
   ): Effect.fn.Return<Stream.Stream<ParsedProviderCall, Error>, Error> {
     const raw = yield* readSessionFileEffect(source.path, 'utf-8').pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+      catchUnlessScanAborted(() => Effect.succeed(null)),
     )
     if (!raw) return Stream.empty
     const transcript = parseTranscript(raw)
@@ -532,7 +530,7 @@ export function createDevinProvider(cliDir: string): Provider {
 
     const transcriptsDir = join(cliDir, DEVIN_TRANSCRIPTS_SUBDIR)
     const entries = yield* scanIo(() => readdir(transcriptsDir)).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([] as string[]))),
+      catchUnlessScanAborted(() => Effect.succeed([] as string[])),
     )
     const metadata = yield* getSessionMetadata()
     const sources: SessionSource[] = []
@@ -542,7 +540,7 @@ export function createDevinProvider(cliDir: string): Provider {
       const filePath = join(transcriptsDir, entry)
       const fileStats = yield* scanIo(() => stat(filePath)).pipe(
         Effect.map(stats => (stats.isFile() ? stats : null)),
-        Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+        catchUnlessScanAborted(() => Effect.succeed(null)),
       )
       if (!fileStats) continue
 

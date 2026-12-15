@@ -97,7 +97,7 @@ const handshake = Schema.Struct({
   }),
   authMethods: Schema.Array(Schema.Struct({ id: Schema.String })),
 })
-const decodeUnknownOptionHandshake = Schema.decodeUnknownOption(handshake)
+const decodeHandshake = Schema.decodeUnknownOption(handshake)
 
 const verifyRuntime = Effect.fn('AntigravityInstall.verifyRuntime')(function* (
   executable: string,
@@ -117,7 +117,7 @@ const verifyRuntime = Effect.fn('AntigravityInstall.verifyRuntime')(function* (
     env: { ...setupProcessEnvironment(launch), ...temp },
   })
   const rpc = yield* JsonRpcClient.make(transport)
-  const result = decodeUnknownOptionHandshake(
+  const result = decodeHandshake(
     yield* rpc.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: {},

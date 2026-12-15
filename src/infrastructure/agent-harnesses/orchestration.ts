@@ -36,7 +36,7 @@ export const isCodexOrchestratorTool = (server: string | undefined, tool: string
 const referenceOutput = Schema.fromJsonString(
   Schema.Struct({ id: Schema.String, childTaskId: Schema.optionalKey(Schema.String) }),
 )
-const decodeUnknownOptionReferenceOutput = Schema.decodeUnknownOption(referenceOutput)
+const decodeReferenceOutput = Schema.decodeUnknownOption(referenceOutput)
 
 /**
  * The delegation a successful orchestration tool result describes. Error results carry no `id`, so they yield
@@ -44,7 +44,7 @@ const decodeUnknownOptionReferenceOutput = Schema.decodeUnknownOption(referenceO
  */
 export function orchestrationReference(output: string | undefined): AgentToolMetadata['orchestration'] {
   if (output === undefined) return undefined
-  const decoded = decodeUnknownOptionReferenceOutput(output)
+  const decoded = decodeReferenceOutput(output)
   if (decoded._tag === 'None') return undefined
   return {
     delegationId: decoded.value.id,
@@ -53,12 +53,12 @@ export function orchestrationReference(output: string | undefined): AgentToolMet
 }
 
 const referenceObject = Schema.Struct({ id: Schema.String, childTaskId: Schema.optionalKey(Schema.String) })
-const decodeUnknownOptionReferenceObject = Schema.decodeUnknownOption(referenceObject)
+const decodeReferenceObject = Schema.decodeUnknownOption(referenceObject)
 const mcpWrapped = Schema.Struct({
   structuredContent: Schema.optionalKey(referenceObject),
   content: Schema.optionalKey(Schema.Array(Schema.Struct({ text: Schema.optionalKey(Schema.String) }))),
 })
-const decodeUnknownOptionMcpWrapped = Schema.decodeUnknownOption(mcpWrapped)
+const decodeMcpWrapped = Schema.decodeUnknownOption(mcpWrapped)
 
 /**
  * The same reference from a raw ACP tool output. Agents report either the tool's own JSON, an MCP result with
@@ -66,13 +66,13 @@ const decodeUnknownOptionMcpWrapped = Schema.decodeUnknownOption(mcpWrapped)
  */
 export function orchestrationReferenceFromRaw(raw: unknown): AgentToolMetadata['orchestration'] {
   if (typeof raw === 'string') return orchestrationReference(raw)
-  const direct = decodeUnknownOptionReferenceObject(raw)
+  const direct = decodeReferenceObject(raw)
   if (direct._tag === 'Some')
     return {
       delegationId: direct.value.id,
       ...(direct.value.childTaskId !== undefined ? { childTaskId: direct.value.childTaskId } : {}),
     }
-  const wrapped = decodeUnknownOptionMcpWrapped(raw)
+  const wrapped = decodeMcpWrapped(raw)
   if (wrapped._tag === 'None') return undefined
   if (wrapped.value.structuredContent)
     return {

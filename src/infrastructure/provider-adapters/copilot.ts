@@ -114,7 +114,7 @@ import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted, isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
@@ -3504,7 +3504,7 @@ const findExistingFile = Effect.fnUntraced(function* (
 })
 
 function optionalDiscovery<A>(effect: Effect.Effect<A, Error>, fallback: A): Effect.Effect<A, Error> {
-  return effect.pipe(Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(fallback))))
+  return effect.pipe(catchUnlessScanAborted(() => Effect.succeed(fallback)))
 }
 
 const workspaceJsonSchema = Schema.fromJsonString(Schema.Struct({ folder: Schema.optional(Schema.String) }))

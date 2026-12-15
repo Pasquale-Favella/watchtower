@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'path'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ToolCall } from '@/core/domain/observations/types.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
@@ -192,21 +192,17 @@ const findStateDbs = Effect.fn('findHermesStateDbs')(function* (
 ): Effect.fn.Return<ProfileDb[], Error> {
   const dbs: ProfileDb[] = []
   const rootDb = join(hermesHome, 'state.db')
-  const rootStat = yield* scanIo(() => stat(rootDb)).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
+  const rootStat = yield* scanIo(() => stat(rootDb)).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
   if (rootStat?.isFile()) dbs.push({ dbPath: rootDb, profile: 'default' })
 
   const profilesDir = join(hermesHome, 'profiles')
   const profiles = yield* scanIo(() => readdir(profilesDir, { withFileTypes: true })).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
   for (const entry of profiles) {
     if (!entry.isDirectory()) continue
     const dbPath = join(profilesDir, entry.name, 'state.db')
-    const info = yield* scanIo(() => stat(dbPath)).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-    )
+    const info = yield* scanIo(() => stat(dbPath)).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
     if (info?.isFile()) dbs.push({ dbPath, profile: entry.name })
   }
   return dbs

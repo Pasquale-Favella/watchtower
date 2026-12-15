@@ -31,9 +31,10 @@ import type { LedgerExportReads } from '@/core/ports/ledger-export-reads.js'
 import type { LedgerConfig, LedgerQueries } from '@/core/ports/repository.js'
 import type { LedgerSessionReads } from '@/core/ports/ledger-session-reads.js'
 import type { LedgerViewReads } from '@/core/ports/ledger-view-reads.js'
-import type { DbWorkerCall, DbWorkerTag } from '@/platform/electron/workers/rpc-operations.js'
+import type { DbWorkerCall, OperationHandlers } from '@/platform/electron/workers/rpc-operations.js'
+import type { WorkerQueryRpcs } from '@/shared/rpc/worker.js'
 
-const decodeUnknownResultSkillsThresholds = Schema.decodeUnknownResult(skillsThresholdsSchema)
+const decodeSkillsThresholds = Schema.decodeUnknownResult(skillsThresholdsSchema)
 
 type QueryServices =
   | LedgerQueries
@@ -46,187 +47,112 @@ type QueryServices =
   | RepositoryInspection
   | ExportFiles
 
-/** The worker operations answered by an application query. */
-export type LedgerQueryTag =
-  | 'ledger-mcp:scope'
-  | 'ledger-mcp:calls'
-  | 'store:views'
-  | 'store:projects'
-  | 'store:sessions'
-  | 'sessions:view'
-  | 'pullRequests:view'
-  | 'spend:view'
-  | 'models:view'
-  | 'compare:view'
-  | 'optimize:view'
-  | 'skills:view'
-  | 'optimize:yield'
-  | 'store:session'
-  | 'store:analytics'
-  | 'overview:query'
-  | 'store:search'
-  | 'export:csv'
-  | 'export:json'
+type QueryHandlers = OperationHandlers<typeof WorkerQueryRpcs, SqlError | Schema.SchemaError, QueryServices>
 
-const LEDGER_QUERY_TAGS: ReadonlySet<DbWorkerTag> = new Set<LedgerQueryTag>([
-  'ledger-mcp:scope',
-  'ledger-mcp:calls',
-  'store:views',
-  'store:projects',
-  'store:sessions',
-  'sessions:view',
-  'pullRequests:view',
-  'spend:view',
-  'models:view',
-  'compare:view',
-  'optimize:view',
-  'skills:view',
-  'optimize:yield',
-  'store:session',
-  'store:analytics',
-  'overview:query',
-  'store:search',
-  'export:csv',
-  'export:json',
-])
+/** The worker operations answered by an application query. */
+export type LedgerQueryTag = keyof QueryHandlers
+
+/** One application query per operation; each reads the pricing catalogue when it runs. */
+const queryHandlers: QueryHandlers = {
+  'ledger-mcp:scope': ({ scope }) =>
+    queryLedgerMcpScope({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'ledger-mcp:calls': payload =>
+    queryLedgerMcpCalls({ ...payload, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'store:views': () =>
+    queryDashboardViews({ catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'store:projects': () => queryProjectRows({ catalogue: captureModelPricingCatalogue() }),
+
+  'store:sessions': ({ filter }) =>
+    querySessionRows({ catalogue: captureModelPricingCatalogue(), filter: filter ?? {} }),
+
+  'sessions:view': ({ scope }) =>
+    querySessionsView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'pullRequests:view': ({ scope }) =>
+    queryPullRequestsView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'spend:view': ({ scope }) =>
+    querySpendView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'models:view': ({ scope }) =>
+    queryModelsView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'compare:view': ({ scope, pair }) =>
+    queryCompareView({ scope, pair, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'optimize:view': ({ scope }) =>
+    queryOptimizeView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'skills:view': ({ scope, thresholds }) => {
+    // Schema decoding requires positive integer thresholds and applies
+    // defaults. Invalid IPC values use the default pair (ADR 0005).
+    const parsed = decodeSkillsThresholds(thresholds)
+    // Dismissals ride every fetch (ticket 25): the not-a-skill store filters
+    // rejected patterns out of drafts AND opportunities before the gate.
+    return querySkillsView({
+      scope,
+      thresholds: parsed._tag === 'Success' ? parsed.success : DEFAULT_SKILLS_THRESHOLDS,
+      catalogue: captureModelPricingCatalogue(),
+      proxyPaths: captureProxyPaths(),
+    })
+  },
+
+  'optimize:yield': ({ scope }) =>
+    queryYieldView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'store:session': ({ sessionId, sourceId }) =>
+    querySessionDetail({
+      sessionId,
+      sourceId,
+      catalogue: captureModelPricingCatalogue(),
+      proxyPaths: captureProxyPaths(),
+    }),
+
+  'store:analytics': () =>
+    queryAnalyticalViews({ catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+
+  'overview:query': ({ scope }) =>
+    queryOverview({
+      scope,
+      catalogue: captureModelPricingCatalogue(),
+      proxyPaths: captureProxyPaths(),
+      localSavings: captureLocalModelSavings(),
+    }),
+
+  'store:search': ({ query }) => querySessionSearch({ query, catalogue: captureModelPricingCatalogue() }),
+
+  'export:csv': ({ outputPath }) =>
+    queryExport({
+      kind: 'csv',
+      outputPath,
+      catalogue: captureModelPricingCatalogue(),
+      proxyPaths: captureProxyPaths(),
+    }),
+
+  'export:json': ({ outputPath }) =>
+    queryExport({
+      kind: 'json',
+      outputPath,
+      catalogue: captureModelPricingCatalogue(),
+      proxyPaths: captureProxyPaths(),
+    }),
+}
 
 export function isLedgerQueryCall(call: DbWorkerCall): call is DbWorkerCall<LedgerQueryTag> {
-  return LEDGER_QUERY_TAGS.has(call.tag)
+  return Object.hasOwn(queryHandlers, call.tag)
 }
 
 /** The transport chose a query; the application Effect runs in the worker's existing runtime. */
 export function ledgerQueryRequest(
   call: DbWorkerCall<LedgerQueryTag>,
 ): Effect.Effect<unknown, SqlError | Schema.SchemaError, QueryServices> {
-  switch (call.tag) {
-    case 'ledger-mcp:scope':
-      return queryLedgerMcpScope({
-        scope: call.payload.scope,
-        catalogue: captureModelPricingCatalogue(),
-        proxyPaths: captureProxyPaths(),
-      })
-
-    case 'ledger-mcp:calls':
-      return queryLedgerMcpCalls({
-        ...call.payload,
-        catalogue: captureModelPricingCatalogue(),
-        proxyPaths: captureProxyPaths(),
-      })
-
-    case 'store:views':
-      return queryDashboardViews({ catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
-
-    case 'store:projects':
-      return queryProjectRows({ catalogue: captureModelPricingCatalogue() })
-
-    case 'store:sessions': {
-      const filter = call.payload.filter ?? {}
-      return querySessionRows({ catalogue: captureModelPricingCatalogue(), filter })
-    }
-
-    case 'sessions:view': {
-      const { scope } = call.payload
-      return querySessionsView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
-    }
-
-    case 'pullRequests:view': {
-      const { scope } = call.payload
-      return queryPullRequestsView({
-        scope,
-        catalogue: captureModelPricingCatalogue(),
-        proxyPaths: captureProxyPaths(),
-      })
-    }
-
-    case 'spend:view': {
-      const { scope } = call.payload
-      return querySpendView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
-    }
-
-    case 'models:view': {
-      const { scope } = call.payload
-      return queryModelsView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
-    }
-
-    case 'compare:view': {
-      const { scope, pair } = call.payload
-      return queryCompareView({
-        scope,
-        pair,
-        catalogue: captureModelPricingCatalogue(),
-        proxyPaths: captureProxyPaths(),
-      })
-    }
-
-    case 'optimize:view': {
-      const { scope } = call.payload
-      return queryOptimizeView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
-    }
-
-    case 'skills:view': {
-      const { scope, thresholds } = call.payload
-      // Schema decoding requires positive integer thresholds and applies
-      // defaults. Invalid IPC values use the default pair (ADR 0005).
-      const parsed = decodeUnknownResultSkillsThresholds(thresholds)
-      // Dismissals ride every fetch (ticket 25): the not-a-skill store filters
-      // rejected patterns out of drafts AND opportunities before the gate.
-      return querySkillsView({
-        scope,
-        thresholds: parsed._tag === 'Success' ? parsed.success : DEFAULT_SKILLS_THRESHOLDS,
-        catalogue: captureModelPricingCatalogue(),
-        proxyPaths: captureProxyPaths(),
-      })
-    }
-
-    case 'optimize:yield': {
-      const { scope } = call.payload
-      return queryYieldView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
-    }
-
-    case 'store:session': {
-      const { sessionId, sourceId } = call.payload
-      return querySessionDetail({
-        sessionId,
-        sourceId,
-        catalogue: captureModelPricingCatalogue(),
-        proxyPaths: captureProxyPaths(),
-      })
-    }
-
-    case 'store:analytics':
-      return queryAnalyticalViews({ catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() })
-
-    case 'overview:query': {
-      const { scope } = call.payload
-      return queryOverview({
-        scope,
-        catalogue: captureModelPricingCatalogue(),
-        proxyPaths: captureProxyPaths(),
-        localSavings: captureLocalModelSavings(),
-      })
-    }
-
-    case 'store:search': {
-      const { query } = call.payload
-      return querySessionSearch({ query, catalogue: captureModelPricingCatalogue() })
-    }
-
-    case 'export:csv': {
-      return queryExport({
-        kind: 'csv',
-        outputPath: call.payload.outputPath,
-        catalogue: captureModelPricingCatalogue(),
-        proxyPaths: captureProxyPaths(),
-      })
-    }
-
-    case 'export:json': {
-      return queryExport({
-        kind: 'json',
-        outputPath: call.payload.outputPath,
-        catalogue: captureModelPricingCatalogue(),
-        proxyPaths: captureProxyPaths(),
-      })
-    }
-  }
+  // The tag selects both the handler and its payload type; TypeScript cannot
+  // correlate the two members of the closed call union.
+  const handler = queryHandlers[call.tag] as (
+    payload: unknown,
+  ) => Effect.Effect<unknown, SqlError | Schema.SchemaError, QueryServices>
+  return handler(call.payload)
 }

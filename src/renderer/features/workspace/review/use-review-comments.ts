@@ -21,7 +21,7 @@ const commentSchema = Schema.Struct({
   source: Schema.optional(Schema.Literals(['file', 'diff'])),
 })
 const storageSchema = Schema.Record(Schema.String, Schema.Array(commentSchema))
-const decodeUnknownOptionStorage = Schema.decodeUnknownOption(storageSchema)
+const decodeStorage = Schema.decodeUnknownOption(storageSchema)
 type Entries = Readonly<Record<string, readonly ReviewComment[]>>
 
 /** Comments saved by an earlier session; an unreadable or missing store starts empty. */
@@ -29,7 +29,7 @@ function readStoredEntries(): Entries {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return {}
-    const decoded = decodeUnknownOptionStorage(JSON.parse(raw))
+    const decoded = decodeStorage(JSON.parse(raw))
     return decoded._tag === 'Some' ? decoded.value : {}
   } catch {
     /* Comments remain available in this window when storage is unavailable. */

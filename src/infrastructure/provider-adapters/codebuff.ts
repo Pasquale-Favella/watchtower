@@ -8,7 +8,7 @@ import { basename, dirname, join } from 'path'
 
 import type { DateRange } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
@@ -241,31 +241,27 @@ function usageFromHistory(metadata: JsonRecord | null): {
 }
 
 const readJsonEffect = Effect.fnUntraced(function* (filePath: string): Effect.fn.Return<unknown | null, Error> {
-  const raw = yield* scanIo(() => readFile(filePath, 'utf-8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
+  const raw = yield* scanIo(() => readFile(filePath, 'utf-8')).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
   if (raw === null) return null
   const decoded = decodeRunStateJson(raw)
   return Result.isSuccess(decoded) ? decoded.success : null
 })
 
 const directoryNamesEffect = Effect.fnUntraced(function* (directory: string): Effect.fn.Return<string[], Error> {
-  return yield* scanIo(() => readdir(directory)).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
-  )
+  return yield* scanIo(() => readdir(directory)).pipe(catchUnlessScanAborted(() => Effect.succeed([])))
 })
 
 const isDirectoryEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
   return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isDirectory()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
 const isFileEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
   return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
@@ -352,7 +348,7 @@ function createParser(
     // Keep the legacy uncapped, single source read. In particular, do not stat
     // first or route this through the capped shared whole-file reader.
     const raw = yield* scanIo(() => readFile(join(source.path, 'chat-messages.json'), 'utf-8')).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+      catchUnlessScanAborted(() => Effect.succeed(null)),
     )
     if (raw === null) return Stream.empty
 

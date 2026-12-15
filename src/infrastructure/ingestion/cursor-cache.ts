@@ -6,7 +6,7 @@ import { stat } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { isRecoverableCacheFailure } from '@/infrastructure/ingestion/cache-failure.js'
 import { type ParsedProviderCall, parsedProviderCallSchema } from '@/shared/schemas/providers.js'
@@ -36,7 +36,7 @@ const resultCacheSchema = Schema.Struct({
   lookbackFloor: Schema.String,
   calls: Schema.mutable(Schema.Array(parsedProviderCallSchema)),
 })
-const encodeUnknownEffectResultCache = Schema.encodeUnknownEffect(resultCacheSchema)
+const encodeResultCache = Schema.encodeUnknownEffect(resultCacheSchema)
 const resultCacheJsonSchema = Schema.fromJsonString(resultCacheSchema)
 const decodeResultCache = Schema.decodeUnknownResult(resultCacheJsonSchema)
 
@@ -58,7 +58,7 @@ function getDbFingerprint(dbPath: string): Effect.Effect<{ mtimeMs: number; size
       try: () => stat(dbPath).then(file => ({ mtimeMs: file.mtimeMs, size: file.size })),
       catch: toError,
     }),
-  ).pipe(Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))))
+  ).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
 }
 
 export const readCachedResultsEffect = Effect.fn('readCachedResultsEffect')(function* (
@@ -69,7 +69,7 @@ export const readCachedResultsEffect = Effect.fn('readCachedResultsEffect')(func
   if (!fingerprint) return null
   const fs = yield* FileSystem.FileSystem
   const raw = yield* Effect.uninterruptible(fs.readFileString(getCachePath(), 'utf-8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
   if (raw === null) return null
   const decoded = decodeResultCache(raw)
@@ -98,7 +98,7 @@ export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(fu
 
   const dir = getCacheDir()
   yield* Effect.uninterruptible(fs.makeDirectory(dir, { recursive: true })).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.void)),
+    catchUnlessScanAborted(() => Effect.void),
   )
   const cache = {
     version: CURSOR_CACHE_VERSION,
@@ -107,7 +107,7 @@ export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(fu
     lookbackFloor,
     calls,
   }
-  const encoded = yield* encodeUnknownEffectResultCache(cache).pipe(Effect.catch(() => Effect.succeed(null)))
+  const encoded = yield* encodeResultCache(cache).pipe(Effect.catch(() => Effect.succeed(null)))
   if (encoded === null) return
   yield* writeFileAtomic(getCachePath(), JSON.stringify(encoded), { mode: 0o600 }).pipe(
     Effect.catchCause(cause => (isRecoverableCacheFailure(cause) ? Effect.void : Effect.failCause(cause))),

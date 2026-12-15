@@ -11,7 +11,7 @@ import { join } from 'path'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ToolCall } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted, isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import type { AppPaths } from '@/infrastructure/config/environment.js'
 import { overrideFor } from '@/infrastructure/config/environment.js'
@@ -282,7 +282,7 @@ const readSessionMetadataEffect = Effect.fnUntraced(function* (
 
 const readDirectoryEntries = Effect.fnUntraced(function* (dir: string): Effect.fn.Return<Dirent[], Error> {
   return yield* scanIo(() => readdir(dir, { withFileTypes: true })).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([] as Dirent[]))),
+    catchUnlessScanAborted(() => Effect.succeed([] as Dirent[])),
   )
 })
 
@@ -503,7 +503,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
     if (!timestamp) {
       const fileStat = yield* scanIo(() => stat(source.path)).pipe(
         Effect.map(value => value.mtime.toISOString()),
-        Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(''))),
+        catchUnlessScanAborted(() => Effect.succeed('')),
       )
       timestamp = fileStat
     }

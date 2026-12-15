@@ -74,7 +74,7 @@ const toolInputDetailsSchema = Schema.Struct({
   query: Schema.optional(Schema.String),
   url: Schema.optional(Schema.String),
 })
-const decodeUnknownOptionToolInputDetails = Schema.decodeUnknownOption(toolInputDetailsSchema)
+const decodeToolInputDetails = Schema.decodeUnknownOption(toolInputDetailsSchema)
 
 const toolOutputDetailsSchema = Schema.Struct({
   stdout: Schema.optional(Schema.String),
@@ -99,10 +99,10 @@ const toolOutputDetailsSchema = Schema.Struct({
   ),
   gitDiff: Schema.optional(Schema.Struct({ filename: Schema.String, status: Schema.String, patch: Schema.String })),
 })
-const decodeUnknownOptionToolOutputDetails = Schema.decodeUnknownOption(toolOutputDetailsSchema)
+const decodeToolOutputDetails = Schema.decodeUnknownOption(toolOutputDetailsSchema)
 
 export function toolOutputDetails(value: unknown): { readonly metadata: AgentToolMetadata; readonly output?: string } {
-  const decoded = decodeUnknownOptionToolOutputDetails(value)
+  const decoded = decodeToolOutputDetails(value)
   if (decoded._tag !== 'Some') return { metadata: {} }
   const result = decoded.value
   const metadata: AgentToolMetadata = {
@@ -142,7 +142,7 @@ export function toolOutputDetails(value: unknown): { readonly metadata: AgentToo
 }
 
 export function toolMetadata(name: string, input: unknown): AgentToolMetadata {
-  const decoded = decodeUnknownOptionToolInputDetails(input)
+  const decoded = decodeToolInputDetails(input)
   const details = decoded._tag === 'Some' ? decoded.value : undefined
   const categories: Readonly<Record<string, AgentToolMetadata['category']>> = {
     Bash: 'command',
@@ -282,7 +282,7 @@ const todoInputSchema = Schema.Struct({
     }),
   ),
 })
-const decodeUnknownOptionTodoInput = Schema.decodeUnknownOption(todoInputSchema)
+const decodeTodoInput = Schema.decodeUnknownOption(todoInputSchema)
 
 interface DelegateChild {
   readonly id: string
@@ -387,7 +387,7 @@ function toolInputEvents(toolCallId: string, name: string, input: unknown): Agen
   const encoded = encodeToolInput(input, MAX_TOOL_CONTENT_BYTES)
   if (encoded !== undefined) events.push(...toolTextEvents(toolCallId, 'input', encoded))
   if (name !== 'TodoWrite') return events
-  const decoded = decodeUnknownOptionTodoInput(input)
+  const decoded = decodeTodoInput(input)
   if (decoded._tag !== 'Some') return events
   const entries: Extract<AgentDriverEvent, { kind: 'planUpdated' }>['entries'][number][] = []
   for (const entry of decoded.value.todos) {

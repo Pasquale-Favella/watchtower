@@ -19,7 +19,7 @@ import {
 } from '@/core/domain/execution/delta-coalescer.js'
 import type { AgentDriverEvent } from '@/shared/schemas/execution.js'
 
-const decodeUnknownResultDeltaCoalescerConfig = Schema.decodeUnknownResult(deltaCoalescerConfigSchema, {
+const decodeDeltaCoalescerConfig = Schema.decodeUnknownResult(deltaCoalescerConfigSchema, {
   onExcessProperty: 'error',
 })
 
@@ -40,7 +40,7 @@ export const consumeCoalescedAgentEvents = Effect.fn('consumeCoalescedAgentEvent
   commit: (event: AgentDriverEvent) => Effect.Effect<boolean, E2, R2>,
   config: Partial<DeltaCoalescerConfig> = {},
 ): Effect.fn.Return<void, E | E2 | CoalescedEventConsumerConfigError, Exclude<R | R2, Scope.Scope>> {
-  const decoded = decodeUnknownResultDeltaCoalescerConfig({
+  const decoded = decodeDeltaCoalescerConfig({
     ...defaultDeltaCoalescerConfig,
     ...config,
   })

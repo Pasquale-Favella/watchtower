@@ -5,10 +5,10 @@ import * as Stream from 'effect/Stream'
 import { readFile } from 'fs/promises'
 import { join } from 'path'
 
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import {
   buildAssistantCallResult,
   decodeMessageRole,
@@ -66,9 +66,7 @@ function toError(cause: unknown): Error {
 }
 
 const readJsonText = Effect.fnUntraced(function* (path: string): Effect.fn.Return<string | null, Error> {
-  return yield* scanIo(() => readFile(path, 'utf8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
+  return yield* scanIo(() => readFile(path, 'utf8')).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
 })
 
 function metaDirectory(meta: SessionMeta): string | undefined {

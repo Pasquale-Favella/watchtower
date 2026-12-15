@@ -36,7 +36,7 @@ import snapshotData from '@/infrastructure/pricing/data/litellm-snapshot.json'
 import fallbackData from '@/infrastructure/pricing/data/pricing-fallback.json'
 import { warnAboutUnknownModel } from '@/infrastructure/pricing/pricing-diagnostics.js'
 
-const decodeUnknownEffectRecordStringUnknown = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))
+const decodePricingData = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))
 
 export type { ModelCosts } from '@/core/domain/pricing/pricing-calculation.js'
 export type { ConfigRatePair, PricingConfigLookup } from '@/core/domain/pricing/pricing-calculation.js'
@@ -71,7 +71,7 @@ const liteLLMEntrySchema = Schema.Struct({
   cache_read_input_token_cost: Schema.optional(Schema.NullOr(Schema.Number)),
   provider_specific_entry: Schema.optional(Schema.Struct({ fast: Schema.optional(Schema.NullOr(Schema.Number)) })),
 })
-const decodeUnknownOptionLiteLLMEntry = Schema.decodeUnknownOption(liteLLMEntrySchema)
+const decodeLiteLLMEntry = Schema.decodeUnknownOption(liteLLMEntrySchema)
 
 type LiteLLMEntry = Schema.Schema.Type<typeof liteLLMEntrySchema>
 
@@ -1032,7 +1032,7 @@ const fetchAndCachePricingEffect = Effect.fn('fetchAndCachePricingEffect')(funct
     return yield* new PricingRefreshError({ reason: 'http', message: `HTTP ${response.status}` })
   }
   const unknownData = response.body
-  const data = yield* decodeUnknownEffectRecordStringUnknown(unknownData).pipe(
+  const data = yield* decodePricingData(unknownData).pipe(
     Effect.mapError(
       cause =>
         new PricingRefreshError({
@@ -1043,7 +1043,7 @@ const fetchAndCachePricingEffect = Effect.fn('fetchAndCachePricingEffect')(funct
   )
   const pricing = new Map<string, ModelCosts>()
   for (const [name, rawEntry] of Object.entries(data)) {
-    const entry = decodeUnknownOptionLiteLLMEntry(rawEntry)
+    const entry = decodeLiteLLMEntry(rawEntry)
     if (Option.isNone(entry)) continue
     const costs = parseLiteLLMEntry(entry.value)
     if (!costs) continue

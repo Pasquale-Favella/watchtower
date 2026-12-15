@@ -4,7 +4,7 @@ import { workspaceStartRunRequestSchema } from '@/shared/rpc/workspace.js'
 import { WORKSPACE_PROMPT_MAX_LENGTH } from '@/shared/schemas/prompt-context.js'
 import { conversationIdSchema } from '@/shared/schemas/workspace.js'
 
-const decodeUnknownOptionWorkspaceStartRunRequest = Schema.decodeUnknownOption(workspaceStartRunRequestSchema)
+const decodeWorkspaceStartRunRequest = Schema.decodeUnknownOption(workspaceStartRunRequestSchema)
 
 /**
  * The pending Run start store as a pure state machine: `transitionPendingStart` takes the store and an event and returns
@@ -24,7 +24,7 @@ const pendingStartRecordSchema = Schema.Struct({
   updatedAt: Schema.Number.check(Schema.isFinite()),
 })
 const pendingStartRecordsSchema = Schema.Record(Schema.String, pendingStartRecordSchema)
-const decodeUnknownOptionPendingStartRecords = Schema.decodeUnknownOption(pendingStartRecordsSchema)
+const decodePendingStartRecords = Schema.decodeUnknownOption(pendingStartRecordsSchema)
 
 export type PendingStartRecord = Schema.Schema.Type<typeof pendingStartRecordSchema>
 export type PendingStartCommand = Schema.Schema.Type<typeof workspaceStartRunRequestSchema>
@@ -107,7 +107,7 @@ function hydrate(stored: PendingStartStoredValue, now: number): PendingStartTran
   const invalid = stay({ records: {}, error: 'Stored pending Run intent data is invalid. Sending is blocked.' })
   let decoded: PendingStartRecords
   try {
-    const result = decodeUnknownOptionPendingStartRecords(JSON.parse(stored.value))
+    const result = decodePendingStartRecords(JSON.parse(stored.value))
     if (result._tag === 'None') return invalid
     decoded = result.value
   } catch {
@@ -145,7 +145,7 @@ function capture(
   store: PendingStartStore,
   event: Extract<PendingStartEvent, { readonly type: 'capture' }>,
 ): PendingStartTransition {
-  const command = decodeUnknownOptionWorkspaceStartRunRequest(event.command)
+  const command = decodeWorkspaceStartRunRequest(event.command)
   if (command._tag === 'None' || command.value.conversationId !== event.conversationId)
     return stay({ ...store, error: 'Pending Run intent does not match this Conversation. Sending is blocked.' })
   if (

@@ -14,7 +14,7 @@ import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
 import { errorMessage } from './composer-errors.js'
 import type { PromptAttachments } from './composer-types.js'
 
-const decodeUnknownOptionPromptAttachment = Schema.decodeUnknownOption(promptAttachmentSchema)
+const decodePromptAttachment = Schema.decodeUnknownOption(promptAttachmentSchema)
 
 /** Where attached files and references are read from. */
 export interface PromptIntakeScope {
@@ -60,7 +60,7 @@ function clipboardAttachmentRecords(html: string): PromptAttachment[] {
   for (const node of document.querySelectorAll('[data-prompt-attachment]')) {
     try {
       const parsed: unknown = JSON.parse(node.getAttribute('data-prompt-attachment') ?? '')
-      const decoded = decodeUnknownOptionPromptAttachment(parsed)
+      const decoded = decodePromptAttachment(parsed)
       if (decoded._tag === 'Some') records.push(decoded.value)
     } catch {
       /* Ignore malformed metadata and keep the copied Markdown text. */

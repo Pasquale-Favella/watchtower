@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'path'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
@@ -118,7 +118,7 @@ function namespaceFromRunsDir(runsDir: string): string {
 function statFile(path: string): Effect.Effect<boolean, Error> {
   return scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 }
 

@@ -17,7 +17,7 @@ import {
 import { taskIdSchema } from '@/shared/schemas/workspace.js'
 import type { WorkspacePreviewState } from '@/shared/schemas/workspace-preview.js'
 
-const decodeUnknownEffectTaskId = Schema.decodeUnknownEffect(taskIdSchema)
+const decodeTaskId = Schema.decodeUnknownEffect(taskIdSchema)
 
 const isWorkspacePreviewRpcError = Schema.is(WorkspacePreviewRpcError)
 
@@ -38,7 +38,7 @@ export function workspacePreviewHandlers(manager: WorkspacePreviewManager, sende
     'preview:configure': request => attemptPromise(() => manager.configure(host(), request)),
     'preview:bind': request =>
       Effect.gen(function* () {
-        const taskId = yield* decodeUnknownEffectTaskId(request.taskId)
+        const taskId = yield* decodeTaskId(request.taskId)
         const workspace = yield* WorkspaceHost
         yield* workspace.store.readTaskDetail(taskId, { limit: 1 })
         yield* attempt(() => manager.bind(host(), request.ownerKey, taskId))

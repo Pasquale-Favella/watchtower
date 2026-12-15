@@ -87,9 +87,9 @@ ruleTester.run('prefer-catch-tags', rule('prefer-catch-tags'), {
     // The fallback replaces the failure instead of passing other tags through.
     effectImport +
       "export const b = (e: Effect.Effect<number, { _tag: 'A' } | { _tag: 'B' }>) => e.pipe(Effect.catch(error => (error._tag === 'A' ? Effect.succeed(1) : Effect.succeed(2))))",
-    // A nested reason is not the error tag.
+    // The fallback replaces the failure, so this is not a catchReason either.
     effectImport +
-      "export const c = (e: Effect.Effect<number, { _tag: 'P'; reason: { _tag: 'NotFound' } }>) => e.pipe(Effect.catch(error => (error.reason._tag === 'NotFound' ? Effect.succeed(0) : Effect.fail(error))))",
+      "export const c = (e: Effect.Effect<number, { _tag: 'P'; reason: { _tag: 'NotFound' } }>) => e.pipe(Effect.catch(error => (error.reason._tag === 'NotFound' ? Effect.succeed(0) : Effect.succeed(1))))",
     effectImport +
       'export const d = (e: Effect.Effect<number, Error>) => e.pipe(Effect.catchIf(error => error.message === "x", () => Effect.succeed(0)))',
   ],
@@ -143,6 +143,39 @@ ruleTester.run('prefer-catch-tags', rule('prefer-catch-tags'), {
         effectImport +
         "import * as Predicate from 'effect/Predicate'\nexport const a = (e: Eff) => e.pipe(Effect.catchTag('A', () => Effect.succeed(0)))",
       errors: [{ messageId: 'catchTag' }],
+    },
+    {
+      // A nested reason: the error tag is unknown without types, so there is no fix.
+      code:
+        effectImport +
+        "export const a = (e: Eff) => e.pipe(Effect.catchIf(error => error.reason._tag === 'NotFound', () => Effect.succeed(0)))",
+      output: null,
+      errors: [{ messageId: 'catchReason' }],
+    },
+    {
+      code:
+        effectImport +
+        "export const a = (e: Eff) => e.pipe(Effect.catch(error => (error.reason._tag === 'NotFound' ? Effect.succeed(0) : Effect.fail(error))))",
+      output: null,
+      errors: [{ messageId: 'catchReason' }],
+    },
+    {
+      // The predicate names the error tag, and the handler ignores its argument: Effect.catchReason.
+      code:
+        effectImport +
+        "export const a = (e: Eff) => e.pipe(Effect.catchIf(error => error._tag === 'PlatformError' && error.reason._tag === 'NotFound', () => Effect.succeed(0)))",
+      output:
+        effectImport +
+        "export const a = (e: Eff) => e.pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(0)))",
+      errors: [{ messageId: 'catchReason' }],
+    },
+    {
+      // catchReason hands the handler the reason, not the error, so a handler reading its argument is left alone.
+      code:
+        effectImport +
+        "export const a = (e: Eff) => e.pipe(Effect.catchIf(error => error._tag === 'PlatformError' && error.reason._tag === 'NotFound', error => Effect.succeed(error)))",
+      output: null,
+      errors: [{ messageId: 'catchReason' }],
     },
     {
       // A comment between branches would be lost, so the rewrite is left to a person.
@@ -228,7 +261,7 @@ ruleTester.run('no-inline-schema-compile', rule('no-inline-schema-compile'), {
         'const Item = Schema.String\nexport const a = (u: unknown) => Schema.decodeUnknownSync(Item)(u)',
       output:
         schemaImports +
-        'const Item = Schema.String\nconst decodeUnknownSyncItem = Schema.decodeUnknownSync(Item)\nexport const a = (u: unknown) => decodeUnknownSyncItem(u)',
+        'const Item = Schema.String\nconst decodeItem = Schema.decodeUnknownSync(Item)\nexport const a = (u: unknown) => decodeItem(u)',
       errors: [{ messageId: 'hoist', data: { method: 'decodeUnknownSync' } }],
     },
     {
@@ -249,6 +282,25 @@ ruleTester.run('no-inline-schema-compile', rule('no-inline-schema-compile'), {
       output:
         schemaImports +
         "import { ItemSchema } from './item.js'\nconst isItem = Schema.is(ItemSchema)\nexport const b = (u: unknown) => isItem(u)",
+      errors: [{ messageId: 'hoist' }],
+    },
+    {
+      // The short name is taken, so the result kind is appended; a JSON wrapper names its schema plus Json.
+      code:
+        schemaImports +
+        'const itemSchema = Schema.String\nfunction decodeItem() {}\nexport const a = (u: unknown) => Schema.decodeUnknownOption(itemSchema)(u)',
+      output:
+        schemaImports +
+        'const itemSchema = Schema.String\nconst decodeItemOption = Schema.decodeUnknownOption(itemSchema)\nfunction decodeItem() {}\nexport const a = (u: unknown) => decodeItemOption(u)',
+      errors: [{ messageId: 'hoist' }],
+    },
+    {
+      code:
+        schemaImports +
+        'const ITEM_SCHEMA = Schema.String\nexport const a = (u: string) => Schema.decodeUnknownEffect(Schema.fromJsonString(ITEM_SCHEMA))(u)',
+      output:
+        schemaImports +
+        'const ITEM_SCHEMA = Schema.String\nconst decodeItemJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ITEM_SCHEMA))\nexport const a = (u: string) => decodeItemJson(u)',
       errors: [{ messageId: 'hoist' }],
     },
     {

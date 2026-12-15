@@ -27,6 +27,15 @@ export type DbWorkerCall<Tag extends DbWorkerTag = DbWorkerTag> = {
   readonly [T in Tag]: { readonly tag: T; readonly payload: DbWorkerPayload<T> }
 }[Tag]
 
+/** One handler per unary operation of a worker RPC group: a missing or extra
+ * tag is a type error. The readiness probe and the event stream belong to the
+ * RPC server, not the handlers. */
+export type OperationHandlers<Group extends RpcGroup.Any, E = unknown, R = never> = {
+  readonly [Tag in Extract<RpcGroup.Rpcs<Group>['_tag'], DbWorkerTag>]: (
+    payload: DbWorkerPayload<Tag>,
+  ) => Effect.Effect<unknown, E, R>
+}
+
 /** Every unary operation tag of the worker group, in declaration order. */
 export const DB_WORKER_TAGS: ReadonlyArray<DbWorkerTag> = Array.from(WorkerRpcGroup.requests.keys()).filter(
   (tag): tag is DbWorkerTag => tag !== 'worker:events' && tag !== 'worker:ready',

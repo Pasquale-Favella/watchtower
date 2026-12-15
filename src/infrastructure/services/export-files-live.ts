@@ -28,10 +28,6 @@ function isMissingNative(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 }
 
-function isMissingPlatform(error: PlatformError.PlatformError): boolean {
-  return error.reason._tag === 'NotFound'
-}
-
 function toFileError(): ExportFileError {
   return fileError('io-failure')
 }
@@ -61,7 +57,7 @@ function existingInfo(path: string, fs: FileSystem.FileSystem): Effect.Effect<Ex
   return Effect.gen(function* () {
     if (yield* isSymbolicLink(path)) return { type: 'SymbolicLink' }
     return yield* Effect.uninterruptible(fs.stat(path)).pipe(
-      Effect.catchIf(isMissingPlatform, () => Effect.succeed(null)),
+      Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(null)),
       Effect.mapError(toFileError),
     )
   })

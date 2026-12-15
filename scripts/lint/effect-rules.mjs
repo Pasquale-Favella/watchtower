@@ -324,6 +324,60 @@ function tagTest(test, param) {
   return undefined
 }
 
+function isReasonTagMember(node, param) {
+  return (
+    node.type === 'MemberExpression' &&
+    !node.computed &&
+    !node.optional &&
+    node.property.type === 'Identifier' &&
+    node.property.name === '_tag' &&
+    node.object.type === 'MemberExpression' &&
+    !node.object.computed &&
+    !node.object.optional &&
+    node.object.object.type === 'Identifier' &&
+    node.object.object.name === param &&
+    node.object.property.type === 'Identifier' &&
+    node.object.property.name === 'reason'
+  )
+}
+
+// `error.reason._tag === 'NotFound'` (or an || of them), optionally pinned to one error tag with
+// `error._tag === 'PlatformError' && ...`: the shape Effect.catchReason names.
+function reasonTest(test, param) {
+  if (test.type === 'BinaryExpression' && (test.operator === '===' || test.operator === '==')) {
+    const member = [test.left, test.right].find(side => isReasonTagMember(side, param))
+    const literal = [test.left, test.right].find(side => side.type === 'Literal' && typeof side.value === 'string')
+    return member && literal ? { errorTag: undefined, reasons: [literal.value] } : undefined
+  }
+  if (test.type !== 'LogicalExpression') return undefined
+  if (test.operator === '||') {
+    const left = reasonTest(test.left, param)
+    const right = reasonTest(test.right, param)
+    if (!left || !right || left.errorTag || right.errorTag) return undefined
+    return { errorTag: undefined, reasons: [...left.reasons, ...right.reasons] }
+  }
+  if (test.operator === '&&') {
+    for (const [tagSide, reasonSide] of [
+      [test.left, test.right],
+      [test.right, test.left],
+    ]) {
+      const tag = tagTest(tagSide, param)
+      const reason = reasonTest(reasonSide, param)
+      if (tag?.positive && tag.tags.length === 1 && reason && !reason.errorTag)
+        return { errorTag: tag.tags[0], reasons: reason.reasons }
+    }
+  }
+  return undefined
+}
+
+function predicateExpression(predicate) {
+  if (predicate.type !== 'ArrowFunctionExpression' && predicate.type !== 'FunctionExpression') return undefined
+  if (predicate.params.length !== 1 || predicate.params[0].type !== 'Identifier') return undefined
+  if (predicate.body.type !== 'BlockStatement') return predicate.body
+  const [only] = predicate.body.body
+  return predicate.body.body.length === 1 && only.type === 'ReturnStatement' ? (only.argument ?? undefined) : undefined
+}
+
 function isRefail(node, param, bindings) {
   return (
     node?.type === 'CallExpression' &&
@@ -463,6 +517,8 @@ const preferCatchTags = {
     messages: {
       catchTag:
         'This {{method}} only discriminates on the error _tag. Use Effect.catchTag(tag, handler) or Effect.catchTags({ Tag: handler }); errors with other tags pass through unchanged.',
+      catchReason:
+        "This {{method}} only discriminates on error.reason._tag. Use Effect.catchReason('ErrorTag', 'ReasonTag', handler) (Effect.catchReasons for several); other reasons and other errors pass through unchanged.",
     },
   },
   create(context) {
@@ -477,6 +533,40 @@ const preferCatchTags = {
 
         if (method === 'catchIf') {
           if (node.arguments.length < 2) return
+          const reasonPredicate = node.arguments
+            .slice(0, 2)
+            .find(argument => predicateExpression(argument) !== undefined)
+          const reason =
+            reasonPredicate && reasonTest(predicateExpression(reasonPredicate), reasonPredicate.params[0].name)
+          if (reason) {
+            // The fix needs the error tag, which only the predicate can name without type information, and
+            // a handler that ignores its argument: catchReason passes it the reason, not the error.
+            const handler = node.arguments[1]
+            const safe =
+              node.arguments.length === 2 &&
+              reasonPredicate === node.arguments[0] &&
+              reason.errorTag !== undefined &&
+              reason.reasons.length === 1 &&
+              namespace !== undefined &&
+              (handler.type === 'ArrowFunctionExpression' || handler.type === 'FunctionExpression') &&
+              handler.params.length === 0 &&
+              sourceCode.getCommentsInside(reasonPredicate).length === 0
+            context.report({
+              node,
+              messageId: 'catchReason',
+              data: { method: 'Effect.' + method },
+              fix: safe
+                ? fixer => [
+                    fixer.replaceText(node.callee.property, 'catchReason'),
+                    fixer.replaceText(
+                      reasonPredicate,
+                      tagLiteral(reason.errorTag) + ', ' + tagLiteral(reason.reasons[0]),
+                    ),
+                  ]
+                : null,
+            })
+            return
+          }
           const predicate = node.arguments.at(-2)
           let tags = isTaggedPredicate(predicate)
           if (
@@ -512,6 +602,14 @@ const preferCatchTags = {
         if (callback.async || callback.generator || callback.params.length !== 1) return
         if (callback.params[0].type !== 'Identifier') return
         const param = callback.params[0].name
+        if (
+          callback.body.type === 'ConditionalExpression' &&
+          reasonTest(callback.body.test, param) &&
+          isRefail(callback.body.alternate, param, bindings)
+        ) {
+          context.report({ node, messageId: 'catchReason', data: { method: 'Effect.' + method } })
+          return
+        }
         const branches =
           callback.body.type === 'BlockStatement'
             ? statementBranches(callback.body.body, param, bindings)
@@ -902,14 +1000,53 @@ function topLevelStatement(node) {
   return current
 }
 
-function hoistedName(method, argument, sourceCode, taken) {
+// Hoisted names read as intent: the verb (decode, encode, is, assert) plus the schema's noun, so
+// Schema.decodeUnknownSync(sessionSchema) becomes decodeSession. The call's type already says Sync,
+// Effect or Option; the result kind is only appended when the short name is taken.
+function compileVerb(method) {
+  if (method === 'is') return 'is'
+  if (method === 'asserts') return 'assert'
+  return method.startsWith('decode') ? 'decode' : 'encode'
+}
+
+function schemaNoun(name) {
+  const stem = name.replace(/_?SCHEMA$/, '').replace(/Schema$/, '')
+  if (/^[A-Z0-9_]+$/.test(stem)) return pascalCase(stem.toLowerCase())
+  return stem ? stem[0].toUpperCase() + stem.slice(1) : ''
+}
+
+function referenceNoun(node, schemaBindings) {
+  if (node.type === 'Identifier') return schemaNoun(node.name)
+  if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') {
+    const head = schemaBindings.namespaces.has(node.object.name ?? '') ? '' : referenceNoun(node.object, schemaBindings)
+    return head === undefined ? undefined : head + schemaNoun(node.property.name)
+  }
+  return undefined
+}
+
+function argumentNoun(argument, sourceCode, schemaBindings) {
+  const reference = referenceNoun(argument, schemaBindings)
+  if (reference) return reference
+  if (argument.type === 'CallExpression' && argument.arguments.length === 1) {
+    const member = schemaMember(argument.callee, schemaBindings)
+    const inner = argumentNoun(argument.arguments[0], sourceCode, schemaBindings)
+    if (member === 'fromJsonString') return inner + 'Json'
+    if (member === 'Array' || member === 'mutable') return inner.endsWith('List') ? inner : inner + 'List'
+  }
+  // An inline schema has no name to borrow: spell out its identifiers and leave a better name to a person.
   const words = []
   walk(argument, sourceCode.visitorKeys, node => {
-    if (node.type === 'Identifier' && !/^(Schema|S)$/.test(node.name)) words.push(node.name.replace(/Schema$/, ''))
+    if (node.type === 'Identifier' && !/^(Schema|S)$/.test(node.name)) words.push(schemaNoun(node.name))
   })
-  const base = method + pascalCase(words.filter(Boolean).join(' ') || 'Schema')
-  let name = base
-  for (let index = 2; taken.has(name); index++) name = base + index
+  return pascalCase(words.filter(Boolean).join(' ')) || 'Schema'
+}
+
+function hoistedName(method, argument, sourceCode, schemaBindings, taken) {
+  const base = compileVerb(method) + argumentNoun(argument, sourceCode, schemaBindings)
+  const kind = method.match(/(?:Effect|Exit|Option|Result|Promise|Sync)$/)?.[0] ?? ''
+  for (const candidate of [base, base + kind]) if (!taken.has(candidate)) return candidate
+  let name = base + kind + 2
+  for (let index = 3; taken.has(name); index++) name = base + kind + index
   return name
 }
 
@@ -921,7 +1058,7 @@ const noInlineSchemaCompile = {
     schema: [],
     messages: {
       hoist:
-        'Schema.{{method}} compiles a codec on every call of the enclosing function. Hoist it to a module-level const (const decodeX = Schema.{{method}}(X)) and call that.',
+        'Schema.{{method}} compiles a codec on every call of the enclosing function. Hoist it to a module-level const named for its intent (const decodeSession = Schema.{{method}}(sessionSchema)) and call that.',
     },
   },
   create(context) {
@@ -983,7 +1120,7 @@ const noInlineSchemaCompile = {
             : fixer => {
                 const existing = hoisted.get(callText)
                 if (existing) return fixer.replaceText(node, existing)
-                const name = hoistedName(method, node.arguments[0], sourceCode, takenNames())
+                const name = hoistedName(method, node.arguments[0], sourceCode, schemaBindings, takenNames())
                 takenNames().add(name)
                 const declaration = '\nconst ' + name + ' = ' + callText
                 return [

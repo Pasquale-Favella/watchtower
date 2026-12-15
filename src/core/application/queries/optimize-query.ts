@@ -3,20 +3,20 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import { type OptimizePayload, optimizePayloadSchema } from '@/shared/schemas/optimize.js'
 import { calculateOptimizePayload } from '@/core/analytics/detectors/optimize-calculation.js'
-import { overviewQueryRanges } from '@/core/domain/sessions/overview-scope.js'
 import {
   buildSessionSummariesFromSnapshotResult,
   groupSummariesIntoProjects,
 } from '@/core/analytics/projections/aggregate-calculation.js'
-import type { LedgerQueries } from '@/core/ports/repository.js'
 import { loadLedgerQuerySnapshotEffect } from '@/core/application/queries/ledger-query-snapshot.js'
+import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
+import { overviewQueryRanges } from '@/core/domain/sessions/overview-scope.js'
 import { AssistantSetup } from '@/core/ports/assistant-setup.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
-import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
+import type { LedgerQueries } from '@/core/ports/repository.js'
+import { type OptimizePayload, optimizePayloadSchema } from '@/shared/schemas/optimize.js'
 
-const decodeUnknownEffectOptimizePayload = Schema.decodeUnknownEffect(optimizePayloadSchema)
+const decodeOptimizePayload = Schema.decodeUnknownEffect(optimizePayloadSchema)
 
 export type OptimizeQueryInputs = ScopedViewQueryInputs & { readonly homeDir?: string }
 
@@ -62,5 +62,5 @@ export const queryOptimizeView = Effect.fn('queryOptimizeView')(function* (
           [...new Set(projects.map(project => project.projectPath || project.project))],
           input.homeDir,
         )
-  return yield* decodeUnknownEffectOptimizePayload(calculateOptimizePayload(projects, input.scope, setup, now))
+  return yield* decodeOptimizePayload(calculateOptimizePayload(projects, input.scope, setup, now))
 })

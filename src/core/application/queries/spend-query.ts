@@ -3,15 +3,15 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import { type SpendPayload, spendPayloadSchema } from '@/shared/schemas/spend.js'
-import { overviewQueryRanges } from '@/core/domain/sessions/overview-scope.js'
 import { calculateSpendView } from '@/core/analytics/projections/spend-calculation.js'
-import type { LedgerQueries } from '@/core/ports/repository.js'
 import { loadLedgerQuerySnapshotEffect } from '@/core/application/queries/ledger-query-snapshot.js'
-import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
+import { overviewQueryRanges } from '@/core/domain/sessions/overview-scope.js'
+import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
+import type { LedgerQueries } from '@/core/ports/repository.js'
+import { type SpendPayload, spendPayloadSchema } from '@/shared/schemas/spend.js'
 
-const decodeUnknownEffectSpendPayload = Schema.decodeUnknownEffect(spendPayloadSchema)
+const decodeSpendPayload = Schema.decodeUnknownEffect(spendPayloadSchema)
 
 export const querySpendView = Effect.fn('querySpendView')(function* (
   input: ScopedViewQueryInputs,
@@ -22,5 +22,5 @@ export const querySpendView = Effect.fn('querySpendView')(function* (
   const result = calculateSpendView(snapshot, input.scope, now)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* decodeUnknownEffectSpendPayload(result.value)
+  return yield* decodeSpendPayload(result.value)
 })

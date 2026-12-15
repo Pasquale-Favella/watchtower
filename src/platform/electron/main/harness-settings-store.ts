@@ -39,7 +39,7 @@ import {
   toHarnessSettingsView,
 } from '@/shared/schemas/harness-settings.js'
 
-const decodeUnknownEffectStoredHarnessSettings = Schema.decodeUnknownEffect(storedHarnessSettingsSchema)
+const decodeStoredHarnessSettings = Schema.decodeUnknownEffect(storedHarnessSettingsSchema)
 
 /** Raw document IO, so tests can run the store in memory. `read` yields undefined when no file exists. */
 export interface HarnessSettingsPersistence {
@@ -53,10 +53,7 @@ const persistFailed = () => new HarnessSettingsError({ code: 'persist-failed' })
 export function harnessSettingsFilePersistence(file: string): HarnessSettingsPersistence {
   return {
     read: Effect.flatMap(FileSystem.FileSystem, fs => fs.readFileString(file)).pipe(
-      Effect.catchIf(
-        error => error.reason._tag === 'NotFound',
-        () => Effect.succeed(undefined),
-      ),
+      Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(undefined)),
       Effect.mapError(persistFailed),
       Effect.provide(NodeFileSystem.layer),
     ),
@@ -273,7 +270,7 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
       Effect.gen(function* () {
         const current = yield* Ref.get(state)
         const candidate = yield* nextSettings(current, mutation)
-        const validated = yield* decodeUnknownEffectStoredHarnessSettings(candidate).pipe(
+        const validated = yield* decodeStoredHarnessSettings(candidate).pipe(
           Effect.mapError(() => new HarnessSettingsError({ code: 'invalid-settings' })),
         )
         const removal: HarnessInstanceRemoval | undefined =

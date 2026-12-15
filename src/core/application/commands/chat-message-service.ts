@@ -36,7 +36,7 @@ import type {
 import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 import { normalizeSearchQuery } from '@/shared/search-ranking.js'
 
-const decodeUnknownOptionAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
+const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
 
 /** A chat another chat's agent addresses: a Task, and optionally one of its Conversations. */
 export interface ChatAddress {
@@ -177,7 +177,7 @@ function transcriptMessages(
     }
     const event = item.event
     if (event.kind !== 'driverEvent' || event.payloadTruncated) continue
-    const decoded = decodeUnknownOptionAgentDriverEvent(event.data['event'])
+    const decoded = decodeAgentDriverEvent(event.data['event'])
     if (Option.isNone(decoded) || decoded.value.kind !== 'textDelta') continue
     const last = messages.at(-1)
     if (last?.role === 'agent' && last.runId === event.runId) last.text += decoded.value.text

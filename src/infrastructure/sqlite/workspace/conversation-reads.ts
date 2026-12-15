@@ -53,15 +53,15 @@ import {
   WorkspaceStoreError,
 } from '@/shared/schemas/workspace-store.js'
 
-const decodeEffectWorkspaceConversationPage = Schema.decodeEffect(workspaceConversationPageSchema)
+const decodeWorkspaceConversationPage = Schema.decodeEffect(workspaceConversationPageSchema)
 
-const decodeEffectWorkspacePendingRuntimeRequestPage = Schema.decodeEffect(workspacePendingRuntimeRequestPageSchema)
+const decodeWorkspacePendingRuntimeRequestPage = Schema.decodeEffect(workspacePendingRuntimeRequestPageSchema)
 
-const decodeEffectWorkspacePendingRuntimeRequest = Schema.decodeEffect(workspacePendingRuntimeRequestSchema)
+const decodeWorkspacePendingRuntimeRequest = Schema.decodeEffect(workspacePendingRuntimeRequestSchema)
 
-const decodeEffectAgentDriverEvent = Schema.decodeEffect(agentDriverEventSchema)
+const decodeAgentDriverEvent = Schema.decodeEffect(agentDriverEventSchema)
 
-const decodeEffectWorkspaceConversationMessage = Schema.decodeEffect(workspaceConversationMessageSchema)
+const decodeWorkspaceConversationMessage = Schema.decodeEffect(workspaceConversationMessageSchema)
 
 // Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 // They type the columns only; the stored documents are validated after the row, in the same order as before
@@ -385,7 +385,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                   orNotFound('Conversation message does not exist'),
                 )
                 const attachments = yield* decodeJson(promptAttachmentsSchema)(row.attachments ?? '[]')
-                value = yield* decodeEffectWorkspaceConversationMessage({
+                value = yield* decodeWorkspaceConversationMessage({
                   id: row.id,
                   content: row.content,
                   attachments,
@@ -534,7 +534,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
               if (row.payload === null)
                 return yield* Effect.fail(safeError('invalid-data', 'Stored workspace data failed validation'))
               const data = yield* decodeJson(driverEventPayload)(row.payload)
-              const request = yield* decodeEffectAgentDriverEvent(data.event).pipe(
+              const request = yield* decodeAgentDriverEvent(data.event).pipe(
                 Effect.flatMap(event =>
                   event.kind === 'requestPending'
                     ? Effect.succeed(event.request)
@@ -550,7 +550,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                 return yield* Effect.fail(
                   safeError('invalid-data', 'Stored pending request membership failed validation'),
                 )
-              const storedItem = yield* decodeEffectWorkspacePendingRuntimeRequest({
+              const storedItem = yield* decodeWorkspacePendingRuntimeRequest({
                 runId: row.runId,
                 taskId: row.taskId,
                 sequence: row.sequence ?? 0,
@@ -588,7 +588,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
               }
               next = following
             }
-            return yield* decodeEffectWorkspacePendingRuntimeRequestPage({
+            return yield* decodeWorkspacePendingRuntimeRequestPage({
               items,
               total,
               nextAfterSequence: hasMore ? cursor : null,
@@ -656,7 +656,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                 hasMore = more.length > 0
               }
               items.reverse()
-              return yield* decodeEffectWorkspaceConversationPage({
+              return yield* decodeWorkspaceConversationPage({
                 items,
                 highWatermark,
                 nextAfterSequence: null,
@@ -690,7 +690,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
                 yield* sql`SELECT 1 AS found FROM workspace_execution_event e JOIN workspace_dispatch_intent i ON i.run_id = e.run_id WHERE i.conversation_id = ${conversationId} AND e.sequence > ${cursor} AND e.sequence <= ${highWatermark} LIMIT 1`
               hasMore = more.length > 0
             }
-            return yield* decodeEffectWorkspaceConversationPage({
+            return yield* decodeWorkspaceConversationPage({
               items,
               highWatermark,
               nextAfterSequence: hasMore ? cursor : null,

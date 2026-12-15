@@ -30,7 +30,7 @@ const NATIVE_BINARY_SIGNATURES: readonly string[] = [
 const versionOutput = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^codex-cli \d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/)),
 )
-const decodeUnknownEffectVersionOutput = Schema.decodeUnknownEffect(versionOutput)
+const decodeVersionOutput = Schema.decodeUnknownEffect(versionOutput)
 
 export interface ValidatedNativeHarnessExecutable {
   readonly [validated]: true
@@ -133,7 +133,7 @@ const probeExecutable = Effect.fnUntraced(function* (
         { concurrency: 'unbounded' },
       )
       if (Number(exitCode) !== 0) return yield* Effect.fail('non-zero-exit' as const)
-      const output = yield* decodeUnknownEffectVersionOutput(Buffer.concat(stdout).toString('utf8').trim())
+      const output = yield* decodeVersionOutput(Buffer.concat(stdout).toString('utf8').trim())
       return Object.freeze({
         [validated]: true as const,
         instanceId: 'codex:path',

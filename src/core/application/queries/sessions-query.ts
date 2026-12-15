@@ -3,17 +3,15 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import { type SessionRow, sessionRowSchema } from '@/shared/schemas/views.js'
-import { overviewQueryRanges } from '@/core/domain/sessions/overview-scope.js'
 import { calculateSessionsView } from '@/core/analytics/projections/sessions-calculation.js'
-import type { LedgerQueries } from '@/core/ports/repository.js'
 import { loadLedgerQuerySnapshotEffect } from '@/core/application/queries/ledger-query-snapshot.js'
-import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
+import { overviewQueryRanges } from '@/core/domain/sessions/overview-scope.js'
+import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
+import type { LedgerQueries } from '@/core/ports/repository.js'
+import { type SessionRow, sessionRowSchema } from '@/shared/schemas/views.js'
 
-const decodeUnknownEffectMutableArraySessionRow = Schema.decodeUnknownEffect(
-  Schema.mutable(Schema.Array(sessionRowSchema)),
-)
+const decodeSessionRowList = Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(sessionRowSchema)))
 
 export const querySessionsView = Effect.fn('querySessionsView')(function* (
   input: ScopedViewQueryInputs,
@@ -24,5 +22,5 @@ export const querySessionsView = Effect.fn('querySessionsView')(function* (
   const result = calculateSessionsView(snapshot, input.scope, now)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* decodeUnknownEffectMutableArraySessionRow(result.rows)
+  return yield* decodeSessionRowList(result.rows)
 })

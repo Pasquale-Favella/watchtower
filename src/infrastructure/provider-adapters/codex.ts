@@ -10,7 +10,7 @@ import type { DateRange, ToolCall } from '@/core/domain/observations/types.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
 import { normalizeContentBlocks } from '@/core/ingestion/parsers/content-utils.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, resolveCodexHome } from '@/infrastructure/config/environment.js'
 import {
@@ -214,9 +214,7 @@ const readFirstLine = Effect.fn('readCodexFirstLine')(function* (
 const isValidCodexSession = Effect.fn('isValidCodexSession')(function* (
   filePath: string,
 ): Effect.fn.Return<{ valid: boolean; meta?: CodexEntry }, Error, Scope.Scope> {
-  const entry = yield* readFirstLine(filePath).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
+  const entry = yield* readFirstLine(filePath).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
   if (!entry) return { valid: false }
   const valid =
     entry.type === 'session_meta' &&

@@ -17,7 +17,7 @@ export interface ResolvedAppRoute {
 
 export const APP_VERTICAL_STORAGE_KEY = 'watchtower:appVertical'
 const appVerticalSchema = Schema.Literals(['analytics', 'workspace'])
-const decodeUnknownResultAppVertical = Schema.decodeUnknownResult(appVerticalSchema)
+const decodeAppVertical = Schema.decodeUnknownResult(appVerticalSchema)
 
 export interface AppVerticalStorage {
   getItem(key: string): string | null
@@ -28,7 +28,7 @@ export function readStoredAppVertical(storage: Pick<Storage, 'getItem'> | null):
   try {
     const saved = storage?.getItem(APP_VERTICAL_STORAGE_KEY)
     if (saved === null) return 'workspace'
-    const decoded = decodeUnknownResultAppVertical(saved)
+    const decoded = decodeAppVertical(saved)
     return decoded._tag === 'Success' ? decoded.success : 'workspace'
   } catch {
     return 'workspace'

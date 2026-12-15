@@ -29,21 +29,21 @@ import { type ActiveCurrency, activeCurrencySchema } from '@/shared/schemas/fx.j
 import { type ScanStatus, scanStatusSchema } from '@/shared/schemas/ipc.js'
 import { type UpdateStatus, updateStatusSchema } from '@/shared/schemas/updates.js'
 
-const decodeUnknownEffectCoachHarnessesResult = Schema.decodeUnknownEffect(coachHarnessesResultSchema)
+const decodeCoachHarnessesResult = Schema.decodeUnknownEffect(coachHarnessesResultSchema)
 
-const decodeUnknownEffectUpdateStatus = Schema.decodeUnknownEffect(updateStatusSchema)
+const decodeUpdateStatus = Schema.decodeUnknownEffect(updateStatusSchema)
 
-const decodeUnknownEffectActiveCurrency = Schema.decodeUnknownEffect(activeCurrencySchema)
+const decodeActiveCurrency = Schema.decodeUnknownEffect(activeCurrencySchema)
 
-const decodeUnknownEffectScanStatus = Schema.decodeUnknownEffect(scanStatusSchema)
+const decodeScanStatus = Schema.decodeUnknownEffect(scanStatusSchema)
 
-const decodeUnknownEffectLifecycleScanActivity = Schema.decodeUnknownEffect(lifecycleScanActivitySchema)
+const decodeLifecycleScanActivity = Schema.decodeUnknownEffect(lifecycleScanActivitySchema)
 
-const decodeUnknownSyncBeaconLifecycleFrame = Schema.decodeUnknownSync(beaconLifecycleFrameSchema)
+const decodeBeaconLifecycleFrame = Schema.decodeUnknownSync(beaconLifecycleFrameSchema)
 
-const decodeUnknownSyncPanelLifecycleFrame = Schema.decodeUnknownSync(panelLifecycleFrameSchema)
+const decodePanelLifecycleFrame = Schema.decodeUnknownSync(panelLifecycleFrameSchema)
 
-const decodeUnknownSyncAppLifecycleFrame = Schema.decodeUnknownSync(appLifecycleFrameSchema)
+const decodeAppLifecycleFrame = Schema.decodeUnknownSync(appLifecycleFrameSchema)
 
 const snapshotFailed = () => new LifecycleRpcError({ code: 'snapshot-failed', message: 'Lifecycle snapshot failed' })
 
@@ -234,7 +234,7 @@ function buildFrame(
   switch (role) {
     case 'app': {
       const selected = categories ?? ALL_CATEGORIES
-      return decodeUnknownSyncAppLifecycleFrame({
+      return decodeAppLifecycleFrame({
         _tag: 'Snapshot',
         role,
         state: {
@@ -249,7 +249,7 @@ function buildFrame(
       })
     }
     case 'panel':
-      return decodeUnknownSyncPanelLifecycleFrame({
+      return decodePanelLifecycleFrame({
         _tag: 'Snapshot',
         role,
         state: {
@@ -262,7 +262,7 @@ function buildFrame(
         },
       })
     case 'beacon':
-      return decodeUnknownSyncBeaconLifecycleFrame({
+      return decodeBeaconLifecycleFrame({
         _tag: 'Snapshot',
         role,
         state: { epoch: state.epoch, sequence: state.sequence, scanActivity: makeActivitySnapshot(state) },
@@ -344,10 +344,10 @@ function eventFrame(
   envelope: LifecycleEnvelope,
   role: Subscriber['role'],
 ): AppLifecycleFrame | PanelLifecycleFrame | BeaconLifecycleFrame {
-  if (role === 'app') return decodeUnknownSyncAppLifecycleFrame({ _tag: 'Event', envelope })
+  if (role === 'app') return decodeAppLifecycleFrame({ _tag: 'Event', envelope })
   if (role === 'panel') {
     const event = panelEventFor(envelope)
-    return decodeUnknownSyncPanelLifecycleFrame({
+    return decodePanelLifecycleFrame({
       _tag: 'Event',
       envelope: {
         epoch: envelope.epoch,
@@ -359,7 +359,7 @@ function eventFrame(
     })
   }
   const event = beaconEventFor(envelope)
-  return decodeUnknownSyncBeaconLifecycleFrame({
+  return decodeBeaconLifecycleFrame({
     _tag: 'Event',
     envelope: { epoch: envelope.epoch, sequence: envelope.sequence, event },
   })
@@ -434,28 +434,22 @@ const makeLifecycleHub = Effect.fnUntraced(function* <R>(
       const reads: Partial<Pick<HubState, SnapshotField>> = {}
       if (role !== 'app' || categories.has('scan')) {
         reads.scanActivity = yield* Effect.suspend(options.readSnapshot.scanActivity).pipe(
-          Effect.flatMap(decodeUnknownEffectLifecycleScanActivity),
+          Effect.flatMap(decodeLifecycleScanActivity),
         )
       }
       if (role === 'panel' || (role === 'app' && categories.has('store'))) {
-        reads.scanStatus = yield* Effect.suspend(options.readSnapshot.scanStatus).pipe(
-          Effect.flatMap(decodeUnknownEffectScanStatus),
-        )
+        reads.scanStatus = yield* Effect.suspend(options.readSnapshot.scanStatus).pipe(Effect.flatMap(decodeScanStatus))
       }
       if (role === 'panel' || (role === 'app' && categories.has('currency'))) {
-        reads.currency = yield* Effect.suspend(options.readSnapshot.currency).pipe(
-          Effect.flatMap(decodeUnknownEffectActiveCurrency),
-        )
+        reads.currency = yield* Effect.suspend(options.readSnapshot.currency).pipe(Effect.flatMap(decodeActiveCurrency))
       }
       if (role === 'app') {
         if (categories.has('updates')) {
-          reads.updater = yield* Effect.suspend(options.readSnapshot.updater).pipe(
-            Effect.flatMap(decodeUnknownEffectUpdateStatus),
-          )
+          reads.updater = yield* Effect.suspend(options.readSnapshot.updater).pipe(Effect.flatMap(decodeUpdateStatus))
         }
         if (categories.has('harnesses')) {
           reads.harnesses = yield* Effect.suspend(options.readSnapshot.harnesses).pipe(
-            Effect.flatMap(decodeUnknownEffectCoachHarnessesResult),
+            Effect.flatMap(decodeCoachHarnessesResult),
           )
         }
       }

@@ -20,7 +20,7 @@ import {
   sessionCacheSchema,
 } from '@/shared/schemas/session-cache.js'
 
-const decodeUnknownResultCachedFile = Schema.decodeUnknownResult(cachedFileSchema)
+const decodeCachedFileResult = Schema.decodeUnknownResult(cachedFileSchema)
 
 export type {
   CachedCall,
@@ -259,15 +259,15 @@ const sessionCacheFileSchema = sessionCacheSchema.mapFields(fields => ({
   providers: Schema.mutableKey(Schema.Record(Schema.String, Schema.mutableKey(providerSectionCacheSchema))),
   complete: normalizeOptionalFlag(fields.complete, value => value === true),
 }))
-const decodeUnknownResultSessionCacheFile = Schema.decodeUnknownResult(sessionCacheFileSchema)
+const decodeSessionCacheFile = Schema.decodeUnknownResult(sessionCacheFileSchema)
 
 function decodeCachedFile(value: unknown): CachedFile | null {
-  const decoded = decodeUnknownResultCachedFile(value)
+  const decoded = decodeCachedFileResult(value)
   return decoded._tag === 'Success' ? decoded.success : null
 }
 
 function decodeCache(value: unknown): SessionCache | null {
-  const decoded = decodeUnknownResultSessionCacheFile(value)
+  const decoded = decodeSessionCacheFile(value)
   if (decoded._tag === 'Failure' || decoded.success.version !== CACHE_VERSION) return null
   return decoded.success
 }
@@ -511,7 +511,7 @@ const coldHydrationPermit = Semaphore.makeUnsafe(1)
 
 type LockRecord = { pid: number; at: number }
 const lockRecordSchema = Schema.Struct({ pid: Schema.Number, at: Schema.Number })
-const decodeUnknownResultLockRecord = Schema.decodeUnknownResult(lockRecordSchema)
+const decodeLockRecord = Schema.decodeUnknownResult(lockRecordSchema)
 export type HydrationHandleEffect = { waited: boolean; release: Effect.Effect<void, Error> }
 
 function lockPathIn(cacheDir: string): string {
@@ -535,7 +535,7 @@ function pidLooksAlive(pid: number): boolean {
 const readLockRecordEffect = (fs: FileSystem.FileSystem, lockPath: string): Effect.Effect<LockRecord | null, Error> =>
   readJsonFileEffect(fs, lockPath).pipe(
     Effect.map(value => {
-      const decoded = decodeUnknownResultLockRecord(value)
+      const decoded = decodeLockRecord(value)
       return decoded._tag === 'Success' ? decoded.success : null
     }),
     Effect.catch(() => Effect.succeed(null)),

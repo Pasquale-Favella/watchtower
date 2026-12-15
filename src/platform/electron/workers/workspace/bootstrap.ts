@@ -20,12 +20,12 @@ import {
   workspaceWorkerRpcServerLayer,
 } from '@/platform/electron/workers/workspace/rpc-server.js'
 
-const decodeUnknownEffectWorkspaceWorkerData = Schema.decodeUnknownEffect(workspaceWorkerDataSchema)
+const decodeWorkspaceWorkerData = Schema.decodeUnknownEffect(workspaceWorkerDataSchema)
 
 export function workspaceWorkerServerProgram(init: unknown): Effect.Effect<never, unknown> {
   return Effect.scoped(
     Effect.gen(function* () {
-      const { filename } = yield* decodeUnknownEffectWorkspaceWorkerData(init)
+      const { filename } = yield* decodeWorkspaceWorkerData(init)
       const protocol = yield* RpcServer.makeProtocolWorkerRunner.pipe(Effect.provide(NodeWorkerRunner.layer))
       yield* RpcWorker.initialMessage(Schema.Void).pipe(Effect.provideService(RpcServer.Protocol, protocol))
 

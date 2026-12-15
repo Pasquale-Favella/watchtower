@@ -26,7 +26,7 @@ import {
   toSourceControlSettingsView,
 } from '@/shared/schemas/source-control-settings.js'
 
-const decodeUnknownEffectStoredForgeSettings = Schema.decodeUnknownEffect(storedForgeSettingsSchema)
+const decodeStoredForgeSettings = Schema.decodeUnknownEffect(storedForgeSettingsSchema)
 
 /** Raw document IO, so tests can run the store in memory. `read` yields undefined when no file exists. */
 export interface SourceControlSettingsPersistence {
@@ -40,10 +40,7 @@ const persistFailed = () => new SourceControlSettingsError({ code: 'persist-fail
 export function sourceControlSettingsFilePersistence(file: string): SourceControlSettingsPersistence {
   return {
     read: Effect.flatMap(FileSystem.FileSystem, fs => fs.readFileString(file)).pipe(
-      Effect.catchIf(
-        error => error.reason._tag === 'NotFound',
-        () => Effect.succeed(undefined),
-      ),
+      Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(undefined)),
       Effect.mapError(persistFailed),
       Effect.provide(NodeFileSystem.layer),
     ),
@@ -186,7 +183,7 @@ const makeSourceControlSettingsStore = Effect.fnUntraced(function* (options: Sou
       Effect.gen(function* () {
         const current = yield* Ref.get(state)
         const forge = compact(yield* nextForge(current.forges[mutation.forge] ?? {}, mutation))
-        const validated = yield* decodeUnknownEffectStoredForgeSettings(forge).pipe(
+        const validated = yield* decodeStoredForgeSettings(forge).pipe(
           Effect.mapError(() => new SourceControlSettingsError({ code: 'invalid-settings' })),
         )
         const forges: Partial<Record<ForgeKind, StoredForgeSettings>> = { ...current.forges }

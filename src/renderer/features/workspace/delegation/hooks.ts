@@ -23,14 +23,14 @@ import {
 } from './delegation-atoms.js'
 import { DelegationStopGuard } from './delegation-stop.js'
 
-const decodeUnknownOptionDelegationId = Schema.decodeUnknownOption(delegationIdSchema)
+const decodeDelegationId = Schema.decodeUnknownOption(delegationIdSchema)
 
-const decodeUnknownOptionTaskId = Schema.decodeUnknownOption(taskIdSchema)
+const decodeTaskId = Schema.decodeUnknownOption(taskIdSchema)
 
 /** Narrows an identifier read from a tool call to a Task id, or null when it is not one. */
 export function toTaskId(value: string | null | undefined): TaskId | null {
   if (!value) return null
-  const decoded = decodeUnknownOptionTaskId(value)
+  const decoded = decodeTaskId(value)
   return decoded._tag === 'Some' ? decoded.value : null
 }
 
@@ -83,7 +83,7 @@ function usePollWhileMounted<A>(atom: Atom.Atom<A> | null): void {
 /** Narrows an identifier read from a tool call to a Delegation id, or null when it is not one. */
 export function toDelegationId(value: string | null | undefined): DelegationId | null {
   if (!value) return null
-  const decoded = decodeUnknownOptionDelegationId(value)
+  const decoded = decodeDelegationId(value)
   return decoded._tag === 'Some' ? decoded.value : null
 }
 

@@ -10,7 +10,7 @@ import * as Stream from 'effect/Stream'
 
 import type { DateRange } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
@@ -172,20 +172,20 @@ function kimicodeHomes(override: string | undefined, paths: AppPaths): string[] 
 
 const directoryEntriesEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<Dirent[], Error> {
   return yield* scanIo(() => readdir(path, { withFileTypes: true })).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
 })
 
 const isFileEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
   return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
 const readStateEffect = Effect.fnUntraced(function* (sessionDir: string): Effect.fn.Return<SessionState, Error> {
   const raw = yield* scanIo(() => readFile(join(sessionDir, 'state.json'), 'utf8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
   if (raw === null) return {}
   const state = decodeSessionStateString(raw)
@@ -301,7 +301,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
     // Keep the legacy uncapped, single source read. In particular, do not stat
     // first or route this through the capped shared whole-file reader.
     const contents = yield* scanIo(() => readFile(source.path, 'utf8')).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+      catchUnlessScanAborted(() => Effect.succeed(null)),
     )
     if (contents === null) return Stream.empty
 

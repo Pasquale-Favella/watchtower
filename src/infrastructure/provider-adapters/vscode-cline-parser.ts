@@ -6,10 +6,10 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, join, posix, win32 } from 'path'
 
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type { ProviderScanContext } from '@/infrastructure/provider-adapters/types.js'
 import type { ParsedProviderCall, SessionParser, SessionSource } from '@/infrastructure/provider-adapters/types.js'
 
@@ -51,7 +51,7 @@ type ApiRequestEntry = {
 }
 
 function ignoredUnlessAborted<A>(effect: Effect.Effect<A, Error>): Effect.Effect<A | null, Error> {
-  return effect.pipe(Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))))
+  return effect.pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
 }
 
 export function getVSCodeGlobalStoragePaths(

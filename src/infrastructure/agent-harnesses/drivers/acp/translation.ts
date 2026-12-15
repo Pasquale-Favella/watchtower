@@ -74,7 +74,7 @@ const toolHintsSchema = Schema.Struct({
   durationMs: Schema.optional(Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))),
   duration_ms: Schema.optional(Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))),
 })
-const decodeUnknownOptionToolHints = Schema.decodeUnknownOption(toolHintsSchema)
+const decodeToolHints = Schema.decodeUnknownOption(toolHintsSchema)
 
 const elicitationPropertySchema = Schema.Struct({
   type: Schema.optional(Schema.Literals(['string', 'number', 'integer', 'boolean', 'array'])),
@@ -101,7 +101,7 @@ export const elicitationRequestSchema = Schema.Struct({
 })
 
 const fieldlessFormSchema = Schema.Struct({ properties: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)) })
-const decodeUnknownOptionFieldlessForm = Schema.decodeUnknownOption(fieldlessFormSchema)
+const decodeFieldlessForm = Schema.decodeUnknownOption(fieldlessFormSchema)
 
 /**
  * ACP reports an MCP tool by its title: the bare tool name, or the name with its server prefixed the way the agent
@@ -132,7 +132,7 @@ export function mcpToolApproval(
   endpoints: ReadonlyArray<{ readonly name: string }> | undefined,
 ): { readonly toolName: string; readonly orchestration: boolean; readonly ledger: boolean } | undefined {
   if (request._meta?.['codex_approval_kind'] !== 'mcp_tool_call') return undefined
-  const form = decodeUnknownOptionFieldlessForm(request.requestedSchema)
+  const form = decodeFieldlessForm(request.requestedSchema)
   if (form._tag === 'None' || Object.keys(form.value.properties ?? {}).length > 0) return undefined
   const toolName = typeof request._meta['tool_name'] === 'string' ? request._meta['tool_name'] : ''
   return {
@@ -148,7 +148,7 @@ export type CreateElicitationResponse =
   | { readonly action: 'cancel' }
 
 function toolHints(value: unknown): Schema.Schema.Type<typeof toolHintsSchema> | undefined {
-  const decoded = decodeUnknownOptionToolHints(value)
+  const decoded = decodeToolHints(value)
   return decoded._tag === 'Some' ? decoded.value : undefined
 }
 

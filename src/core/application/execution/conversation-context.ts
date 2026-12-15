@@ -11,11 +11,11 @@ import {
   type WorkspacePayloadReference,
 } from '@/shared/schemas/workspace-store.js'
 
-const decodeUnknownOptionAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
+const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
 
-const decodeUnknownEffectWorkspaceExecutionEvent = Schema.decodeUnknownEffect(workspaceExecutionEventSchema)
+const decodeWorkspaceExecutionEvent = Schema.decodeUnknownEffect(workspaceExecutionEventSchema)
 
-const decodeUnknownEffectWorkspaceConversationMessage = Schema.decodeUnknownEffect(workspaceConversationMessageSchema)
+const decodeWorkspaceConversationMessage = Schema.decodeUnknownEffect(workspaceConversationMessageSchema)
 
 /** Maximum prior context sent when a Conversation starts on a fresh native session. */
 export const CONVERSATION_HANDOFF_MAX_CHARS = 131072
@@ -138,9 +138,7 @@ export const captureConversationContext = Effect.fnUntraced(function* (
         if (!user.payloadRef) return yield* Effect.fail(contextUnavailable())
         const value = yield* readPayload(user.payloadRef)
         if (value !== undefined)
-          user = yield* decodeUnknownEffectWorkspaceConversationMessage(value).pipe(
-            Effect.mapError(() => contextUnavailable()),
-          )
+          user = yield* decodeWorkspaceConversationMessage(value).pipe(Effect.mapError(() => contextUnavailable()))
         else chunks.push('\n[User message truncated]')
       }
       if (user && !seenUsers.has(user.id)) {
@@ -153,13 +151,11 @@ export const captureConversationContext = Effect.fnUntraced(function* (
         if (!event.payloadRef) return yield* Effect.fail(contextUnavailable())
         const value = yield* readPayload(event.payloadRef)
         if (value !== undefined)
-          event = yield* decodeUnknownEffectWorkspaceExecutionEvent(value).pipe(
-            Effect.mapError(() => contextUnavailable()),
-          )
+          event = yield* decodeWorkspaceExecutionEvent(value).pipe(Effect.mapError(() => contextUnavailable()))
         else chunks.push('\n[Event payload truncated]')
       }
       if (event.kind !== 'driverEvent') continue
-      const decoded = decodeUnknownOptionAgentDriverEvent(event.data['event'])
+      const decoded = decodeAgentDriverEvent(event.data['event'])
       if (decoded._tag === 'None') continue
       const driver = decoded.value
       const toolKey = `${event.runId}:${'toolCallId' in driver ? driver.toolCallId : ''}`

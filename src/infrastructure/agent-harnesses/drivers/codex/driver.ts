@@ -103,7 +103,7 @@ const ModelList = Schema.Struct({
   ),
   nextCursor: Schema.optional(Schema.NullOr(Schema.String)),
 })
-const decodeUnknownEffectModelList = Schema.decodeUnknownEffect(ModelList)
+const decodeModelList = Schema.decodeUnknownEffect(ModelList)
 const CodexSkillsList = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
@@ -128,7 +128,7 @@ const CodexSkillsList = Schema.Struct({
     }),
   ),
 })
-const decodeUnknownEffectCodexSkillsList = Schema.decodeUnknownEffect(CodexSkillsList)
+const decodeCodexSkillsList = Schema.decodeUnknownEffect(CodexSkillsList)
 
 const EFFORT_LABELS: Readonly<Record<string, string>> = {
   none: 'None',
@@ -145,7 +145,7 @@ const discoverModels = Effect.fnUntraced(function* (client: JsonRpcClient): Effe
   let defaultModes: AgentCapabilities['modes'] = []
   for (let page = 0; page < 3; page++) {
     const result = yield* client.request('model/list', { limit: 80, ...(cursor ? { cursor } : {}) }).pipe(
-      Effect.flatMap(decodeUnknownEffectModelList),
+      Effect.flatMap(decodeModelList),
       Effect.timeoutOption('3 seconds'),
       Effect.catch(() => Effect.succeed({ _tag: 'None' as const })),
     )
@@ -168,7 +168,7 @@ const discoverPromptCatalog = Effect.fnUntraced(function* (
   workspacePath: string,
 ): Effect.fn.Return<AgentPromptCatalog, AgentDriverFailure> {
   const response = yield* client.request('skills/list', { cwds: [workspacePath] }).pipe(
-    Effect.flatMap(decodeUnknownEffectCodexSkillsList),
+    Effect.flatMap(decodeCodexSkillsList),
     Effect.timeoutOption('5 seconds'),
     Effect.flatMap(
       Option.match({
