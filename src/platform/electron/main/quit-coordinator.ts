@@ -117,9 +117,9 @@ const fromPromise = (close: () => Promise<unknown>): Effect.Effect<unknown, unkn
 
 /**
  * Starts stopping the harness snapshot when the quit begins, beside the renderer drain, rather than in the producers
- * phase. Interrupted probes tear their process trees down one after another (on Windows each `taskkill` takes one to
- * three seconds), so the stop can legitimately outlast a producer budget; the steps before the producers phase give it
- * that time without lengthening the quit's worst case.
+ * phase. An interrupted probe tears down its ACP child and its auth-status child side by side, each kill bounded (on
+ * Windows each `taskkill` takes one to three seconds), so the stop can still outlast a producer budget; the steps before
+ * the producers phase give it that time without lengthening the quit's worst case.
  */
 export function startHarnessSnapshotStop(
   stop: () => Promise<unknown>,

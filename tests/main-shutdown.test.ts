@@ -1,7 +1,13 @@
+import * as Cause from 'effect/Cause'
+import * as Context from 'effect/Context'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
+import * as ChildProcess from 'effect/process/ChildProcess'
+import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner'
 import * as TestClock from 'effect/testing/TestClock'
 
 import {
@@ -13,6 +19,7 @@ import {
   MainResourcesUnconfirmed,
   shutdownPhaseRecord,
 } from '../src/platform/electron/main/quit-coordinator.js'
+import { guardSpawner, ShutdownGate } from '../src/platform/electron/main/shutdown-gate.js'
 import { describe, expect, it } from './support/effect.js'
 
 const snapshotStopped: Promise<MainResourcePhaseReport> = Promise.resolve({
@@ -180,6 +187,64 @@ describe('main resource shutdown', () => {
         level: 'debug',
         fields: { op: 'runtime', durationMs: 0, outcome: 'success' },
       })
+    }),
+  )
+})
+
+const interruptedOnly = <A, E>(exit: Exit.Exit<A, E>): boolean =>
+  Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+
+describe('shutdown gate', () => {
+  it.effect('interrupts guarded work in flight when the quit begins and never starts guarded work after it', () =>
+    Effect.gen(function* () {
+      const gate = Context.get(yield* Layer.build(ShutdownGate.layer), ShutdownGate)
+      const running = yield* Deferred.make<undefined>()
+      const stopped: string[] = []
+      const inFlight = yield* Effect.forkChild(
+        gate.guard(
+          Deferred.succeed(running, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Effect.sync(() => stopped.push('inspection'))),
+          ),
+        ),
+      )
+      yield* Deferred.await(running)
+      expect(yield* gate.begun).toBe(false)
+
+      yield* gate.begin
+      expect(interruptedOnly(yield* Fiber.await(inFlight))).toBe(true)
+      expect(stopped).toEqual(['inspection'])
+
+      const started: string[] = []
+      const refused = yield* Effect.exit(gate.guard(Effect.sync(() => started.push('probe'))))
+      expect(interruptedOnly(refused)).toBe(true)
+      expect(started).toEqual([])
+      // Beginning twice is harmless.
+      yield* gate.begin
+      expect(yield* gate.begun).toBe(true)
+    }),
+  )
+
+  it.effect('refuses every spawn once the quit has begun', () =>
+    Effect.gen(function* () {
+      const gate = Context.get(yield* Layer.build(ShutdownGate.layer), ShutdownGate)
+      const spawned: string[] = []
+      const spawner = guardSpawner(
+        ChildProcessSpawner.make(command =>
+          Effect.sync(() => {
+            spawned.push(command._tag)
+            return {} as ChildProcessSpawner.ChildProcessHandle
+          }),
+        ),
+        gate,
+      )
+      yield* Effect.scoped(spawner.spawn(ChildProcess.make('agent', [])))
+      expect(spawned).toHaveLength(1)
+
+      yield* gate.begin
+      const refused = yield* Effect.exit(Effect.scoped(spawner.spawn(ChildProcess.make('agent', ['--acp']))))
+      expect(interruptedOnly(refused)).toBe(true)
+      expect(spawned).toHaveLength(1)
     }),
   )
 })
