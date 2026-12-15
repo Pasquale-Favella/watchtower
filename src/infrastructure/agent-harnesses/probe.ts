@@ -1,4 +1,4 @@
-import { type ChildProcessWithoutNullStreams, execFile, spawn as spawnProcess } from 'node:child_process'
+import { type ChildProcessWithoutNullStreams, spawn as spawnProcess } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { Readable, Writable } from 'node:stream'
 
@@ -25,6 +25,7 @@ import {
   killProcessTree,
   PROBE_TEARDOWN_TIMEOUT_MS,
   type ProcessTreeTermination,
+  type WindowsProcesses,
 } from '@/infrastructure/agent-harnesses/process-tree.js'
 import { forkWithBoundedStop } from '@/infrastructure/process/bounded-release.js'
 import { platformSpawnCommand } from '@/infrastructure/process/executable.js'
@@ -128,7 +129,8 @@ export interface ProbeDeps {
         child: ProbeChild,
         platform: NodeJS.Platform,
       ) => ProcessTreeTermination | Promise<ProcessTreeTermination> | Promise<void>)
-  execFile?: typeof execFile
+  /** The Windows primitives of the default tree kill. */
+  windowsProcesses?: WindowsProcesses
   clientVersion?: string
   timeoutMs?: number
   teardownTimeoutMs?: number
@@ -165,23 +167,32 @@ function defaultConnectionFactory(child: ProbeChild): ProbeConnection {
   return new ClientSideConnection(() => client, stream)
 }
 
-/** Starts the ACP child's tree kill. The caller bounds the wait on the Effect Clock; the default Windows/POSIX kill also
- *  bounds itself, so a late `taskkill` never outlives its own deadline either. */
+/** The ACP child's tree kill. The caller bounds the wait on the Effect Clock; the default kill also bounds itself and
+ *  confirms the tree is gone by PID, never by `taskkill`'s report alone. */
 function teardownProbe(
   child: ProbeChild,
   platform: NodeJS.Platform,
   deps: ProbeDeps,
   timeoutMs: number,
-): Promise<ProcessTreeTermination> {
+): Effect.Effect<ProcessTreeTermination> {
   const kill = deps.kill
   if (!kill) {
-    if (child.pid !== undefined) return killProcessTree(child.pid, platform, deps.execFile, timeoutMs)
-    child.kill('SIGKILL')
-    return Promise.resolve({ status: 'confirmed' })
+    if (child.pid !== undefined)
+      return killProcessTree(child.pid, {
+        platform,
+        timeoutMs,
+        ...(deps.windowsProcesses ? { windows: deps.windowsProcesses } : {}),
+      })
+    return Effect.sync((): ProcessTreeTermination => {
+      child.kill('SIGKILL')
+      return { status: 'confirmed' }
+    })
   }
-  return Promise.resolve()
-    .then(() => kill(child, platform))
-    .then(result => (typeof result === 'object' ? result : { status: 'confirmed' }))
+  return Effect.promise(() =>
+    Promise.resolve()
+      .then(() => kill(child, platform))
+      .then((result): ProcessTreeTermination => (typeof result === 'object' ? result : { status: 'confirmed' })),
+  )
 }
 
 function failureMessage(info: HarnessInfo, failure: ProbeOperationalFailure): string {
@@ -270,7 +281,7 @@ export function initializeProbe<R = never>(
             catch: () => new ProbeOperationalFailure({ reason: 'spawn' }),
           }),
           child =>
-            Effect.promise(() => teardownProbe(child, platform, deps, teardownTimeoutMs)).pipe(
+            teardownProbe(child, platform, deps, teardownTimeoutMs).pipe(
               Effect.timeoutOption(Duration.millis(teardownTimeoutMs)),
               Effect.map(
                 Option.getOrElse((): ProcessTreeTermination => ({ status: 'unconfirmed', reason: 'deadline' })),
@@ -279,11 +290,8 @@ export function initializeProbe<R = never>(
                 termination = result
                 return result.status === 'unconfirmed'
                   ? Effect.logError('harness.probe.teardown').pipe(
-                      Effect.annotateLogs({
-                        kind: info.kind,
-                        status: result.status,
-                        reason: result.reason,
-                      }),
+                      // `code` is the field the operational log files: whether the kill overran or failed outright.
+                      Effect.annotateLogs({ kind: info.kind, code: result.reason }),
                     )
                   : Effect.void
               }),

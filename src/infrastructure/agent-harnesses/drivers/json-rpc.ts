@@ -93,7 +93,7 @@ const HARNESS_GROUP_GRACE_MS = 500
  *  POSIX harnesses are spawned detached, so their group id is the tree: SIGTERM the group, then SIGKILL it after the grace period. */
 const killHarnessProcess = (handle: ChildProcessHandle): Effect.Effect<void, unknown> =>
   Effect.gen(function* () {
-    if (process.platform === 'win32') yield* Effect.promise(() => killProcessTree(handle.pid))
+    if (process.platform === 'win32') yield* killProcessTree(handle.pid)
     else yield* Effect.promise(() => terminateProcessGroup(handle.pid, HARNESS_GROUP_GRACE_MS))
     yield* handle.kill()
   })

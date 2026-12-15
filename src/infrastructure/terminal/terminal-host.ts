@@ -102,7 +102,7 @@ const defaultDirectoryExists = (directory: string): Effect.Effect<boolean> =>
     ),
   )
 
-const defaultKillTree = (pid: number): Effect.Effect<unknown> => Effect.promise(() => killProcessTree(pid))
+const defaultKillTree = (pid: number): Effect.Effect<unknown> => killProcessTree(pid)
 
 /**
  * Process-wide terminal sessions. Mutations run one at a time; output reaches each attached

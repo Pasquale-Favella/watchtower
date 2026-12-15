@@ -1,4 +1,3 @@
-import * as childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { Readable, Writable } from 'node:stream'
 
@@ -363,31 +362,29 @@ describe('probeHarness', () => {
     expect(probeTimeoutFor('codex')).toBe(HARNESS_HANDSHAKE_TIMEOUT_MS)
   })
 
-  it('uses taskkill tree termination on win32 when a PID is available', async () => {
-    const calls: unknown[][] = []
-    const execFile = new Proxy(childProcess.execFile, {
-      apply(_target, _thisArg, args) {
-        calls.push(args)
-        const callback = args[3]
-        if (typeof callback === 'function') Reflect.apply(callback, undefined, [null, '', ''])
-        return new childProcess.ChildProcess()
-      },
-    })
+  it('uses the confirmed tree kill on win32 when a PID is available', async () => {
+    const killed: number[] = []
+    const alive = new Set([4321])
     const child = new FakeChild()
     child.pid = 4321
-    await runProbe(codex, {
+    const result = await runProbe(codex, {
       platform: 'win32',
       spawn: spawnWith(child),
       connectionFactory: () => ({ initialize: async () => initialized }),
-      execFile,
+      windowsProcesses: {
+        taskkill: pid =>
+          Effect.sync(() => {
+            killed.push(pid)
+            alive.delete(pid)
+            return true
+          }),
+        list: Effect.succeed([]),
+        isAlive: pid => alive.has(pid),
+        terminate: () => {},
+      },
     })
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.slice(0, 3)).toEqual([
-      'taskkill',
-      ['/pid', '4321', '/T', '/F'],
-      expect.objectContaining({ windowsHide: true, timeout: 2000 }),
-    ])
-    expect(calls[0]?.[3]).toEqual(expect.any(Function))
+    expect(result.status).toBe('ready')
+    expect(killed).toEqual([4321])
     expect(child.killed).toBe(0)
   })
 })
