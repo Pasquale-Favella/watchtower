@@ -10,6 +10,8 @@ export interface QuitCoordinatorOptions {
   readonly cleanup: () => Promise<void>
   readonly quit: () => void
   readonly installFailed: () => void
+  /** Called once the cleanup settled, right before the quit (or the install) is handed back to Electron. */
+  readonly released?: () => void
 }
 
 export interface MainResourceClosures {
@@ -183,9 +185,17 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions): {
       if (state === 'closing') return
       state = 'closing'
       options.markQuitting()
+      const release = (): void => {
+        state = 'closed'
+        try {
+          options.released?.()
+        } catch {
+          /* diagnostics must never hold the quit */
+        }
+      }
       void options.cleanup().then(
         () => {
-          state = 'closed'
+          release()
           if (install) {
             try {
               install()
@@ -195,7 +205,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions): {
           } else options.quit()
         },
         () => {
-          state = 'closed'
+          release()
           if (install) options.installFailed()
           else options.quit()
         },

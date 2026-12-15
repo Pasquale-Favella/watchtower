@@ -96,8 +96,20 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   const { child } = state
   if (!child) throw new Error('Cannot confirm Electron shutdown: owned child process handle is unavailable')
 
-  const onProcessExit = (): void => closeExitedProcessStreams(child)
+  // When the owned process exited and when all its stdio closed, relative to the close request: tells an Electron that
+  // exited late apart from a Playwright close that is still pending after a prompt exit.
+  const closeStarted = performance.now()
+  let exitedAfterMs: number | undefined
+  let stdioClosedAfterMs: number | undefined
+  const onProcessExit = (): void => {
+    exitedAfterMs = Math.round(performance.now() - closeStarted)
+    closeExitedProcessStreams(child)
+  }
+  const onProcessClose = (): void => {
+    stdioClosedAfterMs = Math.round(performance.now() - closeStarted)
+  }
   child.once('exit', onProcessExit)
+  child.once('close', onProcessClose)
   if (childHasExited(child)) closeExitedProcessStreams(child)
 
   let closeFailed = false
@@ -119,7 +131,7 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   if (closeFailed) reason = `Playwright graceful close failed: ${String(closeFailure)}`
   else if (result._tag === 'Finished') reason = 'Electron exited unsuccessfully or Playwright close did not complete'
 
-  const initialState = childState(child)
+  const initialState = `${childState(child)}, exitedAfterMs=${exitedAfterMs ?? 'n/a'}, stdioClosedAfterMs=${stdioClosedAfterMs ?? 'n/a'}`
   let killRequested = false
   if (!childHasExited(child)) {
     try {

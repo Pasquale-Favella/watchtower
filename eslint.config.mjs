@@ -40,6 +40,8 @@ const EFFECT_COMPOSITION_ROOTS = [
   'src/platform/electron/main/main-runtime.ts',
   // Electron's before-quit callback: the quit phases run on the Effect Clock outside the runtime they dispose.
   'src/platform/electron/main/quit-coordinator.ts',
+  // The exit watchdog runs after the quit disposed the main runtime, on an unref'd clock of its own.
+  'src/platform/electron/main/exit-watchdog.ts',
   'src/infrastructure/runtime/engine-runtime.ts',
   'src/infrastructure/agent-harnesses/drivers/claude/driver.ts',
   'src/infrastructure/agent-harnesses/drivers/acp/driver.ts',

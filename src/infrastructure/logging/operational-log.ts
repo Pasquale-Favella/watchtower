@@ -218,6 +218,8 @@ class OperationalLogWriter {
 }
 
 let active: OperationalLogWriter | null = null
+/** The writer `closeOperationalLog` retired, kept so a record written after the quit closed the log still lands. */
+let retired: OperationalLogWriter | null = null
 
 /**
  * Opens (or re-opens) the Operational log. `async` because its callers await
@@ -227,6 +229,7 @@ let active: OperationalLogWriter | null = null
 export async function initOperationalLog(opts: OperationalLogOptions): Promise<void> {
   const previous = active
   active = null
+  retired = null
   try {
     previous?.close()
   } catch {
@@ -289,11 +292,29 @@ export function safeLogOperationalEvent(
 export function closeOperationalLog(): void {
   const previous = active
   active = null
+  retired = previous ?? retired
   try {
     previous?.close()
   } catch {
     /* best effort */
   }
+}
+
+/**
+ * Writes one record even after `closeOperationalLog`: the quit closes the log before Electron exits, and the exit
+ * watchdog reports after that. A closed log reopens its file for this one line and closes it again, so no descriptor
+ * stays open. Never throws.
+ */
+export function logOperationalEventAfterClose(
+  level: LogLevel,
+  event: string,
+  fields: Record<string, unknown> = {},
+  context: LogContext = 'main',
+): void {
+  const writer = active ?? retired
+  if (!writer) return
+  writer.write(level, event, fields, context)
+  if (writer !== active) writer.close()
 }
 
 /**

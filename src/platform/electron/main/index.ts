@@ -73,6 +73,8 @@ import {
 } from '@/platform/electron/main/background-shell.js'
 import { electronSecretCipherLayer } from '@/platform/electron/main/electron-secret-cipher.js'
 import { acquireElectronUpdates } from '@/platform/electron/main/electron-updates.js'
+import { armExitWatchdog } from '@/platform/electron/main/exit-probe.js'
+import { trackLiveWorkers } from '@/platform/electron/main/exit-watchdog.js'
 import { harnessLaunchersLayer } from '@/platform/electron/main/harness-launchers.js'
 import { HarnessSettingsRefresh } from '@/platform/electron/main/harness-settings-refresh.js'
 import {
@@ -170,6 +172,8 @@ import type { WorkspaceCheckout } from '@/shared/schemas/workspace.js'
  * capabilities are registered here; renderer data access uses versioned RPC.
  */
 
+/** Every worker thread from here on, so the exit watchdog can name the ones still alive after the quit. */
+const liveWorkers = trackLiveWorkers()
 /** The delayed harness-snapshot detection fiber: started once the main window shows, interrupted on quit. */
 let harnessSnapshotStartup: Fiber.Fiber<void> | undefined
 let harnessSnapshotDisposed = false
@@ -921,5 +925,6 @@ const quitCoordinator = createQuitCoordinator({
   },
   quit: () => app.quit(),
   installFailed: showUpdateInstallError,
+  released: () => armExitWatchdog(liveWorkers),
 })
 app.on('before-quit', quitCoordinator.beforeQuit)
