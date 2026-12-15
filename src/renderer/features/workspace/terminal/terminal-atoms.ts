@@ -174,14 +174,14 @@ export function terminalSessionAtomKey(owner: TerminalOwner, terminalId: Termina
 }
 
 const sessionAtomKeySchema = Schema.fromJsonString(Schema.Tuple([terminalTargetSchema, terminalIdSchema]))
-const decodeUnknownSyncSessionAtomKey = Schema.decodeUnknownSync(sessionAtomKeySchema)
+const decodeSessionAtomKey = Schema.decodeUnknownSync(sessionAtomKeySchema)
 
 /**
  * One live attachment per session, keyed by `terminalSessionAtomKey`. Mounting it opens the session if needed, then
  * streams its snapshot and output. Unmounting ends the stream; the server keeps the process running.
  */
 export const terminalSessionAtom = Atom.family((key: string) => {
-  const [target, terminalId] = decodeUnknownSyncSessionAtomKey(key)
+  const [target, terminalId] = decodeSessionAtomKey(key)
   return createSessionAtom(target, terminalId)
 })
 

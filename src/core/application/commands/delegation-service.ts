@@ -40,7 +40,7 @@ import type {
 } from '@/shared/schemas/workspace.js'
 import { type DelegationCursor, WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
-const decodeUnknownOptionAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
+const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
 
 /** The Run that makes a call. Built by the platform layer from the endpoint, never from tool arguments. */
 export interface DelegationCallerScope extends DelegationCaller {
@@ -624,7 +624,7 @@ export class DelegationService extends Context.Service<
             }
             const event = item.event
             if (event.kind !== 'driverEvent' || event.payloadTruncated) continue
-            const decoded = decodeUnknownOptionAgentDriverEvent(event.data['event'])
+            const decoded = decodeAgentDriverEvent(event.data['event'])
             if (Option.isNone(decoded) || decoded.value.kind !== 'textDelta') continue
             const last = messages.at(-1)
             if (last?.role === 'agent' && last.runId === event.runId) last.text += decoded.value.text

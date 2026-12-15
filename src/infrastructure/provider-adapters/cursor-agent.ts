@@ -8,20 +8,20 @@ import { readdir, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, join } from 'path'
 
+import type { DateRange } from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
+import { catchUnlessScanAborted, isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import {
   isProviderDatabaseError,
   makeProviderSqlite,
   toError,
 } from '@/infrastructure/provider-adapters/provider-sqlite.js'
-import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -219,7 +219,7 @@ const listDirectory = Effect.fnUntraced(function* (
   path: string,
 ): Effect.fn.Return<Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>, Error> {
   return yield* scanIo(() => readdir(path, { withFileTypes: true })).pipe(
-    Effect.catch(error => (isScanAborted(error) ? Effect.fail(error) : Effect.succeed([]))),
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
 })
 

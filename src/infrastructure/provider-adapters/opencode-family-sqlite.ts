@@ -6,7 +6,7 @@ import { readdir } from 'fs/promises'
 import { join } from 'path'
 
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
@@ -987,9 +987,7 @@ export const discoverSqliteSessionsEffect = Effect.fnUntraced(function* (
   config: SqliteProviderConfig,
 ): Effect.fn.Return<SessionSource[], Error> {
   if (!isSqliteAvailable()) return []
-  const entries = yield* scanIo(() => readdir(config.dbDir)).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
-  )
+  const entries = yield* scanIo(() => readdir(config.dbDir)).pipe(catchUnlessScanAborted(() => Effect.succeed([])))
   const dbPaths = entries
     .filter(file => file.startsWith(config.dbFilePrefix) && file.endsWith('.db'))
     .map(file => join(config.dbDir, file))

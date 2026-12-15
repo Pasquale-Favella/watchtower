@@ -10,7 +10,7 @@ import { basename, delimiter, dirname, join, resolve } from 'path'
 
 import type { DateRange } from '@/core/domain/observations/types.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
@@ -153,7 +153,7 @@ function toError(cause: unknown): Error {
 function readJsonEffect(path: string): Effect.Effect<unknown | null, Error> {
   return scanIo(() => readFile(path, 'utf-8')).pipe(
     Effect.map(parseJson),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
 }
 
@@ -178,16 +178,14 @@ function readAgentManifestEffect(agentDir: string): Effect.Effect<LingTaiAgentMa
 }
 
 function readDirectoryEntriesEffect(path: string): Effect.Effect<Dirent[] | null, Error> {
-  return scanIo(() => readdir(path, { withFileTypes: true })).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
+  return scanIo(() => readdir(path, { withFileTypes: true })).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
 }
 
 function readRegisteredProjectPathsEffect(globalDir: string): Effect.Effect<string[], Error> {
   return Effect.gen(function* () {
     const projects: string[] = []
     const registryRaw = yield* scanIo(() => readFile(join(globalDir, 'registry.jsonl'), 'utf-8')).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(''))),
+      catchUnlessScanAborted(() => Effect.succeed('')),
     )
     for (const line of registryRaw.split(/\r?\n/)) {
       if (!line.trim()) continue
@@ -228,7 +226,7 @@ function existingDirEffect(path: string): Effect.Effect<string | null, Error> {
   const resolved = resolve(expandHome(path))
   return scanIo(() => stat(resolved)).pipe(
     Effect.map(info => (info.isDirectory() ? resolved : null)),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
 }
 
@@ -337,9 +335,7 @@ function discoverLedgersInHomeEffect(home: LingTaiHome): Effect.Effect<SessionSo
       if (!entry.isDirectory()) continue
       const agentDir = join(home.path, entry.name)
       const ledgerPath = join(agentDir, 'logs', 'token_ledger.jsonl')
-      const ledgerStat = yield* scanIo(() => stat(ledgerPath)).pipe(
-        Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-      )
+      const ledgerStat = yield* scanIo(() => stat(ledgerPath)).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
       if (!ledgerStat?.isFile()) continue
 
       const manifest = yield* readAgentManifestEffect(agentDir)

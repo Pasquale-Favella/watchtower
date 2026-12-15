@@ -98,7 +98,7 @@ import {
   undeliveredPermissionResult,
 } from './translation.js'
 
-const decodeUnknownOptionAskUserQuestion = Schema.decodeUnknownOption(askUserQuestionSchema)
+const decodeAskUserQuestion = Schema.decodeUnknownOption(askUserQuestionSchema)
 
 const DRIVER_ID = 'claude-agent-sdk'
 const EVENT_CAPACITY = 1024
@@ -560,7 +560,7 @@ const makeSession = (
       }
       let parsedQuestions: ParsedAskUserQuestion | undefined
       if (toolName === 'AskUserQuestion') {
-        const decoded = decodeUnknownOptionAskUserQuestion(toolInput)
+        const decoded = decodeAskUserQuestion(toolInput)
         if (decoded._tag === 'None')
           return { behavior: 'deny', message: 'The question request was malformed and was not shown to the user.' }
         parsedQuestions = decoded.value

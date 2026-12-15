@@ -26,9 +26,9 @@ import type { DbWorkerEvent } from '@/platform/electron/workers/protocol.js'
 import { workerRpcError } from '@/platform/electron/workers/rpc-errors.js'
 import type { DbWorkerCall, DbWorkerPayload, DbWorkerTag } from '@/platform/electron/workers/rpc-operations.js'
 
-const decodeUnknownResultWorkerEvent = Schema.decodeUnknownResult(WorkerEventSchema)
+const decodeWorkerEvent = Schema.decodeUnknownResult(WorkerEventSchema)
 
-const decodeUnknownResultSequencedWorkerEvent = Schema.decodeUnknownResult(SequencedWorkerEventSchema)
+const decodeSequencedWorkerEvent = Schema.decodeUnknownResult(SequencedWorkerEventSchema)
 
 const EVENT_CAPACITY = 4096
 const EVENT_BYTE_CAPACITY = 2 * 1024 * 1024
@@ -131,7 +131,7 @@ class WorkerRpcServerStateImpl implements WorkerRpcServerStateService {
       Effect.suspend(() => {
         if (this.activeConsumer) return Effect.fail(workerError('conflict'))
         this.activeConsumer = true
-        const readyEvent = decodeUnknownResultSequencedWorkerEvent({
+        const readyEvent = decodeSequencedWorkerEvent({
           sequence: 0,
           event: { event: 'worker:events-ready' },
         })
@@ -181,7 +181,7 @@ class WorkerRpcServerStateImpl implements WorkerRpcServerStateService {
     this.eventSequence += 1
     const decoded = (() => {
       try {
-        return decodeUnknownResultWorkerEvent(raw)
+        return decodeWorkerEvent(raw)
       } catch {
         return null
       }

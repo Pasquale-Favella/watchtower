@@ -29,11 +29,11 @@ import {
   type WorkspaceDeviceScreenshot,
 } from '@/shared/schemas/workspace-devices.js'
 
-const decodeUnknownEffectWorkspaceDeviceConnect = Schema.decodeUnknownEffect(workspaceDeviceConnectSchema)
+const decodeWorkspaceDeviceConnect = Schema.decodeUnknownEffect(workspaceDeviceConnectSchema)
 
-const decodeUnknownEffectWorkspaceDeviceAction = Schema.decodeUnknownEffect(workspaceDeviceActionSchema)
+const decodeWorkspaceDeviceAction = Schema.decodeUnknownEffect(workspaceDeviceActionSchema)
 
-const decodeUnknownEffectWorkspaceDeviceRef = Schema.decodeUnknownEffect(workspaceDeviceRefSchema)
+const decodeWorkspaceDeviceRef = Schema.decodeUnknownEffect(workspaceDeviceRefSchema)
 
 const isWorkspaceDeviceError = Schema.is(WorkspaceDeviceError)
 
@@ -102,7 +102,7 @@ const simulatorListSchema = Schema.fromJsonString(
     ),
   }),
 )
-const decodeUnknownEffectSimulatorList = Schema.decodeUnknownEffect(simulatorListSchema)
+const decodeSimulatorList = Schema.decodeUnknownEffect(simulatorListSchema)
 
 export function deviceScreenshotFromPng(
   ref: WorkspaceDeviceRef,
@@ -296,7 +296,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
         if (platform === 'darwin') {
           const raw = yield* ok('xcrun', ['simctl', 'list', 'devices', 'available', '--json']).pipe(Effect.option)
           if (Option.isSome(raw)) {
-            const decoded = yield* decodeUnknownEffectSimulatorList(raw.value).pipe(Effect.option)
+            const decoded = yield* decodeSimulatorList(raw.value).pipe(Effect.option)
             if (Option.isSome(decoded)) {
               iosAvailable = true
               for (const group of Object.values(decoded.value.devices))
@@ -327,7 +327,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
         return { devices: limited, tools }
       })
       const resolve = Effect.fn('WorkspaceDevices.resolve')(function* (ref: WorkspaceDeviceRef, requireBooted = true) {
-        yield* decodeUnknownEffectWorkspaceDeviceRef(ref).pipe(Effect.mapError(() => failure('invalid-request')))
+        yield* decodeWorkspaceDeviceRef(ref).pipe(Effect.mapError(() => failure('invalid-request')))
         const now = yield* Clock.currentTimeMillis
         if (!known.has(deviceKey(ref)) || now - lastList > 30000) yield* list()
         const device = known.get(deviceKey(ref))
@@ -336,7 +336,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
         return device
       })
       const action = Effect.fn('WorkspaceDevices.action')(function* (input: WorkspaceDeviceAction) {
-        const request = yield* decodeUnknownEffectWorkspaceDeviceAction(input).pipe(
+        const request = yield* decodeWorkspaceDeviceAction(input).pipe(
           Effect.mapError(() => failure('invalid-request')),
         )
         const device = yield* resolve(request)
@@ -419,9 +419,7 @@ export function workspaceDevicesLayer(options: WorkspaceDeviceOptions = {}) {
         list: list(),
         connect: address =>
           Effect.gen(function* () {
-            yield* decodeUnknownEffectWorkspaceDeviceConnect({ address }).pipe(
-              Effect.mapError(() => failure('invalid-request')),
-            )
+            yield* decodeWorkspaceDeviceConnect({ address }).pipe(Effect.mapError(() => failure('invalid-request')))
             const current = yield* list()
             if (!current.tools.some(tool => tool.platform === 'android' && tool.available))
               return yield* failure('unavailable')

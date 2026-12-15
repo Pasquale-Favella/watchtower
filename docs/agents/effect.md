@@ -27,6 +27,12 @@ the codemod. Shapes it cannot prove are still reported and need a manual rewrite
   `Effect.catchIf` whose predicate is a `_tag` test or `Predicate.isTagged`,
   becomes `Effect.catchTag(tag, handler)` (an array of tags for one handler) or
   `Effect.catchTags({ Tag: handler })`. Other tags pass through unchanged.
+  The rule also reports a branch on a nested reason (`error.reason._tag === 'NotFound'`
+  in an `Effect.catchIf` predicate, or an `Effect.catch` that re-fails the rest): use
+  `Effect.catchReason('PlatformError', 'NotFound', handler)` (`Effect.catchReasons`
+  for several). Without types the error tag is not in the source, so the fixer only
+  rewrites a predicate that names it (`error._tag === 'PlatformError' && ...`) with a
+  handler that ignores its argument (catchReason passes the reason, not the error).
 - `prefer-effect-fn` (fixable): an exported `(args) => Effect.gen(function* () {...})`,
   or an exported function whose body only returns one, becomes
   `Effect.fn('Module.name')(function* (args) {...})`. The span name is the file
@@ -39,9 +45,19 @@ the codemod. Shapes it cannot prove are still reported and need a manual rewrite
   `Effect.fnUntraced` with a comment: the operational log records one line per span.
 - `no-inline-schema-compile` (fixable): `Schema.decode*`, `encode*`, `is` and
   `asserts` called inside a function on a module-level schema compile the codec on
-  every call. The fixer hoists `const decodeUnknownSyncX = Schema.decodeUnknownSync(X)`
-  below the schema's declaration (or the imports) and reuses an existing hoisted
-  const with the same text. A schema built from parameters stays inline.
+  every call. The fixer hoists the compile below the schema's declaration (or the
+  imports) and reuses an existing hoisted const with the same text. A schema built
+  from parameters stays inline.
+  Hoisted compiles are named for intent: the verb (`decode`, `encode`, `is`,
+  `assert`) plus the schema's noun without `Schema`, so
+  `Schema.decodeUnknownSync(sessionSchema)` is `decodeSession` and
+  `Schema.is(runEventSchema)` is `isRunEvent`. `Unknown` and the result kind
+  (`Sync`, `Effect`, `Option`, `Result`, `Exit`, `Promise`) stay out of the name,
+  since the call's type shows them; the kind is appended only when the short name is
+  taken in the module (`decodeStashOption`). `Schema.fromJsonString(X)` adds `Json`
+  (`decodeSessionJson`) and `Schema.Array(X)` adds `List`. An inline schema has no
+  noun to borrow: the fixer spells out its identifiers, and that name should be
+  replaced by what the value is (`decodePluginManifest`, `decodeNotebook`).
 - `no-check-scan-abort`: `checkScanAbort` is retired. A scan stops when its fiber
   is interrupted.
 - `no-write-file-sync`: no `writeFileSync` in `src`. Use `writeFileAtomic` or the

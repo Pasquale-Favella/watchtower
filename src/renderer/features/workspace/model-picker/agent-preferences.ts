@@ -4,8 +4,8 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Schema from 'effect/Schema'
 import { useContext } from 'react'
 
-import { type AgentAccessMode, agentAccessModeSchema, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import type { AgentConfigOption } from '@/shared/schemas/execution.js'
+import { type AgentAccessMode, agentAccessModeSchema, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 
 import { withoutModelSpecificConfigValues } from './config-values.js'
 
@@ -21,7 +21,7 @@ const preferencesSchema = Schema.Struct({
   /** The permissions a new chat starts with. Absent means the fail-safe default. */
   accessMode: Schema.optional(agentAccessModeSchema),
 })
-const decodeUnknownOptionPreferences = Schema.decodeUnknownOption(preferencesSchema)
+const decodePreferences = Schema.decodeUnknownOption(preferencesSchema)
 export type AgentChoice = Schema.Schema.Type<typeof choiceSchema>
 export type AgentPreferences = Schema.Schema.Type<typeof preferencesSchema>
 
@@ -32,7 +32,7 @@ const hydrated = new WeakSet<AtomRegistry.AtomRegistry>()
 export function decodeAgentPreferences(raw: string | null): AgentPreferences | null {
   if (!raw) return null
   try {
-    const decoded = decodeUnknownOptionPreferences(JSON.parse(raw))
+    const decoded = decodePreferences(JSON.parse(raw))
     return decoded._tag === 'Some' ? decoded.value : null
   } catch {
     return null

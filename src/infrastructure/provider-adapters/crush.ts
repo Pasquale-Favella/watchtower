@@ -8,7 +8,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
 import type { DateRange } from '@/core/domain/observations/types.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
@@ -91,7 +91,7 @@ function decodeRegistryEntries(value: unknown): ProjectEntry[] {
 
 const loadRegistry = Effect.fnUntraced(function* (path: string): Effect.fn.Return<ProjectEntry[], Error> {
   const raw = yield* scanIo(() => readFile(path, 'utf8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null as string | null))),
+    catchUnlessScanAborted(() => Effect.succeed(null as string | null)),
   )
   if (raw === null) return []
 

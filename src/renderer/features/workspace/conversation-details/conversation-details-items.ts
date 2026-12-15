@@ -1,6 +1,6 @@
 import * as Schema from 'effect/Schema'
 
-const decodeUnknownOptionBoolean = Schema.decodeUnknownOption(Schema.Boolean)
+const decodeBoolean = Schema.decodeUnknownOption(Schema.Boolean)
 
 export const CONVERSATION_DETAILS_ITEMS_STORAGE_KEY = 'watchtower.workspace.conversation-details-items.v1'
 
@@ -22,16 +22,16 @@ export const defaultConversationDetailsItems = Object.fromEntries(
 ) as Record<ConversationDetailsItemId, boolean>
 
 const itemsRecordSchema = Schema.Record(Schema.String, Schema.Unknown)
-const decodeUnknownOptionItemsRecord = Schema.decodeUnknownOption(itemsRecordSchema)
+const decodeItemsRecord = Schema.decodeUnknownOption(itemsRecordSchema)
 
 export function decodeConversationDetailsItems(raw: string | null): ConversationDetailsItems {
   if (!raw || raw.length > 10_000) return defaultConversationDetailsItems
   try {
-    const decoded = decodeUnknownOptionItemsRecord(JSON.parse(raw))
+    const decoded = decodeItemsRecord(JSON.parse(raw))
     if (decoded._tag === 'None') return defaultConversationDetailsItems
     const visible = { ...defaultConversationDetailsItems }
     for (const { id } of CONVERSATION_DETAILS_ITEMS) {
-      const value = decodeUnknownOptionBoolean(decoded.value[id])
+      const value = decodeBoolean(decoded.value[id])
       if (value._tag === 'Some') visible[id] = value.value
     }
     return visible

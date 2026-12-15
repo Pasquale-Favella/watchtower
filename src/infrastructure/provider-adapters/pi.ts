@@ -6,16 +6,16 @@ import { stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, join } from 'path'
 
+import type { DateRange } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import {
   MAX_SESSION_FILE_BYTES,
   readSessionFileEffect,
   readSessionLinesStream,
 } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { readDirectoryOrEmpty, scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -131,14 +131,14 @@ function toError(cause: unknown): Error {
 const isDirectory = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
   return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isDirectory()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
 const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
   return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
@@ -173,9 +173,7 @@ const discoverSessionsInDir = Effect.fn('discoverPiSessionsInDir')(function* (
       const filePath = join(dirPath, file)
       if (!(yield* isFile(filePath))) continue
 
-      const first = yield* readFirstEntry(filePath).pipe(
-        Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-      )
+      const first = yield* readFirstEntry(filePath).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
       if (first?.type !== 'session') continue
 
       const cwd = first.cwd?.trim() ? first.cwd : undefined

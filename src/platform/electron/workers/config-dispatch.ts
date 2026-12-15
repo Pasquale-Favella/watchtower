@@ -12,7 +12,8 @@ import {
   setModelPrice,
 } from '@/core/application/commands/ledger-config-commands.js'
 import { LedgerConfig } from '@/core/ports/repository.js'
-import type { DbWorkerCall, DbWorkerTag } from '@/platform/electron/workers/rpc-operations.js'
+import type { DbWorkerCall, OperationHandlers } from '@/platform/electron/workers/rpc-operations.js'
+import type { WorkerConfigRpcs } from '@/shared/rpc/worker.js'
 
 type ConfigRequest = Effect.Effect<unknown, SqlError | SchemaError | LedgerConfigValidationError, LedgerConfig>
 
@@ -23,29 +24,32 @@ function acknowledgeChange(
   return command.pipe(Effect.andThen(changed), Effect.as({ ok: true }))
 }
 
-/** The worker operations answered by a ledger configuration command or read. */
-export type LedgerConfigTag =
-  | 'skills:dismiss'
-  | 'models:addAlias'
-  | 'models:getAliases'
-  | 'models:removeAlias'
-  | 'models:getPriceOverrides'
-  | 'models:removePriceOverride'
-  | 'models:setPrice'
-  | 'ledger-mcp:startup:get'
-  | 'ledger-mcp:startup:set'
+/** The refresh cadence also reschedules the background scan, so the worker context answers it. */
+type ConfigHandlers = Omit<
+  OperationHandlers<typeof WorkerConfigRpcs, SqlError | SchemaError | LedgerConfigValidationError, LedgerConfig>,
+  'cadence:get' | 'cadence:set'
+>
 
-const LEDGER_CONFIG_TAGS: ReadonlySet<DbWorkerTag> = new Set<LedgerConfigTag>([
-  'skills:dismiss',
-  'models:addAlias',
-  'models:getAliases',
-  'models:removeAlias',
-  'models:getPriceOverrides',
-  'models:removePriceOverride',
-  'models:setPrice',
-  'ledger-mcp:startup:get',
-  'ledger-mcp:startup:set',
-])
+/** The worker operations answered by a ledger configuration command or read. */
+export type LedgerConfigTag = keyof ConfigHandlers
+
+/** One application command or read per operation; `changed` follows each acknowledged write. */
+function configHandlers(changed: Effect.Effect<void>): ConfigHandlers {
+  return {
+    'skills:dismiss': payload => dismissSkill(payload).pipe(Effect.as({ ok: true })),
+    'models:addAlias': ({ model, aliasOf }) => acknowledgeChange(addModelAlias(model, aliasOf), changed),
+    'models:getAliases': () => Effect.flatMap(LedgerConfig, config => config.getModelAliases()),
+    'models:removeAlias': ({ model }) => acknowledgeChange(removeModelAlias(model), changed),
+    'models:getPriceOverrides': () => Effect.flatMap(LedgerConfig, config => config.getPriceOverrides()),
+    'models:removePriceOverride': ({ model }) => acknowledgeChange(removeModelPrice(model), changed),
+    'models:setPrice': ({ model, inputPricePerMillion, outputPricePerMillion }) =>
+      acknowledgeChange(setModelPrice(model, inputPricePerMillion, outputPricePerMillion), changed),
+    'ledger-mcp:startup:get': () => Effect.flatMap(LedgerConfig, config => config.getLedgerMcpStartupMode()),
+    'ledger-mcp:startup:set': ({ mode }) => setLedgerMcpStartupMode(mode),
+  }
+}
+
+const LEDGER_CONFIG_TAGS: ReadonlySet<string> = new Set(Object.keys(configHandlers(Effect.void)))
 
 export function isLedgerConfigCall(call: DbWorkerCall): call is DbWorkerCall<LedgerConfigTag> {
   return LEDGER_CONFIG_TAGS.has(call.tag)
@@ -53,27 +57,8 @@ export function isLedgerConfigCall(call: DbWorkerCall): call is DbWorkerCall<Led
 
 /** Select an application command for the worker's existing runtime. */
 export function ledgerConfigRequest(call: DbWorkerCall<LedgerConfigTag>, changed: Effect.Effect<void>): ConfigRequest {
-  switch (call.tag) {
-    case 'skills:dismiss':
-      return dismissSkill(call.payload).pipe(Effect.as({ ok: true }))
-    case 'models:addAlias':
-      return acknowledgeChange(addModelAlias(call.payload.model, call.payload.aliasOf), changed)
-    case 'models:getAliases':
-      return Effect.flatMap(LedgerConfig, config => config.getModelAliases())
-    case 'models:removeAlias':
-      return acknowledgeChange(removeModelAlias(call.payload.model), changed)
-    case 'models:getPriceOverrides':
-      return Effect.flatMap(LedgerConfig, config => config.getPriceOverrides())
-    case 'models:removePriceOverride':
-      return acknowledgeChange(removeModelPrice(call.payload.model), changed)
-    case 'models:setPrice':
-      return acknowledgeChange(
-        setModelPrice(call.payload.model, call.payload.inputPricePerMillion, call.payload.outputPricePerMillion),
-        changed,
-      )
-    case 'ledger-mcp:startup:get':
-      return Effect.flatMap(LedgerConfig, config => config.getLedgerMcpStartupMode())
-    case 'ledger-mcp:startup:set':
-      return setLedgerMcpStartupMode(call.payload.mode)
-  }
+  // The tag selects both the handler and its payload type; TypeScript cannot
+  // correlate the two members of the closed call union.
+  const handler = configHandlers(changed)[call.tag] as (payload: unknown) => ConfigRequest
+  return handler(call.payload)
 }

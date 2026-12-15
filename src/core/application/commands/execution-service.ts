@@ -91,11 +91,11 @@ import {
 } from '@/shared/schemas/workspace-store.js'
 import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
-const decodeUnknownEffectAgentSessionIdentity = Schema.decodeUnknownEffect(agentSessionIdentitySchema)
+const decodeAgentSessionIdentity = Schema.decodeUnknownEffect(agentSessionIdentitySchema)
 
-const decodeUnknownEffectAgentConnectionIdentity = Schema.decodeUnknownEffect(agentConnectionIdentitySchema)
+const decodeAgentConnectionIdentity = Schema.decodeUnknownEffect(agentConnectionIdentitySchema)
 
-const decodeUnknownEffectAgentDriverEvent = Schema.decodeUnknownEffect(agentDriverEventSchema)
+const decodeAgentDriverEvent = Schema.decodeUnknownEffect(agentDriverEventSchema)
 
 export { ExecutionServiceError } from '@/core/application/execution/execution-service-error.js'
 
@@ -107,13 +107,13 @@ const executionOptionsSchema = Schema.Struct({
   ownerEpoch: workerEpochSchema,
   closeDeadlineMs: Schema.optional(positiveInteger),
 })
-const decodeUnknownEffectExecutionOptions = Schema.decodeUnknownEffect(executionOptionsSchema)
+const decodeExecutionOptions = Schema.decodeUnknownEffect(executionOptionsSchema)
 const nativeTurnAcceptanceSchema = Schema.Struct({
   nativeSessionId: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1)),
   nativeTurnId: Schema.optional(Schema.String),
   generation: workerEpochSchema,
 })
-const decodeUnknownEffectNativeTurnAcceptance = Schema.decodeUnknownEffect(nativeTurnAcceptanceSchema)
+const decodeNativeTurnAcceptance = Schema.decodeUnknownEffect(nativeTurnAcceptanceSchema)
 
 export interface ExecutionServiceOptions {
   /** Reads the kind of the catalog connection before resolving its launch options under the permit. */
@@ -234,7 +234,7 @@ export class ExecutionService extends Context.Service<
 
 const makeExecutionService = (input: ExecutionServiceOptions) =>
   Effect.gen(function* () {
-    const parsedOptions = yield* decodeUnknownEffectExecutionOptions({
+    const parsedOptions = yield* decodeExecutionOptions({
       ownerEpoch: input.ownerEpoch,
       closeDeadlineMs: input.closeDeadlineMs,
     }).pipe(
@@ -406,7 +406,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
 
     const handleCommittedEvent = (state: ManagedRun, value: AgentDriverEvent) =>
       Effect.gen(function* () {
-        const event = yield* decodeUnknownEffectAgentDriverEvent(value)
+        const event = yield* decodeAgentDriverEvent(value)
         if (
           isTerminalEvent(event) ||
           event.kind === 'goalUpdated' ||
@@ -509,7 +509,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
             scope,
             connection.close(closeDeadlineMs).pipe(Effect.catchCause(cause => recordUnconfirmedCleanup(state, cause))),
           )
-          const connectionIdentity = yield* decodeUnknownEffectAgentConnectionIdentity(connection.identity)
+          const connectionIdentity = yield* decodeAgentConnectionIdentity(connection.identity)
           if (
             connectionIdentity.driverId !== state.claim.driverId ||
             connectionIdentity.id !== state.claim.connectionId
@@ -539,7 +539,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
                   generation: state.claim.generation,
                 })
               : yield* connection.openSession(context)
-          const identity = yield* decodeUnknownEffectAgentSessionIdentity(session.identity)
+          const identity = yield* decodeAgentSessionIdentity(session.identity)
           if (
             identity.generation !== state.claim.generation ||
             (requestedNativeSessionId !== undefined && identity.nativeSessionId !== requestedNativeSessionId)
@@ -595,7 +595,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
                 attachmentIds: [],
                 attachments: resolvedAttachments,
               })
-              const nativeAcceptance = yield* decodeUnknownEffectNativeTurnAcceptance(acceptedValue)
+              const nativeAcceptance = yield* decodeNativeTurnAcceptance(acceptedValue)
               if (
                 nativeAcceptance.generation !== state.claim.generation ||
                 nativeAcceptance.nativeSessionId !== identity.nativeSessionId ||

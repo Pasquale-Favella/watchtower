@@ -37,7 +37,7 @@ import {
 } from '@/core/ingestion/normalization/parser-calculations.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
 import { normalizeContentBlocks } from '@/core/ingestion/parsers/content-utils.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted, isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { AppConfig } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { coordinateCacheRefreshEffect } from '@/infrastructure/ingestion/cache-refresh-coordinator.js'
@@ -138,11 +138,7 @@ function parserFileIo<A>(operation: () => Promise<A>): Effect.Effect<A, Error> {
  * must never be swallowed. */
 function safeEmitDeltaEffect(onDelta: DeltaHandler, delta: ScanDelta): Effect.Effect<void, Error> {
   return Effect.suspend(() => onDelta(delta)).pipe(
-    Effect.catch(error =>
-      isScanAbortedError(error)
-        ? Effect.fail(error)
-        : Effect.sync(() => warnProviderPortFailure(delta.provider, delta.filePath)),
-    ),
+    catchUnlessScanAborted(() => Effect.sync(() => warnProviderPortFailure(delta.provider, delta.filePath))),
   )
 }
 
@@ -1306,7 +1302,7 @@ const collectJsonlFilesEffect = Effect.fnUntraced(function* (dirPath: string): E
 // `.meta.json` carrying the `agentType` (e.g. `workflow-subagent`, `Explore`).
 // Returns undefined for ordinary session files, which carry no agent type.
 const claudeAgentMetadataSchema = Schema.fromJsonString(Schema.Struct({ agentType: Schema.optional(Schema.String) }))
-const decodeUnknownEffectClaudeAgentMetadata = Schema.decodeUnknownEffect(claudeAgentMetadataSchema)
+const decodeClaudeAgentMetadata = Schema.decodeUnknownEffect(claudeAgentMetadataSchema)
 
 export const readAgentTypeEffect = Effect.fnUntraced(function* (
   filePath: string,
@@ -1315,7 +1311,7 @@ export const readAgentTypeEffect = Effect.fnUntraced(function* (
   const metaPath = filePath.replace(/\.jsonl$/, '.meta.json')
   const readResult = yield* Effect.result(parserFileIo(() => readFile(metaPath, { encoding: 'utf8' })))
   if (readResult._tag === 'Success') {
-    const decoded = yield* Effect.result(decodeUnknownEffectClaudeAgentMetadata(readResult.success))
+    const decoded = yield* Effect.result(decodeClaudeAgentMetadata(readResult.success))
     if (decoded._tag === 'Success' && decoded.success.agentType?.trim()) {
       return decoded.success.agentType.trim().slice(0, 100)
     }
@@ -1615,8 +1611,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
 
       return verdict
     }).pipe(
-      Effect.catch(error => {
-        if (isScanAbortedError(error)) return Effect.fail(error)
+      catchUnlessScanAborted(error => {
         section.files[filePath] = { fingerprint: info.fp, mcpInventory: [], turns: [], failed: true }
         ;(diskCache as { _dirty?: boolean })._dirty = true
         warnProviderParseFailure('claude', filePath, error)

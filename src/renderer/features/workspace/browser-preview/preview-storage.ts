@@ -7,7 +7,7 @@ const isWorkspacePreviewUrl = Schema.is(workspacePreviewUrlSchema)
 
 const STORAGE_KEY = 'watchtower.workspace.browser-urls.v1'
 const urlsSchema = Schema.Record(Schema.String, workspacePreviewUrlSchema)
-const decodeUnknownOptionFromJsonStringUrls = Schema.decodeUnknownOption(Schema.fromJsonString(urlsSchema))
+const decodeUrlsJson = Schema.decodeUnknownOption(Schema.fromJsonString(urlsSchema))
 const LIMIT = 100
 
 interface PreviewStorage {
@@ -27,7 +27,7 @@ function readUrls(storage: PreviewStorage | null): Record<string, string> {
   try {
     const raw = storage?.getItem(STORAGE_KEY)
     if (!raw || raw.length > 1_000_000) return {}
-    return Option.getOrElse(decodeUnknownOptionFromJsonStringUrls(raw), () => ({}))
+    return Option.getOrElse(decodeUrlsJson(raw), () => ({}))
   } catch {
     return {}
   }

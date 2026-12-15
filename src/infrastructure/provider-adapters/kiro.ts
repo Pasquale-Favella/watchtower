@@ -15,7 +15,7 @@ import type { ToolCall } from '@/core/domain/observations/types.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import {
@@ -957,7 +957,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, pricing: Sca
       }
       const fileInfo = yield* scanIo(() => stat(source.path)).pipe(
         Effect.map(info => info.mtimeMs),
-        Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(undefined))),
+        catchUnlessScanAborted(() => Effect.succeed(undefined)),
       )
       return parseWorkspaceSession(record, source, fileInfo)
     }
@@ -1058,9 +1058,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, pricing: Sca
 const loadCompanionRecord = Effect.fnUntraced(function* (
   path: string,
 ): Effect.fn.Return<Record<string, unknown> | null, Error> {
-  const raw = yield* scanIo(() => readFile(path, 'utf-8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
+  const raw = yield* scanIo(() => readFile(path, 'utf-8')).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
   return raw === null ? null : decodeKiroJsonRecord(raw)
 })
 
@@ -1117,14 +1115,14 @@ function getKiroWorkspaceStorageDir(override?: string): string {
 
 const readDirentsOrEmpty = Effect.fnUntraced(function* (path: string): Effect.fn.Return<Dirent[], Error> {
   return yield* scanIo(() => readdir(path, { withFileTypes: true })).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
 })
 
 const isDirectory = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
   return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isDirectory()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
@@ -1275,7 +1273,7 @@ const discoverV2Sessions = Effect.fnUntraced(function* (
 const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
   return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 

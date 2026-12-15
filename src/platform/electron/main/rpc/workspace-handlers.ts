@@ -57,15 +57,15 @@ import {
 import { MANAGED_PROJECT_FOLDER, ProjectSetupError } from '@/shared/schemas/workspace-projects.js'
 import * as Store from '@/shared/schemas/workspace-store.js'
 
-const decodeUnknownSyncConversationId = Schema.decodeUnknownSync(conversationIdSchema)
+const decodeConversationId = Schema.decodeUnknownSync(conversationIdSchema)
 
-const decodeUnknownSyncTaskId = Schema.decodeUnknownSync(taskIdSchema)
+const decodeTaskId = Schema.decodeUnknownSync(taskIdSchema)
 
-const decodeUnknownSyncAgentRunId = Schema.decodeUnknownSync(agentRunIdSchema)
+const decodeAgentRunId = Schema.decodeUnknownSync(agentRunIdSchema)
 
-const decodeUnknownSyncWorkspaceCheckoutId = Schema.decodeUnknownSync(workspaceCheckoutIdSchema)
+const decodeWorkspaceCheckoutId = Schema.decodeUnknownSync(workspaceCheckoutIdSchema)
 
-const decodeUnknownSyncProjectId = Schema.decodeUnknownSync(projectIdSchema)
+const decodeProjectId = Schema.decodeUnknownSync(projectIdSchema)
 
 const isProjectSetupError = Schema.is(ProjectSetupError)
 
@@ -206,8 +206,8 @@ function entityId(kind: string, commandId: string): string {
 }
 function registrationIds(commandId: string) {
   return {
-    projectId: decodeUnknownSyncProjectId(entityId('project', commandId)),
-    checkoutId: decodeUnknownSyncWorkspaceCheckoutId(entityId('checkout', commandId)),
+    projectId: decodeProjectId(entityId('project', commandId)),
+    checkoutId: decodeWorkspaceCheckoutId(entityId('checkout', commandId)),
   }
 }
 /** How long discarding the Coach chat waits for its Runs to stop before reporting the conversation in use. */
@@ -258,7 +258,7 @@ export function workspaceHandlers<R = never>(
         return {
           ...request,
           issuedAt: yield* timestamp,
-          runId: decodeUnknownSyncAgentRunId(entityId('run', request.commandId)),
+          runId: decodeAgentRunId(entityId('run', request.commandId)),
           provisionalAgentSessionId: entityId('session', request.commandId),
         }
       })
@@ -512,8 +512,8 @@ export function workspaceHandlers<R = never>(
         'workspace:createTask': request =>
           mutation(
             Effect.gen(function* () {
-              const taskId = decodeUnknownSyncTaskId(entityId('task', request.commandId))
-              const conversationId = decodeUnknownSyncConversationId(entityId('conversation', request.commandId))
+              const taskId = decodeTaskId(entityId('task', request.commandId))
+              const conversationId = decodeConversationId(entityId('conversation', request.commandId))
               const at = yield* timestamp
               return yield* store
                 .createTask({
@@ -549,9 +549,7 @@ export function workspaceHandlers<R = never>(
                   checkouts.value.createWorktree({
                     ...request,
                     token: createHash('sha256').update(JSON.stringify(request.commandId)).digest('hex').slice(0, 8),
-                    checkoutId: decodeUnknownSyncWorkspaceCheckoutId(
-                      entityId('checkout', `worktree:${request.commandId}`),
-                    ),
+                    checkoutId: decodeWorkspaceCheckoutId(entityId('checkout', `worktree:${request.commandId}`)),
                   }),
                 ),
               )

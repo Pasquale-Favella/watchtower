@@ -14,7 +14,7 @@ export const deltaCoalescerConfigSchema = Schema.Struct({
   maxBufferedAgeMs: positiveInteger,
   maxBufferedEvents: positiveInteger,
 })
-const decodeUnknownSyncDeltaCoalescerConfig = Schema.decodeUnknownSync(deltaCoalescerConfigSchema)
+const decodeDeltaCoalescerConfig = Schema.decodeUnknownSync(deltaCoalescerConfigSchema)
 export type DeltaCoalescerConfig = Schema.Schema.Type<typeof deltaCoalescerConfigSchema>
 
 /** 16 KiB bounds pending text, 50 ms bounds idle latency, and 256 events bounds tiny-delta bursts. */
@@ -42,7 +42,7 @@ export interface DeltaCoalescerResult {
 
 export function createDeltaCoalescer(config: Partial<DeltaCoalescerConfig> = {}): DeltaCoalescerState {
   return {
-    config: decodeUnknownSyncDeltaCoalescerConfig({ ...defaultDeltaCoalescerConfig, ...config }),
+    config: decodeDeltaCoalescerConfig({ ...defaultDeltaCoalescerConfig, ...config }),
   }
 }
 
@@ -105,7 +105,7 @@ const backlogBudgetSchema = Schema.Struct({
   ),
   hardCapBytes: positiveInteger,
 })
-const decodeUnknownSyncBacklogBudget = Schema.decodeUnknownSync(backlogBudgetSchema)
+const decodeBacklogBudget = Schema.decodeUnknownSync(backlogBudgetSchema)
 
 /**
  * Include all unpersisted payload bytes, including external queues; flushing is not persistence.
@@ -115,7 +115,7 @@ export function backlogBudget(
   pendingUnpersistedBytes: number,
   hardCapBytes: number,
 ): { readonly remainingBytes: number; readonly shouldBackpressure: boolean } {
-  decodeUnknownSyncBacklogBudget({ pendingUnpersistedBytes, hardCapBytes })
+  decodeBacklogBudget({ pendingUnpersistedBytes, hardCapBytes })
   return {
     remainingBytes: Math.max(0, hardCapBytes - pendingUnpersistedBytes),
     shouldBackpressure: pendingUnpersistedBytes >= hardCapBytes,

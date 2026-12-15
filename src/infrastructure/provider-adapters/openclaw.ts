@@ -6,12 +6,12 @@ import { readdir, readFile } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, join } from 'path'
 
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { MAX_SESSION_FILE_BYTES, readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { MAX_SESSION_FILE_BYTES, readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -303,7 +303,7 @@ const discoverInDir = Effect.fn('discoverOpenClawSessionsInDir')(function* (
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
   const entries = yield* scanIo(() => readdir(agentsDir, { withFileTypes: true })).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
 
   for (const entry of entries) {
@@ -311,7 +311,7 @@ const discoverInDir = Effect.fn('discoverOpenClawSessionsInDir')(function* (
     const sessionsDir = join(agentsDir, entry.name, 'sessions')
     let indexData: Record<string, unknown> = {}
     const indexRaw = yield* scanIo(() => readFile(join(sessionsDir, 'sessions.json'), 'utf-8')).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+      catchUnlessScanAborted(() => Effect.succeed(null)),
     )
     if (indexRaw !== null) {
       const decodedIndex = decodeIndex(indexRaw)
@@ -335,9 +335,7 @@ const discoverInDir = Effect.fn('discoverOpenClawSessionsInDir')(function* (
       }
     }
 
-    const files = yield* scanIo(() => readdir(sessionsDir)).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
-    )
+    const files = yield* scanIo(() => readdir(sessionsDir)).pipe(catchUnlessScanAborted(() => Effect.succeed([])))
     for (const file of files) {
       if (!file.endsWith('.jsonl')) continue
       const filePath = join(sessionsDir, file)

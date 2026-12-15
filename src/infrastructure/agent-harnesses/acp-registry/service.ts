@@ -12,7 +12,6 @@ import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Path from 'effect/Path'
-import type * as PlatformError from 'effect/PlatformError'
 import * as Ref from 'effect/Ref'
 import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
@@ -149,7 +148,6 @@ const WINDOWS_WRAPPER = /[.](?:cmd|bat)$/i
 const fail = (reason: AcpRegistryErrorReason, detail: string) => new AcpRegistryError({ reason, detail })
 const unavailable = (reason: HarnessLaunchUnavailable['reason'], message: string) =>
   new HarnessLaunchUnavailable({ reason, message })
-const isAlreadyExists = (error: PlatformError.PlatformError) => error.reason._tag === 'AlreadyExists'
 /** Keeps typed service errors and turns every other failure into `reason` with a fixed detail. */
 const orFail =
   (reason: AcpRegistryErrorReason, detail: string) =>
@@ -361,7 +359,7 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
           for (let attempt = 0; attempt < limits.lockAttempts; attempt += 1) {
             const acquired = yield* fs.writeFileString(lockFile, token, { flag: 'wx' }).pipe(
               Effect.as(true),
-              Effect.catchIf(isAlreadyExists, () => Effect.succeed(false)),
+              Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.succeed(false)),
             )
             if (acquired) return
             const seen = yield* lockSnapshot(lockFile)

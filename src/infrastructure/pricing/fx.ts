@@ -12,8 +12,8 @@ import {
   resolveSymbol,
   USD_CURRENCY,
 } from '@/core/analytics/projections/fx-calculation.js'
-import type { ActiveCurrency } from '@/shared/schemas/fx.js'
 import { fetchJsonWithRetry, HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
+import type { ActiveCurrency } from '@/shared/schemas/fx.js'
 
 export {
   convertCost,
@@ -52,9 +52,9 @@ const MAX_VALID_FX_RATE = 1_000_000
 const frankfurterResponseSchema = Schema.Struct({
   rates: Schema.Record(Schema.String, Schema.Unknown),
 })
-const decodeUnknownEffectFrankfurterResponse = Schema.decodeUnknownEffect(frankfurterResponseSchema)
+const decodeFrankfurterResponse = Schema.decodeUnknownEffect(frankfurterResponseSchema)
 const fxRateSchema = Schema.Finite.check(Schema.isBetween({ minimum: MIN_VALID_FX_RATE, maximum: MAX_VALID_FX_RATE }))
-const decodeUnknownEffectFxRate = Schema.decodeUnknownEffect(fxRateSchema)
+const decodeFxRate = Schema.decodeUnknownEffect(fxRateSchema)
 
 /** Write-side display-code sanitization (uppercase a 3-letter code, else
  * `USD`) at the native persistence boundary. */
@@ -114,9 +114,9 @@ export const refreshFxRateWithRates = Effect.fnUntraced(function* (
     // rate" degrade — it just runs after the retries are spent.
     const response = yield* fetchJsonWithRetry(`${FRANKFURTER_URL}${safe}`, {}, options.timeoutMs)
     if (!response.ok) return fallback()
-    const responseData = yield* Effect.result(decodeUnknownEffectFrankfurterResponse(response.body))
+    const responseData = yield* Effect.result(decodeFrankfurterResponse(response.body))
     if (responseData._tag === 'Failure') return fallback()
-    const decodedRate = yield* Effect.result(decodeUnknownEffectFxRate(responseData.success.rates[safe]))
+    const decodedRate = yield* Effect.result(decodeFxRate(responseData.success.rates[safe]))
     if (decodedRate._tag === 'Failure') return fallback()
     const rate = decodedRate.success
     yield* rates.setCurrencyRate({

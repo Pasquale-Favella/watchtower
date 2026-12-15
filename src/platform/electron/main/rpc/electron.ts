@@ -6,9 +6,9 @@ import { MessageChannelMain } from 'electron'
 import { RpcConnectionRequestSchema, RpcConnectionResponseSchema } from '@/shared/rpc/bridge.js'
 import { type RpcMessagePort, RpcPortError } from '@/shared/rpc/port-protocol.js'
 
-const decodeUnknownSyncRpcConnectionResponse = Schema.decodeUnknownSync(RpcConnectionResponseSchema)
+const decodeRpcConnectionResponse = Schema.decodeUnknownSync(RpcConnectionResponseSchema)
 
-const decodeUnknownSyncRpcConnectionRequest = Schema.decodeUnknownSync(RpcConnectionRequestSchema)
+const decodeRpcConnectionRequest = Schema.decodeUnknownSync(RpcConnectionRequestSchema)
 
 const CONNECT_CHANNEL = 'rpc:v1:connect'
 const PORT_CHANNEL = 'rpc:v1:port'
@@ -43,7 +43,7 @@ interface NativeConnection {
 
 const parseConnectRequest = (value: unknown): Schema.Schema.Type<typeof RpcConnectionRequestSchema> | undefined => {
   try {
-    return decodeUnknownSyncRpcConnectionRequest(value)
+    return decodeRpcConnectionRequest(value)
   } catch {
     return undefined
   }
@@ -146,7 +146,7 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): (() =>
     try {
       sender.send(
         PORT_CHANNEL,
-        decodeUnknownSyncRpcConnectionResponse({
+        decodeRpcConnectionResponse({
           _tag: 'Rejected',
           version: PROTOCOL_VERSION,
           requestId,
@@ -228,7 +228,7 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): (() =>
       connection.stopServer = options.onConnection(rpcPort, role, sender)
       sender.postMessage(
         PORT_CHANNEL,
-        decodeUnknownSyncRpcConnectionResponse({
+        decodeRpcConnectionResponse({
           _tag: 'Ready',
           version: PROTOCOL_VERSION,
           requestId: request.requestId,

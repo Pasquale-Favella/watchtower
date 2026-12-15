@@ -7,7 +7,6 @@ import * as Schedule from 'effect/Schedule'
 import type { SchemaError } from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import type { SqlError } from 'effect/sql/SqlError'
-import type * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { clearLedger } from '@/core/application/commands/clear-ledger.js'
 import { queryActiveCurrency, selectDisplayCurrency } from '@/core/application/commands/currency-commands.js'
@@ -42,8 +41,8 @@ import { type LedgerQueryTag, ledgerQueryRequest } from '@/platform/electron/wor
 import {
   type DbWorkerCall,
   type DbWorkerPayload,
-  type DbWorkerTag,
   legacyWorkerPayload,
+  type OperationHandlers,
 } from '@/platform/electron/workers/rpc-operations.js'
 import { DbWorkerShuttingDownError } from '@/platform/electron/workers/rpc-errors.js'
 import {
@@ -92,15 +91,6 @@ function manualScanResult(exit: Exit.Exit<unknown, unknown>): ManualScanResult {
   if (Exit.isSuccess(exit)) return { ok: true }
   const aborted = isScanAbortCause(exit.cause)
   return { ok: false, aborted, error: aborted ? SCAN_ABORTED_MESSAGE : SCAN_FAILURE_MESSAGE }
-}
-
-/** One handler per unary operation of a worker RPC group: a missing or extra
- * tag is a type error. The readiness probe and the event stream belong to the
- * RPC server, not the context. */
-type OperationHandlers<Group extends RpcGroup.Any> = {
-  readonly [Tag in Extract<RpcGroup.Rpcs<Group>['_tag'], DbWorkerTag>]: (
-    payload: DbWorkerPayload<Tag>,
-  ) => Effect.Effect<unknown, unknown>
 }
 
 type ScanRequirements = ReturnType<typeof scanLedger> extends Effect.Effect<unknown, unknown, infer R> ? R : never

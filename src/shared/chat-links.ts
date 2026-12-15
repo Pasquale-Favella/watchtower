@@ -110,14 +110,14 @@ const mentionPathSchema = Schema.Union([
   // A bare Task id never starts like a JSON array, so a malformed pair is not read as an id.
   nonBlank.check(Schema.makeFilter(value => !value.startsWith('['))),
 ])
-const decodeUnknownOptionMentionPath = Schema.decodeUnknownOption(mentionPathSchema)
+const decodeMentionPath = Schema.decodeUnknownOption(mentionPathSchema)
 
 /**
  * The chat a composer mention result names. Its path is the Task id, or a JSON `[taskId, conversationId]` pair when
  * the search matched one Conversation.
  */
 export function chatMentionTarget(path: string): ChatLinkTarget | null {
-  const decoded = decodeUnknownOptionMentionPath(path)
+  const decoded = decodeMentionPath(path)
   if (Option.isNone(decoded)) return null
   const value = decoded.value
   return typeof value === 'string' ? { taskId: value } : { taskId: value[0], conversationId: value[1] }
@@ -129,7 +129,7 @@ export const CHAT_DRAG_TYPE = 'application/x-watchtower-chat-reference'
 const chatDragSchema = Schema.fromJsonString(
   Schema.Struct({ title: Schema.String, taskId: nonBlank, conversationId: Schema.optional(nonBlank) }),
 )
-const decodeUnknownOptionChatDrag = Schema.decodeUnknownOption(chatDragSchema)
+const decodeChatDrag = Schema.decodeUnknownOption(chatDragSchema)
 
 /** The drag payload for a chat. */
 export function chatDragData(title: string, target: ChatLinkTarget): string {
@@ -142,7 +142,7 @@ export function chatDragData(title: string, target: ChatLinkTarget): string {
 
 /** The chat a drop carries, or null when the payload is not a chat. */
 export function readChatDragData(raw: string): { readonly title: string; readonly target: ChatLinkTarget } | null {
-  const decoded = decodeUnknownOptionChatDrag(raw)
+  const decoded = decodeChatDrag(raw)
   if (Option.isNone(decoded)) return null
   const { title, taskId, conversationId } = decoded.value
   return { title, target: conversationId ? { taskId, conversationId } : { taskId } }

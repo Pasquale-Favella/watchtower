@@ -7,9 +7,7 @@ const isArrayUnknown = Schema.is(Schema.Array(Schema.Unknown))
 
 const isString = Schema.is(Schema.String)
 
-const decodeUnknownSyncStructCellsArrayUnknown = Schema.decodeUnknownSync(
-  Schema.Struct({ cells: Schema.Array(Schema.Unknown) }),
-)
+const decodeNotebook = Schema.decodeUnknownSync(Schema.Struct({ cells: Schema.Array(Schema.Unknown) }))
 
 export interface PreviewXmlNode {
   readonly name: string
@@ -116,7 +114,7 @@ export function documentMarkup(node: PreviewXmlNode, media?: (node: PreviewXmlNo
 
 export function parsePreviewNotebook(source: string): PreviewDocument {
   if (source.length > 8 * 1024 * 1024) throw new Error('Notebook exceeds the preview limit.')
-  const notebook = decodeUnknownSyncStructCellsArrayUnknown(JSON.parse(source))
+  const notebook = decodeNotebook(JSON.parse(source))
   const record = Schema.Record(Schema.String, Schema.Unknown)
   const strings = Schema.Array(Schema.String)
   function text(value: unknown): string {

@@ -9,8 +9,8 @@ const entrySchema = Schema.Struct({
   createdAt: Schema.Number,
 })
 const stashSchema = Schema.Array(entrySchema).check(Schema.isMaxLength(10))
-const decodeUnknownSyncStash = Schema.decodeUnknownSync(stashSchema)
-const decodeUnknownOptionStash = Schema.decodeUnknownOption(stashSchema)
+const decodeStash = Schema.decodeUnknownSync(stashSchema)
+const decodeStashOption = Schema.decodeUnknownOption(stashSchema)
 
 export type PromptStashEntry = Schema.Schema.Type<typeof entrySchema>
 
@@ -18,7 +18,7 @@ export function readPromptStash(storage: Pick<Storage, 'getItem'>, key: string):
   try {
     const serialized = storage.getItem(key)
     if (!serialized) return []
-    const decoded = decodeUnknownOptionStash(JSON.parse(serialized))
+    const decoded = decodeStashOption(JSON.parse(serialized))
     return decoded._tag === 'Some' ? decoded.value : []
   } catch {
     return []
@@ -30,6 +30,6 @@ export function writePromptStash(
   key: string,
   entries: readonly PromptStashEntry[],
 ): void {
-  const valid = decodeUnknownSyncStash(entries.slice(-10))
+  const valid = decodeStash(entries.slice(-10))
   storage.setItem(key, JSON.stringify(valid))
 }

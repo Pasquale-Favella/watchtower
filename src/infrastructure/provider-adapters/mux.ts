@@ -9,7 +9,7 @@ import { basename, dirname, join, resolve } from 'path'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted, isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
@@ -150,7 +150,7 @@ function toIsoTimestamp(timestamp: unknown, createdAt: unknown): string {
 const loadProjectMap = Effect.fnUntraced(function* (root: string): Effect.fn.Return<Map<string, string>, Error> {
   const map = new Map<string, string>()
   const raw = yield* scanIo(() => readFile(join(root, 'config.json'), 'utf-8')).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
   if (raw === null) return map
 
@@ -181,7 +181,7 @@ const loadProjectMap = Effect.fnUntraced(function* (root: string): Effect.fn.Ret
 const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
   return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 

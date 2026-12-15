@@ -12,7 +12,7 @@ import {
   type RpcConnectionResult,
 } from '@/shared/rpc/bridge.js'
 
-const decodeUnknownResultRpcConnectionResponse = Schema.decodeUnknownResult(RpcConnectionResponseSchema)
+const decodeRpcConnectionResponse = Schema.decodeUnknownResult(RpcConnectionResponseSchema)
 
 const CONNECT_CHANNEL = 'rpc:v1:connect'
 const PORT_CHANNEL = 'rpc:v1:port'
@@ -85,7 +85,7 @@ export function createRpcBridge(
     for (const port of ports) safely(() => port.close())
   }
   function onPort(event: RpcPreloadEvent, raw: unknown): void {
-    const decoded = decodeUnknownResultRpcConnectionResponse(raw)
+    const decoded = decodeRpcConnectionResponse(raw)
     if (disposed) {
       closePorts(event.ports)
       if (decoded._tag === 'Success' && decoded.success.requestId === disposedRequestId) detach()

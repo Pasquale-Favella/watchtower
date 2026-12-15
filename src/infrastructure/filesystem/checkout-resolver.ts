@@ -19,11 +19,11 @@ import {
 
 import { gitFailure as failure, makeGitRunner } from './git-runner.js'
 
-const decodeUnknownEffectRemoveWorktreeRequest = Schema.decodeUnknownEffect(removeWorktreeRequestSchema)
+const decodeRemoveWorktreeRequest = Schema.decodeUnknownEffect(removeWorktreeRequestSchema)
 
-const decodeUnknownEffectCreateIsolatedWorktreeRequest = Schema.decodeUnknownEffect(createIsolatedWorktreeRequestSchema)
+const decodeCreateIsolatedWorktreeRequest = Schema.decodeUnknownEffect(createIsolatedWorktreeRequestSchema)
 
-const decodeUnknownEffectResolveCheckoutRequest = Schema.decodeUnknownEffect(resolveCheckoutRequestSchema)
+const decodeResolveCheckoutRequest = Schema.decodeUnknownEffect(resolveCheckoutRequestSchema)
 
 export const CheckoutResolverLive = Layer.effect(
   CheckoutResolver,
@@ -55,7 +55,7 @@ export const CheckoutResolverLive = Layer.effect(
       input: string,
       mode?: 'registration' | 'identity' | 'directory',
     ): Effect.fn.Return<ResolvedCheckout, CheckoutResolverError> {
-      yield* decodeUnknownEffectResolveCheckoutRequest({ path: input }).pipe(
+      yield* decodeResolveCheckoutRequest({ path: input }).pipe(
         Effect.mapError(() => failure('invalid-input', 'Invalid checkout path')),
       )
       const absolute = path.resolve(input)
@@ -135,7 +135,7 @@ export const CheckoutResolverLive = Layer.effect(
     const createIsolatedWorktree = Effect.fn('CheckoutResolver.createIsolatedWorktree')(function* (
       input: CreateIsolatedWorktreeRequest,
     ): Effect.fn.Return<ResolvedCheckout, CheckoutResolverError> {
-      const request = yield* decodeUnknownEffectCreateIsolatedWorktreeRequest(input).pipe(
+      const request = yield* decodeCreateIsolatedWorktreeRequest(input).pipe(
         Effect.mapError(() => failure('invalid-input', 'Invalid worktree creation request')),
       )
       const repository = yield* resolve(request.repositoryPath)
@@ -186,7 +186,7 @@ export const CheckoutResolverLive = Layer.effect(
     const removeWorktree = Effect.fn('CheckoutResolver.removeWorktree')(function* (
       input: RemoveWorktreeRequest,
     ): Effect.fn.Return<void, CheckoutResolverError> {
-      const request = yield* decodeUnknownEffectRemoveWorktreeRequest(input).pipe(
+      const request = yield* decodeRemoveWorktreeRequest(input).pipe(
         Effect.mapError(() => failure('invalid-input', 'Only non-forced worktree removal is supported')),
       )
       const checkout = yield* resolve(request.worktreePath)

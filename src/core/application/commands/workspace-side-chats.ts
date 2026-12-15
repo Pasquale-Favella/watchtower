@@ -34,11 +34,11 @@ import {
   type WorkspacePayloadReference,
 } from '@/shared/schemas/workspace-store.js'
 
-const decodeUnknownEffectWorkspaceExecutionEvent = Schema.decodeUnknownEffect(workspaceExecutionEventSchema)
+const decodeWorkspaceExecutionEvent = Schema.decodeUnknownEffect(workspaceExecutionEventSchema)
 
-const decodeUnknownEffectWorkspaceConversationMessage = Schema.decodeUnknownEffect(workspaceConversationMessageSchema)
+const decodeWorkspaceConversationMessage = Schema.decodeUnknownEffect(workspaceConversationMessageSchema)
 
-const decodeUnknownOptionAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
+const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
 
 export class WorkspaceSideChats extends Context.Service<
   WorkspaceSideChats,
@@ -120,7 +120,7 @@ export function sideChatDigest(
       lines.push(`User: ${item.userMessage.content}`)
     }
     if (item.event.kind !== 'driverEvent') continue
-    const decoded = decodeUnknownOptionAgentDriverEvent(item.event.data['event'])
+    const decoded = decodeAgentDriverEvent(item.event.data['event'])
     if (Option.isNone(decoded)) continue
     const driver = decoded.value
     if (driver.kind === 'textDelta') {
@@ -324,9 +324,7 @@ export const WorkspaceSideChatsLive = Layer.effect(
             if (!user.payloadRef) return yield* contextFailure()
             const payload = yield* readContextPayload(user.payloadRef)
             if (payload !== undefined)
-              user = yield* decodeUnknownEffectWorkspaceConversationMessage(payload).pipe(
-                Effect.mapError(contextFailure),
-              )
+              user = yield* decodeWorkspaceConversationMessage(payload).pipe(Effect.mapError(contextFailure))
             else chunks.push('\n[User message truncated]')
           }
           if (user && !users.has(user.id)) {
@@ -339,11 +337,11 @@ export const WorkspaceSideChatsLive = Layer.effect(
             if (!event.payloadRef) return yield* contextFailure()
             const payload = yield* readContextPayload(event.payloadRef)
             if (payload !== undefined)
-              event = yield* decodeUnknownEffectWorkspaceExecutionEvent(payload).pipe(Effect.mapError(contextFailure))
+              event = yield* decodeWorkspaceExecutionEvent(payload).pipe(Effect.mapError(contextFailure))
             else chunks.push('\n[Event payload truncated]')
           }
           if (event.kind === 'driverEvent') {
-            const decoded = decodeUnknownOptionAgentDriverEvent(event.data['event'])
+            const decoded = decodeAgentDriverEvent(event.data['event'])
             if (decoded._tag === 'Some') {
               const driver = decoded.value
               const toolKey = `${event.runId}:${'toolCallId' in driver ? driver.toolCallId : ''}`

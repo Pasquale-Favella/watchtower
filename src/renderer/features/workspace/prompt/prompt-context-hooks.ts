@@ -17,7 +17,7 @@ import {
   retainedPromptAttachments,
 } from './prompt-context-atoms.js'
 
-const decodeUnknownSyncPromptAttachments = Schema.decodeUnknownSync(promptAttachmentsSchema)
+const decodePromptAttachments = Schema.decodeUnknownSync(promptAttachmentsSchema)
 
 /** Searches prompt context for `request`; a new request reads as loading until its own results arrive. */
 export function usePromptContextSearch(request: WorkspaceRequest<'workspace:searchPromptContext'> | null) {
@@ -65,7 +65,7 @@ export function usePromptAttachments(draftKey: string) {
   }, [registry])
 
   function write(key: string, items: readonly PromptAttachment[]): void {
-    const checked = decodeUnknownSyncPromptAttachments(items)
+    const checked = decodePromptAttachments(items)
     registry.set(
       promptAttachmentEntriesAtom,
       retainedPromptAttachments({

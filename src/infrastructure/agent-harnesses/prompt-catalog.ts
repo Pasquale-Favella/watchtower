@@ -19,9 +19,9 @@ import {
 
 import { parseSkillFrontmatter } from './skill-frontmatter.js'
 
-const decodeUnknownSyncAgentPromptCatalog = Schema.decodeUnknownSync(agentPromptCatalogSchema)
+const decodeAgentPromptCatalog = Schema.decodeUnknownSync(agentPromptCatalogSchema)
 
-const decodeUnknownSyncStructNameOptionalNonEmptyStringSkillsOptionalUnionStringArrayString = Schema.decodeUnknownSync(
+const decodePluginManifest = Schema.decodeUnknownSync(
   Schema.Struct({
     name: Schema.optional(Schema.NonEmptyString),
     skills: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
@@ -37,7 +37,7 @@ const decodeUnknownOptionStructScopeLiteralsInstallPathNonEmptyStringProjectPath
     }),
   )
 
-const decodeUnknownSyncStructPluginsRecordStringArrayUnknown = Schema.decodeUnknownSync(
+const decodeInstalledPlugins = Schema.decodeUnknownSync(
   Schema.Struct({ plugins: Schema.Record(Schema.String, Schema.Array(Schema.Unknown)) }),
 )
 
@@ -136,12 +136,12 @@ const claudeSettingsSchema = Schema.Struct({
   skillOverrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 })
-const decodeUnknownSyncClaudeSettings = Schema.decodeUnknownSync(claudeSettingsSchema)
+const decodeClaudeSettings = Schema.decodeUnknownSync(claudeSettingsSchema)
 
 async function readSettings(path: string): Promise<ClaudeSettings | undefined> {
   const contents = await readText(path)
   if (contents === undefined) return undefined
-  return decodeUnknownSyncClaudeSettings(parseLenientJson(contents))
+  return decodeClaudeSettings(parseLenientJson(contents))
 }
 
 /** The environment Claude Code itself reads to find its configuration, as raw values. */
@@ -205,7 +205,7 @@ async function pluginSkillEntries(
   const registryPath = join(pluginDirectory, 'installed_plugins.json')
   const contents = await readText(registryPath)
   if (contents === undefined) return []
-  const registry = decodeUnknownSyncStructPluginsRecordStringArrayUnknown(JSON.parse(contents))
+  const registry = decodeInstalledPlugins(JSON.parse(contents))
   const skills: AgentPromptCatalog['skills'][number][] = []
   for (const [pluginId, records] of Object.entries(registry.plugins).sort(([a], [b]) => a.localeCompare(b))) {
     if (enabledPlugins[pluginId] !== true) continue
@@ -222,11 +222,7 @@ async function pluginSkillEntries(
         continue
       const installPath = resolve(cwd, install.installPath)
       const manifestText = await readText(join(installPath, '.claude-plugin', 'plugin.json'))
-      const manifest = manifestText
-        ? decodeUnknownSyncStructNameOptionalNonEmptyStringSkillsOptionalUnionStringArrayString(
-            JSON.parse(manifestText),
-          )
-        : undefined
+      const manifest = manifestText ? decodePluginManifest(JSON.parse(manifestText)) : undefined
       const prefix = manifest?.name ?? pluginId.split('@')[0] ?? basename(installPath)
       const defaultRoot = join(installPath, 'skills')
       const roots: string[] = []
@@ -296,7 +292,7 @@ function dedupeCommands(
 export function normalizeAgentPromptCatalog(catalog: AgentPromptCatalog): AgentPromptCatalog {
   const skills = dedupeSkills(catalog.skills)
   const commands = dedupeCommands(catalog.commands, skills)
-  return decodeUnknownSyncAgentPromptCatalog({
+  return decodeAgentPromptCatalog({
     skills,
     skillsComplete: catalog.skillsComplete,
     commands,
@@ -323,7 +319,7 @@ export async function discoverClaudePromptCatalog(
     })),
   )
 
-  return decodeUnknownSyncAgentPromptCatalog({
+  return decodeAgentPromptCatalog({
     skills: skills.slice(0, 512),
     skillsComplete: true,
     commands: [],

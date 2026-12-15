@@ -35,7 +35,12 @@ const hasGitMarker = Effect.fnUntraced(
     if (info.type === 'File' && info.size <= 4096n) return /^gitdir: \S/m.test(yield* fs.readFileString(marker))
     return false
   },
-  Effect.catch(error => (error.reason._tag === 'NotFound' ? Effect.succeed(false) : Effect.fail(folderUnavailable()))),
+  Effect.catchReason(
+    'PlatformError',
+    'NotFound',
+    () => Effect.succeed(false),
+    () => Effect.fail(folderUnavailable()),
+  ),
 )
 
 export const resolveScratchRoot = Effect.fnUntraced(function* (
@@ -105,8 +110,11 @@ const claimFolder = Effect.fnUntraced(function* (
     const path = join(root, name)
     const claimed = yield* fs.makeDirectory(path, { recursive: false }).pipe(
       Effect.as(true),
-      Effect.catch(error =>
-        error.reason._tag === 'AlreadyExists' ? Effect.succeed(false) : Effect.fail(folderUnavailable()),
+      Effect.catchReason(
+        'PlatformError',
+        'AlreadyExists',
+        () => Effect.succeed(false),
+        () => Effect.fail(folderUnavailable()),
       ),
     )
     if (claimed) {
@@ -189,9 +197,12 @@ export const recreateScratchCheckout = Effect.fnUntraced(function* (
   const root = yield* verifyScratchCheckoutPath(resolver, detail, checkoutPath)
   if (checkoutPath === root) return yield* folderUnavailable()
   const fs = yield* FileSystem.FileSystem
-  yield* fs
-    .makeDirectory(checkoutPath, { recursive: false })
-    .pipe(
-      Effect.catch(error => (error.reason._tag === 'AlreadyExists' ? Effect.void : Effect.fail(folderUnavailable()))),
-    )
+  yield* fs.makeDirectory(checkoutPath, { recursive: false }).pipe(
+    Effect.catchReason(
+      'PlatformError',
+      'AlreadyExists',
+      () => Effect.void,
+      () => Effect.fail(folderUnavailable()),
+    ),
+  )
 })

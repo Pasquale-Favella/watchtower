@@ -7,16 +7,16 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 
-import { AssistantSetup } from '@/core/ports/assistant-setup.js'
 import type {
   DeferralEnvHit,
   McpConfigEntry,
   OptimizeSetup,
   SkillInventoryEntry,
 } from '@/core/domain/evidence/setup-facts.js'
+import { AssistantSetup } from '@/core/ports/assistant-setup.js'
 
 const JsonRecordSchema = Schema.Record(Schema.String, Schema.Unknown)
-const decodeUnknownResultJsonRecord = Schema.decodeUnknownResult(JsonRecordSchema)
+const decodeJsonRecord = Schema.decodeUnknownResult(JsonRecordSchema)
 type Config = { mcpServers?: Record<string, unknown>; env?: Record<string, unknown> }
 
 class SetupIoError extends Schema.TaggedError<SetupIoError>()('SetupIoError', { path: Schema.String }) {}
@@ -50,11 +50,10 @@ const parseConfig = (text: string | null): Config | null => {
   } catch {
     return null
   }
-  const root = decodeUnknownResultJsonRecord(json)
+  const root = decodeJsonRecord(json)
   if (root._tag !== 'Success') return null
-  const servers =
-    root.success.mcpServers === undefined ? undefined : decodeUnknownResultJsonRecord(root.success.mcpServers)
-  const env = root.success.env === undefined ? undefined : decodeUnknownResultJsonRecord(root.success.env)
+  const servers = root.success.mcpServers === undefined ? undefined : decodeJsonRecord(root.success.mcpServers)
+  const env = root.success.env === undefined ? undefined : decodeJsonRecord(root.success.env)
   return {
     ...(servers?._tag === 'Success' ? { mcpServers: servers.success } : {}),
     ...(env?._tag === 'Success' ? { env: env.success } : {}),

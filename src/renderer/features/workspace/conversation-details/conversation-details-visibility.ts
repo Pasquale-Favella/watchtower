@@ -2,12 +2,12 @@ import * as Schema from 'effect/Schema'
 
 import type { ConversationDetailsMode } from './use-conversation-details-layout.js'
 
-const decodeUnknownOptionBoolean = Schema.decodeUnknownOption(Schema.Boolean)
+const decodeBoolean = Schema.decodeUnknownOption(Schema.Boolean)
 
 const STORAGE_KEY = 'watchtower.workspace.conversation-details-visibility.v1'
 export const CONVERSATION_DETAILS_VISIBILITY_LIMIT = 200
 const preferencesRecordSchema = Schema.Record(Schema.String, Schema.Unknown)
-const decodeUnknownOptionPreferencesRecord = Schema.decodeUnknownOption(preferencesRecordSchema)
+const decodePreferencesRecord = Schema.decodeUnknownOption(preferencesRecordSchema)
 
 export interface ConversationDetailsVisibilityStorage {
   readonly getItem: (key: string) => string | null
@@ -30,13 +30,13 @@ export function readConversationDetailsPreferences(
   try {
     const raw = storage?.getItem(STORAGE_KEY)
     if (!raw || raw.length > 100_000) return {}
-    const value = decodeUnknownOptionPreferencesRecord(JSON.parse(raw))
+    const value = decodePreferencesRecord(JSON.parse(raw))
     if (value._tag === 'None') return {}
     return Object.fromEntries(
       Object.entries(value.value)
         .filter(([key]) => key.length > 0)
         .flatMap(([key, open]) => {
-          const decoded = decodeUnknownOptionBoolean(open)
+          const decoded = decodeBoolean(open)
           return decoded._tag === 'Some' ? [[key, decoded.value]] : []
         })
         .slice(-CONVERSATION_DETAILS_VISIBILITY_LIMIT),

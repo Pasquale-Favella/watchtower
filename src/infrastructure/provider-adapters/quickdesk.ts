@@ -13,7 +13,7 @@ import * as Stream from 'effect/Stream'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
@@ -152,10 +152,6 @@ function nonNegativeNumber(value: unknown): number | undefined {
   return number !== undefined && number >= 0 ? number : undefined
 }
 
-function ordinaryFailureOr<A>(error: Error, fallback: A): Effect.Effect<A, Error> {
-  return isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(fallback)
-}
-
 /** The Quick home for a factory: its explicit override, else the pinned or configured record's. */
 function resolveQuickworkHome(
   quickworkHomeOverride: string | undefined,
@@ -167,7 +163,7 @@ function resolveQuickworkHome(
 const resolveProfileBases = Effect.fnUntraced(function* (root: string): Effect.fn.Return<ProfileBase[], Error> {
   const profilesPath = join(root, 'profiles.json')
   const profilesContents = yield* scanIo(() => readFile(profilesPath, 'utf8')).pipe(
-    Effect.catch(error => ordinaryFailureOr(error, null as string | null)),
+    catchUnlessScanAborted(() => Effect.succeed(null as string | null)),
   )
 
   if (profilesContents !== null) {
@@ -200,13 +196,13 @@ const resolveProfileBases = Effect.fnUntraced(function* (root: string): Effect.f
 })
 
 const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
-  const info = yield* scanIo(() => stat(path)).pipe(Effect.catch(error => ordinaryFailureOr(error, null)))
+  const info = yield* scanIo(() => stat(path)).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
   return info?.isFile() ?? false
 })
 
 const metricsFiles = Effect.fnUntraced(function* (basePath: string): Effect.fn.Return<string[], Error> {
   const entries = yield* scanIo(() => readdir(join(basePath, 'metrics'), { withFileTypes: true })).pipe(
-    Effect.catch(error => ordinaryFailureOr(error, [])),
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
   return entries
     .filter(entry => entry.isFile() && METRICS_FILE_RE.test(entry.name))
@@ -395,7 +391,7 @@ const loadDatabaseSnapshot = Effect.fnUntraced(function* (basePath: string): Eff
 
 const readMetricsRecords = Effect.fnUntraced(function* (path: string): Effect.fn.Return<MetricsRecord[], Error> {
   const contents = yield* scanIo(() => readFile(path, 'utf8')).pipe(
-    Effect.catch(error => ordinaryFailureOr(error, null as string | null)),
+    catchUnlessScanAborted(() => Effect.succeed(null as string | null)),
   )
   if (contents === null) return []
 
