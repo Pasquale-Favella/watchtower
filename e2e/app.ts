@@ -44,6 +44,9 @@ const FORCED_EXIT_TIMEOUT_MS = 5_000
 interface ElectronProcessState {
   readonly child: ChildProcess | null
   closeCompleted: boolean
+  /** Electron exited with code 0 and all its stdio closed: the app shut down cleanly even if Playwright's close is still
+   *  pending. */
+  exitedCleanly?: boolean
 }
 
 const childHasExited = (child: ChildProcess): boolean => child.exitCode !== null || child.signalCode !== null
@@ -126,6 +129,23 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   const gracefulClose = Promise.all([closeRequest, waitForProcessExit(child, CLOSE_TIMEOUT_MS)])
   const result = await raceTimeout(gracefulClose, CLOSE_TIMEOUT_MS)
   if (result._tag === 'Finished' && !closeFailed && child.exitCode === 0 && child.signalCode === null) return
+  // Playwright's close can stay pending after Electron has already exited cleanly (seen on Windows: exit and stdio close
+  // ~1.2 s after the request, close still pending at 15 s). The app's own shutdown is what the specs assert, so a clean
+  // exit with every pipe closed counts as a successful close; a non-zero exit, a signal or a live process still fails.
+  if (
+    !closeFailed &&
+    child.exitCode === 0 &&
+    child.signalCode === null &&
+    exitedAfterMs !== undefined &&
+    stdioClosedAfterMs !== undefined
+  ) {
+    state.exitedCleanly = true
+    console.warn(
+      `Playwright close still pending after a clean Electron exit (exitedAfterMs=${exitedAfterMs}, ` +
+        `stdioClosedAfterMs=${stdioClosedAfterMs}); treating the close as complete.`,
+    )
+    return
+  }
 
   let reason = `Playwright graceful close did not complete within ${CLOSE_TIMEOUT_MS} ms`
   if (closeFailed) reason = `Playwright graceful close failed: ${String(closeFailure)}`
@@ -179,7 +199,9 @@ async function closeAndRemoveProfile(
   }
 
   const { child } = state
-  const safeToRemoveProfile = child ? childHasExited(child) && state.closeCompleted : closeError === undefined
+  const safeToRemoveProfile = child
+    ? childHasExited(child) && (state.closeCompleted || state.exitedCleanly === true)
+    : closeError === undefined
   keepOperationalLog(userDataDir)
   if (safeToRemoveProfile) {
     try {
