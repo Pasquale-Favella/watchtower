@@ -50,6 +50,44 @@ function classifyFailure(error: unknown): WorkerRpcError['code'] | undefined {
   return undefined
 }
 
+/** Validation messages main classified by text; the typed validation errors carry the same text. */
+const safeValidationMessages = new Set([
+  'model and alias target must be non-empty strings',
+  'model must be a non-empty string',
+  'prices must be non-negative numbers',
+  'invalid ISO 4217 currency code',
+])
+
+/**
+ * The untyped fallback: a path that still fails with a plain interruption or
+ * one of these fixed messages reports a cancel, a shutdown or an invalid request,
+ * never a generic failure.
+ * Typed classification always runs first.
+ */
+function classifyUntypedFailure(error: unknown): WorkerRpcError['code'] | undefined {
+  if (!(error instanceof Error)) return undefined
+  if (safeValidationMessages.has(error.message)) return 'invalid-request'
+  if (error.message === 'scan aborted' || error.message === 'All fibers interrupted without error') return 'cancelled'
+  if (error.message === 'db-worker is shutting down') return 'shutting-down'
+  return undefined
+}
+
+function classifyCause(cause: Cause.Cause<unknown>): WorkerRpcError | WorkerRpcError['code'] | undefined {
+  for (const reason of cause.reasons) {
+    if (!Cause.isFailReason(reason)) continue
+    if (reason.error instanceof WorkerRpcError) return reason.error
+    const code = classifyFailure(reason.error)
+    if (code !== undefined) return code
+  }
+  for (const reason of cause.reasons) {
+    if (Cause.isInterruptReason(reason)) return 'cancelled'
+    if (!Cause.isFailReason(reason)) continue
+    const code = classifyUntypedFailure(reason.error)
+    if (code !== undefined) return code
+  }
+  return undefined
+}
+
 /**
  * Convert a worker failure into the deliberately small, safe RPC error
  * vocabulary. Error text, causes, SQL, paths and request values never cross
@@ -57,20 +95,11 @@ function classifyFailure(error: unknown): WorkerRpcError['code'] | undefined {
  */
 export function workerRpcError(error: unknown, fallbackCode: WorkerRpcFallbackCode): WorkerRpcError {
   if (error instanceof WorkerRpcError) return error
-  let code = classifyFailure(error)
-
-  if (code === undefined && Cause.isCause(error)) {
-    for (const reason of error.reasons) {
-      if (Cause.isFailReason(reason)) {
-        if (reason.error instanceof WorkerRpcError) return reason.error
-        code = classifyFailure(reason.error)
-        if (code !== undefined) break
-      } else if (Cause.isInterruptReason(reason)) {
-        code = 'cancelled'
-        break
-      }
-    }
-  }
+  const classified = Cause.isCause(error)
+    ? classifyCause(error)
+    : (classifyFailure(error) ?? classifyUntypedFailure(error))
+  if (classified instanceof WorkerRpcError) return classified
+  const code = classified
 
   return new WorkerRpcError({
     code: code ?? fallbackCode,

@@ -212,6 +212,8 @@ function registrationIds(commandId: string) {
 }
 /** How long discarding the Coach chat waits for its Runs to stop before reporting the conversation in use. */
 const COACH_PURGE_BUDGET = '10 seconds'
+/** A slow re-check beside the Run signals, for a Run that stops without moving either signal. */
+const COACH_PURGE_RECHECK = '250 millis'
 const EVENT_PAGE_LIMIT = 100
 const EVENT_FRAME_CAPACITY = 8
 const MAX_FRAME_BYTES = Store.WORKSPACE_STORE_READ_BYTE_CAPACITY + 1024
@@ -480,7 +482,7 @@ export function workspaceHandlers<R = never>(
                   )
                   if (purged) return
                 }
-                yield* runSignalAfter(seen)
+                yield* runSignalAfter(seen).pipe(Effect.timeoutOption(COACH_PURGE_RECHECK))
               }
             }).pipe(
               Effect.timeoutOrElse({
