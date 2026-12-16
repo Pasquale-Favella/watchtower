@@ -10,6 +10,15 @@ import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 export const safeError = (code: ConstructorParameters<typeof WorkspaceStoreError>[0]['code'], message: string) =>
   new WorkspaceStoreError({ code, message })
 
+/**
+ * Keeps the failure a fixed error replaced, so the workspace worker can log what went wrong. `cause` is not a schema
+ * field: it never crosses the worker protocol, and the worker logs only its class, schema path or SQLite result name.
+ */
+export const withCause = (error: WorkspaceStoreError, cause: unknown): WorkspaceStoreError => {
+  Object.defineProperty(error, 'cause', { value: cause, enumerable: false, configurable: true, writable: true })
+  return error
+}
+
 export const timestampSchema = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/),
 )
@@ -24,7 +33,7 @@ export const decodeJson =
       catch: () => undefined,
     }).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(schema)),
-      Effect.mapError(() => safeError('invalid-data', 'Stored workspace data failed validation')),
+      Effect.mapError(error => withCause(safeError('invalid-data', 'Stored workspace data failed validation'), error)),
     )
 
 /** A row whose `payload` column stores `schema` as JSON text. */
@@ -35,7 +44,8 @@ export const payloadColumn = <S extends Schema.Constraint>(schema: S) =>
  * Turns a `SchemaError` (a `SqlSchema` query whose rows fail their schema) into `invalid-data` with a fixed
  * message: `findCoachChatRow().pipe(orInvalidData('Coach chat identity is invalid'))`. Other failures pass through.
  */
-export const orInvalidData = (message: string) => mapSchemaError(() => safeError('invalid-data', message))
+export const orInvalidData = (message: string) =>
+  mapSchemaError(error => withCause(safeError('invalid-data', message), error))
 
 /** Turns the `NoSuchElementError` of `SqlSchema.findOne` into `not-found` with a fixed message. */
 export const orNotFound = (message: string) => mapNoSuchElement(() => safeError('not-found', message))
@@ -48,7 +58,7 @@ export const storedData = orInvalidData('Stored workspace data failed validation
  * message: `const decodeRenameTask = decodeInput(renameTaskCommandSchema, 'Task rename data is invalid')`.
  */
 export const decodeInput = <S extends Schema.Constraint>(schema: S, message: string) =>
-  decodeInputWith(() => safeError('invalid-data', message))(schema)
+  decodeInputWith(error => withCause(safeError('invalid-data', message), error))(schema)
 
 /** Runs an operation on the workspace connection and hides every non-domain failure behind a fixed error. */
 export type WorkspaceStoreGuard = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, WorkspaceStoreError>
@@ -68,6 +78,6 @@ export const makeGuard =
       Effect.mapError(error =>
         error instanceof WorkspaceStoreError
           ? error
-          : safeError('database-unavailable', 'Workspace database operation failed'),
+          : withCause(safeError('database-unavailable', 'Workspace database operation failed'), error),
       ),
     ) as Effect.Effect<A, WorkspaceStoreError>

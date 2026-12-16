@@ -118,6 +118,29 @@ describe('Claude SDK message translation', () => {
       { event: { kind: 'toolUpdated', toolCallId: 'tool-1', output: 'a.ts', append: false } },
       { event: { kind: 'toolCompleted', toolCallId: 'tool-1' } },
     ])
+    // A successful tool carries no `error` key at all: a key set to undefined does not survive the worker protocol.
+    expect(completed.outputs[1]).toStrictEqual({
+      _tag: 'Emit',
+      runId: runA,
+      event: { kind: 'toolCompleted', toolCallId: 'tool-1' },
+    })
+    const failed = translateClaudeMessage(
+      started.state,
+      sdk({
+        type: 'user',
+        session_id: 'native',
+        parent_tool_use_id: null,
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tool-1', is_error: true }] },
+      }),
+      messageContext,
+    )
+    expect(failed.outputs).toEqual([
+      {
+        _tag: 'Emit',
+        runId: runA,
+        event: { kind: 'toolCompleted', toolCallId: 'tool-1', error: 'Tool execution failed.' },
+      },
+    ])
 
     const ended = translateClaudeMessage(
       completed.state,

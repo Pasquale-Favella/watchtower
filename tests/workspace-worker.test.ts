@@ -2,8 +2,10 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
+import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as TestClock from 'effect/testing/TestClock'
 import { build } from 'esbuild'
@@ -19,6 +21,8 @@ import {
   type WorkspacePayloadPage,
   WorkspaceStoreError,
 } from '@/shared/schemas/workspace-store.js'
+
+import { it as effectIt } from './support/effect.js'
 
 const timestamp = '2026-10-29T10:00:00Z'
 const project = {
@@ -1158,4 +1162,51 @@ describe('workspace worker RPC client', () => {
       await runtime.dispose()
     }
   }, 20_000)
+})
+
+describe('workspace worker driver events over the worker protocol', () => {
+  effectIt.live(
+    'records a completed tool whose optional error is unset without failing the request or the worker',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const workers: Array<Worker> = []
+          const context = yield* Layer.build(
+            WorkspaceWorkerStoreLive({
+              filename: join(fixtureDirectory, 'driver-event-optional-field.db'),
+              workerPath,
+              workerFactory: (path, data) => {
+                const worker = new Worker(path, { workerData: data })
+                workers.push(worker)
+                return worker
+              },
+            }),
+          )
+          const store = Context.get(context, WorkspaceStore)
+          yield* store.registerProject({ project, mainCheckout: checkout })
+          yield* store.createTask({ task, conversation })
+          yield* store.beginRun(beginRun)
+          yield* store.claimDispatch(beginRun.runId, 7, timestamp)
+          yield* store.acknowledgeDispatch(beginRun.runId, {
+            ownerEpoch: 7,
+            nativeSessionId: 'native-tool',
+            nativeTurnId: 'native-turn',
+            acknowledgedAt: timestamp,
+          })
+          // The event a Claude Run produced for its first successful tool. Its response used to fail the protocol
+          // codec, which the client read as a dead worker.
+          const committed = yield* store.recordDriverEvent(beginRun.runId, {
+            ownerEpoch: 7,
+            generation: 1,
+            eventId: 'tool-completed',
+            occurredAt: timestamp,
+            event: { kind: 'toolCompleted', toolCallId: 'tool-1', output: 'ok', error: undefined },
+          })
+          expect(committed.data['event']).toStrictEqual({ kind: 'toolCompleted', toolCallId: 'tool-1', output: 'ok' })
+          expect((yield* store.listProjects({ limit: 1 })).total).toBe(1)
+          expect(workers).toHaveLength(1)
+        }),
+      ),
+    20_000,
+  )
 })

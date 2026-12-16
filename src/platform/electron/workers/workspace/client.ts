@@ -26,6 +26,7 @@ import {
   SupervisedRpcWorker,
   workerRpcProtocolLayer,
 } from '@/platform/electron/workers/supervised-rpc-worker.js'
+import { listenForWorkspaceWorkerFailures } from '@/platform/electron/workers/workspace/failure-report.js'
 import {
   WORKSPACE_WORKER_REQUEST_BYTE_CAPACITY,
   WORKSPACE_WORKER_REQUEST_CAPACITY,
@@ -66,6 +67,7 @@ const CLEANUP_FAILURE_MESSAGE = 'Workspace worker cleanup did not complete.'
 const REQUEST_LIMIT_MESSAGE = 'Workspace worker request limit exceeded.'
 const RESPONSE_LIMIT_MESSAGE = 'Workspace worker response limit exceeded.'
 const INVALID_REQUEST_MESSAGE = 'Workspace worker request is invalid.'
+const REQUEST_FAILURE_MESSAGE = 'Workspace worker could not complete the request.'
 
 type WorkspaceWorkerRpcClient = RpcClient.FromGroup<typeof WorkspaceWorkerRpcGroup, RpcClientError>
 type WorkspaceWorkerRpcDefinition = RpcGroup.Rpcs<typeof WorkspaceWorkerRpcGroup>
@@ -103,6 +105,18 @@ function invalidRequestFailure(): WorkspaceStoreError {
 function workspaceErrorFromCause(cause: Cause.Cause<unknown>): WorkspaceStoreError {
   const error = Cause.findErrorOption(cause)
   return error._tag === 'Some' && error.value instanceof WorkspaceStoreError ? error.value : transportFailure()
+}
+
+/**
+ * The error of one request. A typed failure is the worker's answer, and an `RpcClientError` is a broken protocol, so
+ * the transport failure that retires the generation. A defect with no failure is the worker answering this request
+ * with a defect, such as a response its codec rejected: the worker and the protocol still serve, so the request fails
+ * alone, with an error the supervisor does not read as a dead worker.
+ */
+function requestErrorFromCause(cause: Cause.Cause<unknown>): WorkspaceStoreError {
+  const error = Cause.findErrorOption(cause)
+  if (error._tag === 'Some') return error.value instanceof WorkspaceStoreError ? error.value : transportFailure()
+  return new WorkspaceStoreError({ code: 'database-unavailable', message: REQUEST_FAILURE_MESSAGE })
 }
 
 function byteLength(value: unknown): number {
@@ -300,6 +314,8 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
       )
         return yield* Effect.fail(invalidRequestFailure())
 
+      // The worker reports the cause of a request it answered with a generic error; it is logged here, in main.
+      yield* listenForWorkspaceWorkerFailures
       const supervised = yield* SupervisedRpcWorker.make({
         spawn: () =>
           openGeneration({
@@ -349,7 +365,7 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
                 return Effect.succeed(result)
               }),
               Effect.catchCause(cause =>
-                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.fail(workspaceErrorFromCause(cause)),
+                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.fail(requestErrorFromCause(cause)),
               ),
             )
             // The worker refuses work only while an interrupted request still runs there, so a refusal is retried.
