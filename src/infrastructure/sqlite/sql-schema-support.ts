@@ -7,11 +7,11 @@ import * as Schema from 'effect/Schema'
 // store's own error with a fixed message, so schema issue text never crosses a port. Each store wraps them once
 // with its error constructor (workspace: `orInvalidData` / `orNotFound` in `workspace/store-support.ts`).
 
-/** Replaces a `SchemaError` with `onInvalid()`; every other failure passes through unchanged. */
+/** Replaces a `SchemaError` with `onInvalid(error)`; every other failure passes through unchanged. */
 export const mapSchemaError =
-  <E2>(onInvalid: () => E2) =>
+  <E2>(onInvalid: (error: Schema.SchemaError) => E2) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, Exclude<E, Schema.SchemaError> | E2, R> =>
-    Effect.catchIf(effect, Schema.isSchemaError, () => Effect.fail(onInvalid())) as Effect.Effect<
+    Effect.catchIf(effect, Schema.isSchemaError, error => Effect.fail(onInvalid(error))) as Effect.Effect<
       A,
       Exclude<E, Schema.SchemaError> | E2,
       R
@@ -32,7 +32,7 @@ export const mapNoSuchElement =
  * failing with `onInvalid()` instead of the schema issue. Build it once at module level.
  */
 export const decodeInputWith =
-  <E2>(onInvalid: () => E2) =>
+  <E2>(onInvalid: (error: Schema.SchemaError) => E2) =>
   <S extends Schema.Constraint>(schema: S) => {
     const decode = Schema.decodeUnknownEffect(schema)
     return (input: unknown): Effect.Effect<S['Type'], E2, S['DecodingServices']> =>

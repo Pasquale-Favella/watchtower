@@ -15,6 +15,7 @@ import {
   WorkspaceWorkerRpcGroup,
   workspaceWorkerDataSchema,
 } from '@/shared/rpc/workspace-worker.js'
+import { reportWorkspaceWorkerFailure } from '@/platform/electron/workers/workspace/failure-report.js'
 import {
   damagedWorkspaceWorkerRpcServerLayer,
   workspaceWorkerRpcServerLayer,
@@ -42,11 +43,12 @@ export function workspaceWorkerServerProgram(init: unknown): Effect.Effect<never
         ),
       )
       const handlers = store
-        ? workspaceWorkerRpcServerLayer({ store, onShutdown })
+        ? workspaceWorkerRpcServerLayer({ store, onShutdown, onFailure: reportWorkspaceWorkerFailure })
         : damagedWorkspaceWorkerRpcServerLayer(onShutdown)
 
       // Tracing stays off: this isolate has no Operational log sink or tracer, so a
-      // request span would be built and dropped by the native tracer.
+      // request span would be built and dropped by the native tracer. A failed request
+      // reports its cause to main through `reportWorkspaceWorkerFailure` instead.
       return yield* RpcServer.make(WorkspaceWorkerRpcGroup, {
         concurrency: WORKSPACE_WORKER_REQUEST_CAPACITY,
         disableTracing: true,

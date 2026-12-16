@@ -113,6 +113,20 @@ describe('delegation wake text', () => {
     expect(text).toContain('(no result text)')
     expect(text).toContain('The result was shortened.')
   })
+
+  it('tells the parent what an uncertain settlement means, and adds nothing to a completed one', () => {
+    const wake = (status: 'completed' | 'uncertain') =>
+      delegationWakePrompt({
+        id: 'dlg-3' as never,
+        title: 'Review',
+        status,
+        resultText: 'partial',
+        resultTruncated: false,
+      })
+    expect(wake('uncertain').split('\n')[1]).toContain('lost contact with the delegated agent')
+    expect(wake('uncertain')).toContain('delegation_send with this id')
+    expect(wake('completed').split('\n')[1]).toContain('data from another agent')
+  })
 })
 
 describe('orchestration tool recognition', () => {

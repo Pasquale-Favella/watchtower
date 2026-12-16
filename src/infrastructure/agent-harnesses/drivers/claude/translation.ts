@@ -625,10 +625,9 @@ export function translateClaudeMessage(
         toolCallId: block.tool_use_id,
         ...structured.metadata,
         ...(orchestration ? { orchestration } : {}),
-        error:
-          block.is_error || (structured.metadata.exitCode !== undefined && structured.metadata.exitCode !== 0)
-            ? 'Tool execution failed.'
-            : undefined,
+        ...(block.is_error || (structured.metadata.exitCode !== undefined && structured.metadata.exitCode !== 0)
+          ? { error: 'Tool execution failed.' }
+          : {}),
       })
       draft.activeTools.delete(block.tool_use_id)
     }

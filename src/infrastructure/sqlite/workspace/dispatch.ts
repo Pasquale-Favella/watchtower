@@ -9,6 +9,7 @@ import type { Delegations } from '@/infrastructure/sqlite/workspace/delegations.
 import type { DispatchOwnership } from '@/infrastructure/sqlite/workspace/dispatch-ownership.js'
 import {
   appendEvent,
+  decodeEventData,
   decodeEventRow,
   decodeRun,
   decodeWorkerEpoch,
@@ -963,6 +964,8 @@ export function makeDispatch(
               INSERT INTO workspace_driver_event_identity (run_id, event_id, fingerprint, sequence)
               VALUES (${runId}, ${command.eventId}, ${eventFingerprint}, ${sequence})
             `
+            // The committed event is returned as stored, the same as a replay of this event id reads it. The
+            // in-memory command can carry keys set to undefined, which the row drops and the worker RPC codec rejects.
             return yield* decodeCommittedDriverEvent({
               sequence,
               schemaVersion: 1,
@@ -971,7 +974,7 @@ export function makeDispatch(
               taskId: updatedRun.taskId,
               generation: updatedRun.generation,
               occurredAt: command.occurredAt,
-              data,
+              data: yield* decodeEventData('driverEvent', encode(data)),
             })
           }),
         )

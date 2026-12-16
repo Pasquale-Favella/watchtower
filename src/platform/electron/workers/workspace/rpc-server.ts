@@ -3,10 +3,15 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
+import type * as Result from 'effect/Result'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import {
+  describeWorkspaceFailureCause,
+  type WorkspaceWorkerFailure,
+} from '@/platform/electron/workers/workspace/failure-report.js'
 import {
   WORKSPACE_WORKER_REQUEST_BYTE_CAPACITY,
   WORKSPACE_WORKER_REQUEST_CAPACITY,
@@ -55,6 +60,28 @@ function sanitizeError(error: unknown): WorkspaceStoreError {
   return safeError(error.code)
 }
 
+/**
+ * The JSON codec the worker protocol encodes each response with, built once per RPC. A value can pass the decode
+ * check and still fail this encode (a key set to undefined inside an unknown record, say), and RpcServer would then
+ * answer with a defect that reads as a dead worker on the client.
+ */
+type ResponseEncoder = (value: unknown) => Result.Result<unknown, Schema.SchemaError>
+const responseEncoders = new Map<string, ResponseEncoder>()
+const responseEncoder = (rpc: { readonly _tag: string; readonly successSchema: Schema.Top }): ResponseEncoder => {
+  let encoder = responseEncoders.get(rpc._tag)
+  if (!encoder) {
+    // Worker responses need no services to encode: every success schema is plain data. The group's schemas are typed
+    // as `Schema.Top`, whose services are unknown, so the codec is narrowed the way RpcServer narrows its own.
+    const codec = Schema.toCodecJson(rpc.successSchema) as unknown as Schema.Codec<unknown, unknown>
+    encoder = Schema.encodeUnknownResult(codec)
+    responseEncoders.set(rpc._tag, encoder)
+  }
+  return encoder
+}
+
+/** The underlying cause the store attached to a fixed error, if any. */
+const attachedCause = (error: WorkspaceStoreError): unknown => (error as { readonly cause?: unknown }).cause
+
 const byteLength = (value: unknown): number => {
   try {
     return Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8')
@@ -68,6 +95,11 @@ export interface WorkspaceWorkerRpcServerOptions {
   readonly onShutdown: Effect.Effect<void, unknown>
   /** Fails every request, the ready handshake included, with this code instead of reaching the store. */
   readonly refuseWith?: 'database-damaged'
+  /**
+   * Receives the cause of a request that fails with a generic error, once per request, so it can be logged. The wire
+   * error stays the fixed one.
+   */
+  readonly onFailure?: (failure: WorkspaceWorkerFailure) => void
 }
 
 interface WorkspaceWorkerRpcStateService {
@@ -92,6 +124,30 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       const shutdownResult = yield* Deferred.make<Exit.Exit<void, WorkspaceStoreError>>()
       let activeRequests = 0
       let closing = false
+      const report = (failure: WorkspaceWorkerFailure): void => {
+        try {
+          options.onFailure?.(failure)
+        } catch {
+          /* a diagnostic must never fail the request it describes */
+        }
+      }
+      /** Reports an operation failure that the wire turns into a generic error. Domain outcomes are not failures. */
+      const reportOperationFailure = (op: string, error: unknown): void => {
+        if (!(error instanceof WorkspaceStoreError)) {
+          report({ op, kind: 'store-error', ...describeWorkspaceFailureCause(error) })
+          return
+        }
+        if (error.code !== 'database-unavailable' && error.code !== 'invalid-data') return
+        const cause = attachedCause(error)
+        const described = cause === undefined ? undefined : describeWorkspaceFailureCause(cause)
+        report({
+          op,
+          kind: 'store-error',
+          code: error.code,
+          label: described?.label ?? error.message,
+          ...(described?.location === undefined ? {} : { location: described.location }),
+        })
+      }
 
       const execute = <Tag extends WorkspaceRpcTag>(
         tag: Tag,
@@ -123,16 +179,32 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
           })
 
           const result = Effect.suspend(operation).pipe(
+            Effect.tapError(error => Effect.sync(() => reportOperationFailure(tag, error))),
             Effect.flatMap(value => {
-              const encoded = Schema.decodeUnknownResult(rpc.successSchema)(value)
-              if (encoded._tag === 'Failure') return Effect.fail(safeError('database-unavailable'))
-              if (byteLength(encoded.success) > WORKSPACE_WORKER_RESPONSE_BYTE_CAPACITY) {
+              // The response is checked with the codec the protocol sends it with, so a response that cannot cross
+              // fails this request alone, with a typed error, instead of a protocol defect.
+              const encoded = responseEncoder(rpc)(value)
+              if (encoded._tag === 'Failure') {
+                report({ op: tag, kind: 'response-encode', ...describeWorkspaceFailureCause(encoded.failure) })
                 return Effect.fail(safeError('database-unavailable'))
               }
-              return Effect.succeed(encoded.success as WorkspaceRpcSuccess<typeof tag>)
+              const bytes = byteLength(encoded.success)
+              if (bytes > WORKSPACE_WORKER_RESPONSE_BYTE_CAPACITY) {
+                report({
+                  op: tag,
+                  kind: 'response-limit',
+                  code: 'response-limit',
+                  ...(Number.isFinite(bytes) ? { count: bytes } : {}),
+                })
+                return Effect.fail(safeError('database-unavailable'))
+              }
+              return Effect.succeed(value)
             }),
             Effect.mapError(sanitizeError),
-            Effect.catchDefect(() => Effect.fail(safeError('database-unavailable'))),
+            Effect.catchDefect(defect => {
+              report({ op: tag, kind: 'defect', ...describeWorkspaceFailureCause(defect) })
+              return Effect.fail(safeError('database-unavailable'))
+            }),
             Effect.ensuring(release),
           )
 

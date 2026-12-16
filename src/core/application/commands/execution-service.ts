@@ -51,6 +51,7 @@ import {
   SHUTDOWN_CONCURRENCY,
   shutdownBudget,
 } from '@/core/application/execution/shutdown-budget.js'
+import { retryTransientStoreWrite } from '@/core/application/execution/store-write-retry.js'
 import type {
   AgentDriverFailure,
   AgentDriverSession,
@@ -415,13 +416,18 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         )
           yield* Deferred.await(state.submissionAccepted)
         state.eventCounter += 1
-        const committed = yield* store.recordDriverEvent(state.claim.runId, {
-          ownerEpoch: state.claim.ownerEpoch,
-          generation: state.claim.generation,
-          eventId: `${state.claim.runId}:${state.claim.ownerEpoch}:${state.eventCounter}`,
-          occurredAt: yield* timestamp,
-          event,
-        })
+        // One command for every attempt: the store dedupes it by event id, so an attempt whose answer was lost is read
+        // back rather than written twice. A write that still fails ends this Run alone (see supervise).
+        const committed = yield* retryTransientStoreWrite(
+          store.recordDriverEvent(state.claim.runId, {
+            ownerEpoch: state.claim.ownerEpoch,
+            generation: state.claim.generation,
+            eventId: `${state.claim.runId}:${state.claim.ownerEpoch}:${state.eventCounter}`,
+            occurredAt: yield* timestamp,
+            event,
+          }),
+          stoppingNow,
+        )
         if (event.kind === 'turnStarted' || event.kind === 'goalTurnStarted') {
           state.turnObserved = true
           if (event.nativeTurnId !== undefined) state.nativeTurnId = event.nativeTurnId
