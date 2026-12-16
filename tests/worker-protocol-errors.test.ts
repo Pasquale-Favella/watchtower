@@ -269,6 +269,50 @@ describe('typed worker RPC error mapping', () => {
     expect(workerRpcError(Cause.fail(DbWorkerShuttingDownError.make()), 'command-failed').code).toBe('shutting-down')
   })
 
+  it('maps untyped cancellation and shutdown failures the way their typed errors map', () => {
+    expect(workerRpcError(new Error('scan aborted'), 'query-failed').code).toBe('cancelled')
+    expect(workerRpcError(new Error('All fibers interrupted without error'), 'query-failed').code).toBe('cancelled')
+    expect(workerRpcError(Cause.fail(new Error('scan aborted')), 'query-failed').code).toBe('cancelled')
+    expect(workerRpcError(new Error('db-worker is shutting down'), 'command-failed').code).toBe('shutting-down')
+    expect(workerRpcError(Cause.fail(new Error('db-worker is shutting down')), 'command-failed').code).toBe(
+      'shutting-down',
+    )
+    expect(workerRpcError(Cause.interrupt(), 'command-failed').code).toBe('cancelled')
+    for (const message of [
+      'model and alias target must be non-empty strings',
+      'model must be a non-empty string',
+      'prices must be non-negative numbers',
+      'invalid ISO 4217 currency code',
+    ]) {
+      expect(workerRpcError(new Error(message), 'command-failed')).toMatchObject({
+        code: 'invalid-request',
+        message: genericMessage,
+      })
+      expect(workerRpcError(Cause.fail(new Error(message)), 'command-failed').code).toBe('invalid-request')
+    }
+    // Only the exact messages classify, and the result still carries no error text.
+    expect(workerRpcError(new Error('scan aborted at C:\\users\\person'), 'query-failed')).toMatchObject({
+      code: 'query-failed',
+      message: genericMessage,
+    })
+  })
+
+  it('keeps typed failures ahead of interruption and untyped messages in one cause', () => {
+    const interruptedThenShutdown = Cause.combine(Cause.interrupt(3), Cause.fail(DbWorkerShuttingDownError.make()))
+    expect(workerRpcError(interruptedThenShutdown, 'command-failed').code).toBe('shutting-down')
+    const untypedThenTyped = Cause.combine(
+      Cause.fail(new Error('scan aborted')),
+      Cause.fail(new UnsupportedLedgerSchemaVersion({ version: 99, latestSupported: 4, message: 'private' })),
+    )
+    expect(workerRpcError(untypedThenTyped, 'query-failed').code).toBe('unsupported-schema-version')
+    expect(workerRpcError(Cause.die(new Error('scan aborted')), 'query-failed').code).toBe('query-failed')
+    const untypedValidationThenShutdown = Cause.combine(
+      Cause.fail(new Error('model must be a non-empty string')),
+      Cause.fail(DbWorkerShuttingDownError.make()),
+    )
+    expect(workerRpcError(untypedValidationThenShutdown, 'command-failed').code).toBe('shutting-down')
+  })
+
   it('uses the caller fallback for unknown failures and defects without leaking causes', () => {
     const privateError = new Error('private ledger row C:\\users\\person\\ledger.db')
     const mappedError = workerRpcError(privateError, 'initialization-failed')
@@ -277,10 +321,6 @@ describe('typed worker RPC error mapping', () => {
     expect(mappedError).toMatchObject({ code: 'initialization-failed', message: genericMessage })
     expect(mappedDefect).toMatchObject({ code: 'query-failed', message: genericMessage })
     expect(JSON.stringify([mappedError, mappedDefect])).not.toMatch(/private|ledger\.db|SQL/i)
-    // Error text never classifies a failure: only typed errors and causes do.
-    expect(workerRpcError(new Error('scan aborted'), 'query-failed').code).toBe('query-failed')
-    expect(workerRpcError(new Error('db-worker is shutting down'), 'command-failed').code).toBe('command-failed')
-    expect(workerRpcError(new Error('model must be a non-empty string'), 'command-failed').code).toBe('command-failed')
 
     const alreadyTyped = new WorkerRpcError({
       code: 'invalid-stored-data',
