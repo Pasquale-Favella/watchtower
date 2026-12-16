@@ -1,4 +1,4 @@
-import { basename } from 'node:path'
+import { basename, win32 } from 'node:path'
 
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
@@ -65,6 +65,9 @@ export interface ExitState {
 export interface ExitProbe {
   readonly read: () => ExitState
 }
+
+/** The executable's file name: `win32.basename` splits on both separators, so a Windows path reads the same on every OS. */
+const executableName = (path: string): string => win32.basename(path)
 
 /** The page a URL shows, without its path or query: a host, `file:<name>` for a bundled page, else the scheme. */
 export function pageOf(url: string): string {
@@ -243,7 +246,8 @@ export function ownedChildren(handles: () => ReadonlyArray<unknown>): ReadonlyAr
     for (const handle of handles()) {
       if (!handle || typeof handle !== 'object') continue
       const { pid, spawnfile } = handle as { pid?: unknown; spawnfile?: unknown }
-      if (typeof pid === 'number' && typeof spawnfile === 'string') children.push({ pid, file: basename(spawnfile) })
+      if (typeof pid === 'number' && typeof spawnfile === 'string')
+        children.push({ pid, file: executableName(spawnfile) })
     }
     return children
   } catch {

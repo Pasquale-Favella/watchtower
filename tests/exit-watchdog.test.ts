@@ -156,8 +156,16 @@ describe('exit watchdog', () => {
   })
 
   it('reads owned child processes from the active handles, executable names only', () => {
-    const handles = [{ pid: 712, spawnfile: 'C:\\Program Files\\Git\\cmd\\git.exe' }, { fd: 3 }, null]
-    expect(ownedChildren(() => handles)).toEqual([{ pid: 712, file: 'git.exe' }])
+    const handles = [
+      { pid: 712, spawnfile: 'C:\\Program Files\\Git\\cmd\\git.exe' },
+      { pid: 713, spawnfile: '/usr/bin/git' },
+      { fd: 3 },
+      null,
+    ]
+    expect(ownedChildren(() => handles)).toEqual([
+      { pid: 712, file: 'git.exe' },
+      { pid: 713, file: 'git' },
+    ])
     expect(
       ownedChildren(() => {
         throw new Error('unavailable')
