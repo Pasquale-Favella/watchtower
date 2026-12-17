@@ -11,14 +11,14 @@ import { useCopyStatus } from './use-copy-status.js'
 /**
  * The action row under a chat message. Compose it from `MessageActionsTime`, `MessageActionsCopy` and, under a
  * finished response, `MessageActionsReply` and `MessageActionsFork`. Hover or focus reveals the row; it stays out of
- * the reading flow until the reader asks for it, and stays visible on touch screens, which cannot hover.
+ * the reading flow until the reader asks for it.
  */
 function MessageActions({ className, ...props }: React.ComponentProps<'div'>): React.JSX.Element {
   return (
     <div
       data-slot="message-actions"
       className={cn(
-        'text-muted-foreground flex flex-wrap items-center gap-2 text-xs opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:opacity-100',
+        'text-muted-foreground flex flex-wrap items-center gap-2 text-xs opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100',
         className,
       )}
       {...props}
@@ -49,11 +49,8 @@ function MessageActionsCopy({
   readonly label: string
 }): React.JSX.Element | null {
   if (!text) return null
-  return (
-    <span data-slot="message-actions-copy" className="inline-flex">
-      <CopyTextButton text={text} label={label} />
-    </span>
-  )
+  // The button sits directly in the row, so it is hidden and revealed with the row.
+  return <CopyTextButton text={text} label={label} slot="message-actions-copy" />
 }
 
 /** One icon action of the row, named by its tooltip and accessible label. */
@@ -145,9 +142,12 @@ export { MessageActions, MessageActionsCopy, MessageActionsFork, MessageActionsR
 export function CopyTextButton({
   text,
   label,
+  slot,
 }: {
   readonly text: string | (() => Promise<string>)
   readonly label: string
+  /** The `data-slot` of the button, when a compound places it. */
+  readonly slot?: string
 }): React.JSX.Element {
   const [status, setStatus] = useCopyStatus()
   const [failure, setFailure] = useState('Could not copy to clipboard')
@@ -191,6 +191,7 @@ export function CopyTextButton({
           type="button"
           variant="ghost"
           size="icon-xs"
+          {...(slot ? { 'data-slot': slot } : {})}
           aria-label={copied ? `${label} copied` : label}
           aria-busy={status === 'copying'}
           disabled={status === 'copying'}

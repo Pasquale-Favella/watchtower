@@ -52,7 +52,10 @@ describe('message action row', () => {
     )
     expect(markup).toContain('data-slot="message-actions"')
     expect(markup).toMatch(/opacity-0[^"]*group-focus-within\/message:opacity-100[^"]*group-hover\/message:opacity-100/)
-    expect(markup).toContain('pointer-coarse:opacity-100')
+    // As before the compound: no rule shows the row without hover or focus, and no wrapper sits between the row and
+    // its copy button, so the button's parent is the hidden row.
+    expect(markup).not.toContain('pointer-coarse')
+    expect(markup).toMatch(/<button[^>]*data-slot="message-actions-copy"/)
     const order = ['message-actions-time', 'message-actions-copy', 'message-actions-fork', 'message-actions-reply']
     const positions = order.map(slot => markup.indexOf(`data-slot="${slot}"`))
     expect(positions.every(position => position >= 0)).toBe(true)
