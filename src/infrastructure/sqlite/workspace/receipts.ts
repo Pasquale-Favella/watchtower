@@ -10,6 +10,7 @@ import {
   storedData,
   type WorkspaceStoreContext,
 } from '@/infrastructure/sqlite/workspace/store-support.js'
+import type { CreateConversationForkCommand } from '@/shared/schemas/conversation-forks.js'
 import { type AgentRun, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import {
   type CommandReceipt,
@@ -42,6 +43,7 @@ const receiptServerFields = {
   registerCheckout: [],
   createTask: [],
   createDelegation: [],
+  createConversationFork: [],
   renameTask: ['updatedAt'],
   setTaskArchived: ['updatedAt'],
   beginRun: ['issuedAt', 'occurredAt', 'ownerEpoch', 'runId', 'provisionalAgentSessionId'],
@@ -132,6 +134,14 @@ export const receiptFingerprint = (kind: ReceiptKind, command: object): string =
         isolation: record.isolation,
         wake: record.wake,
       },
+    }
+  } else if (kind === 'createConversationFork') {
+    // A retry captures the source again, so only the chat and turn it forks identify the command.
+    const creation = command as CreateConversationForkCommand
+    intent = {
+      commandId: creation.commandId,
+      sourceConversationId: creation.fork.sourceConversationId,
+      sourceRunId: creation.fork.sourceRunId,
     }
   }
   // An absent access mode means the default, so omitting the default keeps pre-migration receipts replayable.

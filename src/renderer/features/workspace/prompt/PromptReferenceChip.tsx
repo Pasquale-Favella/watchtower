@@ -1,11 +1,11 @@
-import { Box, GitPullRequest, MessagesSquare, Terminal } from 'lucide-react'
+import { Box, GitPullRequest, MessagesSquare, Reply, Terminal } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 
 import { WorkspaceFileIcon } from '../file-icons/WorkspaceFileIcon.js'
 
-export type PromptReferenceKind = 'file' | 'skill' | 'command' | 'conversation' | 'pullRequest' | 'model'
+export type PromptReferenceKind = 'file' | 'skill' | 'command' | 'conversation' | 'pullRequest' | 'model' | 'reply'
 
 const CHIP_CLASSES =
   'group/prompt-reference relative inline-flex max-w-full items-baseline gap-[0.2em] rounded-sm align-baseline font-medium leading-normal'
@@ -17,6 +17,7 @@ const KIND_CLASSES: Readonly<Record<PromptReferenceKind, string>> = {
   conversation: 'text-[oklch(0.6_0.13_270)]',
   pullRequest: 'text-[oklch(0.6_0.13_150)]',
   model: 'text-[oklch(0.64_0.13_60)]',
+  reply: 'text-muted-foreground',
 }
 
 export function promptReferenceChipClass(kind: PromptReferenceKind): string {
@@ -37,6 +38,8 @@ function defaultIcon(kind: PromptReferenceKind, label: string, path: string | un
       return <GitPullRequest />
     case 'model':
       return null
+    case 'reply':
+      return <Reply />
   }
 }
 
@@ -54,6 +57,8 @@ function defaultTitle(kind: PromptReferenceKind, label: string, path: string | u
       return `Pull request ${label}`
     case 'model':
       return label
+    case 'reply':
+      return `Replying to: ${label}`
   }
 }
 

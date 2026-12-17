@@ -16,6 +16,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { existsSync } from 'fs'
 import { join } from 'path'
 
+import { enrichForkedPrompt, WorkspaceConversationForksLive } from '@/core/application/commands/conversation-forks.js'
 import { WorkspaceCheckoutsLive } from '@/core/application/commands/workspace-checkouts.js'
 import { WorkspaceProjectSetupLive } from '@/core/application/commands/workspace-project-setup.js'
 import { WorkspaceProjects, WorkspaceProjectsLive } from '@/core/application/commands/workspace-projects.js'
@@ -108,6 +109,7 @@ import { acpRegistryHandlers } from '@/platform/electron/main/rpc/acp-registry-h
 import { checkoutActionsHandlers } from '@/platform/electron/main/rpc/checkout-actions-handlers.js'
 import { checkoutInspectionHandlers } from '@/platform/electron/main/rpc/checkout-inspection-handlers.js'
 import { checkoutNavigationHandlers } from '@/platform/electron/main/rpc/checkout-navigation-handlers.js'
+import { conversationForkHandlers } from '@/platform/electron/main/rpc/conversation-fork-handlers.js'
 import { registerElectronRpc, type RpcWindowRole } from '@/platform/electron/main/rpc/electron.js'
 import { externalEditorsHandlers } from '@/platform/electron/main/rpc/external-editors-handlers.js'
 import { analyticsHandlers, configHandlers } from '@/platform/electron/main/rpc/handlers.js'
@@ -157,6 +159,7 @@ import { acquireLedgerMcp, ledgerMcpWithStdio } from '@/platform/mcp/ledger-endp
 import { LocalLedgerMcp } from '@/platform/mcp/local-ledger-mcp.js'
 import { createLedgerMcpQueries } from '@/platform/mcp/query-api.js'
 import { PROMPT_REFERENCE_DIRECTORY } from '@/shared/prompt-links.js'
+import { withReplyContext } from '@/shared/reply-links.js'
 import { ApplicationRpcGroup, BeaconRpcGroup, PanelRpcGroup } from '@/shared/rpc/application.js'
 import { CheckoutInspectionRpcError } from '@/shared/rpc/checkout-inspection.js'
 import { serverProtocolLayer } from '@/shared/rpc/port-protocol.js'
@@ -335,10 +338,14 @@ const workspaceHostLayer = Layer.effectContext(
           enrichSideChatPrompt(claim.taskId, claim.prompt, claim.nativeSessionId).pipe(
             Effect.provideService(SideChatPersistence, sideChatStorage),
             Effect.provideService(WorkspaceStore, store),
-            // The side chat context could not be read.
+            // A forked chat's fresh Agent Session starts from the source history through the fork point (ADR 0056).
+            Effect.flatMap(prompt => enrichForkedPrompt(store, claim.conversationId, prompt, claim.nativeSessionId)),
+            // The side chat or fork context could not be read.
             Effect.mapError(error => new InvalidDriverStateError({ operation: 'submit', cause: error })),
             // Cited chats are named for the agent to read; an unreadable chat is marked unavailable, never fatal.
             Effect.flatMap(prompt => withChatReferences(prompt, store, chatReferenceFiles)),
+            // A reply names the response it answers; the response itself stays in the history.
+            Effect.map(prompt => withReplyContext(prompt, claim.conversationId)),
           ),
         resolveAttachments: references =>
           attachments.resolve(references).pipe(
@@ -389,6 +396,7 @@ const workspaceCheckoutsLayer = Layer.effect(
 const workspaceLayer = Layer.merge(WorkspaceProjectSetupLive, WorktreeCheckouts.bindLive).pipe(
   Layer.provideMerge(WorkspaceProjectsLive),
   Layer.provideMerge(WorkspaceSideChatsLive.pipe(Layer.provide(sideChatStorageLayer))),
+  Layer.provideMerge(WorkspaceConversationForksLive),
   Layer.provideMerge(workspaceCheckoutsLayer),
   Layer.provideMerge(
     Layer.mergeAll(
@@ -498,6 +506,7 @@ const appHandlers = Layer.mergeAll(
       ),
   }),
   workspaceSideChatHandlers,
+  conversationForkHandlers,
   workspaceDelegationHandlers,
   Layer.unwrap(
     Effect.map(

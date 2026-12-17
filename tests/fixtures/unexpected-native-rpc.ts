@@ -7,6 +7,7 @@ import { AcpRegistryRpcGroup } from '../../src/shared/rpc/acp-registry.js'
 import { CheckoutActionsRpcGroup } from '../../src/shared/rpc/checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from '../../src/shared/rpc/checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from '../../src/shared/rpc/checkout-navigation.js'
+import { ConversationForkRpcGroup } from '../../src/shared/rpc/conversation-forks.js'
 import { ExternalEditorsRpcGroup } from '../../src/shared/rpc/external-editors.js'
 import { HarnessAuthRpcGroup } from '../../src/shared/rpc/harness-auth.js'
 import { HarnessInstallRpcGroup } from '../../src/shared/rpc/harness-install.js'
@@ -167,6 +168,11 @@ const unexpectedWorkspaceSideChatRpcGroupHandlers = WorkspaceSideChatRpcGroup.to
   'sideChat:delete': unexpected,
 })
 
+const unexpectedConversationForkRpcGroupHandlers = ConversationForkRpcGroup.toLayer({
+  'conversationFork:create': unexpected,
+  'conversationFork:links': unexpected,
+})
+
 const unexpectedWorkspaceDelegationRpcGroupHandlers = WorkspaceDelegationRpcGroup.toLayer({
   'delegation:list': unexpected,
   'delegation:get': unexpected,
@@ -181,6 +187,7 @@ export const unexpectedWorkspacePanelHandlers = Layer.mergeAll(
   unexpectedWorkspaceDeviceRpcGroupHandlers,
   unexpectedWorkspacePullRequestRpcGroupHandlers,
   unexpectedWorkspaceSideChatRpcGroupHandlers,
+  unexpectedConversationForkRpcGroupHandlers,
   unexpectedWorkspaceDelegationRpcGroupHandlers,
 )
 

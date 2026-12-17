@@ -79,6 +79,11 @@ an answer, delegating, or done. Search covers the loaded chats and Project names
   delegate further.
 - **Side chats** open from the right panel, share the parent's checkout, and
   **Bring back** queues their findings for the parent's next run.
+- Under a finished response, next to **Copy**, **Fork** opens a new chat in the
+  same project with the conversation up to that response and the same agent
+  and model; the new chat says where it was forked from, and the original shows
+  the fork under the response. **Reply** puts a chip naming the response at the
+  start of your draft, so the agent reads your message as an answer to it.
 
 The [Workspace browser](workspace-browser.md) guide covers the Task browser
 and the agent's browser tools.

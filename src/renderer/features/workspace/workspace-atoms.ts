@@ -12,6 +12,7 @@ import { createRpcQuerySlot, type RpcQuerySlot } from '@/renderer/platform/atoms
 import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import { RendererConnection } from '@/shared/rpc/reconnecting-protocol.js'
 import type { WorkspaceEventFrame, WorkspaceRpcError } from '@/shared/rpc/workspace.js'
+import type { ConversationForkError, ForkConversationRequest } from '@/shared/schemas/conversation-forks.js'
 import type { ProjectId } from '@/shared/schemas/workspace.js'
 import type { ProjectSetupError } from '@/shared/schemas/workspace-projects.js'
 import type { WorkspacePayloadReference } from '@/shared/schemas/workspace-store.js'
@@ -46,7 +47,7 @@ export interface WorkspaceStreamState {
   readonly error: string | null
 }
 type Client = Effect.Success<typeof ApplicationClient>
-type CommandError = WorkspaceRpcError | ProjectSetupError | RpcClientError
+type CommandError = WorkspaceRpcError | ProjectSetupError | ConversationForkError | RpcClientError
 
 const waitForWorkspaceConnection = Effect.gen(function* () {
   const connection = yield* RendererConnection
@@ -363,6 +364,10 @@ export function createWorkspaceAtoms(
       ),
     { concurrent: true },
   )
+  // A fork creates a Task, so it refreshes the sidebar like any workspace command (ADR 0056).
+  const forkConversationAtom = makeCommand((rpc, request: ForkConversationRequest) =>
+    rpc('conversationFork:create', request),
+  )
   const interruptAtom = makeCommand((rpc, request: WorkspaceRequest<'workspace:interrupt'>) =>
     rpc('workspace:interrupt', request),
   )
@@ -578,6 +583,7 @@ export function createWorkspaceAtoms(
     renameTaskAtom,
     setTaskArchivedAtom,
     startRunAtom,
+    forkConversationAtom,
     interruptAtom,
     respondAtom,
     steerAtom,
@@ -626,6 +632,7 @@ export const {
   renameTaskAtom,
   setTaskArchivedAtom,
   startRunAtom,
+  forkConversationAtom,
   interruptAtom,
   respondAtom,
   steerAtom,

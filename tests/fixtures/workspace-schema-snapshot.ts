@@ -3,6 +3,12 @@
 export const workspaceSchemaSnapshot = [
   {
     type: 'index',
+    name: 'index_conversation_fork_by_source',
+    tbl_name: 'workspace_conversation_fork',
+    sql: 'CREATE INDEX index_conversation_fork_by_source\n        ON workspace_conversation_fork (source_conversation_id, created_at)',
+  },
+  {
+    type: 'index',
     name: 'index_side_chat_bring_back_pending',
     tbl_name: 'workspace_side_chat_bring_back',
     sql: "CREATE UNIQUE INDEX index_side_chat_bring_back_pending\n        ON workspace_side_chat_bring_back (parent_conversation_id) WHERE status = 'pending'",
@@ -47,6 +53,24 @@ export const workspaceSchemaSnapshot = [
     type: 'index',
     name: 'sqlite_autoindex_workspace_conversation_1',
     tbl_name: 'workspace_conversation',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_conversation_fork_1',
+    tbl_name: 'workspace_conversation_fork',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_conversation_fork_2',
+    tbl_name: 'workspace_conversation_fork',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_conversation_fork_3',
+    tbl_name: 'workspace_conversation_fork',
     sql: null,
   },
   {
@@ -273,6 +297,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'table',
+    name: 'workspace_conversation_fork',
+    tbl_name: 'workspace_conversation_fork',
+    sql: 'CREATE TABLE workspace_conversation_fork (\n        id TEXT PRIMARY KEY,\n        source_task_id TEXT NOT NULL,\n        source_conversation_id TEXT NOT NULL,\n        source_run_id TEXT NOT NULL,\n        task_id TEXT NOT NULL UNIQUE REFERENCES workspace_task(id) ON DELETE CASCADE,\n        conversation_id TEXT NOT NULL UNIQUE REFERENCES workspace_conversation(id) ON DELETE CASCADE,\n        context TEXT NOT NULL,\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL\n      )',
+  },
+  {
+    type: 'table',
     name: 'workspace_delegation',
     tbl_name: 'workspace_delegation',
     sql: "CREATE TABLE workspace_delegation (\n        id TEXT PRIMARY KEY,\n        command_id TEXT NOT NULL UNIQUE,\n        parent_task_id TEXT NOT NULL REFERENCES workspace_task(id),\n        parent_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        parent_run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        child_task_id TEXT NOT NULL UNIQUE REFERENCES workspace_task(id),\n        child_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        depth INTEGER NOT NULL CHECK (depth = 1),\n        status TEXT NOT NULL,\n        wake_state TEXT NOT NULL CHECK (wake_state IN ('notDue', 'pending', 'queued', 'delivered', 'disposed')),\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        settled_at TEXT\n      )",
@@ -441,5 +471,9 @@ export const workspaceMigrationJournalSnapshot = [
   {
     migration_id: 21,
     name: 'chat_openings',
+  },
+  {
+    migration_id: 22,
+    name: 'conversation_forks',
   },
 ]

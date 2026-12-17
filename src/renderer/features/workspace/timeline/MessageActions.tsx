@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon } from 'lucide-react'
+import { CheckIcon, CopyIcon, GitFork, Reply } from 'lucide-react'
 import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
@@ -8,34 +8,135 @@ import { cn } from '@/renderer/platform/lib/utils'
 import { formatMessageTime } from './message-time.js'
 import { useCopyStatus } from './use-copy-status.js'
 
-/** Hover or focus reveals the row; it stays out of the reading flow until the reader asks for it. */
-export function MessageActions({
-  copyText,
-  copyLabel,
-  timestamp,
-  children,
-  className,
-}: {
-  /** Null hides the copy action, for example while a response is still streaming. */
-  readonly copyText: string | null
-  readonly copyLabel: string
-  readonly timestamp: string
-  readonly children?: React.ReactNode
-  readonly className?: string
-}): React.JSX.Element {
+/**
+ * The action row under a chat message. Compose it from `MessageActionsTime`, `MessageActionsCopy` and, under a
+ * finished response, `MessageActionsReply` and `MessageActionsFork`. Hover or focus reveals the row; it stays out of
+ * the reading flow until the reader asks for it, and stays visible on touch screens, which cannot hover.
+ */
+function MessageActions({ className, ...props }: React.ComponentProps<'div'>): React.JSX.Element {
   return (
     <div
+      data-slot="message-actions"
       className={cn(
-        'text-muted-foreground flex flex-wrap items-center gap-2 text-xs opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100',
+        'text-muted-foreground flex flex-wrap items-center gap-2 text-xs opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:opacity-100',
         className,
       )}
-    >
-      <TextTooltip label={timestamp} trigger={<time dateTime={timestamp}>{formatMessageTime(timestamp)}</time>} />
-      {copyText !== null && <CopyTextButton text={copyText} label={copyLabel} />}
-      {children}
-    </div>
+      {...props}
+    />
   )
 }
+
+/** When the message was written; the tooltip gives the full timestamp. */
+function MessageActionsTime({ timestamp }: { readonly timestamp: string }): React.JSX.Element {
+  return (
+    <TextTooltip
+      label={timestamp}
+      trigger={
+        <time data-slot="message-actions-time" dateTime={timestamp}>
+          {formatMessageTime(timestamp)}
+        </time>
+      }
+    />
+  )
+}
+
+/** Copies the message text. Empty text, as while a response streams, leaves the action out. */
+function MessageActionsCopy({
+  text,
+  label,
+}: {
+  readonly text: string
+  readonly label: string
+}): React.JSX.Element | null {
+  if (!text) return null
+  return (
+    <span data-slot="message-actions-copy" className="inline-flex">
+      <CopyTextButton text={text} label={label} />
+    </span>
+  )
+}
+
+/** One icon action of the row, named by its tooltip and accessible label. */
+function MessageActionsButton({
+  label,
+  busyLabel,
+  busy = false,
+  disabled = false,
+  onClick,
+  children,
+  slot,
+}: {
+  readonly label: string
+  /** The label while the action runs. */
+  readonly busyLabel?: string
+  readonly busy?: boolean
+  readonly disabled?: boolean
+  readonly onClick: (event: React.MouseEvent<HTMLButtonElement>) => void
+  readonly children: React.ReactNode
+  readonly slot: string
+}): React.JSX.Element {
+  const name = busy && busyLabel ? busyLabel : label
+  return (
+    <TextTooltip
+      label={name}
+      trigger={
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          data-slot={slot}
+          aria-label={name}
+          aria-busy={busy || undefined}
+          disabled={busy || disabled}
+          onClick={onClick}
+        >
+          {children}
+        </Button>
+      }
+    />
+  )
+}
+
+/** Quotes the response into the composer as a reply chip. */
+function MessageActionsReply({ onReply }: { readonly onReply: (trigger: HTMLElement) => void }): React.JSX.Element {
+  return (
+    <MessageActionsButton
+      slot="message-actions-reply"
+      label="Reply to this response"
+      onClick={event => onReply(event.currentTarget)}
+    >
+      <Reply aria-hidden />
+    </MessageActionsButton>
+  )
+}
+
+/** Starts a new chat holding the conversation through this response. */
+function MessageActionsFork({
+  onFork,
+  busy = false,
+  disabled = false,
+}: {
+  readonly onFork: () => void
+  /** This response is being forked. */
+  readonly busy?: boolean
+  /** Another response of the chat is being forked. */
+  readonly disabled?: boolean
+}): React.JSX.Element {
+  return (
+    <MessageActionsButton
+      slot="message-actions-fork"
+      label="Fork from this response"
+      busyLabel="Forking this response…"
+      busy={busy}
+      disabled={disabled}
+      onClick={() => onFork()}
+    >
+      <GitFork aria-hidden className={cn(busy && 'animate-pulse')} />
+    </MessageActionsButton>
+  )
+}
+
+export { MessageActions, MessageActionsCopy, MessageActionsFork, MessageActionsReply, MessageActionsTime }
 
 /**
  * A function text is read when the button is pressed, for text that is not at hand yet. While it loads the button is

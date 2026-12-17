@@ -22,6 +22,7 @@ import {
   createProjectAtom,
   createTaskAtom,
   enqueueFollowUpAtom,
+  forkConversationAtom,
   initializeProjectGitAtom,
   interruptAtom,
   loadConversationPayloadAtom,
@@ -263,6 +264,7 @@ export const useCreateTask = () => useWorkspaceCommand(createTaskAtom)
 export const useRenameTask = () => useWorkspaceCommand(renameTaskAtom)
 export const useSetTaskArchived = () => useWorkspaceCommand(setTaskArchivedAtom)
 export const useStartRun = () => useWorkspaceCommand(startRunAtom)
+export const useForkConversation = () => useWorkspaceCommand(forkConversationAtom)
 export const useInterruptRun = () => useWorkspaceCommand(interruptAtom)
 export const useRespondToRuntimeRequest = () => useWorkspaceCommand(respondAtom)
 export const useSteerRun = () => useWorkspaceCommand(steerAtom)

@@ -12,7 +12,22 @@ import {
   promptReferenceKind,
   trimModelMentionId,
 } from '@/shared/prompt-links.js'
+import { parseReplyLinkHref } from '@/shared/reply-links.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
+
+/** What a reference chip points at: a chat, a pull request, or the response a message replies to. */
+export type PromptTokenReferenceKind = PromptReferenceKind | 'reply'
+
+/** The reference kind an editor node stored; an unknown value reads as a chat reference, as it always has. */
+export function tokenReferenceKind(value: unknown): PromptTokenReferenceKind {
+  return value === 'pullRequest' || value === 'reply' ? value : 'conversation'
+}
+
+/** How a reference chip is announced: "Chat reference …", "Pull request reference …", "Reply to …". */
+export function referenceAccessibleName(kind: PromptTokenReferenceKind, label: string): string {
+  if (kind === 'reply') return `Reply to ${label}`
+  return `${kind === 'pullRequest' ? 'Pull request' : 'Chat'} reference ${label}`
+}
 
 export type PromptInlineToken =
   | {
@@ -44,10 +59,10 @@ export type PromptInlineToken =
       readonly end: number
     }
   | {
-      /** A chat link, or a chat or pull request snapshot; `value` is the link destination or snapshot path. */
+      /** A chat or reply link, or a chat or pull request snapshot; `value` is the link destination or snapshot path. */
       readonly type: 'reference'
       readonly value: string
-      readonly kind: PromptReferenceKind
+      readonly kind: PromptTokenReferenceKind
       readonly label: string
       readonly source: string
       readonly start: number
@@ -94,7 +109,7 @@ export type PromptSegment =
   | {
       readonly type: 'reference'
       readonly path: string
-      readonly kind: PromptReferenceKind
+      readonly kind: PromptTokenReferenceKind
       readonly source: string
       readonly label: string
     }
@@ -177,13 +192,20 @@ function collectMentionTokens(text: string, allowTrailingEnd: boolean): PromptIn
       matches.push({ type: 'attachment', value: attachmentId, source: text.slice(start, end), start, end })
       continue
     }
-    if (label && parseChatLinkHref(encodedPath)) {
+    const linkKind = !label
+      ? null
+      : parseChatLinkHref(encodedPath)
+        ? 'conversation'
+        : parseReplyLinkHref(encodedPath)
+          ? 'reply'
+          : null
+    if (linkKind) {
       const start = (match.index ?? 0) + prefix.length
       const end = start + fullMatch.length - prefix.length
       matches.push({
         type: 'reference',
         value: encodedPath,
-        kind: 'conversation',
+        kind: linkKind,
         label,
         source: text.slice(start, end),
         start,

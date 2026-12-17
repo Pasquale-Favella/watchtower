@@ -2,6 +2,12 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import type * as Schema from 'effect/Schema'
 
+import type {
+  ConversationFork,
+  ConversationForkContext,
+  ConversationForkLinks,
+  CreateConversationForkCommand,
+} from '@/shared/schemas/conversation-forks.js'
 import type { DelegationList, DelegationRecord } from '@/shared/schemas/delegation.js'
 import type {
   promptConversationMatchesSchema,
@@ -195,6 +201,18 @@ export class WorkspaceStore extends Context.Service<
     readonly readPendingSideChatBringBack: (
       conversationId: ConversationId,
     ) => Effect.Effect<SideChatBringBackRecord | null, WorkspaceStoreError>
+    /** Creates a forked chat's Task, Conversation and fork record in one transaction, idempotent on commandId. */
+    readonly createConversationFork: (
+      command: CreateConversationForkCommand,
+    ) => Effect.Effect<ConversationFork, WorkspaceStoreError>
+    /** Where a Conversation was forked from, and the chats forked from it, newest first. */
+    readonly readConversationForks: (
+      conversationId: ConversationId,
+    ) => Effect.Effect<ConversationForkLinks, WorkspaceStoreError>
+    /** The transcript a forked Conversation's fresh Agent Sessions start from; null when it was not forked. */
+    readonly readConversationForkContext: (
+      conversationId: ConversationId,
+    ) => Effect.Effect<ConversationForkContext | null, WorkspaceStoreError>
     /** Deletes a side chat Task and its Conversation; `false` when `onlyIfUnused` finds Runs. */
     readonly deleteSideChatTask: (command: DeleteSideChatTaskCommand) => Effect.Effect<boolean, WorkspaceStoreError>
     readonly acquireOwnerEpoch: (recoveredAt: string) => Effect.Effect<OwnerEpochAcquisition, WorkspaceStoreError>

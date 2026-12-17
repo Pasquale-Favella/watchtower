@@ -1,6 +1,7 @@
 import type { Hotkey } from '@tanstack/react-hotkeys'
 
 import { displayShortcutText } from '@/renderer/platform/shortcuts.js'
+import { withoutReplyLinks } from '@/shared/reply-links.js'
 import type { AgentRun } from '@/shared/schemas/execution.js'
 import type { Platform } from '@/shared/schemas/renderer.js'
 import type { ConversationId, TaskId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
@@ -295,4 +296,13 @@ export function validateResumeSelection(
         (session.status === 'active' || session.status === 'suspended'),
     ) ?? null
   )
+}
+
+/**
+ * A draft that replies to one response: the reply chip leads the draft and replaces any earlier one, so a message
+ * answers at most one response. The rest of the draft is kept as written.
+ */
+export function withReplyReference(draft: string, replyToken: string): string {
+  const rest = withoutReplyLinks(draft).replace(/^\s+/, '')
+  return `${replyToken.trimEnd()} ${rest}`
 }

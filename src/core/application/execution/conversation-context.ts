@@ -52,15 +52,19 @@ export interface ConversationContextSnapshot {
 
 const contextUnavailable = () => new Error('Conversation context could not be read.')
 
-/** Capture a bounded, stable snapshot of the most recent Conversation history. */
+/**
+ * Capture a bounded, stable snapshot of the most recent Conversation history. `throughSequence` ends the snapshot at
+ * that event, as a fork does at the turn it was made from; without it the snapshot ends at the high watermark.
+ */
 export const captureConversationContext = Effect.fnUntraced(function* (
   store: WorkspaceStore['Service'],
   conversationId: ConversationId,
-  excludeRunId: AgentRunId,
+  excludeRunId: AgentRunId | null,
   budget: number = CONVERSATION_HANDOFF_MAX_CHARS,
+  throughSequence?: number,
 ): Effect.fn.Return<ConversationContextSnapshot, Error> {
   let before: number | undefined
-  let through: number | undefined
+  let through: number | undefined = throughSequence
   let windowCharacters = 0
   let truncated = false
   let pagesRead = 0

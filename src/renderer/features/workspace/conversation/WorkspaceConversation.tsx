@@ -1,4 +1,4 @@
-import { ArrowUpRight, BotIcon } from 'lucide-react'
+import { ArrowUpRight, BotIcon, GitFork } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
@@ -16,6 +16,7 @@ import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { ChatLinkTarget } from '@/shared/chat-links.js'
 import { chatMessageBody } from '@/shared/chat-message-text.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
+import type { ConversationFork } from '@/shared/schemas/conversation-forks.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 import type {
   WorkspaceExecutionEvent,
@@ -35,7 +36,13 @@ import { DelegateRow } from '../timeline/DelegateRow.js'
 import { delegationStartId } from '../timeline/delegation-tools.js'
 import { DelegationRow } from '../timeline/DelegationRow.js'
 import { MediaBlock } from '../timeline/MediaBlock.js'
-import { MessageActions } from '../timeline/MessageActions.js'
+import {
+  MessageActions,
+  MessageActionsCopy,
+  MessageActionsFork,
+  MessageActionsReply,
+  MessageActionsTime,
+} from '../timeline/MessageActions.js'
 import { PlanBlock } from '../timeline/PlanBlock.js'
 import { ReasoningBlock } from '../timeline/ReasoningBlock.js'
 import { RequestRow } from '../timeline/RequestRow.js'
@@ -69,6 +76,7 @@ import { useMarkdownImageLoader } from './markdown-navigation-hooks.js'
 import { type PayloadCache, readPayload, wasPayloadReleased } from './payload-cache.js'
 import { optimisticUserMessage, submissionEcho } from './submission-state.js'
 import { useConversationSubmissionReconcile } from './use-conversation-submission-reconcile.js'
+import type { ConversationTurnActions } from './use-conversation-turn-actions.js'
 
 function renderChatLink(target: ChatLinkTarget, label: string): React.ReactNode {
   return <ChatReferenceChip target={target} label={label} />
@@ -86,6 +94,7 @@ export function WorkspaceConversation({
   leading,
   onOpenParentTask,
   coach,
+  turnActions,
 }: {
   readonly conversationId: ConversationId
   readonly workspacePath?: string | undefined
@@ -98,6 +107,8 @@ export function WorkspaceConversation({
   readonly leading?: React.ReactNode | undefined
   readonly onOpenParentTask?: ((taskId: TaskId) => void) | undefined
   readonly coach?: { readonly assistantAction: (markdown: string) => React.ReactNode } | undefined
+  /** Reply and fork under finished responses, and the chat's fork links (ADR 0056). */
+  readonly turnActions?: ConversationTurnActions | undefined
 }): React.JSX.Element {
   const loadImage = useMarkdownImageLoader(scope ?? null)
   const navigation = useMemo(
@@ -116,6 +127,7 @@ export function WorkspaceConversation({
         leading={leading}
         onOpenParentTask={onOpenParentTask}
         coach={coach}
+        turnActions={turnActions}
       />
     </MarkdownNavigationContext>
   )
@@ -134,6 +146,7 @@ function WorkspaceConversationView({
   leading,
   onOpenParentTask,
   coach,
+  turnActions,
 }: {
   readonly conversationId: ConversationId
   readonly projectId?: ProjectId | undefined
@@ -143,6 +156,7 @@ function WorkspaceConversationView({
   readonly leading?: React.ReactNode
   readonly onOpenParentTask?: ((taskId: TaskId) => void) | undefined
   readonly coach?: { readonly assistantAction: (markdown: string) => React.ReactNode } | undefined
+  readonly turnActions?: ConversationTurnActions | undefined
 }): React.JSX.Element {
   const { stream } = useWorkspaceEvents()
   const connections = useWorkspaceConnections()
@@ -164,7 +178,8 @@ function WorkspaceConversationView({
   const readError = read._tag === 'Failed' ? read.error.message : null
   const taskId = items[0]?.event.taskId ?? null
   const parentTask = useParentTaskLink(projectId ?? null, leading == null ? taskId : null, onOpenParentTask)
-  const hasLeading = leading != null || parentTask !== null
+  const forkOrigin = turnActions?.origin ?? null
+  const hasLeading = leading != null || parentTask !== null || forkOrigin !== null
   const delegationsById = useChatDelegationsById(coach ? null : taskId)
   const [expandedFolds, setExpandedFolds] = useState<ReadonlySet<string>>(() => readExpandedFolds(conversationId))
   const [disclosureChoices, setDisclosureChoices] = useState<Readonly<Record<string, boolean>>>({})
@@ -192,6 +207,7 @@ function WorkspaceConversationView({
       delegationsById,
       connectionLabels,
       harnessKinds,
+      turnActions,
     }),
     [
       activePayload,
@@ -205,6 +221,7 @@ function WorkspaceConversationView({
       delegationsById,
       connectionLabels,
       harnessKinds,
+      turnActions,
     ],
   )
 
@@ -328,7 +345,15 @@ function WorkspaceConversationView({
             />
           }
           renderRow={row => {
-            if (row.kind === 'leading') return leading ?? (parentTask && <DelegatedByOrigin parent={parentTask} />)
+            if (row.kind === 'leading')
+              return (
+                leading ??
+                (parentTask ? (
+                  <DelegatedByOrigin parent={parentTask} />
+                ) : (
+                  forkOrigin && <ForkedFromOrigin origin={forkOrigin} />
+                ))
+              )
             if (row.kind === 'user') {
               const entry = row.entry
               const reference = messagePayloadReference(entry.message)
@@ -355,7 +380,9 @@ function WorkspaceConversationView({
                 />
               )
             if (row.kind === 'turnEnd')
-              return <AssistantTurnEnd entry={row.turn} assistantAction={coach?.assistantAction} />
+              return (
+                <AssistantTurnEnd entry={row.turn} assistantAction={coach?.assistantAction} actions={turnActions} />
+              )
             const segment = row.segment
             let content: React.ReactNode
             if (segment.kind === 'work')
@@ -410,6 +437,25 @@ function WorkspaceConversationView({
         />
       )}
     </section>
+  )
+}
+
+/** Where a forked chat came from: the source chat, opened by its chip. The source turn stays in that chat. */
+function ForkedFromOrigin({ origin }: { readonly origin: ConversationFork }): React.JSX.Element {
+  return (
+    <div className="flex justify-center px-3 pt-1 pb-4">
+      <div
+        data-slot="forked-from"
+        className="bg-muted/40 text-muted-foreground flex max-w-full min-w-0 items-center gap-2 rounded-full border px-3 py-1 text-xs"
+      >
+        <GitFork aria-hidden className="size-3.5 shrink-0" />
+        <span className="shrink-0">Forked from</span>{' '}
+        <ChatReferenceChip
+          target={{ taskId: origin.sourceTaskId, conversationId: origin.sourceConversationId }}
+          label={origin.sourceTitle}
+        />
+      </div>
+    </div>
   )
 }
 
@@ -512,10 +558,10 @@ function UserMessageEntry({
       )}
       <MessageActions
         className={`bg-popover absolute -bottom-6 z-20 rounded-md px-1 shadow-sm ${sender ? 'left-9.5 justify-start' : 'right-0 justify-end'}`}
-        copyText={content ? content : null}
-        copyLabel="Copy message"
-        timestamp={message.createdAt}
-      />
+      >
+        <MessageActionsTime timestamp={message.createdAt} />
+        <MessageActionsCopy text={content ?? ''} label="Copy message" />
+      </MessageActions>
       {delivery && delivery !== 'sent' && (
         <p className="text-muted-foreground text-xs" role="status">
           {delivery === 'sending' ? 'Sending…' : 'Reconnecting…'}
@@ -535,20 +581,37 @@ interface HydratedTurnProps {
 export function AssistantTurnEnd({
   entry,
   assistantAction,
+  actions,
 }: {
   readonly entry: ConversationAssistantTurn
   readonly assistantAction?: ((markdown: string) => React.ReactNode) | undefined
+  readonly actions?: ConversationTurnActions | undefined
 }): React.JSX.Element {
   const streaming = isActiveRunStatus(entry.run.status)
   const copyText = streaming ? '' : turnCopyText(entry)
   const markdown =
-    !streaming && assistantAction
+    !streaming && (assistantAction || actions?.reply)
       ? entry.blocks.flatMap(block => (block.kind === 'text' && block.text.trim() ? [block.text] : [])).join('\n\n')
       : ''
+  // Reply and fork wait for a finished response with text; a fork holds the chat through this turn.
+  const target = markdown ? { runId: entry.runId, text: markdown } : null
+  const forks = actions?.forksByRunId.get(entry.runId) ?? []
+  const reply = actions?.reply
+  const fork = actions?.fork
   return (
     <article className="group/message w-full space-y-3 px-1 py-1" aria-label="Assistant turn">
       <span className="sr-only">Durable event sequences {entry.audit.map(event => event.sequence).join(', ')}</span>
-      <MessageActions copyText={copyText ? copyText : null} copyLabel="Copy response" timestamp={entry.occurredAt}>
+      <MessageActions>
+        <MessageActionsTime timestamp={entry.occurredAt} />
+        <MessageActionsCopy text={copyText} label="Copy response" />
+        {target && fork && (
+          <MessageActionsFork
+            onFork={() => fork(target)}
+            busy={actions.forkingRunId === entry.runId}
+            disabled={actions.forkingRunId !== null}
+          />
+        )}
+        {target && reply && <MessageActionsReply onReply={trigger => reply(target, trigger)} />}
         {markdown && assistantAction?.(markdown)}
         <details className="min-w-0">
           <summary className="cursor-pointer">Turn details</summary>
@@ -558,6 +621,22 @@ export function AssistantTurnEnd({
           {entry.nativeTurnId && <p className="break-all">Native turn {entry.nativeTurnId}</p>}
         </details>
       </MessageActions>
+      {forks.length > 0 && (
+        <div
+          data-slot="forked-to"
+          className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+        >
+          <GitFork aria-hidden className="size-3 shrink-0" />
+          <span>Forked to</span>
+          {forks.map(item => (
+            <ChatReferenceChip
+              key={item.id}
+              target={{ taskId: item.taskId, conversationId: item.conversationId }}
+              label={item.title}
+            />
+          ))}
+        </div>
+      )}
     </article>
   )
 }
