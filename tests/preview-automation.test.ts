@@ -82,7 +82,8 @@ describe('Electron preview automation', () => {
     }
 
     expect(debuggerApi.attach).toHaveBeenCalledWith('1.3')
-    expect(calls.map(call => call.method)).toContain('Network.enable')
+    // Console output and failed requests come from the page's diagnostics buffer, not the debugger.
+    expect(calls.map(call => call.method)).not.toContain('Network.enable')
     expect(snapshot.interactiveElements[0]?.ref).toBe('g1e1')
     expect(snapshot.visibleText).toBe('Example page')
     expect(calls.some(call => call.method === 'Accessibility.getFullAXTree')).toBe(false)

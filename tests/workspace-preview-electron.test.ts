@@ -16,11 +16,16 @@ const fake = vi.hoisted(() => ({
   permissionRequest: vi.fn(),
   openExternal: vi.fn(),
   window: null as unknown,
+  partitions: [] as string[],
+  requestCompleted: null as ((details: Record<string, unknown>) => void) | null,
+  requestFailed: null as ((details: Record<string, unknown>) => void) | null,
+  nextContentsId: 1,
 }))
 
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   class Contents extends EventEmitter {
+    readonly id = fake.nextContentsId++
     url = ''
     closed = false
     popup: ((details: { url: string }) => { action: string }) | null = null
@@ -73,10 +78,21 @@ vi.mock('electron', async () => {
     WebContentsView: NativeView,
     BrowserWindow: { fromWebContents: () => fake.window },
     session: {
-      fromPartition: () => ({
-        setPermissionCheckHandler: fake.permissionCheck,
-        setPermissionRequestHandler: fake.permissionRequest,
-      }),
+      fromPartition: (partition: string) => {
+        fake.partitions.push(partition)
+        return {
+          setPermissionCheckHandler: fake.permissionCheck,
+          setPermissionRequestHandler: fake.permissionRequest,
+          webRequest: {
+            onCompleted: (listener: (details: Record<string, unknown>) => void) => {
+              fake.requestCompleted = listener
+            },
+            onErrorOccurred: (listener: (details: Record<string, unknown>) => void) => {
+              fake.requestFailed = listener
+            },
+          },
+        }
+      },
     },
     shell: { openExternal: fake.openExternal },
   }
@@ -84,8 +100,10 @@ vi.mock('electron', async () => {
 
 import {
   createElectronWorkspacePreviewManager,
+  workspaceBrowserPartition,
   workspacePreviewWindow,
 } from '../src/platform/electron/main/preview/electron-preview.js'
+import type { ProjectId } from '../src/shared/schemas/workspace.js'
 import type { WorkspacePreviewState } from '../src/shared/schemas/workspace-preview.js'
 
 const ref = { ownerKey: 'draft-browser', tabId: 'one' }
@@ -113,6 +131,7 @@ async function harness() {
 
 beforeEach(() => {
   fake.views.length = 0
+  fake.partitions.length = 0
   vi.clearAllMocks()
 })
 
@@ -131,6 +150,49 @@ describe('native browser isolation', () => {
     expect(check(null, 'media')).toBe(false)
     expect(check(null, 'clipboard-read')).toBe(false)
     expect(check(null, 'clipboard-sanitized-write')).toBe(true)
+    manager.dispose()
+  })
+  it('gives each Project its own persistent profile and keeps the shared one for pages without a Project', async () => {
+    const { manager, host } = await harness()
+    manager.open(host, { ownerKey: 'draft-browser', tabId: 'two', projectId: 'project-a' as ProjectId })
+    manager.open(host, { ownerKey: 'draft-browser', tabId: 'three', projectId: 'project-b' as ProjectId })
+    expect(fake.partitions[0]).toBe('persist:workspace-browser')
+    expect(fake.partitions[1]).toMatch(/^persist:workspace-browser-[0-9a-f]{24}$/)
+    expect(fake.partitions[2]).toMatch(/^persist:workspace-browser-[0-9a-f]{24}$/)
+    expect(fake.partitions[1]).not.toBe(fake.partitions[2])
+    expect(workspaceBrowserPartition('project-a')).toBe(fake.partitions[1])
+    manager.dispose()
+  })
+  it('records console messages and failed requests of each page from its creation', async () => {
+    const { view, manager, host } = await harness()
+    manager.bind(host, ref.ownerKey, 'task-1')
+    view.webContents.emit('console-message', {
+      level: 'error',
+      message: 'Uncaught Error: boom',
+      sourceId: 'http://localhost:3000/app.js',
+      lineNumber: 4,
+    })
+    const id = (view.webContents as unknown as { id: number }).id
+    fake.requestCompleted?.({ webContentsId: id, statusCode: 200, method: 'GET', url: 'http://localhost:3000/ok' })
+    fake.requestCompleted?.({ webContentsId: id, statusCode: 404, method: 'GET', url: 'http://localhost:3000/missing' })
+    fake.requestFailed?.({
+      webContentsId: id,
+      error: 'net::ERR_ABORTED',
+      method: 'GET',
+      url: 'http://localhost:3000/a',
+    })
+    fake.requestFailed?.({
+      webContentsId: id,
+      error: 'net::ERR_CONNECTION_REFUSED',
+      method: 'POST',
+      url: 'http://localhost:4000/api',
+    })
+    fake.requestFailed?.({ webContentsId: id + 100, error: 'net::ERR_FAILED', method: 'GET', url: 'http://x/' })
+    expect(manager.diagnostics('task-1', 'session-1', ref.tabId).entries).toMatchObject([
+      { kind: 'console', level: 'error', text: 'Uncaught Error: boom', source: 'http://localhost:3000/app.js:4' },
+      { kind: 'request', level: 'error', text: 'GET 404 http://localhost:3000/missing' },
+      { kind: 'request', level: 'error', text: 'POST net::ERR_CONNECTION_REFUSED http://localhost:4000/api' },
+    ])
     manager.dispose()
   })
   it('blocks privileged frame navigation and redirects', async () => {

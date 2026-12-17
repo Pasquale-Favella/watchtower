@@ -1,24 +1,27 @@
 import { Globe } from 'lucide-react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import type { ProjectId } from '@/shared/schemas/workspace.js'
 import type { WorkspacePreviewShortcut } from '@/shared/schemas/workspace-preview.js'
 
+import type { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
+import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { type RightPanelSurface, surfaceLabel, surfaceResource } from '../right-panel/right-panel-state.js'
 import type { RightPanelSurfaceDefinition } from '../right-panel/surface-registry.js'
 import type { RightPanelControls } from '../right-panel/use-right-panel.js'
-import type { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
-import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { WorkspaceBrowserPreview } from './WorkspaceBrowserPreview.js'
 
 /** Browser tabs: a native web view per tab, closed in the main process when its tab closes. */
 export function useBrowserSurface({
   ownerKey,
+  projectId,
   panel,
   resources,
   onAddImage,
   onToggleTerminal,
 }: {
   readonly ownerKey: string
+  readonly projectId?: ProjectId | undefined
   readonly panel: RightPanelControls
   readonly resources: ReturnType<typeof useWorkspacePanelResources>
   readonly onAddImage?: ((image: WorkspaceImageContext) => Promise<void>) | undefined
@@ -66,6 +69,7 @@ export function useBrowserSurface({
     render: (surface, visible) => (
       <WorkspaceBrowserPreview
         ownerKey={ownerKey}
+        projectId={projectId}
         tabId={surfaceResource(surface)}
         initialUrl={resources.urls[surface]}
         visible={visible}
