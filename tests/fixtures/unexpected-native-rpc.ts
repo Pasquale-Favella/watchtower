@@ -7,6 +7,7 @@ import { AcpRegistryRpcGroup } from '../../src/shared/rpc/acp-registry.js'
 import { CheckoutActionsRpcGroup } from '../../src/shared/rpc/checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from '../../src/shared/rpc/checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from '../../src/shared/rpc/checkout-navigation.js'
+import { ExternalEditorsRpcGroup } from '../../src/shared/rpc/external-editors.js'
 import { HarnessAuthRpcGroup } from '../../src/shared/rpc/harness-auth.js'
 import { HarnessInstallRpcGroup } from '../../src/shared/rpc/harness-install.js'
 import { HarnessMaintenanceRpcGroup } from '../../src/shared/rpc/harness-maintenance.js'
@@ -104,6 +105,10 @@ const unexpectedCheckoutNavigationHandlers = CheckoutNavigationRpcGroup.toLayer(
   'checkout:downloadFile': unexpected,
 })
 
+const unexpectedExternalEditorsHandlers = ExternalEditorsRpcGroup.toLayer({
+  'editors:list': unexpected,
+})
+
 const unexpectedCheckoutActionsRpcGroupHandlers = CheckoutActionsRpcGroup.toLayer({
   'checkout:gitStatus': unexpected,
   'checkout:stage': unexpected,
@@ -170,6 +175,7 @@ const unexpectedWorkspaceDelegationRpcGroupHandlers = WorkspaceDelegationRpcGrou
 
 export const unexpectedWorkspacePanelHandlers = Layer.mergeAll(
   unexpectedCheckoutNavigationHandlers,
+  unexpectedExternalEditorsHandlers,
   unexpectedCheckoutActionsRpcGroupHandlers,
   unexpectedWorkspacePreviewRpcGroupHandlers,
   unexpectedWorkspaceDeviceRpcGroupHandlers,

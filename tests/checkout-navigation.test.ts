@@ -13,16 +13,19 @@ import { join, resolve, sep } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Schema from 'effect/Schema'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { ExternalEditorError, ExternalEditors, type ExternalEditorTarget } from '@/core/ports/external-editors.js'
 import {
   checkoutEditorUri,
   checkoutNavigationHandlers,
   type CheckoutNavigationNative,
 } from '@/platform/electron/main/rpc/checkout-navigation-handlers.js'
 import { CheckoutNavigationRpcGroup, checkoutOpenFileSchema } from '@/shared/rpc/checkout-navigation.js'
+import type { ExternalEditor, ExternalEditorId } from '@/shared/schemas/external-editors.js'
 import { projectIdSchema } from '@/shared/schemas/workspace.js'
 
 const directories: string[] = []
@@ -46,16 +49,33 @@ function native(): CheckoutNavigationNative & {
   return { openPath: vi.fn(async () => ''), openExternal: vi.fn(async () => undefined), reveal: vi.fn(() => undefined) }
 }
 
+/** Installed editors that record each open instead of starting a process. */
+function editors(installed: readonly ExternalEditor[] = [{ id: 'cursor', label: 'Cursor', icon: 'cursor' }]) {
+  const opened: Array<{ readonly editor: ExternalEditorId; readonly target: ExternalEditorTarget }> = []
+  const layer = Layer.succeed(
+    ExternalEditors,
+    ExternalEditors.of({
+      list: () => Effect.succeed(installed),
+      open: (editor, target) =>
+        installed.some(item => item.id === editor)
+          ? Effect.sync(() => void opened.push({ editor, target }))
+          : Effect.fail(new ExternalEditorError({ code: 'not-installed', editor })),
+    }),
+  )
+  return { opened, layer }
+}
+
 function run<A, E>(
   root: string,
   adapter: CheckoutNavigationNative,
   use: (client: Client) => Effect.Effect<A, E>,
+  installed: Layer.Layer<ExternalEditors> = editors().layer,
 ): Promise<A> {
   const handlers = checkoutNavigationHandlers({ resolveCheckoutPath: () => Effect.succeed(root), native: adapter })
   return Effect.runPromise(
     Effect.gen(function* () {
       return yield* use(yield* clientEffect)
-    }).pipe(Effect.scoped, Effect.provide(handlers), Effect.provide(NodeFileSystem.layer)),
+    }).pipe(Effect.scoped, Effect.provide(handlers), Effect.provide(Layer.merge(NodeFileSystem.layer, installed))),
   )
 }
 
@@ -95,19 +115,34 @@ describe('checkout file navigation', () => {
     expect(checkoutEditorUri('vscode', 'C:\\repo\\a #?.ts')).toBe('vscode://file/C:/repo/a%20%23%3F.ts')
     expect(checkoutEditorUri('cursor', '/repo/你好 file.ts')).toBe('cursor://file/repo/%E4%BD%A0%E5%A5%BD%20file.ts')
     expect(checkoutEditorUri('vscodium', '/repo/percent%25.ts')).toBe('vscodium://file/repo/percent%2525.ts')
+    expect(checkoutEditorUri('windsurf', '/repo/a.ts', { line: 4, column: 2 })).toBe('windsurf://file/repo/a.ts:4:2')
   })
 
   it('opens the contained canonical file in the chosen editor and reveals that same file', async () => {
     const { root } = fixture()
     writeFileSync(join(root, 'source #你好.ts'), 'export const value = 1\n')
     const adapter = native()
-    await run(root, adapter, client =>
-      Effect.gen(function* () {
-        yield* client['checkout:openFile']({ projectId, path: 'source #你好.ts', editor: 'cursor' })
-        yield* client['checkout:revealFile']({ projectId, path: 'source #你好.ts' })
-      }),
+    const installed = editors()
+    await run(
+      root,
+      adapter,
+      client =>
+        Effect.gen(function* () {
+          yield* client['checkout:openFile']({
+            projectId,
+            path: 'source #你好.ts',
+            editor: 'cursor',
+            line: 3,
+            column: 2,
+          })
+          yield* client['checkout:revealFile']({ projectId, path: 'source #你好.ts' })
+        }),
+      installed.layer,
     )
-    expect(adapter.openExternal).toHaveBeenCalledWith(expect.stringContaining('/source%20%23%E4%BD%A0%E5%A5%BD.ts'))
+    expect(installed.opened).toEqual([
+      { editor: 'cursor', target: { path: realpathSync.native(join(root, 'source #你好.ts')), line: 3, column: 2 } },
+    ])
+    expect(adapter.openExternal).not.toHaveBeenCalled()
     expect(adapter.reveal).toHaveBeenCalledWith(realpathSync.native(join(root, 'source #你好.ts')))
     expect(adapter.openPath).not.toHaveBeenCalled()
   })
@@ -159,7 +194,7 @@ describe('checkout file navigation', () => {
     const adapter = native()
     adapter.openExternal.mockRejectedValueOnce(new Error('private directory credentials'))
     const error = await run(root, adapter, client =>
-      Effect.flip(client['checkout:openFile']({ projectId, path: 'file.txt' })),
+      Effect.flip(client['checkout:openFile']({ projectId, path: 'file.txt', editor: 'vscode' })),
     )
     expect(error.message).toBe('Could not open the file. Check that the selected editor is installed.')
     expect(JSON.stringify(error)).not.toContain('credentials')
@@ -169,5 +204,41 @@ describe('checkout file navigation', () => {
         Effect.flip(client['checkout:openFile']({ projectId, path: 'file.txt', editor: 'system' })),
       ),
     ).toMatchObject({ code: 'failed' })
+  })
+
+  it('opens in the first detected editor by default and falls back to an editor URL when its executable is missing', async () => {
+    const { root } = fixture()
+    writeFileSync(join(root, 'file.ts'), 'text')
+    const adapter = native()
+    const installed = editors()
+    await run(root, adapter, client => client['checkout:openFile']({ projectId, path: 'file.ts' }), installed.layer)
+    expect(installed.opened.map(open => open.editor)).toEqual(['cursor'])
+    await run(root, adapter, client =>
+      client['checkout:openFile']({ projectId, path: 'file.ts', editor: 'vscode', line: 8 }),
+    )
+    expect(adapter.openExternal).toHaveBeenCalledWith(expect.stringMatching(/^vscode:\/\/file\/.*\/file\.ts:8:1$/))
+  })
+
+  it('reports a missing editor without a URL handler, and asks for an editor when none is installed', async () => {
+    const { root } = fixture()
+    writeFileSync(join(root, 'file.ts'), 'text')
+    const adapter = native()
+    expect(
+      await run(root, adapter, client =>
+        Effect.flip(client['checkout:openFile']({ projectId, path: 'file.ts', editor: 'zed' })),
+      ),
+    ).toMatchObject({
+      code: 'editor-not-installed',
+      message: 'The selected editor is no longer installed. Choose another editor.',
+    })
+    expect(
+      await run(
+        root,
+        adapter,
+        client => Effect.flip(client['checkout:openFile']({ projectId, path: 'file.ts' })),
+        editors([]).layer,
+      ),
+    ).toMatchObject({ code: 'choose-editor' })
+    expect(adapter.openExternal).not.toHaveBeenCalled()
   })
 })

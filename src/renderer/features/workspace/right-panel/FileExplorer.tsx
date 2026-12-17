@@ -13,6 +13,7 @@ import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navig
 import { usePromptContextSearch } from '../prompt/prompt-context-hooks.js'
 import { filePromptToken } from '../prompt/prompt-editor.js'
 import { useCodeTheme } from '../review/use-code-theme.js'
+import { editorChoices } from './editor-choices.js'
 import { buildFileTreePaths } from './file-tree-paths.js'
 import { InspectionNotice } from './inspection-ui.js'
 import { useDirectoryTree } from './use-directory-tree.js'
@@ -222,19 +223,19 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
                   Open file
                 </button>
               )}
-              {(['vscode', 'cursor', 'vscodium', 'system'] as const).map(editor => (
+              {editorChoices(navigation.editors).map(editor => (
                 <button
-                  key={editor}
+                  key={editor.id}
                   type="button"
                   role="menuitem"
                   className={menuClass}
                   onClick={() =>
                     action(() => {
-                      void navigation.open(editor)
+                      void navigation.open(editor.id)
                     })
                   }
                 >
-                  Open in {editor}
+                  Open in {editor.label}
                 </button>
               ))}
               <button

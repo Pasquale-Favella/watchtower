@@ -6,6 +6,7 @@ import { CheckoutActionsRpcGroup } from '@/shared/rpc/checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from '@/shared/rpc/checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from '@/shared/rpc/checkout-navigation.js'
 import { ConfigRpcGroup } from '@/shared/rpc/config.js'
+import { ExternalEditorsRpcGroup } from '@/shared/rpc/external-editors.js'
 import { HarnessAuthRpcGroup } from '@/shared/rpc/harness-auth.js'
 import { HarnessInstallRpcGroup } from '@/shared/rpc/harness-install.js'
 import { HarnessMaintenanceRpcGroup } from '@/shared/rpc/harness-maintenance.js'
@@ -37,6 +38,7 @@ export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
   .merge(named('checkout-inspection', CheckoutInspectionRpcGroup))
   .merge(named('checkout-actions', CheckoutActionsRpcGroup))
   .merge(named('checkout-navigation', CheckoutNavigationRpcGroup))
+  .merge(named('external-editors', ExternalEditorsRpcGroup))
   .merge(named('source-control', SourceControlRpcGroup))
   .merge(named('terminal', TerminalRpcGroup))
   .merge(named('shell', ShellRpcGroup))
