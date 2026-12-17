@@ -11,7 +11,20 @@ const SENDER_NOTE_PREFIX = '[Watchtower: the agent in the chat '
  */
 export function chatMessagePrompt(sender: ChatMessageSender, message: string): string {
   const link = `[${chatLinkLabel(sender.title)}](${chatLinkHref({ taskId: sender.taskId, conversationId: sender.conversationId })})`
-  return `${SENDER_NOTE_PREFIX}${link} sent this message, not the user. Answer it in this turn; that agent reads your reply here. Do not answer with chat_send.]\n\n${message}`
+  return `${SENDER_NOTE_PREFIX}${link} sent this message, not the user. ${replyNote(sender)}]\n\n${message}`
+}
+
+/**
+ * How the receiving agent answers. Between a parent chat and its Delegated Task each side answers through its own
+ * channel (ADR 0054): the parent with `delegation_send`, the delegate with `chat_send` to its parent. Any other chat
+ * message is answered in the receiving turn.
+ */
+function replyNote(sender: ChatMessageSender): string {
+  if (sender.delegation?.from === 'delegate')
+    return `It is your delegated task ${sender.delegation.id}, reporting while it works. If it asks something, answer with delegation_send; do not use chat_send. Its result still arrives when it settles.`
+  if (sender.delegation?.from === 'parent')
+    return 'That agent started this delegated task. Continue your task with this message; to answer or report back before you finish, use chat_send with chat "parent".'
+  return 'Answer it in this turn; that agent reads your reply here. Do not answer with chat_send.'
 }
 
 /** The message as its sender wrote it, without the sender note. Text without the note is returned unchanged. */

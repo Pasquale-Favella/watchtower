@@ -5,6 +5,7 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { SCRATCH_ROOT_CHECKOUT_ID } from '@/core/domain/workspace/scratch-ids.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import type { Delegations } from '@/infrastructure/sqlite/workspace/delegations.js'
 import type { Dispatch } from '@/infrastructure/sqlite/workspace/dispatch.js'
 import { decodeWorkerEpoch } from '@/infrastructure/sqlite/workspace/execution-records.js'
 import { type FollowUpRows, queuedFollowUpRow } from '@/infrastructure/sqlite/workspace/follow-up-rows.js'
@@ -63,10 +64,11 @@ export function makeFollowUps(
   ctx: WorkspaceStoreContext,
   deps: Pick<Receipts, 'lookupReceipt'> &
     Pick<FollowUpRows, 'queuedFollowUpFromRow' | 'readScratchBinding'> &
-    Pick<Dispatch, 'beginRun'>,
+    Pick<Dispatch, 'beginRun'> &
+    Pick<Delegations, 'continueDelegation'>,
 ) {
   const { sql, guard } = ctx
-  const { lookupReceipt, queuedFollowUpFromRow, readScratchBinding, beginRun } = deps
+  const { lookupReceipt, queuedFollowUpFromRow, readScratchBinding, beginRun, continueDelegation } = deps
 
   const findMembership = SqlSchema.findOneOption({
     Request: Schema.String,
@@ -331,6 +333,9 @@ export function makeFollowUps(
             })
             if (receipt.replayed)
               return yield* Effect.fail(safeError('command-conflict', 'Promotion requires a new Run command'))
+            // A parent's message to its running Delegated Task continues the Delegation in the Run that carries it.
+            const delegation = followUp.origin === 'chat' ? followUp.chatSender?.delegation : undefined
+            if (delegation?.from === 'parent') yield* continueDelegation(delegation.id, conversationId, receipt.runId)
             const promoted = { followUp, receipt }
             yield* sql`UPDATE workspace_command_receipt SET fingerprint = ${receiptFingerprint('promoteFollowUp', command)}, promotion_payload = ${encode(promoted)} WHERE command_id = ${commandKey}`
             yield* sql`DELETE FROM workspace_follow_up_queue WHERE position = ${followUp.position}`

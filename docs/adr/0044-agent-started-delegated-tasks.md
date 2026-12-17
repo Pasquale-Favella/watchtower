@@ -39,3 +39,5 @@ An Agent Run needs to hand work to another agent, possibly on a different Harnes
 - Store delegations in the side-chat JSON store: no run-level link, no outbox, no recovery.
 - Let the parent Agent answer child approvals: the parent could widen a child's authority past the user's decision. Questions carry no authority, so the parent may answer those.
 - Use only native subagents: cannot cross harnesses.
+
+Amendment (ADR 0054): a Delegated Task now receives `chat_send`, `chat_wait` and `chat_read`, limited to its parent chat, to report or ask while it works; `delegation_send` queues for a delegate that cannot steer, and the next child Run carries the message.

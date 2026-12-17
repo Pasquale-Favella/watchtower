@@ -5,6 +5,7 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import { ExecutionService } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
 import { ACCESS_MODE_RANK, narrowChildAccessMode } from '@/core/domain/delegation/access-narrowing.js'
@@ -255,6 +256,7 @@ export class DelegationService extends Context.Service<
         const execution = yield* ExecutionService
         const coordinator = yield* DelegationCoordinator
         const drivers = yield* AgentDriverRegistry
+        const chats = yield* ChatMessageService
 
         const now = Effect.map(DateTime.now, DateTime.formatIso)
 
@@ -670,30 +672,37 @@ export class DelegationService extends Context.Service<
         })
 
         const steerOrAnswer = Effect.fn('DelegationService.steerOrAnswer')(function* (
+          caller: DelegationCallerScope,
           record: DelegationRecord,
           request: SendDelegationRequest,
           key: string,
         ) {
+          const pending = record.pendingRequest
+          if (!pending) {
+            // Steered into the running turn when the child's session can take it, otherwise queued for the
+            // Delegation's next child Run; either way the delegate sees the parent as the sender (ADR 0054).
+            yield* chats.sendToDelegate(caller, record, { message: request.message, key }).pipe(
+              Effect.mapError(
+                error =>
+                  new DelegationError({
+                    code:
+                      error.code === 'hop-limit'
+                        ? 'limit-exceeded'
+                        : error.code === 'conflict' || error.code === 'not-found' || error.code === 'invalid-request'
+                          ? error.code
+                          : 'unavailable',
+                    message: error.message,
+                  }),
+              ),
+            )
+            return
+          }
           const ownerEpoch = options.ownerEpoch
           const snapshot = yield* store.readTaskSnapshot(record.childTaskId, 20).pipe(Effect.mapError(storeFailure))
           const run = snapshot.runs.find(item => item.id === record.childRunId)
           if (ownerEpoch === undefined || !run)
             return yield* new DelegationError({ code: 'unavailable', message: 'The message could not be delivered.' })
           const issuedAt = yield* now
-          const pending = record.pendingRequest
-          if (!pending) {
-            yield* execution
-              .steer({
-                commandId: `delegation-steer:${key}`,
-                issuedAt,
-                runId: run.id,
-                ownerEpoch,
-                generation: run.generation,
-                message: request.message,
-              })
-              .pipe(Effect.mapError(sendFailure))
-            return
-          }
           if (pending.kind === 'approval')
             return yield* new DelegationError({
               code: 'invalid-request',
@@ -819,7 +828,8 @@ export class DelegationService extends Context.Service<
             store.listRequestResponses(record.childTaskId, { limit: 50 }),
           ]).pipe(Effect.mapError(storeFailure))
           return (
-            snapshot.runs.some(run => run.id === `run-${key}`) ||
+            snapshot.runs.some(run => run.id === `run-${key}` || run.id === `queued-run:delegation-message:${key}`) ||
+            (snapshot.queuedFollowUps ?? []).some(item => item.commandId === `delegation-message:${key}`) ||
             steers.items.some(item => item.commandId === `delegation-steer:${key}`) ||
             answers.items.some(item => item.commandId === `delegation-answer:${key}`)
           )
@@ -848,7 +858,7 @@ export class DelegationService extends Context.Service<
               })
             return yield* summaryOf(yield* resumeSettled(caller, record, request, key), false)
           }
-          yield* steerOrAnswer(record, request, key)
+          yield* steerOrAnswer(caller, record, request, key)
           return yield* summaryOf(
             yield* ownedBy(yield* store.getDelegation(delegationId).pipe(Effect.mapError(storeFailure)), caller),
             false,

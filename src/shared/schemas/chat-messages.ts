@@ -1,5 +1,6 @@
 import * as Schema from 'effect/Schema'
 
+import { delegationIdSchema } from '@/shared/schemas/delegation.js'
 import { agentRunIdSchema, conversationIdSchema, taskIdSchema } from '@/shared/schemas/workspace.js'
 
 /** Longest message one chat's agent can send to another. */
@@ -20,6 +21,16 @@ const hop = Schema.Number.check(
   Schema.isLessThanOrEqualTo(CHAT_MESSAGE_MAX_HOPS),
 )
 
+/**
+ * A message between a Delegation's parent chat and its Delegated Task (ADR 0054). `from` names the side that sent it:
+ * the delegate reporting back, or the parent answering or steering its delegate.
+ */
+export const chatMessageDelegationSchema = Schema.Struct({
+  id: delegationIdSchema,
+  from: Schema.Literals(['delegate', 'parent']),
+})
+export type ChatMessageDelegation = Schema.Schema.Type<typeof chatMessageDelegationSchema>
+
 /** The chat whose agent sent a message. Recorded on the receiving chat's user message, never read from tool input. */
 export const chatMessageSenderSchema = Schema.Struct({
   taskId: taskIdSchema,
@@ -27,6 +38,8 @@ export const chatMessageSenderSchema = Schema.Struct({
   runId: agentRunIdSchema,
   title: Schema.String.check(Schema.isMaxLength(200)),
   hop,
+  /** Present when the message travels between a parent chat and its Delegated Task. */
+  delegation: Schema.optional(chatMessageDelegationSchema),
 })
 export type ChatMessageSender = Schema.Schema.Type<typeof chatMessageSenderSchema>
 

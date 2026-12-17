@@ -24,7 +24,9 @@ import {
   type ChatDelivery,
   ChatMessageError,
   type ChatMessageSender,
+  chatMessageSenderSchema,
 } from '@/shared/schemas/chat-messages.js'
+import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { AgentAccessMode, AgentRunStatus } from '@/shared/schemas/execution.js'
 import { agentDriverEventSchema, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
 import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
@@ -37,6 +39,13 @@ import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 import { normalizeSearchQuery } from '@/shared/search-ranking.js'
 
 const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
+/** The sender a `steerRecorded` event carries when another chat's agent steered the Run. */
+const decodeSteerSender = Schema.decodeUnknownOption(
+  Schema.Struct({ chatSender: chatMessageSenderSchema, message: Schema.String }),
+)
+
+/** The alias a Delegated Task uses to address the chat that started it (ADR 0054). */
+export const PARENT_CHAT_ALIAS = 'parent'
 
 /** A chat another chat's agent addresses: a Task, and optionally one of its Conversations. */
 export interface ChatAddress {
@@ -89,6 +98,13 @@ export interface ChatWaitResult extends ChatSummary {
   readonly timedOut: boolean
   readonly reply?: ChatMessageView | undefined
   readonly next?: string | undefined
+}
+
+/** A message the parent chat sends to its running Delegated Task through `delegation_send`. */
+export interface DelegateMessageRequest {
+  readonly message: string
+  /** Derived from the calling Run and the client request id, so a retry addresses the same delivery. */
+  readonly key: string
 }
 
 export interface ChatMessageServiceOptions {
@@ -226,6 +242,15 @@ export class ChatMessageService extends Context.Service<
       caller: DelegationCallerScope,
       request: ChatAddress & { readonly timeoutMs: number },
     ) => Effect.Effect<ChatWaitResult, ChatMessageError>
+    /**
+     * Delivers the parent's message to its running Delegated Task (ADR 0054): a steer into the running turn when the
+     * child's session declares steering, otherwise a follow-up that the Delegation's next child Run carries.
+     */
+    readonly sendToDelegate: (
+      caller: DelegationCallerScope,
+      record: DelegationRecord,
+      request: DelegateMessageRequest,
+    ) => Effect.Effect<ChatDelivery, ChatMessageError>
     /** Every committed execution event. A waiter on the event's Task re-reads that chat; nothing else is read. */
     readonly observe: (event: WorkspaceExecutionEvent) => Effect.Effect<void>
     /** A Run left its worker, including a launch that failed before any event; waiters on its Task re-read it. */
@@ -280,7 +305,10 @@ export class ChatMessageService extends Context.Service<
             Effect.mapError(storeFailure),
           )
 
-        /** The calling Run must still be live; a Coach run and a Delegated Task do not message chats. */
+        /**
+         * The calling Run must still be live; a Coach run does not message chats. A Delegated Task is returned with its
+         * Delegation: it reaches only the chat that started it (ADR 0054).
+         */
         const liveCaller = Effect.fn('ChatMessageService.liveCaller')(function* (caller: DelegationCallerScope) {
           const snapshot = yield* store.readTaskSnapshot(caller.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           const run = snapshot.runs.find(item => item.id === caller.runId)
@@ -288,23 +316,62 @@ export class ChatMessageService extends Context.Service<
             return yield* new ChatMessageError({ code: 'caller-not-active', message: 'This run is not active.' })
           if (yield* isCoachProject(snapshot.task.projectId))
             return yield* new ChatMessageError({ code: 'caller-not-active', message: 'This run cannot message chats.' })
-          const link = yield* store.getDelegationByChildTask(caller.taskId).pipe(Effect.mapError(storeFailure))
-          if (link)
-            return yield* new ChatMessageError({
-              code: 'invalid-request',
-              message: 'A delegated task reports to its parent through its result, not through chat messages.',
-            })
-          return snapshot
+          const delegation = yield* store.getDelegationByChildTask(caller.taskId).pipe(Effect.mapError(storeFailure))
+          return { snapshot, delegation }
         })
 
-        /** The hop of a message this Run sends: one past the chat message that started it, or 1. */
+        const onlyParent = () =>
+          new ChatMessageError({
+            code: 'invalid-request',
+            message: `A delegated task reaches only the chat that started it: use chat "${PARENT_CHAT_ALIAS}".`,
+          })
+
+        /**
+         * The address a caller means. A Delegated Task's `parent` (or its parent's id) is its parent Conversation, and
+         * any other chat is refused; for any other caller `parent` names nothing.
+         */
+        const addressFor = (address: ChatAddress, delegation: DelegationRecord | null) => {
+          const chat = address.chat.trim()
+          if (!delegation) {
+            if (chat === PARENT_CHAT_ALIAS)
+              return Effect.fail(
+                new ChatMessageError({ code: 'invalid-request', message: 'Only a delegated task has a parent chat.' }),
+              )
+            return Effect.succeed({ address, parent: false })
+          }
+          if (chat !== PARENT_CHAT_ALIAS && chat !== delegation.parentTaskId) return Effect.fail(onlyParent())
+          return Effect.succeed({
+            address: { chat: delegation.parentTaskId, conversation: delegation.parentConversationId },
+            parent: true,
+          })
+        }
+
+        /**
+         * The hop of a message this Run sends: one past the highest hop among the chat messages that reached it (the one
+         * that started it and any steered into its turn), or 1. Progress reports alone never raise it; an exchange does.
+         */
         const nextHop = Effect.fn('ChatMessageService.nextHop')(function* (caller: DelegationCallerScope) {
           const page = yield* store
             .readConversationPage(caller.conversationId, 0, READ_PAGE, undefined, { direction: 'backward' })
             .pipe(Effect.mapError(storeFailure))
-          const started = page.items.find(item => item.event.runId === caller.runId && item.userMessage)?.userMessage
-          return started?.origin === 'chat' && started.chatSender ? started.chatSender.hop + 1 : 1
+          let received = 0
+          for (const item of page.items) {
+            if (item.event.runId !== caller.runId) continue
+            const message = item.userMessage
+            if (message?.origin === 'chat' && message.chatSender) received = Math.max(received, message.chatSender.hop)
+            if (item.event.kind === 'steerRecorded') {
+              const steered = decodeSteerSender(item.event.data)
+              if (Option.isSome(steered)) received = Math.max(received, steered.value.chatSender.hop)
+            }
+          }
+          return received + 1
         })
+
+        const hopLimit = () =>
+          new ChatMessageError({
+            code: 'hop-limit',
+            message: `This run was started by a chain of ${CHAT_MESSAGE_MAX_HOPS} chat messages, the most allowed. Answer in this chat; the user can continue the exchange.`,
+          })
 
         const readDetail = Effect.fn('ChatMessageService.readDetail')(function* (taskId: TaskId) {
           return yield* store.readTaskDetail(taskId).pipe(Effect.mapError(storeFailure))
@@ -330,13 +397,15 @@ export class ChatMessageService extends Context.Service<
         const resolve = Effect.fn('ChatMessageService.resolve')(function* (
           address: ChatAddress,
           purpose: 'read' | 'send',
+          /** A Delegated Task reporting to its parent: the side-chat and delegated-chat refusals do not apply. */
+          toParent = false,
         ) {
           const taskId = address.chat.trim() as TaskId
           if (!taskId) return yield* notFound()
           const detail = yield* readDetail(taskId)
           if (yield* isCoachProject(detail.task.projectId)) return yield* notFound()
           const snapshot = yield* store.readTaskSnapshot(taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
-          if (purpose === 'send') {
+          if (purpose === 'send' && !toParent) {
             if (snapshot.task.sideChat)
               return yield* new ChatMessageError({
                 code: 'invalid-request',
@@ -401,7 +470,8 @@ export class ChatMessageService extends Context.Service<
             readonly limit: number
           },
         ) {
-          yield* liveCaller(caller)
+          const { delegation } = yield* liveCaller(caller)
+          if (delegation) return yield* onlyParent()
           const projects: Array<{ readonly id: ProjectId; readonly name: string }> = []
           if (query.allProjects) {
             let cursor: string | undefined
@@ -466,8 +536,8 @@ export class ChatMessageService extends Context.Service<
           caller: DelegationCallerScope,
           query: ChatAddress & { readonly limit: number; readonly before?: number | undefined },
         ) {
-          yield* liveCaller(caller)
-          const target = yield* resolve(query, 'read')
+          const { delegation } = yield* liveCaller(caller)
+          const target = yield* resolve((yield* addressFor(query, delegation)).address, 'read')
           const { messages, more } = yield* messagesOf(target.summary.conversation, query.before)
           const kept = messages.slice(-query.limit)
           const oldest = kept[0]
@@ -526,7 +596,8 @@ export class ChatMessageService extends Context.Service<
           caller: DelegationCallerScope,
           request: SendChatMessageRequest,
         ) {
-          const callerSnapshot = yield* liveCaller(caller)
+          const { snapshot: callerSnapshot, delegation } = yield* liveCaller(caller)
+          const { address, parent } = yield* addressFor(request, delegation)
           if (
             request.chat.trim() === caller.taskId &&
             (request.conversation ?? caller.conversationId) === caller.conversationId
@@ -536,12 +607,8 @@ export class ChatMessageService extends Context.Service<
               message: 'That is this chat. Continue the work in this turn instead of messaging yourself.',
             })
           const hop = yield* nextHop(caller)
-          if (hop > CHAT_MESSAGE_MAX_HOPS)
-            return yield* new ChatMessageError({
-              code: 'hop-limit',
-              message: `This run was started by a chain of ${CHAT_MESSAGE_MAX_HOPS} chat messages, the most allowed. Answer in this chat; the user can continue the exchange.`,
-            })
-          const target = yield* resolve(request, 'send')
+          if (hop > CHAT_MESSAGE_MAX_HOPS) return yield* hopLimit()
+          const target = yield* resolve(address, 'send', parent)
           const { snapshot, summary } = target
           const contexts = new Map((snapshot.runContexts ?? []).map(context => [context.runId, context]))
           const targetContext = [...snapshot.runs]
@@ -568,6 +635,8 @@ export class ChatMessageService extends Context.Service<
             runId: caller.runId,
             title: senderTitle.slice(0, 200),
             hop,
+            // A Delegated Task's report names its Delegation, so the parent sees which delegate is talking.
+            ...(parent && delegation ? { delegation: { id: delegation.id, from: 'delegate' as const } } : {}),
           }
           const prompt = chatMessagePrompt(sender, request.message)
           const key = yield* ids.derivedKey(
@@ -622,6 +691,8 @@ export class ChatMessageService extends Context.Service<
                   : new ChatMessageError({ code: 'unavailable', message: 'The message could not be delivered.' }),
               ),
             )
+          // A queued message commits no execution event, so a wait on that chat is woken here.
+          yield* signalTask(summary.chat)
           const after = yield* store.readTaskSnapshot(summary.chat, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           const queued = (after.queuedFollowUps ?? []).find(item => item.commandId === queueCommandId)
           const activity = chatActivity(after, summary.conversation)
@@ -629,38 +700,174 @@ export class ChatMessageService extends Context.Service<
           return result(queued.held ? 'held' : 'queued', activity)
         })
 
+        const deliveryFailure = (error: unknown) =>
+          error instanceof WorkspaceStoreError && error.code === 'command-conflict'
+            ? new ChatMessageError({ code: 'conflict', message: 'This client request id was used with other input.' })
+            : new ChatMessageError({
+                code: 'unavailable',
+                message:
+                  error instanceof UnsupportedAgentOperation
+                    ? 'This connection cannot take a message while the delegated task runs.'
+                    : 'The message could not be delivered.',
+              })
+
+        const sendToDelegate = Effect.fn('ChatMessageService.sendToDelegate')(function* (
+          caller: DelegationCallerScope,
+          record: DelegationRecord,
+          request: DelegateMessageRequest,
+        ) {
+          const hop = yield* nextHop(caller)
+          if (hop > CHAT_MESSAGE_MAX_HOPS) return yield* hopLimit()
+          const detail = yield* readDetail(caller.taskId)
+          const title = detail.conversations.find(item => item.id === caller.conversationId)?.title || detail.task.title
+          const sender: ChatMessageSender = {
+            taskId: caller.taskId,
+            conversationId: caller.conversationId,
+            runId: caller.runId,
+            title: title.slice(0, 200),
+            hop,
+            delegation: { id: record.id, from: 'parent' },
+          }
+          const prompt = chatMessagePrompt(sender, request.message)
+          const snapshot = yield* store
+            .readTaskSnapshot(record.childTaskId, RUN_SCAN)
+            .pipe(Effect.mapError(storeFailure))
+          const run = snapshot.runs.find(item => item.id === record.childRunId)
+          if (run?.status === 'running' && run.sessionId && options.ownerEpoch !== undefined) {
+            const sessions = yield* store
+              .listNativeAgentSessions(record.childTaskId, { limit: 50 })
+              .pipe(Effect.mapError(storeFailure))
+            const session = sessions.items.find(item => item.id === run.sessionId)
+            // Only a session that declares it cannot steer queues; one that declares nothing is steered, as before.
+            if (session?.capabilities?.steer.support !== 'unsupported') {
+              yield* execution
+                .steer({
+                  commandId: `delegation-steer:${request.key}`,
+                  issuedAt: yield* now,
+                  runId: run.id,
+                  ownerEpoch: options.ownerEpoch,
+                  generation: run.generation,
+                  message: prompt,
+                  chatSender: sender,
+                })
+                .pipe(Effect.mapError(deliveryFailure))
+              return 'steered' as const
+            }
+          }
+          // The message waits for the child's turn to end; the Delegation's next child Run carries it (ADR 0054).
+          const commandId = `delegation-message:${request.key}`
+          yield* execution
+            .enqueueFollowUp({
+              commandId,
+              issuedAt: yield* now,
+              taskId: record.childTaskId,
+              conversationId: record.childConversationId,
+              prompt,
+              accessMode:
+                ACCESS_MODE_RANK[record.accessMode] <= ACCESS_MODE_RANK[caller.accessMode]
+                  ? record.accessMode
+                  : caller.accessMode,
+              origin: 'chat',
+              chatSender: sender,
+            })
+            .pipe(Effect.mapError(deliveryFailure))
+          yield* signalTask(record.childTaskId)
+          const after = yield* store.readTaskSnapshot(record.childTaskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
+          const queued = (after.queuedFollowUps ?? []).find(item => item.commandId === commandId)
+          return !queued ? ('started' as const) : queued.held ? ('held' as const) : ('queued' as const)
+        })
+
+        /**
+         * Chat messages the agent of `senderTaskId` sent into a Conversation, oldest first: delivered, steered into a
+         * turn, or still queued (with the queue entry, so a reader can take it).
+         */
+        const messagesFrom = Effect.fn('ChatMessageService.messagesFrom')(function* (
+          conversationId: ConversationId,
+          senderTaskId: TaskId,
+        ) {
+          const page = yield* store
+            .readConversationPage(conversationId, 0, READ_PAGE, undefined, { direction: 'backward' })
+            .pipe(Effect.mapError(storeFailure))
+          const found: Array<{ readonly text: string; readonly at: string; readonly queued?: string }> = []
+          for (const item of page.items) {
+            const message = item.userMessage
+            if (message?.origin === 'chat' && message.chatSender?.taskId === senderTaskId)
+              found.push({ text: chatMessageBody(message.content), at: message.createdAt })
+            if (item.event.kind !== 'steerRecorded') continue
+            const steered = decodeSteerSender(item.event.data)
+            if (Option.isSome(steered) && steered.value.chatSender.taskId === senderTaskId)
+              found.push({ text: chatMessageBody(steered.value.message), at: item.event.occurredAt })
+          }
+          let afterPosition = 0
+          while (true) {
+            const queue = yield* store
+              .listQueuedFollowUps(conversationId, { afterPosition, limit: 50 })
+              .pipe(Effect.mapError(storeFailure))
+            for (const queued of queue.items)
+              if (queued.origin === 'chat' && queued.chatSender?.taskId === senderTaskId)
+                found.push({ text: chatMessageBody(queued.prompt), at: queued.issuedAt, queued: queued.commandId })
+            if (queue.nextAfterPosition === null) break
+            afterPosition = queue.nextAfterPosition
+          }
+          return found.sort((left, right) => left.at.localeCompare(right.at))
+        })
+
         const wait = Effect.fn('ChatMessageService.wait')(function* (
           caller: DelegationCallerScope,
           request: ChatAddress & { readonly timeoutMs: number },
         ) {
-          yield* liveCaller(caller)
-          const target = yield* resolve(request, 'read')
+          const { delegation } = yield* liveCaller(caller)
+          const target = yield* resolve((yield* addressFor(request, delegation)).address, 'read')
           const conversationId = target.summary.conversation
           const taskId = target.summary.chat
+          // A parent chat and its Delegated Task answer each other with messages of their own (ADR 0054), so their wait
+          // also ends when the other side messaged the caller after the caller's latest message to it.
+          const paired =
+            delegation?.parentTaskId === taskId || target.detail.delegatedFrom?.parentTaskId === caller.taskId
+          const asked = paired ? ((yield* messagesFrom(conversationId, caller.taskId)).at(-1)?.at ?? '') : ''
+          const answer = paired
+            ? Effect.map(messagesFrom(caller.conversationId, taskId), found =>
+                found.filter(message => message.at > asked).at(-1),
+              )
+            : Effect.succeed(undefined)
           const deadline = (yield* Clock.currentTimeMillis) + Math.min(request.timeoutMs, CHAT_WAIT_MAX_MS)
           let activity = target.summary.activity
-          while (activity === 'running' || activity === 'queued') {
+          let incoming = yield* answer
+          while (!incoming && (activity === 'running' || activity === 'queued')) {
             const remaining = deadline - (yield* Clock.currentTimeMillis)
             if (remaining <= 0) break
             // The signal is registered before the chat is read, so an event committed in between still wakes the wait.
             const signal = yield* Deferred.make<undefined>()
             yield* register(taskId, signal)
+            if (paired) yield* register(caller.taskId, signal)
             activity = yield* Effect.gen(function* () {
               const snapshot = yield* store.readTaskSnapshot(taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
               const current = chatActivity(snapshot, conversationId)
-              if (current !== 'running' && current !== 'queued') return current
+              incoming = yield* answer
+              if (incoming || (current !== 'running' && current !== 'queued')) return current
               // Woken by the chat's own event, the loop reads it again; on timeout the deadline ends the loop.
               yield* Deferred.await(signal).pipe(Effect.timeoutOption(remaining))
               return current
-            }).pipe(Effect.ensuring(unregister(taskId, signal)))
+            }).pipe(Effect.ensuring(Effect.andThen(unregister(taskId, signal), unregister(caller.taskId, signal))))
+          }
+          if (incoming) {
+            // A message still queued for the caller is read here, so it does not start another turn later.
+            if (incoming.queued !== undefined)
+              yield* execution.cancelQueuedFollowUp(caller.conversationId, incoming.queued).pipe(Effect.ignore)
+            return {
+              ...target.summary,
+              activity,
+              timedOut: false,
+              reply: boundedMessage({ role: 'agent', from: target.summary.title, text: incoming.text }),
+            } satisfies ChatWaitResult
           }
           const timedOut = activity === 'running' || activity === 'queued'
           const { messages } = yield* messagesOf(conversationId)
           // The answer is what the chat said after the caller's latest message; before that, it answered someone else.
-          const asked = messages.findLastIndex(
+          const askedIndex = messages.findLastIndex(
             message => message.role === 'user' && message.senderTaskId === caller.taskId,
           )
-          const last = messages.slice(asked + 1).findLast(message => message.role === 'agent')
+          const last = messages.slice(askedIndex + 1).findLast(message => message.role === 'agent')
           return {
             ...target.summary,
             activity,
@@ -674,6 +881,7 @@ export class ChatMessageService extends Context.Service<
           list,
           read,
           send,
+          sendToDelegate,
           wait,
           observe: event => signalTask(event.taskId),
           runFinished: claim => signalTask(claim.taskId),
