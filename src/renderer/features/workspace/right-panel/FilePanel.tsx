@@ -1,31 +1,11 @@
-import {
-  Check,
-  Code2,
-  Copy,
-  Download,
-  ExternalLink,
-  Eye,
-  FolderOpen,
-  FolderTree,
-  MoreHorizontal,
-  Save,
-  WrapText,
-} from 'lucide-react'
+import { Code2, Eye, FolderTree, WrapText } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 
 import { RefreshFailedNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { LoadingRegion, SkeletonCode, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/renderer/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
-import type { CheckoutEditor } from '@/shared/rpc/checkout-navigation.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
@@ -34,10 +14,12 @@ import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotati
 import { ExplorerPane } from './ExplorerPane.js'
 import { renderedFileKind } from './file-preview-kind.js'
 import { extendedFilePreviewKind } from './file-previews/preview-types.js'
+import { FileActionsMenu } from './FileActionsMenu.js'
 import { FileBreadcrumbs } from './FileBreadcrumbs.js'
 import { FileExplorer } from './FileExplorer.js'
 import { ImageFilePreview, MediaFilePreview, RenderedTextPreview } from './FilePreviews.js'
 import { InspectionNotice } from './inspection-ui.js'
+import { OpenInEditorButton } from './OpenInEditorButton.js'
 import { ReviewCodeSurface } from './ReviewCodeSurface.js'
 import { useCheckoutFileContent } from './use-checkout-inspection.js'
 import { useFileEditSession } from './use-file-edit-session.js'
@@ -46,13 +28,6 @@ import { usePanelBoolean } from './use-panel-preference.js'
 const ExtendedFilePreview = lazy(() =>
   import('./file-previews/ExtendedFilePreview.js').then(module => ({ default: module.ExtendedFilePreview })),
 )
-
-const EDITORS: readonly { readonly value: CheckoutEditor; readonly label: string }[] = [
-  { value: 'vscode', label: 'VS Code' },
-  { value: 'cursor', label: 'Cursor' },
-  { value: 'vscodium', label: 'VSCodium' },
-  { value: 'system', label: 'Default app' },
-]
 
 export interface FilesTabProps {
   readonly scope: CheckoutScope
@@ -137,6 +112,8 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
   const [dismissedReveal, setDismissedReveal] = useState<number | null>(null)
   const revealLine = props.revealLine === dismissedReveal ? null : props.revealLine
   const showRendered = rendered && revealLine == null
+  // An editor opens at the line the panel was asked to reveal.
+  const openPosition = revealLine == null ? {} : { line: revealLine }
 
   async function download(): Promise<void> {
     if (!path) return
@@ -179,15 +156,19 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
               }
               className={`mx-1 size-1.5 shrink-0 rounded-full ${edit.dirty ? 'bg-warning' : 'bg-transparent'}`}
             />
-            <FileAction
-              label={`Open file in ${EDITORS.find(item => item.value === navigation.editor)?.label ?? 'editor'}`}
-              disabled={navigation.pending}
-              onClick={() => {
-                void navigation.open()
+            <OpenInEditorButton
+              picker={navigation.editors}
+              pending={navigation.pending}
+              onOpen={editor => {
+                void navigation.open(editor, openPosition)
               }}
-            >
-              <ExternalLink />
-            </FileAction>
+              onReveal={() => {
+                void navigation.reveal()
+              }}
+              onCopyPath={() => {
+                void navigator.clipboard.writeText(path)
+              }}
+            />
             {renderedKind && (
               <FileAction
                 label={showRendered ? 'Show source' : 'Show rendered preview'}
@@ -205,61 +186,27 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
                 <WrapText />
               </FileAction>
             )}
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label="File actions" />}>
-                <MoreHorizontal />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {EDITORS.map(editor => (
-                  <DropdownMenuItem
-                    key={editor.value}
-                    onClick={() => {
-                      void navigation.open(editor.value)
-                    }}
-                  >
-                    <span className="size-4">{navigation.editor === editor.value && <Check />}</span>Open in{' '}
-                    {editor.label}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => {
-                    void navigation.reveal()
-                  }}
-                >
-                  <FolderOpen />
-                  Reveal in file manager
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    void navigator.clipboard.writeText(path)
-                  }}
-                >
-                  <Copy />
-                  Copy file path
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => props.onReferencePath(path)}>Add to chat</DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    void download()
-                  }}
-                  disabled={navigation.pending}
-                >
-                  <Download />
-                  Download file
-                </DropdownMenuItem>
-                {edit.writable && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      void edit.save()
-                    }}
-                  >
-                    <Save />
-                    Save file
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <FileActionsMenu
+              picker={navigation.editors}
+              pending={navigation.pending}
+              writable={edit.writable}
+              onOpen={editor => {
+                void navigation.open(editor, openPosition)
+              }}
+              onReveal={() => {
+                void navigation.reveal()
+              }}
+              onCopyPath={() => {
+                void navigator.clipboard.writeText(path)
+              }}
+              onReference={() => props.onReferencePath(path)}
+              onDownload={() => {
+                void download()
+              }}
+              onSave={() => {
+                void edit.save()
+              }}
+            />
             {props.onToggleExplorer && (
               <FileAction
                 label={props.explorer ? 'Hide file tree' : 'Show file tree'}

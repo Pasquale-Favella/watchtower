@@ -3,6 +3,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 
+import { type ExternalEditorError, ExternalEditors } from '@/core/ports/external-editors.js'
 import {
   entryMetadata,
   regularFileSize,
@@ -10,12 +11,12 @@ import {
 } from '@/infrastructure/workspace/checkout-inspector-paths.js'
 import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import {
-  type CheckoutEditor,
   CheckoutNavigationError,
   checkoutNavigationMessages,
   CheckoutNavigationRpcGroup,
 } from '@/shared/rpc/checkout-navigation.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
+import type { EditorPosition, ExternalEditorId } from '@/shared/schemas/external-editors.js'
 
 export interface CheckoutNavigationNative {
   readonly openPath: (absolute: string) => Promise<string>
@@ -101,15 +102,33 @@ const guard = rpcBoundary({
   unexpected: () => failure('failed'),
 }).effect
 
-export function checkoutEditorUri(editor: Exclude<CheckoutEditor, 'system'>, absolute: string): string {
-  const schemes = { vscode: 'vscode', cursor: 'cursor', vscodium: 'vscodium' } as const
+/** Editors that register a `<scheme>://file/<path>` handler, the fallback when detection did not find their executable. */
+const EDITOR_URL_SCHEMES: Partial<Record<ExternalEditorId, string>> = {
+  vscode: 'vscode',
+  'vscode-insiders': 'vscode-insiders',
+  cursor: 'cursor',
+  windsurf: 'windsurf',
+  vscodium: 'vscodium',
+}
+
+export function checkoutEditorUri(scheme: string, absolute: string, position: EditorPosition = {}): string {
   const normalized = absolute.replaceAll('\\', '/')
   const encoded = normalized
     .split('/')
     .map((segment, index) => (index === 0 && /^[A-Za-z]:$/.test(segment) ? segment : encodeURIComponent(segment)))
     .join('/')
-  return `${schemes[editor]}://file${encoded.startsWith('/') ? encoded : `/${encoded}`}`
+  const suffix = position.line === undefined ? '' : `:${position.line}:${position.column ?? 1}`
+  return `${scheme}://file${encoded.startsWith('/') ? encoded : `/${encoded}`}${suffix}`
 }
+
+const editorFailure = (error: ExternalEditorError): CheckoutNavigationError =>
+  failure(
+    error.code === 'not-installed'
+      ? 'editor-not-installed'
+      : error.code === 'unsupported-path'
+        ? 'unsupported-path'
+        : 'failed',
+  )
 
 export function checkoutNavigationHandlers<R = never>(options: {
   readonly resolveCheckoutPath: (scope: CheckoutScope) => Effect.Effect<string, unknown, R>
@@ -166,7 +185,10 @@ export function checkoutNavigationHandlers<R = never>(options: {
       guard(
         Effect.gen(function* () {
           const { absolute, directory } = yield* file(request)
-          const editor = request.editor ?? 'vscode'
+          const editors = yield* ExternalEditors
+          const position = { line: request.line, column: request.column }
+          const editor = request.editor ?? (yield* editors.list())[0]?.id
+          if (editor === undefined) return yield* failure('choose-editor')
           if (editor === 'system') {
             if (!directory && !DOCUMENT_EXTENSIONS.has(extname(absolute).toLowerCase()))
               return yield* failure('choose-editor')
@@ -175,11 +197,22 @@ export function checkoutNavigationHandlers<R = never>(options: {
               catch: () => failure('failed'),
             })
             if (result) return yield* failure('failed')
-          } else
-            yield* Effect.tryPromise({
-              try: () => adapter.openExternal(checkoutEditorUri(editor, absolute)),
-              catch: () => failure('failed'),
-            })
+            return
+          }
+          const opened = editors.open(editor, { path: absolute, ...position }).pipe(Effect.mapError(editorFailure))
+          const scheme = EDITOR_URL_SCHEMES[editor]
+          if (scheme === undefined) return yield* opened
+          // An editor that registers a URL handler still opens when its executable sits outside the known places.
+          yield* opened.pipe(
+            Effect.catchIf(
+              error => error.code === 'editor-not-installed',
+              () =>
+                Effect.tryPromise({
+                  try: () => adapter.openExternal(checkoutEditorUri(scheme, absolute, position)),
+                  catch: () => failure('failed'),
+                }),
+            ),
+          )
         }),
       ),
     'checkout:revealFile': request =>

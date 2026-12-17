@@ -47,6 +47,7 @@ import { HarnessSetupActivity } from '@/infrastructure/agent-harnesses/harness-a
 import { refreshHarnessPath } from '@/infrastructure/agent-harnesses/refresh-path.js'
 import { HarnessSnapshot } from '@/infrastructure/agent-harnesses/snapshot.js'
 import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { ExternalEditorsLive } from '@/infrastructure/external-editors/external-editors-live.js'
 import { CheckoutBranchesLive } from '@/infrastructure/filesystem/checkout-branches.js'
 import { CheckoutResolverLive } from '@/infrastructure/filesystem/checkout-resolver.js'
 import { ProjectProvisionerLive } from '@/infrastructure/filesystem/project-provisioner.js'
@@ -108,6 +109,7 @@ import { checkoutActionsHandlers } from '@/platform/electron/main/rpc/checkout-a
 import { checkoutInspectionHandlers } from '@/platform/electron/main/rpc/checkout-inspection-handlers.js'
 import { checkoutNavigationHandlers } from '@/platform/electron/main/rpc/checkout-navigation-handlers.js'
 import { registerElectronRpc, type RpcWindowRole } from '@/platform/electron/main/rpc/electron.js'
+import { externalEditorsHandlers } from '@/platform/electron/main/rpc/external-editors-handlers.js'
 import { analyticsHandlers, configHandlers } from '@/platform/electron/main/rpc/handlers.js'
 import { harnessAuthHandlers } from '@/platform/electron/main/rpc/harness-auth-handlers.js'
 import { harnessInstallHandlers } from '@/platform/electron/main/rpc/harness-install-handlers.js'
@@ -394,6 +396,7 @@ const workspaceLayer = Layer.merge(WorkspaceProjectSetupLive, WorktreeCheckouts.
       CheckoutBranchesLive,
       checkoutInspectionWorkerLayer(join(__dirname, 'checkout-worker.js')),
       CheckoutActionsLive,
+      ExternalEditorsLive,
       WorkspaceDevicesLive,
       WorkspacePullRequestsLive.pipe(
         Layer.provide(ForgePullRequestAdaptersLive.pipe(Layer.provide(FetchHttpClient.layer))),
@@ -478,6 +481,7 @@ const appHandlers = Layer.mergeAll(
   workspaceCheckoutInspectionHandlers,
   checkoutActionsHandlers({ resolveCheckoutPath: resolveGitCheckoutPath }),
   checkoutNavigationHandlers({ resolveCheckoutPath: resolveRegisteredCheckoutPath }),
+  externalEditorsHandlers,
   workspaceDeviceHandlers(),
   // CommandRunner and the Node platform come from the main graph, so its overrides apply here too.
   sourceControlHandlers,
