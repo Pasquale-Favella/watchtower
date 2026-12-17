@@ -18,7 +18,6 @@ import {
 } from '@/shared/schemas/workspace-preview.js'
 
 import type { BrowserDiagnostics, BrowserDiagnosticsPage } from './browser-diagnostics.js'
-import { agentMayOpen, urlOrigin } from './browser-url-policy.js'
 
 export interface WorkspacePreviewView {
   readonly nativeView: unknown
@@ -57,9 +56,6 @@ export interface WorkspacePreviewAdapter {
   readonly createView: (projectId?: string) => WorkspacePreviewView
 }
 
-/** Who asked for a navigation: the person at the panel, or an agent through its browser tools. */
-export type WorkspacePreviewInitiator = 'user' | 'agent'
-
 interface BrowserTab {
   readonly host: WorkspacePreviewWindow
   readonly view: WorkspacePreviewView
@@ -69,8 +65,6 @@ interface BrowserTab {
   loadGeneration: number
   controlGeneration: number
   agentOwner: string | null
-  /** Origins the user opened in this tab; agents may address them too. */
-  readonly userOrigins: Set<string>
   readonly operations: Set<AbortController>
   pickController?: AbortController
   resetAfterPick?: boolean
@@ -108,11 +102,7 @@ export class WorkspacePreviewManager {
 
   constructor(private readonly adapter: WorkspacePreviewAdapter) {}
 
-  open(
-    host: WorkspacePreviewWindow,
-    request: WorkspacePreviewOpen,
-    initiator: WorkspacePreviewInitiator = 'user',
-  ): WorkspacePreviewState {
+  open(host: WorkspacePreviewWindow, request: WorkspacePreviewOpen): WorkspacePreviewState {
     if (request.url && normalizeWorkspacePreviewUrl(request.url) !== request.url) throw failure('invalid-request')
     const existing = this.tabs.get(key(host, request))
     if (existing) return existing.state
@@ -126,7 +116,6 @@ export class WorkspacePreviewManager {
       loadGeneration: 0,
       controlGeneration: 0,
       agentOwner: null,
-      userOrigins: new Set(),
       operations: new Set(),
       state: {
         ownerKey: request.ownerKey,
@@ -173,35 +162,17 @@ export class WorkspacePreviewManager {
     this.tabs.set(key(host, request), tab)
     host.attach(view)
     view.setVisible(false)
-    if (request.url) {
-      if (initiator === 'user') this.trustOrigin(tab, request.url)
-      this.load(tab, request.url)
-    }
+    if (request.url) this.load(tab, request.url)
     this.publish(tab)
     return tab.state
   }
 
-  navigate(
-    host: WorkspacePreviewWindow,
-    request: WorkspacePreviewNavigate,
-    initiator: WorkspacePreviewInitiator = 'user',
-  ): WorkspacePreviewState {
+  navigate(host: WorkspacePreviewWindow, request: WorkspacePreviewNavigate): WorkspacePreviewState {
     const tab = this.require(host, request)
     const url = normalizeWorkspacePreviewUrl(request.url)
     if (!url) throw failure('invalid-request')
-    if (initiator === 'user') this.trustOrigin(tab, url)
     this.load(tab, url)
     return tab.state
-  }
-
-  /** Whether an agent of this Task may open `url`: a loopback address, or an origin the user opened in its tabs. */
-  agentMayOpen(taskId: string, url: string): boolean {
-    const binding = this.bindings.get(taskId)
-    const origins = new Set<string>()
-    if (binding)
-      for (const state of this.list(binding.host, binding.ownerKey))
-        for (const origin of this.tabs.get(key(binding.host, state))?.userOrigins ?? []) origins.add(origin)
-    return agentMayOpen(url, origins)
   }
 
   /** Console output and failed requests of an agent-readable tab, after `since`. */
@@ -550,11 +521,6 @@ export class WorkspacePreviewManager {
     const tab = this.tabs.get(key(host, ref))
     if (!tab) throw failure('not-found')
     return tab
-  }
-
-  private trustOrigin(tab: BrowserTab, url: string): void {
-    const origin = urlOrigin(url)
-    if (origin) tab.userOrigins.add(origin)
   }
 
   private publish(tab: BrowserTab): void {

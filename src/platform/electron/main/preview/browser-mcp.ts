@@ -21,11 +21,8 @@ import type { WorkspacePreviewManager, WorkspacePreviewWindow } from './preview-
 
 const tools = [
   ['preview_status', 'List browser tabs for this Task.'],
-  [
-    'preview_open',
-    'Open a page. Reuses your available tab unless reuseExistingTab=false. Opens localhost and 127.0.0.1 addresses, or sites the user opened in this chat.',
-  ],
-  ['preview_navigate', 'Navigate a browser tab to a URL, with the same address rule as preview_open.'],
+  ['preview_open', 'Open a page. Reuses your available tab unless reuseExistingTab=false.'],
+  ['preview_navigate', 'Navigate a browser tab to a URL.'],
   ['preview_close', 'Close a browser tab.'],
   [
     'preview_snapshot',
@@ -84,9 +81,6 @@ export class BrowserToolError extends Schema.TaggedError<BrowserToolError>()('Br
 function browserError(message: string): BrowserToolError {
   return new BrowserToolError({ message })
 }
-
-const ADDRESS_REFUSED =
-  'Agents open localhost and 127.0.0.1 addresses, or sites the user opened in this chat. Ask the user to open this site in the browser panel first.'
 
 /** Resolve symlinks as well as lexical traversal before handing files to Chromium. */
 export async function checkoutBrowserFiles(workspacePath: string, files: readonly string[]): Promise<string[]> {
@@ -228,7 +222,6 @@ async function runBrowserTool(
   if (name === 'preview_open') {
     const url = input.url === undefined ? undefined : normalizeWorkspacePreviewUrl(input.url)
     if (url === null) throw browserError('Enter an HTTP or HTTPS URL.')
-    if (url && !manager.agentMayOpen(context.taskId, url)) throw browserError(ADDRESS_REFUSED)
     let tabId = input.tabId
     if (!tabId && input.reuseExistingTab !== false) {
       const existing = manager.agentTabs(context.taskId, context.sessionId)
@@ -236,16 +229,17 @@ async function runBrowserTool(
     }
     if (tabId) {
       const target = manager.agentTab(context.taskId, context.sessionId, tabId, true)
-      if (url) manager.navigate(target.host, { ...target.ref, url }, 'agent')
+      if (url) manager.navigate(target.host, { ...target.ref, url })
       const tab = manager.list(binding.host, binding.ownerKey).find(item => item.tabId === tabId)
       return tab ? tabSummary(tab) : null
     }
     tabId = randomUUID()
-    const state = manager.open(
-      binding.host,
-      { ownerKey: binding.ownerKey, tabId, projectId: context.projectId, ...(url ? { url } : {}) },
-      'agent',
-    )
+    const state = manager.open(binding.host, {
+      ownerKey: binding.ownerKey,
+      tabId,
+      projectId: context.projectId,
+      ...(url ? { url } : {}),
+    })
     manager.agentTab(context.taskId, context.sessionId, tabId, true)
     return tabSummary(state)
   }
@@ -257,8 +251,7 @@ async function runBrowserTool(
     }
     const url = normalizeWorkspacePreviewUrl(input.url ?? '')
     if (!url) throw browserError('Enter an HTTP or HTTPS URL.')
-    if (!manager.agentMayOpen(context.taskId, url)) throw browserError(ADDRESS_REFUSED)
-    manager.navigate(target.host, { ...target.ref, url }, 'agent')
+    await manager.navigate(target.host, { ...target.ref, url })
     return { url }
   }
   const operation = name === 'preview_act' ? input.action : operationFor[name]

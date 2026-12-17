@@ -2,7 +2,6 @@ import * as Schema from 'effect/Schema'
 import { describe, expect, it } from 'vitest'
 
 import { createBrowserDiagnostics } from '../src/platform/electron/main/preview/browser-diagnostics.js'
-import { agentMayOpen, isLoopbackUrl } from '../src/platform/electron/main/preview/browser-url-policy.js'
 import { workspaceBrowserToolInputSchemas } from '../src/shared/schemas/workspace-browser.js'
 
 describe('browser diagnostics buffer', () => {
@@ -39,29 +38,6 @@ describe('browser diagnostics buffer', () => {
     const [entry] = logs.read().entries
     expect(entry?.text).toHaveLength(800)
     expect(entry?.source).toHaveLength(500)
-  })
-})
-
-describe('agent address policy', () => {
-  it('treats only loopback hosts as local', () => {
-    for (const url of [
-      'http://localhost:5173/',
-      'http://app.localhost/',
-      'http://127.0.0.1:3000/x',
-      'http://127.4.5.6/',
-      'http://[::1]:8080/',
-    ])
-      expect(isLoopbackUrl(url)).toBe(true)
-    for (const url of ['https://example.com/', 'http://localhost.example.com/', 'http://10.0.0.2/', 'not a url'])
-      expect(isLoopbackUrl(url)).toBe(false)
-  })
-
-  it('lets an agent open loopback addresses and origins the user opened', () => {
-    const trusted = new Set(['https://docs.example.com'])
-    expect(agentMayOpen('http://localhost:3000/', new Set())).toBe(true)
-    expect(agentMayOpen('https://docs.example.com/guide?q=1', trusted)).toBe(true)
-    expect(agentMayOpen('http://docs.example.com/', trusted)).toBe(false)
-    expect(agentMayOpen('https://example.com/', trusted)).toBe(false)
   })
 })
 

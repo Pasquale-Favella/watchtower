@@ -435,35 +435,36 @@ describe('task-scoped browser MCP endpoint', () => {
     }
   })
 
-  it('opens loopback addresses and sites the user opened, and refuses other addresses', async () => {
+  it('opens any HTTP(S) address and refuses other schemes', async () => {
     const { manager, host, views } = makeHarness()
     const { scope, browserMcp } = await openMcpEndpoint(manager, host)
     const { client, transport } = mcpClient(browserMcp.url, browserMcp.token)
     await client.connect(transport)
     try {
-      const refused = await client.callTool(
-        { name: 'preview_open', arguments: { url: 'https://example.com/' } },
-        CallToolResultSchema,
-      )
-      expect(refused.isError).toBe(true)
-      expect(textContent(refused)).toContain('Ask the user to open this site')
+      for (const url of ['file:///C:/private.txt', 'javascript:alert(1)', 'data:text/html,hi']) {
+        const refused = await client.callTool({ name: 'preview_open', arguments: { url } }, CallToolResultSchema)
+        expect(refused.isError).toBe(true)
+        expect(textContent(refused)).toContain('Enter an HTTP or HTTPS URL.')
+      }
       expect(views).toHaveLength(0)
 
-      manager.bind(host, 'task-browser', context.taskId)
-      manager.open(host, { ownerKey: 'task-browser', tabId: 'user-tab', url: 'https://example.com/docs' })
-      const allowed = await client.callTool(
-        { name: 'preview_open', arguments: { url: 'https://example.com/pricing', reuseExistingTab: false } },
+      const opened = await client.callTool(
+        { name: 'preview_open', arguments: { url: 'https://example.com/pricing' } },
         CallToolResultSchema,
       )
-      expect(allowed.isError).not.toBe(true)
-      const tab = JSON.parse(textContent(allowed)) as { tabId: string }
-
-      const elsewhere = await client.callTool(
-        { name: 'preview_navigate', arguments: { tabId: tab.tabId, url: 'https://attacker.test/?q=secret' } },
+      expect(opened.isError).not.toBe(true)
+      const tab = JSON.parse(textContent(opened)) as { tabId: string }
+      const navigated = await client.callTool(
+        { name: 'preview_navigate', arguments: { tabId: tab.tabId, url: 'https://docs.example.org/' } },
         CallToolResultSchema,
       )
-      expect(elsewhere.isError).toBe(true)
-      expect(views.at(-1)?.loads).toEqual(['https://example.com/pricing'])
+      expect(navigated.isError).not.toBe(true)
+      const privileged = await client.callTool(
+        { name: 'preview_navigate', arguments: { tabId: tab.tabId, url: 'file:///C:/private.txt' } },
+        CallToolResultSchema,
+      )
+      expect(privileged.isError).toBe(true)
+      expect(views[0]?.loads).toEqual(['https://example.com/pricing', 'https://docs.example.org/'])
     } finally {
       await client.close()
       await closeScope(scope)

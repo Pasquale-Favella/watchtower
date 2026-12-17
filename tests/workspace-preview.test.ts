@@ -322,21 +322,6 @@ describe('workspace browser ownership and layout', () => {
     await manager.releaseAgent('task-1', 'session-1')
     expect(states.at(-1)).toMatchObject({ agentActive: false, agentPaused: true })
   })
-  it('lets agents address loopback pages and origins the user opened, not their own navigations', () => {
-    const { manager, host } = harness()
-    manager.bind(host, ref.ownerKey, 'task-1')
-    expect(manager.agentMayOpen('task-1', 'https://example.com/')).toBe(false)
-    manager.open(host, { ...ref, url: 'https://example.com/a' })
-    manager.navigate(host, { ...ref, url: 'https://docs.example.org/' })
-    manager.open(host, { ...other, url: 'https://agent.example.net/' }, 'agent')
-    manager.navigate(host, { ...other, url: 'https://agent.example.io/' }, 'agent')
-    expect(manager.agentMayOpen('task-1', 'https://example.com/b')).toBe(true)
-    expect(manager.agentMayOpen('task-1', 'https://docs.example.org/x')).toBe(true)
-    expect(manager.agentMayOpen('task-1', 'https://agent.example.net/')).toBe(false)
-    expect(manager.agentMayOpen('task-1', 'https://agent.example.io/')).toBe(false)
-    expect(manager.agentMayOpen('task-1', 'http://127.0.0.1:8080/')).toBe(true)
-    expect(manager.agentMayOpen('task-2', 'https://example.com/')).toBe(false)
-  })
   it('fits browser bounds to the actual window contents', () => {
     expect(
       fitWorkspacePreviewBounds({ x: 2000, y: 900, width: 500, height: 500 }, { width: 1200, height: 800 }),

@@ -60,8 +60,8 @@ async function inspectBrowser(frame) {
       if (result.isError) throw new Error(`${name}: ${JSON.stringify(result.content)}`)
       return result
     }
-    const refused = await client.callTool({ name: 'preview_open', arguments: { url: 'https://example.com/' } })
-    if (!refused.isError) throw new Error('preview_open: an address the user never opened was not refused')
+    const refused = await client.callTool({ name: 'preview_open', arguments: { url: 'file:///C:/private.txt' } })
+    if (!refused.isError) throw new Error('preview_open: a non-HTTP(S) address was not refused')
     const opened = await call('preview_open', { url })
     const tabId = JSON.parse(opened.content[0].text).tabId
     await call('preview_wait_for', { tabId, selector: '#name' })
