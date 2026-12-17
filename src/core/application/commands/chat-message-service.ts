@@ -7,18 +7,30 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
-import type { DelegationCallerScope } from '@/core/application/commands/delegation-service.js'
+import { type DelegationCallerScope, matchesModelSearch } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService } from '@/core/application/commands/execution-service.js'
+import { queuedHeadDisposition } from '@/core/application/execution/queued-follow-up.js'
+import {
+  NO_PROJECT_NAME,
+  type OpenTargetConnection,
+  type OpenTargetProject,
+  resolveOpenTargetProject,
+  resolveOpenTargetRun,
+} from '@/core/domain/chats/open-target.js'
 import { ACCESS_MODE_RANK, narrowChildAccessMode } from '@/core/domain/delegation/access-narrowing.js'
 import { agentDriverAccessModes, UnsupportedAgentOperation } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { IdGenerator } from '@/core/ports/id-generator.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { chatLinkHref, chatLinkLabel } from '@/shared/chat-links.js'
-import { chatMessageBody, chatMessagePrompt } from '@/shared/chat-message-text.js'
+import { chatMessageBody, chatMessagePrompt, chatOpenPrompt } from '@/shared/chat-message-text.js'
+import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 import {
   CHAT_MESSAGE_MAX_HOPS,
+  CHAT_OPEN_MAX_DEPTH,
+  CHAT_OPEN_MAX_PER_RUN,
   CHAT_READ_MESSAGE_MAX_CHARS,
+  CHAT_TITLE_MAX_CHARS,
   CHAT_WAIT_MAX_MS,
   type ChatActivity,
   type ChatDelivery,
@@ -27,7 +39,7 @@ import {
 } from '@/shared/schemas/chat-messages.js'
 import type { AgentAccessMode, AgentRunStatus } from '@/shared/schemas/execution.js'
 import { agentDriverEventSchema, DEFAULT_AGENT_ACCESS_MODE } from '@/shared/schemas/execution.js'
-import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
+import type { AgentRunId, ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 import type {
   WorkspaceExecutionEvent,
   WorkspaceSnapshot,
@@ -91,9 +103,59 @@ export interface ChatWaitResult extends ChatSummary {
   readonly next?: string | undefined
 }
 
+/** Normalized `chat_open` request. Every choice is optional and defaults to the opener's (ADR 0057). */
+export interface OpenChatRequest {
+  readonly message: string
+  readonly title?: string | undefined
+  readonly project?: string | undefined
+  readonly connection?: string | undefined
+  readonly model?: string | undefined
+  readonly effort?: string | undefined
+  readonly accessMode?: AgentAccessMode | undefined
+  readonly reportBack?: boolean | undefined
+  readonly clientRequestId?: string | undefined
+}
+
+export interface ChatOpenResult extends ChatSummary {
+  /** `existing` when a retry with the same client request id found the chat its first call opened. */
+  readonly delivery: 'started' | 'existing'
+  readonly accessMode: AgentAccessMode
+  readonly connection: string
+  readonly model?: string | undefined
+  readonly effort?: string | undefined
+  readonly next: string
+}
+
+/** What `chat_open` can target from the calling Run, and what an omitted choice inherits. */
+export interface ChatOpenCapabilities {
+  readonly accessMode: AgentAccessMode
+  readonly current: {
+    readonly project: string
+    readonly connection: string
+    readonly model?: string | undefined
+    readonly effort?: string | undefined
+  }
+  readonly projects: ReadonlyArray<{ readonly id: string; readonly name: string; readonly current: boolean }>
+  readonly connections: ReadonlyArray<{
+    readonly connectionId: string
+    readonly label: string
+    readonly accessModes: ReadonlyArray<AgentAccessMode>
+    readonly models: ReadonlyArray<{
+      readonly id: string
+      readonly label: string
+      readonly modes?: ReadonlyArray<{ readonly id: string }> | undefined
+    }>
+    readonly modelCount: number
+    readonly modelsKnown: boolean
+  }>
+  readonly opensLeft: number
+}
+
 export interface ChatMessageServiceOptions {
   /** The execution owner epoch, needed to steer a running chat. Absent means messages always queue. */
   readonly ownerEpoch?: number | undefined
+  /** Connections a chat opened by `chat_open` may run on, with their cached model catalogs. Absent means none. */
+  readonly loadConnections?: (() => Effect.Effect<ReadonlyArray<OpenTargetConnection>>) | undefined
 }
 
 const LIVE_CALLER_STATUSES: ReadonlyArray<AgentRunStatus> = ['starting', 'running', 'awaitingInput']
@@ -107,6 +169,12 @@ const NEXT_SENT =
 const NEXT_HELD =
   "The chat's last run did not finish, so the message waits until the user resumes that chat. Do not resend it."
 const NEXT_WAIT = 'Still working. Call chat_wait again only if this turn needs the reply; otherwise end your turn.'
+const NEXT_OPENED =
+  'The chat runs on its own and the user can follow it from its link. Read it with chat_read or chat_wait only if this turn needs it.'
+const NEXT_OPENED_REPORT =
+  'Its agent messages this chat with its result when done, which starts a turn here. Do not poll; continue other work or end your turn.'
+const PROJECT_SCAN_MAX = 500
+const CONNECTION_SCAN_MAX = 64
 
 const storeFailure = (error: WorkspaceStoreError) =>
   error.code === 'not-found'
@@ -131,6 +199,17 @@ export function chatActivity(snapshot: WorkspaceSnapshot, conversationId: Conver
   if (latest?.status === 'queued') return 'queued'
   const queued = (snapshot.queuedFollowUps ?? []).some(item => item.conversationId === conversationId && !item.held)
   return queued ? 'queued' : 'idle'
+}
+
+/** The status of the newest Run in one Conversation, or undefined when it has none in the snapshot. */
+export function latestRunStatus(
+  snapshot: WorkspaceSnapshot,
+  conversationId: ConversationId,
+): AgentRunStatus | undefined {
+  const contexts = new Map((snapshot.runContexts ?? []).map(context => [context.runId, context]))
+  return snapshot.runs
+    .filter(run => contexts.get(run.id)?.conversationId === conversationId)
+    .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))[0]?.status
 }
 
 interface TranscriptMessage {
@@ -226,6 +305,16 @@ export class ChatMessageService extends Context.Service<
       caller: DelegationCallerScope,
       request: ChatAddress & { readonly timeoutMs: number },
     ) => Effect.Effect<ChatWaitResult, ChatMessageError>
+    /** Opens a new top-level chat with a first message from the calling chat's agent and starts its first Run. */
+    readonly open: (
+      caller: DelegationCallerScope,
+      request: OpenChatRequest,
+    ) => Effect.Effect<ChatOpenResult, ChatMessageError>
+    /** Projects, connections, models and efforts `open` accepts, and what an omitted choice inherits. */
+    readonly capabilities: (
+      caller: DelegationCallerScope,
+      search?: string | undefined,
+    ) => Effect.Effect<ChatOpenCapabilities, ChatMessageError>
     /** Every committed execution event. A waiter on the event's Task re-reads that chat; nothing else is read. */
     readonly observe: (event: WorkspaceExecutionEvent) => Effect.Effect<void>
     /** A Run left its worker, including a launch that failed before any event; waiters on its Task re-read it. */
@@ -478,6 +567,78 @@ export class ChatMessageService extends Context.Service<
           } satisfies ChatTranscript
         })
 
+        /** The calling Run's own connection, model, effort and checkout, which an omitted choice inherits. */
+        const openerContext = (snapshot: WorkspaceSnapshot, runId: AgentRunId) => {
+          const context = snapshot.runContexts?.find(item => item.runId === runId)
+          if (!context)
+            return Effect.fail(new ChatMessageError({ code: 'caller-not-active', message: 'This run is not active.' }))
+          return Effect.succeed(context)
+        }
+
+        /** Whether a Conversation has no history and nothing queued: a chat created but never sent to. */
+        const neverRan = Effect.fn('ChatMessageService.neverRan')(function* (
+          snapshot: WorkspaceSnapshot,
+          conversationId: ConversationId,
+        ) {
+          if ((snapshot.queuedFollowUps ?? []).some(item => item.conversationId === conversationId)) return false
+          const history = yield* store.readConversationPage(conversationId, 0, 1).pipe(Effect.mapError(storeFailure))
+          return history.items.length === 0
+        })
+
+        /**
+         * Starts the first Run of a chat that never ran, with a chat message as its prompt. False when a first Run
+         * started meanwhile (the user sent the chat's first message), so the message queues behind it instead.
+         */
+        const startFirstRun = Effect.fn('ChatMessageService.startFirstRun')(function* (input: {
+          readonly caller: DelegationCallerScope
+          readonly detail: WorkspaceTaskDetail
+          readonly conversationId: ConversationId
+          readonly runId: AgentRunId
+          readonly key: string
+          readonly prompt: string
+          readonly accessMode: AgentAccessMode
+          readonly sender: ChatMessageSender
+        }) {
+          const callerSnapshot = yield* store
+            .readTaskSnapshot(input.caller.taskId, RUN_SCAN)
+            .pipe(Effect.mapError(storeFailure))
+          const context = yield* openerContext(callerSnapshot, input.caller.runId)
+          const conversation = yield* findConversation(input.detail, input.conversationId)
+          const project = yield* store.getProject(input.detail.task.projectId).pipe(Effect.mapError(storeFailure))
+          return yield* execution
+            .start({
+              commandId: `chat-message-start:${input.key}`,
+              issuedAt: yield* now,
+              runId: input.runId,
+              taskId: input.detail.task.id,
+              conversationId: input.conversationId,
+              checkoutId: conversation?.inheritedCheckoutId ?? project.mainCheckout.id,
+              provisionalAgentSessionId: `chat-message-session:${input.key}`,
+              generation: 1,
+              driverId: context.driverId,
+              connectionId: context.connectionId,
+              prompt: input.prompt,
+              attachments: [],
+              modelId: context.modelId ?? null,
+              modeId: context.modeId ?? null,
+              accessMode: input.accessMode,
+              nativeSessionId: null,
+              retryOfRunId: null,
+              origin: 'chat',
+              chatSender: input.sender,
+            })
+            .pipe(
+              Effect.as(true),
+              Effect.catch(error =>
+                error instanceof WorkspaceStoreError && error.code === 'admission-conflict'
+                  ? Effect.succeed(false)
+                  : Effect.fail(
+                      new ChatMessageError({ code: 'unavailable', message: 'The message could not be delivered.' }),
+                    ),
+              ),
+            )
+        })
+
         /** Steers the target's running Run. Null when nothing runs there or the driver cannot take a steer. */
         const steer = Effect.fn('ChatMessageService.steer')(function* (
           snapshot: WorkspaceSnapshot,
@@ -575,6 +736,7 @@ export class ChatMessageService extends Context.Service<
           )
           const steerCommandId = `chat-steer:${key}`
           const queueCommandId = `chat-message:${key}`
+          const firstRunId = `chat-message-run:${key}` as AgentRunId
           const result = (delivery: ChatDelivery, activity: ChatActivity): ChatSendResult => ({
             ...summary,
             activity,
@@ -589,6 +751,27 @@ export class ChatMessageService extends Context.Service<
               .listSteerIntents(summary.chat, { limit: 50 })
               .pipe(Effect.mapError(storeFailure))
             if (steers.items.some(item => item.commandId === steerCommandId)) return result('steered', 'running')
+            if (snapshot.runs.some(run => run.id === firstRunId))
+              return result('started', chatActivity(snapshot, summary.conversation))
+          }
+
+          // A chat that has never run has no earlier Run for its queue to follow, so the message starts its first
+          // Run, on the sender's connection, model and effort, as a chat the user starts would.
+          if (!targetContext && (yield* neverRan(snapshot, summary.conversation))) {
+            const started = yield* startFirstRun({
+              caller,
+              detail: target.detail,
+              conversationId: summary.conversation,
+              runId: firstRunId,
+              key,
+              prompt,
+              accessMode: narrowing.mode,
+              sender,
+            })
+            if (started) {
+              const after = yield* store.readTaskSnapshot(summary.chat, RUN_SCAN).pipe(Effect.mapError(storeFailure))
+              return result('started', chatActivity(after, summary.conversation))
+            }
           }
 
           if (request.mode !== 'queue') {
@@ -626,7 +809,10 @@ export class ChatMessageService extends Context.Service<
           const queued = (after.queuedFollowUps ?? []).find(item => item.commandId === queueCommandId)
           const activity = chatActivity(after, summary.conversation)
           if (!queued) return result('started', activity)
-          return result(queued.held ? 'held' : 'queued', activity)
+          // The pump holds the queue behind a Run that did not complete; it may not have done so yet, so the sender
+          // reads the same rule here instead of the row's held flag alone.
+          const held = queued.held || queuedHeadDisposition(latestRunStatus(after, summary.conversation)) === 'hold'
+          return result(held ? 'held' : 'queued', activity)
         })
 
         const wait = Effect.fn('ChatMessageService.wait')(function* (
@@ -670,11 +856,260 @@ export class ChatMessageService extends Context.Service<
           } satisfies ChatWaitResult
         })
 
+        /** Every Project but Coach, archived ones included so a refusal can say why. */
+        const allProjects = Effect.fn('ChatMessageService.allProjects')(function* () {
+          const projects: Array<OpenTargetProject> = []
+          let cursor: string | undefined
+          do {
+            const page = yield* store
+              .listProjects({ limit: 50, ...(cursor ? { afterId: cursor } : {}) })
+              .pipe(Effect.mapError(storeFailure))
+            for (const project of page.items) if (!project.isCoach) projects.push(project)
+            cursor = page.nextAfterId ?? undefined
+          } while (cursor && projects.length < PROJECT_SCAN_MAX)
+          return projects
+        })
+
+        const loadConnections = () =>
+          (options.loadConnections?.() ?? Effect.succeed([])).pipe(
+            Effect.map(connections => connections.slice(0, CONNECTION_SCAN_MAX)),
+          )
+
+        /** How deep a chat this Run opens sits: one past the calling chat's own opening, or 1. */
+        const openingDepth = Effect.fn('ChatMessageService.openingDepth')(function* (caller: DelegationCallerScope) {
+          const detail = yield* readDetail(caller.taskId)
+          return { detail, depth: (detail.openedFrom?.depth ?? 0) + 1 }
+        })
+
+        const capabilities = Effect.fn('ChatMessageService.capabilities')(function* (
+          caller: DelegationCallerScope,
+          search?: string,
+        ) {
+          const snapshot = yield* liveCaller(caller)
+          const context = yield* openerContext(snapshot, caller.runId)
+          const { detail, depth } = yield* openingDepth(caller)
+          const projects = (yield* allProjects()).filter(project => !project.archivedAt)
+          const connections: Array<ChatOpenCapabilities['connections'][number]> = []
+          for (const connection of yield* loadConnections()) {
+            const catalog = connection.models ?? []
+            const matching = search?.trim()
+              ? catalog.filter(model => matchesModelSearch(model, connection.label, search))
+              : catalog
+            connections.push({
+              connectionId: connection.id,
+              label: connection.label,
+              accessModes: yield* accessModesOf(connection.driverId),
+              models: matching.slice(0, CONNECTION_SCAN_MAX),
+              modelCount: matching.length,
+              modelsKnown: catalog.length > 0,
+            })
+          }
+          const opened = (detail.openedChats ?? []).filter(chat => chat.runId === caller.runId).length
+          return {
+            accessMode: caller.accessMode,
+            current: {
+              project: caller.projectId,
+              connection: context.connectionId,
+              ...(context.modelId ? { model: context.modelId } : {}),
+              ...(context.modeId ? { effort: context.modeId } : {}),
+            },
+            projects: projects.map(project => ({
+              id: project.id,
+              name: project.isScratch ? NO_PROJECT_NAME : project.name,
+              current: project.id === caller.projectId,
+            })),
+            connections,
+            opensLeft:
+              depth > CHAT_OPEN_MAX_DEPTH || snapshot.task.sideChat ? 0 : Math.max(0, CHAT_OPEN_MAX_PER_RUN - opened),
+          } satisfies ChatOpenCapabilities
+        })
+
+        const openFailure = (error: WorkspaceStoreError) => {
+          switch (error.code) {
+            case 'admission-conflict':
+              return new ChatMessageError({
+                code: 'open-limit',
+                message: `This run already opened ${CHAT_OPEN_MAX_PER_RUN} chats, the most one run may open. Use chat_send to reach one of them.`,
+              })
+            case 'not-found':
+            case 'invalid-transition':
+              return new ChatMessageError({ code: 'caller-not-active', message: 'This run is not active.' })
+            case 'membership-conflict':
+              return new ChatMessageError({
+                code: 'invalid-request',
+                message: 'This chat cannot open chats, or that project cannot hold one.',
+              })
+            case 'command-conflict':
+              return new ChatMessageError({
+                code: 'conflict',
+                message: 'This client request id was used with other input.',
+              })
+            default:
+              return new ChatMessageError({ code: 'unavailable', message: 'Chats are unavailable right now.' })
+          }
+        }
+
+        const open = Effect.fn('ChatMessageService.open')(function* (
+          caller: DelegationCallerScope,
+          request: OpenChatRequest,
+        ) {
+          const callerSnapshot = yield* liveCaller(caller)
+          if (callerSnapshot.task.sideChat)
+            return yield* new ChatMessageError({
+              code: 'invalid-request',
+              message: 'A side chat cannot open chats. Ask in its parent chat.',
+            })
+          const hop = yield* nextHop(caller)
+          if (hop > CHAT_MESSAGE_MAX_HOPS)
+            return yield* new ChatMessageError({
+              code: 'hop-limit',
+              message: `This run was started by a chain of ${CHAT_MESSAGE_MAX_HOPS} chat messages, the most allowed. Answer in this chat; the user can continue the exchange.`,
+            })
+          const { detail: callerDetail, depth } = yield* openingDepth(caller)
+          if (depth > CHAT_OPEN_MAX_DEPTH)
+            return yield* new ChatMessageError({
+              code: 'open-limit',
+              message: `This chat was opened by a chain of ${CHAT_OPEN_MAX_DEPTH} chats, the deepest allowed. Do the work here, or ask the user to open a chat.`,
+            })
+          const context = yield* openerContext(callerSnapshot, caller.runId)
+
+          const projectChoice = resolveOpenTargetProject({
+            projects: yield* allProjects(),
+            openerProjectId: caller.projectId,
+            requested: request.project,
+          })
+          if (projectChoice.outcome === 'refused')
+            return yield* new ChatMessageError({ code: projectChoice.code, message: projectChoice.message })
+          const runChoice = resolveOpenTargetRun({
+            connections: yield* loadConnections(),
+            opener: {
+              connectionId: context.connectionId,
+              driverId: context.driverId,
+              modelId: context.modelId ?? null,
+              modeId: context.modeId ?? null,
+            },
+            requested: { connection: request.connection, model: request.model, effort: request.effort },
+          })
+          if (runChoice.outcome === 'refused')
+            return yield* new ChatMessageError({ code: runChoice.code, message: runChoice.message })
+          const narrowing = narrowChildAccessMode({
+            parent: caller.accessMode,
+            requested: request.accessMode,
+            supported: yield* accessModesOf(runChoice.driverId),
+          })
+          if (narrowing.outcome === 'refused')
+            return yield* new ChatMessageError(
+              narrowing.code === 'access-escalation-denied'
+                ? {
+                    code: 'access-escalation-denied',
+                    message: `A chat you open cannot run with ${request.accessMode ?? caller.accessMode}, which is broader than this run's ${caller.accessMode}.`,
+                  }
+                : { code: 'invalid-request', message: narrowing.message },
+            )
+
+          // A chat in this project shares this chat's checkout; in another project it starts where a new chat there
+          // would: its main checkout, or a folder of its own for a chat without a project.
+          const project = projectChoice.project
+          const target = yield* store.getProject(project.id as ProjectId).pipe(Effect.mapError(storeFailure))
+          const checkoutId = projectChoice.sameAsOpener ? context.checkoutId : target.mainCheckout.id
+
+          const key = yield* ids.derivedKey(
+            `${caller.runId}:open:${request.clientRequestId ?? (yield* ids.randomUuid)}`,
+          )
+          const taskId = `task-${key}` as TaskId
+          const conversationId = `conv-${key}` as ConversationId
+          const runId = `run-${key}` as AgentRunId
+          const createdAt = yield* now
+          const title =
+            (request.title ?? taskTitleFromPrompt(request.message)).slice(0, CHAT_TITLE_MAX_CHARS).trim() || 'New chat'
+          const receipt = yield* store
+            .createTask({
+              commandId: `chat-open:${key}`,
+              task: { id: taskId, projectId: project.id as ProjectId, title, description: '', createdAt },
+              conversation: {
+                id: conversationId,
+                title,
+                createdAt,
+                ...(projectChoice.sameAsOpener ? { inheritedCheckoutId: context.checkoutId } : {}),
+              },
+              openedBy: {
+                taskId: caller.taskId,
+                conversationId: caller.conversationId,
+                runId: caller.runId,
+                depth,
+                limits: { maxDepth: CHAT_OPEN_MAX_DEPTH, maxPerRun: CHAT_OPEN_MAX_PER_RUN },
+              },
+            })
+            .pipe(Effect.mapError(openFailure))
+
+          const senderTitle =
+            callerDetail.conversations.find(item => item.id === caller.conversationId)?.title ||
+            callerSnapshot.task.title
+          const sender: ChatMessageSender = {
+            taskId: caller.taskId,
+            conversationId: caller.conversationId,
+            runId: caller.runId,
+            title: senderTitle.slice(0, 200),
+            hop,
+          }
+          const link = chatLink(title, taskId, conversationId)
+          yield* execution
+            .start({
+              commandId: `chat-open-run:${key}`,
+              issuedAt: createdAt,
+              runId,
+              taskId,
+              conversationId,
+              checkoutId,
+              provisionalAgentSessionId: `chat-open-session:${key}`,
+              generation: 1,
+              driverId: runChoice.driverId,
+              connectionId: runChoice.connectionId,
+              prompt: chatOpenPrompt(sender, request.message, request.reportBack === true),
+              attachments: [],
+              modelId: runChoice.modelId,
+              modeId: runChoice.modeId,
+              accessMode: narrowing.mode,
+              nativeSessionId: null,
+              retryOfRunId: null,
+              origin: 'chat',
+              chatSender: sender,
+            })
+            .pipe(
+              Effect.mapError(
+                () =>
+                  new ChatMessageError({
+                    code: 'unavailable',
+                    message: request.clientRequestId
+                      ? `The chat ${link} was opened, but its first run could not start. Call chat_open again with the same clientRequestId to retry.`
+                      : `The chat ${link} was opened, but its first run could not start. The user can send its first message from that chat.`,
+                  }),
+              ),
+            )
+          const after = yield* store.readTaskSnapshot(taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
+          return {
+            chat: taskId,
+            conversation: conversationId,
+            title,
+            project: project.isScratch ? NO_PROJECT_NAME : project.name,
+            link,
+            activity: chatActivity(after, conversationId),
+            delivery: receipt.replayed ? 'existing' : 'started',
+            accessMode: narrowing.mode,
+            connection: runChoice.connectionId,
+            ...(runChoice.modelId ? { model: runChoice.modelId } : {}),
+            ...(runChoice.modeId ? { effort: runChoice.modeId } : {}),
+            next: request.reportBack ? NEXT_OPENED_REPORT : NEXT_OPENED,
+          } satisfies ChatOpenResult
+        })
+
         return ChatMessageService.of({
           list,
           read,
           send,
           wait,
+          open,
+          capabilities,
           observe: event => signalTask(event.taskId),
           runFinished: claim => signalTask(claim.taskId),
         })

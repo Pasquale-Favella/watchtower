@@ -24,6 +24,7 @@ import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { acquireOrchestratorMcp } from '@/platform/electron/main/orchestrator/orchestrator-mcp.js'
+import { chatToolCapabilitiesInputSchema, chatToolOpenInputSchema } from '@/shared/schemas/chat-tools.js'
 import {
   delegationToolCancelInputSchema,
   delegationToolCapabilitiesInputSchema,
@@ -237,6 +238,8 @@ describe('orchestrator MCP endpoint over the real delegation service', () => {
       'chat_read',
       'chat_send',
       'chat_wait',
+      'chat_capabilities',
+      'chat_open',
     ])
     const byName = new Map(listed.tools.map(tool => [tool.name, tool]))
     expect(byName.get('delegation_capabilities')?.inputSchema).toEqual(
@@ -247,6 +250,8 @@ describe('orchestrator MCP endpoint over the real delegation service', () => {
     expect(byName.get('delegation_read')?.inputSchema).toEqual(expectedSchema(delegationToolReadInputSchema))
     expect(byName.get('delegation_send')?.inputSchema).toEqual(expectedSchema(delegationToolSendInputSchema))
     expect(byName.get('delegation_cancel')?.inputSchema).toEqual(expectedSchema(delegationToolCancelInputSchema))
+    expect(byName.get('chat_open')?.inputSchema).toEqual(expectedSchema(chatToolOpenInputSchema))
+    expect(byName.get('chat_capabilities')?.inputSchema).toEqual(expectedSchema(chatToolCapabilitiesInputSchema))
   }, 30_000)
 
   it('reports connections and unlimited delegation through delegation_capabilities', async () => {

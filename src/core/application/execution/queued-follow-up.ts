@@ -10,6 +10,19 @@ export const isActiveQueueRun = (status: string): boolean =>
   status === 'awaitingInput' ||
   status === 'interruptRequested'
 
+/** What the follow-up pump does with a Conversation's queued head, from the status of the Conversation's latest Run. */
+export type QueuedHeadDisposition =
+  /** No Run yet: the first one is still being started (its folder can be claimed after the enqueue), so wait for it. */
+  | 'awaitFirstRun'
+  /** A Run still owns the Conversation. */
+  | 'wait'
+  /** The last Run did not complete: the queue waits for the user (ADR 0044). */
+  | 'hold'
+  | 'promote'
+
+export const queuedHeadDisposition = (runStatus: string | null | undefined): QueuedHeadDisposition =>
+  !runStatus ? 'awaitFirstRun' : isActiveQueueRun(runStatus) ? 'wait' : runStatus === 'completed' ? 'promote' : 'hold'
+
 /**
  * The command that promotes a queued head, or null when the head cannot be promoted as it stands and must be held. The
  * head resumes the previous native session only when it targets the same checkout, driver and connection.

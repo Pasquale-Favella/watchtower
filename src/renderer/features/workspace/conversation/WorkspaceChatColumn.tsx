@@ -47,6 +47,7 @@ import {
   ChatHeaderToggles,
 } from './chat-header.js'
 import { ChatHeaderDetailsToggle, ChatHeaderPanelToggle, ChatHeaderTerminalToggle } from './chat-header-toggles.js'
+import { ChatOpenings, ChatOpeningsFrom, ChatOpeningsOpened } from './chat-openings.js'
 import { isDiffAvailable } from './diff-availability.js'
 import { WorkspaceConversation } from './WorkspaceConversation.js'
 
@@ -176,6 +177,8 @@ export function WorkspaceChatColumn({
 
   const nextConversationId = detailData.nextAfterConversationId
   const task = detailData.task
+  const openedFrom = detailData.openedFrom ?? null
+  const openedChats = detailData.openedChats ?? []
   const hasSeveral = detailData.totalConversations > 1
   const latestRun = conversation
     ? currentConversationRuns(snapshotData?.runs ?? [], snapshotData?.runContexts ?? [], conversation.id).sort(
@@ -225,6 +228,14 @@ export function WorkspaceChatColumn({
               className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
               style={!coach && detailsOpen && detailsMode === 'inline' ? CONVERSATION_DETAILS_LANE_STYLE : undefined}
             >
+              {!coach && (openedFrom || openedChats.length > 0) && (
+                <ChatOpenings>
+                  {openedFrom && (
+                    <ChatOpeningsFrom taskId={openedFrom.taskId} conversationId={openedFrom.conversationId} />
+                  )}
+                  <ChatOpeningsOpened chats={openedChats} />
+                </ChatOpenings>
+              )}
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden [&>section]:h-full">
                 {conversation ? (
                   <WorkspaceConversation

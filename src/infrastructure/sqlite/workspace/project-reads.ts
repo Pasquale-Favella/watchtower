@@ -21,6 +21,7 @@ import {
   storedData,
   type WorkspaceStoreContext,
 } from '@/infrastructure/sqlite/workspace/store-support.js'
+import { OPENED_CHATS_LISTED_MAX } from '@/shared/schemas/chat-messages.js'
 import type { AgentRun } from '@/shared/schemas/execution.js'
 import {
   projectIdSchema,
@@ -98,6 +99,19 @@ const delegatedFromRow = Schema.Struct({
   delegationId: Schema.String,
   parentTaskId: Schema.String,
   status: Schema.String,
+})
+const openedFromRow = Schema.Struct({
+  taskId: Schema.String,
+  conversationId: Schema.String,
+  runId: Schema.String,
+  depth: Schema.Number,
+})
+const openedChatRow = Schema.Struct({
+  taskId: Schema.String,
+  conversationId: Schema.String,
+  runId: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
 })
 const delegatedChildrenRow = Schema.Struct({
   total: Schema.Number,
@@ -396,6 +410,28 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
     Result: delegatedFromRow,
     execute: taskId =>
       sql`SELECT id AS "delegationId", parent_task_id AS "parentTaskId", status FROM workspace_delegation WHERE child_task_id = ${taskId}`,
+  })
+
+  const findOpenedFrom = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: openedFromRow,
+    execute: taskId => sql`
+      SELECT opener_task_id AS "taskId", opener_conversation_id AS "conversationId", opener_run_id AS "runId", depth
+      FROM workspace_chat_opening WHERE opened_task_id = ${taskId}
+    `,
+  })
+
+  const findOpenedChats = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: openedChatRow,
+    execute: taskId => sql`
+      SELECT o.opened_task_id AS "taskId", o.opened_conversation_id AS "conversationId", o.opener_run_id AS "runId",
+        json_extract(t.payload, '$.title') AS title, o.created_at AS "createdAt"
+      FROM workspace_chat_opening o JOIN workspace_task t ON t.id = o.opened_task_id
+      WHERE o.opener_task_id = ${taskId}
+      ORDER BY o.created_at DESC, o.opened_task_id DESC
+      LIMIT ${OPENED_CHATS_LISTED_MAX}
+    `,
   })
 
   const countDelegatedChildren = SqlSchema.findOne({
@@ -785,12 +821,16 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
               conversationsHaveMore = more.length > 0
             }
             const delegatedFrom = Option.getOrNull(yield* findDelegatedFrom(taskId))
+            const openedFrom = Option.getOrNull(yield* findOpenedFrom(taskId))
+            const openedChats = (yield* findOpenedChats(taskId)).map(chat => ({ ...chat, title: chat.title ?? '' }))
             return yield* decodeTaskDetail({
               task,
               conversations,
               totalConversations,
               nextAfterConversationId: conversationsHaveMore ? conversationCursor : null,
               delegatedFrom,
+              openedFrom,
+              ...(openedChats.length > 0 ? { openedChats } : {}),
             })
           }),
         )

@@ -216,7 +216,7 @@ idempotent. Native steering and request responses are not outbox effects: they a
 _Avoid_: job queue, task queue, event bus
 
 **Orchestration tools**:
-The in-app MCP tools an Agent Run uses to list delegation targets, start Delegated Tasks, read their status and cancel them, and to list, read, message and wait for other chats. The server is bound to one Agent Run by a bearer credential.
+The in-app MCP tools an Agent Run uses to list delegation targets, start Delegated Tasks, read their status and cancel them, and to list, read, message, wait for and open other chats. The server is bound to one Agent Run by a bearer credential.
 _Avoid_: agent tools, MCP tools
 
 **Chat link**:
@@ -230,6 +230,11 @@ A message one chat's agent sends to another top-level chat through the orchestra
 Conversation with its sender recorded, runs no broader than the sender's access, and does not wake the sender when
 answered (ADR 0051).
 _Avoid_: delegation, handoff, notification
+
+**Opened chat**:
+A top-level chat that another chat's agent opened with `chat_open`. It is a normal chat the user can open, read
+and continue, linked to the chat that opened it, and its first Run is a chat message from the opener (ADR 0057).
+_Avoid_: child chat, spawned thread, Delegated Task
 
 **Work Artifact**:
 An output of managed work, such as a patch, report or handoff package. It is
@@ -271,6 +276,7 @@ _Avoid_: realized savings, guaranteed savings
 - A parent Run can start any number of Delegated Tasks. Each starts in its own Conversation. Delegation depth is limited to 1.
 - A Delegated Task's Runs never exceed the access mode of the Run that started them.
 - A chat message's Run never exceeds the sender's access mode nor the target chat's last one. A chain of chat messages stops after 4 hops.
+- An opened chat runs no broader than its opener. A Run opens at most 4 chats, and a chat opened by an opened chat cannot open more.
 - Delegated Tasks are not listed in the sidebar; their parent's row stands for them. Archiving or restoring a Task does the same to its Delegated Tasks.
 - The README's platform claim (Windows | macOS | Linux) is the product
   promise; packaging config must never regress below it (ADR 0015).

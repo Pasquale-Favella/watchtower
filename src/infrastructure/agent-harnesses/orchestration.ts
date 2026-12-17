@@ -17,6 +17,7 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'chat_list',
   'chat_read',
   'chat_wait',
+  'chat_capabilities',
 ])
 
 /** Claude names MCP tools `mcp__<server>__<tool>`. */
@@ -98,6 +99,8 @@ const ORCHESTRATOR_TOOLS = [
   'chat_read',
   'chat_send',
   'chat_wait',
+  'chat_capabilities',
+  'chat_open',
 ] as const
 
 /**
