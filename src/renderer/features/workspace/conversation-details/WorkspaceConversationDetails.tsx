@@ -111,6 +111,8 @@ export function WorkspaceConversationDetails({
   const card = (
     <ContextMenu>
       <ContextMenuTrigger
+        // The card's text stays selectable: the trigger's default select-none is for menu-only areas.
+        className="select-auto"
         render={
           <div
             data-conversation-details-card
