@@ -13,18 +13,39 @@ const source = {
   viewport: { width: 800, height: 600 },
   interactiveElements: [{ ref: 'g1e1', tag: 'button', role: 'button', name: 'Save', selector: '#save', x: 10, y: 20 }],
   accessibilityTree: 'button "Save"',
-  console: [{ level: 'warning', text: 'A warning', timestamp: 123 }],
-  network: [{ url: 'https://example.test/data', method: 'GET', status: 200, failed: false }],
   dialog: null,
 }
 
 describe('compact browser snapshots', () => {
+  it('reports the screenshot size and the latest logs with diagnostics', () => {
+    const result = compactBrowserSnapshot(source, {
+      includeDiagnostics: true,
+      screenshot: { width: 390, height: 844 },
+      logs: {
+        cursor: 12,
+        omitted: 0,
+        entries: Array.from({ length: 12 }, (_, index) => ({
+          seq: index + 1,
+          kind: 'console' as const,
+          level: 'info' as const,
+          text: `line ${index + 1}`,
+          timestamp: index,
+        })),
+      },
+    })
+    expect(result.screenshot).toEqual({ width: 390, height: 844 })
+    expect(result.logs).toMatchObject({ cursor: 12 })
+    expect((result.logs as { entries: { seq: number }[] }).entries.map(entry => entry.seq)).toEqual([
+      5, 6, 7, 8, 9, 10, 11, 12,
+    ])
+  })
+
   it('sends one ref representation and excludes optional diagnostics and internal geometry by default', () => {
     const result = compactBrowserSnapshot(source)
     expect(result.interactiveElements).toEqual([{ ref: 'g1e1', tag: 'button', role: 'button', name: 'Save' }])
     expect(result).not.toHaveProperty('accessibilityTree')
-    expect(result).not.toHaveProperty('console')
-    expect(result).not.toHaveProperty('network')
+    expect(result).not.toHaveProperty('logs')
+    expect(result).not.toHaveProperty('screenshot')
   })
 
   it('keeps pending dialogs available without diagnostic opt-in', () => {
@@ -42,11 +63,23 @@ describe('compact browser snapshots', () => {
           role: 'button',
           name: '😀'.repeat(120),
         })),
-        console: Array.from({ length: 24 }, () => ({ level: 'error', text: '界'.repeat(800) })),
         accessibilityTree: '界'.repeat(20000),
       },
-      true,
-      'C:/artifacts/screenshot.png',
+      {
+        includeDiagnostics: true,
+        screenshotPath: 'C:/artifacts/screenshot.png',
+        logs: {
+          cursor: 24,
+          omitted: 0,
+          entries: Array.from({ length: 24 }, (_, index) => ({
+            seq: index + 1,
+            kind: 'console' as const,
+            level: 'error' as const,
+            text: '界'.repeat(800),
+            timestamp: index,
+          })),
+        },
+      },
     )
     const json = JSON.stringify(result)
     expect(Buffer.byteLength(json, 'utf8')).toBeLessThanOrEqual(MAX_BROWSER_SNAPSHOT_BYTES)

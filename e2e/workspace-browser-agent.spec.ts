@@ -49,10 +49,15 @@ for (const transport of ['http', 'stdio'] as const) {
         : `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${script.replaceAll("'", "'\\''")}' ${transport === 'stdio' ? '--stdio ' : ''}'${log.replaceAll("'", "'\\''")}' "$@"\n`,
     )
     if (process.platform !== 'win32') chmodSync(shim, 0o755)
-    const server = createServer((_request, response) => {
+    const server = createServer((request, response) => {
+      if (request.url !== '/') {
+        response.statusCode = 404
+        response.end()
+        return
+      }
       response.setHeader('Content-Type', 'text/html')
       response.end(
-        '<!doctype html><title>Agent browser fixture</title><label>Name<input id="name"></label><button id="greet" onclick="document.querySelector(\'#result\').textContent=\'Hello \'+document.querySelector(\'#name\').value">Greet</button><p id="result"></p>',
+        "<!doctype html><title>Agent browser fixture</title><label>Name<input id=\"name\"></label><button id=\"greet\" onclick=\"document.querySelector('#result').textContent='Hello '+document.querySelector('#name').value;console.warn('greeted');window.greeted=true\">Greet</button><p id=\"result\"></p><script>console.error('fixture boot error');fetch('/missing.json')</script>",
       )
     })
     await new Promise<void>(ready => server.listen(0, '127.0.0.1', ready))
@@ -96,7 +101,21 @@ for (const transport of ['http', 'stdio'] as const) {
               viewport: { width: 390, height: 844 },
             },
             evaluated: { value: { width: 390, dark: true } },
+            loadLogs: {
+              entries: expect.arrayContaining([
+                expect.objectContaining({ kind: 'console', level: 'error', text: 'fixture boot error' }),
+                expect.objectContaining({ kind: 'request', text: `GET 404 ${url}missing.json` }),
+              ]),
+            },
+            clickLogs: {
+              entries: expect.arrayContaining([expect.objectContaining({ kind: 'console', text: 'greeted' })]),
+            },
           })
+        const complete = entries().find(entry => entry.kind === 'browser-complete')
+        expect(complete).toMatchObject({
+          snapshot: { screenshot: { width: expect.any(Number), height: expect.any(Number) } },
+        })
+        expect(JSON.stringify(complete?.clickLogs)).not.toContain('fixture boot error')
       } catch (error) {
         throw new Error(`${(error as Error).message}\nBrowser agent log: ${JSON.stringify(entries())}`, {
           cause: error,
@@ -104,6 +123,14 @@ for (const transport of ['http', 'stdio'] as const) {
       }
       const panel = window.getByRole('complementary', { name: 'Right panel', exact: true })
       await expect(panel).toBeVisible()
+      const agentStatus = panel.getByRole('status').filter({ hasText: 'An agent is controlling this tab' })
+      await expect(agentStatus).toBeVisible()
+      await agentStatus.getByRole('button', { name: 'Stop agent', exact: true }).click()
+      const pausedStatus = panel.getByRole('status').filter({ hasText: 'Agent control is paused' })
+      await expect(pausedStatus).toBeVisible()
+      await pausedStatus.getByRole('button', { name: 'Let agent continue', exact: true }).click()
+      await expect(agentStatus).toBeVisible()
+      writeFileSync(`${log}.continue`, '')
       await expect(panel.getByRole('tab', { name: 'Agent browser fixture', exact: true })).toBeVisible()
       await expect(window.getByRole('textbox', { name: 'Browser address', exact: true })).toHaveValue(url)
       await expect
@@ -272,6 +299,7 @@ for (const transport of ['http', 'stdio'] as const) {
           }
         })
         .toBe(true)
+      await expect(panel.getByRole('status').filter({ hasText: 'An agent is controlling this tab' })).toHaveCount(0)
       await window.screenshot({ path: test.info().outputPath('agent-browser.png'), fullPage: true })
       expect(pageErrors).toEqual([])
     } finally {

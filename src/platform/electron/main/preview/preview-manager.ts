@@ -17,6 +17,9 @@ import {
   type WorkspacePreviewState,
 } from '@/shared/schemas/workspace-preview.js'
 
+import type { BrowserDiagnostics, BrowserDiagnosticsPage } from './browser-diagnostics.js'
+import { agentMayOpen, urlOrigin } from './browser-url-policy.js'
+
 export interface WorkspacePreviewView {
   readonly nativeView: unknown
   readonly loadURL: (url: string) => Promise<void>
@@ -39,6 +42,7 @@ export interface WorkspacePreviewView {
   readonly automate?:
     | ((operation: WorkspaceBrowserOperation, input: WorkspaceBrowserInput, signal?: AbortSignal) => Promise<unknown>)
     | undefined
+  readonly diagnostics?: BrowserDiagnostics['read'] | undefined
 }
 
 export interface WorkspacePreviewWindow {
@@ -49,8 +53,12 @@ export interface WorkspacePreviewWindow {
 }
 
 export interface WorkspacePreviewAdapter {
-  readonly createView: () => WorkspacePreviewView
+  /** A Project's pages share one persistent browser profile; pages without a Project share the default one. */
+  readonly createView: (projectId?: string) => WorkspacePreviewView
 }
+
+/** Who asked for a navigation: the person at the panel, or an agent through its browser tools. */
+export type WorkspacePreviewInitiator = 'user' | 'agent'
 
 interface BrowserTab {
   readonly host: WorkspacePreviewWindow
@@ -61,6 +69,8 @@ interface BrowserTab {
   loadGeneration: number
   controlGeneration: number
   agentOwner: string | null
+  /** Origins the user opened in this tab; agents may address them too. */
+  readonly userOrigins: Set<string>
   readonly operations: Set<AbortController>
   pickController?: AbortController
   resetAfterPick?: boolean
@@ -98,12 +108,16 @@ export class WorkspacePreviewManager {
 
   constructor(private readonly adapter: WorkspacePreviewAdapter) {}
 
-  open(host: WorkspacePreviewWindow, request: WorkspacePreviewOpen): WorkspacePreviewState {
+  open(
+    host: WorkspacePreviewWindow,
+    request: WorkspacePreviewOpen,
+    initiator: WorkspacePreviewInitiator = 'user',
+  ): WorkspacePreviewState {
     if (request.url && normalizeWorkspacePreviewUrl(request.url) !== request.url) throw failure('invalid-request')
     const existing = this.tabs.get(key(host, request))
     if (existing) return existing.state
     if (this.tabs.size >= MAX_BROWSER_TABS) throw failure('limit-reached')
-    const view = this.adapter.createView()
+    const view = this.adapter.createView(request.projectId)
     const tab: BrowserTab = {
       host,
       view,
@@ -112,12 +126,15 @@ export class WorkspacePreviewManager {
       loadGeneration: 0,
       controlGeneration: 0,
       agentOwner: null,
+      userOrigins: new Set(),
       operations: new Set(),
       state: {
-        ...request,
+        ownerKey: request.ownerKey,
+        tabId: request.tabId,
         ...view.snapshot(),
         error: null,
         agentPaused: false,
+        agentActive: false,
         visible: false,
         closed: false,
         popupUrl: null,
@@ -156,17 +173,49 @@ export class WorkspacePreviewManager {
     this.tabs.set(key(host, request), tab)
     host.attach(view)
     view.setVisible(false)
-    if (request.url) this.load(tab, request.url)
+    if (request.url) {
+      if (initiator === 'user') this.trustOrigin(tab, request.url)
+      this.load(tab, request.url)
+    }
     this.publish(tab)
     return tab.state
   }
 
-  navigate(host: WorkspacePreviewWindow, request: WorkspacePreviewNavigate): WorkspacePreviewState {
+  navigate(
+    host: WorkspacePreviewWindow,
+    request: WorkspacePreviewNavigate,
+    initiator: WorkspacePreviewInitiator = 'user',
+  ): WorkspacePreviewState {
     const tab = this.require(host, request)
     const url = normalizeWorkspacePreviewUrl(request.url)
     if (!url) throw failure('invalid-request')
+    if (initiator === 'user') this.trustOrigin(tab, url)
     this.load(tab, url)
     return tab.state
+  }
+
+  /** Whether an agent of this Task may open `url`: a loopback address, or an origin the user opened in its tabs. */
+  agentMayOpen(taskId: string, url: string): boolean {
+    const binding = this.bindings.get(taskId)
+    const origins = new Set<string>()
+    if (binding)
+      for (const state of this.list(binding.host, binding.ownerKey))
+        for (const origin of this.tabs.get(key(binding.host, state))?.userOrigins ?? []) origins.add(origin)
+    return agentMayOpen(url, origins)
+  }
+
+  /** Console output and failed requests of an agent-readable tab, after `since`. */
+  diagnostics(
+    taskId: string,
+    sessionId: string,
+    tabId?: string,
+    since?: number,
+    limit?: number,
+  ): BrowserDiagnosticsPage {
+    const target = this.agentTab(taskId, sessionId, tabId)
+    const tab = this.require(target.host, target.ref)
+    if (!tab.view.diagnostics) throw failure('unavailable')
+    return tab.view.diagnostics(since, limit)
   }
 
   async command(host: WorkspacePreviewWindow, request: WorkspacePreviewCommand): Promise<WorkspacePreviewState> {
@@ -421,6 +470,10 @@ export class WorkspacePreviewManager {
     if (mutate) {
       if (tab.agentOwner && tab.agentOwner !== sessionId) throw failure('agent-owned')
       tab.agentOwner = sessionId
+      if (!tab.state.agentActive) {
+        tab.state = { ...tab.state, agentActive: true }
+        this.publish(tab)
+      }
     }
     return { host: binding.host, ref: { ownerKey: binding.ownerKey, tabId: state.tabId } }
   }
@@ -459,6 +512,10 @@ export class WorkspacePreviewManager {
       owned.map(async state => {
         const tab = this.tabs.get(key(binding.host, state))
         if (!tab) return
+        if (tab.state.agentActive) {
+          tab.state = { ...tab.state, agentActive: false }
+          this.publish(tab)
+        }
         for (const controller of tab.operations) {
           if (controller !== tab.pickController) controller.abort()
         }
@@ -493,6 +550,11 @@ export class WorkspacePreviewManager {
     const tab = this.tabs.get(key(host, ref))
     if (!tab) throw failure('not-found')
     return tab
+  }
+
+  private trustOrigin(tab: BrowserTab, url: string): void {
+    const origin = urlOrigin(url)
+    if (origin) tab.userOrigins.add(origin)
   }
 
   private publish(tab: BrowserTab): void {

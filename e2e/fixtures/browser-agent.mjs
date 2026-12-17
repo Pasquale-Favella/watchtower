@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 import { URL } from 'node:url'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -59,9 +60,20 @@ async function inspectBrowser(frame) {
       if (result.isError) throw new Error(`${name}: ${JSON.stringify(result.content)}`)
       return result
     }
+    const refused = await client.callTool({ name: 'preview_open', arguments: { url: 'https://example.com/' } })
+    if (!refused.isError) throw new Error('preview_open: an address the user never opened was not refused')
     const opened = await call('preview_open', { url })
     const tabId = JSON.parse(opened.content[0].text).tabId
     await call('preview_wait_for', { tabId, selector: '#name' })
+    // Page events reach the log as they happen; read until the expected entry is there.
+    async function logsUntil(args, found) {
+      for (let attempt = 0; ; attempt += 1) {
+        const page = JSON.parse((await call('preview_logs', args)).content[0].text)
+        if (page.entries.some(found) || attempt >= 50) return page
+        await delay(100)
+      }
+    }
+    const loadLogs = await logsUntil({ tabId }, entry => entry.kind === 'request')
     const first = await call('preview_snapshot', { tabId })
     const snapshot = JSON.parse(first.content.find(item => item.type === 'text').text)
     const input = snapshot.interactiveElements.find(item => item.tag === 'input')
@@ -71,6 +83,9 @@ async function inspectBrowser(frame) {
       tabId,
       expression: 'document.querySelector("#result").textContent === "Hello Browser agent"',
     })
+    // The greet handler logs after the cursor taken once the page loaded; the load errors stay before it.
+    await call('preview_wait_for', { tabId, expression: 'window.greeted === true' })
+    const clickLogs = await logsUntil({ tabId, since: loadLogs.cursor }, entry => entry.text === 'greeted')
     await call('preview_resize', { tabId, width: 390, height: 844 })
     await call('preview_set_appearance', { tabId, colorScheme: 'dark' })
     const final = await call('preview_snapshot', { tabId, includeImage: true })
@@ -88,7 +103,12 @@ async function inspectBrowser(frame) {
       snapshot: JSON.parse(text),
       screenshot: Boolean(image?.data),
       evaluated: JSON.parse(evaluated.content[0].text),
+      loadLogs,
+      clickLogs,
     })
+    // Hold the run open until the test has seen and used the panel's agent indicator.
+    const released = `${logPath}.continue`
+    for (let waited = 0; !existsSync(released) && waited < 60_000; waited += 100) await delay(100)
     send({
       method: 'session/update',
       params: {

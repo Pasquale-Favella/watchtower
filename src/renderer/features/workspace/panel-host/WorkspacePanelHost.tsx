@@ -40,6 +40,7 @@ export function WorkspacePanelHost(props: Props): React.JSX.Element {
   const surfaces = [
     useBrowserSurface({
       ownerKey,
+      projectId: props.projectId,
       panel,
       resources,
       onAddImage: props.onAddImage,

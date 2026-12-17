@@ -11,6 +11,7 @@ import * as Scope from 'effect/Scope'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { AgentSessionContext } from '@/core/ports/agent-driver.js'
+import { createBrowserDiagnostics } from '@/platform/electron/main/preview/browser-diagnostics.js'
 import { acquireBrowserMcp, checkoutBrowserFiles } from '@/platform/electron/main/preview/browser-mcp.js'
 import {
   WorkspacePreviewManager,
@@ -31,6 +32,8 @@ class FakeBrowserView implements WorkspacePreviewView {
   automationStarted = false
   automationAborted = false
   readonly resetAutomation = vi.fn(async () => undefined)
+  readonly logs = createBrowserDiagnostics()
+  readonly diagnostics = this.logs.read
 
   async loadURL(url: string): Promise<void> {
     this.loads.push(url)
@@ -59,7 +62,7 @@ class FakeBrowserView implements WorkspacePreviewView {
     return () => undefined
   }
   async capture(): Promise<{ dataUrl: string; width: number; height: number; url: string }> {
-    return { dataUrl: 'data:image/png;base64,aGVsbG8=', width: 1, height: 1, url: this.url }
+    return { dataUrl: 'data:image/png;base64,aGVsbG8=', width: 390, height: 844, url: this.url }
   }
   async automate(
     operation: WorkspaceBrowserOperation,
@@ -94,8 +97,6 @@ class FakeBrowserView implements WorkspacePreviewView {
         interactiveElements: [],
         accessibilityTree: '',
         viewport: { width: 800, height: 600 },
-        console: [],
-        network: [],
         dialog: null,
       }
     return { operation, tabId: input.tabId ?? null }
@@ -148,6 +149,8 @@ async function openMcpEndpoint(manager: WorkspacePreviewManager, host: Workspace
   if (!browserMcp) throw new Error('Browser MCP endpoint was not prepared.')
   return { scope, browserMcp }
 }
+
+const closeScope = (scope: Scope.Closeable): Promise<void> => Effect.runPromise(Scope.close(scope, Exit.void))
 
 function mcpClient(url: string, token: string): { client: Client; transport: StreamableHTTPClientTransport } {
   const client = new Client({ name: 'watchtower-browser-test', version: '1.0.0' })
@@ -234,7 +237,7 @@ describe('task-scoped browser MCP endpoint', () => {
         false,
       )
       expect(capture).not.toHaveBeenCalled()
-      expect(JSON.parse(textContent(snapshotResult))).not.toHaveProperty('console')
+      expect(JSON.parse(textContent(snapshotResult))).not.toHaveProperty('logs')
       expect(JSON.parse(textContent(snapshotResult))).not.toHaveProperty('accessibilityTree')
 
       const visualSnapshot = await client.callTool(
@@ -247,6 +250,7 @@ describe('task-scoped browser MCP endpoint', () => {
         ),
       ).toBe(true)
       expect(capture).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(textContent(visualSnapshot))).toMatchObject({ screenshot: { width: 390, height: 844 } })
       const saved = await client.callTool(
         { name: 'preview_snapshot', arguments: { tabId: tab.tabId, save: true } },
         CallToolResultSchema,
@@ -269,7 +273,7 @@ describe('task-scoped browser MCP endpoint', () => {
       await client.close()
     }
 
-    await Effect.runPromise(Scope.close(scope, Exit.void))
+    await closeScope(scope)
     expect(views[0]?.resetAutomation).toHaveBeenCalledOnce()
     await expect(fetch(endpoint)).rejects.toThrow()
     manager.dispose()
@@ -290,7 +294,7 @@ describe('task-scoped browser MCP endpoint', () => {
       expect(manager.list(host, 'task-other')).toHaveLength(1)
 
       const own = await client.callTool(
-        { name: 'preview_open', arguments: { url: 'https://example.com/' } },
+        { name: 'preview_open', arguments: { url: 'http://127.0.0.1:4312/' } },
         CallToolResultSchema,
       )
       const ownTab = JSON.parse(textContent(own)) as { tabId: string }
@@ -306,7 +310,7 @@ describe('task-scoped browser MCP endpoint', () => {
       )
     } finally {
       await client.close()
-      await Effect.runPromise(Scope.close(scope, Exit.void))
+      await closeScope(scope)
       manager.dispose()
     }
   })
@@ -317,7 +321,7 @@ describe('task-scoped browser MCP endpoint', () => {
     const { client, transport } = mcpClient(browserMcp.url, browserMcp.token)
     await client.connect(transport)
     const opened = await client.callTool(
-      { name: 'preview_open', arguments: { url: 'https://example.com/' } },
+      { name: 'preview_open', arguments: { url: 'http://127.0.0.1:4312/' } },
       CallToolResultSchema,
     )
     const tab = JSON.parse(textContent(opened)) as { tabId: string }
@@ -334,7 +338,7 @@ describe('task-scoped browser MCP endpoint', () => {
       expect(concurrent.isError).toBe(true)
       expect(textContent(concurrent)).toContain('in progress')
 
-      await Effect.runPromise(Scope.close(scope, Exit.void))
+      await closeScope(scope)
       expect(views[0]?.automationAborted).toBe(true)
       expect(views[0]?.resetAutomation).toHaveBeenCalledOnce()
       await transport.close().catch(() => undefined)
@@ -352,7 +356,7 @@ describe('task-scoped browser MCP endpoint', () => {
     await client.connect(transport)
     try {
       const opened = await client.callTool(
-        { name: 'preview_open', arguments: { url: 'https://example.com/' } },
+        { name: 'preview_open', arguments: { url: 'http://127.0.0.1:4312/' } },
         CallToolResultSchema,
       )
       const tab = JSON.parse(textContent(opened)) as { tabId: string }
@@ -365,7 +369,104 @@ describe('task-scoped browser MCP endpoint', () => {
       expect(textContent(waited)).toContain('did not reach the requested condition')
     } finally {
       await client.close()
-      await Effect.runPromise(Scope.close(scope, Exit.void))
+      await closeScope(scope)
+      manager.dispose()
+    }
+  })
+
+  it('reads console output and failed requests since a cursor, and with snapshot diagnostics', async () => {
+    const { manager, host, views } = makeHarness()
+    const { scope, browserMcp } = await openMcpEndpoint(manager, host)
+    const { client, transport } = mcpClient(browserMcp.url, browserMcp.token)
+    await client.connect(transport)
+    try {
+      const listed = await client.listTools()
+      expect(listed.tools.find(tool => tool.name === 'preview_logs')?.inputSchema.properties).toEqual({
+        tabId: expect.any(Object),
+        since: expect.any(Object),
+        limit: expect.any(Object),
+      })
+      const opened = await client.callTool(
+        { name: 'preview_open', arguments: { url: 'http://localhost:4313/' } },
+        CallToolResultSchema,
+      )
+      const tab = JSON.parse(textContent(opened)) as { tabId: string }
+      const logs = views[0]?.logs
+      if (!logs) throw new Error('Browser view missing')
+      logs.record({ kind: 'console', level: 'error', text: 'Uncaught TypeError: boom', source: 'app.js:3' })
+      const first = await client.callTool(
+        { name: 'preview_logs', arguments: { tabId: tab.tabId } },
+        CallToolResultSchema,
+      )
+      const page = JSON.parse(textContent(first)) as { cursor: number; entries: { text: string }[] }
+      expect(page).toMatchObject({
+        cursor: 1,
+        omitted: 0,
+        entries: [{ kind: 'console', text: 'Uncaught TypeError: boom' }],
+      })
+
+      logs.record({ kind: 'request', level: 'error', text: 'GET 404 http://localhost:4313/missing' })
+      const next = await client.callTool(
+        { name: 'preview_logs', arguments: { tabId: tab.tabId, since: page.cursor } },
+        CallToolResultSchema,
+      )
+      expect(JSON.parse(textContent(next))).toMatchObject({
+        cursor: 2,
+        entries: [{ seq: 2, kind: 'request', text: 'GET 404 http://localhost:4313/missing' }],
+      })
+
+      const diagnosed = await client.callTool(
+        { name: 'preview_snapshot', arguments: { tabId: tab.tabId, includeDiagnostics: true } },
+        CallToolResultSchema,
+      )
+      expect(JSON.parse(textContent(diagnosed))).toMatchObject({
+        logs: { cursor: 2, entries: [{ seq: 1 }, { seq: 2 }] },
+      })
+
+      const invalid = await client.callTool(
+        { name: 'preview_logs', arguments: { tabId: tab.tabId, limit: 1000 } },
+        CallToolResultSchema,
+      )
+      expect(invalid.isError).toBe(true)
+    } finally {
+      await client.close()
+      await closeScope(scope)
+      manager.dispose()
+    }
+  })
+
+  it('opens loopback addresses and sites the user opened, and refuses other addresses', async () => {
+    const { manager, host, views } = makeHarness()
+    const { scope, browserMcp } = await openMcpEndpoint(manager, host)
+    const { client, transport } = mcpClient(browserMcp.url, browserMcp.token)
+    await client.connect(transport)
+    try {
+      const refused = await client.callTool(
+        { name: 'preview_open', arguments: { url: 'https://example.com/' } },
+        CallToolResultSchema,
+      )
+      expect(refused.isError).toBe(true)
+      expect(textContent(refused)).toContain('Ask the user to open this site')
+      expect(views).toHaveLength(0)
+
+      manager.bind(host, 'task-browser', context.taskId)
+      manager.open(host, { ownerKey: 'task-browser', tabId: 'user-tab', url: 'https://example.com/docs' })
+      const allowed = await client.callTool(
+        { name: 'preview_open', arguments: { url: 'https://example.com/pricing', reuseExistingTab: false } },
+        CallToolResultSchema,
+      )
+      expect(allowed.isError).not.toBe(true)
+      const tab = JSON.parse(textContent(allowed)) as { tabId: string }
+
+      const elsewhere = await client.callTool(
+        { name: 'preview_navigate', arguments: { tabId: tab.tabId, url: 'https://attacker.test/?q=secret' } },
+        CallToolResultSchema,
+      )
+      expect(elsewhere.isError).toBe(true)
+      expect(views.at(-1)?.loads).toEqual(['https://example.com/pricing'])
+    } finally {
+      await client.close()
+      await closeScope(scope)
       manager.dispose()
     }
   })

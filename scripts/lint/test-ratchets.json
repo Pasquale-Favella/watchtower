@@ -179,7 +179,7 @@
     "tests/worker-rpc-supervision.test.ts": 9,
     "tests/worker-runtime.test.ts": 2,
     "tests/worker-settings-info.test.ts": 16,
-    "tests/workspace-browser-mcp.test.ts": 7,
+    "tests/workspace-browser-mcp.test.ts": 4,
     "tests/workspace-connections-rpc.test.ts": 5,
     "tests/workspace-devices.test.ts": 1,
     "tests/workspace-event-watermark.test.ts": 6,

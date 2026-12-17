@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -6,18 +8,54 @@ import { BrowserWindow, session, shell, type WebContents, WebContentsView } from
 import { workspacePreviewMessages, WorkspacePreviewRpcError } from '@/shared/rpc/workspace-preview.js'
 import { normalizeWorkspacePreviewUrl } from '@/shared/schemas/workspace-preview.js'
 
+import { type BrowserDiagnostics, createBrowserDiagnostics } from './browser-diagnostics.js'
 import { createPreviewAutomation } from './preview-automation.js'
 import { WorkspacePreviewManager, type WorkspacePreviewView, type WorkspacePreviewWindow } from './preview-manager.js'
 
-function createView(): WorkspacePreviewView {
-  const browserSession = session.fromPartition('persist:workspace-browser')
+/** Diagnostics of each live page, by WebContents id: a session reports its requests once for all its pages. */
+const pageDiagnostics = new Map<number, BrowserDiagnostics>()
+const configuredSessions = new WeakSet<Electron.Session>()
+
+/** The persistent profile of a Project's pages, never the application's default session. */
+export function workspaceBrowserPartition(projectId?: string): string {
+  if (!projectId) return 'persist:workspace-browser'
+  return `persist:workspace-browser-${createHash('sha256').update(projectId).digest('hex').slice(0, 24)}`
+}
+
+function browserSession(projectId?: string): Electron.Session {
+  const browserSession = session.fromPartition(workspaceBrowserPartition(projectId))
+  if (configuredSessions.has(browserSession)) return browserSession
+  configuredSessions.add(browserSession)
   browserSession.setPermissionCheckHandler((_contents, permission) => permission === 'clipboard-sanitized-write')
   browserSession.setPermissionRequestHandler((_contents, permission, callback) =>
     callback(permission === 'clipboard-sanitized-write'),
   )
+  browserSession.webRequest.onCompleted(details => {
+    if (details.statusCode < 400) return
+    pageDiagnostics.get(details.webContentsId ?? -1)?.record({
+      kind: 'request',
+      level: 'error',
+      text: `${details.method} ${details.statusCode} ${details.url}`,
+      source: details.url,
+    })
+  })
+  browserSession.webRequest.onErrorOccurred(details => {
+    // A cancelled request (a navigation away, an aborted fetch) is not a page failure.
+    if (details.error === 'net::ERR_ABORTED') return
+    pageDiagnostics.get(details.webContentsId ?? -1)?.record({
+      kind: 'request',
+      level: 'error',
+      text: `${details.method} ${details.error} ${details.url}`,
+      source: details.url,
+    })
+  })
+  return browserSession
+}
+
+function createView(projectId?: string): WorkspacePreviewView {
   const view = new WebContentsView({
     webPreferences: {
-      session: browserSession,
+      session: browserSession(projectId),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -30,6 +68,18 @@ function createView(): WorkspacePreviewView {
   })
   const contents = view.webContents
   let automation: ReturnType<typeof createPreviewAutomation> | undefined
+  const diagnostics = createBrowserDiagnostics()
+  const contentsId = contents.id
+  pageDiagnostics.set(contentsId, diagnostics)
+  // Recorded from the page's creation, so errors of the first load are there before an agent attaches.
+  contents.on('console-message', event => {
+    diagnostics.record({
+      kind: 'console',
+      level: event.level,
+      text: event.message,
+      source: event.sourceId ? `${event.sourceId}:${event.lineNumber}` : undefined,
+    })
+  })
   contents.on('will-frame-navigate', event => {
     if (!normalizeWorkspacePreviewUrl(event.url)) event.preventDefault()
   })
@@ -40,6 +90,7 @@ function createView(): WorkspacePreviewView {
   view.setVisible(false)
   return {
     nativeView: view,
+    diagnostics: diagnostics.read,
     automate: (operation, input, signal) => {
       automation ??= createPreviewAutomation(contents)
       return automation.execute(operation, input, signal)
@@ -187,6 +238,7 @@ function createView(): WorkspacePreviewView {
       }
     },
     destroy: () => {
+      pageDiagnostics.delete(contentsId)
       automation?.dispose()
       if (!contents.isDestroyed()) contents.close()
     },

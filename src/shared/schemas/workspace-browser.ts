@@ -60,6 +60,8 @@ export const workspaceBrowserInputSchema = Schema.Struct({
   includeImage: Schema.optional(Schema.Boolean),
   save: Schema.optional(Schema.Boolean),
   includeDiagnostics: Schema.optional(Schema.Boolean),
+  since: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
 })
 export type WorkspaceBrowserInput = Schema.Schema.Type<typeof workspaceBrowserInputSchema>
 
@@ -167,6 +169,11 @@ export const workspaceBrowserToolInputSchemas = {
     timeoutMs,
   }),
   preview_dialog: Schema.Struct({ tabId, accept: Schema.Boolean, promptText: Schema.optional(text), timeoutMs }),
+  preview_logs: Schema.Struct({
+    tabId,
+    since: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+  }),
   preview_recording_start: Schema.Struct({ tabId, timeoutMs }),
   preview_recording_stop: Schema.Struct({ tabId, timeoutMs }),
 }

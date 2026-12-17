@@ -1,5 +1,7 @@
 import * as Schema from 'effect/Schema'
 
+import { projectIdSchema } from './workspace.js'
+
 const identifier = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256), Schema.isPattern(/^[^\0]+$/))
 
 export function normalizeWorkspacePreviewUrl(input: string): string | null {
@@ -94,6 +96,8 @@ export const workspacePreviewStateSchema = Schema.Struct({
   closed: Schema.Boolean,
   muted: Schema.Boolean,
   agentPaused: Schema.optional(Schema.Boolean),
+  /** An Agent Run is driving this tab through its browser tools. */
+  agentActive: Schema.optional(Schema.Boolean),
   zoomFactor: Schema.Number,
   popupUrl: Schema.NullOr(workspacePreviewUrlSchema),
   popupSequence: Schema.Number,
@@ -105,6 +109,8 @@ export type WorkspacePreviewState = Schema.Schema.Type<typeof workspacePreviewSt
 export const workspacePreviewOpenSchema = Schema.Struct({
   ...workspacePreviewRefSchema.fields,
   url: Schema.optional(workspacePreviewUrlSchema),
+  /** Picks the Project's browser profile when the tab is created; ignored for a tab that is already open. */
+  projectId: Schema.optional(projectIdSchema),
 })
 export type WorkspacePreviewOpen = Schema.Schema.Type<typeof workspacePreviewOpenSchema>
 export const workspacePreviewLayoutSchema = Schema.Struct({
