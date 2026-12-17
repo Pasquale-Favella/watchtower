@@ -20,7 +20,9 @@ export const CHAT_TOOL_READ_MAX = 50
 const idText = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(256))
 
 const address = {
-  chat: idText.annotate({ description: 'Chat id from chat_list, or the task id in a chat link.' }),
+  chat: idText.annotate({
+    description: 'Chat id from chat_list, or the task id in a chat link. A delegated task uses "parent".',
+  }),
   conversation: Schema.optionalKey(
     idText.annotate({ description: "Conversation id from a chat link. Omit for the chat's latest conversation." }),
   ),

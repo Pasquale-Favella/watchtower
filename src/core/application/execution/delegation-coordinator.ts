@@ -254,7 +254,30 @@ export class DelegationCoordinator extends Context.Service<
         )
       })
 
-      /** Settles a child from its Run's final status. Runs under the Delegation lock. */
+      /** The parent's messages queued in the child's Conversation for this Delegation (ADR 0054), oldest first. */
+      const queuedParentMessages = Effect.fn('DelegationCoordinator.queuedParentMessages')(function* (
+        record: DelegationRecord,
+      ) {
+        const found: Array<{ readonly commandId: string; readonly held: boolean }> = []
+        let afterPosition = 0
+        while (true) {
+          const page = yield* store.listQueuedFollowUps(record.childConversationId, { afterPosition, limit: 50 })
+          for (const item of page.items) {
+            const delegation = item.origin === 'chat' ? item.chatSender?.delegation : undefined
+            if (delegation?.id === record.id && delegation.from === 'parent')
+              found.push({ commandId: item.commandId, held: item.held === true })
+          }
+          if (page.nextAfterPosition === null) return found
+          afterPosition = page.nextAfterPosition
+        }
+      })
+
+      /**
+       * Settles a child from its Run's final status. Runs under the Delegation lock. A child Run that completed while
+       * its parent's message waits in its queue does not settle: the queue promotes that message into the next child
+       * Run, which the store hands the Delegation, so the result and the wake come once, from the last Run. A child Run
+       * that ended otherwise settles and drops those messages, which would otherwise start a Run no Delegation follows.
+       */
       const settleFromRun = Effect.fn('DelegationCoordinator.settleFromRun')(function* (
         record: DelegationRecord,
         runStatus: AgentRunStatus,
@@ -265,6 +288,12 @@ export class DelegationCoordinator extends Context.Service<
           pendingRequest: false,
         })
         if (!isSettledDelegationStatus(status)) return record
+        const queued = yield* queuedParentMessages(record)
+        if (status === 'completed' && queued.some(item => !item.held)) return record
+        for (const item of queued)
+          yield* execution
+            .cancelQueuedFollowUp(record.childConversationId, item.commandId)
+            .pipe(Effect.catch(() => Effect.void))
         const result = record.childRunId
           ? yield* captureRunResult(
               store,

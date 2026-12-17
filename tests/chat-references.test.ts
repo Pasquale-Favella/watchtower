@@ -94,6 +94,24 @@ describe('chat messages between agents', () => {
     expect(chatMessageBody('A plain message')).toBe('A plain message')
   })
 
+  it('tells each side of a Delegation how to answer the other', () => {
+    const base = { conversationId: 'c-a' as never, runId: 'r-a' as never, hop: 1 }
+    const fromDelegate = chatMessagePrompt(
+      { ...base, taskId: 't-child' as never, title: 'Audit', delegation: { id: 'dlg-1' as never, from: 'delegate' } },
+      'Which database?',
+    )
+    expect(fromDelegate.split('\n')[0]).toContain('your delegated task dlg-1')
+    expect(fromDelegate.split('\n')[0]).toContain('answer with delegation_send')
+    expect(chatMessageBody(fromDelegate)).toBe('Which database?')
+    const fromParent = chatMessagePrompt(
+      { ...base, taskId: 't-parent' as never, title: 'Main', delegation: { id: 'dlg-1' as never, from: 'parent' } },
+      'Use Postgres.',
+    )
+    expect(fromParent.split('\n')[0]).toContain('started this delegated task')
+    expect(fromParent.split('\n')[0]).toContain('chat_send with chat "parent"')
+    expect(chatMessageBody(fromParent)).toBe('Use Postgres.')
+  })
+
   it('labels the chat tools in the work log', () => {
     expect(delegationToolVerb('mcp__watchtower-orchestrator__chat_send')).toBe('chat-send')
     expect(delegationToolVerb('delegation_start')).toBe('start')

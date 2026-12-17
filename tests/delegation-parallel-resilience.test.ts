@@ -7,6 +7,7 @@ import * as Layer from 'effect/Layer'
 import * as Queue from 'effect/Queue'
 import * as Stream from 'effect/Stream'
 
+import { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import { DelegationService } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
@@ -205,7 +206,11 @@ describe('parallel delegations', () => {
             ownerEpoch: 7,
             loadConnections: () =>
               Effect.succeed([{ id: parentCommand.connectionId, label: 'Agent', driverId: parentCommand.driverId }]),
-          }).pipe(Layer.provideMerge(DelegationCoordinator.layer), Layer.provideMerge(execution))
+          }).pipe(
+            Layer.provideMerge(ChatMessageService.layer({ ownerEpoch: 7 })),
+            Layer.provideMerge(DelegationCoordinator.layer),
+            Layer.provideMerge(execution),
+          )
           const context = yield* Layer.build(services)
           const store = Context.get(context, WorkspaceStore)
           const executionService = Context.get(context, ExecutionService)

@@ -14,7 +14,7 @@ import * as Scope from 'effect/Scope'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import type { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
+import { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import { type DelegationCallerScope, DelegationService } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
@@ -146,6 +146,7 @@ function buildRuntime(filename: string) {
     }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(storeLayer, registry, IdGeneratorLive)))
   const service = DelegationService.layer({ loadConnections: () => Effect.succeed(catalog) }).pipe(
+    Layer.provideMerge(ChatMessageService.layer()),
     Layer.provideMerge(DelegationCoordinator.layer),
     Layer.provideMerge(execution),
   )

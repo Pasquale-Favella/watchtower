@@ -10,6 +10,13 @@ import { useChatReference } from '../prompt/chat-reference-hooks.js'
 const AVATAR_CLASS =
   'flex size-7 shrink-0 items-center justify-center rounded-full bg-[oklch(0.6_0.13_270/0.14)] text-[oklch(0.6_0.13_270)]'
 
+/** Who wrote the message: a Delegated Task reporting back, the chat that started this one, or another chat's agent. */
+function senderRole(sender: ChatMessageSender): string {
+  if (sender.delegation?.from === 'delegate') return 'delegated task'
+  if (sender.delegation?.from === 'parent') return 'parent chat'
+  return 'agent'
+}
+
 /**
  * A reply from another chat's agent, shown as a message in a conversation: the sending chat's avatar and name, then
  * the message in a bubble that mirrors the user's on the other side. The avatar and the name open the sending chat.
@@ -64,7 +71,7 @@ export function ChatMessageBubble({
               {unavailable ? 'Chat no longer available' : title}
             </span>
           )}
-          <span className="text-muted-foreground shrink-0">{unavailable ? sender.title : 'agent'}</span>
+          <span className="text-muted-foreground shrink-0">{unavailable ? sender.title : senderRole(sender)}</span>
         </p>
         {children}
       </div>

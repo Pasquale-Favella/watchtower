@@ -63,7 +63,7 @@ const makeService = Effect.gen(function* () {
   const dispatch = makeDispatch(ctx, { ...receipts, ...projects, ...delegations, ...dispatchOwnership, ...sideChats })
   const workerRecovery = makeWorkerRecovery(ctx, { ...delegations, ...sideChats, ...outbox })
   const runtimeIntents = makeRuntimeIntents(ctx, { ...receipts, ...dispatchOwnership })
-  const followUps = makeFollowUps(ctx, { ...receipts, ...followUpRows, ...dispatch })
+  const followUps = makeFollowUps(ctx, { ...receipts, ...followUpRows, ...dispatch, ...delegations })
   const promptConversationSearch = makePromptConversationSearch(ctx)
 
   return WorkspaceStore.of({

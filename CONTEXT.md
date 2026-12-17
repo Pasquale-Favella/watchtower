@@ -228,7 +228,8 @@ _Avoid_: chat snapshot, thread link
 **Chat message**:
 A message one chat's agent sends to another top-level chat through the orchestration tools. It is queued in the target
 Conversation with its sender recorded, runs no broader than the sender's access, and does not wake the sender when
-answered (ADR 0051).
+answered (ADR 0051). A Delegated Task sends chat messages only to its parent chat, to report or ask while it works, and
+its parent answers with `delegation_send` (ADR 0054).
 _Avoid_: delegation, handoff, notification
 
 **Work Artifact**:
@@ -270,7 +271,7 @@ _Avoid_: realized savings, guaranteed savings
 
 - A parent Run can start any number of Delegated Tasks. Each starts in its own Conversation. Delegation depth is limited to 1.
 - A Delegated Task's Runs never exceed the access mode of the Run that started them.
-- A chat message's Run never exceeds the sender's access mode nor the target chat's last one. A chain of chat messages stops after 4 hops.
+- A chat message's Run never exceeds the sender's access mode nor the target chat's last one. A chain of chat messages stops after 4 hops, including the messages between a parent chat and its Delegated Task.
 - Delegated Tasks are not listed in the sidebar; their parent's row stands for them. Archiving or restoring a Task does the same to its Delegated Tasks.
 - The README's platform claim (Windows | macOS | Linux) is the product
   promise; packaging config must never regress below it (ADR 0015).

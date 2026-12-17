@@ -456,6 +456,28 @@ export function makeDelegations(
       }),
     )
 
+  /**
+   * Hands a live Delegation to the child Run that carries its parent's queued message (ADR 0054). Called inside the
+   * promotion transaction, so the Run that consumes the message and the Delegation that follows it commit together.
+   * A Delegation that settled, was cancelled, or lives in another Conversation keeps its Run.
+   */
+  const continueDelegation = Effect.fnUntraced(function* (
+    delegationId: string,
+    conversationId: string,
+    childRunId: AgentRun['id'],
+  ) {
+    const current = yield* loadDelegation(delegationId)
+    if (
+      !current ||
+      current.childConversationId !== conversationId ||
+      current.settledAt !== null ||
+      current.cancelRequestedAt !== null ||
+      current.childRunId === childRunId
+    )
+      return
+    yield* saveDelegation({ ...current, childRunId, status: 'queued', pendingRequest: null })
+  })
+
   const markDelegationRead: WorkspaceStore['Service']['markDelegationRead'] = (delegationId, readAt) =>
     guard(
       sql.withTransaction(
@@ -475,6 +497,7 @@ export function makeDelegations(
     loadDelegation,
     saveDelegation,
     syncDelegationLiveState,
+    continueDelegation,
     createDelegation,
     getDelegation,
     getDelegationByChildTask,

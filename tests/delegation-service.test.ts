@@ -4,6 +4,7 @@ import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import { describe, expect, it, vi } from 'vitest'
 
+import { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import {
   type DelegationCallerScope,
   DelegationService,
@@ -18,6 +19,7 @@ import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
+import { chatMessageBody } from '@/shared/chat-message-text.js'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { WorkspaceCheckout } from '@/shared/schemas/workspace.js'
 import type { BeginRunCommand } from '@/shared/schemas/workspace-store.js'
@@ -204,7 +206,11 @@ function buildHarness(options: HarnessOptions = {}) {
     ownerEpoch: 7,
     loadConnections: () => Effect.succeed(catalog),
     ...(options.createWorktree ? { createWorktree: options.createWorktree } : {}),
-  }).pipe(Layer.provideMerge(DelegationCoordinator.layer), Layer.provideMerge(execution))
+  }).pipe(
+    Layer.provideMerge(ChatMessageService.layer({ ownerEpoch: 7 })),
+    Layer.provideMerge(DelegationCoordinator.layer),
+    Layer.provideMerge(execution),
+  )
   const runtime = ManagedRuntime.make(service)
   return { runtime, starts, interrupts, followUps, steers, responses, lifecycle }
 }
@@ -337,7 +343,9 @@ describe('DelegationService', () => {
       await built.runtime.runPromise(
         service.send(parentCaller, summary.delegationId, { message: 'Focus on the lexer' }),
       )
-      expect(built.steers).toEqual([{ runId: child.runId, message: 'Focus on the lexer' }])
+      expect(built.steers.map(steer => ({ runId: steer.runId, message: chatMessageBody(steer.message) }))).toEqual([
+        { runId: child.runId, message: 'Focus on the lexer' },
+      ])
 
       await built.runtime.runPromise(
         store.setDelegationPendingRequest({

@@ -738,7 +738,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             ),
           ...(options.createWorktree ? { createWorktree: options.createWorktree } : {}),
         }).pipe(
-          Layer.merge(ChatMessageService.layer({ ownerEpoch })),
+          // A parent's message to its running Delegated Task travels as a chat message (ADR 0054).
+          Layer.provideMerge(ChatMessageService.layer({ ownerEpoch })),
           Layer.provideMerge(DelegationCoordinator.layer),
           Layer.provide(Layer.merge(layers, Layer.succeed(ExecutionService, service))),
         )

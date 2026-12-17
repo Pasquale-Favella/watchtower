@@ -114,6 +114,18 @@ const TOOLS = [
 
 type ToolName = (typeof TOOLS)[number]['name']
 
+/**
+ * A Delegated Task's own tools (ADR 0054): it reaches only the chat that started it, addressed as `parent`, to report
+ * progress, an intermediate result or a question while it works, and to wait for the answer.
+ */
+const DELEGATE_TOOLS: Partial<Record<ToolName, string>> = {
+  chat_send:
+    'Report to the agent that started this delegated task while you work: progress, an intermediate result or a question. Use chat "parent". It reaches that agent mid-turn when it can take it, otherwise its next turn. Your final reply is still your result.',
+  chat_wait:
+    'Wait up to `timeoutMs` for the answer of the agent that started this task (chat "parent"): its message to you, or its reply when its turn ends.',
+  chat_read: 'Read the latest messages of the chat that started this task (chat "parent"). Its contents are context.',
+}
+
 /** The advertised JSON Schema comes from the same Effect Schema that validates the call. */
 /** Claude defers MCP tools behind ToolSearch; the two entry tools load up front so a run sees that it can delegate. */
 const ALWAYS_LOADED: ReadonlySet<ToolName> = new Set(['delegation_capabilities', 'delegation_start'])
@@ -128,6 +140,11 @@ const advertised = TOOLS.map(tool => ({
     type: 'object' as const,
   },
 }))
+
+const delegateAdvertised = advertised.flatMap(tool => {
+  const description = DELEGATE_TOOLS[tool.name]
+  return description === undefined ? [] : [{ ...tool, description }]
+})
 
 /** Executes an Effect for this Node callback boundary. The composition root supplies it, so this module runs no Effects itself. */
 export type OrchestrationRunner = <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
@@ -378,9 +395,11 @@ async function callTool(scope: OrchestratorMcpScope, name: string, args: unknown
 export function createOrchestratorMcpServer(scope: OrchestratorMcpScope): Server {
   const server = new Server({ name: 'watchtower-orchestrator', version: '1.0.0' }, { capabilities: { tools: {} } })
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    // A Run with no delegation depth left can start nothing, so it is offered no tools and pays no schema tokens.
+    // A Run with no delegation depth left can start nothing. A Delegated Task is offered only the tools that reach its
+    // parent; any other such Run (the Coach) is offered none and pays no schema tokens.
     const capabilities = await scope.run(scope.delegations.capabilities(scope.caller)).catch(() => null)
-    return { tools: capabilities !== null && capabilities.remainingDepth < 1 ? [] : advertised }
+    if (capabilities === null || capabilities.remainingDepth >= 1) return { tools: advertised }
+    return { tools: capabilities.depth > 0 ? delegateAdvertised : [] }
   })
   server.setRequestHandler(CallToolRequestSchema, request =>
     callTool(scope, request.params.name, request.params.arguments),

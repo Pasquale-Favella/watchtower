@@ -23,6 +23,7 @@ import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it, vi } from 'vitest'
 
+import { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import { DelegationService } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService, type ExecutionServiceOptions } from '@/core/application/commands/execution-service.js'
 import {
@@ -280,7 +281,7 @@ describe('ExecutionService', () => {
             DelegationService.layer({
               loadConnections: () =>
                 Effect.succeed([{ id: command.connectionId, label: 'Codex', driverId: command.driverId }]),
-            }).pipe(Layer.provideMerge(DelegationCoordinator.layer)),
+            }).pipe(Layer.provideMerge(ChatMessageService.layer()), Layer.provideMerge(DelegationCoordinator.layer)),
           ),
         ),
       )
