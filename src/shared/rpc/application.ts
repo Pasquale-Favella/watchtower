@@ -6,6 +6,7 @@ import { CheckoutActionsRpcGroup } from '@/shared/rpc/checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from '@/shared/rpc/checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from '@/shared/rpc/checkout-navigation.js'
 import { ConfigRpcGroup } from '@/shared/rpc/config.js'
+import { ConversationForkRpcGroup } from '@/shared/rpc/conversation-forks.js'
 import { HarnessAuthRpcGroup } from '@/shared/rpc/harness-auth.js'
 import { HarnessInstallRpcGroup } from '@/shared/rpc/harness-install.js'
 import { HarnessMaintenanceRpcGroup } from '@/shared/rpc/harness-maintenance.js'
@@ -33,6 +34,7 @@ export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
   .merge(named('workspace-devices', WorkspaceDeviceRpcGroup))
   .merge(named('workspace-pull-requests', WorkspacePullRequestRpcGroup))
   .merge(named('workspace-side-chats', WorkspaceSideChatRpcGroup))
+  .merge(named('conversation-forks', ConversationForkRpcGroup))
   .merge(named('workspace-delegations', WorkspaceDelegationRpcGroup))
   .merge(named('checkout-inspection', CheckoutInspectionRpcGroup))
   .merge(named('checkout-actions', CheckoutActionsRpcGroup))

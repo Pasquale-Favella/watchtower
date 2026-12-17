@@ -506,6 +506,8 @@ describe('agent workspace domain schemas', () => {
         'workspace-worker:getCoachChat',
         'workspace-worker:listActiveCoachRuns',
         'workspace-worker:purgeCoachChat',
+        'workspace-worker:readConversationForkContext',
+        'workspace-worker:readConversationForks',
         'workspace-worker:sweepCoachChats',
         'workspace-worker:renameTask',
         'workspace-worker:reopenDelegation',
@@ -556,6 +558,7 @@ describe('agent workspace domain schemas', () => {
         'workspace-worker:settleOutboxEffect',
         'workspace-worker:readOutboxDueAt',
         'workspace-worker:countDeadOutboxEffects',
+        'workspace-worker:createConversationFork',
         'workspace-worker:shutdown',
       ].sort(),
     )

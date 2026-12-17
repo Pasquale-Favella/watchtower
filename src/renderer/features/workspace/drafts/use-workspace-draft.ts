@@ -5,6 +5,7 @@ import { filePromptToken } from '@/shared/prompt-links.js'
 import type { AgentAccessMode } from '@/shared/schemas/execution.js'
 import type { ConversationId } from '@/shared/schemas/workspace.js'
 
+import { withReplyReference } from '../composer/composer-state.js'
 import {
   updateWorkspaceComposerPreferenceAtom,
   updateWorkspaceDraftAtom,
@@ -70,5 +71,34 @@ export function useDraftAppend() {
       update({ conversationId, text: `${text}${text ? '\n\n' : ''}${addition}` })
     },
     [drafts, update],
+  )
+}
+
+/** Puts a reply chip at the start of a Conversation's draft, in place of any earlier reply, for actions outside the composer. */
+export function useDraftReply() {
+  const drafts = useAtomValue(workspaceDraftsAtom)
+  const update = useAtomSet(updateWorkspaceDraftAtom)
+  return useCallback(
+    (conversationId: ConversationId, replyToken: string) =>
+      update({ conversationId, text: withReplyReference(drafts[conversationId]?.text ?? '', replyToken) }),
+    [drafts, update],
+  )
+}
+
+/** Sets a Conversation's composer choices before it has a Run, as a forked chat starts with its source's agent. */
+export function useComposerPreferenceSeed() {
+  const updatePreference = useAtomSet(updateWorkspaceComposerPreferenceAtom)
+  return useCallback(
+    (
+      conversationId: ConversationId,
+      preference: {
+        readonly checkoutId?: string
+        readonly connectionId?: string
+        readonly modelId?: string
+        readonly modeId?: string
+        readonly accessMode?: AgentAccessMode
+      },
+    ) => updatePreference({ conversationId, preference }),
+    [updatePreference],
   )
 }

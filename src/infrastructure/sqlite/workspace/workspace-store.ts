@@ -11,6 +11,7 @@ import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { configureOwnedStoreConnection, recogniseDamagedDatabase } from '@/infrastructure/sqlite/owned-store.js'
 import { runSqliteMigrations, UnsupportedLedgerSchemaVersion } from '@/infrastructure/sqlite/sqlite-migrations.js'
 import { makeCoachChats } from '@/infrastructure/sqlite/workspace/coach-chats.js'
+import { makeConversationForks } from '@/infrastructure/sqlite/workspace/conversation-forks.js'
 import { makeConversationReads } from '@/infrastructure/sqlite/workspace/conversation-reads.js'
 import { makeDelegations } from '@/infrastructure/sqlite/workspace/delegations.js'
 import { makeDispatch } from '@/infrastructure/sqlite/workspace/dispatch.js'
@@ -57,6 +58,7 @@ const makeService = Effect.gen(function* () {
   const conversationReads = makeConversationReads(ctx)
   const projects = makeProjects(ctx, { ...receipts, ...projectReads, ...outbox })
   const tasks = makeTasks(ctx, receipts)
+  const conversationForks = makeConversationForks(ctx, receipts)
   const coachChats = makeCoachChats(ctx)
   const dispatchOwnership = makeDispatchOwnership(ctx)
   const sideChats = makeSideChats(ctx, { ...dispatchOwnership, ...outbox })
@@ -108,6 +110,9 @@ const makeService = Effect.gen(function* () {
     consumeSideChatBringBack: sideChats.consumeSideChatBringBack,
     readPendingSideChatBringBack: sideChats.readPendingSideChatBringBack,
     deleteSideChatTask: sideChats.deleteSideChatTask,
+    createConversationFork: conversationForks.createConversationFork,
+    readConversationForks: conversationForks.readConversationForks,
+    readConversationForkContext: conversationForks.readConversationForkContext,
     acquireOwnerEpoch: workerRecovery.acquireOwnerEpoch,
     readWorkspacePayload: conversationReads.readWorkspacePayload,
     pageEvents: conversationReads.pageEvents,

@@ -390,6 +390,21 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       execute('workspace-worker:readPendingSideChatBringBack', { conversationId }, () =>
         options.store.readPendingSideChatBringBack(conversationId),
       ),
+    'workspace-worker:createConversationFork': command =>
+      execute(
+        'workspace-worker:createConversationFork',
+        command,
+        () => options.store.createConversationFork(command),
+        true,
+      ),
+    'workspace-worker:readConversationForks': ({ conversationId }) =>
+      execute('workspace-worker:readConversationForks', { conversationId }, () =>
+        options.store.readConversationForks(conversationId),
+      ),
+    'workspace-worker:readConversationForkContext': ({ conversationId }) =>
+      execute('workspace-worker:readConversationForkContext', { conversationId }, () =>
+        options.store.readConversationForkContext(conversationId),
+      ),
     'workspace-worker:deleteSideChatTask': command =>
       execute('workspace-worker:deleteSideChatTask', command, () => options.store.deleteSideChatTask(command), true),
     'workspace-worker:acquireOwnerEpoch': ({ recoveredAt }) =>

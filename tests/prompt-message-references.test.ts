@@ -161,4 +161,18 @@ describe('sent prompt references', () => {
     expect(markup).not.toContain('chat-Fix-login.md')
     expect(markup).toContain('model:missing/gpt-5')
   })
+
+  it('shows a reply link as a reply chip, not as a link', () => {
+    const markup = renderToStaticMarkup(
+      createElement(Markdown, {
+        children: '[It starts in lexer.ts.](watchtower-reply://task-1/conversation-1/run-1) Why there?',
+        remarkPlugins: [[remarkPromptMessageReferences, { commands: [] }]],
+        components: PROMPT_MESSAGE_MARKDOWN_COMPONENTS,
+        singleDollarMath: false,
+      }),
+    )
+    expect(markup).toContain('aria-label="Reply to It starts in lexer.ts."')
+    expect(markup).not.toContain('watchtower-reply://')
+    expect(markup).toContain('Why there?')
+  })
 })

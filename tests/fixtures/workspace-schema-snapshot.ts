@@ -3,6 +3,12 @@
 export const workspaceSchemaSnapshot = [
   {
     type: 'index',
+    name: 'index_conversation_fork_by_source',
+    tbl_name: 'workspace_conversation_fork',
+    sql: 'CREATE INDEX index_conversation_fork_by_source\n        ON workspace_conversation_fork (source_conversation_id, created_at)',
+  },
+  {
+    type: 'index',
     name: 'index_side_chat_bring_back_pending',
     tbl_name: 'workspace_side_chat_bring_back',
     sql: "CREATE UNIQUE INDEX index_side_chat_bring_back_pending\n        ON workspace_side_chat_bring_back (parent_conversation_id) WHERE status = 'pending'",
@@ -27,6 +33,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'sqlite_autoindex_workspace_chat_opening_1',
+    tbl_name: 'workspace_chat_opening',
+    sql: null,
+  },
+  {
+    type: 'index',
     name: 'sqlite_autoindex_workspace_checkout_1',
     tbl_name: 'workspace_checkout',
     sql: null,
@@ -41,6 +53,24 @@ export const workspaceSchemaSnapshot = [
     type: 'index',
     name: 'sqlite_autoindex_workspace_conversation_1',
     tbl_name: 'workspace_conversation',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_conversation_fork_1',
+    tbl_name: 'workspace_conversation_fork',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_conversation_fork_2',
+    tbl_name: 'workspace_conversation_fork',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_conversation_fork_3',
+    tbl_name: 'workspace_conversation_fork',
     sql: null,
   },
   {
@@ -132,6 +162,18 @@ export const workspaceSchemaSnapshot = [
     name: 'workspace_agent_run_by_task_runtime',
     tbl_name: 'workspace_agent_run',
     sql: 'CREATE INDEX workspace_agent_run_by_task_runtime\n        ON workspace_agent_run(task_id, status, submitted_at DESC, id DESC)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_chat_opening_by_opener_run',
+    tbl_name: 'workspace_chat_opening',
+    sql: 'CREATE INDEX workspace_chat_opening_by_opener_run ON workspace_chat_opening(opener_run_id)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_chat_opening_by_opener_task',
+    tbl_name: 'workspace_chat_opening',
+    sql: 'CREATE INDEX workspace_chat_opening_by_opener_task ON workspace_chat_opening(opener_task_id, created_at DESC)',
   },
   {
     type: 'index',
@@ -231,6 +273,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'table',
+    name: 'workspace_chat_opening',
+    tbl_name: 'workspace_chat_opening',
+    sql: 'CREATE TABLE workspace_chat_opening (\n        opened_task_id TEXT PRIMARY KEY REFERENCES workspace_task(id),\n        opened_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        opener_task_id TEXT NOT NULL REFERENCES workspace_task(id),\n        opener_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        opener_run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        depth INTEGER NOT NULL CHECK (depth >= 1),\n        created_at TEXT NOT NULL\n      )',
+  },
+  {
+    type: 'table',
     name: 'workspace_checkout',
     tbl_name: 'workspace_checkout',
     sql: 'CREATE TABLE workspace_checkout (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES workspace_project(id), payload TEXT NOT NULL)',
@@ -246,6 +294,12 @@ export const workspaceSchemaSnapshot = [
     name: 'workspace_conversation',
     tbl_name: 'workspace_conversation',
     sql: 'CREATE TABLE workspace_conversation (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES workspace_task(id), payload TEXT NOT NULL)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_conversation_fork',
+    tbl_name: 'workspace_conversation_fork',
+    sql: 'CREATE TABLE workspace_conversation_fork (\n        id TEXT PRIMARY KEY,\n        source_task_id TEXT NOT NULL,\n        source_conversation_id TEXT NOT NULL,\n        source_run_id TEXT NOT NULL,\n        task_id TEXT NOT NULL UNIQUE REFERENCES workspace_task(id) ON DELETE CASCADE,\n        conversation_id TEXT NOT NULL UNIQUE REFERENCES workspace_conversation(id) ON DELETE CASCADE,\n        context TEXT NOT NULL,\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL\n      )',
   },
   {
     type: 'table',
@@ -413,5 +467,13 @@ export const workspaceMigrationJournalSnapshot = [
   {
     migration_id: 20,
     name: 'workspace_effect_outbox',
+  },
+  {
+    migration_id: 21,
+    name: 'chat_openings',
+  },
+  {
+    migration_id: 22,
+    name: 'conversation_forks',
   },
 ]

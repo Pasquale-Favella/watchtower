@@ -111,6 +111,16 @@ is hidden from Task listings, and is opened from the parent's right panel.
 Bringing it back queues its history for the parent's next Run (ADR 0043).
 _Avoid_: reply branch
 
+**Chat fork**:
+A new chat started from one finished response of another chat. It holds the conversation up to and including that
+response, in the same Project and with the same agent, and stays linked to the response it came from (ADR 0056).
+_Avoid_: branch, copy
+
+**Reply**:
+A message that answers one earlier response. It names the response by identity; the response's text is not copied
+into the prompt (ADR 0056).
+_Avoid_: quote
+
 **Context handoff**:
 Prior Conversation context supplied when the next Run changes Harness
 Connection and starts a new Agent Session in that same Conversation.

@@ -48,6 +48,7 @@ import {
 } from './chat-header.js'
 import { ChatHeaderDetailsToggle, ChatHeaderPanelToggle, ChatHeaderTerminalToggle } from './chat-header-toggles.js'
 import { isDiffAvailable } from './diff-availability.js'
+import { useConversationTurnActions } from './use-conversation-turn-actions.js'
 import { WorkspaceConversation } from './WorkspaceConversation.js'
 
 export function WorkspaceChatColumn({
@@ -120,6 +121,14 @@ export function WorkspaceChatColumn({
       .filter(session => session.conversationId === conversation?.id)
       .flatMap(session => session.capabilities?.commands?.map(command => command.name) ?? []) ?? []
   const parentTask = useParentTaskLink(detailData?.task.projectId ?? null, taskId, onSelectTask)
+  // The Coach chat has no forks; an archived chat keeps its links but takes no new reply or fork.
+  const writable = !coach && detailData?.task.status !== 'archived'
+  const turnActions = useConversationTurnActions({
+    taskId,
+    conversationId: coach ? null : (conversation?.id ?? null),
+    canFork: writable,
+    canReply: writable,
+  })
 
   const detailsPopoverOpen = !coach && detailsOpen && detailsMode === 'popover'
   const header = !coach && (
@@ -235,6 +244,7 @@ export function WorkspaceChatColumn({
                     workspacePath={runContext?.workspacePath ?? checkout?.path}
                     onOpenFile={coach ? undefined : panel.openFile}
                     coach={coach}
+                    turnActions={coach ? undefined : turnActions}
                     onOpenParentTask={onSelectTask}
                     scope={{ projectId: task.projectId, ...(checkoutId ? { checkoutId } : {}) }}
                   />

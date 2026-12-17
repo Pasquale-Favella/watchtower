@@ -13,6 +13,7 @@ import {
 } from '@/renderer/components/ui/popover.js'
 import { parseChatLinkHref } from '@/shared/chat-links.js'
 import { promptReferenceKind } from '@/shared/prompt-links.js'
+import { parseReplyLinkHref } from '@/shared/reply-links.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
 
 import { ChatReferenceChip } from './ChatReferenceChip.js'
@@ -59,12 +60,13 @@ function fileLinkPath(node: MarkdownNode): string | null {
 }
 
 /**
- * A chat link, or a chat or pull request snapshot link, keeps its typed label; the destination stays in the token for
- * the agent.
+ * A chat or reply link, or a chat or pull request snapshot link, keeps its typed label; the destination stays in the
+ * token for the agent.
  */
 function referenceLinkUrl(node: MarkdownNode): string | null {
   if (node.url && parseChatLinkHref(node.url))
     return tokenUrl('conversation', JSON.stringify([linkLabel(node), node.url]))
+  if (node.url && parseReplyLinkHref(node.url)) return tokenUrl('reply', JSON.stringify([linkLabel(node), node.url]))
   const path = decodedLinkPath(node)
   const kind = path ? promptReferenceKind(path) : null
   if (!path || !kind) return null
@@ -167,7 +169,7 @@ export function remarkPromptMessageReferences({
 
 function parseTokenUrl(href: string): { readonly kind: PromptMessageReferenceKind; readonly value: string } | null {
   if (!href.startsWith(TOKEN_LINK_PREFIX)) return null
-  const match = /^(file|skill|command|conversation|pullRequest|model|annotation|attachment)-([0-9a-f]*)$/.exec(
+  const match = /^(file|skill|command|conversation|pullRequest|model|reply|annotation|attachment)-([0-9a-f]*)$/.exec(
     href.slice(TOKEN_LINK_PREFIX.length),
   )
   if (!match) return null
@@ -221,6 +223,15 @@ function PromptMessageLink({
   if (reference.kind === 'model') {
     const { connectionId, modelId } = modelMentionParts(reference.value)
     return <PromptModelChip connectionId={connectionId} modelId={modelId} source={`model:${reference.value}`} />
+  }
+  if (reference.kind === 'reply') {
+    const [label] = referenceParts(reference.value)
+    // The response a message answers; the agent receives its identity and opening, never its full text.
+    return (
+      <span className="inline-flex max-w-full min-w-0 align-baseline" aria-label={`Reply to ${label}`}>
+        <PromptReferenceChip kind="reply" label={label} />
+      </span>
+    )
   }
   if (reference.kind === 'conversation' || reference.kind === 'pullRequest') {
     const [label, path] = referenceParts(reference.value)

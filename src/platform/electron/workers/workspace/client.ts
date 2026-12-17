@@ -588,6 +588,22 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
             client['workspace-worker:readPendingSideChatBringBack'](payload),
           )
         },
+        createConversationFork: command =>
+          invoke('workspace-worker:createConversationFork', command, client =>
+            client['workspace-worker:createConversationFork'](command),
+          ),
+        readConversationForks: conversationId => {
+          const payload = { conversationId }
+          return invoke('workspace-worker:readConversationForks', payload, client =>
+            client['workspace-worker:readConversationForks'](payload),
+          )
+        },
+        readConversationForkContext: conversationId => {
+          const payload = { conversationId }
+          return invoke('workspace-worker:readConversationForkContext', payload, client =>
+            client['workspace-worker:readConversationForkContext'](payload),
+          )
+        },
         deleteSideChatTask: command =>
           invoke('workspace-worker:deleteSideChatTask', command, client =>
             client['workspace-worker:deleteSideChatTask'](command),

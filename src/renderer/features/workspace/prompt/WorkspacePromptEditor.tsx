@@ -19,7 +19,13 @@ import { promptAnnotationLabel } from '@/shared/prompt-annotations.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context.js'
 
 import { commandPromptToken, limitPromptEdit } from './prompt-editor.js'
-import { type PromptInlineToken, type PromptSegment, splitPromptTokens } from './prompt-tokens.js'
+import {
+  type PromptInlineToken,
+  type PromptSegment,
+  referenceAccessibleName,
+  splitPromptTokens,
+  tokenReferenceKind,
+} from './prompt-tokens.js'
 import { PromptAnnotationChip } from './PromptAnnotationChip.js'
 import { PromptAttachmentChip } from './PromptAttachmentChip.js'
 import { PromptModelChip } from './PromptModelChip.js'
@@ -309,7 +315,7 @@ const chipWrapperClass =
   'data-[selected=true]:bg-accent data-[selected=true]:ring-ring/50 relative inline-flex max-w-full items-baseline rounded-sm select-none data-[selected=true]:ring-1'
 
 function PromptReferenceView({ node, selected }: NodeViewProps): React.JSX.Element {
-  const kind = node.attrs.kind === 'pullRequest' ? 'pullRequest' : 'conversation'
+  const kind = tokenReferenceKind(node.attrs.kind)
   const label = String(node.attrs.label ?? '')
   return (
     <NodeViewWrapper
@@ -318,7 +324,7 @@ function PromptReferenceView({ node, selected }: NodeViewProps): React.JSX.Eleme
       data-selected={selected || undefined}
       contentEditable={false}
       spellCheck={false}
-      aria-label={`${kind === 'pullRequest' ? 'Pull request' : 'Chat'} reference ${label}`}
+      aria-label={referenceAccessibleName(kind, label)}
       className={chipWrapperClass}
     >
       <PromptReferenceChip kind={kind} label={label} path={String(node.attrs.path ?? '')} />
@@ -326,7 +332,7 @@ function PromptReferenceView({ node, selected }: NodeViewProps): React.JSX.Eleme
   )
 }
 
-/** A chat or pull request snapshot reference, shown by its source rather than by the snapshot file. */
+/** A chat, pull request or reply reference, shown by its source rather than by the snapshot file or link. */
 const PromptReference = Node.create({
   name: 'composer-reference',
   group: 'inline',
@@ -345,7 +351,7 @@ const PromptReference = Node.create({
     return [{ tag: 'span[data-composer-reference]' }]
   },
   renderHTML({ node, HTMLAttributes }) {
-    const kind = node.attrs.kind === 'pullRequest' ? 'pullRequest' : 'conversation'
+    const kind = tokenReferenceKind(node.attrs.kind)
     return [
       'span',
       mergeAttributes(HTMLAttributes, {
@@ -353,7 +359,7 @@ const PromptReference = Node.create({
         contenteditable: 'false',
         class: promptReferenceChipClass(kind),
         title: node.attrs.label,
-        'aria-label': `${kind === 'pullRequest' ? 'Pull request' : 'Chat'} reference ${node.attrs.label}`,
+        'aria-label': referenceAccessibleName(kind, String(node.attrs.label ?? '')),
       }),
       node.attrs.label,
     ]
@@ -694,7 +700,7 @@ function readDocument(doc: ProseMirrorNode): PromptDocument {
             ? {
                 type: 'reference',
                 value: path,
-                kind: node.attrs.kind === 'pullRequest' ? 'pullRequest' : 'conversation',
+                kind: tokenReferenceKind(node.attrs.kind),
                 label: String(node.attrs.label ?? ''),
                 ...position,
               }
