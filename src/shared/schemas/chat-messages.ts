@@ -14,6 +14,15 @@ export const CHAT_WAIT_DEFAULT_MS = 30_000
 export const CHAT_WAIT_MAX_MS = 45_000
 /** Text of one message returned by the reading tools. */
 export const CHAT_READ_MESSAGE_MAX_CHARS = 4_000
+/** Longest title an agent gives a chat it opens. */
+export const CHAT_TITLE_MAX_CHARS = 80
+/** Chats one Run may open. Each opened chat can open its own, so this bounds the fan-out of one turn. */
+export const CHAT_OPEN_MAX_PER_RUN = 4
+/**
+ * How deep a chain of opened chats may go: a chat the user started opens at depth 1, a chat it opened opens at depth 2,
+ * and one at the limit opens none. With the per-Run cap this bounds what one user turn can start.
+ */
+export const CHAT_OPEN_MAX_DEPTH = 2
 
 const hop = Schema.Number.check(
   Schema.isInt(),
@@ -51,6 +60,11 @@ export const chatMessageErrorCodeSchema = Schema.Literals([
   'hop-limit',
   'conflict',
   'unavailable',
+  'project-unavailable',
+  'connection-unavailable',
+  'model-unavailable',
+  'effort-unavailable',
+  'open-limit',
 ])
 export type ChatMessageErrorCode = Schema.Schema.Type<typeof chatMessageErrorCodeSchema>
 
@@ -66,3 +80,33 @@ export type ChatDelivery = Schema.Schema.Type<typeof chatDeliverySchema>
 /** A chat as another chat's agent sees it. Derived from its Runs, never a native status. */
 export const chatActivitySchema = Schema.Literals(['idle', 'running', 'waiting', 'queued'])
 export type ChatActivity = Schema.Schema.Type<typeof chatActivitySchema>
+
+const openingDepth = Schema.Number.check(
+  Schema.isInt(),
+  Schema.isGreaterThanOrEqualTo(1),
+  Schema.isLessThanOrEqualTo(CHAT_OPEN_MAX_DEPTH),
+)
+
+/** The Run that opened a chat with `chat_open`, recorded when the chat is created. */
+export const chatOpenerSchema = Schema.Struct({
+  taskId: taskIdSchema,
+  conversationId: conversationIdSchema,
+  runId: agentRunIdSchema,
+  /** 1 when the opener is a chat the user started; one more than the opener's own depth otherwise. */
+  depth: openingDepth,
+})
+export type ChatOpener = Schema.Schema.Type<typeof chatOpenerSchema>
+
+/** A chat another chat opened, as the opener's detail lists it. */
+export const openedChatSchema = Schema.Struct({
+  taskId: taskIdSchema,
+  conversationId: conversationIdSchema,
+  /** The opener's Run that opened it. */
+  runId: agentRunIdSchema,
+  title: Schema.String,
+  createdAt: Schema.String,
+})
+export type OpenedChat = Schema.Schema.Type<typeof openedChatSchema>
+
+/** Opened chats listed on the opener's detail, newest first. */
+export const OPENED_CHATS_LISTED_MAX = 20

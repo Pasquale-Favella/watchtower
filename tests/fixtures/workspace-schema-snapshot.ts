@@ -27,6 +27,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'sqlite_autoindex_workspace_chat_opening_1',
+    tbl_name: 'workspace_chat_opening',
+    sql: null,
+  },
+  {
+    type: 'index',
     name: 'sqlite_autoindex_workspace_checkout_1',
     tbl_name: 'workspace_checkout',
     sql: null,
@@ -135,6 +141,18 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'workspace_chat_opening_by_opener_run',
+    tbl_name: 'workspace_chat_opening',
+    sql: 'CREATE INDEX workspace_chat_opening_by_opener_run ON workspace_chat_opening(opener_run_id)',
+  },
+  {
+    type: 'index',
+    name: 'workspace_chat_opening_by_opener_task',
+    tbl_name: 'workspace_chat_opening',
+    sql: 'CREATE INDEX workspace_chat_opening_by_opener_task ON workspace_chat_opening(opener_task_id, created_at DESC)',
+  },
+  {
+    type: 'index',
     name: 'workspace_delegation_by_parent_run',
     tbl_name: 'workspace_delegation',
     sql: 'CREATE INDEX workspace_delegation_by_parent_run ON workspace_delegation(parent_run_id, status)',
@@ -228,6 +246,12 @@ export const workspaceSchemaSnapshot = [
     name: 'workspace_agent_session',
     tbl_name: 'workspace_agent_session',
     sql: 'CREATE TABLE workspace_agent_session (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES workspace_task(id), conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id), checkout_id TEXT NOT NULL REFERENCES workspace_checkout(id), generation INTEGER NOT NULL, driver_id TEXT NOT NULL, connection_id TEXT NOT NULL, native_session_id TEXT, status TEXT NOT NULL, capabilities TEXT)',
+  },
+  {
+    type: 'table',
+    name: 'workspace_chat_opening',
+    tbl_name: 'workspace_chat_opening',
+    sql: 'CREATE TABLE workspace_chat_opening (\n        opened_task_id TEXT PRIMARY KEY REFERENCES workspace_task(id),\n        opened_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        opener_task_id TEXT NOT NULL REFERENCES workspace_task(id),\n        opener_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        opener_run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        depth INTEGER NOT NULL CHECK (depth >= 1),\n        created_at TEXT NOT NULL\n      )',
   },
   {
     type: 'table',
@@ -413,5 +437,9 @@ export const workspaceMigrationJournalSnapshot = [
   {
     migration_id: 20,
     name: 'workspace_effect_outbox',
+  },
+  {
+    migration_id: 21,
+    name: 'chat_openings',
   },
 ]

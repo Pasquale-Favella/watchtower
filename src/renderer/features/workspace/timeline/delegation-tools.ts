@@ -52,6 +52,12 @@ const sentences: Readonly<Record<string, Record<Exclude<ToolBlock['status'], 'un
     completed: 'Waited for another chat',
     failed: "Couldn't wait for another chat",
   },
+  'chat-open': { running: 'Opening a new chat', completed: 'Opened a new chat', failed: "Couldn't open a new chat" },
+  'chat-capabilities': {
+    running: 'Checking where a chat can open',
+    completed: 'Checked where a chat can open',
+    failed: "Couldn't check where a chat can open",
+  },
 }
 
 export function delegationToolSentence(tool: ToolBlock): string | undefined {

@@ -88,6 +88,16 @@ export const receiptFingerprint = (kind: ReceiptKind, command: object): string =
       commandId: creation.commandId,
       task: { projectId: creation.task.projectId, title: creation.task.title, description: creation.task.description },
       conversation: { title: creation.conversation.title },
+      // An opening keeps its opener in the receipt, so a retry from another Run is a conflict, not a replay.
+      ...(creation.openedBy
+        ? {
+            openedBy: {
+              taskId: creation.openedBy.taskId,
+              conversationId: creation.openedBy.conversationId,
+              runId: creation.openedBy.runId,
+            },
+          }
+        : {}),
     }
   } else if (kind === 'createDelegation') {
     // Retries keep the same identifiers and content, but the issue time and record timestamps differ.

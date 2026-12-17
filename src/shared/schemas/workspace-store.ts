@@ -1,6 +1,6 @@
 import * as Schema from 'effect/Schema'
 
-import { chatMessageSenderSchema } from '@/shared/schemas/chat-messages.js'
+import { chatMessageSenderSchema, chatOpenerSchema, openedChatSchema } from '@/shared/schemas/chat-messages.js'
 import {
   DELEGATION_RESULT_MAX_CHARS,
   delegationIdSchema,
@@ -225,6 +225,19 @@ export const createTaskCommandSchema = Schema.Struct({
     /** Set by side-chat creation to keep the parent's checkout binding. */
     inheritedCheckoutId: Schema.optional(workspaceCheckoutIdSchema),
   }),
+  /**
+   * Set when another chat's agent opens this chat (`chat_open`). The store records the link in the same transaction,
+   * after checking that the opening Run is live and still within the limits.
+   */
+  openedBy: Schema.optional(
+    Schema.Struct({
+      ...chatOpenerSchema.fields,
+      limits: Schema.Struct({
+        maxDepth: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
+        maxPerRun: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
+      }),
+    }),
+  ),
 })
 export type CreateTaskCommand = Schema.Schema.Type<typeof createTaskCommandSchema>
 
@@ -787,6 +800,10 @@ export const workspaceTaskDetailSchema = Schema.Struct({
   nextAfterConversationId: Schema.NullOr(conversationIdSchema),
   /** The Delegation that started this Task, so a child can open its parent without a list query. */
   delegatedFrom: Schema.optional(workspaceTaskRuntimeSummarySchema.fields.delegatedFrom),
+  /** The chat whose agent opened this one with `chat_open`, when one did. */
+  openedFrom: Schema.optional(Schema.NullOr(chatOpenerSchema)),
+  /** Chats this one's agent opened, newest first, at most `OPENED_CHATS_LISTED_MAX`. */
+  openedChats: Schema.optional(Schema.Array(openedChatSchema)),
 })
 export type WorkspaceTaskDetail = Schema.Schema.Type<typeof workspaceTaskDetailSchema>
 

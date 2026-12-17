@@ -88,6 +88,7 @@ const completeRun = (store: WorkspaceStore['Service'], command: BeginRunCommand,
 
 const enqueued: EnqueueFollowUpCommand[] = []
 const steers: RecordSteerCommand[] = []
+const starts: BeginRunCommand[] = []
 
 function buildRuntime(filename: string) {
   const storeLayer = WorkspaceStoreLive({ filename })
@@ -110,6 +111,8 @@ function buildRuntime(filename: string) {
         enqueueFollowUp: (command: EnqueueFollowUpCommand) =>
           Effect.sync(() => enqueued.push(command)).pipe(Effect.andThen(workspace.enqueueFollowUp(command))),
         steer: (command: RecordSteerCommand) => Effect.sync(() => steers.push(command)).pipe(Effect.as({} as never)),
+        start: (command: BeginRunCommand) =>
+          Effect.sync(() => starts.push(command)).pipe(Effect.andThen(workspace.beginRun(command))),
       } as unknown as ExecutionService['Service'])
     }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(storeLayer, registry, IdGeneratorLive)))
@@ -375,4 +378,46 @@ describe('chat messages over the orchestrator endpoint', () => {
       reply: { role: 'agent', text: 'Migration note added' },
     })
   }, 30_000)
+
+  it('starts the first turn of a chat that has never run instead of queueing it forever', async () => {
+    await runtime.runPromise(store.createTask(task('t-new', 'Fresh chat')))
+    const queuedBefore = enqueued.length
+    const sent = await call(callerClient, 'chat_send', { chat: 't-new', message: 'Start on the release notes.' })
+    expect(sent.isError).toBeFalsy()
+    expect(sent.structuredContent).toMatchObject({ chat: 't-new', delivery: 'started' })
+    expect(enqueued).toHaveLength(queuedBefore)
+    const started = starts.at(-1)
+    expect(started).toMatchObject({
+      taskId: 't-new',
+      conversationId: 'c-t-new',
+      checkoutId: checkout.id,
+      driverId: 'codex-app-server',
+      connectionId: 'codex-1',
+      origin: 'chat',
+      chatSender: { taskId: 't-a', runId: 'run-a', hop: 1 },
+    })
+    expect(started && chatMessageBody(started.prompt)).toBe('Start on the release notes.')
+  })
+
+  it('answers held, not queued, for a chat whose last run failed', async () => {
+    await runtime.runPromise(store.createTask(task('t-failed', 'Broken chat')))
+    const failed = runCommand('t-failed', 'run-failed', 'Try the deploy')
+    await runtime.runPromise(
+      acceptRun(store, failed).pipe(
+        Effect.andThen(
+          store.recordDriverEvent(failed.runId, {
+            ownerEpoch: 7,
+            generation: 1,
+            eventId: 'run-failed-end',
+            occurredAt: ts,
+            event: { kind: 'turnFailed', message: 'boom' },
+          }),
+        ),
+      ),
+    )
+    const sent = await call(callerClient, 'chat_send', { chat: 't-failed', message: 'Retry with the fix.' })
+    expect(sent.isError).toBeFalsy()
+    expect(sent.structuredContent).toMatchObject({ chat: 't-failed', delivery: 'held' })
+    expect(sent.structuredContent?.['next']).toContain('waits until the user resumes that chat')
+  })
 })

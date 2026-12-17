@@ -722,24 +722,26 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           Effect.onExit(exit => (Exit.isFailure(exit) ? Scope.close(serviceScope, Exit.void) : Effect.void)),
         )
         const service = Context.get(serviceContext, ExecutionService)
+        // Models come from the last inspection the picker already ran. Neither delegation nor chat_open probes a
+        // connection itself.
+        const loadConnections = () =>
+          Effect.map(
+            Effect.orElseSucceed(getConnectionCatalog, () => ({ rows: [] })),
+            catalog =>
+              catalog.rows.map(row => ({
+                id: row.connectionId,
+                label: row.label,
+                driverId: row.driverId,
+                models: observedInspections.get(row.connectionId)?.capabilities.models.items,
+              })),
+          )
         const delegationLayer = DelegationService.layer({
           ownerEpoch,
-          // Models come from the last inspection the picker already ran. Delegation never probes a connection itself.
-          loadConnections: () =>
-            Effect.map(
-              Effect.orElseSucceed(getConnectionCatalog, () => ({ rows: [] })),
-              catalog =>
-                catalog.rows.map(row => ({
-                  id: row.connectionId,
-                  label: row.label,
-                  driverId: row.driverId,
-                  models: observedInspections.get(row.connectionId)?.capabilities.models.items,
-                })),
-            ),
+          loadConnections,
           ...(options.createWorktree ? { createWorktree: options.createWorktree } : {}),
         }).pipe(
           // A parent's message to its running Delegated Task travels as a chat message (ADR 0054).
-          Layer.provideMerge(ChatMessageService.layer({ ownerEpoch })),
+          Layer.provideMerge(ChatMessageService.layer({ ownerEpoch, loadConnections })),
           Layer.provideMerge(DelegationCoordinator.layer),
           Layer.provide(Layer.merge(layers, Layer.succeed(ExecutionService, service))),
         )

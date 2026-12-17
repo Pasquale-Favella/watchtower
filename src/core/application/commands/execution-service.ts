@@ -39,7 +39,7 @@ import {
 } from '@/core/application/execution/execution-phase.js'
 import { ExecutionServiceError } from '@/core/application/execution/execution-service-error.js'
 import { makeKeyedRunCoordinator } from '@/core/application/execution/keyed-run-coordinator.js'
-import { commandForQueuedHead, isActiveQueueRun } from '@/core/application/execution/queued-follow-up.js'
+import { commandForQueuedHead, queuedHeadDisposition } from '@/core/application/execution/queued-follow-up.js'
 import {
   classifyRunOutcome,
   type DispatchFence,
@@ -1032,10 +1032,10 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           afterPosition = head.position
           if (head.held || !canPumpFollowUps(yield* Ref.get(lifecycle))) continue
           if (Array.from(workers.values()).some(state => state.claim.conversationId === head.conversationId)) continue
-          const runStatus = head.context?.runStatus
+          const disposition = queuedHeadDisposition(head.context?.runStatus)
           // Enqueue can precede the first Run while its folder is being claimed.
-          if (!runStatus || isActiveQueueRun(runStatus)) continue
-          if (runStatus !== 'completed') {
+          if (disposition === 'awaitFirstRun' || disposition === 'wait') continue
+          if (disposition === 'hold') {
             yield* store.holdQueuedFollowUps(head.conversationId, parsedOptions.ownerEpoch)
             continue
           }

@@ -124,7 +124,9 @@ describe('watchtower-orchestrator endpoint', () => {
       return listed.tools.map(tool => tool.name)
     })
     expect(names.sort()).toEqual([
+      'chat_capabilities',
       'chat_list',
+      'chat_open',
       'chat_read',
       'chat_send',
       'chat_wait',

@@ -53,10 +53,12 @@ no imports from `infrastructure` or `platform` (lint enforces it).
 
 - Commands are idempotent by `commandId` (the store replays the receipt). Ids derived from caller input go through
   `IdGenerator.derivedKey(seed)`: the first 96 bits of SHA-256 as 24 hex chars. These keys are persisted inside
-  command ids (`dlg-<key>`, `delegation:<key>`, `chat-steer:<key>`, `chat-message:<key>`, ...), so the derivation
-  and the seed formats (`<runId>:<clientRequestId>`, `<runId>:send:<id>`, `<runId>:chat:<id>`) must never change:
+  command ids (`dlg-<key>`, `delegation:<key>`, `chat-steer:<key>`, `chat-message:<key>`, `chat-open:<key>`, ...), so the derivation
+  and the seed formats (`<runId>:<clientRequestId>`, `<runId>:send:<id>`, `<runId>:chat:<id>`, `<runId>:open:<id>`) must never change:
   a retry after an upgrade would no longer find its first attempt.
-- Deterministic ids built from another command id (`promote:<commandId>`, `queued-run:<commandId>`) are persisted
+- Deterministic ids built from another command id (`promote:<commandId>`, `queued-run:<commandId>`) and the
+  ids a key builds (`task-`/`conv-`/`run-<key>`, `chat-open-run:`, `chat-open-session:`, `chat-message-start:`,
+  `chat-message-run:`, `chat-message-session:<key>`) are persisted
   too. Treat every such prefix as part of the storage format.
 - Use `IdGenerator`, never `node:crypto` or `Math.random`, so tests can fix ids.
 

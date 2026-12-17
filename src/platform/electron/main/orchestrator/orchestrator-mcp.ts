@@ -10,9 +10,14 @@ import type { AgentDriverFailure, AgentMcpEndpoint } from '@/core/ports/agent-dr
 import { acquireLoopbackMcp } from '@/platform/mcp/loopback-endpoint.js'
 import { ChatMessageError } from '@/shared/schemas/chat-messages.js'
 import {
+  CHAT_TOOL_PROJECT_MAX,
+  chatToolCapabilitiesInputSchema,
+  chatToolCapabilitiesOutputSchema,
   chatToolErrorSchema,
   chatToolListInputSchema,
   chatToolListOutputSchema,
+  chatToolOpenInputSchema,
+  chatToolOpenOutputSchema,
   chatToolReadInputSchema,
   chatToolReadOutputSchema,
   chatToolSendInputSchema,
@@ -109,6 +114,20 @@ const TOOLS = [
     description: "Wait up to `timeoutMs` for a chat's current turn to finish and return its latest reply.",
     input: chatToolWaitInputSchema,
     readOnly: true,
+  },
+  {
+    name: 'chat_capabilities',
+    description:
+      'List the projects, connections, models, efforts and access modes chat_open accepts, and what an omitted one inherits. Model lists are short; `search` finds more.',
+    input: chatToolCapabilitiesInputSchema,
+    readOnly: true,
+  },
+  {
+    name: 'chat_open',
+    description:
+      'Open a new top-level chat the user can follow, only when the user asks for a separate chat. Project, connection, model, effort and access default to yours. Returns its id and `link`; chat_send and chat_read reach it. A delegate is delegation_start.',
+    input: chatToolOpenInputSchema,
+    readOnly: false,
   },
 ] as const
 
@@ -237,28 +256,44 @@ function invoke(scope: OrchestratorMcpScope, name: ToolName, input: unknown): Ef
         })
         .pipe(Effect.map(result => (result.reply ? { ...result, reply: messageView(result.reply) } : result)))
     }
+    case 'chat_capabilities': {
+      const request = input as Schema.Schema.Type<typeof chatToolCapabilitiesInputSchema>
+      return chats.capabilities(caller, request.search).pipe(
+        Effect.map(capabilities => ({
+          accessMode: capabilities.accessMode,
+          current: capabilities.current,
+          projects: capabilities.projects
+            .slice(0, CHAT_TOOL_PROJECT_MAX)
+            .map(project => ({ id: project.id, name: project.name, ...(project.current ? { current: true } : {}) })),
+          ...(capabilities.projects.length > CHAT_TOOL_PROJECT_MAX
+            ? { moreProjects: capabilities.projects.length - CHAT_TOOL_PROJECT_MAX }
+            : {}),
+          connections: capabilities.connections.map(connectionView),
+          opensLeft: capabilities.opensLeft,
+        })),
+      )
+    }
+    case 'chat_open': {
+      const request = input as Schema.Schema.Type<typeof chatToolOpenInputSchema>
+      return chats.open(caller, {
+        message: request.message,
+        title: request.title,
+        project: request.project,
+        connection: request.connection,
+        model: request.model,
+        effort: request.effort,
+        accessMode: request.accessMode,
+        reportBack: request.reportBack,
+        clientRequestId: request.clientRequestId,
+      })
+    }
     case 'delegation_capabilities': {
       const request = input as Schema.Schema.Type<typeof delegationToolCapabilitiesInputSchema>
       return delegations.capabilities(caller, request.search).pipe(
         Effect.map(capabilities => ({
           accessMode: capabilities.parentAccessMode,
           available: capabilities.remainingDepth > 0 ? 'unlimited' : 0,
-          connections: capabilities.connections.map(connection => {
-            const shown = connection.models.slice(0, DELEGATION_TOOL_MODEL_MAX)
-            const more = (connection.modelCount ?? connection.models.length) - shown.length
-            return {
-              connection: connection.connectionId,
-              label: connection.label,
-              accessModes: connection.accessModes,
-              models: shown.map(model => ({
-                id: model.id,
-                label: model.label,
-                ...(model.modes ? { efforts: model.modes.map(mode => mode.id) } : {}),
-              })),
-              ...(more > 0 ? { moreModels: more } : {}),
-              modelsKnown: connection.modelsKnown,
-            }
-          }),
+          connections: capabilities.connections.map(connectionView),
         })),
       )
     }
@@ -325,6 +360,35 @@ function invoke(scope: OrchestratorMcpScope, name: ToolName, input: unknown): Ef
   }
 }
 
+/** A connection as the capability tools list it: a short model list, with `moreModels` counting the rest. */
+function connectionView(connection: {
+  readonly connectionId: string
+  readonly label: string
+  readonly accessModes: ReadonlyArray<string>
+  readonly models: ReadonlyArray<{
+    readonly id: string
+    readonly label: string
+    readonly modes?: ReadonlyArray<{ readonly id: string }> | undefined
+  }>
+  readonly modelCount?: number | undefined
+  readonly modelsKnown: boolean
+}) {
+  const shown = connection.models.slice(0, DELEGATION_TOOL_MODEL_MAX)
+  const more = (connection.modelCount ?? connection.models.length) - shown.length
+  return {
+    connection: connection.connectionId,
+    label: connection.label,
+    accessModes: connection.accessModes,
+    models: shown.map(model => ({
+      id: model.id,
+      label: model.label,
+      ...(model.modes ? { efforts: model.modes.map(mode => mode.id) } : {}),
+    })),
+    ...(more > 0 ? { moreModels: more } : {}),
+    modelsKnown: connection.modelsKnown,
+  }
+}
+
 /** A message omits `truncated` when it was returned whole. */
 function messageView(message: {
   readonly role: 'user' | 'agent'
@@ -345,6 +409,8 @@ const CHAT_OUTPUT: Partial<Record<ToolName, Schema.Decoder<unknown>>> = {
   chat_read: chatToolReadOutputSchema,
   chat_send: chatToolSendOutputSchema,
   chat_wait: chatToolWaitOutputSchema,
+  chat_capabilities: chatToolCapabilitiesOutputSchema,
+  chat_open: chatToolOpenOutputSchema,
 }
 
 /** Validates the decoded output against its schema, so the wire shape cannot drift from the contract. */

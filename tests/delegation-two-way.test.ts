@@ -500,6 +500,11 @@ describe('two-way delegation', () => {
             .send(child.caller, { chat: 'task-other', message: 'Hello', mode: 'auto' })
             .pipe(Effect.flip)
           expect(elsewhere.code).toBe('invalid-request')
+          // A delegate reaches only its parent: it opens no chats and is offered no choices for one.
+          const opened = yield* h.chats.open(child.caller, { message: 'Start a side project.' }).pipe(Effect.flip)
+          expect(opened.code).toBe('invalid-request')
+          const choices = yield* h.chats.capabilities(child.caller).pipe(Effect.flip)
+          expect(choices.code).toBe('invalid-request')
           // The parent's id names the same chat as the alias.
           const byId = yield* h.chats.send(child.caller, { chat: task.id, message: 'Progress.', mode: 'auto' })
           expect(byId).toMatchObject({ chat: task.id, delivery: 'steered' })

@@ -2,6 +2,7 @@ import * as Schema from 'effect/Schema'
 
 import {
   CHAT_MESSAGE_MAX_CHARS,
+  CHAT_TITLE_MAX_CHARS,
   CHAT_WAIT_MAX_MS,
   chatActivitySchema,
   chatDeliverySchema,
@@ -16,6 +17,7 @@ import { agentAccessModeSchema } from '@/shared/schemas/execution.js'
 
 export const CHAT_TOOL_LIST_MAX = 50
 export const CHAT_TOOL_READ_MAX = 50
+export const CHAT_TOOL_PROJECT_MAX = 50
 
 const idText = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(256))
 
@@ -139,6 +141,95 @@ export const chatToolWaitOutputSchema = Schema.Struct({
   timedOut: Schema.Boolean,
   reply: Schema.optionalKey(messageSchema),
   next: Schema.optionalKey(Schema.String),
+})
+
+const choiceText = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(256))
+
+export const chatToolOpenInputSchema = Schema.Struct({
+  message: Schema.String.check(
+    Schema.isTrimmed(),
+    Schema.isMinLength(1),
+    Schema.isMaxLength(CHAT_MESSAGE_MAX_CHARS),
+  ).annotate({
+    description: 'First message of the new chat: complete, it sees nothing else of this chat. No secrets.',
+  }),
+  title: Schema.optionalKey(
+    Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(CHAT_TITLE_MAX_CHARS)).annotate({
+      description: 'Chat title. Default: from the message.',
+    }),
+  ),
+  project: Schema.optionalKey(
+    choiceText.annotate({ description: 'Project id or name from chat_capabilities. Default: this project.' }),
+  ),
+  connection: Schema.optionalKey(
+    choiceText.annotate({ description: 'Connection id from chat_capabilities. Default: yours.' }),
+  ),
+  model: Schema.optionalKey(
+    choiceText.annotate({ description: "Model id. Default: yours on your connection, else the connection's." }),
+  ),
+  effort: Schema.optionalKey(choiceText.annotate({ description: 'Effort id of the model. Default: yours.' })),
+  accessMode: Schema.optionalKey(
+    agentAccessModeSchema.annotate({ description: 'At most yours. Default: yours, stepped down if unsupported.' }),
+  ),
+  reportBack: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: 'Ask its agent to message this chat with its result when done; that message starts a turn here.',
+    }),
+  ),
+  clientRequestId: Schema.optionalKey(
+    idText.annotate({ description: 'Idempotency key. The same key returns the chat the first call opened.' }),
+  ),
+})
+
+export const chatToolOpenOutputSchema = Schema.Struct({
+  ...summaryFields,
+  delivery: Schema.Literals(['started', 'existing']),
+  accessMode: agentAccessModeSchema,
+  connection: Schema.String,
+  model: Schema.optionalKey(Schema.String),
+  effort: Schema.optionalKey(Schema.String),
+  next: Schema.String,
+})
+
+export const chatToolCapabilitiesInputSchema = Schema.Struct({
+  search: Schema.optionalKey(
+    Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(128)).annotate({
+      description: 'Words that must appear in a model id, model label or connection label.',
+    }),
+  ),
+})
+
+export const chatToolCapabilitiesOutputSchema = Schema.Struct({
+  accessMode: agentAccessModeSchema,
+  /** What an omitted choice inherits. */
+  current: Schema.Struct({
+    project: Schema.String,
+    connection: Schema.String,
+    model: Schema.optionalKey(Schema.String),
+    effort: Schema.optionalKey(Schema.String),
+  }),
+  projects: Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.String, current: Schema.optionalKey(Schema.Boolean) }),
+  ).check(Schema.isMaxLength(CHAT_TOOL_PROJECT_MAX)),
+  moreProjects: Schema.optionalKey(Schema.Number),
+  connections: Schema.Array(
+    Schema.Struct({
+      connection: Schema.String,
+      label: Schema.String,
+      accessModes: Schema.Array(agentAccessModeSchema),
+      models: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          label: Schema.String,
+          efforts: Schema.optionalKey(Schema.Array(Schema.String)),
+        }),
+      ),
+      moreModels: Schema.optionalKey(Schema.Number),
+      modelsKnown: Schema.Boolean,
+    }),
+  ),
+  /** Chats this Run may still open. */
+  opensLeft: Schema.Number,
 })
 
 export const chatToolErrorSchema = Schema.Struct({
