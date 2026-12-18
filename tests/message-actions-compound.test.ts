@@ -12,6 +12,7 @@ import {
   MessageActionsReply,
   MessageActionsTime,
 } from '@/renderer/features/workspace/timeline/MessageActions.js'
+import { isTurnRevealed, turnIdOf } from '@/renderer/features/workspace/timeline/use-turn-hover-group.js'
 
 const none = () => undefined
 const render = (node: ReactNode) => renderToStaticMarkup(createElement(TooltipProvider, null, node))
@@ -98,6 +99,20 @@ describe('assistant turn actions', () => {
     expect(empty).not.toContain('message-actions-fork')
   })
 
+  it('reveals the action row when another row of the response is hovered or focused', () => {
+    const hidden = tagOf(
+      render(createElement(AssistantTurnEnd, { entry: turn('completed'), actions: actions() })),
+      'message-actions',
+    )
+    expect(hidden).not.toContain('data-turn-hover')
+    expect(hidden).toContain('data-[turn-hover]:opacity-100')
+    const markup = render(
+      createElement(AssistantTurnEnd, { entry: turn('completed'), actions: actions(), revealed: true }),
+    )
+    expect(markup).toContain('data-turn-id="turn-1"')
+    expect(tagOf(markup, 'message-actions')).toContain('data-turn-hover=""')
+  })
+
   it('leaves out what the chat does not offer, and holds other forks while one runs', () => {
     const readOnly = render(
       createElement(AssistantTurnEnd, {
@@ -114,5 +129,28 @@ describe('assistant turn actions', () => {
     const fork = tagOf(other, 'message-actions-fork')
     expect(fork).toContain('disabled=""')
     expect(fork).not.toContain('aria-busy')
+  })
+})
+
+describe('response hover group', () => {
+  /** A stand-in for a DOM element: its nearest ancestor carrying the turn id. */
+  const inside = (turnId: string | null) =>
+    ({
+      closest: (selector: string) =>
+        selector === '[data-turn-id]' && turnId !== null ? { getAttribute: () => turnId } : null,
+    }) as unknown as EventTarget
+
+  it('finds the response an event lands in through the nearest row that carries its turn id', () => {
+    expect(turnIdOf(inside('turn-1'))).toBe('turn-1')
+    expect(turnIdOf(inside(null))).toBeNull()
+    expect(turnIdOf(null)).toBeNull()
+    expect(turnIdOf({} as EventTarget)).toBeNull()
+  })
+
+  it('reveals the turn under the pointer and the turn holding focus, and no other', () => {
+    expect(isTurnRevealed({ hovered: 'turn-1', focused: null }, 'turn-1')).toBe(true)
+    expect(isTurnRevealed({ hovered: null, focused: 'turn-1' }, 'turn-1')).toBe(true)
+    expect(isTurnRevealed({ hovered: 'turn-2', focused: 'turn-3' }, 'turn-1')).toBe(false)
+    expect(isTurnRevealed({ hovered: null, focused: null }, 'turn-1')).toBe(false)
   })
 })

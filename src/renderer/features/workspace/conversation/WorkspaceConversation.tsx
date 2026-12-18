@@ -51,6 +51,7 @@ import { buildTimelineRows, timelineRowType } from '../timeline/timeline-rows.js
 import { TimelineHistoryControl } from '../timeline/TimelineHistoryControl.js'
 import { TimelineScroller } from '../timeline/TimelineScroller.js'
 import { turnCopyText } from '../timeline/turn-segments.js'
+import { isTurnRevealed, useTurnHoverGroup } from '../timeline/use-turn-hover-group.js'
 import { TurnFoldRow, WorkGroupRow } from '../timeline/WorkLog.js'
 import { ChatMessageBubble } from './ChatMessageBubble.js'
 import {
@@ -194,6 +195,9 @@ function WorkspaceConversationView({
     pending: payloadPending,
     load: loadPayload,
   } = useConversationPayloads(conversationId)
+  // Hovering or focusing any row of a response reveals that response's action row.
+  const turnHover = useTurnHoverGroup()
+  const { hovered: hoveredTurn, focused: focusedTurn } = turnHover
   const timelineExtraData = useMemo(
     () => ({
       activePayload,
@@ -208,6 +212,8 @@ function WorkspaceConversationView({
       connectionLabels,
       harnessKinds,
       turnActions,
+      hoveredTurn,
+      focusedTurn,
     }),
     [
       activePayload,
@@ -222,6 +228,8 @@ function WorkspaceConversationView({
       connectionLabels,
       harnessKinds,
       turnActions,
+      hoveredTurn,
+      focusedTurn,
     ],
   )
 
@@ -315,6 +323,7 @@ function WorkspaceConversationView({
       aria-label="Conversation history"
       aria-busy={transcript.busy}
       data-history-start={items[0]?.event.sequence}
+      {...turnHover.handlers}
     >
       {readError !== null && (
         <p className="text-destructive p-3 text-sm" role="alert">
@@ -381,7 +390,12 @@ function WorkspaceConversationView({
               )
             if (row.kind === 'turnEnd')
               return (
-                <AssistantTurnEnd entry={row.turn} assistantAction={coach?.assistantAction} actions={turnActions} />
+                <AssistantTurnEnd
+                  entry={row.turn}
+                  assistantAction={coach?.assistantAction}
+                  actions={turnActions}
+                  revealed={isTurnRevealed({ hovered: hoveredTurn, focused: focusedTurn }, row.turn.id)}
+                />
               )
             const segment = row.segment
             let content: React.ReactNode
@@ -432,7 +446,11 @@ function WorkspaceConversationView({
                 />
               )
             }
-            return <div className="w-full px-1">{content}</div>
+            return (
+              <div className="w-full px-1" data-turn-id={row.turn.id}>
+                {content}
+              </div>
+            )
           }}
         />
       )}
@@ -582,10 +600,13 @@ export function AssistantTurnEnd({
   entry,
   assistantAction,
   actions,
+  revealed = false,
 }: {
   readonly entry: ConversationAssistantTurn
   readonly assistantAction?: ((markdown: string) => React.ReactNode) | undefined
   readonly actions?: ConversationTurnActions | undefined
+  /** The pointer or keyboard focus is on another row of this response, so its actions show. */
+  readonly revealed?: boolean
 }): React.JSX.Element {
   const streaming = isActiveRunStatus(entry.run.status)
   const copyText = streaming ? '' : turnCopyText(entry)
@@ -599,9 +620,9 @@ export function AssistantTurnEnd({
   const reply = actions?.reply
   const fork = actions?.fork
   return (
-    <article className="group/message w-full space-y-3 px-1 py-1" aria-label="Assistant turn">
+    <article className="group/message w-full space-y-3 px-1 py-1" aria-label="Assistant turn" data-turn-id={entry.id}>
       <span className="sr-only">Durable event sequences {entry.audit.map(event => event.sequence).join(', ')}</span>
-      <MessageActions>
+      <MessageActions className="data-[turn-hover]:opacity-100" data-turn-hover={revealed ? '' : undefined}>
         <MessageActionsTime timestamp={entry.occurredAt} />
         <MessageActionsCopy text={copyText} label="Copy response" />
         {target && fork && (

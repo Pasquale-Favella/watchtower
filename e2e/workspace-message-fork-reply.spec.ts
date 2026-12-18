@@ -52,6 +52,16 @@ test('replies to a response from the composer and forks a response into a linked
     const firstTurn = turns.filter({ has: window.getByText(firstTurnIdentity, { exact: true }) })
     await expect(firstTurn.getByRole('button', { name: 'Copy response', exact: true })).toBeAttached()
 
+    // The response text and its action row are separate timeline rows, yet hovering the text reveals the actions.
+    const actionRow = firstTurn.locator('[data-slot="message-actions"]')
+    await expect(actionRow).toHaveCSS('opacity', '0')
+    await messages.getByText('I will inspect this checkout.').first().hover()
+    await expect(actionRow).toHaveCSS('opacity', '1')
+    await expect(actionRow.getByRole('button', { name: 'Fork from this response', exact: true })).toBeVisible()
+    await expect(actionRow.getByRole('button', { name: 'Reply to this response', exact: true })).toBeVisible()
+    await window.mouse.move(0, 0)
+    await expect(actionRow).toHaveCSS('opacity', '0')
+
     // Reply: the response is quoted into the composer as a chip, sent with the message, and named to the agent.
     await (await turnAction(firstTurn, 'Reply to this response')).click()
     const composer = main.getByRole('region', { name: 'Conversation composer', exact: true })
