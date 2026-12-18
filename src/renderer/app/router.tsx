@@ -3,7 +3,6 @@ import * as Schema from 'effect/Schema'
 
 import { AnalyticsProvider } from '@/renderer/app/AnalyticsProvider'
 import { AppRoot } from '@/renderer/app/AppRoot'
-import { useLegacySettingsRedirect } from '@/renderer/app/use-legacy-settings-redirect'
 import { CoachSkillsView } from '@/renderer/features/coach-skills/CoachSkillsView'
 import { CompareView } from '@/renderer/features/compare/CompareView'
 import { ModelsView } from '@/renderer/features/models/ModelsView'
@@ -56,19 +55,6 @@ const coachSkillsRoute = createRoute({
   component: CoachSkillsView,
 })
 
-const settingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings',
-  component: LegacySettingsRoute,
-})
-
-/** Old links to /settings now open the dialog and return to the previous vertical. */
-// eslint-disable-next-line react-refresh/only-export-components -- this route-only component is not exported.
-function LegacySettingsRoute(): null {
-  useLegacySettingsRedirect()
-  return null
-}
-
 const workspaceRoute = createRoute({ getParentRoute: () => rootRoute, path: '/workspace', component: WorkspaceView })
 
 const routeTree = rootRoute.addChildren([
@@ -85,7 +71,6 @@ const routeTree = rootRoute.addChildren([
       coachSkillsRoute,
     ]),
   ]),
-  settingsRoute,
   workspaceRoute,
 ])
 

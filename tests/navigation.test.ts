@@ -51,7 +51,6 @@ describe('navigation (ADR 0014)', () => {
     expect(routeFor('models')).toBe('/models')
     expect(routeFor('compare')).toBe('/compare')
     expect(routeFor('coachSkills')).toBe('/coach-skills')
-    expect(routeFor('settings')).toBe('/settings')
   })
 
   it('maps the saved vertical to its startup route', () => {
@@ -64,7 +63,9 @@ describe('navigation (ADR 0014)', () => {
   })
 
   it('round-trips section routes back to sections', () => {
-    SECTIONS.forEach(section => expect(sectionForPath(routeFor(section))).toBe(section))
+    SECTIONS.filter(section => section !== 'settings').forEach(section =>
+      expect(sectionForPath(routeFor(section))).toBe(section),
+    )
   })
 
   it('treats any session-detail path as the sessions section and unknown paths as overview', () => {
