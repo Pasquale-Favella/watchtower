@@ -100,7 +100,7 @@ test('the file view opens the file in a detected editor through its pill and men
     expect(first?.args).toEqual([join(await realRepository(app, repository), 'src', 'example.ts')])
 
     await pill.getByRole('button', { name: 'Choose editor', exact: true }).click()
-    const editorMenu = window.getByRole('menu')
+    const editorMenu = window.getByRole('menu', { name: 'Choose editor', exact: true })
     await expect(editorMenu.getByRole('group').first()).toContainText('Open in')
     await expect(editorMenu.getByRole('menuitem', { name: /VS Code/ })).toBeVisible()
     await expect(editorMenu.getByRole('menuitem', { name: /Default app/ })).toBeVisible()
@@ -109,9 +109,10 @@ test('the file view opens the file in a detected editor through its pill and men
     await window.screenshot({ path: test.info().outputPath('open-in-editor-menu.png') })
     await editorMenu.getByRole('menuitem', { name: 'Copy path', exact: true }).click()
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe('src/example.ts')
+    await expect(editorMenu).toBeHidden()
 
     await active.getByRole('button', { name: 'File actions', exact: true }).click()
-    const actions = window.getByRole('menu')
+    const actions = window.getByRole('menu', { name: 'File actions', exact: true })
     for (const name of [
       /^Open in VS Code$/,
       /^Open with$/,
