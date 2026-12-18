@@ -43,7 +43,13 @@ test('replies to a response from the composer and forks a response into a linked
     await startMainConversation(window, fixture.repository, 'Fork source marker')
     const main = window.getByRole('region', { name: 'Main conversation', exact: true })
     const messages = main.getByRole('region', { name: 'Messages', exact: true })
-    const firstTurn = messages.getByRole('article', { name: 'Assistant turn', exact: true }).first()
+    const turns = messages.getByRole('article', { name: 'Assistant turn', exact: true })
+    await expect(turns).toHaveCount(1)
+    // The timeline is virtualized, so its DOM order is not the reading order: pin the first response by its durable
+    // identity rather than by position, so later turns never stand in for it.
+    const firstTurnIdentity = (await turns.getByText(/^Durable event sequences /).textContent()) ?? ''
+    expect(firstTurnIdentity).not.toBe('')
+    const firstTurn = turns.filter({ has: window.getByText(firstTurnIdentity, { exact: true }) })
     await expect(firstTurn.getByRole('button', { name: 'Copy response', exact: true })).toBeAttached()
 
     // Reply: the response is quoted into the composer as a chip, sent with the message, and named to the agent.
