@@ -7,6 +7,12 @@
     "email": "Pasquale-Favella@users.noreply.github.com"
   },
   "license": "MIT",
+  "homepage": "https://github.com/Pasquale-Favella/watchtower",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Pasquale-Favella/watchtower.git",
+    "directory": "apps/desktop"
+  },
   "private": true,
   "main": "./out/main/index.js",
   "scripts": {

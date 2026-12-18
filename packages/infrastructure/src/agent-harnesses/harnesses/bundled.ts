@@ -1,13 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { HarnessSpec } from './types.js'
 
 /**
  * Bundled-harness resolution: a spec whose ACP server ships inside the app's
  * own install (the `bundled` field — e.g. `@agentclientprotocol/codex-acp`,
- * which embeds the Codex engine) is resolved from `<appRoot>/node_modules`
- * instead of PATH, so no global install is required. The bin entry is read
+ * which embeds the Codex engine) is resolved from the `node_modules` of
+ * appRoot or of a directory above it, like Node resolves a package (a
+ * workspace checkout hoists dependencies to its root), instead of PATH, so no global install is required. The bin entry is read
  * from the package's `package.json` `bin` map (the source of truth), never
  * guessed. Pure over `appRoot` — testable without any real install.
  */
@@ -18,9 +19,9 @@ export function resolveBundledEntry(spec: HarnessSpec, appRoot: string): string 
   const bundled = spec.bundled
   if (!bundled) return null
 
-  const pkgDir = join(appRoot, 'node_modules', ...bundled.package.split('/'))
+  const pkgDir = findPackageDirectory(appRoot, bundled.package)
+  if (pkgDir === null) return null
   const pkgPath = join(pkgDir, 'package.json')
-  if (!existsSync(pkgPath)) return null
 
   let bin: unknown
   try {
@@ -39,4 +40,13 @@ export function resolveBundledEntry(spec: HarnessSpec, appRoot: string): string 
 
   const entry = join(pkgDir, binPath)
   return existsSync(entry) ? entry : null
+}
+
+/** The nearest `node_modules/<name>` holding a package.json, from `from` up to the filesystem root. */
+function findPackageDirectory(from: string, name: string): string | null {
+  for (let directory = from; ; directory = dirname(directory)) {
+    const candidate = join(directory, 'node_modules', ...name.split('/'))
+    if (existsSync(join(candidate, 'package.json'))) return candidate
+    if (dirname(directory) === directory) return null
+  }
 }
