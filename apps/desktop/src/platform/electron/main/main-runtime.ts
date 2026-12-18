@@ -107,6 +107,7 @@ export type MainRuntime<Additional = never> = ManagedRuntime.ManagedRuntime<Main
 
 export interface MainRuntimeOptions {
   readonly clientVersion: string
+  /** Where bundled harness packages are installed: `<appPath>/node_modules` holds them (see `dependencyRoot`). */
   readonly appPath: string
   /** The cache directory unless `WATCHTOWER_CACHE_DIR` overrides it (`AppConfig.paths.cacheDir`). Production passes
    *  `<userData>/cache`; the default is `~/.cache/watchtower`. */

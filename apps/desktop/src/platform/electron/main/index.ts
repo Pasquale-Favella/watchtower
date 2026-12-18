@@ -85,6 +85,7 @@ import {
   type BackgroundShellHandle,
   backgroundShellLayer,
 } from '@/platform/electron/main/background-shell.js'
+import { dependencyRoot } from '@/platform/electron/main/dependency-root.js'
 import { electronSecretCipherLayer } from '@/platform/electron/main/electron-secret-cipher.js'
 import { acquireElectronUpdates } from '@/platform/electron/main/electron-updates.js'
 import { armExitWatchdog } from '@/platform/electron/main/exit-probe.js'
@@ -563,7 +564,7 @@ const ledgerWorkerLayer = LedgerWorker.layer({
 const mainRuntime = makeMainRuntime(
   {
     clientVersion: app.getVersion(),
-    appPath: app.getAppPath(),
+    appPath: dependencyRoot(app.getAppPath(), app.isPackaged),
     cacheDir: join(app.getPath('userData'), 'cache'),
     harnessSettings: Layer.unwrap(
       Effect.map(LifecycleEvents, lifecycle =>

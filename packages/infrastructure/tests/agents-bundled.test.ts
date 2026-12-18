@@ -79,31 +79,13 @@ describe("resolveBundledEntry — bundled ACP servers from the app's node_module
     expect(resolveBundledEntry(codexSpec({ package: 'acp-wrapper', bin: 'codex-acp' }), appRoot)).toBeNull()
   })
 
-  it('resolves a package hoisted to a directory above appRoot, as a workspace checkout installs it', () => {
-    const workspaceRoot = fakeAppRoot()
-    const appRoot = join(workspaceRoot, 'apps', 'desktop')
-    mkdirSync(appRoot, { recursive: true })
-    const bundled = { package: '@agentclientprotocol/codex-acp', bin: 'codex-acp' }
-    const pkgDir = join(workspaceRoot, 'node_modules', ...bundled.package.split('/'))
-    mkdirSync(join(pkgDir, 'dist'), { recursive: true })
-    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ bin: 'dist/index.js' }))
-    writeFileSync(join(pkgDir, 'dist', 'index.js'), '')
-    expect(resolveBundledEntry(codexSpec(bundled), appRoot)).toBe(join(pkgDir, 'dist', 'index.js'))
-  })
-
-  it("prefers the app's own copy over one hoisted above it", () => {
-    const workspaceRoot = fakeAppRoot()
-    const appRoot = join(workspaceRoot, 'app')
-    const bundled = { package: 'acp-wrapper', bin: 'codex-acp' }
-    for (const root of [workspaceRoot, appRoot]) {
-      const pkgDir = join(root, 'node_modules', bundled.package)
-      mkdirSync(join(pkgDir, 'dist'), { recursive: true })
-      writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ bin: 'dist/index.js' }))
-      writeFileSync(join(pkgDir, 'dist', 'index.js'), '')
-    }
-    expect(resolveBundledEntry(codexSpec(bundled), appRoot)).toBe(
-      join(appRoot, 'node_modules', bundled.package, 'dist', 'index.js'),
-    )
+  it('does not look for the package above appRoot', () => {
+    const parent = fakeAppRoot()
+    const appRoot = join(parent, 'app')
+    mkdirSync(appRoot)
+    writePkg(parent, { package: 'acp-wrapper', bin: 'codex-acp' }, { bin: { 'codex-acp': 'index.js' } })
+    writeFileSync(join(parent, 'node_modules', 'acp-wrapper', 'index.js'), '')
+    expect(resolveBundledEntry(codexSpec({ package: 'acp-wrapper', bin: 'codex-acp' }), appRoot)).toBeNull()
   })
 
   it('returns null on an unparseable package.json', () => {
