@@ -23,7 +23,8 @@ export const preferencesAtom = Atom.keepAlive(
         current.accent === next.accent &&
         current.reduceMotion === next.reduceMotion &&
         current.defaultPeriod === next.defaultPeriod &&
-        current.onboarded === next.onboarded &&
+        current.workspaceOnboarded === next.workspaceOnboarded &&
+        current.analyticsOnboarded === next.analyticsOnboarded &&
         current.skillsFrequency === next.skillsFrequency &&
         current.skillsSpread === next.skillsSpread,
     ),

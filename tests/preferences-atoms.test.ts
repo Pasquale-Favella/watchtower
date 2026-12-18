@@ -44,7 +44,7 @@ const profile = (state: Partial<Preferences>) => JSON.stringify({ state, version
 describe('browser preferences', () => {
   it('hydrates a complete profile written by Zustand persist', () => {
     const storage = new MemoryStorage()
-    const value = { ...defaultPreferences, theme: 'dark' as const, onboarded: true }
+    const value = { ...defaultPreferences, theme: 'dark' as const, workspaceOnboarded: true }
     storage.value = profile(value)
     const registry = AtomRegistry.make()
 
@@ -55,11 +55,25 @@ describe('browser preferences', () => {
 
   it('fills missing fields from current defaults in an older profile', () => {
     const storage = new MemoryStorage()
-    storage.value = profile({ theme: 'light', onboarded: true })
+    storage.value = profile({ theme: 'light', workspaceOnboarded: true })
     const registry = AtomRegistry.make()
 
     hydratePreferences(registry, storage)
-    expect(registry.get(preferencesAtom)).toEqual({ ...defaultPreferences, theme: 'light', onboarded: true })
+    expect(registry.get(preferencesAtom)).toEqual({ ...defaultPreferences, theme: 'light', workspaceOnboarded: true })
+  })
+
+  it('reads the retired single-tour onboarded flag as the Analytics tour and drops it on the next write', () => {
+    const storage = new MemoryStorage()
+    storage.value = JSON.stringify({ state: { theme: 'dark', onboarded: true }, version: 0 })
+    const registry = AtomRegistry.make()
+
+    hydratePreferences(registry, storage)
+    expect(registry.get(preferencesAtom)).toEqual({ ...defaultPreferences, theme: 'dark', analyticsOnboarded: true })
+
+    updatePreferences(registry, storage, { workspaceOnboarded: true })
+    const written = JSON.parse(storage.value ?? '{}') as { state: Record<string, unknown> }
+    expect(written.state).not.toHaveProperty('onboarded')
+    expect(written.state).toMatchObject({ analyticsOnboarded: true, workspaceOnboarded: true })
   })
 
   it('decodes a profile that still carries the retired allowHarnessApiKeyEnv key and drops it on the next write', () => {
@@ -70,9 +84,9 @@ describe('browser preferences', () => {
     hydratePreferences(registry, storage)
     expect(registry.get(preferencesAtom)).toEqual({ ...defaultPreferences, theme: 'dark' })
 
-    updatePreferences(registry, storage, { onboarded: true })
+    updatePreferences(registry, storage, { workspaceOnboarded: true })
     expect(JSON.parse(storage.value)).toEqual({
-      state: { ...defaultPreferences, theme: 'dark', onboarded: true },
+      state: { ...defaultPreferences, theme: 'dark', workspaceOnboarded: true },
       version: 0,
     })
   })
@@ -144,13 +158,13 @@ describe('browser preferences', () => {
   it('persists exactly the preference fields in the existing version zero envelope', () => {
     const registry = AtomRegistry.make()
     const storage = new MemoryStorage()
-    updatePreferences(registry, storage, { theme: 'dark', onboarded: true })
+    updatePreferences(registry, storage, { theme: 'dark', workspaceOnboarded: true })
 
     expect(storage.writes).toEqual([
       {
         key: PREFERENCES_STORAGE_KEY,
         value: JSON.stringify({
-          state: { ...defaultPreferences, theme: 'dark', onboarded: true },
+          state: { ...defaultPreferences, theme: 'dark', workspaceOnboarded: true },
           version: 0,
         }),
       },
