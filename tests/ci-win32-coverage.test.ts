@@ -107,6 +107,22 @@ describe('Windows CI coverage inventory', () => {
     )
   })
 
+  it('scans the tests directory of every workspace package', () => {
+    withTestFiles({}, root => {
+      for (const directory of ['packages/core/tests', 'apps/desktop/tests']) {
+        mkdirSync(join(root, directory), { recursive: true })
+        writeFileSync(
+          join(root, directory, 'guarded.test.ts'),
+          "it.skipIf(process.platform !== 'win32')('package case', () => {})",
+        )
+      }
+      expect(discoverWindowsTests(root)).toEqual([
+        { file: 'apps/desktop/tests/guarded.test.ts', title: 'package case' },
+        { file: 'packages/core/tests/guarded.test.ts', title: 'package case' },
+      ])
+    })
+  })
+
   it('automatically includes any new suite while preserving native process smoke coverage', () => {
     withTestFiles(
       {
@@ -115,7 +131,7 @@ describe('Windows CI coverage inventory', () => {
       root => {
         const cases = discoverWindowsTests(root)
         expect(suitesToRun(cases)).toContain('tests/new/provider.test.ts')
-        expect(suitesToRun(cases)).toContain('tests/command-runner-start.test.ts')
+        expect(suitesToRun(cases)).toContain('packages/infrastructure/tests/command-runner-start.test.ts')
         expect(suitesToRun(cases)).toHaveLength(5)
       },
     )
@@ -154,7 +170,7 @@ describe('Windows CI coverage inventory', () => {
   it('detects the previously uncovered Windows worker-path regression on the actual repo', () => {
     const root = fileURLToPath(new URL('..', import.meta.url))
     expect(discoverWindowsTests(root)).toContainEqual({
-      file: 'tests/command-runner-worker-path.test.ts',
+      file: 'packages/infrastructure/tests/command-runner-worker-path.test.ts',
       title: 'runs raw Git format arguments with only a mixed-case Path key',
     })
   })

@@ -228,18 +228,18 @@ Each agent's app shows only its own sessions. Watchtower runs all of them side b
 
 ## Development
 
-**Prerequisites:** Node.js **22+** (the ledger uses the built-in `node:sqlite`) and npm.
+**Prerequisites:** Node.js **22+** (the ledger uses the built-in `node:sqlite`) and pnpm (the version `package.json` pins).
 
 ```bash
-npm install
-npm run dev        # Electron app with hot reload
-npm test           # Vitest
-npm run lint
+pnpm install
+pnpm dev         # Electron app with hot reload
+pnpm test        # Vitest, every workspace package
+pnpm lint
 ```
 
 Watchtower is an Electron 43 app written in TypeScript on [Effect](https://effect.website) 4. A dedicated db-worker owns scans and the SQLite ledger. The main process owns agent drivers, terminals (`node-pty`), the browser and the in-process MCP endpoints. The sandboxed React 19 renderer (Effect Atom, TanStack Router, Tailwind CSS 4, shadcn/ui) talks to them only through versioned, schema-validated Effect RPC. Installers for all three platforms are built in CI when a `v*` tag is pushed.
 
-See the [development guide](docs/development.md) for scripts and layout, and the [architecture](docs/architecture.md) and [ADRs](docs/adr) for the reasoning behind each boundary.
+The code is a pnpm workspace: the app in `apps/desktop`, its engine in `packages/` (shared contracts, core, infrastructure). See the [development guide](docs/development.md) for scripts and layout, and the [architecture](docs/architecture.md) and [ADRs](docs/adr) for the reasoning behind each boundary.
 
 ## Contributing
 

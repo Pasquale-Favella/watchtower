@@ -4,7 +4,7 @@ import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
 const eslint = new ESLint()
-const nonRootProbe = 'src/platform/electron/main/application/__effect-lint-probe.ts'
+const nonRootProbe = 'apps/desktop/src/platform/electron/main/application/__effect-lint-probe.ts'
 
 async function ruleIds(code: string, file = nonRootProbe): Promise<string[]> {
   const [result] = await eslint.lintText(code, { filePath: resolve(file) })
@@ -69,7 +69,7 @@ describe('Effect-specific architecture lint', () => {
   it('keeps Effect.run* out of modules that are no longer composition roots', async () => {
     const rules = await ruleIds(
       `import * as Effect from 'effect/Effect'\nexport const result = Effect.runPromise(Effect.succeed(1))\n`,
-      'src/infrastructure/agent-harnesses/process-tree.ts',
+      'packages/infrastructure/src/agent-harnesses/process-tree.ts',
     )
     expect(rules).toContain('watchtower-effect/no-run-outside-composition-root')
   })
@@ -87,13 +87,13 @@ describe('Effect-specific architecture lint', () => {
       [
         'no-inline-schema-compile',
         "import * as Schema from 'effect/Schema'\nconst Item = Schema.String\nexport const a = (u: unknown) => Schema.decodeUnknownSync(Item)(u)\n",
-        'src/renderer/features/__boundary-probe.ts',
+        'apps/desktop/src/renderer/features/__boundary-probe.ts',
       ],
       ['no-check-scan-abort', "import { checkScanAbort } from './scan.js'\nexport const scan = checkScanAbort\n"],
       [
         'no-write-file-sync',
         "import { writeFileSync } from 'node:fs'\nexport const save = () => writeFileSync('a', 'b')\n",
-        'src/core/__effect-lint-probe.ts',
+        'packages/core/src/__effect-lint-probe.ts',
       ],
       [
         'no-fiber-collection',

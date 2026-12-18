@@ -127,8 +127,9 @@ const noRunOutsideCompositionRoot = {
     const filename = context.filename.replaceAll('\\', '/')
     const allowed = new Set(context.options[0] ?? [])
     const root = filename.split('/').slice(-4).join('/')
-    const normalized = filename.includes('/src/') ? filename.slice(filename.indexOf('/src/') + 1) : filename
-    const relative = normalized.replace(/^\/+/, '')
+    // Entries are workspace paths (apps/desktop/src/..., packages/<name>/src/...), relative to the config's cwd.
+    const cwd = context.cwd.replaceAll('\\', '/').replace(/\/+$/, '')
+    const relative = (filename.startsWith(cwd + '/') ? filename.slice(cwd.length + 1) : filename).replace(/^\/+/, '')
     const isAllowed = allowed.has(relative) || [...allowed].some(entry => relative.endsWith(entry)) || allowed.has(root)
     if (isAllowed) return {}
 

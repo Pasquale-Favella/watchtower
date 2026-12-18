@@ -23,7 +23,7 @@ const eslint = new ESLint({
   overrideConfigFile: true,
   overrideConfig: [
     {
-      files: ['tests/**/*.ts'],
+      files: ['tests/**/*.ts', 'packages/*/tests/**/*.ts', 'packages/test-support/src/**/*.ts', 'apps/*/tests/**/*.ts'],
       languageOptions: { parser: tseslint.parser },
       plugins: { 'watchtower-tests': testRatchetPlugin },
       // An empty baseline reports every occurrence, so the reports are the counts.
@@ -33,7 +33,12 @@ const eslint = new ESLint({
 })
 
 const counts = Object.fromEntries(rules.map(rule => [rule, {}]))
-for (const result of await eslint.lintFiles(['tests/**/*.ts'])) {
+for (const result of await eslint.lintFiles([
+  'tests/**/*.ts',
+  'packages/*/tests/**/*.ts',
+  'packages/test-support/src/**/*.ts',
+  'apps/*/tests/**/*.ts',
+])) {
   const file = result.filePath.slice(root.length).replaceAll('\\', '/').replace(/^\/+/, '')
   for (const message of result.messages) {
     if (message.fatal) throw new Error(`${file}: ${message.message}`)

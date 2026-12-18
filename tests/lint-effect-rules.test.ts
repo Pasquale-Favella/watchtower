@@ -198,13 +198,13 @@ ruleTester.run('prefer-effect-fn', rule('prefer-effect-fn'), {
   ],
   invalid: [
     {
-      filename: 'src/core/probe-module.ts',
+      filename: 'packages/core/src/probe-module.ts',
       code: effectImport + 'export const a = (n: number) =>\n  Effect.gen(function* () {\n    return n\n  })',
       output: effectImport + "export const a = Effect.fn('ProbeModule.a')(function* (n: number) {\n    return n\n  })",
       errors: [{ messageId: 'effectFn', data: { name: 'a', span: 'ProbeModule.a' } }],
     },
     {
-      filename: 'src/core/probe-module.ts',
+      filename: 'packages/core/src/probe-module.ts',
       code:
         effectImport +
         'export function a<A>(value: A): Effect.Effect<A> {\n  return Effect.gen(function* () {\n    return value\n  })\n}',
@@ -214,7 +214,7 @@ ruleTester.run('prefer-effect-fn', rule('prefer-effect-fn'), {
       errors: [{ messageId: 'effectFn' }],
     },
     {
-      filename: 'src/core/probe-module.ts',
+      filename: 'packages/core/src/probe-module.ts',
       code: effectImport + 'export const a = (n: number) => Effect.gen(function* () { return n }).pipe(Effect.orDie)',
       output:
         effectImport + "export const a = Effect.fn('ProbeModule.a')(function* (n: number) { return n }, Effect.orDie)",
@@ -222,21 +222,21 @@ ruleTester.run('prefer-effect-fn', rule('prefer-effect-fn'), {
     },
     {
       // The pipe reads a parameter, which an Effect.fn pipeable only sees as an extra argument.
-      filename: 'src/core/probe-module.ts',
+      filename: 'packages/core/src/probe-module.ts',
       code: effectImport + 'export const a = (n: number) => Effect.gen(function* () { return n }).pipe(Effect.as(n))',
       output: null,
       errors: [{ messageId: 'effectFn' }],
     },
     {
       // A non-literal default would move from call time to run time.
-      filename: 'src/core/probe-module.ts',
+      filename: 'packages/core/src/probe-module.ts',
       code: effectImport + 'export const a = (n = Date.now()) => Effect.gen(function* () { return n })',
       output: null,
       errors: [{ messageId: 'effectFn' }],
     },
     {
       // A function declaration read above itself would hit the const's temporal dead zone.
-      filename: 'src/core/probe-module.ts',
+      filename: 'packages/core/src/probe-module.ts',
       code:
         effectImport + 'export const early = a\nexport function a() { return Effect.gen(function* () { return 1 }) }',
       output: null,

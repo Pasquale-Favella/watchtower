@@ -2,15 +2,17 @@
 
 ## Prerequisites
 
-Node.js **22+** (the ledger uses the built-in `node:sqlite` module) and npm.
+Node.js **22+** (the ledger uses the built-in `node:sqlite` module) and pnpm. The
+root `package.json` pins the pnpm version in `packageManager`; any pnpm 12 picks it
+up and switches to it. Do not enable Corepack for it.
 
 ## Getting started
 
 Install dependencies and launch the app in development:
 
 ```bash
-npm install
-npm run dev        # launches the Electron app with hot reload
+pnpm install
+pnpm dev        # launches the Electron app with hot reload
 ```
 
 The README's [Quick start](../README.md#quick-start) covers first-launch
@@ -79,53 +81,62 @@ supersede them.
 
 ## Scripts
 
-| Command                                                 | What it does                                                                                           |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `npm run dev`                                           | Run the app in development (electron-vite)                                                             |
-| `npm run build`                                         | Compile main, preload, and renderer bundles                                                            |
-| `npm run preview`                                       | Preview a built app                                                                                    |
-| `npm run typecheck`                                     | Type-check node, renderer and Electron tests (`typecheck:node`, `typecheck:web`, `typecheck:e2e`)      |
-| `npm run typecheck:test`                                | Type-check the Vitest project with TypeScript 5.9                                                      |
-| `npm run lint:effect`                                   | Run Effect diagnostics for node, web, Vitest and Electron tests, then check positive/negative fixtures |
-| `npm test`                                              | Run the vitest suite (`tests/`)                                                                        |
-| `npm run test:e2e`                                      | Build the bundles, then run the Playwright Electron smoke (`e2e/`)                                     |
-| `npm run lint`                                          | ESLint v9 flat gate (`eslint.config.mjs`) — blocking in CI (`test.yml`)                                |
-| `npm run lint:fix`                                      | Autofix what ESLint can (import order), report the rest                                                |
-| `npm run format`                                        | Rewrite everything with Prettier (`.prettierrc.json`)                                                  |
-| `npm run format:check`                                  | Check formatting with Prettier; blocking in CI                                                         |
-| `npm run package`                                       | Build + package for the platform you are on (NSIS on Windows, DMG/zip on macOS, AppImage/deb on Linux) |
-| `npm run package:win` / `package:mac` / `package:linux` | Build + package a specific platform (macOS must be built on macOS)                                     |
-| `npm run icons`                                         | Regenerate `build/icon.png` from `assets/watchtower-logo.svg`                                          |
+Run them from the repository root; the app's own scripts are reachable with
+`pnpm --filter watchtower-desktop <script>`, and any package's with
+`pnpm --filter <name> <script>`.
 
-`typecheck:node`, `typecheck:web`, `typecheck:e2e`, and `typecheck:test` run TypeScript 5.9.3.
-Electron test fixtures use their own DOM-aware project; the production main
-project retains its Node-only library types.
-`lint:effect` uses `@effect/tsgo` 0.53.2, whose embedded TypeScript-Go compiler
-is 7.0.2 through the `@typescript/native` alias. These are separate checks with
-different compiler versions.
-The native alias also installs a `tsc` executable, so bare `tsc` or `npx tsc`
-can select a different compiler than the named scripts. Use the scripts for
-the TypeScript 5.9 gate; they invoke `node_modules/typescript/bin/tsc` explicitly.
+| Command                                              | What it does                                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `pnpm dev`                                           | Run the app in development (electron-vite)                                                             |
+| `pnpm build`                                         | Compile main, preload, and renderer bundles into `apps/desktop/out`                                    |
+| `pnpm preview`                                       | Preview a built app                                                                                    |
+| `pnpm typecheck`                                     | Type-check every TypeScript project of the workspace with TypeScript 7 (`scripts/typecheck.mjs`)       |
+| `pnpm lint:effect`                                   | Run Effect diagnostics for every package and app project, then check positive/negative fixtures        |
+| `pnpm test`                                          | Run Vitest over every workspace project (`packages/*`, `apps/*` and the root tooling tests)            |
+| `pnpm test:e2e`                                      | Build the bundles, then run the Playwright Electron smoke (`apps/desktop/e2e`)                         |
+| `pnpm lint`                                          | ESLint v9 flat gate (`eslint.config.mjs`) — blocking in CI (`test.yml`)                                |
+| `pnpm lint:fix`                                      | Autofix what ESLint can (import order), report the rest                                                |
+| `pnpm format`                                        | Rewrite everything with Prettier (`.prettierrc.json`)                                                  |
+| `pnpm format:check`                                  | Check formatting with Prettier; blocking in CI                                                         |
+| `pnpm package`                                       | Build + package for the platform you are on (NSIS on Windows, DMG/zip on macOS, AppImage/deb on Linux) |
+| `pnpm package:win` / `package:mac` / `package:linux` | Build + package a specific platform (macOS must be built on macOS)                                     |
+| `pnpm icons`                                         | Regenerate `apps/desktop/build/icon.png` from `assets/watchtower-logo.svg`                             |
+| `pnpm pricing:bundle`                                | Regenerate the bundled LiteLLM pricing snapshot of `@watchtower/infrastructure`                        |
 
-The `@effect/language-service` entry in the
-tsconfig plugin list is the plugin identifier consumed by `@effect/tsgo`; the
-Effect diagnostics do not come from a separately installed npm package.
-The checked-in VS Code setting selects TypeScript 5.9.3 for editor typechecking.
-For Effect editor diagnostics, `@effect/tsgo` documents
-`npm exec -- effect-tsgo setup --typescript --vscode`; use Effect-tsgo as the
-single TypeScript language server instead of running it alongside another
-TypeScript-Go server.
+Vitest runs one project per workspace package; `pnpm test --project core` (or
+`infrastructure`, `shared`, `test-support`, `desktop`, `tooling`) narrows a run to one.
+Each project runs from its package directory, so paths in a test are relative to
+its package.
+
+### TypeScript
+
+TypeScript 7, the native compiler, is the one type checker: `pnpm typecheck`,
+`lint:effect` (`@effect/tsgo` embeds the same 7.0.2 compiler) and the editor all
+use it. It is installed as `@typescript/native`, an alias of `typescript@7`.
+The classic `typescript` 5.9 package is still installed, only as a parsing
+library: typescript-eslint requires it and the AST-scanning tests and scripts call
+`ts.createSourceFile`. Nothing type-checks with it. Because both packages ship a
+`tsc` executable, a bare `tsc` can pick either one; use `pnpm typecheck`, or
+`pnpm --filter <package> typecheck` for one package.
+
+The `@effect/language-service` entry in the tsconfig plugin list is the plugin
+identifier consumed by `@effect/tsgo`; the Effect diagnostics do not come from a
+separately installed npm package. The checked-in VS Code settings turn on the
+native TypeScript 7 language server from `node_modules/@typescript/native`
+(`js/ts.experimental.useTsgo`); install the TypeScript 7 extension. For Effect
+editor diagnostics in other editors, see `pnpm exec effect-tsgo setup --help`.
 
 ## End-to-end tests
 
-Unit/integration coverage lives in `tests/` (Vitest). The Electron smoke lives
-in `e2e/` (Playwright, `playwright.config.ts`) and drives the real app window:
+Unit/integration coverage lives in each package's `tests/` (Vitest). The Electron
+smoke lives in `apps/desktop/e2e/` (Playwright, `apps/desktop/playwright.config.ts`)
+and drives the real app window:
 
 ```bash
-npm run test:e2e
+pnpm test:e2e
 ```
 
-What it does: builds the current bundles (`out/`, git-ignored), launches
+What it does: builds the current bundles (`apps/desktop/out/`, git-ignored), launches
 `electron .` with a fresh `--user-data-dir` under the OS temp root, and
 asserts boot (window title), first-run onboarding dismissal, and
 Overview ↔ Sessions navigation with no renderer `pageerror`. The temp profile
@@ -142,9 +153,9 @@ Notes:
 
 - No browser download needed: Electron specs drive the repo's own Electron
   binary, so `npx playwright install` is NOT required.
-- `npx playwright test` alone reuses the last `npm run build` output when you
-  want to iterate without rebuilding.
-- Linux without a display needs a virtual server (`xvfb-run -a npm run
+- `pnpm --filter watchtower-desktop exec playwright test` alone reuses the last
+  `pnpm build` output when you want to iterate without rebuilding.
+- Linux without a display needs a virtual server (`xvfb-run -a pnpm
 test:e2e`); Windows and macOS run headed as-is. There is no headless mode:
   Electron always opens a real window (Linux fakes the display via xvfb).
 - PR CI runs the suite through `.github/workflows/e2e.yml` on Windows and Linux
@@ -156,7 +167,7 @@ test:e2e`); Windows and macOS run headed as-is. There is no headless mode:
 
 ### Adding a spec
 
-`e2e/app.ts` owns the launch fixture — reuse it, don't relaunch by hand:
+`apps/desktop/e2e/app.ts` owns the launch fixture — reuse it, don't relaunch by hand:
 
 | File                          | Covers                                                                                                                                                |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -178,8 +189,8 @@ ESLint v9 (flat `eslint.config.mjs`) + Prettier (`.prettierrc.json`), scaffolded
 in #136 out of #123 (W6/W11/W14 + Phase 1 lint gate):
 
 - **Process boundaries are the point.** The renderer is sandboxed (ADR 0005) and
-  the data plane lives on the db-worker (ADR 0023) — `npm run lint` fails on any
-  `electron`/`node:*` import inside `src/renderer/`, any `main ↔ renderer`
+  the data plane lives on the db-worker (ADR 0023) — `pnpm lint` fails on any
+  `electron`/`node:*` import inside `apps/desktop/src/renderer/`, any `main ↔ renderer`
   cross-import, or any `window`/`document` use inside `src/main/`. Preload keeps
   its `import type` contract from `../main/**` (IPC wire types); value imports
   from main would break the sandbox and there are none.
@@ -188,7 +199,7 @@ in #136 out of #123 (W6/W11/W14 + Phase 1 lint gate):
   char sanitizer regexes, dynamic cache deletes) reports as warnings while the
   gate stays green — each gets promoted to error with its own cleanup diff in
   the follow-up, never as one giant reformatting PR.
-- **Formatting blocks CI.** `npm run format:check` runs in `test.yml` alongside
+- **Formatting blocks CI.** `pnpm format:check` runs in `test.yml` alongside
   lint. `.prettierignore` preserves hand-authored layouts such as the README
   and excludes generated outputs and vendored skills. `endOfLine` is `auto`;
   preserve each file's existing line endings.
@@ -197,68 +208,37 @@ in #136 out of #123 (W6/W11/W14 + Phase 1 lint gate):
 
 ## Project layout
 
+The repository is a pnpm workspace ([ADR 0058](./adr/0058-pnpm-workspaces-monorepo.md)).
+Packages depend on each other only through `workspace:*` dependencies, and take
+every external version from the catalog in `pnpm-workspace.yaml`:
+
 ```
-e2e/                      # Playwright Electron specs (npm run test:e2e)
-├─ app.ts                 # launch fixture: launchApp, dismissOnboarding, waitForAnyVisible, withApp
-├─ smoke.spec.ts          # boot + onboarding + Overview ↔ Sessions
-├─ sections.spec.ts       # all-section render walk (MARKERS map)
-└─ command-palette.spec.ts # Mod+K → filter → Enter navigates
-playwright.config.ts      # testDir e2e, single worker, generous first-scan ceiling
-src/
-├─ main/                    # backend code, run in main, worker, or MCP processes
-│  ├─ index.ts              # Electron startup, windows, IPC, worker coordination
-│  ├─ main-runtime.ts       # main-process Effect service graph
-│  ├─ worker-runtime.ts     # worker Effect graph, SQL client, ledger initialization
-│  ├─ background-shell.ts   # scoped tray, orb windows, subscriptions, delayed work
-│  ├─ env.ts                # Effect Config, Env service, captured AppPaths
-│  ├─ operational-log.ts    # shared Logger/Metric/Tracer integration
-│  ├─ db-worker/
-│  │  ├─ entry.ts           # official worker RPC process root
-│  │  ├─ bootstrap.ts       # one SQL runtime/context, ledger-ready initialization
-│  │  ├─ client.ts          # main-owned admission, consistency and worker supervisor
-│  │  ├─ rpc-transport.ts   # one official protocol scope and event consumer per worker
-│  │  ├─ rpc-server.ts      # validated application handlers and sequenced events
-│  │  ├─ query-dispatch.ts  # query routes into application workflows
-│  │  ├─ config-dispatch.ts # settings command routes
-│  │  └─ protocol.ts        # local boot inputs, producer events and read policy
-│  ├─ application/          # Effect queries, commands, capability definitions
-│  ├─ *-calculation.ts      # pure section, export, and pricing calculations
-│  ├─ cadence.ts            # background scan / FX cadence policy
-│  ├─ fx.ts                 # Effect FX service and Frankfurter cache
-│  ├─ updates.ts            # scoped check/download/install state machine
-│  ├─ agents/               # the harness surface shared by Workspace and Coach & Skills (ADRs 0016, 0045)
-│  │  ├─ detect.ts          # harness discovery over the spec registry
-│  │  ├─ harnesses/         # one spec file per drivable CLI (claude, codex, …)
-│  │  ├─ drivers/           # the Workspace AgentDriver registry (claude, codex, ACP)
-│  │  ├─ connection-catalog.ts # detected Harness Connections for the Workspace pickers
-│  │  ├─ ledger-mcp/        # official SDK server, Schema tool inputs, read-only runtime
-│  │  └─ prompts.ts         # the ledger MCP briefing (coach-orient prompt)
-│  ├─ pipeline/             # discovery -> extraction -> parse -> classify -> price
-│  │  ├─ scan.ts            # Effect scan orchestration, metadata out
-│  │  ├─ parser.ts          # native parser streams and per-file delta seam
-│  │  ├─ session-cache.ts   # Effect cache IO with per-file fingerprints
-│  │  ├─ models.ts          # LiteLLM pricing + fallbacks + aliases
-│  │  └─ providers/         # one file per tool (38 providers)
-│  └─ store/
-│     ├─ ledger-repository.ts # Effect repository services over one SQL client
-│     ├─ ledger-ports.ts     # focused ingest, query, and settings capabilities
-│     ├─ ledger-*-reads.ts   # focused view, session, and export reads
-│     ├─ *-read-projections.ts # SQL row projections and decoders
-│     ├─ sqlite-migrations.ts # versioned ledger DDL through Effect SQL
-│     ├─ port.ts            # cache-file -> ledger-row mapping
-│     └─ aggregate-calculation.ts # pure query-time aggregation helpers
-├─ preload/                 # typed contextBridge API (the renderer's only door)
-├─ shared/schemas/          # Effect Schema contracts and derived types; UI-only types
-├─ shared/rpc/              # application, role and internal worker RPC contracts
-└─ renderer/src/            # React 19 + Tailwind + shadcn/ui (sandboxed)
-   ├─ app/                  # window registry, workflows, AppShell and shortcuts
-   ├─ features/             # one folder per section (overview, sessions, spend, coach-skills, ...)
-   └─ shared/               # UI kit, native RPC clients, shell adapters and Schema decoder
+apps/
+└─ desktop/                 # watchtower-desktop: the Electron app, the unit that gets packaged
+   ├─ src/platform/         # Electron main, preload, workers, MCP; composition roots
+   ├─ src/renderer/         # React 19 + Tailwind + shadcn/ui (sandboxed)
+   ├─ e2e/                  # Playwright Electron specs
+   ├─ build/ scripts/       # packaging resources, packaging and probe scripts
+   └─ tests/                # Vitest suites that need the app (platform or renderer)
+packages/
+├─ shared/                  # @watchtower/shared: Effect Schema contracts and RPC groups
+├─ core/                    # @watchtower/core: domain, analytics, application queries, ports
+├─ infrastructure/          # @watchtower/infrastructure: providers, SQLite, harnesses, runtimes
+└─ test-support/            # @watchtower/test-support: shared Vitest helpers, fixtures, network guard
+assets/                     # brand sources
+scripts/                    # workspace tooling: CI change selection, lint rules, typecheck
+tests/                      # tests of that tooling
 ```
+
+Each package exports its sources directly (`"./*": "./src/*.ts"`); there is no
+package build step. The desktop app bundles the engine packages with
+electron-vite, which is why they are dev dependencies of the app while every
+runtime library stays in its `dependencies`. Test fixtures another package may
+reuse are exported under `@watchtower/<package>/testing/*`.
 
 Architecture decisions are recorded as ADRs in [`docs/adr`](./adr) and
 referenced inline in the code, for example the shortcut registry (ADR 0001) in
-`src/renderer/src/app/shortcuts.ts`. A glossary of domain terms lives in
+`apps/desktop/src/renderer/platform/shortcuts.ts`. A glossary of domain terms lives in
 [`CONTEXT.md`](../CONTEXT.md).
 
 ## Environment variables

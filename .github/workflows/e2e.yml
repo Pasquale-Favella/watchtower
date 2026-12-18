@@ -28,15 +28,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - run: npm run build
+      - run: pnpm build
       - name: Run e2e
         shell: bash
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npx playwright test --shard=${{ matrix.shard }}/2
+        working-directory: apps/desktop
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm exec playwright test --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: e2e-results-${{ matrix.os }}-${{ matrix.shard }}
-          path: test-results/
+          path: apps/desktop/test-results/
           retention-days: 7
 
   packaged:
@@ -55,16 +56,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - run: npm run build
+      - run: pnpm build
       - name: Package and verify the Linux application directory
         if: runner.os == 'Linux'
+        working-directory: apps/desktop
         run: |
-          npx electron-builder --config electron-builder.config.cjs --linux --dir --publish never
+          pnpm exec electron-builder --config electron-builder.config.cjs --linux --dir --publish never
           xvfb-run -a node scripts/verify-packaged.cjs --executable dist/linux-unpacked/watchtower-desktop
       - name: Package and verify the macOS universal application directory
         if: runner.os == 'macOS'
+        working-directory: apps/desktop
         run: |
-          npx electron-builder --config electron-builder.config.cjs --mac --dir --universal --publish never
+          pnpm exec electron-builder --config electron-builder.config.cjs --mac --dir --universal --publish never
           node scripts/verify-packaged.cjs --executable dist/mac-universal/Watchtower.app/Contents/MacOS/Watchtower
 
   installers:
@@ -90,7 +93,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - name: Build installer artifacts
-        run: npm run package:${{ matrix.platform }}
+        run: pnpm package:${{ matrix.platform }}
         # Reproduce the release workflow's environment when signing secrets are absent.
         env:
           # Exercise ad-hoc signing on PRs too; this job never receives signing secrets.
@@ -101,6 +104,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ''
           APPLE_TEAM_ID: ''
       - name: Verify installer artifacts
+        working-directory: apps/desktop
         run: node scripts/verify-installer-artifacts.cjs --platform ${{ matrix.platform }}
         env:
           # The macOS launch stalls before Playwright attaches; keep Electron's own output in the log.

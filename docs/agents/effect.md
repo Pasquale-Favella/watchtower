@@ -14,7 +14,7 @@ see [effect-services.md](effect-services.md).
 `scripts/lint/effect-rules.mjs` holds the repository's Effect rules; `eslint.config.mjs`
 turns them on at `error` for `src/**`, and `tests/lint-effect-rules.test.ts` pins
 what each one reports and how it fixes. The rules marked _fixable_ carry an ESLint
-fixer that only rewrites shapes it can prove equivalent, so `npm run lint:fix` is
+fixer that only rewrites shapes it can prove equivalent, so `pnpm lint:fix` is
 the codemod. Shapes it cannot prove are still reported and need a manual rewrite.
 
 - `no-run-outside-composition-root`: `Effect.run*` only in the files listed in
@@ -64,7 +64,7 @@ the codemod. Shapes it cannot prove are still reported and need a manual rewrite
   `FileWriter` port (see [effect-services.md](effect-services.md)).
 - `no-fiber-collection`: no `Set<Fiber>` or `Map<K, Fiber>`, as a constructor type
   argument or a type annotation. Use `FiberSet`, `FiberMap` or `FiberHandle`.
-  Exception: `OwnedExecution.leases` in `src/platform/electron/main/workspace/host.ts`,
+  Exception: `OwnedExecution.leases` in `apps/desktop/src/platform/electron/main/workspace/host.ts`,
   whose leases close their parent scope themselves (disable comment with the reason).
 
 An exception is a `// eslint-disable-next-line <rule> -- <reason>` on the line

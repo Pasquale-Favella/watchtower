@@ -1,0 +1,39 @@
+{
+  "name": "@watchtower/infrastructure",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Node implementations of the core ports: SQLite stores, provider adapters, harness drivers, pricing and process IO.",
+  "license": "MIT",
+  "exports": {
+    "./*.json": "./src/*.json",
+    "./testing/*": "./tests/*.ts",
+    "./*": "./src/*.ts",
+    "./scripts/*": "./scripts/*"
+  },
+  "scripts": {
+    "typecheck": "node ../../scripts/typecheck.mjs .",
+    "test": "vitest",
+    "pricing:bundle": "node scripts/bundle-litellm.mjs"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "catalog:",
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-sqlite-node": "catalog:",
+    "@ff-labs/fff-node": "catalog:",
+    "@watchtower/core": "workspace:*",
+    "@watchtower/shared": "workspace:*",
+    "date-fns": "catalog:",
+    "effect": "catalog:",
+    "node-pty": "catalog:",
+    "yaml": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@watchtower/test-support": "workspace:*",
+    "esbuild": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,13 +1,13 @@
 ---
 name: react
-description: React 19.2 rules for the watchtower renderer — when an Effect is wrong and what replaces it, state structure, purity, Effect atoms as the data layer, React 19 APIs, and the lint rules that enforce them. Use when writing, reviewing or refactoring any React component or hook under src/renderer, when about to write useEffect, useState, useRef, useMemo or useCallback, or when a react-hooks lint rule fires.
+description: React 19.2 rules for the watchtower renderer — when an Effect is wrong and what replaces it, state structure, purity, Effect atoms as the data layer, React 19 APIs, and the lint rules that enforce them. Use when writing, reviewing or refactoring any React component or hook under apps/desktop/src/renderer, when about to write useEffect, useState, useRef, useMemo or useCallback, or when a react-hooks lint rule fires.
 ---
 
 # React in watchtower
 
 The renderer is React 19.2 on top of Effect v4 atoms. Atoms own data, subscriptions and commands; React renders snapshots and handles interaction. Most bugs in this codebase come from crossing that line: copying atom values into `useState`, running logic in a `useEffect` that belongs in an event handler, or fetching in a component.
 
-Read this file before touching any `.tsx` or `use-*.ts` file under `src/renderer`. Open the reference that matches the task:
+Read this file before touching any `.tsx` or `use-*.ts` file under `apps/desktop/src/renderer`. Open the reference that matches the task:
 
 | You are about to... | Read |
 |---|---|
@@ -92,5 +92,5 @@ Everything else is a candidate for the decision tree above.
 - [ ] No `useState` that duplicates something computable or something an atom owns.
 - [ ] Loading and error states come from `Remote<V>` (or an `AsyncResult` inside a hook), not hand-made flags.
 - [ ] Commands run in event handlers through mutation atoms; no `Effect.runPromise` in components.
-- [ ] `npx eslint <touched files>` is clean (0 errors, no new warnings; the baseline is zero and there is no suppression file), and `npm run typecheck:web` passes. `npm run lint` is the whole-repo gate (`--concurrency 2`, content cache).
+- [ ] `pnpm exec eslint <touched files>` is clean (0 errors, no new warnings; the baseline is zero and there is no suppression file), and `pnpm typecheck` passes. `pnpm lint` is the whole-repo gate (`--concurrency 2`, content cache).
 - [ ] If you corrected the same mistake twice, propose a lint rule for it ([lint.md](lint.md)).

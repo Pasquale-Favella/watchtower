@@ -36,59 +36,64 @@ const bareNodeCores = builtinModules.filter(name => !name.startsWith('node:') &&
 // These files own a process runtime or adapt an external Promise/callback
 // contract. Other main-process modules return Effects to their owner.
 const EFFECT_COMPOSITION_ROOTS = [
-  'src/platform/electron/preload/rpc.ts',
-  'src/platform/electron/main/main-runtime.ts',
+  'apps/desktop/src/platform/electron/preload/rpc.ts',
+  'apps/desktop/src/platform/electron/main/main-runtime.ts',
   // Electron's before-quit callback: the quit phases run on the Effect Clock outside the runtime they dispose.
-  'src/platform/electron/main/quit-coordinator.ts',
+  'apps/desktop/src/platform/electron/main/quit-coordinator.ts',
   // The exit watchdog runs after the quit disposed the main runtime, on an unref'd clock of its own.
-  'src/platform/electron/main/exit-watchdog.ts',
-  'src/infrastructure/runtime/engine-runtime.ts',
-  'src/infrastructure/agent-harnesses/drivers/claude/driver.ts',
-  'src/infrastructure/agent-harnesses/drivers/acp/driver.ts',
-  'src/infrastructure/agent-harnesses/auth-probe.ts',
-  'src/platform/electron/workers/context.ts',
-  'src/platform/electron/workers/client.ts',
+  'apps/desktop/src/platform/electron/main/exit-watchdog.ts',
+  'packages/infrastructure/src/runtime/engine-runtime.ts',
+  'packages/infrastructure/src/agent-harnesses/drivers/claude/driver.ts',
+  'packages/infrastructure/src/agent-harnesses/drivers/acp/driver.ts',
+  'packages/infrastructure/src/agent-harnesses/auth-probe.ts',
+  'apps/desktop/src/platform/electron/workers/context.ts',
+  'apps/desktop/src/platform/electron/workers/client.ts',
   // db-worker thread entry point: it owns its runtime like the other worker roots.
-  'src/platform/electron/workers/entry.ts',
-  'src/renderer/features/workspace/right-panel/code-processing.worker.ts',
-  'src/renderer/features/workspace/right-panel/csv-preview.worker.ts',
-  'src/renderer/features/workspace/right-panel/file-previews/preview.worker.ts',
+  'apps/desktop/src/platform/electron/workers/entry.ts',
+  'apps/desktop/src/renderer/features/workspace/right-panel/code-processing.worker.ts',
+  'apps/desktop/src/renderer/features/workspace/right-panel/csv-preview.worker.ts',
+  'apps/desktop/src/renderer/features/workspace/right-panel/file-previews/preview.worker.ts',
 ]
 const processBoundaryZones = [
   {
-    target: 'src/renderer/**',
-    from: ['src/core/**', 'src/infrastructure/**', 'src/platform/**'],
+    target: 'apps/desktop/src/renderer/**',
+    from: ['packages/core/src/**', 'packages/infrastructure/src/**', 'apps/desktop/src/platform/**'],
     message: 'Renderer code uses shared contracts and the preload bridge (ADR 0005 / ADR 0038).',
   },
   {
     target: [
-      'src/core/**',
-      'src/infrastructure/**',
-      'src/platform/electron/main/**',
-      'src/platform/electron/workers/**',
-      'src/platform/mcp/**',
+      'packages/core/src/**',
+      'packages/infrastructure/src/**',
+      'apps/desktop/src/platform/electron/main/**',
+      'apps/desktop/src/platform/electron/workers/**',
+      'apps/desktop/src/platform/mcp/**',
     ],
-    from: ['src/renderer/**', 'src/platform/electron/preload/**'],
+    from: ['apps/desktop/src/renderer/**', 'apps/desktop/src/platform/electron/preload/**'],
     message: 'Backend code cannot depend on renderer or preload implementations.',
   },
   {
-    target: 'src/shared/**',
-    from: ['src/core/**', 'src/infrastructure/**', 'src/platform/**', 'src/renderer/**'],
+    target: 'packages/shared/src/**',
+    from: [
+      'packages/core/src/**',
+      'packages/infrastructure/src/**',
+      'apps/desktop/src/platform/**',
+      'apps/desktop/src/renderer/**',
+    ],
     message: 'Shared contracts cannot depend on implementation or platform code.',
   },
   {
-    target: 'src/core/**',
-    from: ['src/infrastructure/**', 'src/platform/**', 'src/renderer/**'],
+    target: 'packages/core/src/**',
+    from: ['packages/infrastructure/src/**', 'apps/desktop/src/platform/**', 'apps/desktop/src/renderer/**'],
     message: 'Core declares domain policy and ports; implementations depend on core (ADR 0038).',
   },
   {
-    target: 'src/infrastructure/**',
-    from: ['src/core/application/**'],
+    target: 'packages/infrastructure/src/**',
+    from: ['packages/core/src/application/**'],
     message: 'Infrastructure implements core ports; it cannot depend on application services (ADR 0038).',
   },
   {
-    target: 'src/platform/electron/preload/**',
-    from: ['src/core/**', 'src/infrastructure/**'],
+    target: 'apps/desktop/src/platform/electron/preload/**',
+    from: ['packages/core/src/**', 'packages/infrastructure/src/**'],
     message: 'Preload uses shared contracts rather than engine implementations (ADR 0038).',
   },
 ]
@@ -97,19 +102,25 @@ const processBoundaryZones = [
 // feature; each one exposes what other features (and the orb windows) may use
 // through its public.ts (data, hooks) and public-ui.ts (components). Derived from the tree, so a new feature is covered
 // without editing this file. ──
-const RENDERER_FEATURES = readdirSync(`${import.meta.dirname}/src/renderer/features`, { withFileTypes: true })
+const RENDERER_FEATURES = readdirSync(`${import.meta.dirname}/apps/desktop/src/renderer/features`, {
+  withFileTypes: true,
+})
   .filter(entry => entry.isDirectory())
   .map(entry => entry.name)
-const featureDir = name => `src/renderer/features/${name}`
+const featureDir = name => `apps/desktop/src/renderer/features/${name}`
 const rendererLayerZones = [
   {
-    target: ['src/renderer/components/**', 'src/renderer/platform/**'],
-    from: ['src/renderer/features/**', 'src/renderer/app/**', 'src/renderer/orb/**'],
+    target: ['apps/desktop/src/renderer/components/**', 'apps/desktop/src/renderer/platform/**'],
+    from: [
+      'apps/desktop/src/renderer/features/**',
+      'apps/desktop/src/renderer/app/**',
+      'apps/desktop/src/renderer/orb/**',
+    ],
     message: 'Components and platform sit below features and the window roots: move the shared piece down instead.',
   },
   {
-    target: 'src/renderer/features/**',
-    from: ['src/renderer/app/**', 'src/renderer/orb/**'],
+    target: 'apps/desktop/src/renderer/features/**',
+    from: ['apps/desktop/src/renderer/app/**', 'apps/desktop/src/renderer/orb/**'],
     message: 'Features sit below the window roots: the composition root wires features, not the other way round.',
   },
   ...RENDERER_FEATURES.map(name => ({
@@ -119,7 +130,7 @@ const rendererLayerZones = [
     message: 'Import another feature only through its public.ts (data, hooks) or public-ui.ts (components).',
   })),
   {
-    target: 'src/renderer/orb',
+    target: 'apps/desktop/src/renderer/orb',
     from: RENDERER_FEATURES.map(featureDir),
     except: ['./public.ts', './public-ui.ts'],
     message: 'Import a feature only through its public.ts (data, hooks) or public-ui.ts (components).',
@@ -177,8 +188,8 @@ const COMPONENT_SYNTAX_BANS = [
 // owned SQLite stores; rows decode through SqlSchema, untyped input through
 // decodeInput (workspace/store-support.ts). ──
 const SQL_SCHEMA_HELPERS = [
-  'src/infrastructure/sqlite/sql-schema-support.ts',
-  'src/infrastructure/sqlite/workspace/store-support.ts',
+  'packages/infrastructure/src/sqlite/sql-schema-support.ts',
+  'packages/infrastructure/src/sqlite/workspace/store-support.ts',
 ]
 // Not migrated to SqlSchema yet. Shrinks with each migration slice; never grows.
 const SQL_SCHEMA_SYNTAX_BANS = [
@@ -196,24 +207,24 @@ const SQL_SCHEMA_SYNTAX_BANS = [
 export default tseslint.config(
   {
     ignores: [
-      'node_modules/**',
-      'out/**',
-      'dist/**',
-      'release/**',
-      'coverage/**',
-      'test-results/**',
-      'playwright-report/**',
+      '**/node_modules/**',
+      '**/out/**',
+      '**/dist/**',
+      '**/release/**',
+      '**/coverage/**',
+      '**/test-results/**',
+      '**/playwright-report/**',
       // Kept in lockstep with .prettierignore: the vendored agent skills and
       // the hand-authored root config files are deliberately left unformatted
       // (see .prettierignore for why), so the gate does not re-litigate layout
       // on files that Prettier is not allowed to touch either.
       '.agents/**',
       'README.md',
-      'electron-builder.yml',
-      'electron.vite.config.ts',
+      'apps/desktop/electron-builder.yml',
+      'apps/desktop/electron.vite.config.ts',
       'tsconfig.json',
-      'tsconfig.web.json',
-      'vitest.config.ts',
+      'apps/desktop/tsconfig.web.json',
+      'apps/desktop/vitest.config.ts',
     ],
   },
 
@@ -223,18 +234,25 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.strict,
   {
-    files: ['src/**/*.{ts,tsx,mts,cts}'],
+    files: ['{apps/*,packages/{shared,core,infrastructure}}/src/**/*.{ts,tsx,mts,cts}'],
     plugins: { 'import-x': importX, effect: effectPlugin, 'watchtower-effect': effectLintPlugin },
     settings: {
       'import-x/resolver-next': [
         createTypeScriptImportResolver({
-          project: ['tsconfig.node.json', 'tsconfig.web.json', 'tsconfig.test.json'],
+          project: ['tsconfig.json', 'packages/*/tsconfig*.json', 'apps/desktop/tsconfig.*.json'],
           noWarnOnMultipleProjects: true,
         }),
       ],
     },
     rules: {
       'import-x/no-restricted-paths': ['error', { basePath: import.meta.dirname, zones: processBoundaryZones }],
+      // Package boundaries (ADR 0058): source imports only what its own package.json declares, so the layering
+      // above is also a dependency graph. The desktop app bundles the engine packages, which it lists as dev
+      // dependencies, and shared contracts take React types from a peer.
+      'import-x/no-extraneous-dependencies': [
+        'error',
+        { devDependencies: true, peerDependencies: true, optionalDependencies: false, includeTypes: true },
+      ],
       'effect/no-import-from-barrel-package': ['error', { packageNames: ['effect'] }],
       'watchtower-effect/no-run-outside-composition-root': ['error', EFFECT_COMPOSITION_ROOTS],
       'watchtower-effect/no-bare-throw-in-sync': 'error',
@@ -252,7 +270,7 @@ export default tseslint.config(
     // Disable-comment discipline (react skill, lint.md 2 and 4.6): every
     // disable names its rule and says why; react-hooks rules are never
     // disabled — restructure the code instead.
-    files: ['src/**/*.{ts,tsx,mts,cts}'],
+    files: ['{apps/*,packages/{shared,core,infrastructure}}/src/**/*.{ts,tsx,mts,cts}'],
     plugins: { '@eslint-community/eslint-comments': eslintComments },
     rules: {
       '@eslint-community/eslint-comments/require-description': 'error',
@@ -277,7 +295,11 @@ export default tseslint.config(
   {
     // Build scripts and worker fixtures use CJS (`require` + `__dirname`) — the
     // `no-require-imports` rule from strict does not apply to them.
-    files: ['scripts/**/*', 'tests/fixtures/**/*.cjs', 'electron-builder.config.cjs'],
+    files: [
+      '{scripts,packages/*/scripts,apps/*/scripts}/**/*',
+      '{tests,packages/*/tests,apps/*/tests}/fixtures/**/*.cjs',
+      'apps/desktop/electron-builder.config.cjs',
+    ],
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
     },
@@ -286,37 +308,37 @@ export default tseslint.config(
   // ── Process-aware language options ──────────────────────────────────────
   {
     files: [
-      'electron-builder.config.cjs',
-      'src/core/**/*.{ts,mts,cts}',
-      'src/infrastructure/**/*.{ts,mts,cts}',
-      'src/platform/**/*.{ts,mts,cts}',
-      'src/platform/electron/main/**/*.{ts,mts,cts}',
-      'src/platform/electron/preload/**/*.ts',
-      'scripts/**/*.?(c|m)js',
-      'tests/**/*.ts',
-      'tests/fixtures/**/*.cjs',
+      'apps/desktop/electron-builder.config.cjs',
+      'packages/core/src/**/*.{ts,mts,cts}',
+      'packages/infrastructure/src/**/*.{ts,mts,cts}',
+      'apps/desktop/src/platform/**/*.{ts,mts,cts}',
+      'apps/desktop/src/platform/electron/main/**/*.{ts,mts,cts}',
+      'apps/desktop/src/platform/electron/preload/**/*.ts',
+      '{scripts,packages/*/scripts,apps/*/scripts}/**/*.?(c|m)js',
+      '{tests,packages/*/tests,packages/test-support/src,apps/*/tests}/**/*.ts',
+      '{tests,packages/*/tests,apps/*/tests}/fixtures/**/*.cjs',
     ],
     languageOptions: { globals: { ...globals.node, ...globals.es2023 } },
   },
   {
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     languageOptions: { globals: { ...globals.browser, ...globals.es2023 } },
   },
   {
     // Shared is imported by both processes (spec: "importable from both"), so
     // it gets both environments. (`no-undef` is off for TS anyway — this is
     // documentation the config checker enforces structurally elsewhere.)
-    files: ['src/shared/**/*.ts'],
+    files: ['packages/shared/src/**/*.ts'],
     languageOptions: { globals: { ...globals.node, ...globals.browser, ...globals.es2023 } },
   },
   {
-    files: ['e2e/**/*.{ts,mts}', 'playwright.config.ts'],
+    files: ['apps/desktop/e2e/**/*.{ts,mts}', 'apps/desktop/playwright.config.ts'],
     languageOptions: { globals: { ...globals.node, ...globals.es2023 } },
   },
 
   // ── Renderer (TypeScript + React) ───────────────────────────────────────
   {
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     plugins: {
       'react-hooks': reactHooks,
       'react-refresh': reactRefresh,
@@ -364,7 +386,7 @@ export default tseslint.config(
   {
     // Effects that should be derived state, event handlers or key resets
     // (react.dev "You Might Not Need an Effect"); every rule is an error.
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     ...reactYouMightNotNeedAnEffect.configs.recommended,
     rules: Object.fromEntries(
       Object.keys(reactYouMightNotNeedAnEffect.configs.recommended.rules).map(rule => [rule, 'error']),
@@ -374,7 +396,7 @@ export default tseslint.config(
     // @eslint-react, cherry-picked: only rules eslint-plugin-react-hooks lacks.
     // Its presets reimplement rules-of-hooks, exhaustive-deps and the compiler
     // rules and would double-report, so none is spread here.
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     plugins: { '@eslint-react': eslintReact },
     rules: {
       '@eslint-react/no-missing-key': 'error',
@@ -396,10 +418,10 @@ export default tseslint.config(
     // so the parser is pointed at tsconfig.web.json (which includes
     // src/renderer/**) rather than relying on project discovery. The virtual
     // probes linted by tests/lint-boundaries.test.ts exist in no program.
-    files: ['src/renderer/**/*.{ts,tsx}'],
-    ignores: ['src/renderer/**/__boundary-probe.*'],
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
+    ignores: ['apps/desktop/src/renderer/**/__boundary-probe.*'],
     languageOptions: {
-      parserOptions: { project: ['./tsconfig.web.json'], tsconfigRootDir: import.meta.dirname },
+      parserOptions: { project: ['./apps/desktop/tsconfig.web.json'], tsconfigRootDir: import.meta.dirname },
     },
     rules: {
       '@typescript-eslint/no-floating-promises': 'error',
@@ -411,13 +433,13 @@ export default tseslint.config(
   {
     // Components do not own effects: every effect gets a name and a home in a
     // use-*.ts hook (react skill). Own rule id, so suppressions stay per rule.
-    files: ['src/renderer/**/*.tsx'],
+    files: ['apps/desktop/src/renderer/**/*.tsx'],
     rules: { 'watchtower-effect/no-effect-in-component': 'error' },
   },
 
   {
-    files: ['src/renderer/**/*.tsx'],
-    ignores: ['src/renderer/app/renderer-root.tsx'],
+    files: ['apps/desktop/src/renderer/**/*.tsx'],
+    ignores: ['apps/desktop/src/renderer/app/renderer-root.tsx'],
     rules: {
       'import-x/no-restricted-paths': [
         'error',
@@ -426,15 +448,15 @@ export default tseslint.config(
           zones: [
             ...processBoundaryZones,
             ...[
-              'src/renderer/**/atoms.ts',
-              'src/renderer/**/*-atoms.ts',
-              'src/renderer/platform/atoms/**',
-              'src/renderer/platform/renderer-runtime.ts',
-              'src/renderer/platform/hooks/use-remote-query.ts',
-              'src/renderer/platform/lib/application-rpc.ts',
-              'src/renderer/platform/lib/atom-rpc.ts',
+              'apps/desktop/src/renderer/**/atoms.ts',
+              'apps/desktop/src/renderer/**/*-atoms.ts',
+              'apps/desktop/src/renderer/platform/atoms/**',
+              'apps/desktop/src/renderer/platform/renderer-runtime.ts',
+              'apps/desktop/src/renderer/platform/hooks/use-remote-query.ts',
+              'apps/desktop/src/renderer/platform/lib/application-rpc.ts',
+              'apps/desktop/src/renderer/platform/lib/atom-rpc.ts',
             ].map(from => ({
-              target: 'src/renderer/**',
+              target: 'apps/desktop/src/renderer/**',
               from,
               message:
                 'React components consume store hooks. Atom, registry and query orchestration belong inside those hooks.',
@@ -447,7 +469,7 @@ export default tseslint.config(
   },
   {
     // Vendored shadcn primitives keep their upstream <Ctx.Provider> shape.
-    files: ['src/renderer/components/ui/**/*.tsx'],
+    files: ['apps/desktop/src/renderer/components/ui/**/*.tsx'],
     rules: {
       'no-restricted-syntax': ['error', ...COMPONENT_SYNTAX_BANS.filter(ban => ban !== BAN_CONTEXT_PROVIDER)],
     },
@@ -459,7 +481,7 @@ export default tseslint.config(
     // under its own namespace because flat config keeps one option set per rule:
     // reusing import-x/no-restricted-paths would replace the process-boundary and
     // atom zones above.
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     plugins: { 'renderer-boundaries': importX },
     rules: {
       'renderer-boundaries/no-restricted-paths': [
@@ -470,21 +492,21 @@ export default tseslint.config(
   },
   {
     // The renderer composition root is the one place that creates the registry.
-    files: ['src/renderer/platform/renderer-runtime.ts'],
+    files: ['apps/desktop/src/renderer/platform/renderer-runtime.ts'],
     rules: { 'no-restricted-syntax': ['error', ...RENDERER_SYNTAX_BANS.filter(ban => ban !== BAN_REGISTRY_MAKE)] },
   },
 
   // ── Main + preload + shared + scripts/tests (no React) ──────────────────
   {
     files: [
-      'src/platform/electron/main/**/*.ts',
-      'src/core/**/*.ts',
-      'src/infrastructure/**/*.ts',
-      'src/platform/electron/preload/**/*.ts',
-      'src/shared/**/*.ts',
-      'scripts/**/*',
-      'tests/**/*.ts',
-      'e2e/**/*',
+      'apps/desktop/src/platform/electron/main/**/*.ts',
+      'packages/core/src/**/*.ts',
+      'packages/infrastructure/src/**/*.ts',
+      'apps/desktop/src/platform/electron/preload/**/*.ts',
+      'packages/shared/src/**/*.ts',
+      '{scripts,packages/*/scripts,apps/*/scripts}/**/*',
+      '{tests,packages/*/tests,packages/test-support/src,apps/*/tests}/**/*.ts',
+      'apps/desktop/e2e/**/*',
     ],
     plugins: { 'simple-import-sort': simpleImportSort },
     rules: {
@@ -501,14 +523,14 @@ export default tseslint.config(
     // polling loops and real-time timers in tests only go down. Each file's
     // budget lives in scripts/lint/test-ratchets.json; lower it with
     // `node scripts/lint/test-ratchets.mjs --write` after a migration.
-    files: ['tests/**/*.ts'],
+    files: ['{tests,packages/*/tests,packages/test-support/src,apps/*/tests}/**/*.ts'],
     plugins: { 'watchtower-tests': testRatchetPlugin },
     rules: testRatchetRules(),
   },
   {
     // Main must not reach back into the renderer (ADR 0023: the data plane has
     // no view dependency) nor into the bridge implementation.
-    files: ['src/platform/**/*.ts', 'src/core/**/*.ts', 'src/infrastructure/**/*.ts'],
+    files: ['apps/desktop/src/platform/**/*.ts', 'packages/core/src/**/*.ts', 'packages/infrastructure/src/**/*.ts'],
     rules: {
       'no-restricted-globals': [
         'error',
@@ -520,7 +542,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/core/**/*.ts', 'src/infrastructure/**/*.ts'],
+    files: ['packages/core/src/**/*.ts', 'packages/infrastructure/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -537,7 +559,7 @@ export default tseslint.config(
   },
   {
     // Shared is imported by every process: no Electron, no process sources.
-    files: ['src/shared/**/*.ts'],
+    files: ['packages/shared/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -553,7 +575,7 @@ export default tseslint.config(
     // `allowTypeImports` keeps the IPC wire-type contract (`import type` from
     // ../main/**) while a value import from main — the thing that would break
     // the sandbox — fails the gate. The tree has zero value imports today.
-    files: ['src/platform/electron/preload/**/*.ts'],
+    files: ['apps/desktop/src/platform/electron/preload/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -574,7 +596,7 @@ export default tseslint.config(
   {
     // Typed SQL access (ADR 0053): owned SQLite stores read rows through `SqlSchema` queries and validate untyped
     // input with the helpers below, never with an inline `Schema.decodeUnknown*`. The two helper homes are exempt.
-    files: ['src/infrastructure/sqlite/**/*.ts'],
+    files: ['packages/infrastructure/src/sqlite/**/*.ts'],
     ignores: SQL_SCHEMA_HELPERS,
     rules: { 'no-restricted-syntax': ['error', ...SQL_SCHEMA_SYNTAX_BANS] },
   },

@@ -1,6 +1,7 @@
 # Prettier never touches build outputs, test artefacts, or vendored assets.
 out/
 dist/
+pnpm-lock.yaml
 release/
 coverage/
 test-results/
@@ -18,8 +19,6 @@ assets/
 # Prettier pass (#136) reflowed them (markdown tables, trailing commas,
 # quote style) for no readability gain, and every future edit re-litigates it.
 README.md
-electron-builder.yml
-electron.vite.config.ts
-tsconfig.json
-tsconfig.web.json
-vitest.config.ts
+apps/desktop/electron-builder.yml
+apps/desktop/electron.vite.config.ts
+apps/desktop/tsconfig.web.json

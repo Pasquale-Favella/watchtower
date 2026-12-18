@@ -1,0 +1,288 @@
+import type { OverviewScope } from '@watchtower/shared/schemas/overview'
+import type { OverviewPayload } from '@watchtower/shared/schemas/overview'
+import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Atom from 'effect/reactivity/Atom'
+import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
+import * as Reactivity from 'effect/reactivity/Reactivity'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { createModelsAtoms } from '../src/renderer/features/models/models-atoms.js'
+import { createOptimizeAtoms } from '../src/renderer/features/optimize/optimize-atoms.js'
+import { createOverviewAtoms } from '../src/renderer/features/overview/overview-atoms.js'
+import { createPullRequestsAtoms } from '../src/renderer/features/pull-requests/pull-requests-atoms.js'
+import { createSessionsAtoms } from '../src/renderer/features/sessions/sessions-atoms.js'
+import { createSpendAtoms } from '../src/renderer/features/spend/spend-atoms.js'
+import { restartRpcQuery } from '../src/renderer/platform/atoms/rpc-query.js'
+import { sessionRequestKey } from '../src/renderer/platform/lib/query-keys.js'
+import { makeAnalyticsRpcTestClient } from './analytics-rpc-test-helper.js'
+
+const registries: AtomRegistry.AtomRegistry[] = []
+afterEach(() => {
+  for (const registry of registries.splice(0)) registry.dispose()
+})
+
+function setup(handlers: Parameters<typeof makeAnalyticsRpcTestClient>[1] = {}) {
+  const factory = Atom.context()
+  const registry = AtomRegistry.make()
+  registries.push(registry)
+  const client = makeAnalyticsRpcTestClient(factory, handlers)
+  const queries = {
+    overview: (scope: OverviewScope, selectionId: string) =>
+      client.query(
+        'overview:query',
+        { scope },
+        { serializationKey: selectionId, reactivityKeys: ['ledger', 'pricing'] },
+      ),
+    sessionRows: (scope: OverviewScope, selectionId: string) =>
+      client.query(
+        'sessions:view',
+        { scope },
+        { serializationKey: selectionId, reactivityKeys: ['ledger', 'pricing'] },
+      ),
+    session: (request: { readonly sessionId: string; readonly sourceId?: number }, selectionId: string) =>
+      client.query('store:session', request, {
+        serializationKey: selectionId,
+        reactivityKeys: ['ledger', 'pricing'],
+      }),
+    pullRequests: (scope: OverviewScope, selectionId: string) =>
+      client.query(
+        'pullRequests:view',
+        { scope },
+        { serializationKey: selectionId, reactivityKeys: ['ledger', 'pricing'] },
+      ),
+    spend: (scope: OverviewScope, selectionId: string) =>
+      client.query('spend:view', { scope }, { serializationKey: selectionId, reactivityKeys: ['ledger', 'pricing'] }),
+    models: (scope: OverviewScope, selectionId: string) =>
+      client.query('models:view', { scope }, { serializationKey: selectionId, reactivityKeys: ['ledger', 'pricing'] }),
+    optimize: (scope: OverviewScope, selectionId: string) =>
+      client.query(
+        'optimize:view',
+        { scope },
+        { serializationKey: selectionId, reactivityKeys: ['ledger', 'pricing'] },
+      ),
+    yield: (scope: OverviewScope, selectionId: string) =>
+      client.query(
+        'optimize:yield',
+        { scope },
+        { serializationKey: selectionId, reactivityKeys: ['ledger', 'pricing'] },
+      ),
+  }
+  return {
+    registry,
+    ...createOverviewAtoms(queries.overview),
+    ...createSessionsAtoms(queries.sessionRows, queries.session),
+    ...createPullRequestsAtoms(queries.pullRequests),
+    ...createSpendAtoms(queries.spend),
+    ...createOptimizeAtoms(queries.optimize, queries.yield),
+    ...createModelsAtoms(queries.models),
+    invalidate: factory(Layer.empty).fn(() => Reactivity.invalidate(['ledger', 'pricing'])),
+  }
+}
+
+async function ready<A, E>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
+  await vi.waitFor(() => expect(registry.get(atom)).toMatchObject({ _tag: 'Success', waiting: false }))
+  return AsyncResult.getOrThrow(registry.get(atom))
+}
+
+const overviewPayload = {
+  kpis: {
+    cost: 1,
+    calls: 2,
+    sessions: 3,
+    inputTokens: 4,
+    outputTokens: 5,
+    cacheReadTokens: 6,
+    cacheWriteTokens: 7,
+    savingsUSD: 8,
+    estimatedCostUSD: 9,
+    oneShotRate: null,
+    cacheHitPercent: 10,
+  },
+  daily: [],
+  dataStart: null,
+  models: [],
+  activities: [],
+  tools: [],
+  mcpServers: [],
+  skills: [],
+  subagents: [],
+  efficiency: {
+    score: 80,
+    grade: 'B',
+    oneShotRate: null,
+    retryTax: { totalUSD: 0, retries: 0, editTurns: 0, byModel: [] },
+    routingWaste: { baselineModel: 'x', baselineCostPerEdit: 0, totalSavingsUSD: 0, byModel: [] },
+    pricingCoverage: 1,
+  },
+  workflow: {
+    corrections: 0,
+    userTurns: 0,
+    correctionRate: null,
+    medianTimeToFirstEditMs: null,
+    topReworkedFiles: [],
+  },
+  unpricedModels: [],
+  localModelSavings: { totalUSD: 0, calls: 0, byModel: [], byProvider: [] },
+} satisfies OverviewPayload
+
+describe('native analytics queries preserve the shared wire contract', () => {
+  it('loads Overview by Scope and keeps the payload during same-key invalidation', async () => {
+    const getOverview = vi.fn(() => Promise.resolve(overviewPayload))
+    const { registry, overviewSlot, invalidate } = setup({ overview: getOverview })
+    const scope: OverviewScope = { period: 'week', provider: 'openai' }
+    registry.set(overviewSlot.requestAtom, scope)
+    overviewSlot.pin(registry)
+    expect(await ready(registry, overviewSlot.resultAtom)).toEqual(overviewPayload)
+    expect(getOverview).toHaveBeenCalledWith(scope)
+    registry.set(invalidate, undefined)
+    expect(AsyncResult.value(registry.get(overviewSlot.resultAtom))).toMatchObject({ value: overviewPayload })
+    await vi.waitFor(() => expect(getOverview).toHaveBeenCalledTimes(2))
+    expect(await ready(registry, overviewSlot.resultAtom)).toEqual(overviewPayload)
+  })
+
+  it('retains Overview data with its typed RPC error when a refresh fails', async () => {
+    let calls = 0
+    const { registry, overviewSlot } = setup({
+      overview: () => {
+        calls += 1
+        return calls === 1 ? Promise.resolve(overviewPayload) : Promise.reject(new Error('overview unavailable'))
+      },
+    })
+    registry.set(overviewSlot.requestAtom, { period: 'week' })
+    overviewSlot.pin(registry)
+    expect(await ready(registry, overviewSlot.resultAtom)).toEqual(overviewPayload)
+
+    registry.set(overviewSlot.refreshAtom, undefined)
+    await vi.waitFor(() => {
+      const result = registry.get(overviewSlot.resultAtom)
+      expect(result._tag).toBe('Failure')
+      if (AsyncResult.isFailure(result)) {
+        expect(Option.getOrThrow(result.previousSuccess).value).toEqual(overviewPayload)
+        expect(String(result.cause)).toContain('AnalyticsRpcError')
+      }
+    })
+  })
+
+  it('starts at Initial and gives A/B/A plus reset fresh Overview selections', async () => {
+    const pending: Array<(value: OverviewPayload | null) => void> = []
+    const calls: string[] = []
+    const { registry, overviewSlot } = setup({
+      overview: scope => {
+        calls.push(scope.period)
+        return new Promise(resolve => pending.push(resolve))
+      },
+    })
+    overviewSlot.pin(registry)
+    expect(registry.get(overviewSlot.resultAtom)._tag).toBe('Initial')
+
+    registry.set(overviewSlot.requestAtom, { period: 'today' })
+    await vi.waitFor(() => expect(pending).toHaveLength(1))
+    pending[0](overviewPayload)
+    expect(await ready(registry, overviewSlot.resultAtom)).toEqual(overviewPayload)
+
+    registry.set(overviewSlot.requestAtom, { period: 'week' })
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+    registry.set(overviewSlot.requestAtom, { period: 'today' })
+    await vi.waitFor(() => expect(pending).toHaveLength(3))
+    pending[1]({ kpis: 'late' } as unknown as OverviewPayload)
+    expect(registry.get(overviewSlot.resultAtom)._tag).toBe('Initial')
+    pending[2](overviewPayload)
+    expect(await ready(registry, overviewSlot.resultAtom)).toEqual(overviewPayload)
+    expect(calls).toEqual(['today', 'week', 'today'])
+
+    restartRpcQuery(registry, overviewSlot)
+    await vi.waitFor(() => expect(pending).toHaveLength(4))
+    pending[3](null)
+    expect(await ready(registry, overviewSlot.resultAtom)).toBeNull()
+  })
+
+  it('forwards rows Scope and preserves optional detail source identity', async () => {
+    const getSessionRows = vi.fn(() => Promise.resolve([]))
+    const getSession = vi.fn(() => Promise.resolve(null))
+    const { registry, sessionRowsSlot, sessionSlot, invalidate } = setup({
+      sessionRows: getSessionRows,
+      session: getSession,
+    })
+    registry.set(sessionRowsSlot.requestAtom, { period: 'today' })
+    sessionRowsSlot.pin(registry)
+    expect(await ready(registry, sessionRowsSlot.resultAtom)).toEqual([])
+
+    registry.set(sessionSlot.requestAtom, { sessionId: 'abc', sourceId: 2 })
+    sessionSlot.pin(registry)
+    expect(await ready(registry, sessionSlot.resultAtom)).toBeNull()
+    expect(getSessionRows).toHaveBeenCalledWith({ period: 'today' })
+    expect(getSession).toHaveBeenCalledWith({ sessionId: 'abc', sourceId: 2 })
+    registry.set(invalidate, undefined)
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(2))
+
+    registry.set(sessionSlot.requestAtom, { sessionId: 'abc' })
+    await ready(registry, sessionSlot.resultAtom)
+    expect(getSession).toHaveBeenLastCalledWith({ sessionId: 'abc' })
+    expect(sessionRequestKey({ sessionId: 'abc', sourceId: 0 })).not.toBe(sessionRequestKey({ sessionId: 'abc' }))
+    registry.set(sessionSlot.resetAtom, undefined)
+    expect(registry.get(sessionSlot.resultAtom)._tag).toBe('Initial')
+
+    registry.set(sessionSlot.requestAtom, { sessionId: 'abc', sourceId: 0 })
+    await vi.waitFor(() => expect(registry.get(sessionSlot.resultAtom)._tag).toBe('Failure'))
+    expect(getSession).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps unopened sections lazy and refreshes each activated Optimize query independently', async () => {
+    const getSpend = vi.fn(() => Promise.resolve(null))
+    const getOptimize = vi.fn(() => Promise.resolve(null))
+    const getYield = vi.fn(() => Promise.resolve(null))
+    const { registry, optimizeSlot, yieldSlot, invalidate } = setup({
+      spend: getSpend,
+      optimize: getOptimize,
+      yield: getYield,
+    })
+    registry.set(optimizeSlot.requestAtom, { period: 'week' })
+    optimizeSlot.pin(registry)
+    await ready(registry, optimizeSlot.resultAtom)
+    registry.set(invalidate, undefined)
+    await vi.waitFor(() => expect(getOptimize).toHaveBeenCalledTimes(2))
+    expect(getYield).not.toHaveBeenCalled()
+    expect(getSpend).not.toHaveBeenCalled()
+
+    registry.set(yieldSlot.requestAtom, { period: 'week' })
+    yieldSlot.pin(registry)
+    await ready(registry, yieldSlot.resultAtom)
+    registry.set(invalidate, undefined)
+    await vi.waitFor(() => {
+      expect(getOptimize).toHaveBeenCalledTimes(3)
+      expect(getYield).toHaveBeenCalledTimes(2)
+    })
+    expect(getSpend).not.toHaveBeenCalled()
+  })
+
+  it('uses the correct operations for Pull Requests, Spend and Models', async () => {
+    const getPullRequests = vi.fn(() => Promise.resolve(null))
+    const getSpend = vi.fn(() => Promise.resolve(null))
+    const getModels = vi.fn(() => Promise.resolve(null))
+    const { registry, pullRequestsSlot, spendSlot, modelsSlot } = setup({
+      pullRequests: getPullRequests,
+      spend: getSpend,
+      models: getModels,
+    })
+    for (const query of [pullRequestsSlot, spendSlot, modelsSlot]) {
+      registry.set(query.requestAtom, { period: '30days' })
+      query.pin(registry)
+      expect(await ready<unknown, unknown>(registry, query.resultAtom)).toBeNull()
+    }
+    for (const operation of [getPullRequests, getSpend, getModels])
+      expect(operation).toHaveBeenCalledWith({ period: '30days' })
+  })
+
+  it('exposes failed Overview RPC calls as typed query failures', async () => {
+    const { registry, overviewSlot } = setup({ overview: () => Promise.reject(new Error('overview unavailable')) })
+    registry.set(overviewSlot.requestAtom, { period: 'today' })
+    overviewSlot.pin(registry)
+    await vi.waitFor(() => {
+      const result = registry.get(overviewSlot.resultAtom)
+      expect(result._tag).toBe('Failure')
+      if (AsyncResult.isFailure(result)) expect(String(result.cause)).toContain('AnalyticsRpcError')
+    })
+  })
+})
