@@ -733,6 +733,9 @@ async function main() {
       await checkRendererRpc(window)
       await window.getByRole('button', { name: 'Switch application, Workspace' }).click()
       await window.getByRole('menuitem', { name: /^Analytics/ }).click()
+      // The first visit to Analytics opens its own tour, which hides the shell until it is dismissed.
+      await skip.click()
+      await expect(skip).toBeHidden()
       await expect(window.getByRole('button', { name: 'Switch application, Analytics' })).toBeVisible()
       await window.getByRole('button', { name: 'Sessions', exact: true }).click()
       await expect(
