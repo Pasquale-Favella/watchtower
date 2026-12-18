@@ -18,7 +18,7 @@ export function AppRoot() {
   useSyncAppVerticalFromRoute()
   useSettingsHotkey()
 
-  const { hydrated, onboarded } = useShellStore()
+  const { hydrated, onboardingVertical } = useShellStore()
 
   if (!hydrated) {
     return (
@@ -44,7 +44,7 @@ export function AppRoot() {
           </SidebarInset>
         </SidebarProvider>
       </TooltipProvider>
-      {!onboarded && <Onboarding />}
+      {onboardingVertical && <Onboarding key={onboardingVertical} vertical={onboardingVertical} />}
     </>
   )
 }

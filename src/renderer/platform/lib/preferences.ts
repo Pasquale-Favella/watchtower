@@ -11,7 +11,8 @@ export const preferencesSchema = Schema.Struct({
   accent: Schema.Literals(ACCENT_IDS),
   reduceMotion: Schema.Boolean,
   defaultPeriod: overviewPeriodSchema,
-  onboarded: Schema.Boolean,
+  workspaceOnboarded: Schema.Boolean,
+  analyticsOnboarded: Schema.Boolean,
   skillsFrequency: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   skillsSpread: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
 })
@@ -27,7 +28,11 @@ const storedPreferencesSchema = Schema.Struct({
     accent: Schema.optional(preferencesSchema.fields.accent),
     reduceMotion: Schema.optional(preferencesSchema.fields.reduceMotion),
     defaultPeriod: Schema.optional(preferencesSchema.fields.defaultPeriod),
-    onboarded: Schema.optional(preferencesSchema.fields.onboarded),
+    workspaceOnboarded: Schema.optional(preferencesSchema.fields.workspaceOnboarded),
+    analyticsOnboarded: Schema.optional(preferencesSchema.fields.analyticsOnboarded),
+    // Retired single-tour flag. That tour covered the Analytics sections only, so a profile that finished it has
+    // seen the Analytics tour, not the Workspace one. Dropped on the next write.
+    onboarded: Schema.optional(Schema.Boolean),
     skillsFrequency: Schema.optional(preferencesSchema.fields.skillsFrequency),
     skillsSpread: Schema.optional(preferencesSchema.fields.skillsSpread),
   }),
@@ -40,7 +45,8 @@ export const defaultPreferences: Preferences = Object.freeze({
   accent: 'teal',
   reduceMotion: false,
   defaultPeriod: 'today',
-  onboarded: false,
+  workspaceOnboarded: false,
+  analyticsOnboarded: false,
   skillsFrequency: DEFAULT_SKILLS_THRESHOLDS.frequency,
   skillsSpread: DEFAULT_SKILLS_THRESHOLDS.spread,
 })
@@ -56,7 +62,8 @@ export function decodePreferencesValue(encoded: string | null): Preferences | un
   try {
     const decoded = decodeStoredPreferences(JSON.parse(encoded))
     if (decoded._tag === 'Failure') return undefined
-    return { ...defaultPreferences, ...decoded.success.state }
+    const { onboarded, ...state } = decoded.success.state
+    return { ...defaultPreferences, ...(onboarded === undefined ? {} : { analyticsOnboarded: onboarded }), ...state }
   } catch {
     return undefined
   }

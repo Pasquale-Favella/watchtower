@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 import { dismissOnboarding, withApp } from './app'
+import { switchVertical } from './verticals'
 
 test('shared compact settings preserve the active vertical and saved preferences', async () => {
   await withApp(async ({ window }) => {
@@ -41,8 +42,7 @@ test('shared compact settings preserve the active vertical and saved preferences
     await window.screenshot({ path: test.info().outputPath('settings-general.png') })
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()
 
-    await window.getByRole('button', { name: 'Switch application, Workspace', exact: true }).click()
-    await window.getByRole('menuitem', { name: 'Analytics' }).click()
+    await switchVertical(window, 'Analytics')
     await expect(window.getByRole('button', { name: 'Overview', exact: true })).toBeVisible()
     await trigger.click()
     await expect(dialog).toBeVisible()

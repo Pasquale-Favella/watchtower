@@ -1,36 +1,44 @@
 import { useState } from 'react'
 
-import { ONBOARDING_STEPS } from '@/renderer/features/shell/onboarding-steps'
 import { WatchtowerIcon } from '@/renderer/components/blocks/WatchtowerIcon'
-import { useSettingsPreferencesStore } from '@/renderer/features/settings/public'
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/renderer/components/ui/dialog'
+import { useSettingsPreferencesStore } from '@/renderer/features/settings/public'
+import { ONBOARDED_PREFERENCE, ONBOARDING_TOURS } from '@/renderer/features/shell/onboarding-steps'
+import type { AppVertical } from '@/renderer/platform/navigation'
+
+const TOUR_LABEL: Readonly<Record<AppVertical, string>> = { workspace: 'Workspace', analytics: 'Analytics' }
 
 /**
- * First-launch onboarding (ADR 0012): a welcome screen plus one step per app
- * section, rendered as a modal the first time the app hydrates. Built on the
+ * First-visit onboarding (ADR 0012): one tour per vertical, a welcome screen
+ * plus one step per surface, rendered as a modal the first time the user lands
+ * on that vertical. The shell keys it by vertical, so each tour starts at its
+ * first step. Built on the
  * shadcn `Dialog` primitive (ADR 0011 theme tokens, no bespoke overlay/CSS) —
  * a walkthrough of the app's sections: there
  * is no telemetry, so there is nothing to consent to. Esc, an overlay click,
  * or "Skip" dismisses it for good, all handled by Dialog's own behavior.
- * Store-driven (ADR 0011): finishing marks the settings store onboarded.
+ * Store-driven (ADR 0011): finishing marks this vertical's tour done in the
+ * settings store.
  */
-export function Onboarding() {
+export function Onboarding({ vertical }: { readonly vertical: AppVertical }) {
   const { setPreferences } = useSettingsPreferencesStore()
   const [step, setStep] = useState(0)
-  const last = ONBOARDING_STEPS.length - 1
-  const current = ONBOARDING_STEPS[step]!
+  const steps = ONBOARDING_TOURS[vertical]
+  const last = steps.length - 1
+  const current = steps[step] ?? steps[0]
+  const finish = (): void => setPreferences({ [ONBOARDED_PREFERENCE[vertical]]: true })
 
   return (
     <Dialog
       open
       onOpenChange={open => {
-        if (!open) setPreferences({ onboarded: true })
+        if (!open) finish()
       }}
     >
       <DialogContent
         showCloseButton={false}
-        aria-label="Welcome to Watchtower"
+        aria-label={`Welcome to ${TOUR_LABEL[vertical]}`}
         className="flex w-[min(420px,calc(100vw-64px))] flex-col items-center gap-3 px-9 pt-9 pb-6 text-center sm:max-w-none"
       >
         <div className="text-primary mb-0.5 flex" aria-hidden>
@@ -63,7 +71,7 @@ export function Onboarding() {
             <span className="min-w-[96px]" />
           )}
           <div className="flex gap-1.5" aria-hidden>
-            {ONBOARDING_STEPS.map((item, index) => (
+            {steps.map((item, index) => (
               <span
                 key={item.id}
                 className={`size-1.5 rounded-full transition-colors ${index === step ? 'bg-primary' : 'bg-muted-foreground/40'}`}
@@ -71,13 +79,7 @@ export function Onboarding() {
             ))}
           </div>
           {step === last ? (
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              className="min-w-[96px]"
-              onClick={() => setPreferences({ onboarded: true })}
-            >
+            <Button type="button" variant="default" size="sm" className="min-w-[96px]" onClick={finish}>
               Get started
             </Button>
           ) : (
@@ -98,7 +100,7 @@ export function Onboarding() {
           variant="link"
           size="xs"
           className="text-muted-foreground hover:text-foreground mt-0.5 text-[10.5px]"
-          onClick={() => setPreferences({ onboarded: true })}
+          onClick={finish}
         >
           Skip
         </Button>

@@ -41,19 +41,19 @@ describe('native settings preferences', () => {
     const storage = new MemoryStorage()
     const unsubscribe = hydratePreferences(registry, storage)
 
-    registry.set(setPreferencesAtom, { theme: 'dark', onboarded: true, defaultPeriod: 'month' })
+    registry.set(setPreferencesAtom, { theme: 'dark', workspaceOnboarded: true, defaultPeriod: 'month' })
 
     expect(registry.get(preferencesAtom)).toEqual({
       ...defaultPreferences,
       theme: 'dark',
-      onboarded: true,
+      workspaceOnboarded: true,
       defaultPeriod: 'month',
     })
     expect(storage.writes).toEqual([
       {
         key: PREFERENCES_STORAGE_KEY,
         value: JSON.stringify({
-          state: { ...defaultPreferences, theme: 'dark', onboarded: true, defaultPeriod: 'month' },
+          state: { ...defaultPreferences, theme: 'dark', workspaceOnboarded: true, defaultPeriod: 'month' },
           version: 0,
         }),
       },
@@ -87,10 +87,10 @@ describe('native settings preferences', () => {
     const unsubscribe = hydratePreferences(registry, storage)
 
     updatePreferences(registry, storage, { theme: 'dark' })
-    registry.set(setPreferencesAtom, { onboarded: true })
+    registry.set(setPreferencesAtom, { workspaceOnboarded: true })
 
     expect(storage.writes).toHaveLength(2)
-    expect(registry.get(preferencesAtom)).toEqual({ ...defaultPreferences, theme: 'dark', onboarded: true })
+    expect(registry.get(preferencesAtom)).toEqual({ ...defaultPreferences, theme: 'dark', workspaceOnboarded: true })
     unsubscribe()
   })
 

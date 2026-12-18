@@ -3,13 +3,26 @@ import { describe, expect, it } from 'vitest'
 import {
   isOnboarded,
   markOnboarded,
+  ONBOARDED_PREFERENCE,
   ONBOARDING_KEY,
-  ONBOARDING_STEPS,
+  ONBOARDING_TOURS,
 } from '../src/renderer/features/shell/onboarding-steps.js'
 
-describe('ONBOARDING_STEPS', () => {
-  it('covers the welcome screen plus the 9 sections that exist in the app today', () => {
-    expect(ONBOARDING_STEPS.map(step => step.id)).toEqual([
+describe('ONBOARDING_TOURS', () => {
+  it('gives Workspace its own tour: a welcome screen plus its surfaces', () => {
+    expect(ONBOARDING_TOURS.workspace.map(step => step.id)).toEqual([
+      'welcome',
+      'projects',
+      'agents',
+      'tools',
+      'review',
+      'pullRequests',
+      'analytics',
+    ])
+  })
+
+  it('gives Analytics its own tour: a welcome screen plus the 9 sections that exist in the app today', () => {
+    expect(ONBOARDING_TOURS.analytics.map(step => step.id)).toEqual([
       'welcome',
       'overview',
       'sessions',
@@ -23,15 +36,22 @@ describe('ONBOARDING_STEPS', () => {
     ])
   })
 
+  it('records each tour under its own preference', () => {
+    expect(ONBOARDED_PREFERENCE).toEqual({ workspace: 'workspaceOnboarded', analytics: 'analyticsOnboarded' })
+  })
+
+  const allSteps = Object.values(ONBOARDING_TOURS).flat()
+
   it('every step has a non-empty title and body', () => {
-    for (const step of ONBOARDING_STEPS) {
+    for (const step of allSteps) {
       expect(step.title.trim().length).toBeGreaterThan(0)
       expect(step.body.trim().length).toBeGreaterThan(0)
     }
   })
 
   it('never mentions telemetry, consent, or data collection — there is no telemetry step', () => {
-    const copy = ONBOARDING_STEPS.map(step => `${step.title} ${step.body}`)
+    const copy = allSteps
+      .map(step => `${step.title} ${step.body}`)
       .join(' ')
       .toLowerCase()
     expect(copy).not.toMatch(/telemetry/)
