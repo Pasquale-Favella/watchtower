@@ -81,8 +81,66 @@ export function parseWindowsProcessTable(output: string): ReadonlyArray<WindowsP
   return entries
 }
 
+type ProcessTable = ReadonlyArray<WindowsProcessEntry> | undefined
+
+/**
+ * Shares process listings among the kills that need one at the same time: every kill reads the table, and a Refresh ends
+ * a dozen probes together, so one PowerShell each would load the machine enough to push kills past their deadline. A
+ * caller is only ever given a listing that started after it asked, since an earlier one can miss a process its kill
+ * left; callers that ask while a listing runs share the next one.
+ */
+export function coalescedListing(start: () => Promise<ProcessTable>): () => Promise<ProcessTable> {
+  let running: Promise<ProcessTable> | undefined
+  let next: Promise<ProcessTable> | undefined
+  const launch = (): Promise<ProcessTable> => {
+    const current: Promise<ProcessTable> = start().finally(() => {
+      if (running === current) running = undefined
+    })
+    running = current
+    return current
+  }
+  return () => {
+    if (running === undefined) return launch()
+    next ??= running
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .then(() => {
+        next = undefined
+        return launch()
+      })
+    return next
+  }
+}
+
+const listings = new WeakMap<typeof execFile, () => Promise<ProcessTable>>()
+
 /** The live Windows primitives, with `run` injectable for the command tests. */
 export function liveWindowsProcesses(run: typeof execFile = execFile): WindowsProcesses {
+  let listing = listings.get(run)
+  if (listing === undefined) {
+    listing = coalescedListing(
+      () =>
+        new Promise<ProcessTable>(resolve => {
+          try {
+            run(
+              windowsPowerShell(),
+              ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', LIST_PROCESSES_SCRIPT],
+              { windowsHide: true, timeout: WINDOWS_COMMAND_HARD_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
+              (error, stdout) => {
+                const table = error ? [] : parseWindowsProcessTable(String(stdout))
+                resolve(table.length > 0 ? table : undefined)
+              },
+            )
+          } catch {
+            resolve(undefined)
+          }
+        }),
+    )
+    listings.set(run, listing)
+  }
+  const list = listing
   return {
     taskkill: pid =>
       Effect.callback<boolean>(resume => {
@@ -97,21 +155,7 @@ export function liveWindowsProcesses(run: typeof execFile = execFile): WindowsPr
           resume(Effect.succeed(false))
         }
       }),
-    list: Effect.callback<ReadonlyArray<WindowsProcessEntry> | undefined>(resume => {
-      try {
-        run(
-          windowsPowerShell(),
-          ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', LIST_PROCESSES_SCRIPT],
-          { windowsHide: true, timeout: WINDOWS_COMMAND_HARD_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
-          (error, stdout) => {
-            const table = error ? [] : parseWindowsProcessTable(String(stdout))
-            resume(Effect.succeed(table.length > 0 ? table : undefined))
-          },
-        )
-      } catch {
-        resume(Effect.succeed(undefined))
-      }
-    }),
+    list: Effect.promise(() => list()),
     isAlive: processExists,
     terminate: pid => {
       try {
@@ -127,13 +171,18 @@ export function liveWindowsProcesses(run: typeof execFile = execFile): WindowsPr
  * What is left of the tree rooted at `rootPid` in `table`. A Windows orphan keeps its dead parent's PID as its
  * `parentPid`, so the walk reaches descendants whose parent already died. A child counts only when it was created after
  * its parent, and the root only when it existed when the kill began: a PID reused by a newer process is never taken
- * for a member of the tree.
+ * for a member of the tree. `members` are processes an earlier listing found in the tree: a member that died since still
+ * leads the walk to the children it started, which name it as their parent. A process whose parent is gone and was never
+ * listed is taken only when it was created at `orphansFromMs` or later, when given: without the parent's creation time,
+ * an old process that names a since-reused PID as its parent would pass for its child.
  */
 export function survivingTree(
   rootPid: number,
   table: ReadonlyArray<WindowsProcessEntry>,
   killStartedAtMs: number,
+  options: { readonly members?: ReadonlyArray<WindowsProcessEntry>; readonly orphansFromMs?: number } = {},
 ): ReadonlyArray<WindowsProcessEntry> {
+  const { members = [], orphansFromMs } = options
   const byPid = new Map(table.map(entry => [entry.pid, entry]))
   const root = byPid.get(rootPid)
   const rootIsOurs = root !== undefined && root.createdAtMs <= killStartedAtMs
@@ -144,14 +193,31 @@ export function survivingTree(
     readonly entry: WindowsProcessEntry | undefined
     readonly ours: boolean
   }> = [{ pid: rootPid, entry: root, ours: rootIsOurs }]
+  for (const member of members) {
+    if (seen.has(member.pid)) continue
+    seen.add(member.pid)
+    const current = byPid.get(member.pid)
+    if (current === undefined) {
+      queue.push({ pid: member.pid, entry: member, ours: true })
+    } else if (current.createdAtMs === member.createdAtMs) {
+      survivors.push(current)
+      queue.push({ pid: member.pid, entry: current, ours: true })
+    } else {
+      // The member died and a newer process holds its PID: only children older than that process are the member's.
+      queue.push({ pid: member.pid, entry: current, ours: false })
+    }
+  }
   for (let node = queue.shift(); node !== undefined; node = queue.shift()) {
     const parent = node
     for (const entry of table) {
       if (entry.parentPid !== parent.pid || seen.has(entry.pid)) continue
       // A live parent must predate its child; children of a newer process holding a reused root PID belong to it.
       const belongs =
-        parent.entry === undefined ||
-        (parent.ours ? entry.createdAtMs >= parent.entry.createdAtMs : entry.createdAtMs < parent.entry.createdAtMs)
+        parent.entry === undefined
+          ? orphansFromMs === undefined || entry.createdAtMs >= orphansFromMs
+          : parent.ours
+            ? entry.createdAtMs >= parent.entry.createdAtMs
+            : entry.createdAtMs < parent.entry.createdAtMs
       if (!belongs) continue
       seen.add(entry.pid)
       survivors.push(entry)
@@ -175,33 +241,57 @@ const awaitExited = Effect.fnUntraced(function* (
   return true
 })
 
-/** Ends what is left of the tree, checked against the process table; the result at `deadlineMs` at the latest. */
+/**
+ * Ends what is left of the tree, checked against the process table; the result at `deadlineMs` at the latest. Only a
+ * listing that finds nothing of the tree confirms the kill: a survivor can start a child before it is ended, so every
+ * round of kills is followed by another listing. `after` names what ran before the sweep, for the survivors record;
+ * `observed.survivors` turns true once a listing finds anything of the tree.
+ */
 const sweepWindowsTree = Effect.fnUntraced(function* (
   pid: number,
   killStartedAtMs: number,
   deadlineMs: number,
   processes: WindowsProcesses,
+  after: 'taskkill-confirmed' | 'taskkill-unconfirmed',
+  observed: { survivors: boolean },
 ): Effect.fn.Return<ProcessTreeTermination> {
-  const table = yield* processes.list
-  if (table === undefined) return { status: 'unconfirmed', reason: 'failed' }
-  const survivors = survivingTree(pid, table, killStartedAtMs).filter(entry => processes.isAlive(entry.pid))
-  if (survivors.length === 0) return CONFIRMED
-  yield* Effect.logWarning('process.tree.survivors').pipe(Effect.annotateLogs({ count: survivors.length }))
-  for (const survivor of survivors) processes.terminate(survivor.pid)
-  const gone = yield* awaitExited(
-    survivors.map(entry => entry.pid),
-    processes.isAlive,
-    deadlineMs,
-  )
-  return gone ? CONFIRMED : { status: 'unconfirmed', reason: 'deadline' }
+  const members: WindowsProcessEntry[] = []
+  while ((yield* Clock.currentTimeMillis) < deadlineMs) {
+    const table = yield* processes.list
+    if (table === undefined) return { status: 'unconfirmed', reason: 'failed' }
+    // `taskkill` ended everything of the tree that existed when it ran, so after its success only a process created
+    // since the kill began can be left of it.
+    const survivors = survivingTree(pid, table, killStartedAtMs, {
+      members,
+      ...(after === 'taskkill-confirmed' ? { orphansFromMs: killStartedAtMs } : {}),
+    }).filter(entry => processes.isAlive(entry.pid))
+    if (survivors.length === 0) return CONFIRMED
+    observed.survivors = true
+    for (const survivor of survivors) if (!members.some(member => member.pid === survivor.pid)) members.push(survivor)
+    yield* Effect.logWarning('process.tree.survivors').pipe(
+      Effect.annotateLogs({ count: survivors.length, code: after }),
+    )
+    for (const survivor of survivors) processes.terminate(survivor.pid)
+    const gone = yield* awaitExited(
+      survivors.map(entry => entry.pid),
+      processes.isAlive,
+      deadlineMs,
+    )
+    if (!gone) return { status: 'unconfirmed', reason: 'deadline' }
+  }
+  return { status: 'unconfirmed', reason: 'deadline' }
 })
 
 /**
- * Windows tree kill, confirmed by PID within `timeoutMs`. `taskkill /T /F` runs first; when it reports success and the
- * leader is gone, the tree is gone. A report of failure is not trusted either way (it is usually about a process that
- * was already exiting, and a leader that died first leaves its descendants out of `taskkill`'s reach), so the process
- * table decides: whatever is left of the tree is ended process by process and must be gone by the deadline. The same
- * check starts beside a `taskkill` that has not answered within its share of the budget; whichever confirms first wins.
+ * Windows tree kill, confirmed by PID within `timeoutMs`. `taskkill /T /F` runs first, and the process table decides
+ * whether the tree is gone, whatever `taskkill` reports. Its success does not prove it: it walks the tree once, so a
+ * child the agent starts while the kill runs (Codex starts `git ls-remote` for its plugins soon after launch) outlives
+ * it as an orphan, holding what it has open, such as its working directory. Its failure is usually about a process
+ * that was already exiting, and a leader that died first leaves its descendants out of its reach. So after it, whatever
+ * is left of the tree is ended process by process and must be gone by the deadline. The same check starts beside a
+ * `taskkill` that has not answered within its share of the budget; whichever confirms first wins. A listing costs about
+ * two seconds of PowerShell under load, so after a successful `taskkill` a listing that cannot be read or does not
+ * answer by the deadline leaves `taskkill`'s report standing; only a survivor it found and could not end fails the kill.
  */
 export const terminateWindowsTree = Effect.fnUntraced(function* (
   pid: number,
@@ -212,29 +302,45 @@ export const terminateWindowsTree = Effect.fnUntraced(function* (
   const deadline = startedAt + timeoutMs
   const sweepNow = yield* Deferred.make<undefined>()
   const startSweep = Deferred.succeed(sweepNow, undefined)
+  let sweepResult: ProcessTreeTermination | undefined
+  let taskkillConfirmed = false
+  const afterTaskkill = { survivors: false }
   // Completes only with a confirmation; anything else hands over to the sweep and keeps waiting on it.
   const byTaskkill: Effect.Effect<ProcessTreeTermination> = processes.isAlive(pid)
     ? processes.taskkill(pid).pipe(
         Effect.flatMap(reported =>
           reported ? awaitExited([pid], processes.isAlive, deadline) : Effect.succeed(false),
         ),
-        Effect.flatMap(gone => (gone ? Effect.succeed(CONFIRMED) : Effect.andThen(startSweep, Effect.never))),
+        Effect.flatMap(gone =>
+          gone
+            ? Effect.suspend(() => {
+                taskkillConfirmed = true
+                return sweepWindowsTree(pid, startedAt, deadline, processes, 'taskkill-confirmed', afterTaskkill)
+              }).pipe(
+                Effect.flatMap(result => {
+                  if (result.status === 'confirmed' || !afterTaskkill.survivors) return Effect.succeed(CONFIRMED)
+                  sweepResult ??= result
+                  return Effect.never
+                }),
+              )
+            : Effect.andThen(startSweep, Effect.never),
+        ),
       )
     : Effect.andThen(startSweep, Effect.never)
-  let sweepResult: ProcessTreeTermination | undefined
   // An unconfirmed sweep never wins the race: a late `taskkill` may still confirm before the deadline.
   const bySweep: Effect.Effect<ProcessTreeTermination> = Deferred.await(sweepNow).pipe(
     Effect.timeoutOption(Duration.millis(Math.round(timeoutMs * TASKKILL_SHARE))),
-    Effect.andThen(sweepWindowsTree(pid, startedAt, deadline, processes)),
+    Effect.andThen(sweepWindowsTree(pid, startedAt, deadline, processes, 'taskkill-unconfirmed', { survivors: false })),
     Effect.flatMap(result => {
       sweepResult = result
       return result.status === 'confirmed' ? Effect.succeed(result) : Effect.never
     }),
   )
   const settled = yield* Effect.raceFirst(byTaskkill, bySweep).pipe(Effect.timeoutOption(Duration.millis(timeoutMs)))
-  return Option.getOrElse(
-    settled,
-    (): ProcessTreeTermination => sweepResult ?? { status: 'unconfirmed', reason: 'deadline' },
+  return Option.getOrElse(settled, (): ProcessTreeTermination =>
+    taskkillConfirmed && !afterTaskkill.survivors
+      ? CONFIRMED
+      : (sweepResult ?? { status: 'unconfirmed', reason: 'deadline' }),
   )
 })
 

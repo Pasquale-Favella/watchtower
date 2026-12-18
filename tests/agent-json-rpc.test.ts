@@ -7,8 +7,11 @@ import {
   JsonRpcFailure,
   jsonRpcLimits,
   type JsonRpcTransport,
+  killHarnessProcess,
   spawnJsonRpcStdio,
 } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
+
+import { describe as describeEffect, it as itEffect } from './support/effect.js'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -258,4 +261,40 @@ describe('JSON-RPC client', () => {
     expect(result).toBe('Failure')
     expect(fake.isClosed()).toBe(true)
   })
+})
+
+describeEffect('killHarnessProcess', () => {
+  itEffect.effect(
+    'finishes a Windows tree kill bounded by the close deadline when the closing caller is interrupted',
+    () =>
+      Effect.gen(function* () {
+        const events: string[] = []
+        const killStarted = yield* Deferred.make<undefined>()
+        const releaseKill = yield* Deferred.make<undefined>()
+        const handle = { pid: 4321, kill: () => Effect.sync(() => events.push('handle.kill')) }
+        const closing = yield* Effect.forkChild(
+          closeChildProcess(
+            () =>
+              killHarnessProcess(handle, 5000, {
+                platform: 'win32',
+                killTree: (pid, timeoutMs) =>
+                  Deferred.succeed(killStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseKill)),
+                    Effect.andThen(Effect.sync(() => events.push(`tree ${pid} within ${timeoutMs}`))),
+                  ),
+              }),
+            () => Effect.never,
+            5000,
+          ),
+        )
+        yield* Deferred.await(killStarted)
+        // The caller gives up mid-kill (an inspection a Refresh replaces): the interruption waits for the tree kill.
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(closing))
+        yield* Effect.yieldNow
+        expect(events).toEqual([])
+        yield* Deferred.succeed(releaseKill, undefined)
+        yield* Fiber.join(interrupting)
+        expect(events).toEqual(['tree 4321 within 5000'])
+      }),
+  )
 })

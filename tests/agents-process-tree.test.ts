@@ -9,6 +9,7 @@ import * as TestClock from 'effect/testing/TestClock'
 import { vi } from 'vitest'
 
 import {
+  coalescedListing,
   killProcessTree,
   killProcessTreeSync,
   liveWindowsProcesses,
@@ -39,6 +40,8 @@ function fakeWindows(options: {
   readonly taskkill?: (pid: number, alive: Set<number>) => Effect.Effect<boolean>
   readonly table?: ReadonlyArray<WindowsProcessEntry> | undefined
   readonly stubborn?: ReadonlySet<number>
+  /** A process that starts the given child just before it is ended. */
+  readonly startsBeforeEnd?: ReadonlyMap<number, number>
 }): FakeWindows {
   const alive = new Set(options.alive)
   const taskkilled: number[] = []
@@ -61,6 +64,8 @@ function fakeWindows(options: {
       isAlive: pid => alive.has(pid),
       terminate: pid => {
         terminated.push(pid)
+        const started = options.startsBeforeEnd?.get(pid)
+        if (started !== undefined) alive.add(started)
         if (!options.stubborn?.has(pid)) alive.delete(pid)
       },
     },
@@ -76,16 +81,90 @@ const shimTree: ReadonlyArray<WindowsProcessEntry> = [
 ]
 
 describe('terminateWindowsTree', () => {
-  it.effect('confirms on taskkill success once the leader is gone, without listing processes', () =>
+  it.effect('confirms on taskkill success once the leader is gone and the process table has nothing of its tree', () =>
     Effect.gen(function* () {
       const fake = fakeWindows({
-        alive: [4321],
+        alive: [4321, 9999],
         taskkill: (pid, alive) => Effect.sync(() => alive.delete(pid)),
         table: shimTree,
       })
       expect(yield* terminateWindowsTree(4321, BUDGET_MS, fake.processes)).toEqual({ status: 'confirmed' })
       expect(fake.taskkilled).toEqual([4321])
-      expect(fake.listed()).toBe(0)
+      expect(fake.listed()).toBe(1)
+      expect(fake.terminated).toEqual([])
+    }),
+  )
+
+  it.effect('ends a child the leader started while a successful taskkill ran, and the child it started in turn', () =>
+    Effect.gen(function* () {
+      // Codex starts `git ls-remote` soon after launch: taskkill walked the tree before git (4800) existed, so it
+      // reported success and left git running as an orphan, and git started its remote helper (4900) before it was ended.
+      const table: ReadonlyArray<WindowsProcessEntry> = [
+        { pid: 4321, parentPid: 1000, createdAtMs: -3_000 },
+        { pid: 4800, parentPid: 4321, createdAtMs: 100 },
+        { pid: 4900, parentPid: 4800, createdAtMs: 200 },
+        { pid: 9999, parentPid: 1000, createdAtMs: -5_000 },
+      ]
+      const fake = fakeWindows({
+        alive: [4321, 4800, 9999],
+        taskkill: (pid, alive) => Effect.sync(() => alive.delete(pid)),
+        table,
+        startsBeforeEnd: new Map([[4800, 4900]]),
+      })
+      expect(yield* terminateWindowsTree(4321, BUDGET_MS, fake.processes)).toEqual({ status: 'confirmed' })
+      expect(fake.terminated).toEqual([4800, 4900])
+      expect(fake.processes.isAlive(9999)).toBe(true)
+      // Found git, then its helper, then nothing: only the empty listing confirms.
+      expect(fake.listed()).toBe(3)
+    }),
+  )
+
+  it.effect('keeps a successful taskkill report when the listing after it does not answer by the deadline', () =>
+    Effect.gen(function* () {
+      const fake = fakeWindows({ alive: [4321], taskkill: (pid, alive) => Effect.sync(() => alive.delete(pid)) })
+      const killing = yield* Effect.forkChild(
+        terminateWindowsTree(4321, BUDGET_MS, { ...fake.processes, list: Effect.never }),
+      )
+      yield* TestClock.adjust(BUDGET_MS)
+      expect(yield* Fiber.join(killing)).toEqual({ status: 'confirmed' })
+    }),
+  )
+
+  it.effect('fails a successful taskkill when a child it missed cannot be ended by the deadline', () =>
+    Effect.gen(function* () {
+      const table: ReadonlyArray<WindowsProcessEntry> = [
+        { pid: 4321, parentPid: 1000, createdAtMs: -3_000 },
+        { pid: 4800, parentPid: 4321, createdAtMs: 100 },
+      ]
+      const fake = fakeWindows({
+        alive: [4321, 4800],
+        taskkill: (pid, alive) => Effect.sync(() => alive.delete(pid)),
+        table,
+        stubborn: new Set([4800]),
+      })
+      const killing = yield* Effect.forkChild(terminateWindowsTree(4321, BUDGET_MS, fake.processes))
+      yield* TestClock.adjust(BUDGET_MS)
+      expect(yield* Fiber.join(killing)).toEqual({ status: 'unconfirmed', reason: 'deadline' })
+      // The sweep that starts beside a slow taskkill tries to end it too.
+      expect(new Set(fake.terminated)).toEqual(new Set([4800]))
+    }),
+  )
+
+  it.effect('leaves alone old processes that name the dead leader PID as parent after a successful taskkill', () =>
+    Effect.gen(function* () {
+      // 5100 and its child 5200 were started by an earlier process that held PID 4321 and died long ago.
+      const table: ReadonlyArray<WindowsProcessEntry> = [
+        { pid: 4321, parentPid: 1000, createdAtMs: -3_000 },
+        { pid: 5100, parentPid: 4321, createdAtMs: -90_000 },
+        { pid: 5200, parentPid: 5100, createdAtMs: -80_000 },
+      ]
+      const fake = fakeWindows({
+        alive: [4321, 5100, 5200],
+        taskkill: (pid, alive) => Effect.sync(() => alive.delete(pid)),
+        table,
+      })
+      expect(yield* terminateWindowsTree(4321, BUDGET_MS, fake.processes)).toEqual({ status: 'confirmed' })
+      expect(fake.terminated).toEqual([])
     }),
   )
 
@@ -167,10 +246,11 @@ describe('terminateWindowsTree', () => {
     }),
   )
 
-  it.effect('takes a late taskkill confirmation while the process listing is still running', () =>
+  it.effect('confirms a late taskkill by its own listing while the earlier listing is still running', () =>
     Effect.gen(function* () {
       const alive = new Set([4321])
       const fake = fakeWindows({ alive, table: shimTree })
+      let listings = 0
       const processes: WindowsProcesses = {
         ...fake.processes,
         taskkill: target =>
@@ -178,11 +258,13 @@ describe('terminateWindowsTree', () => {
             Effect.andThen(Effect.sync(() => fake.processes.terminate(target))),
             Effect.as(true),
           ),
-        list: Effect.never,
+        // The listing the sweep starts beside the slow taskkill never answers; the one after taskkill does.
+        list: Effect.suspend(() => (++listings === 1 ? Effect.never : fake.processes.list)),
       }
       const killing = yield* Effect.forkChild(terminateWindowsTree(4321, BUDGET_MS, processes))
       yield* TestClock.adjust(TASKKILL_WAIT_MS + 1_000)
       expect(yield* Fiber.join(killing)).toEqual({ status: 'confirmed' })
+      expect(listings).toBe(2)
     }),
   )
 
@@ -204,6 +286,16 @@ describe('terminateWindowsTree', () => {
 })
 
 describe('survivingTree', () => {
+  it('reaches the children of a member an earlier listing found, after that member died', () => {
+    const git: WindowsProcessEntry = { pid: 4800, parentPid: 4321, createdAtMs: 100 }
+    const table: ReadonlyArray<WindowsProcessEntry> = [
+      { pid: 4900, parentPid: 4800, createdAtMs: 200 },
+      // Older than the member it names as parent: a process that held the PID before, not its child.
+      { pid: 4950, parentPid: 4800, createdAtMs: 50 },
+    ]
+    expect(survivingTree(4321, table, 0, { members: [git] }).map(entry => entry.pid)).toEqual([4900])
+  })
+
   it('walks orphans through their dead parent and never takes a reused PID for a member', () => {
     const table: ReadonlyArray<WindowsProcessEntry> = [
       // The shim (4321) is gone; its node child (4400) is an orphan that still names it.
@@ -223,6 +315,28 @@ describe('survivingTree', () => {
       { pid: 4400, parentPid: 4321, createdAtMs: -2_900 },
     ]
     expect(survivingTree(4321, table, 0).map(entry => entry.pid)).toEqual([4400])
+  })
+})
+
+describe('coalescedListing', () => {
+  it('gives callers that ask during a listing one shared listing started after it, never the one already running', async () => {
+    const started: Array<(table: ReadonlyArray<WindowsProcessEntry>) => void> = []
+    const list = coalescedListing(() => new Promise(resolve => started.push(resolve)))
+    const first = list()
+    const second = list()
+    const third = list()
+    expect(started).toHaveLength(1)
+    started[0]?.([{ pid: 1, parentPid: 0, createdAtMs: 0 }])
+    expect(await first).toEqual([{ pid: 1, parentPid: 0, createdAtMs: 0 }])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(started).toHaveLength(2)
+    started[1]?.([{ pid: 2, parentPid: 0, createdAtMs: 0 }])
+    expect(await second).toEqual([{ pid: 2, parentPid: 0, createdAtMs: 0 }])
+    expect(await third).toEqual([{ pid: 2, parentPid: 0, createdAtMs: 0 }])
+    // Nothing runs now, so the next caller starts its own listing at once.
+    void list()
+    expect(started).toHaveLength(3)
   })
 })
 
