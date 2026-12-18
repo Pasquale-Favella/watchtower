@@ -27,6 +27,9 @@ export const SECTIONS = [
 export const sectionSchema = Schema.Literals(SECTIONS)
 export type Section = Schema.Schema.Type<typeof sectionSchema>
 
+/** Sections with a route of their own; Settings opens as a dialog instead. */
+export type RoutedSection = Exclude<Section, 'settings'>
+
 /** Route paths. The router owns identity; every nav entry point (sidebar,
  * shortcuts, "See all ›", session rows, the orb) routes through here. */
 export const ROUTES = {
@@ -40,5 +43,4 @@ export const ROUTES = {
   compare: '/compare',
   coachSkills: '/coach-skills',
   workspace: '/workspace',
-  settings: '/settings',
-} as const satisfies Record<Section, string> & { sessionDetail: (id: string) => string }
+} as const satisfies Record<RoutedSection, string> & { sessionDetail: (id: string) => string }

@@ -1,7 +1,7 @@
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { describe, expect, it } from 'vitest'
 
-import { appVerticalAtom, syncAppVerticalFromRouteAtom } from '../src/renderer/platform/atoms/app-vertical-atoms.js'
+import { appVerticalAtom } from '../src/renderer/platform/atoms/app-vertical-atoms.js'
 import {
   openSettings,
   selectSettingsGroupAtom,
@@ -32,12 +32,5 @@ describe('shared settings dialog', () => {
     expect(second.get(settingsDialogAtom)).toEqual({ open: false, group: 'general', pane: 'general' })
     first.dispose()
     second.dispose()
-  })
-
-  it('does not change the active vertical while resolving the legacy settings route', () => {
-    const registry = AtomRegistry.make()
-    registry.set(syncAppVerticalFromRouteAtom, { pathname: '/settings' })
-    expect(registry.get(appVerticalAtom)).toBe('workspace')
-    registry.dispose()
   })
 })
