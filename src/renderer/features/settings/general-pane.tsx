@@ -6,7 +6,7 @@ import { AboutSection } from '@/renderer/features/settings/AboutSection'
 import { AccentPicker, ThemePicker } from '@/renderer/features/settings/appearance-parts'
 import { PaneHeader } from '@/renderer/features/settings/pane-parts'
 import { useAppearanceSettingsStore } from '@/renderer/features/settings/use-appearance-settings-store'
-import { accentOption } from '@/renderer/shared/lib/appearance'
+import { accentOption } from '@/renderer/platform/lib/appearance'
 
 function SectionHeading({
   title,

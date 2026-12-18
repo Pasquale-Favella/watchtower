@@ -349,6 +349,96 @@ describe('delegation store', () => {
     })
   })
 
+  it("hands a live Delegation to the Run that carries its parent's queued message, and only a live one", async () => {
+    await withStore(async store => {
+      await run(store.createDelegation(createCommand), store)
+      const child = {
+        ...parentRun,
+        commandId: 'child-start',
+        runId: 'run-child' as never,
+        taskId: childTask.id,
+        conversationId: childConversation.id,
+        provisionalAgentSessionId: 'child-session',
+      }
+      await run(store.beginRun(child), store)
+      await run(store.claimDispatch(child.runId, 7, ts), store)
+      await run(
+        store.acknowledgeDispatch(child.runId, { ownerEpoch: 7, nativeSessionId: 'native-child', acknowledgedAt: ts }),
+        store,
+      )
+      const event = (eventId: string, body: Parameters<WorkspaceStore['Service']['recordDriverEvent']>[1]['event']) =>
+        run(
+          store.recordDriverEvent(child.runId, { ownerEpoch: 7, generation: 1, eventId, occurredAt: ts, event: body }),
+          store,
+        )
+      await event('child-start', { kind: 'turnStarted', nativeTurnId: 'native-turn' })
+      await event('child-end', { kind: 'turnCompleted', nativeTurnId: 'native-turn' })
+      const chatSender = {
+        taskId: parentTask.id,
+        conversationId: parentConversation.id,
+        runId: parentRun.runId,
+        title: 'Parent chat',
+        hop: 1,
+        delegation: { id: record.id, from: 'parent' as const },
+      }
+      const enqueue = (commandId: string) =>
+        run(
+          store.enqueueFollowUp({
+            commandId,
+            issuedAt: ts,
+            taskId: childTask.id,
+            conversationId: childConversation.id,
+            prompt: 'Use Postgres.',
+            origin: 'chat',
+            chatSender,
+          }),
+          store,
+        )
+      const promote = (runId: string) =>
+        run(
+          store.promoteNextFollowUp(childConversation.id, {
+            ...child,
+            commandId: `promote-${runId}`,
+            runId: runId as never,
+            provisionalAgentSessionId: `session-${runId}`,
+          }),
+          store,
+        )
+      await enqueue('answer-1')
+      await promote('run-continued')
+      expect(await run(store.getDelegation(record.id), store)).toMatchObject({
+        childRunId: 'run-continued',
+        status: 'queued',
+        settledAt: null,
+      })
+
+      await run(
+        store.settleDelegation({
+          commandId: 'settle',
+          delegationId: record.id,
+          status: 'completed',
+          resultText: 'Done',
+          resultTruncated: false,
+          occurredAt: ts,
+        }),
+        store,
+      )
+      await run(
+        store.failDispatch('run-continued' as never, {
+          ownerEpoch: 7,
+          occurredAt: ts,
+          outcome: 'failed',
+          reason: 'launch-failed',
+        }),
+        store,
+      )
+      await enqueue('answer-2')
+      await promote('run-late')
+      // A settled Delegation keeps the Run it settled from.
+      expect(await run(store.getDelegation(record.id), store)).toMatchObject({ childRunId: 'run-continued' })
+    })
+  })
+
   it('projects a claimed child as running in task detail before its driver starts', async () => {
     await withStore(async store => {
       await run(store.createDelegation(createCommand), store)
@@ -443,7 +533,7 @@ describe('delegation store', () => {
         }),
         store,
       )
-      expect((await run(store.listDueDelegationWakes(10), store)).map(item => item.id)).toEqual(['dlg-1'])
+      expect(await run(store.getDelegation('dlg-1'), store)).toMatchObject({ wakeState: 'pending' })
       const read = await run(store.markDelegationRead('dlg-1', ts), store)
       expect(read.resultReadAt).toBe(ts)
     })
@@ -539,7 +629,6 @@ describe('delegation store', () => {
         status: 'failed',
       })
       expect(await run(store.getDelegation('dlg-1'), store)).toMatchObject({ wakeState: 'pending', wakeAttempts: 1 })
-      expect((await run(store.listDueDelegationWakes(10), store)).map(item => item.id)).toEqual(['dlg-1'])
       // The receipt of the promoted wake still answers its own id, but the next delivery has an id of its own.
       expect(await run(store.enqueueFollowUp(wake), store)).toMatchObject({ replayed: true })
       expect((await run(store.listQueuedFollowUps(parentConversation.id, { limit: 10 }), store)).items).toHaveLength(0)

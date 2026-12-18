@@ -5,7 +5,7 @@ import {
   INITIALIZE_GIT_BUSY_REASON,
   initializeGitBlockedReason,
   shouldShowInitializeGit,
-} from '@/renderer/features/workspace/initialize-git-visibility.js'
+} from '@/renderer/features/workspace/conversation-details/initialize-git-visibility.js'
 import { workspaceCheckoutIdSchema } from '@/shared/schemas/workspace.js'
 
 const checkoutId = Schema.decodeUnknownSync(workspaceCheckoutIdSchema)('checkout')

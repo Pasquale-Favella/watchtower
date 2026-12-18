@@ -7,6 +7,7 @@ import { Effect, type FileSystem } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
+import { appConfigWithPaths } from './support/app-config.js'
 
 const hooks = vi.hoisted(() => ({ firstLineReaderEvents: [] as string[] }))
 
@@ -24,22 +25,18 @@ vi.mock('fs', async importOriginal => {
   }
 })
 
-import { appPaths, Env, initAppPaths } from '../src/infrastructure/config/environment.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { createCodexProvider } from '../src/infrastructure/provider-adapters/codex.js'
 import type { Provider } from '../src/infrastructure/provider-adapters/types.js'
 
 let root = ''
-let priorCacheDir = ''
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'watchtower-codex-discovery-effect-'))
-  priorCacheDir = appPaths().cacheDir
-  initAppPaths({ cacheDir: join(root, 'cache') })
   hooks.firstLineReaderEvents.length = 0
 })
 
 afterEach(() => {
-  initAppPaths({ cacheDir: priorCacheDir })
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -51,11 +48,12 @@ async function writeSession(path: string, cwd: string, originator = 'Codex CLI')
   )
 }
 
-function nativeDiscovery(
-  provider: Provider<FileSystem.FileSystem>,
-): ReturnType<Provider<FileSystem.FileSystem>['discoverSessionsEffect']> {
+/** Native discovery with this case's temp cache dir and, when given, a late-configured codex home. */
+function nativeDiscovery(provider: Provider<FileSystem.FileSystem | AppConfig>, codexHome?: string) {
   if (!provider.discoverSessionsEffect) throw new Error('Codex Effect discovery is unavailable')
-  return provider.discoverSessionsEffect()
+  const fields =
+    codexHome === undefined ? { cacheDir: join(root, 'cache') } : { cacheDir: join(root, 'cache'), codexHome }
+  return provider.discoverSessionsEffect().pipe(Effect.provide(appConfigWithPaths(fields)))
 }
 
 describe('Codex Effect discovery', () => {
@@ -71,9 +69,7 @@ describe('Codex Effect discovery', () => {
     await writeSession(ignoredName, '/work/ignored')
 
     const provider = createCodexProvider(codexHome)
-    const sources = await Effect.runPromise(
-      withProviderFileSystem(nativeDiscovery(provider).pipe(Effect.provide(Env.layer))),
-    )
+    const sources = await Effect.runPromise(withProviderFileSystem(nativeDiscovery(provider)))
 
     expect(sources).toEqual([
       {
@@ -95,11 +91,11 @@ describe('Codex Effect discovery', () => {
     const codexHome = join(root, 'late-codex-home')
     const session = join(codexHome, 'sessions', '2026', '10', '08', 'rollout-late.jsonl')
     await writeSession(session, '/late/project')
+    // No pinned record: the provider reads the codex home off the `AppConfig` its discovery runs under.
     const provider = createCodexProvider()
 
-    initAppPaths({ cacheDir: join(root, 'cache'), codexHome })
     await expect(
-      Effect.runPromise(withProviderFileSystem(nativeDiscovery(provider).pipe(Effect.provide(Env.layer)))),
+      Effect.runPromise(withProviderFileSystem(nativeDiscovery(provider, codexHome))),
     ).resolves.toMatchObject([{ path: session, project: 'late-project' }])
   })
 
@@ -110,9 +106,7 @@ describe('Codex Effect discovery', () => {
     await writeSession(first, '/work/first')
     await writeSession(second, '/work/second')
 
-    const sources = await Effect.runPromise(
-      withProviderFileSystem(nativeDiscovery(createCodexProvider(codexHome)).pipe(Effect.provide(Env.layer))),
-    )
+    const sources = await Effect.runPromise(withProviderFileSystem(nativeDiscovery(createCodexProvider(codexHome))))
 
     expect(sources).toHaveLength(2)
     expect(hooks.firstLineReaderEvents).toEqual(

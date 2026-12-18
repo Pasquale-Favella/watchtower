@@ -11,8 +11,8 @@ import {
   TraceIcon,
   TraceLine,
   TraceTitle,
-} from '@/renderer/components/ui/trace'
-import { cn } from '@/renderer/shared/lib/utils'
+} from '@/renderer/components/blocks/trace'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { nativeDelegateView } from '../delegation/delegation-view.js'
 import { DelegationTooltip } from '../delegation/DelegationTooltip.js'

@@ -20,17 +20,17 @@ export class InvalidSqliteMigrationDefinition extends Schema.TaggedError<Invalid
   { message: Schema.String },
 ) {}
 
-export function executeSqliteScript(script: string): Effect.Effect<void, SqlError, SqlClient.SqlClient> {
-  return Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    for (const statement of script
-      .split(';')
-      .map(part => part.trim())
-      .filter(Boolean)) {
-      yield* sql.unsafe(statement)
-    }
-  })
-}
+export const executeSqliteScript: (script: string) => Effect.Effect<void, SqlError, SqlClient.SqlClient> = Effect.fn(
+  'SqliteMigrations.executeSqliteScript',
+)(function* (script: string) {
+  const sql = yield* SqlClient.SqlClient
+  for (const statement of script
+    .split(';')
+    .map(part => part.trim())
+    .filter(Boolean)) {
+    yield* sql.unsafe(statement)
+  }
+})
 
 function makeSqliteMigrationLoader(migrations: readonly SqliteMigration[]): SqliteMigrator.Loader {
   return SqliteMigrator.fromRecord(

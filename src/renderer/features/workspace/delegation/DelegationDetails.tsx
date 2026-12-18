@@ -1,17 +1,19 @@
 import { ChevronRight, CircleStopIcon, CornerLeftUp, NetworkIcon } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
-import { LoadingRegion } from '@/renderer/components/skeletons'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
+import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
-import type { DelegationRecord } from '@/shared/schemas/delegation.js'
+import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { type Remote, remoteData, remoteMap } from '@/renderer/platform/lib/remote.js'
+import { cn } from '@/renderer/platform/lib/utils'
+import type { DelegationList, DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { ConversationId, ProjectId, TaskId, WorkspaceCheckout } from '@/shared/schemas/workspace.js'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
-import { useWorkspaceConnections } from '../connection-hooks.js'
-import { useErrorToast } from '../error-toast.js'
+import { useWorkspaceConnections } from '../connections/connection-hooks.js'
 import { useWorkspaceProject } from '../hooks.js'
 import { type ParentTaskLink, useParentTaskLink } from './chat-delegation-hooks.js'
 import { delegationTally, delegationTallyLabel } from './delegation-status.js'
@@ -88,12 +90,20 @@ function DelegatedTaskRow({
   )
 }
 
+const delegationRowsSkeleton = (
+  <LoadingRegion label="Loading delegated tasks…" className="flex flex-col gap-2 px-1 py-1">
+    {[0, 1].map(row => (
+      <div key={row} className="flex items-center gap-2">
+        <Skeleton className="h-3 w-3/5" />
+        <Skeleton className="ml-auto h-2.5 w-12" />
+      </div>
+    ))}
+  </LoadingRegion>
+)
+
 export interface DelegationDetailsViewProps {
-  readonly records: readonly DelegationRecord[]
-  readonly status: 'loading' | 'ready'
-  readonly error: string | null
+  readonly delegations: Remote<DelegationList>
   readonly parent?: ReactNode
-  readonly truncated?: boolean | undefined
   readonly connections?: readonly WorkspaceConnection[] | undefined
   readonly checkouts?: ReadonlyMap<string, WorkspaceCheckout> | undefined
   readonly isStopPending: (delegationId: string) => boolean
@@ -102,11 +112,8 @@ export interface DelegationDetailsViewProps {
 }
 
 export function DelegationDetailsView({
-  records,
-  status,
-  error,
+  delegations,
   parent,
-  truncated,
   connections,
   checkouts,
   isStopPending,
@@ -116,6 +123,7 @@ export function DelegationDetailsView({
   const [showPrevious, setShowPrevious] = useState(false)
   const connectionLabels = new Map(connections?.map(connection => [connection.connectionId, connection.label]))
   const harnessKinds = new Map(connections?.map(connection => [connection.connectionId, connection.harnessKind]))
+  const records = remoteData(delegations)?.items ?? []
   if (!parent && records.length === 0) return null
 
   const { active, pending, previous } = groupDelegationDetails(records)
@@ -140,54 +148,45 @@ export function DelegationDetailsView({
         {tally ? `Delegated tasks · ${tally}` : 'Delegated tasks'}
       </h3>
       {parent}
-      {error && (
-        <p role="alert" className="text-destructive px-1 text-xs">
-          {error}
-        </p>
-      )}
-      {status === 'loading' && !error && (
-        <LoadingRegion label="Loading delegated tasks…" className="flex flex-col gap-2 px-1 py-1">
-          {[0, 1].map(row => (
-            <div key={row} className="flex items-center gap-2">
-              <Skeleton className="h-3 w-3/5" />
-              <Skeleton className="ml-auto h-2.5 w-12" />
-            </div>
-          ))}
-        </LoadingRegion>
-      )}
-      {active.length > 0 && (
-        <ul aria-label="Active delegated tasks" className="space-y-0.5">
-          {active.map(renderRow)}
-        </ul>
-      )}
-      {pending.length > 0 && (
-        <ul aria-label="Pending delegation results" className="space-y-0.5">
-          {pending.map(renderRow)}
-        </ul>
-      )}
-      {previous.length > 0 && (
-        <>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(rowClass, 'text-muted-foreground w-full')}
-            aria-expanded={showPrevious}
-            onClick={() => setShowPrevious(open => !open)}
-          >
-            <ChevronRight aria-hidden="true" className={cn('size-3', showPrevious && 'rotate-90')} />
-            Previous tasks ({previous.length})
-          </Button>
-          {showPrevious && (
-            <ul aria-label="Previous delegated tasks" className="space-y-0.5">
-              {previous.map(renderRow)}
-            </ul>
-          )}
-        </>
-      )}
-      {truncated && records.length > 0 && (
-        <p className="text-muted-foreground px-1 text-xs">Older settled delegations are omitted.</p>
-      )}
+      <RemoteBoundary remote={delegations} loading={delegationRowsSkeleton}>
+        {({ truncated }) => (
+          <>
+            {active.length > 0 && (
+              <ul aria-label="Active delegated tasks" className="space-y-0.5">
+                {active.map(renderRow)}
+              </ul>
+            )}
+            {pending.length > 0 && (
+              <ul aria-label="Pending delegation results" className="space-y-0.5">
+                {pending.map(renderRow)}
+              </ul>
+            )}
+            {previous.length > 0 && (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className={cn(rowClass, 'text-muted-foreground w-full')}
+                  aria-expanded={showPrevious}
+                  onClick={() => setShowPrevious(open => !open)}
+                >
+                  <ChevronRight aria-hidden="true" className={cn('size-3', showPrevious && 'rotate-90')} />
+                  Previous tasks ({previous.length})
+                </Button>
+                {showPrevious && (
+                  <ul aria-label="Previous delegated tasks" className="space-y-0.5">
+                    {previous.map(renderRow)}
+                  </ul>
+                )}
+              </>
+            )}
+            {truncated && records.length > 0 && (
+              <p className="text-muted-foreground px-1 text-xs">Older settled delegations are omitted.</p>
+            )}
+          </>
+        )}
+      </RemoteBoundary>
     </section>
   )
 }
@@ -224,17 +223,17 @@ export function DelegationDetails({
   const project = useWorkspaceProject(projectId ? { projectId } : null)
   useErrorToast(`workspace:delegation:${taskId}:details-stop`, "Couldn't stop delegated task", cancel.error)
 
-  const records = delegations.items.filter(item => !conversationId || item.parentConversationId === conversationId)
-  const checkoutsById = new Map(project.data?.otherCheckouts.map(checkout => [checkout.id, checkout]))
+  const shown = remoteMap(delegations.remote, list => ({
+    ...list,
+    items: list.items.filter(item => !conversationId || item.parentConversationId === conversationId),
+  }))
+  const checkoutsById = new Map(remoteData(project)?.otherCheckouts.map(checkout => [checkout.id, checkout]))
 
   return (
     <DelegationDetailsView
-      records={records}
-      status={delegations.status}
-      error={delegations.error}
+      delegations={shown}
       parent={parentTask && <ParentTaskRow parent={parentTask} />}
-      truncated={delegations.truncated}
-      connections={connections.data?.items}
+      connections={remoteData(connections)?.items}
       checkouts={checkoutsById}
       isStopPending={cancel.isPending}
       onOpen={openTask}

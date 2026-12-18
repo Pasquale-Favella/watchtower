@@ -2,7 +2,7 @@ import { Star } from 'lucide-react'
 import type { KeyboardEvent, Ref } from 'react'
 
 import { Input } from '@/renderer/components/ui/input'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 /** The combobox that filters a model list. Its list is the listbox named by `listId`. */
 export function ModelSearchField({

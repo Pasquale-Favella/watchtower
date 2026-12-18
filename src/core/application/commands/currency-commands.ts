@@ -3,9 +3,9 @@ import type { SchemaError } from 'effect/Schema'
 import * as Schema from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import type { ActiveCurrency } from '@/shared/schemas/fx.js'
-import { FxRates } from '@/core/ports/fx-rates.js'
 import { activeFromCachedRate, isValidCurrencyCode, USD_CURRENCY } from '@/core/analytics/projections/fx-calculation.js'
+import { FxRates } from '@/core/ports/fx-rates.js'
+import type { ActiveCurrency } from '@/shared/schemas/fx.js'
 
 export class CurrencyCommandValidationError extends Schema.TaggedError<CurrencyCommandValidationError>()(
   'CurrencyCommandValidationError',
@@ -15,6 +15,7 @@ export class CurrencyCommandValidationError extends Schema.TaggedError<CurrencyC
 const currencyCodeSchema = Schema.String.check(
   Schema.makeFilter(code => (isValidCurrencyCode(code) ? undefined : 'invalid ISO 4217 currency code')),
 )
+const decodeCurrencyCode = Schema.decodeUnknownEffect(currencyCodeSchema)
 
 /** Reads the persisted display currency and its cached rate without fetching. */
 export const queryActiveCurrency = Effect.fn('queryActiveCurrency')(function* (): Effect.fn.Return<
@@ -35,7 +36,7 @@ export const queryActiveCurrency = Effect.fn('queryActiveCurrency')(function* ()
 export const selectDisplayCurrency = Effect.fn('selectDisplayCurrency')(function* (
   input: unknown,
 ): Effect.fn.Return<ActiveCurrency, CurrencyCommandValidationError | SqlError | SchemaError, FxRates> {
-  const code = yield* Schema.decodeUnknownEffect(currencyCodeSchema)(input).pipe(
+  const code = yield* decodeCurrencyCode(input).pipe(
     Effect.mapError(() => new CurrencyCommandValidationError({ message: 'invalid ISO 4217 currency code' })),
   )
   const rates = yield* FxRates

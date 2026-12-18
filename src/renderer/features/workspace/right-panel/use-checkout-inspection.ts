@@ -5,8 +5,9 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Schema from 'effect/Schema'
-import { useEffect, useEffectEvent, useState } from 'react'
 
+import { remoteOfWith } from '@/renderer/platform/hooks/use-remote-query.js'
+import { type Remote, type RemoteError, remoteLoading } from '@/renderer/platform/lib/remote.js'
 import { CheckoutInspectionRpcError } from '@/shared/rpc/checkout-inspection.js'
 import type {
   CheckoutBranchList,
@@ -18,85 +19,72 @@ import type {
   FilePatch,
 } from '@/shared/schemas/checkout-inspection.js'
 
-import { settleWhileLive } from '../settle-while-live.js'
-import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import {
   checkoutFileKey,
   type CheckoutFileRead,
   checkoutFileReadAtom,
-  checkoutFileReadKey,
   lastCheckoutFileReadAtom,
 } from './checkout-file-atoms.js'
 import {
-  checkoutBranchesAtom,
-  checkoutDiffPreviewAtom,
-  checkoutFilePatchAtom,
-  checkoutListEntriesAtom,
+  checkoutBranchesQueryAtom,
+  checkoutDiffPreviewQueryAtom,
+  checkoutDirectoryQueryAtom,
+  checkoutFilePatchQueryAtom,
+  type CheckoutReadAtom,
 } from './checkout-inspection-atoms.js'
 
-export interface InspectionFailure {
+const isCheckoutInspectionRpcError = Schema.is(CheckoutInspectionRpcError)
+
+/** Why a checkout read failed: the displayable message, and the RPC failure code the view can branch on. */
+export interface InspectionFailure extends RemoteError {
+  readonly _tag: 'InspectionFailure'
   /** The RPC failure code, or null for transport and unexpected failures. */
-  readonly code: string | null
-  readonly message: string
+  readonly code: CheckoutInspectionRpcError['code'] | null
 }
 
-export interface InspectionState<Value> {
-  readonly data: Value | null
-  readonly error: InspectionFailure | null
-  /** True until the first result for this request arrives. Revalidation keeps the previous data visible. */
-  readonly loading: boolean
-}
+/** One checkout read as the panels render it; its error keeps the RPC failure code. */
+export type InspectionRemote<Value> = Remote<Value, InspectionFailure>
 
 export function describeInspectionFailure(error: unknown): InspectionFailure {
-  if (Schema.is(CheckoutInspectionRpcError)(error)) return { code: error.code, message: error.message }
+  if (isCheckoutInspectionRpcError(error))
+    return { _tag: 'InspectionFailure', kind: 'failed', code: error.code, message: error.message }
   if (error instanceof RpcClientError)
-    return { code: null, message: 'Application connection unavailable. Reconnecting.' }
-  return { code: null, message: 'Unable to inspect the checkout. Try again.' }
-}
-
-interface Settled<Value> {
-  readonly identity: string
-  readonly data: Value | null
-  readonly error: InspectionFailure | null
-}
-
-/**
- * Loads one request identity. `revision` changes re-run the load for the same identity while the
- * previous result stays on screen, so a focus refresh does not blank the panel.
- */
-function useInspectionQuery<Value>(
-  identity: string | null,
-  revision: number,
-  load: () => Promise<Value>,
-): InspectionState<Value> {
-  const startLoad = useEffectEvent(load)
-  const [settled, setSettled] = useState<Settled<Value> | null>(null)
-  useEffect(() => {
-    if (identity === null) return
-    let active = true
-    settleWhileLive(
-      startLoad(),
-      () => active,
-      data => setSettled({ identity, data, error: null }),
-      error => setSettled({ identity, data: null, error: describeInspectionFailure(error) }),
-    )
-    return () => {
-      active = false
+    return {
+      _tag: 'InspectionFailure',
+      kind: 'disconnected',
+      code: null,
+      message: 'Application connection unavailable. Reconnecting.',
     }
-  }, [identity, revision])
-  if (identity === null) return { data: null, error: null, loading: false }
-  if (settled === null || settled.identity !== identity) return { data: null, error: null, loading: true }
-  return { data: settled.data, error: settled.error, loading: false }
+  return {
+    _tag: 'InspectionFailure',
+    kind: 'failed',
+    code: null,
+    message: 'Unable to inspect the checkout. Try again.',
+  }
 }
 
-export function useCheckoutDiffPreview(
-  scope: CheckoutScope,
-  source: DiffSourceSelector,
-  revision: number,
-): InspectionState<DiffSource> {
-  const execute = useWorkspaceOperation(checkoutDiffPreviewAtom)
-  const identity = JSON.stringify(['diff', scope, source])
-  return useInspectionQuery(identity, revision, () => execute({ ...scope, source }))
+const idleReadAtom: CheckoutReadAtom<never> = Atom.make(AsyncResult.initial<never, unknown>())
+
+function failureOf<Value>(failure: AsyncResult.Failure<Value, unknown>): InspectionFailure {
+  return describeInspectionFailure(Cause.squash(failure.cause))
+}
+
+/** Folds a read into the panel's `Remote`: a reread keeps the previous data, and a failed reread keeps it as stale. */
+export function inspectionRemote<Value>(result: AsyncResult.AsyncResult<Value, unknown>): InspectionRemote<Value> {
+  return remoteOfWith(result, failureOf)
+}
+
+/** Reads one request of a checkout read family; `null` reads nothing and stays loading. */
+export function useCheckoutRead<Request, Value>(
+  family: (key: string) => CheckoutReadAtom<Value>,
+  request: Request | null,
+): InspectionRemote<Value> {
+  const result = useAtomValue(request === null ? idleReadAtom : family(JSON.stringify(request)))
+  return request === null ? remoteLoading : inspectionRemote(result)
+}
+
+export function useCheckoutDiffPreview(scope: CheckoutScope, source: DiffSourceSelector): InspectionRemote<DiffSource> {
+  return useCheckoutRead(checkoutDiffPreviewQueryAtom, { ...scope, source })
 }
 
 export interface FilePatchTarget {
@@ -110,34 +98,17 @@ export interface FilePatchTarget {
 export function useCheckoutFilePatch(
   scope: CheckoutScope,
   target: FilePatchTarget | null,
-  revision: number,
-): InspectionState<FilePatch> {
-  const execute = useWorkspaceOperation(checkoutFilePatchAtom)
-  const identity = target === null ? null : JSON.stringify(['patch', scope, target])
-  return useInspectionQuery(identity, revision, () => {
-    if (target === null) return Promise.reject(new Error('No file selected'))
-    return execute({ ...scope, ...target })
-  })
+): InspectionRemote<FilePatch> {
+  return useCheckoutRead(checkoutFilePatchQueryAtom, target === null ? null : { ...scope, ...target })
 }
 
-export function useCheckoutBranches(
-  scope: CheckoutScope,
-  enabled: boolean,
-  revision: number,
-): InspectionState<CheckoutBranchList> {
-  const execute = useWorkspaceOperation(checkoutBranchesAtom)
-  const identity = enabled ? JSON.stringify(['branches', scope]) : null
-  return useInspectionQuery(identity, revision, () => execute(scope))
+/** The checkout's branches while `enabled` (the picker is open); loading until then. */
+export function useCheckoutBranches(scope: CheckoutScope, enabled: boolean): InspectionRemote<CheckoutBranchList> {
+  return useCheckoutRead(checkoutBranchesQueryAtom, enabled ? scope : null)
 }
 
-export function useCheckoutDirectory(
-  scope: CheckoutScope,
-  path: string,
-  revision: number,
-): InspectionState<DirectoryListing> {
-  const execute = useWorkspaceOperation(checkoutListEntriesAtom)
-  const identity = JSON.stringify(['directory', scope, path])
-  return useInspectionQuery(identity, revision, () => execute({ ...scope, path, includeIgnored: true }))
+export function useCheckoutDirectory(scope: CheckoutScope, path: string): InspectionRemote<DirectoryListing> {
+  return useCheckoutRead(checkoutDirectoryQueryAtom, { ...scope, path, includeIgnored: true })
 }
 
 type FileReadAtom = Atom.Atom<AsyncResult.AsyncResult<FileContent, unknown>>
@@ -145,27 +116,30 @@ type FileReadAtom = Atom.Atom<AsyncResult.AsyncResult<FileContent, unknown>>
 const idleFileReadAtom = Atom.make(AsyncResult.initial<FileContent, unknown>())
 const noLastFileReadAtom = Atom.make<CheckoutFileRead | null>(null)
 
-function settledFileRead(read: CheckoutFileRead): InspectionState<FileContent> {
+/** A remounted file's last settled read, shown while its own read runs. */
+function lastFileRead(read: CheckoutFileRead, refreshing: boolean): InspectionRemote<FileContent> {
   return Exit.isSuccess(read)
-    ? { data: read.value, error: null, loading: false }
-    : { data: null, error: describeInspectionFailure(Cause.squash(read.cause)), loading: false }
+    ? { _tag: 'Ready', data: read.value, refreshing, staleError: null }
+    : { _tag: 'Failed', error: describeInspectionFailure(Cause.squash(read.cause)) }
 }
 
 /**
- * Reads one file for the current revision. A new revision keeps the file's last read on screen until its own
- * read settles, so a focus refresh does not blank the panel; a new file starts loading.
+ * Reads one file of the checkout. A refresh keeps the file's current read on screen until the reread settles (a failed
+ * reread keeps it as stale), and a remounted file shows its last read (from any panel) until its own read settles; a
+ * new file starts loading. `null` reads nothing and stays loading.
  */
-export function useCheckoutFileContent(
-  scope: CheckoutScope,
-  path: string | null,
-  revision: number,
-): InspectionState<FileContent> {
-  const readAtom: FileReadAtom =
-    path === null ? idleFileReadAtom : checkoutFileReadAtom(checkoutFileReadKey(scope, path, revision))
+export function useCheckoutFileContent(scope: CheckoutScope, path: string | null): InspectionRemote<FileContent> {
+  const readAtom: FileReadAtom = path === null ? idleFileReadAtom : checkoutFileReadAtom(checkoutFileKey(scope, path))
   const read = useAtomValue(readAtom)
   const last = useAtomValue(path === null ? noLastFileReadAtom : lastCheckoutFileReadAtom(checkoutFileKey(scope, path)))
-  if (path === null) return { data: null, error: null, loading: false }
-  if (read._tag === 'Success') return { data: read.value, error: null, loading: false }
-  if (read._tag === 'Failure') return settledFileRead(Exit.failCause(read.cause))
-  return last === null ? { data: null, error: null, loading: true } : settledFileRead(last)
+  return path === null ? remoteLoading : fileContentRemote(read, last)
+}
+
+/** A file's read, or its last settled read (from any panel) while its own first read runs. */
+export function fileContentRemote(
+  read: AsyncResult.AsyncResult<FileContent, unknown>,
+  last: CheckoutFileRead | null,
+): InspectionRemote<FileContent> {
+  if (read._tag !== 'Initial' || last === null) return inspectionRemote(read)
+  return lastFileRead(last, read.waiting)
 }

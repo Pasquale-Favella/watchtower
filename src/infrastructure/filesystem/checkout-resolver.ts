@@ -19,6 +19,12 @@ import {
 
 import { gitFailure as failure, makeGitRunner } from './git-runner.js'
 
+const decodeRemoveWorktreeRequest = Schema.decodeUnknownEffect(removeWorktreeRequestSchema)
+
+const decodeCreateIsolatedWorktreeRequest = Schema.decodeUnknownEffect(createIsolatedWorktreeRequestSchema)
+
+const decodeResolveCheckoutRequest = Schema.decodeUnknownEffect(resolveCheckoutRequestSchema)
+
 export const CheckoutResolverLive = Layer.effect(
   CheckoutResolver,
   Effect.gen(function* () {
@@ -49,7 +55,7 @@ export const CheckoutResolverLive = Layer.effect(
       input: string,
       mode?: 'registration' | 'identity' | 'directory',
     ): Effect.fn.Return<ResolvedCheckout, CheckoutResolverError> {
-      yield* Schema.decodeUnknownEffect(resolveCheckoutRequestSchema)({ path: input }).pipe(
+      yield* decodeResolveCheckoutRequest({ path: input }).pipe(
         Effect.mapError(() => failure('invalid-input', 'Invalid checkout path')),
       )
       const absolute = path.resolve(input)
@@ -129,7 +135,7 @@ export const CheckoutResolverLive = Layer.effect(
     const createIsolatedWorktree = Effect.fn('CheckoutResolver.createIsolatedWorktree')(function* (
       input: CreateIsolatedWorktreeRequest,
     ): Effect.fn.Return<ResolvedCheckout, CheckoutResolverError> {
-      const request = yield* Schema.decodeUnknownEffect(createIsolatedWorktreeRequestSchema)(input).pipe(
+      const request = yield* decodeCreateIsolatedWorktreeRequest(input).pipe(
         Effect.mapError(() => failure('invalid-input', 'Invalid worktree creation request')),
       )
       const repository = yield* resolve(request.repositoryPath)
@@ -180,7 +186,7 @@ export const CheckoutResolverLive = Layer.effect(
     const removeWorktree = Effect.fn('CheckoutResolver.removeWorktree')(function* (
       input: RemoveWorktreeRequest,
     ): Effect.fn.Return<void, CheckoutResolverError> {
-      const request = yield* Schema.decodeUnknownEffect(removeWorktreeRequestSchema)(input).pipe(
+      const request = yield* decodeRemoveWorktreeRequest(input).pipe(
         Effect.mapError(() => failure('invalid-input', 'Only non-forced worktree removal is supported')),
       )
       const checkout = yield* resolve(request.worktreePath)

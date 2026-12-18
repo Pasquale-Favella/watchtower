@@ -6,12 +6,13 @@ import * as Effect from 'effect/Effect'
 import { RpcServer, RpcWorker } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
-import { DbWorkerContext } from '../../src/platform/electron/workers/context.js'
-import type { DbWorkerData } from '../../src/platform/electron/workers/protocol.js'
-import { dbWorkerRpcServerLayer } from '../../src/platform/electron/workers/rpc-server.js'
-import { LedgerIngest } from '../../src/infrastructure/sqlite/ledger-repository.js'
 import { LedgerViewReads } from '../../src/core/ports/ledger-view-reads.js'
 import { openEngineRuntime } from '../../src/infrastructure/runtime/engine-runtime.js'
+import { LedgerIngest } from '../../src/infrastructure/sqlite/ledger-repository.js'
+import { DbWorkerContext } from '../../src/platform/electron/workers/context.js'
+import type { DbWorkerData } from '../../src/platform/electron/workers/protocol.js'
+import type { DbWorkerCall } from '../../src/platform/electron/workers/rpc-operations.js'
+import { dbWorkerRpcServerLayer } from '../../src/platform/electron/workers/rpc-server.js'
 import { WorkerRpcGroup } from '../../src/shared/rpc/worker.js'
 import { buildFixtureCachedFile, FIXTURE_SOURCE_PATH } from './cached-file.js'
 
@@ -53,12 +54,12 @@ const serverLayer = dbWorkerRpcServerLayer({
 
       const context = new DbWorkerContext(init, emit, { runtime })
       return {
-        dispatchEffect: (operation: string, args: unknown[]) =>
+        dispatchEffect: (call: DbWorkerCall) =>
           context
-            .dispatchEffect(operation, args)
+            .dispatchEffect(call)
             .pipe(
               Effect.tap(() =>
-                operation === 'models:setPrice' ? Deferred.succeed(snapshotGate, undefined) : Effect.void,
+                call.tag === 'models:setPrice' ? Deferred.succeed(snapshotGate, undefined) : Effect.void,
               ),
             ),
         close: () => context.close(),

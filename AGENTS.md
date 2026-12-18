@@ -16,7 +16,7 @@ Single-context: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/do
 
 ### Effect
 
-This repository uses the Effect Typescript library. See `docs/agents/effect.md`.
+This repository uses the Effect Typescript library. See `docs/agents/effect.md` and the service conventions in `docs/agents/effect-services.md`.
 
 ### React
 

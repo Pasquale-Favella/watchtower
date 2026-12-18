@@ -1,5 +1,3 @@
-import { createHash, randomUUID } from 'node:crypto'
-
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -7,12 +5,14 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import { ExecutionService } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
 import { ACCESS_MODE_RANK, narrowChildAccessMode } from '@/core/domain/delegation/access-narrowing.js'
 import { delegationStatusFromRun, isSettledDelegationStatus } from '@/core/domain/delegation/status.js'
 import { agentDriverAccessModes, UnsupportedAgentOperation } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
+import { IdGenerator } from '@/core/ports/id-generator.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 import {
@@ -40,6 +40,8 @@ import type {
   WorkspaceCheckoutId,
 } from '@/shared/schemas/workspace.js'
 import { type DelegationCursor, WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
+
+const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
 
 /** The Run that makes a call. Built by the platform layer from the endpoint, never from tool arguments. */
 export interface DelegationCallerScope extends DelegationCaller {
@@ -171,8 +173,6 @@ export function matchesModelSearch(
   return words.every(word => modelText.includes(word) || connectionText.includes(word))
 }
 
-const token = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 24)
-
 const storeFailure = () => new DelegationError({ code: 'unavailable', message: 'Delegation storage is unavailable.' })
 
 /** Maps a store refusal of a write onto the stable delegation error codes. */
@@ -252,9 +252,11 @@ export class DelegationService extends Context.Service<
       DelegationService,
       Effect.gen(function* () {
         const store = yield* WorkspaceStore
+        const ids = yield* IdGenerator
         const execution = yield* ExecutionService
         const coordinator = yield* DelegationCoordinator
         const drivers = yield* AgentDriverRegistry
+        const chats = yield* ChatMessageService
 
         const now = Effect.map(DateTime.now, DateTime.formatIso)
 
@@ -365,7 +367,9 @@ export class DelegationService extends Context.Service<
           // Identifiers derive from the parent Run and the client request id, so a retry addresses the same Delegation.
           // The retry is answered before any limit or liveness check, which would otherwise refuse a replay.
           const clientKey =
-            request.clientRequestId === undefined ? undefined : token(`${caller.runId}:${request.clientRequestId}`)
+            request.clientRequestId === undefined
+              ? undefined
+              : yield* ids.derivedKey(`${caller.runId}:${request.clientRequestId}`)
           if (clientKey !== undefined) {
             const replayed = yield* store.getDelegation(`dlg-${clientKey}`).pipe(Effect.mapError(storeFailure))
             if (replayed) return yield* summaryOf(yield* ownedBy(replayed, caller), false)
@@ -408,7 +412,7 @@ export class DelegationService extends Context.Service<
           if (narrowing.outcome === 'refused')
             return yield* new DelegationError({ code: narrowing.code, message: narrowing.message })
 
-          const key = clientKey ?? token(randomUUID())
+          const key = clientKey ?? (yield* ids.derivedKey(yield* ids.randomUuid))
           const id = `dlg-${key}` as DelegationId
           const commandId = `delegation:${key}`
           const childTaskId = `task-${key}` as TaskId
@@ -622,7 +626,7 @@ export class DelegationService extends Context.Service<
             }
             const event = item.event
             if (event.kind !== 'driverEvent' || event.payloadTruncated) continue
-            const decoded = Schema.decodeUnknownOption(agentDriverEventSchema)(event.data['event'])
+            const decoded = decodeAgentDriverEvent(event.data['event'])
             if (Option.isNone(decoded) || decoded.value.kind !== 'textDelta') continue
             const last = messages.at(-1)
             if (last?.role === 'agent' && last.runId === event.runId) last.text += decoded.value.text
@@ -668,30 +672,37 @@ export class DelegationService extends Context.Service<
         })
 
         const steerOrAnswer = Effect.fn('DelegationService.steerOrAnswer')(function* (
+          caller: DelegationCallerScope,
           record: DelegationRecord,
           request: SendDelegationRequest,
           key: string,
         ) {
+          const pending = record.pendingRequest
+          if (!pending) {
+            // Steered into the running turn when the child's session can take it, otherwise queued for the
+            // Delegation's next child Run; either way the delegate sees the parent as the sender (ADR 0054).
+            yield* chats.sendToDelegate(caller, record, { message: request.message, key }).pipe(
+              Effect.mapError(
+                error =>
+                  new DelegationError({
+                    code:
+                      error.code === 'hop-limit'
+                        ? 'limit-exceeded'
+                        : error.code === 'conflict' || error.code === 'not-found' || error.code === 'invalid-request'
+                          ? error.code
+                          : 'unavailable',
+                    message: error.message,
+                  }),
+              ),
+            )
+            return
+          }
           const ownerEpoch = options.ownerEpoch
           const snapshot = yield* store.readTaskSnapshot(record.childTaskId, 20).pipe(Effect.mapError(storeFailure))
           const run = snapshot.runs.find(item => item.id === record.childRunId)
           if (ownerEpoch === undefined || !run)
             return yield* new DelegationError({ code: 'unavailable', message: 'The message could not be delivered.' })
           const issuedAt = yield* now
-          const pending = record.pendingRequest
-          if (!pending) {
-            yield* execution
-              .steer({
-                commandId: `delegation-steer:${key}`,
-                issuedAt,
-                runId: run.id,
-                ownerEpoch,
-                generation: run.generation,
-                message: request.message,
-              })
-              .pipe(Effect.mapError(sendFailure))
-            return
-          }
           if (pending.kind === 'approval')
             return yield* new DelegationError({
               code: 'invalid-request',
@@ -817,7 +828,8 @@ export class DelegationService extends Context.Service<
             store.listRequestResponses(record.childTaskId, { limit: 50 }),
           ]).pipe(Effect.mapError(storeFailure))
           return (
-            snapshot.runs.some(run => run.id === `run-${key}`) ||
+            snapshot.runs.some(run => run.id === `run-${key}` || run.id === `queued-run:delegation-message:${key}`) ||
+            (snapshot.queuedFollowUps ?? []).some(item => item.commandId === `delegation-message:${key}`) ||
             steers.items.some(item => item.commandId === `delegation-steer:${key}`) ||
             answers.items.some(item => item.commandId === `delegation-answer:${key}`)
           )
@@ -832,7 +844,9 @@ export class DelegationService extends Context.Service<
             yield* store.getDelegation(delegationId).pipe(Effect.mapError(storeFailure)),
             caller,
           )
-          const key = token(`${caller.runId}:send:${request.clientRequestId ?? randomUUID()}`)
+          const key = yield* ids.derivedKey(
+            `${caller.runId}:send:${request.clientRequestId ?? (yield* ids.randomUuid)}`,
+          )
           // A retry repeats the action its first call took, whatever state the child is in now.
           if (request.clientRequestId !== undefined && (yield* alreadySent(record, key)))
             return yield* summaryOf(record, false)
@@ -844,7 +858,7 @@ export class DelegationService extends Context.Service<
               })
             return yield* summaryOf(yield* resumeSettled(caller, record, request, key), false)
           }
-          yield* steerOrAnswer(record, request, key)
+          yield* steerOrAnswer(caller, record, request, key)
           return yield* summaryOf(
             yield* ownedBy(yield* store.getDelegation(delegationId).pipe(Effect.mapError(storeFailure)), caller),
             false,

@@ -1,9 +1,9 @@
 import { MessageCircleQuestionIcon, ShieldQuestionIcon } from 'lucide-react'
 
 import { WatchtowerMascot } from '@/renderer/components/mascot/WatchtowerMascot'
-import { Trace, TraceDescription, TraceIcon, TraceLine, TraceTitle } from '@/renderer/components/ui/trace'
+import { Trace, TraceDescription, TraceIcon, TraceLine, TraceTitle } from '@/renderer/components/blocks/trace'
 
-import type { ConversationActivity } from '../conversation-view.js'
+import type { ConversationActivity } from '../conversation/conversation-view.js'
 import { formatRunDuration } from './duration.js'
 import { useElapsedMs } from './use-elapsed.js'
 

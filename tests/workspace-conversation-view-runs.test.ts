@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { projectConversationView } from '../src/renderer/features/workspace/conversation-view.js'
+import { projectConversationView } from '../src/renderer/features/workspace/conversation/conversation-view.js'
 import type { WorkspaceConversationPageItem, WorkspaceExecutionEvent } from '../src/shared/schemas/workspace-store.js'
 
 const RUN = 'run-1' as WorkspaceExecutionEvent['runId']

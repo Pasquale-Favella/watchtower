@@ -1,4 +1,3 @@
-import type { MergeMethod } from '@/renderer/features/workspace/source-control-preferences.js'
 import type { ForgeDiscovery } from '@/shared/rpc/source-control.js'
 import type { ForgeDefinition } from '@/shared/schemas/forges.js'
 import type { ForgeSettingsView } from '@/shared/schemas/source-control-settings.js'
@@ -21,9 +20,6 @@ export function isAccountRevealed(revealedAccount: string | null, account: strin
 }
 
 /** A merge starts from the configured default; `chosen` is only a selection made inside the open dialog. */
-export function effectiveMergeMethod(chosen: MergeMethod | null, configured: MergeMethod): MergeMethod {
-  return chosen ?? configured
-}
 
 export interface ForgeStatus {
   readonly tone: SourceControlTone

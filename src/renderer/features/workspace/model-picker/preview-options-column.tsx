@@ -1,6 +1,6 @@
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
-import { configOptionsForModel, configValuesForOptions, needsNativeChoiceControl } from '../config-values.js'
+import { configOptionsForModel, configValuesForOptions, needsNativeChoiceControl } from './config-values.js'
 import { type CatalogView, connectionEffort, effortFor, effortTitleFor, knownModels } from './catalog.js'
 import { ConfigOptionsColumn } from './config-options-column.js'
 import { EffortColumn } from './effort-column.js'

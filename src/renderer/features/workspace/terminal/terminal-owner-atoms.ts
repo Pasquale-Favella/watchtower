@@ -8,6 +8,7 @@ import { browserTerminalStorage } from './terminal-storage.js'
 
 const KEY = 'watchtower.workspace.retained-draft-terminals.v1'
 const mappingSchema = Schema.Record(Schema.String, draftTerminalTargetSchema)
+const decodeMapping = Schema.decodeUnknownOption(mappingSchema)
 export const retainedTerminalOwnersAtom = Atom.keepAlive(Atom.make<Readonly<Record<string, DraftTerminalTarget>>>({}))
 const hydrated = new WeakSet<AtomRegistry.AtomRegistry>()
 export function hydrateRetainedTerminalOwners(registry: AtomRegistry.AtomRegistry): void {
@@ -16,7 +17,7 @@ export function hydrateRetainedTerminalOwners(registry: AtomRegistry.AtomRegistr
   try {
     const raw = browserTerminalStorage()?.getItem(KEY)
     if (raw) {
-      const decoded = Schema.decodeUnknownOption(mappingSchema)(JSON.parse(raw))
+      const decoded = decodeMapping(JSON.parse(raw))
       if (decoded._tag === 'Some') registry.set(retainedTerminalOwnersAtom, decoded.value)
     }
   } catch {

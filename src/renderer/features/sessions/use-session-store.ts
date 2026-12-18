@@ -1,16 +1,19 @@
 import { RegistryContext } from '@effect/atom-react'
 import { useContext, useEffect } from 'react'
 
-import { useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query'
-import { sessionQuery } from '@/renderer/features/sessions/atoms'
-import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
-import type { SessionRequest } from '@/renderer/shared/lib/query-keys'
-import { sessionRequestKey } from '@/renderer/shared/lib/query-keys'
+import { sessionSlot } from '@/renderer/features/sessions/sessions-atoms'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
+import { useRemote } from '@/renderer/platform/hooks/use-remote-query'
+import type { SessionRequest } from '@/renderer/platform/lib/query-keys'
+import { sessionRequestKey } from '@/renderer/platform/lib/query-keys'
+import { type RemoteError, remoteNonNull } from '@/renderer/platform/lib/remote'
+
+const SESSION_NOT_FOUND: RemoteError = { kind: 'failed', message: 'Session not found.' }
 
 export function useSessionStore(request: SessionRequest | null) {
-  const query = useRemoteQuery(sessionQuery, request, sessionRequestKey)
+  const session = remoteNonNull(useRemote(sessionSlot, request, undefined, sessionRequestKey), SESSION_NOT_FOUND)
   const { openExternal } = useNativeStore()
   const registry = useContext(RegistryContext)
-  useEffect(() => () => registry.set(sessionQuery.resetAtom, undefined), [registry])
-  return { ...query, openExternal }
+  useEffect(() => () => registry.set(sessionSlot.resetAtom, undefined), [registry])
+  return { session, openExternal }
 }

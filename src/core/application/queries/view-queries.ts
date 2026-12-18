@@ -2,6 +2,13 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import {
+  calculateAnalyticalViews,
+  calculateDashboardViews,
+  type ViewCalculationInputs,
+} from '@/core/analytics/metrics/view-aggregate-calculation.js'
+import { LedgerViewReads } from '@/core/ports/ledger-view-reads.js'
+import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
 import {
   type AnalyticalViews,
@@ -9,13 +16,10 @@ import {
   type DashboardViews,
   dashboardViewsSchema,
 } from '@/shared/schemas/views.js'
-import { LedgerViewReads } from '@/core/ports/ledger-view-reads.js'
-import {
-  calculateAnalyticalViews,
-  calculateDashboardViews,
-  type ViewCalculationInputs,
-} from '@/core/analytics/metrics/view-aggregate-calculation.js'
-import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
+
+const decodeAnalyticalViews = Schema.decodeUnknownEffect(analyticalViewsSchema)
+
+const decodeDashboardViews = Schema.decodeUnknownEffect(dashboardViewsSchema)
 
 export type ViewQueryInputs = ViewCalculationInputs
 export type ScopedViewQueryInputs = ViewQueryInputs & { readonly scope: OverviewScope }
@@ -28,7 +32,7 @@ export const queryDashboardViews = Effect.fn('queryDashboardViews')(function* (
   const result = calculateDashboardViews(data, input)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(dashboardViewsSchema)(result.value)
+  return yield* decodeDashboardViews(result.value)
 })
 
 export const queryAnalyticalViews = Effect.fn('queryAnalyticalViews')(function* (
@@ -39,5 +43,5 @@ export const queryAnalyticalViews = Effect.fn('queryAnalyticalViews')(function* 
   const result = calculateAnalyticalViews(data, input)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(analyticalViewsSchema)(result.value)
+  return yield* decodeAnalyticalViews(result.value)
 })

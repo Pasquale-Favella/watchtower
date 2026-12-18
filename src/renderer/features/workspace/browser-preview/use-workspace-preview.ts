@@ -75,6 +75,8 @@ export function useWorkspacePreview(
   const focusApp = useWorkspaceOperation(focusWorkspacePreviewAppAtom)
   const commandsRef = useRef({ navigate, command, layout, focusApp })
   const initialUrlRef = useRef(request.url ?? readWorkspacePreviewUrl(browserPreviewStorage(), request))
+  // Like the initial URL, the profile is chosen once, when the tab is created.
+  const projectIdRef = useRef(request.projectId)
   const [settled, setSettled] = useState<{
     readonly identity: string
     readonly state: WorkspacePreviewState | null
@@ -102,7 +104,11 @@ export function useWorkspacePreview(
         setSettled({ identity, state: event, error: null })
       }
     })
-    const mountRequest = initialUrlRef.current ? { ...ref, url: initialUrlRef.current } : ref
+    const mountRequest = {
+      ...ref,
+      ...(initialUrlRef.current ? { url: initialUrlRef.current } : {}),
+      ...(projectIdRef.current ? { projectId: projectIdRef.current } : {}),
+    }
     const unmount = registry.mount(workspacePreviewSessionAtom(mountRequest))
     return () => {
       unmount()

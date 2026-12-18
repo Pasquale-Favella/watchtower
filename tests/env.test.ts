@@ -5,24 +5,25 @@ import { fileURLToPath } from 'node:url'
 
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
+import * as Redacted from 'effect/Redacted'
 import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { AppConfig, configuredCacheDir, resolveAppPaths } from '../src/infrastructure/config/app-config.js'
 import {
   type AppPaths,
-  appPaths,
+  appPathsFromEnv,
   DEFAULT_PRICING_CACHE_TTL_MS,
-  Env,
+  defaultCacheDir,
   ENV_VAR_SOURCES,
-  initAppPaths,
   overrideFor,
   platformFor,
   type PlatformPaths,
   PROVIDER_ENV_KEYS,
   type ProviderOverrides,
   readAppPathsEffect,
+  readProcessAppPathsEffect,
   REMAINING_DIRECT_ENV_READS,
-  resolveCacheDir,
   resolveCodexHome,
   resolveCursorCacheSuppressWrites,
   resolveGatewayKey,
@@ -33,16 +34,12 @@ import {
   SNAPSHOT_ENV_VARS,
   type SnapshotEnvVar,
 } from '../src/infrastructure/config/environment.js'
+import { type AppConfigTestValues, appConfigWithGatewayKey, appConfigWithValues } from './support/app-config.js'
+import { it as effectIt } from './support/effect.js'
 
 /** Repo root, for the one case that reads a source file to check a claim. */
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-// The snapshot holder is module-global and this file never resets it — only
-// re-inits. Every case that asserts an UNINITIALIZED fallback therefore has to
-// run before the first `initAppPaths` call: that is why the `appPaths()` and
-// `resolveCacheDir` fallback cases are the first two blocks in the file.
-// Vitest runs `describe` bodies in order and these cases are sequential sync
-// `it`s, so definition order is execution order.
 const ORIGINAL_ENV: Readonly<Record<string, string | undefined>> = {
   cacheDir: process.env['WATCHTOWER_CACHE_DIR'],
   codexHome: process.env['CODEX_HOME'],
@@ -72,8 +69,18 @@ function makeTempDir(prefix: string): string {
 
 /** A minimal `AppPaths` for the seam-helper cases: the fields they read are the
  *  ones passed, everything else falls back to the ambient env like production. */
-function appPathsOf(overrides: ProviderOverrides, platform: PlatformPaths = appPaths().platform): AppPaths {
-  return { ...appPaths(), overrides, platform }
+function appPathsOf(overrides: ProviderOverrides, platform: PlatformPaths = processPaths().platform): AppPaths {
+  return { ...processPaths(), overrides, platform }
+}
+
+/** This process's env-derived record, read on each call (env vars set by a case are seen). */
+function processPaths(): AppPaths {
+  return appPathsFromEnv(name => process.env[name], defaultCacheDir())
+}
+
+/** The cache dir a cache helper reads, under an `AppConfig` built from `paths`. */
+function cacheDirOf(paths: AppPaths): Effect.Effect<string> {
+  return configuredCacheDir.pipe(Effect.provide(AppConfig.layerWithPaths(paths)))
 }
 
 // Static keys: the restore path uses literal assignments/deletes rather than a
@@ -101,11 +108,20 @@ afterEach(() => {
   else process.env['XDG_DATA_HOME'] = ORIGINAL_ENV.xdgData
 })
 
-// The `AppPaths` snapshot seam: one record for every sync provider-home /
-// platform-path reader. Its uninitialized cases replace the `Env`
-// codexHome/suppress cases Wave 8 added — same values, reachable seam
-// (`appPaths()`) instead of an `Env` field no Effect consumer ever read.
-describe('appPaths() — uninitialized snapshot falls back to env', () => {
+// The env-derived `AppPaths` record: what a root without main's record reads
+// (`readProcessAppPathsEffect`), built from the same pure resolvers the
+// readers use. It replaces the codexHome/suppress cases Wave 8 added to the
+// retired `Env` service — same values, reachable seam instead of a field no
+// Effect consumer ever read.
+describe('appPathsFromEnv / readProcessAppPathsEffect — the env-derived record', () => {
+  effectIt.effect('readProcessAppPathsEffect reads the same record through Config', () =>
+    Effect.gen(function* () {
+      process.env['WATCHTOWER_CACHE_DIR'] = makeTempDir('tr-paths-config-')
+      process.env['CODEX_HOME'] = ''
+      expect(yield* readProcessAppPathsEffect(defaultCacheDir())).toEqual(processPaths())
+    }),
+  )
+
   it('derives every field from the same pure resolvers the readers use', () => {
     const dir = makeTempDir('tr-paths-fallback-')
     process.env['WATCHTOWER_CACHE_DIR'] = dir
@@ -115,7 +131,7 @@ describe('appPaths() — uninitialized snapshot falls back to env', () => {
     delete process.env['LOCALAPPDATA']
     delete process.env['XDG_CONFIG_HOME']
     delete process.env['XDG_DATA_HOME']
-    expect(appPaths()).toMatchObject({
+    expect(processPaths()).toMatchObject({
       cacheDir: dir,
       codexHome: ENV_CODEX_HOME,
       suppressCacheWrites: true,
@@ -124,68 +140,75 @@ describe('appPaths() — uninitialized snapshot falls back to env', () => {
     // `overrides` is asserted on its own below: it mirrors whatever the ambient
     // provider vars hold, so pinning it here would make this case depend on the
     // machine's env.
-    expect(appPaths().overrides).toEqual(resolveProviderOverrides(name => process.env[name]))
+    expect(processPaths().overrides).toEqual(resolveProviderOverrides(name => process.env[name]))
   })
 
   it('cacheDir/codexHome resolve their homedir defaults when env is absent', () => {
     delete process.env['WATCHTOWER_CACHE_DIR']
     delete process.env['CODEX_HOME']
     delete process.env['WATCHTOWER_SUPPRESS_CACHE_WRITES']
-    const paths = appPaths()
+    const paths = processPaths()
     expect(paths.cacheDir).toBe(join(homedir(), '.cache', 'watchtower'))
     expect(paths.codexHome).toBe(join(homedir(), '.codex'))
     expect(paths.suppressCacheWrites).toBe(false)
   })
 
-  it('platform roots are read straight from process.env by the injected reader', () => {
+  it('platform roots are read straight from process.env', () => {
     process.env['APPDATA'] = '/roaming'
     process.env['LOCALAPPDATA'] = '/local'
     process.env['XDG_CONFIG_HOME'] = '/xdg-config'
     process.env['XDG_DATA_HOME'] = '/xdg-data'
-    expect(appPaths().platform).toEqual({
+    expect(processPaths().platform).toEqual({
       appData: '/roaming',
       localAppData: '/local',
       xdgConfigHome: '/xdg-config',
       xdgDataHome: '/xdg-data',
     })
   })
+
+  it("an untouched suppress var keeps the legacy truthiness ('0' suppresses) and codexHome its default", () => {
+    process.env['WATCHTOWER_CACHE_DIR'] = makeTempDir('tr-paths-partial-')
+    process.env['WATCHTOWER_SUPPRESS_CACHE_WRITES'] = '0'
+    delete process.env['CODEX_HOME']
+    // `'0'` is truthy in JS: still suppresses, exactly like the legacy `if`.
+    expect(processPaths().suppressCacheWrites).toBe(true)
+    expect(processPaths().codexHome).toBe(join(homedir(), '.codex'))
+  })
 })
 
-describe('resolveCacheDir (startup snapshot)', () => {
-  it('default: neither snapshot nor env resolves the homedir path', () => {
-    delete process.env['WATCHTOWER_CACHE_DIR']
-    expect(resolveCacheDir()).toBe(join(homedir(), '.cache', 'watchtower'))
-  })
+describe('configuredCacheDir (the cache dir AppConfig carries)', () => {
+  effectIt.effect('default: no env var resolves the homedir path', () =>
+    Effect.gen(function* () {
+      delete process.env['WATCHTOWER_CACHE_DIR']
+      expect(processPaths().cacheDir).toBe(join(homedir(), '.cache', 'watchtower'))
+      expect(yield* cacheDirOf(processPaths())).toBe(join(homedir(), '.cache', 'watchtower'))
+    }),
+  )
 
-  it('fallback: env is honored when uninitialized', () => {
-    const dir = makeTempDir('tr-env-fallback-')
-    process.env['WATCHTOWER_CACHE_DIR'] = dir
-    expect(resolveCacheDir()).toBe(dir)
-  })
+  effectIt.effect('env is honored by the env-derived record', () =>
+    Effect.gen(function* () {
+      const dir = makeTempDir('tr-env-fallback-')
+      process.env['WATCHTOWER_CACHE_DIR'] = dir
+      expect(yield* cacheDirOf(processPaths())).toBe(dir)
+    }),
+  )
 
-  it('precedence: initialized snapshot beats env', () => {
-    const snapshot = makeTempDir('tr-env-snapshot-')
-    const envDir = makeTempDir('tr-env-other-')
-    initAppPaths({ cacheDir: snapshot })
-    process.env['WATCHTOWER_CACHE_DIR'] = envDir
-    expect(resolveCacheDir()).toBe(snapshot)
-  })
+  effectIt.effect("precedence: AppConfig's record beats env", () =>
+    Effect.gen(function* () {
+      const configured = makeTempDir('tr-env-snapshot-')
+      process.env['WATCHTOWER_CACHE_DIR'] = makeTempDir('tr-env-other-')
+      expect(yield* cacheDirOf({ ...processPaths(), cacheDir: configured })).toBe(configured)
+    }),
+  )
 
-  it('snapshot survives env deletion', () => {
-    const snapshot = makeTempDir('tr-env-survives-')
-    initAppPaths({ cacheDir: snapshot })
-    delete process.env['WATCHTOWER_CACHE_DIR']
-    expect(resolveCacheDir()).toBe(snapshot)
-  })
-
-  it('re-init overwrites deterministically', () => {
-    const first = makeTempDir('tr-env-first-')
-    const second = makeTempDir('tr-env-second-')
-    initAppPaths({ cacheDir: first })
-    expect(resolveCacheDir()).toBe(first)
-    initAppPaths({ cacheDir: second })
-    expect(resolveCacheDir()).toBe(second)
-  })
+  effectIt.effect('the configured record survives env deletion', () =>
+    Effect.gen(function* () {
+      const configured = makeTempDir('tr-env-survives-')
+      const record = { ...processPaths(), cacheDir: configured }
+      delete process.env['WATCHTOWER_CACHE_DIR']
+      expect(yield* cacheDirOf(record)).toBe(configured)
+    }),
+  )
 })
 
 describe('gateway/TTL seams unaffected by the snapshot', () => {
@@ -243,58 +266,45 @@ describe('resolveCodexHome (single-provider exemplar, ?? parity)', () => {
   })
 })
 
-describe('appPaths() — initialized snapshot wins per field', () => {
-  it('initialized fields beat env; an initialized field never leaks env back in', () => {
-    const snapshot = makeTempDir('tr-paths-mixed-')
-    process.env['WATCHTOWER_CACHE_DIR'] = makeTempDir('tr-paths-env-')
-    process.env['CODEX_HOME'] = ENV_CODEX_HOME
-    process.env['WATCHTOWER_SUPPRESS_CACHE_WRITES'] = '1'
-    process.env['XDG_DATA_HOME'] = '/env/xdg-data'
-    initAppPaths({
-      cacheDir: snapshot,
-      codexHome: '/fake/codex-home',
-      // Explicitly `false` beats the truthy env value: the snapshot is the
-      // value, not a hint.
-      suppressCacheWrites: false,
-      platform: NO_PLATFORM,
-      overrides: { CLAUDE_CONFIG_DIR: '/fake/claude' },
-    })
-    expect(appPaths()).toEqual({
-      cacheDir: snapshot,
-      codexHome: '/fake/codex-home',
-      suppressCacheWrites: false,
-      platform: NO_PLATFORM,
-      overrides: { CLAUDE_CONFIG_DIR: '/fake/claude' },
-    })
-    // The injected override reaches the seam helper with no `process.env` at all.
-    expect(overrideFor(undefined, 'CLAUDE_CONFIG_DIR')).toBe('/fake/claude')
-    expect(platformFor(undefined)).toEqual(NO_PLATFORM)
-  })
+describe('resolveAppPaths — AppConfig.paths, or a pinned record, wins per field', () => {
+  effectIt.effect("AppConfig's record beats env; a configured field never leaks env back in", () =>
+    Effect.gen(function* () {
+      const configured = makeTempDir('tr-paths-mixed-')
+      process.env['WATCHTOWER_CACHE_DIR'] = makeTempDir('tr-paths-env-')
+      process.env['CODEX_HOME'] = ENV_CODEX_HOME
+      process.env['WATCHTOWER_SUPPRESS_CACHE_WRITES'] = '1'
+      process.env['XDG_DATA_HOME'] = '/env/xdg-data'
+      const record: AppPaths = {
+        cacheDir: configured,
+        codexHome: '/fake/codex-home',
+        // Explicitly `false` beats the truthy env value: the record is the
+        // value, not a hint.
+        suppressCacheWrites: false,
+        platform: NO_PLATFORM,
+        overrides: { CLAUDE_CONFIG_DIR: '/fake/claude' },
+      }
+      const resolved = yield* resolveAppPaths(undefined).pipe(Effect.provide(AppConfig.layerWithPaths(record)))
+      expect(resolved).toEqual(record)
+      // The configured override reaches the seam helper with no `process.env` at all.
+      expect(overrideFor(resolved, 'CLAUDE_CONFIG_DIR')).toBe('/fake/claude')
+      expect(platformFor(resolved)).toEqual(NO_PLATFORM)
+    }),
+  )
 
-  it('re-init replaces the whole record deterministically (no field bleed)', () => {
-    const first = makeTempDir('tr-paths-reinit-a-')
-    const second = makeTempDir('tr-paths-reinit-b-')
-    process.env['CODEX_HOME'] = ENV_CODEX_HOME
-    initAppPaths({ cacheDir: first, codexHome: '/first/home', suppressCacheWrites: true })
-    expect(appPaths().codexHome).toBe('/first/home')
-    expect(appPaths().suppressCacheWrites).toBe(true)
-    // The second init omits codexHome/suppress entirely: they must fall back to
-    // the env-derived value, not inherit the first record.
-    initAppPaths({ cacheDir: second })
-    expect(appPaths().cacheDir).toBe(second)
-    expect(appPaths().codexHome).toBe(ENV_CODEX_HOME)
-  })
-
-  it('partial init leaves untouched fields on their env fallback', () => {
-    const dir = makeTempDir('tr-paths-partial-')
-    process.env['WATCHTOWER_CACHE_DIR'] = dir
-    process.env['WATCHTOWER_SUPPRESS_CACHE_WRITES'] = '0'
-    delete process.env['CODEX_HOME']
-    initAppPaths({ cacheDir: makeTempDir('tr-paths-partial-snap-') })
-    // `'0'` is truthy in JS: still suppresses, exactly like the legacy `if`.
-    expect(appPaths().suppressCacheWrites).toBe(true)
-    expect(appPaths().codexHome).toBe(join(homedir(), '.codex'))
-  })
+  effectIt.effect('a pinned record replaces AppConfig.paths whole (no field bleed)', () =>
+    Effect.gen(function* () {
+      const configured: AppPaths = {
+        ...processPaths(),
+        cacheDir: makeTempDir('tr-paths-reinit-a-'),
+        codexHome: '/first/home',
+        suppressCacheWrites: true,
+      }
+      const pinned: AppPaths = { ...processPaths(), cacheDir: makeTempDir('tr-paths-reinit-b-') }
+      const resolved = yield* resolveAppPaths(pinned).pipe(Effect.provide(AppConfig.layerWithPaths(configured)))
+      expect(resolved).toBe(pinned)
+      expect(resolved.codexHome).not.toBe('/first/home')
+    }),
+  )
 })
 
 describe('resolvePlatformPaths (pure, injected reader)', () => {
@@ -384,7 +394,7 @@ describe('resolveProviderOverrides + overrideFor/platformFor (rollout step 1)', 
     expect(new Set(PROVIDER_ENV_KEYS).size).toBe(PROVIDER_ENV_KEYS.length)
   })
 
-  it('overrideFor prefers a threaded record and otherwise reads the ambient env', () => {
+  it('overrideFor reads the record it is given; the env-derived record carries the ambient env', () => {
     const threaded = appPathsOf({ CLAUDE_CONFIG_DIR: '/threaded' })
     expect(overrideFor(threaded, 'CLAUDE_CONFIG_DIR')).toBe('/threaded')
     // A threaded record REPLACES the overrides map, it does not merge with the
@@ -394,17 +404,18 @@ describe('resolveProviderOverrides + overrideFor/platformFor (rollout step 1)', 
     process.env['CRUSH_GLOBAL_DATA'] = '/ambient/crush'
     try {
       expect(overrideFor(threaded, 'CRUSH_GLOBAL_DATA')).toBeUndefined()
-      // No record threaded: the same value the seam read from `process.env` before.
-      expect(overrideFor(undefined, 'CRUSH_GLOBAL_DATA')).toBe('/ambient/crush')
-      expect(overrideFor(undefined, 'CLAUDE_CONFIG_DIR')).toBe(process.env['CLAUDE_CONFIG_DIR'])
+      // The env-derived record: the same value the seam read from `process.env` before.
+      expect(overrideFor(processPaths(), 'CRUSH_GLOBAL_DATA')).toBe('/ambient/crush')
+      expect(overrideFor(processPaths(), 'CLAUDE_CONFIG_DIR')).toBe(process.env['CLAUDE_CONFIG_DIR'])
     } finally {
       delete process.env['CRUSH_GLOBAL_DATA']
     }
   })
 
-  it('platformFor prefers a threaded record and otherwise reads the ambient env', () => {
+  it('platformFor reads the record it is given; the env-derived record carries the ambient env', () => {
     expect(platformFor(appPathsOf({}, NO_PLATFORM))).toEqual(NO_PLATFORM)
-    expect(platformFor(undefined)).toEqual(appPaths().platform)
+    process.env['XDG_DATA_HOME'] = '/ambient/xdg-data'
+    expect(platformFor(processPaths()).xdgDataHome).toBe('/ambient/xdg-data')
   })
 
   it('the fingerprint-only vars are registered, so the union covers what seams read', () => {
@@ -531,7 +542,7 @@ describe('ENV_VAR_SOURCES + resolveSnapshotEnvVar (which source answers a name)'
    *  PLANTED fields, so this file writes no env var and no case depends on what
    *  the host machine happens to export. */
   function recordOf(fields: Partial<AppPaths> = {}): AppPaths {
-    return { ...appPaths(), ...fields }
+    return { ...processPaths(), ...fields }
   }
 
   it('the inventory is sorted, unique, and holds a row per registered key', () => {
@@ -644,39 +655,47 @@ describe('ENV_VAR_SOURCES + resolveSnapshotEnvVar (which source answers a name)'
   })
 })
 
-describe('Env layer carries exactly its two Effect-reachable fields', () => {
-  async function readEnv(layer: ReturnType<typeof Env.layerWithValues>): Promise<Env['Service']> {
+describe('AppConfig test layers carry the Effect-reachable secret and TTL', () => {
+  async function readConfig(layer: ReturnType<typeof appConfigWithValues>): Promise<AppConfig['Service']> {
     return Effect.runPromise(
       Effect.gen(function* () {
-        return yield* Env
+        return yield* AppConfig
       }).pipe(Effect.provide(layer)),
     )
   }
 
+  async function readEnv(layer: ReturnType<typeof appConfigWithValues>): Promise<AppConfigTestValues> {
+    const config = await readConfig(layer)
+    return {
+      vercelGatewayApiKey: config.secrets.vercelGatewayApiKey,
+      pricingCacheTtlMs: config.features.pricingCacheTtlMs,
+    }
+  }
+
   it('layerWithValues threads the gateway key + TTL, and nothing else', async () => {
-    await expect(
-      readEnv(
-        Env.layerWithValues({
-          vercelGatewayApiKey: 'test-key',
-          pricingCacheTtlMs: 1234,
-        }),
-      ),
-    ).resolves.toEqual({ vercelGatewayApiKey: 'test-key', pricingCacheTtlMs: 1234 })
+    const env = await readEnv(
+      appConfigWithValues({
+        vercelGatewayApiKey: Redacted.make('test-key'),
+        pricingCacheTtlMs: 1234,
+      }),
+    )
+    expect(env.vercelGatewayApiKey === null ? null : Redacted.value(env.vercelGatewayApiKey)).toBe('test-key')
+    expect(env.pricingCacheTtlMs).toBe(1234)
   })
 
-  it('layerWithGatewayKey defaults the TTL to Infinity', async () => {
-    await expect(readEnv(Env.layerWithGatewayKey('test-key'))).resolves.toEqual({
-      vercelGatewayApiKey: 'test-key',
-      pricingCacheTtlMs: Infinity,
-    })
+  it('layerWithGatewayKey redacts the key and defaults the TTL to Infinity', async () => {
+    const env = await readEnv(appConfigWithGatewayKey('test-key'))
+    expect(String(env.vercelGatewayApiKey)).not.toContain('test-key')
+    expect(env.vercelGatewayApiKey === null ? null : Redacted.value(env.vercelGatewayApiKey)).toBe('test-key')
+    expect(env.pricingCacheTtlMs).toBe(Infinity)
   })
 
-  it('the removed fields are gone from the service shape', async () => {
-    // Wave 8 carried `cursorCacheSuppressWrites` / `codexHome` on `Env`, but
-    // their only readers are sync discovery paths, so no `yield* Env` consumer
-    // existed. They moved to `AppPaths` (`appPaths().suppressCacheWrites` /
-    // `.codexHome`), and the service is back to what an Effect can read.
-    const env = await readEnv(Env.layerWithGatewayKey(null))
-    expect(Object.keys(env).sort()).toEqual(['pricingCacheTtlMs', 'vercelGatewayApiKey'])
+  it('keeps the sync path fields out of the secret and feature sections', async () => {
+    // `cursorCacheSuppressWrites` / `codexHome` are read only on sync discovery
+    // paths, so they live in `AppPaths` (`AppConfig.paths.suppressCacheWrites` /
+    // `.codexHome`), not beside the values an Effect reads.
+    const config = await readConfig(appConfigWithGatewayKey(null))
+    expect(Object.keys(config.secrets)).toEqual(['vercelGatewayApiKey'])
+    expect(Object.keys(config.features)).toEqual(['pricingCacheTtlMs'])
   })
 })

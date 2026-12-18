@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
@@ -6,13 +6,16 @@ import * as Layer from 'effect/Layer'
 import * as Path from 'effect/Path'
 import * as Schema from 'effect/Schema'
 
-import { SideChatPersistence } from '@/core/application/commands/workspace-side-chats.js'
+import { SideChatPersistence } from '@/core/ports/side-chat-persistence.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import {
   SIDE_CHAT_CONTEXT_MAX_CHARS,
   SideChatError,
   type SideChatRecord,
   sideChatRecordSchema,
 } from '@/shared/schemas/workspace-side-chats.js'
+
+const decodeSideChatRecord = Schema.decodeUnknownEffect(sideChatRecordSchema)
 
 const unavailable = () => new SideChatError({ code: 'unavailable', message: 'Side chat storage is unavailable.' })
 /** Individual atomic receipts keep a retry bound to the exact parent snapshot captured on its first attempt. */
@@ -30,7 +33,7 @@ export const sideChatPersistenceLayer = (directory: string) =>
           return yield* unavailable()
         const raw = yield* fs.readFileString(file).pipe(Effect.mapError(unavailable))
         const value = yield* Effect.try({ try: () => JSON.parse(raw) as unknown, catch: unavailable })
-        return yield* Schema.decodeUnknownEffect(sideChatRecordSchema)(value).pipe(Effect.mapError(unavailable))
+        return yield* decodeSideChatRecord(value).pipe(Effect.mapError(unavailable))
       })
       return SideChatPersistence.of({
         get: id =>
@@ -44,9 +47,10 @@ export const sideChatPersistenceLayer = (directory: string) =>
         put: record =>
           Effect.gen(function* () {
             yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(unavailable))
-            const temp = path.join(directory, `${randomUUID()}.tmp`)
-            yield* fs.writeFileString(temp, JSON.stringify(record), { mode: 0o600 }).pipe(Effect.mapError(unavailable))
-            yield* fs.rename(temp, fileFor(record.binding.id)).pipe(Effect.mapError(unavailable))
+            yield* writeFileAtomic(fileFor(record.binding.id), JSON.stringify(record), { mode: 0o600 }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.mapError(unavailable),
+            )
           }),
         remove: id => fs.remove(fileFor(id), { force: true }).pipe(Effect.mapError(unavailable)),
         list: () =>

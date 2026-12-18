@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const databaseState = vi.hoisted(() => ({
   closeCount: 0,
   queryError: undefined as Error | undefined,
@@ -36,7 +38,7 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import type {
   Provider,
   ProviderScanContext,
@@ -44,7 +46,6 @@ import type {
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
 import { createWarpProvider } from '../src/infrastructure/provider-adapters/warp.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
 
@@ -129,7 +130,7 @@ function parseStream(value: SessionParser): NonNullable<SessionParser['parseStre
 
 function providerDiscovery(provider: Provider, context?: ProviderScanContext) {
   if (!provider.discoverSessionsEffect) throw new Error('Warp provider did not expose native discovery')
-  return provider.discoverSessionsEffect(context).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect(context).pipe(Effect.provide(ambientAppConfig))
 }
 
 function pricing(calculateCost: ScanPricing['calculateCost']): ScanPricing {
@@ -262,7 +263,7 @@ describe('Warp native Effect provider', () => {
       operation: string
       cause: unknown
     }
-    expect(failure).toMatchObject({ _tag: 'WarpDatabaseError', operation: 'read' })
+    expect(failure).toMatchObject({ _tag: 'ProviderDatabaseError', provider: 'warp', operation: 'read' })
     expect(failure.cause).toBe(databaseState.queryError)
   })
 
@@ -280,7 +281,7 @@ describe('Warp native Effect provider', () => {
       operation: string
       cause: unknown
     }
-    expect(failure).toMatchObject({ _tag: 'WarpDatabaseError', operation: 'read' })
+    expect(failure).toMatchObject({ _tag: 'ProviderDatabaseError', provider: 'warp', operation: 'read' })
     expect(failure.cause).toBe(databaseState.queryError)
   })
 
@@ -297,19 +298,7 @@ describe('Warp native Effect provider', () => {
       operation: string
       cause: unknown
     }
-    expect(failure).toMatchObject({ _tag: 'WarpDatabaseError', operation: 'close' })
+    expect(failure).toMatchObject({ _tag: 'ProviderDatabaseError', provider: 'warp', operation: 'close' })
     expect(failure.cause).toBe(databaseState.closeError)
-  })
-
-  it('stops before opening a database when the scan is aborted', async () => {
-    const { dbPath, source } = createDatabase(1)
-    const controller = new AbortController()
-    controller.abort()
-    const result = await Effect.runPromiseExit(
-      Stream.runCollect(parseStream(parser(dbPath, source, { signal: controller.signal }))()),
-    )
-
-    expect(Exit.isFailure(result)).toBe(true)
-    expect(databaseState.closeCount).toBe(0)
   })
 })

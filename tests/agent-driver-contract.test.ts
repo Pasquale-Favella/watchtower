@@ -3,7 +3,12 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import { describe, expect, it } from 'vitest'
 
-import { AgentDriverError, UnsupportedAgentOperation } from '../src/core/ports/agent-driver.js'
+import {
+  AgentDriverFailure,
+  isAgentDriverFailure,
+  OutcomeUncertainError,
+  UnsupportedAgentOperation,
+} from '../src/core/ports/agent-driver.js'
 import {
   agentCapabilitiesSchema,
   agentDriverEventSchema,
@@ -101,7 +106,8 @@ describe('agent driver contract', () => {
       Effect.fail(
         new UnsupportedAgentOperation({
           operation: 'steer',
-          message: 'driver does not expose steering',
+          reason: 'no-native-operation',
+          driver: 'acp',
         }),
       ).pipe(Effect.flip),
     )
@@ -116,19 +122,16 @@ describe('agent driver contract', () => {
       ),
     ).toBe(true)
 
-    const uncertain = new AgentDriverError({
-      code: 'outcome-uncertain',
-      message: 'native acceptance could not be established',
-    })
-    expect(Result.isSuccess(Schema.decodeUnknownResult(AgentDriverError)(uncertain))).toBe(true)
+    const uncertain = new OutcomeUncertainError({ operation: 'submit', driver: 'codex-app-server' })
+    expect(isAgentDriverFailure(uncertain)).toBe(true)
+    expect(Result.isSuccess(Schema.decodeUnknownResult(AgentDriverFailure)(uncertain))).toBe(true)
     expect(
       Result.isFailure(
-        Schema.decodeUnknownResult(AgentDriverError)({
-          _tag: 'AgentDriverError',
-          code: 'finished-successfully',
-          message: 'unrecognized result',
-        }),
+        Schema.decodeUnknownResult(AgentDriverFailure)({ _tag: 'OutcomeUncertainError', operation: 'finish' }),
       ),
+    ).toBe(true)
+    expect(
+      Result.isFailure(Schema.decodeUnknownResult(AgentDriverFailure)({ _tag: 'AgentDriverError', code: 'timeout' })),
     ).toBe(true)
   })
 })

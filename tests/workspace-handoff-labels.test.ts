@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { handoffEndpoints } from '../src/renderer/features/workspace/conversation-view.js'
+import { handoffEndpoints } from '../src/renderer/features/workspace/conversation/conversation-view.js'
 import type { ConversationHandoffData } from '../src/shared/schemas/workspace-store.js'
 
 const handoff: ConversationHandoffData = {

@@ -8,7 +8,7 @@ import {
   WORKSPACE_DRAFT_RETENTION_MS,
   writeWorkspaceComposerPreference,
   writeWorkspaceDraft,
-} from '@/renderer/features/workspace/draft-storage.js'
+} from '@/renderer/features/workspace/drafts/draft-storage.js'
 import { conversationIdSchema } from '@/shared/schemas/workspace.js'
 
 const key = 'watchtower.workspace.drafts.v1'

@@ -3,16 +3,16 @@ import { useAtomValue } from '@effect/atom-react'
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { appLifecycleReadinessAtom } from '@/renderer/stores/atoms/rpc-lifecycle'
-import { scanStateAtom } from '@/renderer/stores/atoms/scan'
-import { appBootstrapAtom } from '@/renderer/stores/hooks/use-app-bootstrap'
-import { useAppBootstrap } from '@/renderer/stores/hooks/use-app-bootstrap'
+import { appLifecycleReadinessAtom } from '@/renderer/platform/atoms/rpc-lifecycle'
+import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms'
+import { appBootstrapAtom } from '@/renderer/app/use-app-bootstrap'
+import { useAppBootstrap } from '@/renderer/app/use-app-bootstrap'
 import { initializeRendererWindow, RendererRoot } from '@/renderer/app/renderer-root'
-import { rendererRuntimeOwner } from '@/renderer/app/renderer-runtime'
-import { navigationReadinessAtom } from '@/renderer/stores/subscribe'
+import { rendererRuntimeOwner } from '@/renderer/platform/renderer-runtime'
+import { navigationReadinessAtom } from '@/renderer/platform/subscribe'
 import { AboutSection } from '@/renderer/features/settings/AboutSection'
 import { SidebarUpdateButton } from '@/renderer/features/updates/SidebarUpdateButton'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 const counts = {
   effectSetups: 0,
@@ -138,6 +138,10 @@ const readNative = async (tag, request, generation) => {
       break
     case 'updates:status':
       value = updateStatus
+      break
+    case 'harnessMaintenance:list':
+      // The sidebar Updates button reads Harness maintenance rows on its first render.
+      value = []
       break
     case 'harnessSettings:get':
       value = { automaticUpdateChecks: true, encryptionAvailable: true, instances: {} }

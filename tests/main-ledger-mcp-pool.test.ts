@@ -13,7 +13,7 @@ it('closes the app-owned ledger MCP listener when the main runtime is disposed',
   try {
     const local = await runtime.runPromise(LocalLedgerMcp)
     const endpoint = await runtime.runPromise(
-      local.connection(createLedgerMcpQueries({ request: async () => undefined })),
+      local.connection(createLedgerMcpQueries({ call: async () => undefined as never })),
     )
     if (!endpoint) throw new Error('Expected the local ledger endpoint')
     healthUrl = new URL('/health', endpoint.url)

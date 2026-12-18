@@ -5,10 +5,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
-import { Effect, Stream } from 'effect'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
+import { appConfigWithPaths, withAppPaths } from './support/app-config.js'
+import { describe, expect, it } from './support/effect.js'
 
 const hooks = vi.hoisted(() => ({
   databaseOpens: [] as string[],
@@ -175,8 +177,14 @@ import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import type { SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 
 let root = ''
+/** This case's cache dir, handed to the provider as `AppConfig.paths.cacheDir`. */
+const cacheDir = (): string => root
+
+/** Node filesystem plus this case's cache dir. */
+function withRootPaths<A, E, R>(effect: Effect.Effect<A, E, R>) {
+  return withProviderFileSystem(effect).pipe(withAppPaths({ cacheDir: cacheDir() }))
+}
 let provider: typeof import('../src/infrastructure/provider-adapters/antigravity.js')
-let appPaths: typeof import('../src/infrastructure/config/environment.js')
 
 beforeEach(async () => {
   vi.resetModules()
@@ -187,8 +195,6 @@ beforeEach(async () => {
   hooks.databaseBusyQuery = null
   hooks.databaseCloseFailurePath = null
   hooks.requests.length = 0
-  appPaths = await import('../src/infrastructure/config/environment.js')
-  appPaths.initAppPaths({ cacheDir: root })
   provider = await import('../src/infrastructure/provider-adapters/antigravity.js')
 })
 
@@ -268,12 +274,11 @@ function testPricing(): { pricing: ScanPricing; calculateCost: ReturnType<typeof
   }
 }
 
-function parserFor(path: string, seen: Set<string>, pricing: ScanPricing, project?: string, signal?: AbortSignal) {
+function parserFor(path: string, seen: Set<string>, pricing: ScanPricing, project?: string) {
   return provider
     .createAntigravityProvider()
     .createSessionParser(source(path, project ?? 'antigravity-cli'), seen, undefined, {
       pricing,
-      signal,
     })
 }
 
@@ -289,7 +294,7 @@ describe('Antigravity conversation parser Effects', () => {
 
     let unparsed = 0
     const calls = await Effect.runPromise(
-      withProviderFileSystem(Stream.runCollect(parseStream(Effect.sync(() => (unparsed += 1))))),
+      withRootPaths(Stream.runCollect(parseStream(Effect.sync(() => (unparsed += 1))))),
     )
     expect(unparsed).toBe(0)
     expect(Array.from(calls)).toMatchObject([
@@ -315,7 +320,7 @@ describe('Antigravity conversation parser Effects', () => {
     expect(hooks.databaseQueries[0]).toContain('FROM trajectory_metadata_blob')
     expect(hooks.databaseQueries[1]).toContain('FROM gen_metadata')
 
-    await Effect.runPromise(withProviderFileSystem(provider.flushAntigravityCacheEffect()))
+    await Effect.runPromise(withRootPaths(provider.flushAntigravityCacheEffect()))
     const cache = JSON.parse(readFileSync(join(root, 'antigravity-results.json'), 'utf8')) as {
       cascades: Record<string, { calls: unknown[] }>
     }
@@ -329,14 +334,14 @@ describe('Antigravity conversation parser Effects', () => {
     const coldParser = parserFor(path, new Set(), pricing, 'antigravity-ide')
     const coldStream = coldParser.parseStream
     if (!coldStream) throw new Error('Antigravity native parser stream is unavailable')
-    const coldCalls = await Effect.runPromise(withProviderFileSystem(Stream.runCollect(coldStream())))
+    const coldCalls = await Effect.runPromise(withRootPaths(Stream.runCollect(coldStream())))
     expect(coldCalls).toHaveLength(2)
     expect(Array.from(coldCalls)[0]).toMatchObject({ project: basename(workspacePath), projectPath: workspacePath })
 
     const warmParser = parserFor(path, new Set(), pricing, 'antigravity-ide')
     const warmStream = warmParser.parseStream
     if (!warmStream) throw new Error('Antigravity native parser stream is unavailable')
-    const warmCalls = await Effect.runPromise(withProviderFileSystem(Stream.runCollect(warmStream())))
+    const warmCalls = await Effect.runPromise(withRootPaths(Stream.runCollect(warmStream())))
     expect(warmCalls).toHaveLength(2)
     expect(Array.from(warmCalls)[0]).toMatchObject({ project: basename(workspacePath), projectPath: workspacePath })
 
@@ -359,7 +364,7 @@ describe('Antigravity conversation parser Effects', () => {
     const parseStream = parser.parseStream
     if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
-    const calls = await Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))
+    const calls = await Effect.runPromise(withRootPaths(Stream.runCollect(parseStream())))
     expect(Array.from(calls)[0]).toMatchObject({ project: basename(workspacePath), projectPath: workspacePath })
     expect(hooks.databaseOpens).toHaveLength(1)
     expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
@@ -373,9 +378,12 @@ describe('Antigravity conversation parser Effects', () => {
     const parseStream = parser.parseStream
     if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
-    const iterator = Stream.toAsyncIterable(parseStream().pipe(Stream.provide(NodeFileSystem.layer)))[
-      Symbol.asyncIterator
-    ]()
+    const iterator = Stream.toAsyncIterable(
+      parseStream().pipe(
+        Stream.provide(NodeFileSystem.layer),
+        Stream.provide(appConfigWithPaths({ cacheDir: cacheDir() })),
+      ),
+    )[Symbol.asyncIterator]()
     const first = await iterator.next()
     expect(first.done).toBe(false)
     expect(first.value?.deduplicationKey).toBe('antigravity:sqlite-partial:sqlite-partial-one')
@@ -386,7 +394,7 @@ describe('Antigravity conversation parser Effects', () => {
     const nextParser = parserFor(path, seen, pricing)
     const nextStream = nextParser.parseStream
     if (!nextStream) throw new Error('Antigravity native parser stream is unavailable')
-    const remaining = await Effect.runPromise(withProviderFileSystem(Stream.runCollect(nextStream())))
+    const remaining = await Effect.runPromise(withRootPaths(Stream.runCollect(nextStream())))
     expect(Array.from(remaining).map(call => call.deduplicationKey)).toEqual([
       'antigravity:sqlite-partial:sqlite-partial-two',
     ])
@@ -406,7 +414,7 @@ describe('Antigravity conversation parser Effects', () => {
     const parseStream = parser.parseStream
     if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
-    const calls = await Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))
+    const calls = await Effect.runPromise(withRootPaths(Stream.runCollect(parseStream())))
     expect(Array.from(calls).map(call => call.deduplicationKey)).toContain(
       'antigravity:sqlite-string-index:legacy-index',
     )
@@ -414,27 +422,29 @@ describe('Antigravity conversation parser Effects', () => {
     expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
   })
 
-  it('closes its SQLite snapshot and does not cache when an in-flight parse is interrupted', async () => {
-    const path = createSqliteSource('sqlite-interrupted')
-    const controller = new AbortController()
-    const calculateCost = vi.fn(() => {
-      controller.abort()
-      return 1
-    })
-    const pricing: ScanPricing = { calculateCost, calculateLocalModelSavings: () => null }
-    const parser = parserFor(path, new Set(), pricing, undefined, controller.signal)
-    const parseStream = parser.parseStream
-    if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
+  it.effect('closes its SQLite snapshot and does not cache when an in-flight parse is interrupted', () =>
+    Effect.gen(function* () {
+      const path = createSqliteSource('sqlite-interrupted')
+      const calculateCost = vi.fn(() => {
+        parse.interruptUnsafe()
+        return 1
+      })
+      const pricing: ScanPricing = { calculateCost, calculateLocalModelSavings: () => null }
+      const parser = parserFor(path, new Set(), pricing)
+      const parseStream = parser.parseStream
+      if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
-    await expect(Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))).rejects.toHaveProperty(
-      'name',
-      'ScanAbortedError',
-    )
-    expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
-    expect(hooks.databaseOpens).toHaveLength(1)
-    await Effect.runPromise(withProviderFileSystem(provider.flushAntigravityCacheEffect()))
-    expect(() => readFileSync(join(root, 'antigravity-results.json'))).toThrow()
-  })
+      const parse = yield* Effect.forkChild(withRootPaths(Stream.runCollect(parseStream())))
+      const exit = yield* Fiber.await(parse)
+
+      expect(calculateCost).toHaveBeenCalledOnce()
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
+      expect(hooks.databaseOpens).toHaveLength(1)
+      yield* withRootPaths(provider.flushAntigravityCacheEffect())
+      expect(() => readFileSync(join(root, 'antigravity-results.json'))).toThrow()
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
+  )
 
   it('propagates a busy generator query after closing the shared snapshot without caching', async () => {
     const path = createSqliteSource('sqlite-busy')
@@ -444,8 +454,9 @@ describe('Antigravity conversation parser Effects', () => {
     const parseStream = parser.parseStream
     if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
-    await expect(Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))).rejects.toMatchObject({
-      _tag: 'AntigravityConversationDatabaseError',
+    await expect(Effect.runPromise(withRootPaths(Stream.runCollect(parseStream())))).rejects.toMatchObject({
+      _tag: 'ProviderDatabaseError',
+      provider: 'antigravity',
       operation: 'read',
     })
     expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
@@ -462,8 +473,9 @@ describe('Antigravity conversation parser Effects', () => {
     const parseStream = parser.parseStream
     if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
-    await expect(Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))).rejects.toMatchObject({
-      _tag: 'AntigravityConversationDatabaseError',
+    await expect(Effect.runPromise(withRootPaths(Stream.runCollect(parseStream())))).rejects.toMatchObject({
+      _tag: 'ProviderDatabaseError',
+      provider: 'antigravity',
       operation: 'read',
       cause: { code: 'SQLITE_BUSY' },
     })
@@ -483,8 +495,9 @@ describe('Antigravity conversation parser Effects', () => {
     const parseStream = parser.parseStream
     if (!parseStream) throw new Error('Antigravity native parser stream is unavailable')
 
-    await expect(Effect.runPromise(withProviderFileSystem(Stream.runCollect(parseStream())))).rejects.toMatchObject({
-      _tag: 'AntigravityConversationDatabaseError',
+    await expect(Effect.runPromise(withRootPaths(Stream.runCollect(parseStream())))).rejects.toMatchObject({
+      _tag: 'ProviderDatabaseError',
+      provider: 'antigravity',
       operation: 'close',
     })
     expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
@@ -505,9 +518,7 @@ describe('Antigravity conversation parser Effects', () => {
     const failedStream = failedParser.parseStream
     if (!failedStream) throw new Error('Antigravity native parser stream is unavailable')
 
-    await expect(Effect.runPromise(withProviderFileSystem(Stream.runCollect(failedStream())))).rejects.toThrow(
-      'pricing defect',
-    )
+    await expect(Effect.runPromise(withRootPaths(Stream.runCollect(failedStream())))).rejects.toThrow('pricing defect')
     expect(hooks.databaseCloses).toEqual(hooks.databaseOpens)
     expect(hooks.databaseOpens).toHaveLength(1)
     expect(existsSync(join(root, 'antigravity-results.json'))).toBe(false)
@@ -516,7 +527,7 @@ describe('Antigravity conversation parser Effects', () => {
     const retryParser = parserFor(path, new Set(), pricing)
     const retryStream = retryParser.parseStream
     if (!retryStream) throw new Error('Antigravity native parser stream is unavailable')
-    expect(await Effect.runPromise(withProviderFileSystem(Stream.runCollect(retryStream())))).toHaveLength(2)
+    expect(await Effect.runPromise(withRootPaths(Stream.runCollect(retryStream())))).toHaveLength(2)
     expect(hooks.databaseOpens).toHaveLength(2)
   })
 
@@ -532,7 +543,7 @@ describe('Antigravity conversation parser Effects', () => {
 
     let unparsed = 0
     const calls = await Effect.runPromise(
-      withProviderFileSystem(Stream.runCollect(parseStream(Effect.sync(() => (unparsed += 1))))),
+      withRootPaths(Stream.runCollect(parseStream(Effect.sync(() => (unparsed += 1))))),
     )
     expect(unparsed).toBe(2)
     expect(Array.from(calls)).toHaveLength(1)

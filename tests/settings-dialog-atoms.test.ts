@@ -1,14 +1,14 @@
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { describe, expect, it } from 'vitest'
 
+import { appVerticalAtom, syncAppVerticalFromRouteAtom } from '../src/renderer/platform/atoms/app-vertical-atoms.js'
 import {
   openSettings,
   selectSettingsGroupAtom,
   selectSettingsPaneAtom,
   setSettingsOpenAtom,
   settingsDialogAtom,
-} from '../src/renderer/features/settings/dialog-atoms.js'
-import { appVerticalAtom, syncAppVerticalFromRouteAtom } from '../src/renderer/stores/atoms/app-vertical.js'
+} from '../src/renderer/platform/atoms/settings-dialog-atoms.js'
 
 describe('shared settings dialog', () => {
   it('opens independently of the current vertical and retains navigation when reopened', () => {

@@ -1,23 +1,25 @@
+import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { describe, expect, it } from 'vitest'
 
 import {
   composerPlaceholder,
   isStopPrimary,
   resolveComposerDispatch,
-} from '../src/renderer/features/workspace/composer-state.js'
-import { projectConversationView } from '../src/renderer/features/workspace/conversation-view.js'
+} from '../src/renderer/features/workspace/composer/composer-state.js'
+import { projectConversationView } from '../src/renderer/features/workspace/conversation/conversation-view.js'
+import {
+  questionDraftAtom,
+  questionDraftKey,
+} from '../src/renderer/features/workspace/requests/question-draft-atoms.js'
 import {
   approvalActions,
   chooseQuestionOption,
   digitShortcutIndex,
-  forgetQuestionDraft,
   orderRequestsForDrawer,
   questionCustomAnswer,
   questionProgress,
-  readQuestionDraft,
-  rememberQuestionDraft,
   setQuestionCustomAnswer,
-} from '../src/renderer/features/workspace/request-drawer-state.js'
+} from '../src/renderer/features/workspace/requests/request-drawer-state.js'
 import type { AgentRequest } from '../src/shared/schemas/execution.js'
 import type { WorkspaceConversationPageItem, WorkspaceExecutionEvent } from '../src/shared/schemas/workspace-store.js'
 
@@ -96,12 +98,26 @@ describe('request drawer questions', () => {
   it('remembers answers and the selected question by Run, generation and request identity', () => {
     const request = { ...approval, kind: 'question' as const, questions }
     const draft = { answers: { branch: 'dev', checks: ['lint'] }, index: 1 }
-    rememberQuestionDraft(request, draft)
-    expect(readQuestionDraft(request)).toEqual(draft)
-    expect(readQuestionDraft({ ...request, generation: request.generation + 1 })).toEqual({ answers: {}, index: 0 })
-    expect(readQuestionDraft({ ...request, requestId: 'another-request' })).toEqual({ answers: {}, index: 0 })
-    forgetQuestionDraft(request)
-    expect(readQuestionDraft(request)).toEqual({ answers: {}, index: 0 })
+    const registry = AtomRegistry.make()
+    const draftOf = (target: AgentRequest) => questionDraftAtom(questionDraftKey(target))
+    registry.set(draftOf(request), draft)
+    expect(registry.get(draftOf(request))).toEqual(draft)
+    expect(registry.get(draftOf({ ...request, generation: request.generation + 1 }))).toEqual({ answers: {}, index: 0 })
+    expect(registry.get(draftOf({ ...request, requestId: 'another-request' }))).toEqual({ answers: {}, index: 0 })
+    registry.set(draftOf(request), null)
+    expect(registry.get(draftOf(request))).toEqual({ answers: {}, index: 0 })
+    registry.dispose()
+  })
+
+  it('keeps at most 80 drafts, dropping the least recently remembered', () => {
+    const registry = AtomRegistry.make()
+    const draftOf = (requestId: string) => questionDraftAtom(questionDraftKey({ runId: RUN, generation: 1, requestId }))
+    const draft = { answers: { branch: 'dev' }, index: 0 }
+    for (let index = 0; index < 81; index++) registry.set(draftOf(`request-${index}`), draft)
+    expect(registry.get(draftOf('request-0'))).toEqual({ answers: {}, index: 0 })
+    expect(registry.get(draftOf('request-1'))).toEqual(draft)
+    expect(registry.get(draftOf('request-80'))).toEqual(draft)
+    registry.dispose()
   })
   it('walks one question at a time and completes only when every answer is present', () => {
     let answers = {}

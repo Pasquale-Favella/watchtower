@@ -1,12 +1,17 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Logger from 'effect/Logger'
+import * as References from 'effect/References'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Schema from 'effect/Schema'
-import { describe, expect, it, vi } from 'vitest'
+import { vi } from 'vitest'
 
+import { LedgerMcpUnavailableError } from '../src/platform/electron/main/application/native-capabilities.js'
 import { nativeHandlers, type NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
 import { NativeRpcError, NativeRpcGroup } from '../src/shared/rpc/native.js'
 import { skillsDismissalRequestSchema } from '../src/shared/schemas/skills.js'
+import { describe, expect, it } from './support/effect.js'
 
 const updateStatus = {
   revision: 0,
@@ -72,6 +77,32 @@ describe('native application RPC', () => {
       Schema.encodeUnknownSync(skillsDismissalRequestSchema)({ source: 'other', name: 'x', reason: 'y' }),
     ).toThrow()
   })
+
+  it.effect('treats an unavailable ledger MCP endpoint as expected: fixed wire error, nothing logged', () =>
+    Effect.gen(function* () {
+      const logged: unknown[] = []
+      const capture = Logger.make<unknown, undefined>(options => {
+        logged.push(options.message)
+      })
+      const failure = yield* Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(NativeRpcGroup)
+        return yield* Effect.flip(client['ledger-mcp:connection']())
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            nativeHandlers(
+              capabilities({ getLedgerMcpConnection: () => Effect.fail(new LedgerMcpUnavailableError()) }),
+            ),
+            Logger.layer([capture]),
+            Layer.succeed(References.MinimumLogLevel, 'All'),
+          ),
+        ),
+      )
+      expect(failure).toEqual(new NativeRpcError({ code: 'operation-failed', message: 'Native operation failed' }))
+      expect(logged).toEqual([])
+    }),
+  )
 
   it('maps operational failures to a fixed error without exposing secrets', async () => {
     const secret = 'C:\\private\\ledger.db token=very-secret SELECT * FROM ledger'

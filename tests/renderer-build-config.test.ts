@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import config from '../electron.vite.config'
-import { useStableHandler } from '../src/renderer/shared/hooks/use-stable-handler.js'
+import { useStableHandler } from '../src/renderer/platform/hooks/use-stable-handler.js'
 
 const rendererRoot = resolve('src/renderer')
 const posix = (path: string) => path.replaceAll('\\', '/')

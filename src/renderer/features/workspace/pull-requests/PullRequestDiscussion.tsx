@@ -1,8 +1,10 @@
 import { useState } from 'react'
 
-import { Markdown } from '@/renderer/components/Markdown'
-import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/skeletons'
+import { RefreshFailedNotice } from '@/renderer/components/blocks/RemoteBoundary'
+import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/blocks/skeletons'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { Button } from '@/renderer/components/ui/button'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 import type {
   WorkspacePullRequestDetail,
@@ -16,7 +18,6 @@ import { usePullRequestCommands, usePullRequestThreads } from './use-pull-reques
 interface Props {
   readonly scope: CheckoutScope
   readonly detail: WorkspacePullRequestDetail
-  readonly revision: number
   readonly onChanged: () => void
   readonly onReference: (text: string) => void
 }
@@ -26,9 +27,9 @@ export function PullRequestDiscussion(props: Props): React.JSX.Element {
   const { capabilities } = forgeWording(props.detail.repositoryIdentity.kind)
   const threads = usePullRequestThreads(
     capabilities.threads ? { ...props.scope, number: props.detail.number, ...(cursor ? { cursor } : {}) } : null,
-    props.revision,
   )
-  const commands = usePullRequestCommands()
+  const threadsData = threads && remoteData(threads)
+  const commands = usePullRequestCommands({ ...props.scope, number: props.detail.number })
   const [body, setBody] = useState('')
   return (
     <section className="space-y-4" aria-label="Pull request discussion">
@@ -90,7 +91,7 @@ export function PullRequestDiscussion(props: Props): React.JSX.Element {
         </Button>
       </form>
       {capabilities.threads && <h3 className="text-sm font-medium">Review threads</h3>}
-      {threads.loading && (
+      {threads?._tag === 'Loading' && (
         <LoadingRegion label="Loading review threads…" className="flex flex-col gap-2">
           {[0, 1].map(index => (
             <SkeletonCard key={index} className="p-2.5">
@@ -99,9 +100,10 @@ export function PullRequestDiscussion(props: Props): React.JSX.Element {
           ))}
         </LoadingRegion>
       )}
-      {threads.error && <InspectionNotice tone="error">{threads.error}</InspectionNotice>}
-      {threads.data?.items.length === 0 && <p className="text-muted-foreground text-xs">No review threads.</p>}
-      {threads.data?.items.map(thread => (
+      {threads?._tag === 'Failed' && <InspectionNotice tone="error">{threads.error.message}</InspectionNotice>}
+      {threads?._tag === 'Ready' && threads.staleError && <RefreshFailedNotice message={threads.staleError.message} />}
+      {threadsData?.items.length === 0 && <p className="text-muted-foreground text-xs">No review threads.</p>}
+      {threadsData?.items.map(thread => (
         <ReviewThread key={thread.id} {...props} thread={thread} />
       ))}
       <div className="flex gap-2">
@@ -110,8 +112,8 @@ export function PullRequestDiscussion(props: Props): React.JSX.Element {
             First page
           </Button>
         )}
-        {threads.data?.nextCursor && (
-          <Button size="xs" variant="outline" onClick={() => setCursor(threads.data?.nextCursor ?? undefined)}>
+        {threadsData?.nextCursor && (
+          <Button size="xs" variant="outline" onClick={() => setCursor(threadsData?.nextCursor ?? undefined)}>
             More review threads
           </Button>
         )}
@@ -124,7 +126,7 @@ function ReviewThread({
   thread,
   ...props
 }: Props & { readonly thread: WorkspacePullRequestThreads['items'][number] }): React.JSX.Element {
-  const commands = usePullRequestCommands()
+  const commands = usePullRequestCommands({ ...props.scope, number: props.detail.number })
   const [reply, setReply] = useState('')
   const { capabilities } = forgeWording(props.detail.repositoryIdentity.kind)
   return (

@@ -1,0 +1,12 @@
+{"dir":"out","frame":{"id":0,"method":"initialize","params":{"clientInfo":{"name":"watchtower","title":"Watchtower","version":"0.1.0"},"capabilities":{}}}}
+{"dir":"in","delayMs":180,"frame":{"id":0,"result":{"codexHome":"C:\\Users\\dev\\.codex","platformFamily":"windows","platformOs":"windows","userAgent":"codex_cli_rs/0.64.0"}}}
+{"dir":"out","frame":{"method":"initialized","params":{}}}
+{"dir":"out","frame":{"id":1,"method":"thread/start","params":{"cwd":"C:\\workspace","approvalPolicy":"untrusted","sandbox":"read-only"}}}
+{"dir":"in","delayMs":240,"frame":{"id":1,"result":{"thread":{"id":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13"},"model":"gpt-5.2-codex","approvalPolicy":"untrusted","sandbox":{"type":"readOnly"}}}}
+{"dir":"out","frame":{"id":2,"method":"turn/start","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","cwd":"C:\\workspace","input":[{"type":"text","text":"Summarise the open pull requests."}],"approvalPolicy":"untrusted","sandboxPolicy":{"type":"readOnly"}}}}
+{"dir":"in","delayMs":60,"frame":{"id":2,"result":{"turn":{"id":"turn_7c1e","status":"inProgress","items":[]}}}}
+{"dir":"in","frame":{"method":"turn/started","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","turn":{"id":"turn_7c1e","status":"inProgress"}}}}
+{"dir":"in","delayMs":700,"frame":{"method":"item/started","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","item":{"id":"msg_1","type":"agentMessage","text":""}}}}
+{"dir":"in","frame":{"method":"item/agentMessage/delta","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","itemId":"msg_1","delta":"Let me look"}}}
+{"dir":"in","delayMs":2100,"frame":{"method":"error","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turnId":"turn_7c1e","error":{"message":"stream disconnected before completion"},"willRetry":false}}}
+{"dir":"in","frame":{"method":"turn/completed","params":{"threadId":"019a3c5e-7f21-7b40-9d1e-5c2a8f6e0b13","turn":{"id":"turn_7c1e","status":"failed","error":{"message":"stream disconnected before completion"}}}}}

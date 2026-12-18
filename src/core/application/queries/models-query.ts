@@ -3,14 +3,16 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import { type ModelsConfig, type ModelsPayload, modelsPayloadSchema } from '@/shared/schemas/models.js'
-import { calculateModelsPayload } from '@/core/analytics/projections/models-calculation.js'
-import { overviewQueryRanges } from '@/core/domain/sessions/overview-scope.js'
 import { buildSessionSummariesFromSnapshotResult } from '@/core/analytics/projections/aggregate-calculation.js'
-import type { LedgerQueries } from '@/core/ports/repository.js'
+import { calculateModelsPayload } from '@/core/analytics/projections/models-calculation.js'
 import { loadLedgerQuerySnapshotEffect } from '@/core/application/queries/ledger-query-snapshot.js'
-import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import type { ScopedViewQueryInputs } from '@/core/application/queries/view-queries.js'
+import { overviewQueryRanges } from '@/core/domain/sessions/overview-scope.js'
+import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
+import type { LedgerQueries } from '@/core/ports/repository.js'
+import { type ModelsConfig, type ModelsPayload, modelsPayloadSchema } from '@/shared/schemas/models.js'
+
+const decodeModelsPayload = Schema.decodeUnknownEffect(modelsPayloadSchema)
 
 export const queryModelsView = Effect.fn('queryModelsView')(function* (
   input: ScopedViewQueryInputs,
@@ -29,5 +31,5 @@ export const queryModelsView = Effect.fn('queryModelsView')(function* (
   const payload = calculateModelsPayload(calculation.summaries, config, snapshot.catalogue)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(calculation.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(modelsPayloadSchema)(payload)
+  return yield* decodeModelsPayload(payload)
 })

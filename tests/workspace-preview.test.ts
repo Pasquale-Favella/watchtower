@@ -12,6 +12,7 @@ import {
   rememberWorkspacePreviewUrl,
 } from '../src/renderer/features/workspace/browser-preview/preview-storage.js'
 import { WorkspacePreviewRpcError } from '../src/shared/rpc/workspace-preview.js'
+import type { ProjectId } from '../src/shared/schemas/workspace.js'
 import {
   normalizeWorkspacePreviewUrl,
   type WorkspacePreviewAction,
@@ -84,10 +85,12 @@ class FakeView implements WorkspacePreviewView {
 
 function harness() {
   const views: FakeView[] = []
+  const profiles: (string | undefined)[] = []
   const manager = new WorkspacePreviewManager({
-    createView: () => {
+    createView: projectId => {
       const view = new FakeView()
       views.push(view)
+      profiles.push(projectId)
       return view
     },
   })
@@ -97,7 +100,7 @@ function harness() {
     attach: vi.fn(),
     detach: vi.fn(),
   }
-  return { manager, views, host }
+  return { manager, views, host, profiles }
 }
 
 function firstView(views: FakeView[]): FakeView {
@@ -294,6 +297,30 @@ describe('workspace browser ownership and layout', () => {
     await manager.command(host, { ...ref, action: 'pause-agent' })
     await expect(picking).rejects.toThrow('cancelled')
     expect(manager.open(host, ref).agentPaused).toBe(true)
+  })
+  it('creates a tab in its Project profile, chosen once when the tab opens', () => {
+    const { manager, host, profiles } = harness()
+    manager.open(host, { ...ref, projectId: 'project-a' as ProjectId })
+    manager.open(host, { ...ref, projectId: 'project-b' as ProjectId })
+    manager.open(host, other)
+    expect(profiles).toEqual(['project-a', undefined])
+  })
+  it('shows that an agent controls a tab until its browser access is released', async () => {
+    const { manager, host } = harness()
+    const states: WorkspacePreviewState[] = []
+    manager.bind(host, ref.ownerKey, 'task-1')
+    manager.open(host, { ...ref, url: 'http://localhost:3000/' })
+    manager.subscribe(host, ref, state => states.push(state))
+    expect(states.at(-1)?.agentActive).toBe(false)
+    manager.agentTab('task-1', 'session-1', ref.tabId)
+    expect(states.at(-1)?.agentActive).toBe(false)
+    manager.agentTab('task-1', 'session-1', ref.tabId, true)
+    expect(states.at(-1)?.agentActive).toBe(true)
+    await manager.command(host, { ...ref, action: 'pause-agent' })
+    expect(states.at(-1)).toMatchObject({ agentActive: true, agentPaused: true })
+    expect(() => manager.agentTab('task-1', 'session-1', ref.tabId, true)).toThrow('paused')
+    await manager.releaseAgent('task-1', 'session-1')
+    expect(states.at(-1)).toMatchObject({ agentActive: false, agentPaused: true })
   })
   it('fits browser bounds to the actual window contents', () => {
     expect(

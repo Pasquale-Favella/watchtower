@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const nativeDb = vi.hoisted(() => ({
   closed: 0,
   queryError: undefined as Error | undefined,
@@ -40,15 +42,13 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { createForgeProvider } from '../src/infrastructure/provider-adapters/forge.js'
 import type {
   ProviderScanContext,
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 let directory = ''
@@ -96,7 +96,7 @@ function nativeDiscovery(path: string, context?: ProviderScanContext) {
   const provider = createForgeProvider(path)
   const discover = provider.discoverSessionsEffect
   if (!discover) throw new Error('Forge native discovery is unavailable')
-  return discover(context).pipe(Effect.provide(Env.layer))
+  return discover(context).pipe(Effect.provide(ambientAppConfig))
 }
 
 function assistant(callId: string, model = 'fixture-model'): unknown {
@@ -256,17 +256,6 @@ describe('Forge native Effect path', () => {
       },
     ])
     expect(nativeDb.closed).toBe(1)
-  })
-
-  it('fails an already-aborted native parse with ScanAbortedError', async () => {
-    const path = join(directory, 'forge.db')
-    createDb(path, [assistant('one')])
-    const controller = new AbortController()
-    controller.abort()
-    const selected = parser(path, { signal: controller.signal })
-    await expect(Effect.runPromise(Stream.runCollect(selected.parseStream?.() ?? Stream.empty))).rejects.toBeInstanceOf(
-      ScanAbortedError,
-    )
   })
 
   it('keeps read and close errors in the native stream channel and closes once', async () => {

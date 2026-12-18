@@ -2,6 +2,8 @@ import * as Schema from 'effect/Schema'
 
 import { checkoutFilePathSchema } from '@/shared/schemas/checkout-inspection.js'
 
+const isCheckoutFilePath = Schema.is(checkoutFilePathSchema)
+
 /** Resolve document-relative references without allowing a checkout escape or native URL scheme. */
 export function resolvePreviewReference(documentPath: string, reference: string): string | undefined {
   let decoded: string
@@ -22,5 +24,5 @@ export function resolvePreviewReference(documentPath: string, reference: string)
     } else segments.push(part)
   }
   const path = segments.join('/')
-  return Schema.is(checkoutFilePathSchema)(path) ? path : undefined
+  return isCheckoutFilePath(path) ? path : undefined
 }

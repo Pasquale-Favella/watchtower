@@ -1,14 +1,15 @@
 import { FileIcon } from 'lucide-react'
 import { useState } from 'react'
 
+import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { MarkdownImage, MarkdownLink } from '@/renderer/components/markdown/MarkdownMedia'
-import { LoadingRegion } from '@/renderer/components/skeletons'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { PromptAttachment } from '@/shared/schemas/prompt-context'
 
-import { AttachmentPreview } from '../attachment-preview.js'
-import { PromptAttachmentChip } from '../PromptAttachmentChip.js'
-import { usePromptAttachmentSource } from '../use-prompt-attachment-source.js'
+import { AttachmentPreview } from '../prompt/attachment-preview.js'
+import { PromptAttachmentChip } from '../prompt/PromptAttachmentChip.js'
+import { usePromptAttachmentSource } from '../prompt/use-prompt-attachment-source.js'
 
 export function MediaBlock({
   mediaType,
@@ -38,7 +39,8 @@ function AttachmentImage({
   readonly single: boolean
   readonly onPreview: () => void
 }): React.JSX.Element {
-  const preview = usePromptAttachmentSource(attachment, true)
+  const { source } = usePromptAttachmentSource(attachment, true)
+  const data = remoteData(source)
   return (
     <>
       <button
@@ -47,9 +49,9 @@ function AttachmentImage({
         className="bg-muted block max-w-full cursor-zoom-in overflow-hidden rounded-lg"
         onClick={onPreview}
       >
-        {preview.source ? (
+        {data ? (
           <img
-            src={preview.source}
+            src={data}
             alt={attachment.name}
             loading="lazy"
             decoding="async"
@@ -57,9 +59,9 @@ function AttachmentImage({
               single ? 'max-h-48 w-auto max-w-full min-w-24 object-contain' : 'aspect-[4/3] w-full object-cover'
             }
           />
-        ) : preview.error ? (
+        ) : source._tag === 'Failed' ? (
           <span className="text-muted-foreground flex min-h-24 items-center justify-center p-3 text-xs">
-            {preview.error}
+            {source.error.message}
           </span>
         ) : (
           <LoadingRegion label="Loading image…" className="flex p-3">

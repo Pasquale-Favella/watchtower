@@ -1,23 +1,27 @@
+import * as Effect from 'effect/Effect'
 import { AtomRegistry } from 'effect/reactivity'
 import * as Schema from 'effect/Schema'
-import { describe, expect, it } from 'vitest'
 
 import {
-  hydrateWorkspaceNavigation,
   updateWorkspaceNavigationAtom,
   workspaceNavigationAtom,
-} from '@/renderer/features/workspace/navigation-atoms.js'
+} from '@/renderer/features/workspace/navigation/navigation-atoms.js'
 import {
   defaultWorkspaceNavigationState,
-  type WorkspaceNavigationStorage,
-} from '@/renderer/features/workspace/workspace-navigation.js'
+  WORKSPACE_NAVIGATION_STORAGE_KEY,
+} from '@/renderer/features/workspace/navigation/workspace-navigation.js'
+import { type PersistedStorage, persistedStorageAtom } from '@/renderer/platform/atoms/persisted.js'
 import { conversationIdSchema, projectIdSchema, taskIdSchema } from '@/shared/schemas/workspace.js'
 
-class MemoryStorage implements WorkspaceNavigationStorage {
+import { describe, expect, it } from './support/effect.js'
+
+class MemoryStorage implements PersistedStorage {
   value: string | null = null
+  reads = 0
   writes: Array<{ key: string; value: string }> = []
 
   getItem(): string | null {
+    this.reads += 1
     return this.value
   }
 
@@ -34,51 +38,60 @@ const storedSelection = {
   navigationCollapsed: true,
 }
 
+const windowWith = (storage: MemoryStorage | null) =>
+  AtomRegistry.make({ initialValues: [[persistedStorageAtom, storage]] })
+
 describe('workspace navigation atoms', () => {
-  it('hydrates the saved selection once and persists subsequent updates', () => {
-    const storage = new MemoryStorage()
-    storage.value = JSON.stringify(storedSelection)
-    const registry = AtomRegistry.make()
+  it.effect('reads the saved selection on first use and persists subsequent updates', () =>
+    Effect.sync(() => {
+      const storage = new MemoryStorage()
+      storage.value = JSON.stringify(storedSelection)
+      const registry = windowWith(storage)
 
-    hydrateWorkspaceNavigation(registry, storage)
-    expect(registry.get(workspaceNavigationAtom)).toEqual(storedSelection)
+      expect(registry.get(workspaceNavigationAtom)).toEqual(storedSelection)
+      expect(registry.get(workspaceNavigationAtom)).toEqual(storedSelection)
+      expect(storage.reads).toBe(1)
 
-    registry.set(updateWorkspaceNavigationAtom, { taskId: null, conversationId: null })
-    expect(registry.get(workspaceNavigationAtom)).toEqual({ ...storedSelection, taskId: null, conversationId: null })
-    const persisted = storage.writes[0]?.value
-    expect(persisted ? JSON.parse(persisted) : null).toEqual({
-      ...storedSelection,
-      taskId: null,
-      conversationId: null,
-    })
-  })
+      registry.set(updateWorkspaceNavigationAtom, { taskId: null, conversationId: null })
+      expect(registry.get(workspaceNavigationAtom)).toEqual({ ...storedSelection, taskId: null, conversationId: null })
+      expect(storage.writes.map(write => write.key)).toEqual([WORKSPACE_NAVIGATION_STORAGE_KEY])
+      expect(JSON.parse(storage.writes[0]?.value ?? 'null')).toEqual({
+        ...storedSelection,
+        taskId: null,
+        conversationId: null,
+      })
+    }),
+  )
 
-  it('does not let another mounted consumer overwrite the window selection with defaults', () => {
-    const registry = AtomRegistry.make()
-    const storage = new MemoryStorage()
-    hydrateWorkspaceNavigation(registry, storage)
-    registry.set(updateWorkspaceNavigationAtom, { projectId: storedSelection.projectId })
+  it.effect('uses a safe default for malformed, invalid or missing storage', () =>
+    Effect.sync(() => {
+      const malformed = new MemoryStorage()
+      malformed.value = '{'
+      const partial = new MemoryStorage()
+      partial.value = JSON.stringify({ taskId: 'task-1' })
 
-    hydrateWorkspaceNavigation(registry, new MemoryStorage())
-    expect(registry.get(workspaceNavigationAtom)).toEqual({
-      ...defaultWorkspaceNavigationState,
-      projectId: storedSelection.projectId,
-    })
-  })
+      expect(windowWith(malformed).get(workspaceNavigationAtom)).toEqual(defaultWorkspaceNavigationState)
+      expect(windowWith(partial).get(workspaceNavigationAtom)).toEqual(defaultWorkspaceNavigationState)
+      const noStorage = windowWith(null)
+      expect(noStorage.get(workspaceNavigationAtom)).toEqual(defaultWorkspaceNavigationState)
+      noStorage.set(updateWorkspaceNavigationAtom, { navigationCollapsed: true })
+      expect(noStorage.get(workspaceNavigationAtom).navigationCollapsed).toBe(true)
+    }),
+  )
 
-  it('keeps navigation isolated by window registry', () => {
-    const first = AtomRegistry.make()
-    const second = AtomRegistry.make()
-    const firstStorage = new MemoryStorage()
-    const secondStorage = new MemoryStorage()
-    firstStorage.value = JSON.stringify(storedSelection)
+  it.effect('keeps navigation isolated by window registry', () =>
+    Effect.sync(() => {
+      const firstStorage = new MemoryStorage()
+      const secondStorage = new MemoryStorage()
+      firstStorage.value = JSON.stringify(storedSelection)
+      const first = windowWith(firstStorage)
+      const second = windowWith(secondStorage)
 
-    hydrateWorkspaceNavigation(first, firstStorage)
-    hydrateWorkspaceNavigation(second, secondStorage)
-    first.set(updateWorkspaceNavigationAtom, { taskId: null })
+      first.set(updateWorkspaceNavigationAtom, { taskId: null })
 
-    expect(first.get(workspaceNavigationAtom).taskId).toBeNull()
-    expect(second.get(workspaceNavigationAtom)).toEqual(defaultWorkspaceNavigationState)
-    expect(secondStorage.writes).toEqual([])
-  })
+      expect(first.get(workspaceNavigationAtom).taskId).toBeNull()
+      expect(second.get(workspaceNavigationAtom)).toEqual(defaultWorkspaceNavigationState)
+      expect(secondStorage.writes).toEqual([])
+    }),
+  )
 })

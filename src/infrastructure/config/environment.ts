@@ -1,63 +1,57 @@
 import * as Config from 'effect/Config'
-import * as Context from 'effect/Context'
+import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
-import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { homedir } from 'os'
 import { join } from 'path'
 
 /**
  * Two config seams with two different consumers, one file (ADR 0032).
  *
- * 1. `Env` — the **Effect**-only Config service (Wave 3 gateway seam + Wave 4
- *    TTL seam). The live layer resolves `AI_GATEWAY_API_KEY` /
- *    `VERCEL_OIDC_TOKEN` and `WATCHTOWER_PRICING_TTL_HOURS` once per layer
- *    provisioning via Effect `Config` and stores the result as plain values.
- *    Effects read `yield* Env` — they never touch `process.env` directly, so
- *    tests substitute the fake layer with no env mutation and the Effect Clock
- *    (`TestClock`) governs timeouts downstream without interference.
- *    `Env` is for values an Effect consumer can ACTUALLY read. A field no
- *    Effect consumer reads is dead weight here, not a config value.
+ * 1. `AppConfig` (`app-config.ts`) — the **Effect** config service. Effects
+ *    read `yield* AppConfig` and its `secrets` (`AI_GATEWAY_API_KEY` /
+ *    `VERCEL_OIDC_TOKEN`) and `features` (`WATCHTOWER_PRICING_TTL_HOURS`, …)
+ *    sections; they never touch `process.env` directly, so tests substitute a
+ *    fake layer with no env mutation. It replaced the narrower `Env` service.
  *
  *    (pricing-correctness, TTL default.) The Wave 4 TTL parser returned
  *    `Infinity` for absent / unparseable / non-positive input, on the reading
  *    that "unset" meant "the operator opted out of expiry". It meant the
  *    opposite in practice: `Infinity` was the value NOBODY set, so the default
  *    install shipped a pricing cache that could never go stale, and the only
- *    way out was the manual `pricing:refresh` IPC. A machine observed during
- *    that work had a four-day-old cache and no `WATCHTOWER_PRICING_TTL_HOURS`,
- *    so it could not revalidate on its own. The parser now returns a finite
- *    `DEFAULT_PRICING_CACHE_TTL_MS`, and the `Infinity` opt-out is GONE: no
- *    caller in the repo set it and no doc asked for it, so carrying the branch
- *    only left a permanent way for the default install to rot. The cost of
- *    expiry is bounded — `loadPricingEffect` never fails and falls back to the
- *    bundled snapshot (ADR 0010), so an offline machine that loses an expired
- *    cache degrades to shipped prices for that launch instead of throwing.
+ *    way out was the manual `pricing:refresh` IPC. The parser now returns a
+ *    finite `DEFAULT_PRICING_CACHE_TTL_MS`, and the `Infinity` opt-out is
+ *    GONE. The cost of expiry is bounded — `loadPricingEffect` never fails and
+ *    falls back to the bundled snapshot (ADR 0010).
  *
- * 2. `appPaths()` — the **sync** startup snapshot for the ~25 provider-home /
- *    platform-path `process.env` readers. Those readers sit on sync discovery /
- *    parse paths (`createCodexProvider`, `getAgentTracesDbPath`,
- *    `getRegistryPath`, …) that Effect `Config` cannot reach without wrapping
- *    each in an Effect, so they read a module-global snapshot instead:
- *    `initAppPaths` captures it once at boot through Effect Config (db-worker
- *    entry from `init.cacheDir`; the main isolate from the same
- *    `join(dataDir, 'cache')` it hands the worker) and `appPaths()` is the
- *    single sync reader.
+ * 2. `AppPaths` — the path record (`AppConfig.paths`) the ~25 provider-home /
+ *    platform-path seams read. Those seams are plain synchronous functions
+ *    (`getRegistryPath`, `getAgentTracesDbPath`, …) that take the record as a
+ *    required argument; the Effect that calls them reads it once with
+ *    `(yield* AppConfig).paths` (or `resolveAppPaths` in `app-config.ts`). There
+ *    is no module-global snapshot: the main isolate builds `AppConfig` from its
+ *    environment and hands `paths` to the db worker, which builds its own
+ *    `AppConfig` around them (`AppConfig.layerWithPaths`).
+ *
+ * Both seams are built from the small `Config` pieces at the bottom of this file
+ * (`pathsConfig`, `gatewayKeyConfig`, `pricingCacheTtlConfig`, …). `AppConfig`
+ * (`app-config.ts`) composes the same pieces into the main isolate's one
+ * startup config service.
  *
  * Persisted settings stay in the ledger's `LedgerConfig` port — this file is
  * env-only by design (locked: #148 §5.2, restated in `docs/architecture.md`).
- * No unified `AppConfig`, no `@effect/platform`, no Zod, no renderer/IPC
- * involvement.
+ * No `@effect/platform`, no Zod, no renderer/IPC involvement.
  *
  * ── SEAM CONVENTION (binding for the provider-seam slices) ──
  *
- * Every provider-home / platform-path seam takes **ONE optional trailing
+ * Every provider-home / platform-path seam takes **ONE required trailing
  * `paths: AppPaths` parameter** — not one parameter per env var — reads only
  * its own field out of it, and keeps `override`-wins precedence. Real migrated
  * seams (`providers/crush.ts:getRegistryPath`, `providers/claude.ts:getDesktopSessionsDirs`):
  *
  * ```ts
- * export function getRegistryPath(paths?: AppPaths): string {
+ * export function getRegistryPath(paths: AppPaths): string {
  *   const explicit = overrideFor(paths, 'CRUSH_GLOBAL_DATA')
  *   if (explicit) return explicit
  *   const local = platformFor(paths).localAppData ?? join(homedir(), 'AppData', 'Local')
@@ -72,13 +66,9 @@ import { join } from 'path'
  * - The seam keeps its OWN `??` fallback chain on top of `paths`. The snapshot
  *   REPORTS; it never DECIDES. A field the seam does not understand must not
  *   change what the seam does when it is `null`.
- * - Sync callers that cannot thread the parameter (provider registries deep in
- *   discovery) call `appPaths()` directly. Same lookup, resolved at the call
- *   site instead of at the root.
- * - The `process.env` fallbacks inside the resolvers below stay until every
- *   reader in every isolate is snapshot-initialized AND the env-mutating tests
- *   migrate to `initAppPaths` (named removal condition on the snapshot block).
- *   They are what keeps existing env-mutating tests green with zero edits.
+ * - Required, so the compiler finds every caller that has no record. A caller
+ *   inside an Effect reads `AppConfig.paths`; a provider factory may be handed
+ *   a pinned record (tests), else it reads `AppConfig` when discovery runs.
  */
 
 export function resolveGatewayKey(primaryRaw: string | undefined, fallbackRaw: string | undefined): string | null {
@@ -93,7 +83,7 @@ const MS_PER_HOUR: number = 60 * 60 * 1000
  * The on-disk pricing cache (`<cacheDir>/litellm-pricing.json`) is revalidated
  * at most this often. Overridden by `WATCHTOWER_PRICING_TTL_HOURS` (hours, any
  * positive number); consumed by `loadPricingEffect` in
- * `src/infrastructure/pricing/models.ts` as `Env.pricingCacheTtlMs`.
+ * `src/infrastructure/pricing/models.ts` as `AppConfig.features.pricingCacheTtlMs`.
  *
  * 24 hours, deliberately, and it is the same interval the FX rates already use
  * (ADR 0009 caches them "for 24 hours"), so a launch re-fetches at most once a
@@ -118,7 +108,7 @@ export const DEFAULT_PRICING_CACHE_TTL_MS: number = 24 * MS_PER_HOUR
 /**
  * Pure TTL parser: one raw string in, milliseconds out. No I/O, no env read, no
  * `Effect` — the live layer is the only thing that touches `Config`, and
- * `Env.layerWithValues` stays the seam tests inject.
+ * `AppConfig.layerWithValues` stays the seam tests inject.
  *
  * Anything that is not a positive, finite number of hours — absent, empty,
  * unparseable, zero, negative, `Infinity` spelled out — resolves to
@@ -297,23 +287,20 @@ export function resolveProviderOverrides(read: EnvReader): ProviderOverrides {
 
 /**
  * The expression every provider seam uses for its own override var:
- * `(paths ?? appPaths()).overrides.KEY` written once so the lookup cannot drift
- * per provider. When no snapshot is threaded this is the identical
- * `process.env` read the seam did before, because `appPaths()` resolves
- * uninitialized fields through the same pure resolvers.
+ * `paths.overrides.KEY` written once so the lookup cannot drift per provider.
  *
- * A threaded record REPLACES the overrides map rather than merging with the
- * ambient env, so a key it does not carry resolves to `undefined` — the same as
- * `process.env` not setting it. Threading a record is therefore a full
- * statement about that seam's environment, not a partial override of it.
+ * The record REPLACES the ambient env rather than merging with it, so a key it
+ * does not carry resolves to `undefined` — the same as `process.env` not
+ * setting it. A record is therefore a full statement about that seam's
+ * environment, not a partial override of it.
  */
-export function overrideFor(paths: AppPaths | undefined, key: ProviderEnvKey): string | undefined {
-  return (paths ?? appPaths()).overrides[key]
+export function overrideFor(paths: AppPaths, key: ProviderEnvKey): string | undefined {
+  return paths.overrides[key]
 }
 
 /** Same one-liner for the platform roots (`APPDATA`, `XDG_*`, …). */
-export function platformFor(paths: AppPaths | undefined): PlatformPaths {
-  return (paths ?? appPaths()).platform
+export function platformFor(paths: AppPaths): PlatformPaths {
+  return paths.platform
 }
 
 /**
@@ -454,10 +441,9 @@ function overrideValue(record: AppPaths, name: SnapshotEnvVar): string | undefin
 
 /**
  * The expression a snapshot-driven INVENTORY READ uses — the third and last
- * `(paths ?? appPaths())` one-liner beside `overrideFor` / `platformFor`. Pure
- * and injectable like the two `resolve*` resolvers above: pass a record and it
- * answers from that record with no `process.env` at all, pass nothing and it
- * resolves the same ambient value the seam read before.
+ * one-liner beside `overrideFor` / `platformFor`. Pure like the two `resolve*`
+ * resolvers above: it answers from the record it is given, with no
+ * `process.env` at all.
  *
  * It is the value the SEAM reads, so a `field`-shaped name answers with the
  * resolved field (never `''` for an unset var) while an `override` / `platform`
@@ -469,8 +455,7 @@ function overrideValue(record: AppPaths, name: SnapshotEnvVar): string | undefin
  * `overrideFor` / `platformFor` stay as they are: those are the two expressions
  * the provider seams use, and a seam never needs this one.
  */
-export function resolveSnapshotEnvVar(name: SnapshotEnvVar, paths?: AppPaths): string | undefined {
-  const record = paths ?? appPaths()
+export function resolveSnapshotEnvVar(name: SnapshotEnvVar, record: AppPaths): string | undefined {
   const source: EnvVarSource | undefined = ENV_VAR_SOURCES[name]
   switch (source?.kind) {
     case 'platform':
@@ -508,146 +493,131 @@ export function resolvePlatformPaths(read: EnvReader): PlatformPaths {
   }
 }
 
-// ── App-paths startup snapshot (§5.2 env-only Config, sync discovery seams) ──
+// ── App-paths startup read ──
 //
-// The sync provider-home / platform-path readers sit on discovery paths, so
-// Effect Config captures their inputs once at each composition root and
-// `appPaths()` exposes that startup-immutable snapshot to synchronous seams.
-//
-// Precedence, per field: (1) the explicitly initialized snapshot, (2) the
-// `process.env` value the seam would have read anyway — kept so every existing
-// env-mutating test stays green with zero edits, (3) the resolver default.
-// Every default derives from the SAME pure resolver the fallback path uses
-// today; there is no second source of truth.
-//
-// `initAppPaths` REPLACES the record wholesale (deterministic re-init so tests
-// can re-init per case, mirroring `Env.layerWithValues` fakes). It is
-// write-once at boot in production: the main isolate initializes from the
-// value the reader already resolved (the documented `WATCHTOWER_CACHE_DIR`
-// override, else `join(dataDir, 'cache')`), the worker initializes from
-// `init.cacheDir`.
-//
-// Tests may still initialize partial records to exercise compatibility
-// fallback behavior; both production roots initialize all fields. Remove the
-// fallback once env-mutating direct-provider tests initialize full snapshots.
-let appPathsSnapshot: Partial<AppPaths> | null = null
-
-/**
- * Boot-time snapshot init. REPLACES the record wholesale. Partial records are
- * retained as a test seam; production roots provide every field.
- *
- * Provider singletons resolve this snapshot lazily when discovery runs, so the
- * registry can be imported before startup without freezing pre-boot values.
- */
-export function initAppPaths(input: { cacheDir: string } & Partial<Omit<AppPaths, 'cacheDir'>>): void {
-  appPathsSnapshot = { ...input }
-}
+// Each composition root reads the path inputs once through Effect Config
+// (`AppConfig.layer` in main, `readAppPathsEffect` for a worker fixture that was
+// not handed main's record). Nothing here keeps a copy: the record lives in the
+// isolate's `AppConfig` and is passed to the seams that need it.
 
 /** Capture all path-related env inputs through Effect Config at a composition
  * root. The root supplies its resolved cache fallback; an explicit
  * WATCHTOWER_CACHE_DIR keeps its existing `??` precedence. */
-export const readAppPathsEffect = Effect.fnUntraced(function* (defaultCacheDir: string): Effect.fn.Return<AppPaths> {
-  const values: Partial<Record<SnapshotEnvVar, string>> = {}
-  for (const name of SNAPSHOT_ENV_VARS) values[name] = yield* readOptionalEnv(name)
-  const suppressCacheWrites = yield* readOptionalEnv('WATCHTOWER_SUPPRESS_CACHE_WRITES')
+export const readAppPathsEffect = (defaultCacheDir: string): Effect.Effect<AppPaths> =>
+  pathsConfig(defaultCacheDir).pipe(Effect.orDie)
 
-  const read: EnvReader = name => values[name as SnapshotEnvVar]
-  return {
-    cacheDir: values['WATCHTOWER_CACHE_DIR'] ?? defaultCacheDir,
-    codexHome: resolveCodexHome(values['CODEX_HOME']),
-    suppressCacheWrites: resolveCursorCacheSuppressWrites(suppressCacheWrites),
-    platform: resolvePlatformPaths(read),
-    overrides: resolveProviderOverrides(read),
-  }
-})
+/** {@link readAppPathsEffect} over this process's environment, empty strings kept (they are real values to the
+ * seams). For a root that was not handed a record: a worker fixture, a test or script opening the engine directly. */
+export const readProcessAppPathsEffect = (defaultCacheDir: string): Effect.Effect<AppPaths> =>
+  readAppPathsEffect(defaultCacheDir).pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ preserveEmptyStrings: true })),
+  )
 
-const readProcessEnv: EnvReader = name => process.env[name]
-
-export function resolveCacheDir(): string {
-  return appPathsSnapshot?.cacheDir ?? process.env['WATCHTOWER_CACHE_DIR'] ?? join(homedir(), '.cache', 'watchtower')
+/** Where the cache lives when neither a root nor `WATCHTOWER_CACHE_DIR` says otherwise. */
+export function defaultCacheDir(): string {
+  return join(homedir(), '.cache', 'watchtower')
 }
 
-/**
- * Reads the startup snapshot. Fields the boot call did not initialize fall back
- * to the same `process.env`-derived value the fallback path uses today, resolved
- * by the same pure resolvers — so an uninitialized isolate behaves
- * byte-identically to the pre-snapshot code.
- */
-export function appPaths(): AppPaths {
-  return {
-    cacheDir: resolveCacheDir(),
-    codexHome: appPathsSnapshot?.codexHome ?? resolveCodexHome(process.env['CODEX_HOME']),
-    suppressCacheWrites:
-      appPathsSnapshot?.suppressCacheWrites ??
-      resolveCursorCacheSuppressWrites(process.env['WATCHTOWER_SUPPRESS_CACHE_WRITES']),
-    platform: appPathsSnapshot?.platform ?? resolvePlatformPaths(readProcessEnv),
-    overrides: appPathsSnapshot?.overrides ?? resolveProviderOverrides(readProcessEnv),
-  }
+// ── Config pieces ──
+//
+// The small `Config` values every config service is composed from. Each one
+// reads its variables from whatever `ConfigProvider` the running fiber has (the
+// main isolate provides one for the whole process), and none of them can fail:
+// an unset variable and a provider that cannot answer both read as `undefined`,
+// which is what the per-variable reads did before they were pieces. Pure
+// resolvers above stay the only place a raw string is interpreted.
+
+/** An optional string variable, raw: `''` survives when the provider keeps empty strings. */
+export function optionalEnvString(name: string): Config.Config<string | undefined> {
+  return Config.String(name).pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+    Config.orElse(() => Config.succeed(undefined)),
+  )
+}
+
+/** An optional secret variable. The value stays wrapped until the one place that sends it. */
+export function optionalEnvSecret(name: string): Config.Config<Redacted.Redacted<string> | undefined> {
+  return Config.Redacted(name).pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+    Config.orElse(() => Config.succeed(undefined)),
+  )
 }
 
 /** Read a scalar env value at the point an owned Effect operation runs. */
-export function readOptionalEnv(name: string): Effect.Effect<string | undefined, never> {
-  return Config.option(Config.String(name)).pipe(
-    Effect.map(Option.getOrUndefined),
-    Effect.orElseSucceed(() => undefined),
+export function readOptionalEnv(name: string): Effect.Effect<string | undefined> {
+  return optionalEnvString(name).pipe(Effect.orDie)
+}
+
+/** Every path-related input of `AppConfig.paths`, resolved through the pure resolvers above. */
+export function pathsConfig(defaultCacheDir: string): Config.Config<AppPaths> {
+  const variables = Object.fromEntries(SNAPSHOT_ENV_VARS.map(name => [name, optionalEnvString(name)])) as Record<
+    SnapshotEnvVar,
+    Config.Config<string | undefined>
+  >
+  return Config.all({
+    values: Config.all(variables),
+    suppressCacheWrites: optionalEnvString('WATCHTOWER_SUPPRESS_CACHE_WRITES'),
+  }).pipe(
+    Config.map(({ values, suppressCacheWrites }) =>
+      appPathsFromEnv(
+        name => (name === 'WATCHTOWER_SUPPRESS_CACHE_WRITES' ? suppressCacheWrites : values[name as SnapshotEnvVar]),
+        defaultCacheDir,
+      ),
+    ),
   )
 }
 
-/** One live `Config` read piped through its pure resolver, so each new
- *  single-variable `Env` field is a single declaration line instead of a
- *  copy-pasted 3-line `Effect.gen`. Multi-variable seams (the gateway key) keep
- *  their own explicit read. */
-function readEnvFieldLive<A>(name: string, resolve: (raw: string | undefined) => A): Effect.Effect<A, never> {
-  return readOptionalEnv(name).pipe(Effect.map(resolve))
-}
-
-const readGatewayKeyLive: Effect.Effect<string | null, never> = Effect.gen(function* () {
-  const primary = yield* readOptionalEnv('AI_GATEWAY_API_KEY')
-  const fallback = yield* readOptionalEnv('VERCEL_OIDC_TOKEN')
-  return resolveGatewayKey(primary, fallback)
-})
-
-const readPricingCacheTtlMsLive = readEnvFieldLive('WATCHTOWER_PRICING_TTL_HOURS', resolvePricingCacheTtlMs)
-
-/**
- * Exactly the two Effect-reachable values. `codexHome` /
- * `cursorCacheSuppressWrites` were carried here in Wave 8 and are removed: their
- * only readers are sync discovery paths, so no `yield* Env` consumer existed
- * and the fields were dead weight. They live in `AppPaths` now.
- *
- * `pricingCacheTtlMs` arrives from the live layer through
- * {@link resolvePricingCacheTtlMs}, so the live default is
- * {@link DEFAULT_PRICING_CACHE_TTL_MS} and not `Infinity`; the two fakes below
- * pin their own value because they bypass the parser on purpose.
- */
-export class Env extends Context.Service<
-  Env,
-  {
-    readonly vercelGatewayApiKey: string | null
-    readonly pricingCacheTtlMs: number
+/** The path record from raw env reads (`''` is a value, `undefined` is unset): the one mapping {@link pathsConfig}
+ * applies, exported so a caller holding a plain env record (a test) resolves it the same way. */
+export function appPathsFromEnv(read: EnvReader, defaultCacheDir: string): AppPaths {
+  return {
+    cacheDir: read('WATCHTOWER_CACHE_DIR') ?? defaultCacheDir,
+    codexHome: resolveCodexHome(read('CODEX_HOME')),
+    suppressCacheWrites: resolveCursorCacheSuppressWrites(read('WATCHTOWER_SUPPRESS_CACHE_WRITES')),
+    platform: resolvePlatformPaths(read),
+    overrides: resolveProviderOverrides(read),
   }
->()('watchtower/env/Env') {
-  static readonly layer: Layer.Layer<Env> = Layer.effect(
-    Env,
-    Effect.gen(function* () {
-      const vercelGatewayApiKey = yield* readGatewayKeyLive
-      const pricingCacheTtlMs = yield* readPricingCacheTtlMsLive
-      return Env.of({ vercelGatewayApiKey, pricingCacheTtlMs })
-    }),
-  )
-
-  static readonly layerWithValues = (values: Env['Service']): Layer.Layer<Env> => Layer.succeed(Env, Env.of(values))
-
-  /**
-   * The gateway-key-only convenience fake, for consumers that never touch the
-   * pricing cache. Its `Infinity` is a hand-pinned value, NOT the default: a
-   * gateway-key consumer does not want expiry semantics either way, and
-   * threading the real default through here would couple this fake to a number
-   * it has no reason to assert on.
-   */
-  static readonly layerWithGatewayKey = (vercelGatewayApiKey: string | null): Layer.Layer<Env> =>
-    Env.layerWithValues({
-      vercelGatewayApiKey,
-      pricingCacheTtlMs: Infinity,
-    })
 }
+
+/** `AI_GATEWAY_API_KEY`, else `VERCEL_OIDC_TOKEN`, trimmed; `null` when neither holds a key. */
+export const gatewayKeyConfig: Config.Config<Redacted.Redacted<string> | null> = Config.all([
+  optionalEnvSecret('AI_GATEWAY_API_KEY'),
+  optionalEnvSecret('VERCEL_OIDC_TOKEN'),
+]).pipe(
+  Config.map(([primary, fallback]) => {
+    const key = resolveGatewayKey(
+      primary === undefined ? undefined : Redacted.value(primary),
+      fallback === undefined ? undefined : Redacted.value(fallback),
+    )
+    return key === null ? null : Redacted.make(key)
+  }),
+)
+
+/** `WATCHTOWER_PRICING_TTL_HOURS` in milliseconds, through {@link resolvePricingCacheTtlMs}. */
+export const pricingCacheTtlConfig: Config.Config<number> = optionalEnvString('WATCHTOWER_PRICING_TTL_HOURS').pipe(
+  Config.map(resolvePricingCacheTtlMs),
+)
+
+/** Credentials read from the environment. */
+export interface AppSecrets {
+  readonly vercelGatewayApiKey: Redacted.Redacted<string> | null
+}
+
+export const secretsConfig: Config.Config<AppSecrets> = Config.all({ vercelGatewayApiKey: gatewayKeyConfig })
+
+/** Behaviour switches read from the environment. */
+export interface FeatureToggles {
+  readonly pricingCacheTtlMs: number
+  /** Development only: where agent drivers record replay transcripts (`WATCHTOWER_DRIVER_TRANSCRIPTS_DIR`). Unset by
+   *  default, and then nothing is recorded. */
+  readonly driverTranscriptsDir?: string | undefined
+}
+
+export const featuresConfig: Config.Config<FeatureToggles> = Config.all({
+  pricingCacheTtlMs: pricingCacheTtlConfig,
+  driverTranscriptsDir: optionalEnvString('WATCHTOWER_DRIVER_TRANSCRIPTS_DIR').pipe(
+    Config.map(value => value?.trim() || undefined),
+  ),
+})

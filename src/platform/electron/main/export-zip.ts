@@ -1,9 +1,11 @@
-import { basename, dirname, join, sep } from 'node:path'
+import { join, sep } from 'node:path'
 
 import AdmZip from 'adm-zip'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as Schema from 'effect/Schema'
+
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 
 export class ExportZipError extends Schema.TaggedError<ExportZipError>()('ExportZipError', {
   cause: Schema.Defect(),
@@ -44,20 +46,6 @@ export const zipExportFolder = Effect.fn('zipExportFolder')(function* (
     try: () => zip.toBuffer(),
     catch: zipError,
   })
-  const targetDirectory = dirname(zipTarget)
-
-  yield* fs.makeDirectory(targetDirectory, { recursive: true }).pipe(Effect.mapError(zipError))
-
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      const temporaryTarget = yield* fs.makeTempFileScoped({
-        directory: targetDirectory,
-        prefix: `${basename(zipTarget)}.`,
-        suffix: '.tmp',
-      })
-      yield* fs.writeFile(temporaryTarget, bytes)
-      yield* fs.rename(temporaryTarget, zipTarget)
-      return zipTarget
-    }),
-  ).pipe(Effect.mapError(zipError))
+  yield* writeFileAtomic(zipTarget, bytes, { makeDirectory: true }).pipe(Effect.mapError(zipError))
+  return zipTarget
 })

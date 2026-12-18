@@ -1,10 +1,10 @@
 import { Check } from 'lucide-react'
 import { type KeyboardEvent, type Ref, useId } from 'react'
 
-import { LoadingRegion } from '@/renderer/components/skeletons'
+import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
-import { cn } from '@/renderer/shared/lib/utils'
+import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { type FavoriteModel, searchFavoriteModels } from './favorites.js'
 import { FavoriteStarButton, ModelSearchField } from './model-list-parts.js'

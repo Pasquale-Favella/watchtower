@@ -1,9 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 
-import { Markdown } from '@/renderer/components/Markdown'
-import { Badge } from '@/renderer/components/ui/badge'
-import { Button } from '@/renderer/components/ui/button'
 import {
   Questionnaire,
   QuestionnaireActions,
@@ -19,19 +16,26 @@ import {
   QuestionnaireProgress,
   QuestionnaireSubmit,
   QuestionnaireTitle,
-} from '@/renderer/components/ui/questionnaire'
-import { cn } from '@/renderer/shared/lib/utils'
+} from '@/renderer/components/blocks/questionnaire'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
+import { Badge } from '@/renderer/components/ui/badge'
+import { Button } from '@/renderer/components/ui/button'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { AgentRequest, AgentRequestDecision } from '@/shared/schemas/execution.js'
 
-import { questionAnswerLabels, questionDecision, type ResponseDeliveryState } from '../request-controls.js'
+import {
+  useQuestionAutoAdvance,
+  useQuestionDigitShortcuts,
+  useQuestionDraft,
+  useQuestionDraftMemory,
+} from './question-form-hooks.js'
+import { questionAnswerLabels, questionDecision, type ResponseDeliveryState } from './request-controls.js'
 import {
   chooseQuestionOption,
   questionCustomAnswer,
   questionProgress,
-  readQuestionDraft,
   setQuestionCustomAnswer,
-} from '../request-drawer-state.js'
-import { useQuestionAutoAdvance, useQuestionDigitShortcuts, useQuestionDraftMemory } from './question-form-hooks.js'
+} from './request-drawer-state.js'
 
 const AUTO_ADVANCE_MS = 200
 
@@ -51,7 +55,7 @@ function answerHint(question: Question): string {
 }
 
 export function QuestionForm({ request, disabled, delivery, onRespond }: QuestionFormProps): React.JSX.Element {
-  const [draft, setDraft] = useState(() => readQuestionDraft(request))
+  const [draft, setDraft] = useQuestionDraft(request)
   const { answers, index } = draft
   const formRef = useRef<HTMLFormElement>(null)
   const submitRef = useRef<HTMLButtonElement>(null)

@@ -2,8 +2,8 @@ import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef } from 'react'
 
-import { pinWindowAtom } from '@/renderer/stores/hooks/use-remote-query'
-import { registry, runtime } from '@/renderer/app/renderer-runtime'
+import { pinWindowAtom } from '@/renderer/platform/hooks/use-remote-query'
+import { registry, runtime } from '@/renderer/platform/renderer-runtime'
 
 import { beaconEventsReadyAtom, subscribeToOrbBeacon } from '@/renderer/orb/beacon-wiring'
 import { BeaconRoleClient } from '@/renderer/orb/beacon-role-client'

@@ -1,18 +1,18 @@
-import { compareValue } from '@/renderer/features/compare/lib'
-import { useCompareStore } from '@/renderer/features/compare/use-compare-store'
-import { Panel } from '@/renderer/components/Panel'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { SegTabs } from '@/renderer/components/SegTabs'
-import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/skeletons'
+import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/blocks/Panel'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
+import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { categoryLabel } from '@/renderer/shared/lib/models'
-import { seriesColorForModel } from '@/renderer/shared/lib/modelSeries'
-import { motionClass } from '@/renderer/shared/lib/motion'
-import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import { cn } from '@/renderer/shared/lib/utils'
-
+import { compareValue } from '@/renderer/features/compare/lib'
+import { useCompareStore } from '@/renderer/features/compare/use-compare-store'
+import { categoryLabel } from '@/renderer/platform/lib/models'
+import { seriesColorForModel } from '@/renderer/platform/lib/modelSeries'
+import { motionClass } from '@/renderer/platform/lib/motion'
+import { remoteData } from '@/renderer/platform/lib/remote'
+import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
 import type {
   CategoryComparison,
   CompareModelStat,
@@ -85,8 +85,14 @@ function CompareRows({
 
 function MetricsCard({ rows, modelA, modelB }: { rows: ComparisonRow[]; modelA: string; modelB: string }) {
   return (
-    <Panel title="Metrics comparison" right="Green = better">
-      <CompareRows rows={rows} modelA={modelA} modelB={modelB} showWinners />
+    <Panel>
+      <PanelHeader>
+        <PanelTitle>Metrics comparison</PanelTitle>
+        <PanelAction>Green = better</PanelAction>
+      </PanelHeader>
+      <PanelContent>
+        <CompareRows rows={rows} modelA={modelA} modelB={modelB} showWinners />
+      </PanelContent>
     </Panel>
   )
 }
@@ -101,40 +107,46 @@ function CategoryCard({
   modelB: string
 }) {
   return (
-    <Panel title="Category head-to-head" right="One-shot rate · edit turns">
-      <div className="mb-2.5 flex items-center gap-3">
-        <span className="text-muted-foreground flex items-center gap-1.5 text-[10.5px]">
-          <span className="size-[8px] rounded-full" style={{ background: seriesColorForModel(modelA) }} />
-          {modelA}
-        </span>
-        <span className="text-muted-foreground flex items-center gap-1.5 text-[10.5px]">
-          <span className="size-[8px] rounded-full" style={{ background: seriesColorForModel(modelB) }} />
-          {modelB}
-        </span>
-      </div>
-      <div className="flex flex-col">
-        {categories.map(category => (
-          <div key={category.category} className="grid grid-cols-[minmax(0,1fr)_170px] items-center gap-x-3 py-[5px]">
-            <span className="text-muted-foreground truncate text-[11.5px]" title={category.category}>
-              {categoryLabel(category.category)}
-            </span>
-            <div className="flex flex-col gap-[3px]">
-              <BarRow
-                rate={category.oneShotRateA}
-                turns={category.editTurnsA}
-                winner={category.winner === 'a'}
-                color={seriesColorForModel(modelA)}
-              />
-              <BarRow
-                rate={category.oneShotRateB}
-                turns={category.editTurnsB}
-                winner={category.winner === 'b'}
-                color={seriesColorForModel(modelB)}
-              />
+    <Panel>
+      <PanelHeader>
+        <PanelTitle>Category head-to-head</PanelTitle>
+        <PanelAction>One-shot rate · edit turns</PanelAction>
+      </PanelHeader>
+      <PanelContent>
+        <div className="mb-2.5 flex items-center gap-3">
+          <span className="text-muted-foreground flex items-center gap-1.5 text-[10.5px]">
+            <span className="size-[8px] rounded-full" style={{ background: seriesColorForModel(modelA) }} />
+            {modelA}
+          </span>
+          <span className="text-muted-foreground flex items-center gap-1.5 text-[10.5px]">
+            <span className="size-[8px] rounded-full" style={{ background: seriesColorForModel(modelB) }} />
+            {modelB}
+          </span>
+        </div>
+        <div className="flex flex-col">
+          {categories.map(category => (
+            <div key={category.category} className="grid grid-cols-[minmax(0,1fr)_170px] items-center gap-x-3 py-[5px]">
+              <span className="text-muted-foreground truncate text-[11.5px]" title={category.category}>
+                {categoryLabel(category.category)}
+              </span>
+              <div className="flex flex-col gap-[3px]">
+                <BarRow
+                  rate={category.oneShotRateA}
+                  turns={category.editTurnsA}
+                  winner={category.winner === 'a'}
+                  color={seriesColorForModel(modelA)}
+                />
+                <BarRow
+                  rate={category.oneShotRateB}
+                  turns={category.editTurnsB}
+                  winner={category.winner === 'b'}
+                  color={seriesColorForModel(modelB)}
+                />
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </PanelContent>
     </Panel>
   )
 }
@@ -165,8 +177,14 @@ function BarRow({
 
 function WorkingStyleCard({ rows, modelA, modelB }: { rows: WorkingStyleRow[]; modelA: string; modelB: string }) {
   return (
-    <Panel title="Working style" right="per turn">
-      <CompareRows rows={rows} modelA={modelA} modelB={modelB} showWinners={false} />
+    <Panel>
+      <PanelHeader>
+        <PanelTitle>Working style</PanelTitle>
+        <PanelAction>per turn</PanelAction>
+      </PanelHeader>
+      <PanelContent>
+        <CompareRows rows={rows} modelA={modelA} modelB={modelB} showWinners={false} />
+      </PanelContent>
     </Panel>
   )
 }
@@ -209,7 +227,8 @@ function ModelPicker({
 }
 
 export function CompareView(): React.JSX.Element {
-  const { payload, error, pair, selectPair, provider, setProvider, detectedProviders } = useCompareStore()
+  const { compare, pair, selectPair, provider, setProvider, detectedProviders } = useCompareStore()
+  const payload = remoteData(compare)
 
   const providerOptions = providerOptionsFromDetected(detectedProviders)
 
@@ -225,20 +244,17 @@ export function CompareView(): React.JSX.Element {
     }
   }
 
-  const models = payload?.models ?? []
-
   return (
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
-          <SegTabs options={providerOptions} value={provider} onChange={setProvider} />
+          <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         </div>
       )}
 
-      {payload === null ? (
-        error ? (
-          <QueryErrorNotice error={error} hasData={false} />
-        ) : (
+      <RemoteBoundary
+        remote={compare}
+        loading={
           <LoadingRegion label="Loading comparison…" className="flex flex-col gap-4">
             <div className="flex items-center justify-center gap-2.5">
               <Skeleton className="h-[26px] w-44 rounded-md" />
@@ -257,57 +273,57 @@ export function CompareView(): React.JSX.Element {
               </SkeletonCard>
             </div>
           </LoadingRegion>
-        )
-      ) : models.length < 2 ? (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <div className="border-border bg-card text-muted-foreground rounded-lg border px-3.5 py-6 text-center text-[12px]">
-            Need at least two models with usage in this range to compare.
-          </div>
-        </>
-      ) : (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <div className="flex items-center justify-center gap-2.5" aria-label="Models being compared">
-            <ModelPicker
-              models={models}
-              value={pair?.modelA ?? null}
-              onChange={next => pick('a', next)}
-              label="First model"
-            />
-            <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">vs</span>
-            <ModelPicker
-              models={models}
-              value={pair?.modelB ?? null}
-              onChange={next => pick('b', next)}
-              label="Second model"
-            />
-          </div>
-
-          {payload.report && (
+        }
+      >
+        {payload =>
+          payload.models.length < 2 ? (
+            <div className="border-border bg-card text-muted-foreground rounded-lg border px-3.5 py-6 text-center text-[12px]">
+              Need at least two models with usage in this range to compare.
+            </div>
+          ) : (
             <>
-              <MetricsCard
-                rows={payload.report.metrics}
-                modelA={payload.report.modelA.displayName}
-                modelB={payload.report.modelB.displayName}
-              />
-
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <CategoryCard
-                  categories={payload.report.categories}
-                  modelA={payload.report.modelA.displayName}
-                  modelB={payload.report.modelB.displayName}
+              <div className="flex items-center justify-center gap-2.5" aria-label="Models being compared">
+                <ModelPicker
+                  models={payload.models}
+                  value={pair?.modelA ?? null}
+                  onChange={next => pick('a', next)}
+                  label="First model"
                 />
-                <WorkingStyleCard
-                  rows={payload.report.workingStyle}
-                  modelA={payload.report.modelA.displayName}
-                  modelB={payload.report.modelB.displayName}
+                <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">vs</span>
+                <ModelPicker
+                  models={payload.models}
+                  value={pair?.modelB ?? null}
+                  onChange={next => pick('b', next)}
+                  label="Second model"
                 />
               </div>
+
+              {payload.report && (
+                <>
+                  <MetricsCard
+                    rows={payload.report.metrics}
+                    modelA={payload.report.modelA.displayName}
+                    modelB={payload.report.modelB.displayName}
+                  />
+
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <CategoryCard
+                      categories={payload.report.categories}
+                      modelA={payload.report.modelA.displayName}
+                      modelB={payload.report.modelB.displayName}
+                    />
+                    <WorkingStyleCard
+                      rows={payload.report.workingStyle}
+                      modelA={payload.report.modelA.displayName}
+                      modelB={payload.report.modelB.displayName}
+                    />
+                  </div>
+                </>
+              )}
             </>
-          )}
-        </>
-      )}
+          )
+        }
+      </RemoteBoundary>
     </div>
   )
 }

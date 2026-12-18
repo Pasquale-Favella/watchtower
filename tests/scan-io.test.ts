@@ -1,87 +1,110 @@
-import { Effect, Exit, Fiber } from 'effect'
+import * as Cause from 'effect/Cause'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { describe, expect, it, vi } from 'vitest'
 
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import { readDirectoryOrEmpty, scanIo } from '../src/infrastructure/ingestion/scan-io.js'
-import { deferred } from './helpers/deferred.js'
+import { makeYieldPoint, readDirectoryOrEmpty, scanIo } from '../src/infrastructure/ingestion/scan-io.js'
+import { describe, expect, it } from './support/effect.js'
+
+const isInterrupted = (exit: Exit.Exit<unknown, unknown>): boolean =>
+  Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
 
 describe('scan native IO ownership', () => {
-  it('does not start a leaf after caller abort', async () => {
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    controller.abort(abort)
-    const operation = vi.fn(async () => 'value')
-    await expect(Effect.runPromise(scanIo(operation, controller.signal))).rejects.toBe(abort)
-    expect(operation).not.toHaveBeenCalled()
-  })
+  it.effect('interrupting a scan blocked in native IO waits for the pending leaf to settle', () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<undefined>()
+      let release!: () => void
+      const pending = new Promise<void>(resolve => {
+        release = resolve
+      })
+      let settled = false
+      const scan = yield* Effect.forkChild(
+        scanIo(async () => {
+          Deferred.doneUnsafe(started, Exit.succeed(undefined))
+          await pending
+          settled = true
+          return 'late value'
+        }),
+      )
+      yield* Deferred.await(started)
 
-  it('drains a pending leaf before caller abort and retains its exact reason', async () => {
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    const started = deferred<undefined>()
-    const released = deferred<undefined>()
-    const settled = vi.fn()
-    const result = Effect.runPromise(
-      scanIo(async () => {
-        started.resolve(undefined)
-        await released.promise
-        settled()
-        return 'late value'
-      }, controller.signal),
-    )
-    const rejection = expect(result).rejects.toBe(abort)
-    await started.promise
-    controller.abort(abort)
-    expect(settled).not.toHaveBeenCalled()
-    released.resolve(undefined)
-    await rejection
-    expect(settled).toHaveBeenCalledOnce()
-  })
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(scan), { startImmediately: true })
+      yield* Effect.yieldNow
+      expect(scan.pollUnsafe()).toBeUndefined()
+      expect(settled).toBe(false)
 
-  it('drains pending native work before fiber interruption finishes', async () => {
-    const started = deferred<undefined>()
-    const released = deferred<undefined>()
-    const settled = vi.fn()
-    const fiber = Effect.runFork(
-      scanIo(async () => {
-        started.resolve(undefined)
-        await released.promise
-        settled()
-        return 'value'
-      }),
-    )
-    await started.promise
-    const interruption = Effect.runFork(Fiber.interrupt(fiber))
-    await Effect.runPromise(Effect.yieldNow)
-    expect(settled).not.toHaveBeenCalled()
-    expect(fiber.pollUnsafe()).toBeUndefined()
-    released.resolve(undefined)
-    await Effect.runPromise(Fiber.join(interruption))
-    expect(settled).toHaveBeenCalledOnce()
-    expect(Exit.isFailure(await Effect.runPromise(Fiber.await(fiber)))).toBe(true)
-  })
+      release()
+      yield* Fiber.join(interruption)
+      expect(settled).toBe(true)
+      expect(isInterrupted(yield* Fiber.await(scan))).toBe(true)
+    }),
+  )
 
-  it('retains native success and error identity', async () => {
-    await expect(Effect.runPromise(scanIo(async () => 42))).resolves.toBe(42)
-    const failure = new Error('native failure')
-    await expect(
-      Effect.runPromise(
+  it.effect('interrupting a scan blocked in abortable native IO aborts the request signal', () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<AbortSignal>()
+      const scan = yield* Effect.forkChild(
+        Effect.tryPromise({
+          try: signal =>
+            new Promise<never>((_resolve, reject) => {
+              Deferred.doneUnsafe(started, Exit.succeed(signal))
+              signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+            }),
+          catch: cause => cause,
+        }),
+      )
+      const signal = yield* Deferred.await(started)
+
+      yield* Fiber.interrupt(scan)
+      expect(signal.aborted).toBe(true)
+      expect(isInterrupted(yield* Fiber.await(scan))).toBe(true)
+    }),
+  )
+
+  it.effect('interrupting a scan in a long CPU loop stops it at a yield point', () =>
+    Effect.gen(function* () {
+      const iterations = 1_000_000
+      const running = yield* Deferred.make<undefined>()
+      let done = 0
+      const scan = yield* Effect.forkChild(
+        Effect.gen(function* () {
+          const yieldPoint = makeYieldPoint()
+          for (let i = 0; i < iterations; i++) {
+            yield* yieldPoint
+            done++
+            if (done === 1) Deferred.doneUnsafe(running, Exit.succeed(undefined))
+          }
+        }),
+      )
+      yield* Deferred.await(running)
+
+      yield* Fiber.interrupt(scan)
+      expect(isInterrupted(yield* Fiber.await(scan))).toBe(true)
+      expect(done).toBeGreaterThan(0)
+      expect(done).toBeLessThan(iterations)
+    }),
+  )
+
+  it.effect('retains native success and error identity', () =>
+    Effect.gen(function* () {
+      expect(yield* scanIo(async () => 42)).toBe(42)
+      const failure = new Error('native failure')
+      const error = yield* Effect.flip(
         scanIo(async () => {
           throw failure
         }),
-      ),
-    ).rejects.toBe(failure)
-  })
+      )
+      expect(error).toBe(failure)
+    }),
+  )
 
-  it('uses an empty directory fallback for read errors and preserves caller aborts', async () => {
-    const missingPath = join(tmpdir(), `watchtower-scan-io-missing-${process.pid}-${Date.now()}`)
-    await expect(Effect.runPromise(readDirectoryOrEmpty(missingPath))).resolves.toEqual([])
-
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    controller.abort(abort)
-    await expect(Effect.runPromise(readDirectoryOrEmpty(missingPath, controller.signal))).rejects.toBe(abort)
-  })
+  it.effect('uses an empty directory fallback for read errors', () =>
+    Effect.gen(function* () {
+      const missingPath = join(tmpdir(), `watchtower-scan-io-missing-${process.pid}`)
+      expect(yield* readDirectoryOrEmpty(missingPath)).toEqual([])
+    }),
+  )
 })

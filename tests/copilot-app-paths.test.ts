@@ -4,12 +4,7 @@ import { dirname, join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import {
-  type AppPaths,
-  appPaths,
-  type PlatformPaths,
-  type ProviderOverrides,
-} from '../src/infrastructure/config/environment.js'
+import type { AppPaths, PlatformPaths, ProviderOverrides } from '../src/infrastructure/config/environment.js'
 import {
   copilot,
   createCopilotProvider,
@@ -18,6 +13,7 @@ import {
   getJetBrainsCopilotRoot,
 } from '../src/infrastructure/provider-adapters/copilot.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
+import { ambientAppPaths } from './support/app-config.js'
 
 // `copilot.ts` seam composition, not the resolver: `overrideFor` /
 // `platformFor` / `resolveProviderOverrides` and the override key list are
@@ -25,10 +21,10 @@ import { discoverProviderSessions } from './fixtures/provider-effects.js'
 // keeps its OWN normalization on top of the snapshot — the `??` chains, the
 // `=== '1'` flag, the `isAbsolute` XDG rejection, the `''`-is-a-value rule.
 //
-// Zero `process.env` mutation: every case builds `{ ...appPaths(), overrides,
+// Zero `process.env` mutation: every case builds `{ ...ambientAppPaths(), overrides,
 // platform }` and passes it as the trailing argument. The two UNTHREADED cases
 // read `process.env` in the ASSERTION (never write it), which is the parity
-// that matters: with nothing threaded, `appPaths()` resolves through the same
+// that matters: with nothing threaded, `ambientAppPaths()` resolves through the same
 // pure resolvers over the ambient env, so the seam still sees the old value.
 
 const NO_PLATFORM: PlatformPaths = {
@@ -39,8 +35,8 @@ const NO_PLATFORM: PlatformPaths = {
 }
 
 /** A snapshot carrying only what the case passes; the rest mirrors production. */
-function pathsOf(overrides: ProviderOverrides = {}, platform: PlatformPaths = appPaths().platform): AppPaths {
-  return { ...appPaths(), overrides, platform }
+function pathsOf(overrides: ProviderOverrides = {}, platform: PlatformPaths = ambientAppPaths().platform): AppPaths {
+  return { ...ambientAppPaths(), overrides, platform }
 }
 
 function makeTempDir(prefix: string): string {
@@ -60,12 +56,12 @@ describe('getCopilotSessionStateDir (WATCHTOWER_COPILOT_SESSION_STATE_DIR seam)'
     )
   })
 
-  it('unthreaded equals the old process.env read', () => {
-    expect(getCopilotSessionStateDir()).toBe(
+  it('the ambient record equals the old process.env read', () => {
+    expect(getCopilotSessionStateDir(undefined, ambientAppPaths())).toBe(
       process.env['WATCHTOWER_COPILOT_SESSION_STATE_DIR'] ?? join(homedir(), '.copilot', 'session-state'),
     )
-    // The override argument still wins with no snapshot threaded.
-    expect(getCopilotSessionStateDir('/arg/state')).toBe('/arg/state')
+    // The override argument still wins over the ambient record.
+    expect(getCopilotSessionStateDir('/arg/state', ambientAppPaths())).toBe('/arg/state')
   })
 
   it('null/unset falls back to the homedir default; "" stays a value (?? parity, no || skip)', () => {
@@ -96,12 +92,11 @@ describe('getAgentTracesDbPath (WATCHTOWER_COPILOT_OTEL_DB + APPDATA seams)', ()
     )
   })
 
-  it('unthreaded equals the same read with the ambient snapshot threaded', () => {
-    // `appPaths()` with no initialized record resolves `overrides` from
+  it('the ambient record resolves the pre-migration process.env read', () => {
+    // `ambientAppPaths()` with no initialized record resolves `overrides` from
     // `process.env`, so this is the pre-migration `process.env[...]` read.
-    expect(getAgentTracesDbPath()).toBe(getAgentTracesDbPath(appPaths()))
     if (process.env['WATCHTOWER_COPILOT_OTEL_DB'] === undefined) {
-      const found = getAgentTracesDbPath()
+      const found = getAgentTracesDbPath(ambientAppPaths())
       expect(found === null || found.endsWith('agent-traces.db')).toBe(true)
     }
   })
@@ -153,10 +148,9 @@ describe('getJetBrainsCopilotRoot (WATCHTOWER_COPILOT_JETBRAINS_DIR + XDG_CONFIG
     )
   })
 
-  it('unthreaded equals the old process.env read', () => {
+  it('the ambient record equals the old process.env read', () => {
     const ambient = process.env['WATCHTOWER_COPILOT_JETBRAINS_DIR']
-    if (ambient) expect(getJetBrainsCopilotRoot()).toBe(ambient)
-    expect(getJetBrainsCopilotRoot()).toBe(getJetBrainsCopilotRoot(undefined, appPaths()))
+    if (ambient) expect(getJetBrainsCopilotRoot(undefined, ambientAppPaths())).toBe(ambient)
   })
 
   it('an absolute XDG_CONFIG_HOME wins, and "" / relative values are still rejected', () => {
@@ -287,7 +281,7 @@ describe('createCopilotProvider (WS / GLOBAL storage + DISABLE_OTEL seams)', () 
 
   it('the module-level singleton is still built with zero arguments', () => {
     // `export const copilot = createCopilotProvider()` at module scope: the
-    // `(paths ?? appPaths())` default is what keeps that working.
+    // `(paths ?? ambientAppPaths())` default is what keeps that working.
     expect(copilot.name).toBe('copilot')
     expect(copilot.durableSources).toBe(true)
     expect(copilot.discoverSessionsEffect).toBeTypeOf('function')

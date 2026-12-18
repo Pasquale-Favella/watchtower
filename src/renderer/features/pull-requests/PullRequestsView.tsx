@@ -2,22 +2,21 @@ import { ChevronRight, GitPullRequest } from 'lucide-react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { useMemo, useState } from 'react'
 
-import { MetricCard } from '@/renderer/features/overview/MetricCard'
-import { payloadSpan, sessionWord, spanLabel, summarizePullRequests } from '@/renderer/features/pull-requests/lib'
-import { usePullRequestsStore } from '@/renderer/features/pull-requests/use-pull-requests-store'
-import { InfoTip } from '@/renderer/components/InfoTip'
-import { Panel } from '@/renderer/components/Panel'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { SegTabs } from '@/renderer/components/SegTabs'
-import { LoadingRegion, SkeletonCard, SkeletonMetricCard, SkeletonRows } from '@/renderer/components/skeletons'
+import { InfoTip } from '@/renderer/components/blocks/InfoTip'
+import { Panel, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/blocks/Panel'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
+import { LoadingRegion, SkeletonCard, SkeletonMetricCard, SkeletonRows } from '@/renderer/components/blocks/skeletons'
 import { Card } from '@/renderer/components/ui/card'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
-import { motionClass } from '@/renderer/shared/lib/motion'
-import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import { cn } from '@/renderer/shared/lib/utils'
-
+import { MetricCard } from '@/renderer/features/overview/public'
+import { payloadSpan, sessionWord, spanLabel, summarizePullRequests } from '@/renderer/features/pull-requests/lib'
+import { usePullRequestsStore } from '@/renderer/features/pull-requests/use-pull-requests-store'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
+import { motionClass } from '@/renderer/platform/lib/motion'
+import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { PullRequestRow, PullRequestsPayload } from '@/shared/schemas/pull-requests.js'
 
 function openPr(event: MouseEvent<HTMLAnchorElement>, url: string, open: (url: string) => void): void {
@@ -300,7 +299,7 @@ function SummaryBento({ payload }: { payload: PullRequestsPayload }) {
 
 export function PullRequestsView(): React.JSX.Element {
   const { formatUsd } = useCurrencyFormatter()
-  const { data: payload, error, provider, setProvider, detectedProviders } = usePullRequestsStore()
+  const { pullRequests, provider, setProvider, detectedProviders } = usePullRequestsStore()
   const [expandedUrl, setExpandedUrl] = useState<string | null>(null)
 
   const providerOptions = providerOptionsFromDetected(detectedProviders)
@@ -309,14 +308,13 @@ export function PullRequestsView(): React.JSX.Element {
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
-          <SegTabs options={providerOptions} value={provider} onChange={setProvider} />
+          <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         </div>
       )}
 
-      {payload === null ? (
-        error ? (
-          <QueryErrorNotice error={error} hasData={false} />
-        ) : (
+      <RemoteBoundary
+        remote={pullRequests}
+        loading={
           <LoadingRegion label="Loading pull requests…" className="flex flex-col gap-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="border-border bg-card rounded-lg border p-4 sm:col-span-2">
@@ -352,55 +350,66 @@ export function PullRequestsView(): React.JSX.Element {
               <SkeletonRows rows={5} className="mt-1 px-3.5" />
             </SkeletonCard>
           </LoadingRegion>
-        )
-      ) : payload.rows.length === 0 ? (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <Panel title="Pull request spend">
-            <p className="text-muted-foreground py-3 text-center text-[11.5px]">
-              PR links are captured as sessions are parsed. Once a session references a pull request, it appears here.
-            </p>
-          </Panel>
-        </>
-      ) : (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <SummaryBento payload={payload} />
-          <Panel title="Pull request spend">
-            <div className="flex items-center justify-between">
-              <div className="text-[11.5px]">
-                <strong className="text-foreground">Attributed pull requests</strong>
-                <span className="text-muted-foreground ml-1.5">Sorted by spend, highest first</span>
-              </div>
-              <span className="text-muted-foreground font-mono text-[11px]">
-                {payload.rows.length.toLocaleString('en-US')} total
-              </span>
-            </div>
+        }
+      >
+        {payload =>
+          payload.rows.length === 0 ? (
+            <Panel>
+              <PanelHeader>
+                <PanelTitle>Pull request spend</PanelTitle>
+              </PanelHeader>
+              <PanelContent>
+                <p className="text-muted-foreground py-3 text-center text-[11.5px]">
+                  PR links are captured as sessions are parsed. Once a session references a pull request, it appears
+                  here.
+                </p>
+              </PanelContent>
+            </Panel>
+          ) : (
+            <>
+              <SummaryBento payload={payload} />
+              <Panel>
+                <PanelHeader>
+                  <PanelTitle>Pull request spend</PanelTitle>
+                </PanelHeader>
+                <PanelContent>
+                  <div className="flex items-center justify-between">
+                    <div className="text-[11.5px]">
+                      <strong className="text-foreground">Attributed pull requests</strong>
+                      <span className="text-muted-foreground ml-1.5">Sorted by spend, highest first</span>
+                    </div>
+                    <span className="text-muted-foreground font-mono text-[11px]">
+                      {payload.rows.length.toLocaleString('en-US')} total
+                    </span>
+                  </div>
 
-            <div className="mt-1" aria-label="Spend by pull request">
-              {payload.rows.map(pr => (
-                <PrRowView
-                  key={pr.url}
-                  pr={pr}
-                  expanded={expandedUrl === pr.url}
-                  onToggle={() => setExpandedUrl(current => (current === pr.url ? null : pr.url))}
-                />
-              ))}
-            </div>
+                  <div className="mt-1" aria-label="Spend by pull request">
+                    {payload.rows.map(pr => (
+                      <PrRowView
+                        key={pr.url}
+                        pr={pr}
+                        expanded={expandedUrl === pr.url}
+                        onToggle={() => setExpandedUrl(current => (current === pr.url ? null : pr.url))}
+                      />
+                    ))}
+                  </div>
 
-            <p className="border-border text-muted-foreground mt-2.5 border-t pt-2 text-[10.5px] leading-relaxed">
-              Costs are attributed turn by turn, so every row adds up without double counting.
-              {payload.subagentSessions > 0 &&
-                ` ${payload.subagentSessions.toLocaleString('en-US')} subagent ${payload.subagentSessions === 1 ? 'run is' : 'runs are'} included in the PR where the work happened.`}
-            </p>
-            {payload.unattributedCost > 0 && (
-              <p className="text-muted-foreground mt-1 text-[10.5px]">
-                Not tied to a specific PR: {formatUsd(payload.unattributedCost)}
-              </p>
-            )}
-          </Panel>
-        </>
-      )}
+                  <p className="border-border text-muted-foreground mt-2.5 border-t pt-2 text-[10.5px] leading-relaxed">
+                    Costs are attributed turn by turn, so every row adds up without double counting.
+                    {payload.subagentSessions > 0 &&
+                      ` ${payload.subagentSessions.toLocaleString('en-US')} subagent ${payload.subagentSessions === 1 ? 'run is' : 'runs are'} included in the PR where the work happened.`}
+                  </p>
+                  {payload.unattributedCost > 0 && (
+                    <p className="text-muted-foreground mt-1 text-[10.5px]">
+                      Not tied to a specific PR: {formatUsd(payload.unattributedCost)}
+                    </p>
+                  )}
+                </PanelContent>
+              </Panel>
+            </>
+          )
+        }
+      </RemoteBoundary>
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { type Remote, remoteData } from '@/renderer/platform/lib/remote.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
@@ -33,9 +34,30 @@ export type CatalogView =
   | { readonly kind: 'listed'; readonly models: readonly ModelChoice[] }
   | { readonly kind: 'session'; readonly models: readonly ModelChoice[] }
 
+/** The inspection of one connection as the picker reads it: a refresh keeps the last facts, a failed one as stale. */
+export type ConnectionInspectionRemote = Remote<WorkspaceConnectionInspection>
+
+/** One connection's inspection, and whether an inspection of it is running (its first one, a refresh or a retry). */
+export interface ConnectionReading {
+  readonly inspection: ConnectionInspectionRemote
+  readonly pending: boolean
+}
+
+/**
+ * A caller-held inspection (one carrying session facts) shown in place of the connection's own: the own read still
+ * says whether a refresh runs, and its failure reads as a failed refresh behind the caller's facts.
+ */
+export function withCallerInspection(
+  own: ConnectionInspectionRemote,
+  inspection: WorkspaceConnectionInspection | null,
+): ConnectionInspectionRemote {
+  if (inspection === null) return own
+  if (own._tag === 'Ready') return { ...own, data: inspection }
+  return { _tag: 'Ready', data: inspection, refreshing: false, staleError: own._tag === 'Failed' ? own.error : null }
+}
+
 export interface CatalogInput {
-  readonly inspection: WorkspaceConnectionInspection | null
-  readonly failed: boolean
+  readonly inspection: ConnectionInspectionRemote
   /** Models observed from the Conversation's native session, when the parent has them. */
   readonly sessionModels?: readonly ModelChoice[] | undefined
 }
@@ -43,7 +65,7 @@ export interface CatalogInput {
 /** A connection-scoped list is authoritative. Session-scoped or unknown catalogs list only observed models. */
 export function catalogView(input: CatalogInput): CatalogView {
   const observed = input.sessionModels ?? []
-  const inspection = input.inspection
+  const inspection = remoteData(input.inspection)
   if (inspection) {
     const { models } = inspection.capabilities
     if (models.state === 'connection-scoped') return { kind: 'listed', models: models.items }
@@ -51,7 +73,7 @@ export function catalogView(input: CatalogInput): CatalogView {
     return { kind: 'session', models: models.state === 'session-scoped' ? models.items : [] }
   }
   if (observed.length > 0) return { kind: 'session', models: observed }
-  return { kind: input.failed ? 'failed' : 'loading' }
+  return { kind: input.inspection._tag === 'Failed' ? 'failed' : 'loading' }
 }
 
 /** Models a selection can be checked against, or null while the catalog is unknown. */
@@ -92,31 +114,27 @@ export function effortTitleFor(options: readonly EffortChoice[] | null): 'Effort
 }
 
 /** Rail status from the picker's own inspection state. Detection alone reports the agent as ready. A
- *  signed-out agent is unavailable and an agent whose sign-in could not be verified needs attention. */
-export function connectionStatus(reading: {
-  readonly inspection: WorkspaceConnectionInspection | null
-  readonly pending: boolean
-  readonly failed: boolean
-}): CoachHarnessRow['status'] {
-  if (reading.pending && !reading.inspection) return 'pending'
-  if (reading.failed) return 'error'
-  const inspection = reading.inspection
+ *  signed-out agent is unavailable; an agent whose sign-in could not be verified, or whose last refresh failed, needs
+ *  attention. */
+export function connectionStatus(reading: ConnectionReading): CoachHarnessRow['status'] {
+  const inspection = remoteData(reading.inspection)
+  if (reading.pending && !inspection) return 'pending'
+  if (reading.inspection._tag === 'Failed') return 'error'
   if (!inspection) return 'ready'
   if (inspection.authentication === 'unauthenticated') return 'error'
   if (inspection.statusMessage || inspection.protocol.state !== 'initialized') return 'warning'
-  return 'ready'
+  return reading.inspection._tag === 'Ready' && reading.inspection.staleError !== null ? 'warning' : 'ready'
 }
 
-/** What the rail and model list say about an agent: its account when signed in, otherwise what to do. */
-export function connectionDetail(reading: {
-  readonly inspection: WorkspaceConnectionInspection | null
-  readonly pending: boolean
-  readonly failed: boolean
-}): string | null {
-  if (reading.pending && !reading.inspection) return 'Checking…'
-  if (reading.failed) return 'Could not be checked. Try again.'
-  const inspection = reading.inspection
+/** What the rail and model list say about an agent: its account when signed in, otherwise what to do. A failed refresh
+ *  keeps the last facts and says so. */
+export function connectionDetail(reading: ConnectionReading): string | null {
+  const inspection = remoteData(reading.inspection)
+  if (reading.pending && !inspection) return 'Checking…'
+  if (reading.inspection._tag === 'Failed') return 'Could not be checked. Try again.'
   if (!inspection) return null
+  if (reading.inspection._tag === 'Ready' && reading.inspection.staleError !== null)
+    return `Refresh failed: ${reading.inspection.staleError.message}`
   if (inspection.statusMessage) return inspection.statusMessage
   const account = [inspection.account?.label, inspection.account?.email].filter(Boolean).join(' · ')
   return account || null

@@ -1,7 +1,7 @@
 import { type ComponentProps, type ReactElement, type ReactNode, useState } from 'react'
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
+import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { WorkspaceCheckout } from '@/shared/schemas/workspace.js'
 

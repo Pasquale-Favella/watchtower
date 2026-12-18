@@ -35,7 +35,7 @@ vi.mock('../src/infrastructure/ingestion/fs-utils.js', async importOriginal => {
 
 import { readFile, writeFile } from 'node:fs/promises'
 
-import { appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { flushCodexCacheEffect } from '../src/infrastructure/ingestion/codex-cache.js'
 import {
   captureScanPricing,
@@ -46,16 +46,19 @@ import {
 import { createCodexProvider } from '../src/infrastructure/provider-adapters/codex.js'
 import type { ParsedProviderCall, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { appConfigWithPaths } from './support/app-config.js'
 
 const MODEL = 'codex-captured-pricing-model'
 
 let root = ''
-let priorCacheDir = ''
+
+/** `AppConfig` whose cache dir is this case's temp dir, so the Codex result cache never touches the real one. */
+function tempCacheConfig() {
+  return appConfigWithPaths({ cacheDir: join(root, 'cache') })
+}
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'watchtower-codex-captured-pricing-'))
-  priorCacheDir = appPaths().cacheDir
-  initAppPaths({ cacheDir: join(root, 'cache') })
   hooks.pauseNextRead = false
   hooks.onReadStarted = undefined
   hooks.releaseRead = undefined
@@ -68,7 +71,6 @@ afterEach(() => {
   setPriceOverrides({})
   setModelAliases({})
   setLocalModelSavings({})
-  initAppPaths({ cacheDir: priorCacheDir })
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -119,11 +121,14 @@ async function collect(parser: AsyncGenerator<ParsedProviderCall>): Promise<Pars
 }
 
 async function collectNative(parser: {
-  parseStream?: () => Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem>
+  parseStream?: () => Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem | AppConfig>
 }): Promise<ParsedProviderCall[]> {
   if (!parser.parseStream) throw new Error('Codex parser did not expose its native stream')
   const calls = await Effect.runPromise(
-    Stream.runCollect(parser.parseStream()).pipe(Effect.provide(NodeFileSystem.layer)),
+    Stream.runCollect(parser.parseStream()).pipe(
+      Effect.provide(tempCacheConfig()),
+      Effect.provide(NodeFileSystem.layer),
+    ),
   )
   return [...calls]
 }
@@ -140,6 +145,7 @@ describe('Codex captured scan pricing', () => {
         createCodexProvider('/unused').createSessionParser(source(path, 'codex-scan-context'), new Set(), undefined, {
           pricing,
         }),
+        tempCacheConfig(),
       ),
     )
     expect(calls).toHaveLength(1)
@@ -157,6 +163,7 @@ describe('Codex captured scan pricing', () => {
     const provider = createCodexProvider('/unused')
     const firstParser = providerParserIterator(
       provider.createSessionParser(source(firstPath, 'codex-first'), new Set()),
+      tempCacheConfig(),
     )
     hooks.pauseNextRead = true
     let started!: () => void
@@ -179,15 +186,26 @@ describe('Codex captured scan pricing', () => {
     const nextPricing = captureScanPricing()
     const nextExpected = nextPricing.calculateCost(MODEL, 8, 5, 0, 2, 0)
     const nextCalls = await collect(
-      providerParserIterator(provider.createSessionParser(source(nextPath, 'codex-next'), new Set())),
+      providerParserIterator(
+        provider.createSessionParser(source(nextPath, 'codex-next'), new Set()),
+        tempCacheConfig(),
+      ),
     )
     expect(nextCalls).toHaveLength(1)
     expect(nextCalls[0]?.costUSD).toBe(nextExpected)
     expect(nextCalls[0]?.costUSD).not.toBe(firstExpected)
 
-    await Effect.runPromise(Effect.scoped(flushCodexCacheEffect(undefined)).pipe(Effect.provide(NodeFileSystem.layer)))
+    await Effect.runPromise(
+      Effect.scoped(flushCodexCacheEffect()).pipe(
+        Effect.provide(tempCacheConfig()),
+        Effect.provide(NodeFileSystem.layer),
+      ),
+    )
     const warmCalls = await collect(
-      providerParserIterator(provider.createSessionParser(source(firstPath, 'codex-first'), new Set())),
+      providerParserIterator(
+        provider.createSessionParser(source(firstPath, 'codex-first'), new Set()),
+        tempCacheConfig(),
+      ),
     )
     expect(warmCalls).toEqual(firstCalls)
   })
@@ -235,7 +253,10 @@ describe('Codex captured scan pricing', () => {
 
     const provider = createCodexProvider('/unused')
     const full = await collect(
-      providerParserIterator(provider.createSessionParser(source(path, 'codex-native-partial'), new Set())),
+      providerParserIterator(
+        provider.createSessionParser(source(path, 'codex-native-partial'), new Set()),
+        tempCacheConfig(),
+      ),
     )
     expect(full).toHaveLength(2)
 
@@ -243,7 +264,10 @@ describe('Codex captured scan pricing', () => {
     const parser = provider.createSessionParser(source(path, 'codex-native-partial'), seen)
     if (!parser.parseStream) throw new Error('Codex parser did not expose its native stream')
     await Effect.runPromise(
-      Stream.runCollect(parser.parseStream().pipe(Stream.take(1))).pipe(Effect.provide(NodeFileSystem.layer)),
+      Stream.runCollect(parser.parseStream().pipe(Stream.take(1))).pipe(
+        Effect.provide(tempCacheConfig()),
+        Effect.provide(NodeFileSystem.layer),
+      ),
     )
     expect(seen.size).toBe(1)
   })

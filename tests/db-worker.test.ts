@@ -1,19 +1,35 @@
 import { strict as assert } from 'node:assert'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import * as Cause from 'effect/Cause'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import type * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
+import * as Queue from 'effect/Queue'
 import * as Schedule from 'effect/Schedule'
 import * as TestClock from 'effect/testing/TestClock'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
+import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
+import { runScan, ScanAbortedError, type ScanMetadata } from '../src/infrastructure/ingestion/scan.js'
+import {
+  OperationalLog,
+  type OperationalLogSink,
+  SCAN_DURATION_COUNTER,
+} from '../src/infrastructure/logging/operational-log.js'
+import {
+  type EngineOverrides,
+  type EngineRuntime,
+  openEngineRuntime,
+} from '../src/infrastructure/runtime/engine-runtime.js'
 import {
   DB_WORKER_REQUEST_CAPACITY,
   DbWorkerClient,
@@ -25,25 +41,22 @@ import {
 } from '../src/platform/electron/workers/client.js'
 import { DbWorkerContext } from '../src/platform/electron/workers/context.js'
 import type { DbWorkerEvent } from '../src/platform/electron/workers/protocol.js'
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { OverviewScope } from '../src/shared/schemas/overview.js'
 import {
-  OperationalLog,
-  type OperationalLogSink,
-  SCAN_DURATION_COUNTER,
-} from '../src/infrastructure/logging/operational-log.js'
-import { HttpFetch } from '../src/infrastructure/ingestion/fetch-utils.js'
-import { runScan, ScanAbortedError, type ScanMetadata } from '../src/infrastructure/ingestion/scan.js'
-import {
-  openEngineRuntime,
-  type EngineOverrides,
-  type EngineRuntime,
-} from '../src/infrastructure/runtime/engine-runtime.js'
-import {
+  addAliasCall,
   type ControlledCall,
+  type ControlledDbWorker,
   type ControlledTransport,
   type ControlledWorker,
+  currencyGetCall,
   makeControlledDbWorker,
+  makeScopedControlledDbWorker,
+  overviewCall,
+  scanAbortCall,
+  scanStartCall,
 } from './db-worker-transport-helper.js'
+import { appConfigWithValues } from './support/app-config.js'
+import { it as effectIt, observeSleeps, type SleepObserver } from './support/effect.js'
 
 function tempDataDir(): string {
   return mkdtempSync(join(tmpdir(), 'watchtower-dbworker-'))
@@ -62,6 +75,11 @@ function okFetch(body: unknown): typeof fetch {
       status: 200,
       headers: { 'content-type': 'application/json' },
     })) as typeof fetch
+}
+
+/** A non-2xx answer: never a transient fetch error, so pricing falls back to the snapshot without a retry. */
+function statusFetch(status: number): typeof fetch {
+  return (async () => new Response(null, { status })) as typeof fetch
 }
 
 function throwingFetch(message = 'offline'): typeof fetch {
@@ -103,6 +121,23 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
         dir = ''
       }
     }
+  })
+
+  it('traces each request in an rpc.worker server span filed at debug by the worker tracer', async () => {
+    dir = tempDataDir()
+    const init = { dbPath: join(dir, 'ledger.db'), dataDir: dir, cacheDir: join(dir, 'cache') }
+    const spans: Array<Record<string, unknown>> = []
+    const sink: OperationalLogSink = {
+      emit: (level, event, fields) => {
+        if (event === 'effect.span') spans.push({ level, ...fields })
+      },
+    }
+    runtime = openEngineRuntime(init.dbPath, sink)
+    ctx = new DbWorkerContext(init, event => events.push(event), { runtime })
+    await ctx.dispatch('currency:list', [])
+    expect(spans.filter(span => span['op'] === 'rpc.worker.currency:list')).toEqual([
+      expect.objectContaining({ level: 'debug', kind: 'server' }),
+    ])
   })
 
   it('reports an unscanned status on a fresh ledger', async () => {
@@ -224,7 +259,9 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
   })
 
   it('emits oplog scan lifecycle records over the host channel (#128)', async () => {
-    const c = open()
+    // The scan refreshes pricing over HTTP; this test asserts the record shape, not pricing, so the fetch fails fast
+    // instead of reaching the network.
+    const c = openWith(HttpFetch.layerWithFetch(throwingFetch()))
     // Scoped to a provider that matches nothing, the same idiom
     // `lifetimeOptions()` already uses below. This test asserts the SHAPE of the
     // lifecycle records over the host channel, not any count, so real provider
@@ -520,9 +557,7 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
     const closing = c.close().then(() => {
       closeFinished = true
     })
-    await vi.waitFor(() =>
-      expect((c as unknown as { activeScan: { aborted: boolean } }).activeScan?.aborted).toBe(true),
-    )
+    await vi.waitFor(() => expect((c as unknown as { closed: boolean }).closed).toBe(true))
 
     expect(closeFinished).toBe(false)
     finishScan(new ScanAbortedError({ message: 'scan aborted' }))
@@ -713,8 +748,35 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     return { sink, records }
   }
 
-  function testEnv(): ReturnType<typeof Env.layerWithValues> {
-    return Env.layerWithValues({
+  // Pin the pricing cache to an empty temp dir: a developer's real
+  // `~/.cache/watchtower` pricing cache would otherwise decide whether the scan
+  // reaches the network, so these cases behaved differently on CI.
+  const originalCacheDir = process.env['WATCHTOWER_CACHE_DIR']
+  let pricingCacheDir = ''
+
+  beforeEach(() => {
+    pricingCacheDir = mkdtempSync(join(tmpdir(), 'watchtower-scan-duration-'))
+    process.env['WATCHTOWER_CACHE_DIR'] = pricingCacheDir
+  })
+
+  afterEach(() => {
+    if (originalCacheDir === undefined) delete process.env['WATCHTOWER_CACHE_DIR']
+    else process.env['WATCHTOWER_CACHE_DIR'] = originalCacheDir
+    removeTempDir(pricingCacheDir, 'watchtower-scan-duration-')
+    pricingCacheDir = ''
+  })
+
+  /**
+   * A 503 is a real answer, not a transient fetch error, so the pricing load
+   * falls back to the snapshot at once. A thrown fetch would be retried on the
+   * TestClock schedule, which these cases never advance.
+   */
+  function scanFetchLayer(): Layer.Layer<HttpFetch> {
+    return HttpFetch.layerWithFetch(statusFetch(503))
+  }
+
+  function testEnv(): ReturnType<typeof appConfigWithValues> {
+    return appConfigWithValues({
       vercelGatewayApiKey: null,
       pricingCacheTtlMs: Infinity,
     })
@@ -731,17 +793,26 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     program: Effect.Effect<
       ScanMetadata,
       ScanAbortedError | Error,
-      FileSystem.FileSystem | HttpFetch | Env | OperationalLog
+      FileSystem.FileSystem | HttpFetch | AppConfig | OperationalLog
     >,
     sink: OperationalLogSink,
   ): Effect.Effect<ScanMetadata, ScanAbortedError | Error> {
     return program.pipe(
-      Effect.provide(HttpFetch.layerWithFetch(throwingFetch())),
+      Effect.provide(scanFetchLayer()),
       Effect.provide(testEnv()),
       Effect.provide(OperationalLog.layerWithSink(sink)),
       Effect.provide(TestClock.layer()),
       Effect.provide(NodeFileSystem.layer),
     )
+  }
+
+  /** Starts the scan, lets it reach its first asynchronous step, then interrupts it. */
+  function interruptStartedScan<A, E>(program: Effect.Effect<A, E>): Effect.Effect<Exit.Exit<A, E>> {
+    return Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(program, { startImmediately: true })
+      yield* Fiber.interrupt(fiber)
+      return yield* Fiber.await(fiber)
+    })
   }
 
   function expectDurationFiled(records: SinkRecord[], outcome: 'success' | 'aborted' | 'failed'): void {
@@ -769,26 +840,25 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     expectDurationFiled(records, 'success')
   })
 
-  it('files aborted with outcome label via fake sink (abort flag + onDelta seam)', async () => {
+  it('files aborted with outcome label via fake sink when the scan fiber is interrupted', async () => {
     const { sink, records } = makeFakeSink()
     const program = provideScanLayers(
-      runScan(lifetimeOptions(), undefined, { isAborted: () => true }, () => Effect.void),
+      runScan(lifetimeOptions(), undefined, () => Effect.void),
       sink,
     )
-    const error = await Effect.runPromise(program.pipe(Effect.flip))
-    expect(error).toBeInstanceOf(ScanAbortedError)
-    expect((error as ScanAbortedError)._tag).toBe('ScanAbortedError')
-    expect((error as Error).message).toBe('scan aborted')
-    expect((error as Error).name).toBe('ScanAbortedError')
+    const exit = await Effect.runPromise(interruptStartedScan(program))
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     expectDurationFiled(records, 'aborted')
   })
 
   it('files failed with outcome label when the scan dies (defect stays in Cause)', async () => {
     const { sink, records } = makeFakeSink()
-    // Omit Env on purpose: `loadPricingEffect` dies with missing-service defect.
-    // `onExit` still files `failed` (defects are read for the label, never converted).
+    // Omit AppConfig on purpose: `loadPricingEffect` dies with a missing-service defect (the seeded cache file
+    // makes that happen even where the TTL is read lazily). `onExit` still files `failed` (defects are read for the
+    // label, never converted).
+    writeFileSync(join(pricingCacheDir, 'litellm-pricing.json'), JSON.stringify({ timestamp: 0, data: {} }))
     const program = runScan(lifetimeOptions()).pipe(
-      Effect.provide(HttpFetch.layerWithFetch(throwingFetch())),
+      Effect.provide(scanFetchLayer()),
       Effect.provide(OperationalLog.layerWithSink(sink)),
       Effect.provide(TestClock.layer()),
       Effect.provide(NodeFileSystem.layer),
@@ -808,19 +878,18 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     await expect(Effect.runPromise(okProgram)).resolves.toMatchObject({ aborted: false })
 
     const abortProgram = provideScanLayers(
-      runScan(lifetimeOptions(), undefined, { isAborted: () => true }, () => Effect.void),
+      runScan(lifetimeOptions(), undefined, () => Effect.void),
       throwing,
     )
-    const error = await Effect.runPromise(abortProgram.pipe(Effect.flip))
-    expect(error).toBeInstanceOf(ScanAbortedError)
-    expect((error as Error).message).toBe('scan aborted')
+    const exit = await Effect.runPromise(interruptStartedScan(abortProgram))
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
   })
 })
 
 type Responder = (transport: ControlledTransport, call: ControlledCall, index: number) => void
 
 const echoResponder: Responder = (transport, call, index) => {
-  transport.resolveCall(index, { op: call.operation, args: call.args })
+  transport.resolveCall(index, { tag: call.tag, payload: call.payload })
 }
 
 function makeClient(responder: Responder = echoResponder, onFake?: (fake: ControlledWorker) => void) {
@@ -837,12 +906,9 @@ describe('DbWorkerClient logical transport behavior', () => {
   it('resolves concurrent requests to the right caller', async () => {
     const { client, transports } = makeClient()
     await startClient(client, transports[0]!)
-    const [a, b] = await Promise.all([
-      client.request('overview:query', { period: 'today' }),
-      client.request('currency:get'),
-    ])
-    expect(a).toEqual({ op: 'overview:query', args: [{ period: 'today' }] })
-    expect(b).toEqual({ op: 'currency:get', args: [] })
+    const [a, b] = await Promise.all([client.call(overviewCall('today')), client.call(currencyGetCall)])
+    expect(a).toEqual({ tag: 'overview:query', payload: { scope: { period: 'today' } } })
+    expect(b).toEqual({ tag: 'currency:get', payload: undefined })
     await client.terminate()
   })
 
@@ -851,7 +917,7 @@ describe('DbWorkerClient logical transport behavior', () => {
       transport.rejectCall(index, new Error('boom'))
     })
     await startClient(client, transports[0]!)
-    await expect(client.request('models:addAlias', ['', ''])).rejects.toThrow('boom')
+    await expect(client.call(addAliasCall(''))).rejects.toThrow('boom')
     await client.terminate()
   })
 
@@ -871,7 +937,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     const spawn = vi.fn()
     const { client, fakes, transports } = makeClient(
       (transport, call, index) => {
-        if (call.operation === 'overview:query') return
+        if (call.tag === 'overview:query') return
         echoResponder(transport, call, index)
       },
       () => {
@@ -880,7 +946,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     )
     expect(spawn).toHaveBeenCalledTimes(1)
     await startClient(client, transports[0]!)
-    const pending = client.request('overview:query', {})
+    const pending = client.call(overviewCall())
     fakes[0]!.emit('exit', 1)
     await expect(pending).rejects.toThrow(/exited unexpectedly/)
     // Backoff (Wave 7 §4.4): the first post-ready crash respawns fast
@@ -888,7 +954,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2), { timeout: 5000 })
     // The respawned worker serves new requests once it is ready.
     transports[1]!.resolveReady()
-    await expect(client.request('currency:get')).resolves.toEqual({ op: 'currency:get', args: [] })
+    await expect(client.call(currencyGetCall)).resolves.toEqual({ tag: 'currency:get', payload: undefined })
     await client.terminate()
   })
 
@@ -901,7 +967,7 @@ describe('DbWorkerClient logical transport behavior', () => {
   it('notifies replacement readiness once without replaying a possibly committed write', async () => {
     let committed = 0
     const { client, fakes, transports } = makeClient((transport, call, index) => {
-      if (call.operation === 'models:addAlias') committed += 1
+      if (call.tag === 'models:addAlias') committed += 1
       else transport.resolveCall(index, committed)
     })
     const replaced = vi.fn()
@@ -910,7 +976,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     client.onReplaced(removed)()
     await startClient(client, transports[0]!)
     expect(replaced).not.toHaveBeenCalled()
-    const write = client.request('models:addAlias', 'raw', 'known')
+    const write = client.call(addAliasCall('raw'))
     await vi.waitFor(() => expect(committed).toBe(1))
     fakes[0]!.emit('exit', 1)
     await expect(write).rejects.toThrow('exited unexpectedly')
@@ -920,7 +986,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     await client.ready
     expect(replaced).toHaveBeenCalledTimes(1)
     expect(removed).not.toHaveBeenCalled()
-    await expect(client.request('currency:get')).resolves.toBe(1)
+    await expect(client.call(currencyGetCall)).resolves.toBe(1)
     expect(committed).toBe(1)
     await client.terminate()
   })
@@ -932,7 +998,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     })
     transports[0]!.rejectReady(new Error('cannot open ledger.db'))
     await expect(client.ready).rejects.toThrow('cannot open ledger.db')
-    const pending = client.request('overview:query', {})
+    const pending = client.call(overviewCall())
     fakes[0]!.emit('exit', 1)
     await expect(pending).rejects.toThrow('cannot open ledger.db')
     // No hot loop: a worker that never lived is not recreated.
@@ -965,7 +1031,7 @@ describe('DbWorkerClient logical transport behavior', () => {
       const ready = becameReady
         ? Promise.resolve()
         : expect(client.ready).rejects.toThrow('The database worker failed.')
-      const pending = expect(client.request('overview:query', {})).rejects.toThrow('The database worker failed.')
+      const pending = expect(client.call(overviewCall())).rejects.toThrow('The database worker failed.')
       expect(() => worker.emit('error', Object.create(null))).not.toThrow()
       await Promise.all([ready, pending])
       worker.emit('exit', 1)
@@ -978,8 +1044,8 @@ describe('DbWorkerClient logical transport behavior', () => {
   it('coalesces identical concurrent reads into one execution', async () => {
     const { client, transports } = makeClient()
     await startClient(client, transports[0]!)
-    const first = client.request('overview:query', { period: 'today' })
-    const second = client.request('overview:query', { period: 'today' })
+    const first = client.call(overviewCall('today'))
+    const second = client.call(overviewCall('today'))
     expect(second).toBe(first)
     const [a, b] = await Promise.all([first, second])
     expect(transports[0]!.calls).toHaveLength(1)
@@ -991,28 +1057,28 @@ describe('DbWorkerClient logical transport behavior', () => {
     const { client, transports } = makeClient(() => {})
     const transport = transports[0]!
     await startClient(client, transport)
-    const sharedRead = client.request('overview:query', { period: 'today' })
+    const sharedRead = client.call(overviewCall('today'))
     const observer = Effect.runFork(Effect.tryPromise({ try: () => sharedRead, catch: cause => cause }))
     await Effect.runPromise(Fiber.interrupt(observer))
     const writes = Array.from({ length: DB_WORKER_REQUEST_CAPACITY - 1 }, (_, index) =>
-      client.request('models:addAlias', [`alias-${index}`]),
+      client.call(addAliasCall(`alias-${index}`)),
     )
     await vi.waitFor(() => expect(transport.calls).toHaveLength(DB_WORKER_REQUEST_CAPACITY))
 
-    expect(client.request('overview:query', { period: 'today' })).toBe(sharedRead)
-    await expect(client.request('models:addAlias', ['over-capacity'])).rejects.toThrow(
+    expect(client.call(overviewCall('today'))).toBe(sharedRead)
+    await expect(client.call(addAliasCall('over-capacity'))).rejects.toThrow(
       'too many outstanding database worker requests',
     )
     expect(transport.calls).toHaveLength(DB_WORKER_REQUEST_CAPACITY)
 
     transport.resolveCall(0, 'shared result')
     await expect(sharedRead).resolves.toBe('shared result')
-    const afterSuccess = client.request('models:addAlias', ['after-success'])
+    const afterSuccess = client.call(addAliasCall('after-success'))
     await vi.waitFor(() => expect(transport.calls).toHaveLength(DB_WORKER_REQUEST_CAPACITY + 1))
 
     transport.rejectCall(1, new Error('write failed'))
     await expect(writes[0]).rejects.toThrow('write failed')
-    const afterError = client.request('models:addAlias', ['after-error'])
+    const afterError = client.call(addAliasCall('after-error'))
     await vi.waitFor(() => expect(transport.calls).toHaveLength(DB_WORKER_REQUEST_CAPACITY + 2))
 
     for (let index = 2; index < transport.calls.length; index++) transport.resolveCall(index, null)
@@ -1025,18 +1091,18 @@ describe('DbWorkerClient logical transport behavior', () => {
     const transport = transports[0]!
     await startClient(client, transport)
     const requests = Array.from({ length: DB_WORKER_REQUEST_CAPACITY }, (_, index) =>
-      client.request('models:addAlias', [`alias-${index}`]),
+      client.call(addAliasCall(`alias-${index}`)),
     )
     await vi.waitFor(() => expect(transport.calls).toHaveLength(DB_WORKER_REQUEST_CAPACITY))
 
-    const firstAbort = client.request('scan:abort')
-    const secondAbort = client.request('scan:abort')
+    const firstAbort = client.call(scanAbortCall)
+    const secondAbort = client.call(scanAbortCall)
     await vi.waitFor(() => expect(transport.calls).toHaveLength(DB_WORKER_REQUEST_CAPACITY + 1))
-    expect(transport.calls.filter(request => request.operation === 'scan:abort')).toHaveLength(1)
-    const abortIndex = transport.calls.findIndex(request => request.operation === 'scan:abort')
+    expect(transport.calls.filter(request => request.tag === 'scan:abort')).toHaveLength(1)
+    const abortIndex = transport.calls.findIndex(request => request.tag === 'scan:abort')
     transport.resolveCall(abortIndex, null)
     await expect(Promise.all([firstAbort, secondAbort])).resolves.toEqual([null, null])
-    await expect(client.request('models:addAlias', ['still-full'])).rejects.toThrow(
+    await expect(client.call(addAliasCall('still-full'))).rejects.toThrow(
       'too many outstanding database worker requests',
     )
 
@@ -1047,7 +1113,7 @@ describe('DbWorkerClient logical transport behavior', () => {
 
   it('bounds requests waiting behind recovery and releases them after replacement readiness', async () => {
     const { client, fakes, transports } = makeClient((transport, call, index) => {
-      if (call.operation !== 'scan:abort') echoResponder(transport, call, index)
+      if (call.tag !== 'scan:abort') echoResponder(transport, call, index)
     })
     const retiringWorker = fakes[0]!
     const retiringTransport = transports[0]!
@@ -1057,13 +1123,13 @@ describe('DbWorkerClient logical transport behavior', () => {
     let finishTermination!: (exitCode: number) => void
     const termination = new Promise<number>(resolve => (finishTermination = resolve))
     const terminate = vi.spyOn(retiringWorker, 'terminate').mockReturnValue(termination)
-    const abort = Effect.runPromise(client.scanAbortEffect([], 1, 5_000)).catch(() => undefined)
+    const abort = Effect.runPromise(client.scanAbortEffect(1, 5_000)).catch(() => undefined)
     await vi.waitFor(() => expect(terminate).toHaveBeenCalledTimes(1))
 
     const queued = Array.from({ length: DB_WORKER_REQUEST_CAPACITY }, (_, index) =>
-      client.request('models:addAlias', [`queued-${index}`]),
+      client.call(addAliasCall(`queued-${index}`)),
     )
-    await expect(client.request('models:addAlias', ['over-capacity'])).rejects.toThrow(
+    await expect(client.call(addAliasCall('over-capacity'))).rejects.toThrow(
       'too many outstanding database worker requests',
     )
     expect(retiringTransport.calls).toHaveLength(1)
@@ -1083,14 +1149,14 @@ describe('DbWorkerClient logical transport behavior', () => {
     const transport = transports[0]!
     await startClient(client, transport)
     const requests = Array.from({ length: DB_WORKER_REQUEST_CAPACITY }, (_, index) =>
-      client.request('models:addAlias', [`alias-${index}`]),
+      client.call(addAliasCall(`alias-${index}`)),
     )
     await vi.waitFor(() => expect(transport.calls).toHaveLength(DB_WORKER_REQUEST_CAPACITY))
     const settled = Promise.all(requests.map(request => request.catch(error => error)))
 
     const closing = client.shutdown(0)
     await vi.waitFor(() => expect(transport.calls).toHaveLength(DB_WORKER_REQUEST_CAPACITY + 1))
-    expect(transport.calls.at(-1)).toMatchObject({ operation: 'shutdown', args: [] })
+    expect(transport.calls.at(-1)).toMatchObject({ tag: 'worker:shutdown' })
     transport.resolveCall(DB_WORKER_REQUEST_CAPACITY, null)
     await closing
     const failures = await settled
@@ -1104,9 +1170,9 @@ describe('DbWorkerClient logical transport behavior', () => {
     })
     const transport = transports[0]!
     await startClient(client, transport)
-    await expect(client.request('models:addAlias', ['first'])).rejects.toThrow('send failed')
-    const next = client.request('models:addAlias', ['second'])
-    await expect(next).resolves.toEqual({ op: 'models:addAlias', args: [['second']] })
+    await expect(client.call(addAliasCall('first'))).rejects.toThrow('send failed')
+    const next = client.call(addAliasCall('second'))
+    await expect(next).resolves.toEqual({ tag: 'models:addAlias', payload: { model: 'second', aliasOf: 'target' } })
     await client.terminate()
   })
 
@@ -1114,24 +1180,23 @@ describe('DbWorkerClient logical transport behavior', () => {
     const { client, transports } = makeClient(() => {})
     const transport = transports[0]!
     await startClient(client, transport)
-    const args = { period: 'today' }
-    const first = client.request('overview:query', args)
-    expect(client.request('overview:query', args)).toBe(first)
+    const first = client.call(overviewCall('today'))
+    expect(client.call(overviewCall('today'))).toBe(first)
     await vi.waitFor(() => expect(transport.calls).toHaveLength(1))
     transport.emitEvent({ event: 'config:changed' })
     transport.emitEvent({ event: 'store:changed', metadata: {} })
     transport.resolveCall(0, 'stale snapshot')
     await vi.waitFor(() => expect(transport.calls).toHaveLength(2))
-    expect(client.request('overview:query', args)).toBe(first)
+    expect(client.call(overviewCall('today'))).toBe(first)
 
     transport.emitEvent({ event: 'config:changed' })
     transport.resolveCall(1, 'also stale')
     await vi.waitFor(() => expect(transport.calls).toHaveLength(3))
-    expect(client.request('overview:query', args)).toBe(first)
+    expect(client.call(overviewCall('today'))).toBe(first)
 
     transport.resolveCall(2, 'current snapshot')
     await expect(first).resolves.toBe('current snapshot')
-    expect(transport.calls.map(call => call.operation)).toEqual(['overview:query', 'overview:query', 'overview:query'])
+    expect(transport.calls.map(call => call.tag)).toEqual(['overview:query', 'overview:query', 'overview:query'])
     await client.terminate()
   })
 
@@ -1139,7 +1204,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     const { client, transports } = makeClient(() => {})
     const transport = transports[0]!
     await startClient(client, transport)
-    const pending = client.request('overview:query', { period: 'today' })
+    const pending = client.call(overviewCall('today'))
     await vi.waitFor(() => expect(transport.calls).toHaveLength(1))
     transport.emitEvent({ event: 'ledger:reset' })
     transport.resolveCall(0, { source: 'before-clear' })
@@ -1150,19 +1215,19 @@ describe('DbWorkerClient logical transport behavior', () => {
     await client.terminate()
   })
 
-  it('retries with the original cloned query args after the caller mutates them', async () => {
+  it('retries with the original cloned query payload after the caller mutates it', async () => {
     const { client, transports } = makeClient(() => {})
     const transport = transports[0]!
     await startClient(client, transport)
-    const args = { period: 'today' }
-    const pending = client.request('overview:query', args)
+    const scope: OverviewScope = { period: 'today' }
+    const pending = client.call(overviewCall(scope))
     await vi.waitFor(() => expect(transport.calls).toHaveLength(1))
-    args.period = 'week'
+    scope.period = 'week'
     transport.emitEvent({ event: 'config:changed' })
     transport.resolveCall(0, 'stale')
     await vi.waitFor(() => expect(transport.calls).toHaveLength(2))
 
-    expect(transport.calls[1]!.args).toEqual([{ period: 'today' }])
+    expect(transport.calls[1]!.payload).toEqual({ scope: { period: 'today' } })
     transport.resolveCall(1, 'current')
     await expect(pending).resolves.toBe('current')
     await client.terminate()
@@ -1172,7 +1237,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     const { client, transports } = makeClient(() => {})
     const transport = transports[0]!
     await startClient(client, transport)
-    const pending = client.request('overview:query', { period: 'today' })
+    const pending = client.call(overviewCall('today'))
     await vi.waitFor(() => expect(transport.calls).toHaveLength(1))
     transport.emitEvent({ event: 'config:changed' })
     transport.rejectCall(0, new Error('read failed'))
@@ -1185,7 +1250,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     const { client, transports } = makeClient(() => {})
     const transport = transports[0]!
     await startClient(client, transport)
-    const pending = client.request('overview:query', { period: 'today' })
+    const pending = client.call(overviewCall('today'))
     await vi.waitFor(() => expect(transport.calls).toHaveLength(1))
     transport.emitEvent({ event: 'config:changed' })
 
@@ -1193,7 +1258,7 @@ describe('DbWorkerClient logical transport behavior', () => {
     await vi.waitFor(() => expect(transport.calls).toHaveLength(2))
     transport.resolveCall(0, 'stale snapshot')
     await expect(pending).rejects.toThrow('data worker shut down')
-    expect(transport.calls.map(call => call.operation)).toEqual(['overview:query', 'shutdown'])
+    expect(transport.calls.map(call => call.tag)).toEqual(['overview:query', 'worker:shutdown'])
     transport.resolveCall(1, null)
     await closing
   })
@@ -1202,29 +1267,29 @@ describe('DbWorkerClient logical transport behavior', () => {
     const { client, transports } = makeClient(() => {})
     transports[0]!.resolveReady()
     await client.ready
-    const abort = Effect.runPromise(client.scanAbortEffect([], 1, 5_000)).catch(() => undefined)
+    const abort = Effect.runPromise(client.scanAbortEffect(1, 5_000)).catch(() => undefined)
     await vi.waitFor(() => expect(transports).toHaveLength(2))
 
-    const queuedRead = client.request('overview:query', { period: 'today' })
+    const queuedRead = client.call(overviewCall('today'))
     const closing = client.shutdown()
     transports[1]!.resolveReady()
     await abort
     await vi.waitFor(() => expect(transports[1]!.calls).toHaveLength(1))
-    expect(transports[1]!.calls).toMatchObject([{ operation: 'shutdown', args: [] }])
+    expect(transports[1]!.calls).toMatchObject([{ tag: 'worker:shutdown' }])
     transports[1]!.resolveCall(0, null)
 
     await expect(queuedRead).rejects.toThrow('data worker shut down')
     await closing
   })
 
-  it('does not coalesce distinct args or writes', async () => {
+  it('does not coalesce distinct payloads or writes', async () => {
     const { client, transports } = makeClient()
     await startClient(client, transports[0]!)
     await Promise.all([
-      client.request('overview:query', { period: 'today' }),
-      client.request('overview:query', { period: 'week' }),
-      client.request('scan:start'),
-      client.request('scan:start'),
+      client.call(overviewCall('today')),
+      client.call(overviewCall('week')),
+      client.call(scanStartCall),
+      client.call(scanStartCall),
     ])
     expect(transports[0]!.calls).toHaveLength(4)
     await client.terminate()
@@ -1237,8 +1302,8 @@ describe('DbWorkerClient logical transport behavior', () => {
     await vi.waitFor(() => expect(transports[0]!.calls).toHaveLength(1))
     transports[0]!.resolveCall(0, null)
     await closing
-    expect(transports[0]!.calls[0]).toMatchObject({ operation: 'shutdown', args: [] })
-    await expect(client.request('currency:get')).rejects.toThrow(/shut down|unavailable/)
+    expect(transports[0]!.calls[0]).toMatchObject({ tag: 'worker:shutdown' })
+    await expect(client.call(currencyGetCall)).rejects.toThrow(/shut down|unavailable/)
   })
 })
 
@@ -1251,7 +1316,7 @@ describe('DbWorkerClient shutdown deadline (Effect Clock, §5.1)', () => {
     transports[0]!.resolveReady()
     await client.ready
     const terminateSpy = vi.spyOn(worker, 'terminate')
-    const pending = client.request('currency:get')
+    const pending = client.call(currencyGetCall)
     const rejected = expect(pending).rejects.toThrow('data worker shut down')
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -1262,12 +1327,12 @@ describe('DbWorkerClient shutdown deadline (Effect Clock, §5.1)', () => {
     )
     await rejected
     // The in-flight read went out first; the graceful close op follows it.
-    expect(transports[0]!.calls).toContainEqual(expect.objectContaining({ operation: 'shutdown', args: [] }))
+    expect(transports[0]!.calls).toContainEqual(expect.objectContaining({ tag: 'worker:shutdown' }))
     expect(terminateSpy).toHaveBeenCalledTimes(1)
     // The Promise entry point stays idempotent on top: no second terminate.
     await client.shutdown()
     expect(terminateSpy).toHaveBeenCalledTimes(1)
-    await expect(client.request('currency:get')).rejects.toThrow(/shut down|unavailable/)
+    await expect(client.call(currencyGetCall)).rejects.toThrow(/shut down|unavailable/)
   })
 
   it('a graceful ack wins the deadline without advancing the clock', async () => {
@@ -1280,7 +1345,7 @@ describe('DbWorkerClient shutdown deadline (Effect Clock, §5.1)', () => {
     await vi.waitFor(() => expect(transports[0]!.calls).toHaveLength(1))
     transports[0]!.resolveCall(0, null)
     await shutdown
-    expect(transports[0]!.calls[0]).toMatchObject({ operation: 'shutdown', args: [] })
+    expect(transports[0]!.calls[0]).toMatchObject({ tag: 'worker:shutdown' })
     expect(terminateSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -1310,37 +1375,6 @@ describe('DbWorkerClient crash-respawn backoff (Wave 7 §4.4, TestClock)', () =>
     expect(nextRespawnAttempt(7, now + RESPAWN_BACKOFF_RESET_AFTER_MS + 1, now)).toBe(1)
     // Exactly at the boundary still counts — reset needs MORE than quiet.
     expect(nextRespawnAttempt(7, now + RESPAWN_BACKOFF_RESET_AFTER_MS, now)).toBe(8)
-  })
-
-  it('uses Effect Clock time when deciding whether to reset the crash streak', async () => {
-    const { client, fakes, transports } = makeClient()
-    const worker = fakes[0]
-    if (!worker) throw new Error('initial fake worker was not created')
-    transports[0]!.resolveReady()
-    await client.ready
-    let countAtResetDeadline = 0
-
-    try {
-      await Effect.runPromise(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(1_000_000)
-          const firstCrash = yield* Effect.forkChild(client.respawnAfterExitEffect('1'))
-          yield* TestClock.adjust(1_200)
-          yield* Fiber.join(firstCrash)
-          transports[1]?.resolveReady()
-
-          yield* TestClock.adjust(RESPAWN_BACKOFF_RESET_AFTER_MS + 1)
-          const recoveredCrash = yield* Effect.forkChild(client.respawnAfterExitEffect('1'))
-          yield* TestClock.adjust(1_200)
-          countAtResetDeadline = fakes.length
-          yield* TestClock.adjust(1_300)
-          yield* Fiber.join(recoveredCrash)
-        }).pipe(Effect.provide(TestClock.layer())),
-      )
-      expect(countAtResetDeadline).toBe(3)
-    } finally {
-      await client.terminate()
-    }
   })
 
   it.each(['shutdown', 'terminate'] as const)(
@@ -1420,65 +1454,127 @@ describe('DbWorkerClient crash-respawn backoff (Wave 7 §4.4, TestClock)', () =>
     expect(capped).toBeGreaterThanOrEqual(RESPAWN_BACKOFF_CAP_MS * 0.8)
     expect(capped).toBeLessThanOrEqual(RESPAWN_BACKOFF_CAP_MS * 1.2)
   })
+})
 
-  it('sleeps on the TestClock: no respawn before 0.8x nominal, respawned by 1.2x', async () => {
-    const { client, fakes, transports } = makeClient()
-    transports[0]!.resolveReady()
-    await client.ready
-    // Attempt 1: nominal 1s → hold at 799ms, released by 1200ms.
-    const before = await Effect.runPromise(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.respawnAfterCrashEffect(1, '1'))
-        yield* TestClock.adjust(799)
-        const count = yield* Effect.sync(() => fakes.length)
-        yield* TestClock.adjust(401)
-        yield* Fiber.join(fiber)
-        return count
-      }).pipe(Effect.provide(TestClock.layer())),
-    )
-    expect(before).toBe(1)
-    expect(fakes.length).toBe(2)
-    await client.terminate()
+/** Records each crash-respawn delay the default backoff draws, so a test can
+ * await that exact sleep on the TestClock and check its band. */
+const recordRespawnDelays = Effect.gen(function* () {
+  const delays = yield* Queue.unbounded<number>()
+  const respawnDelay = (attempt: number) =>
+    respawnBackoffDelayForAttempt(attempt).pipe(Effect.tap(delay => Queue.offer(delays, Duration.toMillis(delay))))
+  return { delays, respawnDelay }
+})
+
+const nominalRespawnDelay = (attempt: number): number =>
+  Math.min(RESPAWN_BACKOFF_BASE_MS * 2 ** (attempt - 1), RESPAWN_BACKOFF_CAP_MS)
+
+/** Crash the live worker and return the backoff it waits, once that sleep is registered. */
+const crashAndAwaitBackoff = (
+  worker: ControlledWorker,
+  delays: Queue.Queue<number>,
+  sleeps: SleepObserver,
+): Effect.Effect<number> =>
+  Effect.gen(function* () {
+    worker.emit('exit', 1)
+    const delay = yield* Queue.take(delays)
+    yield* sleeps.awaitSleep(delay)
+    return delay
   })
 
-  it('backs a deep streak off toward the cap band on the TestClock', async () => {
-    const { client, fakes, transports } = makeClient()
-    transports[0]!.resolveReady()
-    await client.ready
-    // Attempt 5: nominal 16s → hold at 12.799s, released by 19.2s.
-    const before = await Effect.runPromise(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.respawnAfterCrashEffect(5, '1'))
-        yield* TestClock.adjust(12_799)
-        const count = yield* Effect.sync(() => fakes.length)
-        yield* TestClock.adjust(6_401)
-        yield* Fiber.join(fiber)
-        return count
-      }).pipe(Effect.provide(TestClock.layer())),
-    )
-    expect(before).toBe(1)
-    expect(fakes.length).toBe(2)
-    await client.terminate()
+/** Release the backoff, then make the respawned worker ready and wait until it serves. */
+const respawnReady = (fake: ControlledDbWorker, delay: number): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const spawned = fake.workers.length
+    yield* TestClock.adjust(delay)
+    yield* Effect.promise(() => vi.waitFor(() => expect(fake.workers).toHaveLength(spawned + 1)))
+    const replaced = new Promise<void>(resolve => fake.client.onReplaced(resolve))
+    fake.transports[spawned]!.resolveReady()
+    yield* Effect.promise(() => replaced)
   })
 
-  it('skips the respawn when torn down during the backoff window', async () => {
-    const spawn = vi.fn()
-    const { client, transports } = makeClient(echoResponder, () => {
-      spawn()
-    })
-    transports[0]!.resolveReady()
-    await client.ready
-    await Effect.runPromise(
+describe('DbWorkerClient crash-respawn on the supervisor (TestClock)', () => {
+  effectIt.effect(
+    'sleeps on the TestClock: no respawn before the drawn delay, which lands within 0.8x–1.2x nominal',
+    () =>
+      observeSleeps(sleeps =>
+        Effect.gen(function* () {
+          const { delays, respawnDelay } = yield* recordRespawnDelays
+          const fake = yield* makeScopedControlledDbWorker(echoResponder, undefined, { respawnDelay })
+          fake.transports[0]!.resolveReady()
+          yield* Effect.promise(() => fake.client.ready)
+
+          const delay = yield* crashAndAwaitBackoff(fake.workers[0]!, delays, sleeps)
+          expect(delay).toBeGreaterThanOrEqual(nominalRespawnDelay(1) * 0.8)
+          expect(delay).toBeLessThanOrEqual(nominalRespawnDelay(1) * 1.2)
+          yield* TestClock.adjust(delay - 1)
+          expect(fake.workers).toHaveLength(1)
+          yield* respawnReady(fake, 1)
+          expect(fake.workers).toHaveLength(2)
+        }),
+      ),
+  )
+
+  effectIt.effect('backs a deep streak off toward the cap band on the TestClock', () =>
+    observeSleeps(sleeps =>
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(client.respawnAfterCrashEffect(1, '1'))
+        const { delays, respawnDelay } = yield* recordRespawnDelays
+        const fake = yield* makeScopedControlledDbWorker(echoResponder, undefined, { respawnDelay })
+        fake.transports[0]!.resolveReady()
+        yield* Effect.promise(() => fake.client.ready)
+        // Four rapid crashes build the streak; the fifth waits attempt 5's backoff.
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          const delay = yield* crashAndAwaitBackoff(fake.workers.at(-1)!, delays, sleeps)
+          yield* respawnReady(fake, delay)
+        }
+        const delay = yield* crashAndAwaitBackoff(fake.workers.at(-1)!, delays, sleeps)
+        // Attempt 5: nominal 16s, so the draw lands in 12.8s–19.2s.
+        expect(delay).toBeGreaterThanOrEqual(nominalRespawnDelay(5) * 0.8)
+        expect(delay).toBeLessThanOrEqual(nominalRespawnDelay(5) * 1.2)
+        yield* TestClock.adjust(delay - 1)
+        expect(fake.workers).toHaveLength(5)
+        yield* respawnReady(fake, 1)
+        expect(fake.workers).toHaveLength(6)
+      }),
+    ),
+  )
+
+  effectIt.effect('uses Effect Clock time when deciding whether to reset the crash streak', () =>
+    observeSleeps(sleeps =>
+      Effect.gen(function* () {
+        const { delays, respawnDelay } = yield* recordRespawnDelays
+        yield* TestClock.setTime(1_000_000)
+        const fake = yield* makeScopedControlledDbWorker(echoResponder, undefined, { respawnDelay })
+        fake.transports[0]!.resolveReady()
+        yield* Effect.promise(() => fake.client.ready)
+
+        yield* respawnReady(fake, yield* crashAndAwaitBackoff(fake.workers[0]!, delays, sleeps))
+        // Sustained health past the reset window on the TestClock: the next
+        // crash counts as attempt 1 again (attempt 2 would wait 1.6s–2.4s).
+        yield* TestClock.adjust(RESPAWN_BACKOFF_RESET_AFTER_MS + 1)
+        const delay = yield* crashAndAwaitBackoff(fake.workers[1]!, delays, sleeps)
+        expect(delay).toBeLessThanOrEqual(nominalRespawnDelay(1) * 1.2)
+        yield* respawnReady(fake, delay)
+        expect(fake.workers).toHaveLength(3)
+      }),
+    ),
+  )
+
+  effectIt.effect('skips the respawn when torn down during the backoff window', () =>
+    observeSleeps(sleeps =>
+      Effect.gen(function* () {
+        const { delays, respawnDelay } = yield* recordRespawnDelays
+        const fake = yield* makeScopedControlledDbWorker(echoResponder, undefined, { respawnDelay })
+        fake.transports[0]!.resolveReady()
+        yield* Effect.promise(() => fake.client.ready)
+
+        yield* crashAndAwaitBackoff(fake.workers[0]!, delays, sleeps)
         yield* TestClock.adjust(100)
-        yield* Effect.tryPromise({ try: () => client.shutdown(), catch: cause => cause })
-        yield* TestClock.adjust(5_000)
-        yield* Fiber.join(fiber)
-      }).pipe(Effect.provide(TestClock.layer())),
-    )
-    expect(spawn).toHaveBeenCalledTimes(1)
-  })
+        yield* fake.client.shutdownEffect()
+        yield* TestClock.adjust(40_000)
+        expect(fake.workers).toHaveLength(1)
+      }),
+    ),
+  )
 })
 
 describe('DbWorkerContext cadence jitter (Wave 7 §4.4)', () => {

@@ -1,11 +1,13 @@
 import * as Effect from 'effect/Effect'
+import * as Stream from 'effect/Stream'
 import { homedir } from 'os'
 import { join } from 'path'
 
+import type { DateRange } from '@/core/domain/observations/types.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { getShortModelName } from '@/infrastructure/pricing/models.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import {
   createSqliteSessionParser,
   discoverSqliteSessionsEffect,
@@ -40,7 +42,7 @@ const toolNameMap: Record<string, string> = {
   patch: 'Patch',
 }
 
-function getDataDir(dataDir?: string, paths?: AppPaths): string {
+function getDataDir(dataDir: string | undefined, paths: AppPaths): string {
   // Test seam: createOpenCodeProvider(tmpDir) points at a base dir that still
   // gets the 'opencode' subdirectory appended, preserving existing fixtures
   // (tmpDir/opencode/opencode*.db and tmpDir/opencode/storage/...).
@@ -65,7 +67,7 @@ function getDataDir(dataDir?: string, paths?: AppPaths): string {
 /// Exported as OpenCode's own declaration of which schema generations it may be
 /// read as — the seam ADR 0006 wants checkable, so a test can assert the list
 /// without reading this file as text.
-export function getSqliteConfig(dataDir?: string, paths?: AppPaths): SqliteProviderConfig {
+export function getSqliteConfig(dataDir: string | undefined, paths: AppPaths): SqliteProviderConfig {
   return {
     providerName: 'opencode',
     displayName: 'OpenCode',
@@ -88,13 +90,13 @@ export function getSqliteConfig(dataDir?: string, paths?: AppPaths): SqliteProvi
   }
 }
 
-export function createOpenCodeProvider(dataDir?: string, paths?: AppPaths): Provider {
-  const sqliteConfig = getSqliteConfig(dataDir, paths)
-  const resolvedDataDir = getDataDir(dataDir, paths)
-  const discoverEffect = (context?: ProviderScanContext) =>
+export function createOpenCodeProvider(dataDir?: string, paths?: AppPaths): Provider<AppConfig> {
+  const resolvedPaths = resolveAppPaths(paths)
+  const discoverEffect = () =>
     Effect.gen(function* () {
-      const fileSessions = yield* discoverOpenCodeFileSessionsEffect(resolvedDataDir, 'opencode', context)
-      const sqliteSessions = yield* discoverSqliteSessionsEffect(sqliteConfig, context)
+      const resolved = yield* resolvedPaths
+      const fileSessions = yield* discoverOpenCodeFileSessionsEffect(getDataDir(dataDir, resolved), 'opencode')
+      const sqliteSessions = yield* discoverSqliteSessionsEffect(getSqliteConfig(dataDir, resolved))
       return [...fileSessions, ...sqliteSessions]
     })
 
@@ -120,12 +122,12 @@ export function createOpenCodeProvider(dataDir?: string, paths?: AppPaths): Prov
     // Both the legacy JSON store (storage/session/*.json) and the SQLite DB
     // (opencode*.db) live under this one data dir, resolved via OPENCODE_DATA_DIR
     // or XDG_DATA_HOME the same way discoverSessions does.
-    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
-      return Effect.succeed([{ path: resolvedDataDir, label: 'data' }])
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error, AppConfig> {
+      return Effect.map(resolvedPaths, resolved => [{ path: getDataDir(dataDir, resolved), label: 'data' }])
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext) {
-      return discoverEffect(context)
+    discoverSessionsEffect() {
+      return discoverEffect()
     },
 
     createSessionParser(
@@ -133,16 +135,36 @@ export function createOpenCodeProvider(dataDir?: string, paths?: AppPaths): Prov
       seenKeys: Set<string>,
       _dateRange?: DateRange,
       context?: ProviderScanContext,
-    ): SessionParser {
+    ): SessionParser<AppConfig> {
       const pricing = context?.pricing ?? captureScanPricing(paths)
-      if (source.path.endsWith('.json')) {
-        return createOpenCodeFileSessionParser(source, seenKeys, resolvedDataDir, 'opencode', pricing, context)
+      const json = source.path.endsWith('.json')
+      // The data dir and the sqlite config come from the record, read when the
+      // parse runs; `paths` also threads to the shared reader's verbose gate.
+      return {
+        parseStream: onUnparsedCall =>
+          Stream.unwrap(
+            Effect.map(resolvedPaths, resolved =>
+              (json
+                ? createOpenCodeFileSessionParser(
+                    source,
+                    seenKeys,
+                    getDataDir(dataDir, resolved),
+                    'opencode',
+                    pricing,
+                    context,
+                  )
+                : createSqliteSessionParser(
+                    source,
+                    seenKeys,
+                    getSqliteConfig(dataDir, resolved),
+                    resolved,
+                    pricing,
+                    context,
+                  )
+              ).parseStream(onUnparsedCall),
+            ),
+          ),
       }
-      // `paths` threads straight through to the shared reader's verbose gate:
-      // one trailing seam slot, no second override argument. A caller that
-      // omitted it (`kilo-code.ts`) resolves `appPaths()` there instead — the
-      // same lookup, at the reader rather than at the root.
-      return createSqliteSessionParser(source, seenKeys, sqliteConfig, paths, pricing, context)
     },
   }
 }

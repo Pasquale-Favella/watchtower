@@ -5,6 +5,7 @@ import type { Dirent, Stats } from 'fs'
 import { readdir, stat } from 'fs/promises'
 import { join } from 'path'
 
+import type { AppConfig } from '@/infrastructure/config/app-config.js'
 import { getClaudeConfigDirsEffect } from '@/infrastructure/provider-adapters/claude.js'
 
 export interface SettingsInfo {
@@ -28,7 +29,7 @@ export interface SettingsInfoFileSystem {
 
 export interface SettingsInfoDependencies {
   readonly fileSystem?: SettingsInfoFileSystem
-  readonly getClaudeConfigDirs?: () => Effect.Effect<string[], Error>
+  readonly getClaudeConfigDirs?: () => Effect.Effect<string[], Error, AppConfig>
 }
 
 const nativeFileSystem: SettingsInfoFileSystem = { readdir, stat }
@@ -76,7 +77,7 @@ export const settingsInfoEffect = Effect.fnUntraced(function* (
   dataDir: string,
   cacheDir: string,
   dependencies: SettingsInfoDependencies = {},
-): Effect.fn.Return<SettingsInfo> {
+): Effect.fn.Return<SettingsInfo, never, AppConfig> {
   const fileSystem = dependencies.fileSystem ?? nativeFileSystem
   const claudeDirs = yield* Effect.result((dependencies.getClaudeConfigDirs ?? (() => getClaudeConfigDirsEffect()))())
   const dbStat = yield* Effect.result(statEffect(join(dataDir, 'ledger.db'), fileSystem))

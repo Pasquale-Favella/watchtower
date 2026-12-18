@@ -159,14 +159,26 @@ describe('db-worker SQL ownership', () => {
       { runtime },
     )
     activeOwner.read = () => (worker as unknown as { activeScan: unknown }).activeScan
+    let scanStarted = false
     vi.spyOn(
       worker as unknown as { performScan: (...args: never[]) => Effect.Effect<ScanMetadata, unknown> },
       'performScan',
-    ).mockReturnValue(Effect.uninterruptible(Effect.tryPromise({ try: () => scanResult, catch: cause => cause })))
+    ).mockReturnValue(
+      Effect.uninterruptible(
+        Effect.tryPromise({
+          try: () => {
+            scanStarted = true
+            return scanResult
+          },
+          catch: cause => cause,
+        }),
+      ),
+    )
 
     try {
       const request = worker.dispatch('scan:start', [])
-      await vi.waitFor(() => expect((worker as unknown as { activeScan: unknown }).activeScan).not.toBeNull())
+      // The scan fiber is forked on admission and starts on the next tick.
+      await vi.waitFor(() => expect(scanStarted).toBe(true))
       const closing = worker.close()
       await Promise.resolve()
       expect(driver.counts.finalizers).toBe(0)

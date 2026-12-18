@@ -124,9 +124,14 @@ export const ProjectProvisionerLive = Layer.effect(
       const branch = configuredBranch.exitCode === 0 ? configuredBranch.stdout.trim() || 'main' : 'main'
       const result = yield* setupGit(['init', '--quiet', `--initial-branch=${branch}`])
       if (result.exitCode !== 0) return yield* fail('init-failed')
-      yield* fs
-        .writeFileString(path.join(target, 'README.md'), `# ${name}\n`, { flag: 'wx' })
-        .pipe(Effect.catch(error => (error.reason._tag === 'AlreadyExists' ? Effect.void : fail('init-failed'))))
+      yield* fs.writeFileString(path.join(target, 'README.md'), `# ${name}\n`, { flag: 'wx' }).pipe(
+        Effect.catchReason(
+          'PlatformError',
+          'AlreadyExists',
+          () => Effect.void,
+          () => fail('init-failed'),
+        ),
+      )
       const added = yield* setupGit(['add', 'README.md'])
       if (added.exitCode !== 0) return yield* fail('init-failed')
       const commit = yield* Effect.result(setupGit(['commit', '-m', 'Initial commit']))

@@ -1,13 +1,13 @@
 import { ChevronRightIcon, MessageCircleQuestionIcon, ShieldQuestionIcon } from 'lucide-react'
 
-import { Markdown } from '@/renderer/components/Markdown'
-import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
-import type { ConversationRequestOutcome, ConversationTurnBlock } from '../conversation-view.js'
-import { questionAnswerLabels, requestLabel } from '../request-controls.js'
-import { RequestToolDetails } from '../request-tool-details.js'
+import type { ConversationRequestOutcome, ConversationTurnBlock } from '../conversation/conversation-view.js'
+import { questionAnswerLabels, requestLabel } from '../requests/request-controls.js'
+import { RequestToolDetails } from '../requests/request-tool-details.js'
 
 type RequestBlock = Extract<ConversationTurnBlock, { readonly kind: 'request' }>
 

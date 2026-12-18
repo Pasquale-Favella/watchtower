@@ -1,5 +1,7 @@
 import * as Schema from 'effect/Schema'
 
+import type { BrowserDiagnosticEntry, BrowserDiagnosticsPage } from './browser-diagnostics.js'
+
 export const MAX_BROWSER_SNAPSHOT_BYTES = 20_000
 
 const snapshotSchema = Schema.Struct({
@@ -24,18 +26,8 @@ const snapshotSchema = Schema.Struct({
     ),
   ),
   accessibilityTree: Schema.optional(Schema.String),
-  console: Schema.optional(Schema.Array(Schema.Struct({ level: Schema.String, text: Schema.String }))),
-  network: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        url: Schema.String,
-        method: Schema.String,
-        status: Schema.NullOr(Schema.Number),
-        failed: Schema.Boolean,
-      }),
-    ),
-  ),
 })
+const decodeSnapshot = Schema.decodeUnknownSync(snapshotSchema)
 
 function cut(value: string, maximum: number): string {
   const end = Math.min(value.length, maximum)
@@ -43,13 +35,21 @@ function cut(value: string, maximum: number): string {
   return value.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)
 }
 
+export interface BrowserSnapshotExtras {
+  readonly includeDiagnostics?: boolean | undefined
+  readonly screenshotPath?: string | undefined
+  /** The size of the image sent with the snapshot, so the agent can check a viewport without decoding it. */
+  readonly screenshot?: { readonly width: number; readonly height: number } | undefined
+  /** The page's latest console output and failed requests; sent with `includeDiagnostics`. */
+  readonly logs?: BrowserDiagnosticsPage | undefined
+}
+
+const SNAPSHOT_LOG_ENTRIES = 8
+
 /** Keep usable element refs until text and optional diagnostics have been trimmed. */
-export function compactBrowserSnapshot(
-  value: unknown,
-  includeDiagnostics = false,
-  screenshotPath?: string,
-): Record<string, unknown> {
-  const source = Schema.decodeUnknownSync(snapshotSchema)(value)
+export function compactBrowserSnapshot(value: unknown, extras: BrowserSnapshotExtras = {}): Record<string, unknown> {
+  const { includeDiagnostics = false, screenshotPath, screenshot, logs } = extras
+  const source = decodeSnapshot(value)
   const result = {
     url: cut(source.url, 2048),
     title: cut(source.title, 512),
@@ -73,23 +73,23 @@ export function compactBrowserSnapshot(
         }
       : {}),
     ...(screenshotPath ? { screenshotPath } : {}),
+    ...(screenshot ? { screenshot: { width: screenshot.width, height: screenshot.height } } : {}),
     ...(includeDiagnostics
       ? {
           accessibilityTree: cut(source.accessibilityTree ?? '', 6000),
-          console: (source.console ?? [])
-            .slice(-8)
-            .map(entry => ({ level: cut(entry.level, 32), text: cut(entry.text, 500) })),
-          network: (source.network ?? [])
-            .slice(-8)
-            .map(entry => ({ ...entry, url: cut(entry.url, 500), method: cut(entry.method, 16) })),
+          logs: {
+            cursor: logs?.cursor ?? 0,
+            entries: (logs?.entries ?? [])
+              .slice(-SNAPSHOT_LOG_ENTRIES)
+              .map((entry): BrowserDiagnosticEntry => ({ ...entry, text: cut(entry.text, 500) })),
+          },
         }
       : {}),
     truncated: source.truncated === true || source.visibleText.length > 8000 || source.interactiveElements.length > 60,
   }
   while (Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_BROWSER_SNAPSHOT_BYTES) {
     result.truncated = true
-    if (result.network?.length) result.network.shift()
-    else if (result.console?.length) result.console.shift()
+    if (result.logs?.entries.length) result.logs.entries.shift()
     else if (result.accessibilityTree)
       result.accessibilityTree = cut(result.accessibilityTree, Math.floor(result.accessibilityTree.length / 2))
     else if (result.visibleText) result.visibleText = cut(result.visibleText, Math.floor(result.visibleText.length / 2))

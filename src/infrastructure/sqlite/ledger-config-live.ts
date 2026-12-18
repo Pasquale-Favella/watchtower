@@ -1,7 +1,9 @@
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as SqlClient from 'effect/sql/SqlClient'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import {
   type CurrencyRate,
@@ -11,10 +13,9 @@ import {
   priceOverrideRowSchema,
 } from '@/shared/schemas/ledger.js'
 import { type LedgerMcpStartupMode, ledgerMcpStartupModeSchema } from '@/shared/schemas/ledger-mcp.js'
-import type { SkillsDismissal } from '@/shared/schemas/skills.js'
+import { type SkillsDismissal, skillsSourceSchema } from '@/shared/schemas/skills.js'
 import { DEFAULT_CADENCE } from '@/core/domain/sessions/cadence.js'
 import { LedgerConfig } from '@/core/ports/repository.js'
-import { decodeRows } from '@/infrastructure/sqlite/ledger-repository-codec.js'
 
 export const SELECT_MODEL_ALIASES = 'SELECT model, alias_of FROM model_alias'
 
@@ -22,10 +23,64 @@ export const SELECT_PRICE_OVERRIDES = `
   SELECT model, input_price_per_million, output_price_per_million FROM price_override
 `
 
+// Row schemas of the singleton config rows. Columns are aliased to camelCase in SQL.
+const displayCurrencyRow = Schema.Struct({ code: Schema.String })
+const refreshCadenceRow = Schema.Struct({ value: Schema.String })
+const ledgerMcpConfigRow = Schema.Struct({ startupMode: ledgerMcpStartupModeSchema })
+const skillDismissalRow = Schema.Struct({
+  source: skillsSourceSchema,
+  name: Schema.String,
+  reason: Schema.String,
+  created: Schema.String,
+})
+
 export const LedgerConfigLive = Layer.effect(
   LedgerConfig,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+
+    const findModelAliases = SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: modelAliasRowSchema,
+      execute: () => sql.unsafe(SELECT_MODEL_ALIASES),
+    })
+
+    const findPriceOverrides = SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: priceOverrideRowSchema,
+      execute: () => sql.unsafe(SELECT_PRICE_OVERRIDES),
+    })
+
+    const findCurrencyRate = SqlSchema.findOneOption({
+      Request: Schema.String,
+      Result: currencyRateRowSchema,
+      execute: code => sql.unsafe('SELECT code, symbol, rate, updated_at FROM currency_rate WHERE code = ?', [code]),
+    })
+
+    const findDisplayCurrency = SqlSchema.findOneOption({
+      Request: Schema.Void,
+      Result: displayCurrencyRow,
+      execute: () => sql.unsafe('SELECT code FROM display_currency_config WHERE id = 1'),
+    })
+
+    const findRefreshCadence = SqlSchema.findOneOption({
+      Request: Schema.Void,
+      Result: refreshCadenceRow,
+      execute: () => sql.unsafe('SELECT value FROM refresh_cadence_config WHERE id = 1'),
+    })
+
+    const findLedgerMcpConfig = SqlSchema.findOneOption({
+      Request: Schema.Void,
+      Result: ledgerMcpConfigRow,
+      execute: () => sql.unsafe('SELECT startup_mode AS "startupMode" FROM ledger_mcp_config WHERE id = 1'),
+    })
+
+    const findSkillDismissals = SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: skillDismissalRow,
+      execute: () => sql.unsafe('SELECT source, name, reason, created FROM skills_dismissal_config'),
+    })
+
     const setModelAlias = Effect.fn('LedgerConfig.setModelAlias')(function* (model: string, aliasOf: string) {
       yield* sql.unsafe(
         'INSERT INTO model_alias (model, alias_of) VALUES (?, ?) ON CONFLICT(model) DO UPDATE SET alias_of = excluded.alias_of',
@@ -38,8 +93,7 @@ export const LedgerConfigLive = Layer.effect(
     })
 
     const getModelAliases = Effect.fn('LedgerConfig.getModelAliases')(function* () {
-      const rows = yield* sql.unsafe(SELECT_MODEL_ALIASES)
-      return yield* decodeRows(modelAliasRowSchema)(rows)
+      return yield* findModelAliases(undefined)
     })
 
     const setPriceOverride = Effect.fn('LedgerConfig.setPriceOverride')(function* (
@@ -60,38 +114,36 @@ export const LedgerConfigLive = Layer.effect(
     })
 
     const getPriceOverrides = Effect.fn('LedgerConfig.getPriceOverrides')(function* () {
-      const rows = yield* sql.unsafe(SELECT_PRICE_OVERRIDES)
-      return yield* decodeRows(priceOverrideRowSchema)(rows)
+      return yield* findPriceOverrides(undefined)
     })
 
     const getCurrencyRate = Effect.fn('LedgerConfig.getCurrencyRate')(function* (code: string) {
-      const rows = yield* sql.unsafe('SELECT code, symbol, rate, updated_at FROM currency_rate WHERE code = ?', [code])
-      const row = rows[0]
-      return row ? yield* Schema.decodeUnknownEffect(currencyRateRowSchema)(row) : null
+      return Option.getOrNull(yield* findCurrencyRate(code))
     })
 
+    // An absent singleton row reads as its default; a stored row that fails its schema fails the read.
     const getDisplayCurrency = Effect.fn('LedgerConfig.getDisplayCurrency')(function* () {
-      const rows = yield* sql.unsafe('SELECT code FROM display_currency_config WHERE id = 1')
-      const row = rows[0] as { code: string } | undefined
-      return row?.code ?? 'USD'
+      const row = yield* findDisplayCurrency(undefined)
+      return Option.isSome(row) ? row.value.code : 'USD'
     })
 
     const getRefreshCadence = Effect.fn('LedgerConfig.getRefreshCadence')(function* () {
-      const rows = yield* sql.unsafe('SELECT value FROM refresh_cadence_config WHERE id = 1')
-      const row = rows[0] as { value: string } | undefined
-      return row?.value ?? DEFAULT_CADENCE
+      const row = yield* findRefreshCadence(undefined)
+      return Option.isSome(row) ? row.value.value : DEFAULT_CADENCE
     })
 
+    // Product behaviour: a mode this version does not know (written by a newer build, or damaged) starts the ledger
+    // MCP server on demand, the safe default, instead of failing the settings read.
     const getLedgerMcpStartupMode = Effect.fn('LedgerConfig.getLedgerMcpStartupMode')(function* () {
-      const rows = yield* sql.unsafe('SELECT startup_mode FROM ledger_mcp_config WHERE id = 1')
-      const row = rows[0] as { startup_mode: unknown } | undefined
-      const parsed = Schema.decodeUnknownResult(ledgerMcpStartupModeSchema)(row?.startup_mode)
-      return parsed._tag === 'Success' ? parsed.success : 'on-demand'
+      const row = yield* findLedgerMcpConfig(undefined).pipe(
+        Effect.catchIf(Schema.isSchemaError, () => Effect.succeedNone),
+      )
+      return Option.isSome(row) ? row.value.startupMode : ('on-demand' satisfies LedgerMcpStartupMode)
     })
 
     const getSkillDismissals = Effect.fn('LedgerConfig.getSkillDismissals')(function* () {
-      const rows = yield* sql.unsafe('SELECT source, name, reason, created FROM skills_dismissal_config')
-      return [...rows] as SkillsDismissal[]
+      const rows: ReadonlyArray<SkillsDismissal> = yield* findSkillDismissals(undefined)
+      return [...rows]
     })
 
     const setCurrencyRate = Effect.fn('LedgerConfig.setCurrencyRate')(function* (rate: CurrencyRate) {

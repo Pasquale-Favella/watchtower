@@ -7,7 +7,7 @@ import {
   readConversationDetailsPreferences,
   rememberConversationDetailsOpen,
   transitionConversationDetailsState,
-} from '../src/renderer/features/workspace/conversation-details-visibility.js'
+} from '../src/renderer/features/workspace/conversation-details/conversation-details-visibility.js'
 
 class MemoryStorage implements ConversationDetailsVisibilityStorage {
   value: string | null = null

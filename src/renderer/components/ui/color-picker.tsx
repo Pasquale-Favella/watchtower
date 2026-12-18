@@ -1,9 +1,9 @@
 import * as React from 'react'
 
 import { Input } from '@/renderer/components/ui/input'
-import { useDeferredCommit } from '@/renderer/components/ui/use-deferred-commit'
-import { hexToHsv, type HsvColor, hsvToHex, isHexColor } from '@/renderer/shared/lib/color'
-import { cn } from '@/renderer/shared/lib/utils'
+import { useDeferredCommit } from '@/renderer/platform/hooks/use-deferred-commit'
+import { hexToHsv, type HsvColor, hsvToHex, isHexColor } from '@/renderer/platform/lib/color'
+import { cn } from '@/renderer/platform/lib/utils'
 
 const clamp = (value: number): number => Math.min(1, Math.max(0, value))
 

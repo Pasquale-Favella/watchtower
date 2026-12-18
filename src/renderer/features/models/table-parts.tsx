@@ -1,11 +1,11 @@
 import { useState } from 'react'
 
-import { cn } from '@/renderer/shared/lib/utils'
-import { seriesColorForModel } from '@/renderer/shared/lib/modelSeries'
-import { formatCompact, formatUsd, isUnpriced } from '@/renderer/shared/lib/models'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import type { ActiveCurrency } from '@/renderer/shared/lib/currency'
 import { TableCell, TableHead, TableRow } from '@/renderer/components/ui/table'
+import type { ActiveCurrency } from '@/renderer/platform/lib/currency'
+import { formatCompact, formatUsd, isUnpriced } from '@/renderer/platform/lib/models'
+import { seriesColorForModel } from '@/renderer/platform/lib/modelSeries'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { ModelReportRow } from '@/shared/schemas/models.js'
 
 export const NUM_CELL = 'text-right font-mono tabular-nums'

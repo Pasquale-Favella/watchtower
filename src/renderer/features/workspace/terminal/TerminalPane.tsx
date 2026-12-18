@@ -5,7 +5,7 @@ import { type CSSProperties, useState } from 'react'
 import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/renderer/components/ui/dropdown-menu'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 import {
   TERMINAL_DEFAULT_COLS,
   TERMINAL_DEFAULT_ROWS,

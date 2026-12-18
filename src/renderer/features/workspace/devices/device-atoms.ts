@@ -5,13 +5,15 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import {
   type WorkspaceDeviceAction,
   WorkspaceDeviceError,
   type WorkspaceDeviceRef,
   type WorkspaceDeviceScreenshot,
 } from '@/shared/schemas/workspace-devices.js'
+
+const isWorkspaceDeviceError = Schema.is(WorkspaceDeviceError)
 
 const runtime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
@@ -59,7 +61,7 @@ function key(ref: WorkspaceDeviceRef): string {
   return JSON.stringify([ref.platform, ref.id])
 }
 export function workspaceDeviceErrorMessage(error: unknown): string {
-  return Schema.is(WorkspaceDeviceError)(error) ? error.message : 'Device connection unavailable. Try again.'
+  return isWorkspaceDeviceError(error) ? error.message : 'Device connection unavailable. Try again.'
 }
 
 function makeFrameAtom(ref: WorkspaceDeviceRef) {

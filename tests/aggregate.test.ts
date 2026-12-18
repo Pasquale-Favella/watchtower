@@ -1,21 +1,21 @@
 import * as Effect from 'effect/Effect'
 import { describe, expect, it } from 'vitest'
 
-import { calculateCost } from '../src/infrastructure/pricing/models.js'
-import { buildSessionSummary, cachedTurnToClassified } from '../src/infrastructure/ingestion/parser.js'
-import { aggregateSessions } from '../src/infrastructure/ingestion/sessions-report.js'
-import type { ClassifiedTurn, SessionSummary } from '../src/core/domain/observations/types.js'
 import {
   buildSessionRowsFromSnapshot,
   buildSessionSummariesFromSnapshot,
   defaultRange,
   queryScopeFromSnapshot,
 } from '../src/core/analytics/projections/aggregate-calculation.js'
-import { LedgerConfig, LedgerIngest, type LedgerIngestPort } from '../src/core/ports/repository.js'
 import {
   type LedgerQuerySnapshot,
   loadLedgerQuerySnapshotEffect,
 } from '../src/core/application/queries/ledger-query-snapshot.js'
+import type { ClassifiedTurn, SessionSummary } from '../src/core/domain/observations/types.js'
+import { LedgerConfig, LedgerIngest, type LedgerIngestPort } from '../src/core/ports/repository.js'
+import { buildSessionSummary, cachedTurnToClassified } from '../src/infrastructure/ingestion/parser.js'
+import { aggregateSessions } from '../src/infrastructure/ingestion/sessions-report.js'
+import { calculateCost, captureScanPricing } from '../src/infrastructure/pricing/models.js'
 import { buildFixtureCachedFile, buildFixtureCachedTurn, FIXTURE_SOURCE_PATH } from './fixtures/cached-file.js'
 import { openLedgerFixture, viewInputs } from './fixtures/ledger-runtime.js'
 
@@ -44,7 +44,7 @@ function oldPathSummaries(cachedFile: ReturnType<typeof buildFixtureCachedFile>)
   let carriedBranch: string | undefined
   const turns: ClassifiedTurn[] = cachedFile.turns.map(turn => {
     if (turn.gitBranch) carriedBranch = turn.gitBranch
-    return cachedTurnToClassified(turn, carriedBranch)
+    return cachedTurnToClassified(turn, carriedBranch, captureScanPricing())
   })
   const summary = buildSessionSummary('sess-0', project, turns, cachedFile.mcpInventory)
   // Canonical identity (#102): the fixture carries canonicalCwd

@@ -4,6 +4,7 @@ import * as Layer from 'effect/Layer'
 import { CommandRunner } from '@/core/ports/process.js'
 import { type SourceControlSettingsError, SourceControlSettingsStore } from '@/core/ports/source-control-settings.js'
 import { discoverSourceControl } from '@/infrastructure/filesystem/source-control-discovery.js'
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import {
   SourceControlRpcGroup,
   SourceControlSettingsRpcError,
@@ -25,6 +26,12 @@ const rpcCode: Record<SourceControlSettingsError['code'], RpcCode> = {
 const rpcError = (code: RpcCode) =>
   new SourceControlSettingsRpcError({ code, message: sourceControlSettingsRpcMessages[code] })
 
+const guardUpdate = rpcBoundary({
+  op: 'rpc.source-control',
+  expected: (error: SourceControlSettingsError) => rpcError(rpcCode[error.code]),
+  unexpected: () => rpcError('unavailable'),
+}).effect
+
 /**
  * Read-only discovery of Git and the forge CLIs, and the main-owned source control settings. Each discovery spawns
  * the tools again: sign-in changes outside the app.
@@ -36,8 +43,7 @@ export const sourceControlHandlers = Layer.unwrap(
     return SourceControlRpcGroup.toLayer({
       'sourceControl:discover': () => discoverSourceControl.pipe(Effect.provideService(CommandRunner, runner)),
       'sourceControl:settings': () => settings.view,
-      'sourceControl:updateSettings': mutation =>
-        settings.apply(mutation).pipe(Effect.mapError(error => rpcError(rpcCode[error.code]))),
+      'sourceControl:updateSettings': mutation => guardUpdate(settings.apply(mutation)),
     })
   }),
 )

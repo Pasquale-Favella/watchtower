@@ -1,35 +1,10 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useSyncExternalStore } from 'react'
 
 import { isMac } from '../platform-labels.js'
 import { isTerminalFocusTarget } from '../terminal/terminal-keys.js'
 import { RIGHT_PANEL_WIDE_BREAKPOINT } from './right-panel-state.js'
 
-const REFRESH_DEBOUNCE_MS = 250
 const WIDE_QUERY = `(min-width: ${RIGHT_PANEL_WIDE_BREAKPOINT}px)`
-
-export interface PanelRevealRequest {
-  readonly ownerKey: string
-  readonly path: string
-  readonly line: number
-  readonly mode: string
-}
-
-/** Delivers window requests to reveal a review comment that belongs to this panel's owner. */
-export function usePanelReviewCommentReveal(
-  ownerKey: string | undefined,
-  onReveal: (request: PanelRevealRequest) => void,
-): void {
-  const reveal = useEffectEvent(onReveal)
-  useEffect(() => {
-    function revealComment(event: Event): void {
-      const detail = (event as CustomEvent<PanelRevealRequest>).detail
-      if (detail.ownerKey !== ownerKey) return
-      reveal(detail)
-    }
-    window.addEventListener('watchtower:reveal-review-comment', revealComment)
-    return () => window.removeEventListener('watchtower:reveal-review-comment', revealComment)
-  }, [ownerKey])
-}
 
 /** While `enabled`, the platform close-tab shortcut (Cmd+W / Ctrl+W) outside terminals and menus calls `onClose`. */
 export function usePanelCloseShortcut(enabled: boolean, onClose: () => void): void {
@@ -60,41 +35,6 @@ export function usePanelCloseShortcut(enabled: boolean, onClose: () => void): vo
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [enabled])
-}
-
-/**
- * Bumps the revision once per refreshKey change and once per window focus, each debounced. Callers reload
- * their data when the revision changes, and the refresh button bumps it immediately.
- */
-export function useInspectionRevision(open: boolean, refreshKey: number) {
-  const [revision, setRevision] = useState(0)
-  const bump = useCallback(() => setRevision(value => value + 1), [])
-  const lastRefreshKey = useRef(refreshKey)
-
-  useEffect(() => {
-    if (lastRefreshKey.current === refreshKey) return
-    lastRefreshKey.current = refreshKey
-    const timer = window.setTimeout(bump, REFRESH_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [refreshKey, bump])
-
-  useEffect(() => {
-    if (!open) return
-    let timer: number | undefined
-    const onFocus = () => {
-      window.clearTimeout(timer)
-      timer = window.setTimeout(bump, REFRESH_DEBOUNCE_MS)
-    }
-    window.addEventListener('focus', onFocus)
-    window.addEventListener('watchtower:checkout-files-changed', onFocus)
-    return () => {
-      window.removeEventListener('focus', onFocus)
-      window.removeEventListener('watchtower:checkout-files-changed', onFocus)
-      window.clearTimeout(timer)
-    }
-  }, [open, bump])
-
-  return { revision, refresh: bump }
 }
 
 function canMatchMedia(): boolean {

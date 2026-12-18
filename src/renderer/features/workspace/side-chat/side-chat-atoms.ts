@@ -3,7 +3,7 @@ import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type { CreateSideChatRequest, SideChatBinding } from '@/shared/schemas/workspace-side-chats.js'
 
 import type { SideChatTabState } from './status.js'

@@ -17,6 +17,7 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'chat_list',
   'chat_read',
   'chat_wait',
+  'chat_capabilities',
 ])
 
 /** Claude names MCP tools `mcp__<server>__<tool>`. */
@@ -36,6 +37,7 @@ export const isCodexOrchestratorTool = (server: string | undefined, tool: string
 const referenceOutput = Schema.fromJsonString(
   Schema.Struct({ id: Schema.String, childTaskId: Schema.optionalKey(Schema.String) }),
 )
+const decodeReferenceOutput = Schema.decodeUnknownOption(referenceOutput)
 
 /**
  * The delegation a successful orchestration tool result describes. Error results carry no `id`, so they yield
@@ -43,7 +45,7 @@ const referenceOutput = Schema.fromJsonString(
  */
 export function orchestrationReference(output: string | undefined): AgentToolMetadata['orchestration'] {
   if (output === undefined) return undefined
-  const decoded = Schema.decodeUnknownOption(referenceOutput)(output)
+  const decoded = decodeReferenceOutput(output)
   if (decoded._tag === 'None') return undefined
   return {
     delegationId: decoded.value.id,
@@ -52,10 +54,12 @@ export function orchestrationReference(output: string | undefined): AgentToolMet
 }
 
 const referenceObject = Schema.Struct({ id: Schema.String, childTaskId: Schema.optionalKey(Schema.String) })
+const decodeReferenceObject = Schema.decodeUnknownOption(referenceObject)
 const mcpWrapped = Schema.Struct({
   structuredContent: Schema.optionalKey(referenceObject),
   content: Schema.optionalKey(Schema.Array(Schema.Struct({ text: Schema.optionalKey(Schema.String) }))),
 })
+const decodeMcpWrapped = Schema.decodeUnknownOption(mcpWrapped)
 
 /**
  * The same reference from a raw ACP tool output. Agents report either the tool's own JSON, an MCP result with
@@ -63,13 +67,13 @@ const mcpWrapped = Schema.Struct({
  */
 export function orchestrationReferenceFromRaw(raw: unknown): AgentToolMetadata['orchestration'] {
   if (typeof raw === 'string') return orchestrationReference(raw)
-  const direct = Schema.decodeUnknownOption(referenceObject)(raw)
+  const direct = decodeReferenceObject(raw)
   if (direct._tag === 'Some')
     return {
       delegationId: direct.value.id,
       ...(direct.value.childTaskId !== undefined ? { childTaskId: direct.value.childTaskId } : {}),
     }
-  const wrapped = Schema.decodeUnknownOption(mcpWrapped)(raw)
+  const wrapped = decodeMcpWrapped(raw)
   if (wrapped._tag === 'None') return undefined
   if (wrapped.value.structuredContent)
     return {
@@ -95,6 +99,8 @@ const ORCHESTRATOR_TOOLS = [
   'chat_read',
   'chat_send',
   'chat_wait',
+  'chat_capabilities',
+  'chat_open',
 ] as const
 
 /**

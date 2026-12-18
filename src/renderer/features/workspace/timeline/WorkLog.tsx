@@ -29,9 +29,9 @@ import {
   TraceIcon,
   TraceLine,
   TraceTitle,
-} from '@/renderer/components/ui/trace'
-import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
-import { cn } from '@/renderer/shared/lib/utils'
+} from '@/renderer/components/blocks/trace'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { formatRunDuration } from './duration.js'
 import { FileChangesBlock } from './FileChangesBlock.js'

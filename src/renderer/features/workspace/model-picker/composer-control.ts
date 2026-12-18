@@ -1,4 +1,4 @@
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 /** Borderless composer footer control, shared by the model trigger and the permissions chip. */
 export function composerControlClass(className?: string): string {

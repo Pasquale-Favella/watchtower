@@ -7,6 +7,7 @@ import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { settingsInfoEffect, type SettingsInfoFileSystem } from '../src/infrastructure/filesystem/settings-info.js'
+import { ambientAppConfig } from './support/app-config.js'
 
 let root = ''
 
@@ -19,6 +20,10 @@ afterEach(() => {
 })
 
 const claudeDirs = () => Effect.succeed(['claude-home'])
+
+/** The settings read under the ambient `AppConfig` (only the Claude config-dir default reads it). */
+const settingsInfo = (...args: Parameters<typeof settingsInfoEffect>) =>
+  settingsInfoEffect(...args).pipe(Effect.provide(ambientAppConfig))
 
 describe('worker settings info', () => {
   it('reads real database, data, and cache sizes recursively', async () => {
@@ -33,7 +38,7 @@ describe('worker settings info', () => {
     writeFileSync(join(nestedDir, 'nested.txt'), '1234')
     writeFileSync(join(cacheDir, 'cache.bin'), '123456')
 
-    const result = await Effect.runPromise(settingsInfoEffect(dataDir, cacheDir, { getClaudeConfigDirs: claudeDirs }))
+    const result = await Effect.runPromise(settingsInfo(dataDir, cacheDir, { getClaudeConfigDirs: claudeDirs }))
 
     expect(result).toEqual({
       dataDir,
@@ -50,7 +55,7 @@ describe('worker settings info', () => {
     const cacheDir = join(root, 'missing-cache')
 
     const result = await Effect.runPromise(
-      settingsInfoEffect(dataDir, cacheDir, {
+      settingsInfo(dataDir, cacheDir, {
         getClaudeConfigDirs: () => Effect.fail(new Error('unreadable config')),
       }),
     )
@@ -71,7 +76,7 @@ describe('worker settings info', () => {
 
     const result = await Effect.runPromise(
       Effect.exit(
-        settingsInfoEffect(join(root, 'data'), join(root, 'cache'), {
+        settingsInfo(join(root, 'data'), join(root, 'cache'), {
           fileSystem,
           getClaudeConfigDirs: () => Effect.die(failure),
         }),
@@ -104,7 +109,7 @@ describe('worker settings info', () => {
     }
 
     const result = await Effect.runPromise(
-      settingsInfoEffect(dataDir, cacheDir, { fileSystem, getClaudeConfigDirs: claudeDirs }),
+      settingsInfo(dataDir, cacheDir, { fileSystem, getClaudeConfigDirs: claudeDirs }),
     )
 
     expect(result.dbSize).toBe(0)
@@ -135,7 +140,7 @@ describe('worker settings info', () => {
     }
 
     const result = await Effect.runPromise(
-      settingsInfoEffect(dataDir, cacheDir, { fileSystem, getClaudeConfigDirs: claudeDirs }),
+      settingsInfo(dataDir, cacheDir, { fileSystem, getClaudeConfigDirs: claudeDirs }),
     )
 
     expect(result.dataDirSize).toBe(7)
@@ -160,7 +165,7 @@ describe('worker settings info', () => {
       stat,
     }
 
-    const fiber = Effect.runFork(settingsInfoEffect(dataDir, cacheDir, { fileSystem, getClaudeConfigDirs: claudeDirs }))
+    const fiber = Effect.runFork(settingsInfo(dataDir, cacheDir, { fileSystem, getClaudeConfigDirs: claudeDirs }))
     await Effect.runPromise(Deferred.await(started))
     const interruption = Effect.runFork(Fiber.interrupt(fiber))
     await Effect.runPromise(Effect.yieldNow)

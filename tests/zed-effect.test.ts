@@ -6,6 +6,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { Cause, Effect, Exit, Option, Result, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const logState = vi.hoisted(() => ({ entries: [] as unknown[], issues: [] as unknown[] }))
 const databaseState = vi.hoisted(() => ({ closeError: undefined as Error | undefined, closeCount: 0 }))
 
@@ -33,10 +35,9 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { createZedProvider } from '../src/infrastructure/provider-adapters/zed.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
 
@@ -91,9 +92,9 @@ function pricing(calculateCost: ScanPricing['calculateCost']): ScanPricing {
   return { calculateCost, calculateLocalModelSavings: () => null }
 }
 
-function discovery(provider: Provider, signal?: AbortSignal) {
+function discovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Zed provider did not expose native discovery')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 describe('Zed native Effect provider', () => {
@@ -330,7 +331,8 @@ describe('Zed native Effect provider', () => {
     if (Exit.isFailure(exit)) {
       const defect = Cause.findDefect(exit.cause)
       expect(Result.isSuccess(defect) ? defect.success : undefined).toMatchObject({
-        _tag: 'ZedDatabaseError',
+        _tag: 'ProviderDatabaseError',
+        provider: 'zed',
         operation: 'close',
         cause: closeError,
       })

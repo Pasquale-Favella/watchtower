@@ -129,7 +129,7 @@ describe('checkout editing', () => {
         truncated: false,
       })
       expect(readFileSync(join(root, 'file.ts'), 'utf8')).toBe(saved.content)
-      expect(readdirSync(root).filter(name => name.startsWith('.watchtower-save-'))).toEqual([])
+      expect(readdirSync(root).filter(name => name.endsWith('.tmp'))).toEqual([])
     })
   })
 

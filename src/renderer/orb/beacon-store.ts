@@ -1,6 +1,6 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 
-import { useScanning } from '@/renderer/stores/hooks/use-scan-store'
+import { useScanning } from '@/renderer/platform/hooks/use-scan-store'
 
 import { placementAtom, requestPlacementAtom } from '@/renderer/orb/placement-atoms.js'
 

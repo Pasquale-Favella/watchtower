@@ -1,11 +1,11 @@
-import { cn } from '@/renderer/shared/lib/utils'
-import { formatCompact, isAuditEstimated } from '@/renderer/shared/lib/models'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/renderer/components/ui/table'
-import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
-import type { AuditRow } from '@/shared/schemas/models.js'
-import { AliasLines, ModelDot, MUT_CELL, NUM_CELL, OverrideLine, TH } from '@/renderer/features/models/table-parts'
 import type { PricingRowActions } from '@/renderer/features/models/models-table'
+import { AliasLines, ModelDot, MUT_CELL, NUM_CELL, OverrideLine, TH } from '@/renderer/features/models/table-parts'
+import { formatCompact, isAuditEstimated } from '@/renderer/platform/lib/models'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
+import type { AuditRow } from '@/shared/schemas/models.js'
 
 export function AuditTable({ rows, actions }: { rows: AuditRow[]; actions: PricingRowActions }) {
   const { formatUsd } = useCurrencyFormatter()

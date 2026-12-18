@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig, ambientAppPaths } from './support/app-config.js'
+
 const fileHooks = vi.hoisted(() => ({ oversizePath: null as string | null, readPaths: [] as string[] }))
 
 vi.mock('fs/promises', async importOriginal => {
@@ -25,10 +27,8 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { appPaths, Env } from '../src/infrastructure/config/environment.js'
 import { createCopilotProvider } from '../src/infrastructure/provider-adapters/copilot.js'
 import type { Provider, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 
 let root = ''
 
@@ -42,9 +42,9 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function nativeDiscovery(provider: Provider, signal?: AbortSignal) {
+function nativeDiscovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Copilot Effect discovery is unavailable')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 async function makeFile(path: string, contents = ''): Promise<void> {
@@ -63,9 +63,9 @@ describe('Copilot Effect discovery', () => {
     await makeFile(join(root, 'workspace', 'hash', 'chatSessions', 'chat.jsonl'))
 
     const paths = {
-      ...appPaths(),
+      ...ambientAppPaths(),
       overrides: {
-        ...appPaths().overrides,
+        ...ambientAppPaths().overrides,
         WATCHTOWER_COPILOT_SESSION_STORE_DB: cliHome,
         WATCHTOWER_COPILOT_OTEL_DB: otelDb,
       },
@@ -96,8 +96,8 @@ describe('Copilot Effect discovery', () => {
       join(root, 'missing-global'),
       join(root, 'missing-jb'),
       {
-        ...appPaths(),
-        overrides: { ...appPaths().overrides, WATCHTOWER_COPILOT_DISABLE_OTEL: '1' },
+        ...ambientAppPaths(),
+        overrides: { ...ambientAppPaths().overrides, WATCHTOWER_COPILOT_DISABLE_OTEL: '1' },
       },
     )
     const sources: SessionSource[] = await Effect.runPromise(nativeDiscovery(provider))
@@ -125,8 +125,8 @@ describe('Copilot Effect discovery', () => {
       join(root, 'missing-global'),
       join(root, 'missing-jb'),
       {
-        ...appPaths(),
-        overrides: { ...appPaths().overrides, WATCHTOWER_COPILOT_DISABLE_OTEL: '1' },
+        ...ambientAppPaths(),
+        overrides: { ...ambientAppPaths().overrides, WATCHTOWER_COPILOT_DISABLE_OTEL: '1' },
       },
     )
 
@@ -136,15 +136,5 @@ describe('Copilot Effect discovery', () => {
       expect.objectContaining({ path: chatPath, project: 'workspace-hash', sourceType: 'chatsession' }),
     )
     expect(fileHooks.readPaths).not.toContain(workspaceJson)
-  })
-
-  it('fails discovery with the typed abort when the scan is already stopped', async () => {
-    const controller = new AbortController()
-    controller.abort()
-    const provider = createCopilotProvider(join(root, 'missing-cli'), join(root, 'missing-workspace'))
-
-    await expect(Effect.runPromise(nativeDiscovery(provider, controller.signal))).rejects.toBeInstanceOf(
-      ScanAbortedError,
-    )
   })
 })

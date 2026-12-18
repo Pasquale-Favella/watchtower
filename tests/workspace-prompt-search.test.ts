@@ -5,7 +5,7 @@ import {
   searchFileItems,
   searchPromptItems,
   slashPromptItems,
-} from '@/renderer/features/workspace/prompt-search.js'
+} from '@/renderer/features/workspace/prompt/prompt-search.js'
 
 const skill = (name: string): PromptMenuItem => ({ id: `skill:${name}`, label: name, category: 'skill', path: name })
 const native = (name: string, description?: string): PromptMenuItem => ({

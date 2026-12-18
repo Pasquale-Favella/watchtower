@@ -56,5 +56,7 @@ export default defineConfig({
     // runEffectTest to interrupt parked fibers; longer integration tests
     // must set their own explicit timeout.
     testTimeout: 20_000,
+    // Any non-loopback connection fails the test, even when the code under test swallows the error.
+    setupFiles: ['tests/support/refuse-network.setup.ts'],
   }
 })

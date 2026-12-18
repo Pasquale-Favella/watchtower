@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { selectHarnessModelPreferences } from '@/renderer/features/workspace/harness-preferences-hooks.js'
 import {
   agentSetupCopy,
   agentSetupState,
@@ -12,6 +11,7 @@ import {
   connectionIdentity,
   connectionInstanceId,
 } from '@/renderer/features/workspace/model-picker/connection-identity.js'
+import { selectHarnessModelPreferences } from '@/renderer/features/workspace/model-picker/harness-preferences-hooks.js'
 import {
   applyModelPreferences,
   groupFavoritesFirst,

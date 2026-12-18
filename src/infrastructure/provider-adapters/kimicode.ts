@@ -8,12 +8,13 @@ import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { type AppPaths, type Env, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   ProbeRoot,
@@ -145,7 +146,7 @@ function timestampIso(value: unknown): string {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
 
-function kimicodeHomes(override?: string, paths?: AppPaths): string[] {
+function kimicodeHomes(override: string | undefined, paths: AppPaths): string[] {
   const explicit = override || overrideFor(paths, 'KIMI_CODE_HOME')
   if (explicit) return [resolve(explicit)]
   // Default stores. Beyond the CLI's own ~/.kimi-code, embedded runtimes keep
@@ -169,31 +170,22 @@ function kimicodeHomes(override?: string, paths?: AppPaths): string[] {
   return [...new Set(homes.map(h => resolve(h)))]
 }
 
-const directoryEntriesEffect = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<Dirent[], Error> {
-  return yield* scanIo(() => readdir(path, { withFileTypes: true }), signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
+const directoryEntriesEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<Dirent[], Error> {
+  return yield* scanIo(() => readdir(path, { withFileTypes: true })).pipe(
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
 })
 
-const isFileEffect = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isFileEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
-const readStateEffect = Effect.fnUntraced(function* (
-  sessionDir: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<SessionState, Error> {
-  const raw = yield* scanIo(() => readFile(join(sessionDir, 'state.json'), 'utf8'), signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+const readStateEffect = Effect.fnUntraced(function* (sessionDir: string): Effect.fn.Return<SessionState, Error> {
+  const raw = yield* scanIo(() => readFile(join(sessionDir, 'state.json'), 'utf8')).pipe(
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
   if (raw === null) return {}
   const state = decodeSessionStateString(raw)
@@ -211,30 +203,24 @@ function projectFromWorkDir(workDir: string, workDirKey: string): string {
   return match?.[1] || workDirKey.replace(/^wd_/, '') || 'kimicode'
 }
 
-const discoverSourcesEffect = Effect.fnUntraced(function* (
-  root: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<SessionSource[], Error> {
+const discoverSourcesEffect = Effect.fnUntraced(function* (root: string): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
   const sessionsDir = join(root, 'sessions')
 
-  for (const workDirEntry of yield* directoryEntriesEffect(sessionsDir, signal)) {
-    yield* checkScanAbort(signal)
+  for (const workDirEntry of yield* directoryEntriesEffect(sessionsDir)) {
     if (!workDirEntry.isDirectory() || !workDirEntry.name.startsWith('wd_')) continue
     const workDirPath = join(sessionsDir, workDirEntry.name)
 
-    for (const sessionEntry of yield* directoryEntriesEffect(workDirPath, signal)) {
-      yield* checkScanAbort(signal)
+    for (const sessionEntry of yield* directoryEntriesEffect(workDirPath)) {
       if (!sessionEntry.isDirectory()) continue
       const sessionDir = join(workDirPath, sessionEntry.name)
-      const state = yield* readStateEffect(sessionDir, signal)
+      const state = yield* readStateEffect(sessionDir)
       const project = projectFromWorkDir(state.workDir ?? '', workDirEntry.name)
 
-      for (const agentEntry of yield* directoryEntriesEffect(join(sessionDir, 'agents'), signal)) {
-        yield* checkScanAbort(signal)
+      for (const agentEntry of yield* directoryEntriesEffect(join(sessionDir, 'agents'))) {
         if (!agentEntry.isDirectory()) continue
         const wirePath = join(sessionDir, 'agents', agentEntry.name, 'wire.jsonl')
-        if (!(yield* isFileEffect(wirePath, signal))) continue
+        if (!(yield* isFileEffect(wirePath))) continue
         sources.push({
           path: wirePath,
           project,
@@ -308,16 +294,14 @@ function toolDetails(value: unknown): { name: string; bashCommands: string[] } |
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseEffect = Effect.fn('parseKimicodeSession')(function* (): Effect.fn.Return<
     Stream.Stream<ParsedProviderCall, Error>,
     Error
   > {
-    yield* checkScanAbort(signal)
     // Keep the legacy uncapped, single source read. In particular, do not stat
     // first or route this through the capped shared whole-file reader.
-    const contents = yield* scanIo(() => readFile(source.path, 'utf8'), signal).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+    const contents = yield* scanIo(() => readFile(source.path, 'utf8')).pipe(
+      catchUnlessScanAborted(() => Effect.succeed(null)),
     )
     if (contents === null) return Stream.empty
 
@@ -325,7 +309,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
     const sessionId = sessionIdForWire(source.path)
     const agentId = source.sourceId || agentIdForWire(source.path)
     // Legacy ordering: the wire read settles before the state sidecar is read.
-    const state = yield* readStateEffect(sessionDir, signal)
+    const state = yield* readStateEffect(sessionDir)
     const fallbackTimestamp = timestampIso(state.updatedAt) || timestampIso(state.createdAt)
     const projectPath = state.workDir || source.sourcePath
     const aliasModels = new Map<string, string>()
@@ -342,7 +326,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
       Stream.rechunk(1),
       Stream.mapEffect(rawLine =>
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const physicalLineIndex = lineIndex++
           const line = rawLine.trim()
           if (!line) return Result.fail(undefined)
@@ -460,14 +443,15 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createKimicodeProvider(homeOverride?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverKimicodeSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
+  const homesEffect = Effect.map(resolveAppPaths(paths), resolved => kimicodeHomes(homeOverride, resolved))
+  const discoverEffect = Effect.fn('discoverKimicodeSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
     const all: SessionSource[] = []
-    for (const home of kimicodeHomes(homeOverride, paths)) {
-      yield* checkScanAbort(context?.signal)
-      all.push(...(yield* discoverSourcesEffect(home, context?.signal)))
+    for (const home of yield* homesEffect) {
+      all.push(...(yield* discoverSourcesEffect(home)))
     }
     return all.sort((a, b) => a.path.localeCompare(b.path))
   })
@@ -484,12 +468,12 @@ export function createKimicodeProvider(homeOverride?: string, paths?: AppPaths):
       return toolNameMap[rawTool] ?? rawTool
     },
 
-    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
-      return Effect.sync(() => kimicodeHomes(homeOverride, paths).map(path => ({ path, label: 'Kimi Code home' })))
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error, AppConfig> {
+      return Effect.map(homesEffect, homes => homes.map(path => ({ path, label: 'Kimi Code home' })))
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext): Effect.Effect<SessionSource[], Error, Env> {
-      return discoverEffect(context)
+    discoverSessionsEffect(): Effect.Effect<SessionSource[], Error, AppConfig> {
+      return discoverEffect()
     },
 
     createSessionParser(

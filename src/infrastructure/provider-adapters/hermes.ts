@@ -6,20 +6,17 @@ import { readdir, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
-import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
-import {
-  isSqliteAvailable,
-  isSqliteBusyError,
-  openDatabase,
-  type SqliteDatabase,
-} from '@/infrastructure/ingestion/sqlite.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ToolCall } from '@/core/domain/observations/types.js'
+import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { fileErrorCode, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { isSqliteAvailable, isSqliteBusyError, type SqliteDatabase } from '@/infrastructure/ingestion/sqlite.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
+import { makeProviderSqlite, toError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -131,36 +128,8 @@ function selectRecordedCost(costs: RecordedCosts): Result.Result<number | null, 
   return Result.succeed(null)
 }
 
-class HermesDatabaseError extends Schema.TaggedError<HermesDatabaseError>()('HermesDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause), { cause })
-}
-
-function databaseError(operation: HermesDatabaseError['operation'], cause: unknown): HermesDatabaseError {
-  const error = toError(cause)
-  return new HermesDatabaseError({ operation, cause: error, message: error.message })
-}
-
-const sourceRows = Effect.fnUntraced(function* <A>(
-  path: string,
-  read: (db: SqliteDatabase) => A,
-): Effect.fn.Return<A, HermesDatabaseError> {
-  const readResult = yield* Effect.acquireUseRelease(
-    Effect.try({
-      try: () => openDatabase(path),
-      catch: cause => databaseError('open', cause),
-    }),
-    db => Effect.result(Effect.try({ try: () => read(db), catch: cause => databaseError('read', cause) })),
-    db => Effect.try({ try: () => db.close(), catch: cause => databaseError('close', cause) }),
-  )
-  if (Result.isFailure(readResult)) return yield* Effect.fail(readResult.failure)
-  return readResult.success
-})
+const sqlite = makeProviderSqlite('hermes')
+const sourceRows = sqlite.withDatabase
 
 const toolNameMap: Record<string, string> = {
   terminal: 'Bash',
@@ -191,8 +160,18 @@ const toolNameMap: Record<string, string> = {
   session_search: 'SessionSearch',
 }
 
-function getHermesHome(override?: string, paths?: AppPaths): string {
+function getHermesHome(override: string | undefined, paths: AppPaths): string {
   return override ?? overrideFor(paths, 'HERMES_HOME') ?? join(homedir(), '.hermes')
+}
+
+/** The Hermes home for a factory: its explicit override, else the pinned or configured record's. */
+function resolveHermesHome(
+  override: string | undefined,
+  paths: AppPaths | undefined,
+): Effect.Effect<string, never, AppConfig> {
+  return override !== undefined
+    ? Effect.succeed(override)
+    : Effect.map(resolveAppPaths(paths), resolved => getHermesHome(undefined, resolved))
 }
 
 function sanitizeProject(raw: string): string {
@@ -210,26 +189,20 @@ function parseProfileName(dbPath: string, hermesHome: string): string {
 
 const findStateDbs = Effect.fn('findHermesStateDbs')(function* (
   hermesHome: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<ProfileDb[], Error> {
   const dbs: ProfileDb[] = []
   const rootDb = join(hermesHome, 'state.db')
-  const rootStat = yield* scanIo(() => stat(rootDb), signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
+  const rootStat = yield* scanIo(() => stat(rootDb)).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
   if (rootStat?.isFile()) dbs.push({ dbPath: rootDb, profile: 'default' })
 
   const profilesDir = join(hermesHome, 'profiles')
-  const profiles = yield* scanIo(() => readdir(profilesDir, { withFileTypes: true }), signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
+  const profiles = yield* scanIo(() => readdir(profilesDir, { withFileTypes: true })).pipe(
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
   for (const entry of profiles) {
-    yield* checkScanAbort(signal)
     if (!entry.isDirectory()) continue
     const dbPath = join(profilesDir, entry.name, 'state.db')
-    const info = yield* scanIo(() => stat(dbPath), signal).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-    )
+    const info = yield* scanIo(() => stat(dbPath)).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
     if (info?.isFile()) dbs.push({ dbPath, profile: entry.name })
   }
   return dbs
@@ -444,7 +417,7 @@ const discoverFromDb = Effect.fn('discoverHermesSessionsFromDb')(function* (
        LIMIT 10000`,
     )
   }).pipe(
-    Effect.catchTag('HermesDatabaseError', error => {
+    Effect.catchTag('ProviderDatabaseError', error => {
       if (error.operation === 'close' || (error.operation === 'read' && isSqliteBusyError(error.cause))) {
         return Effect.fail(toError(error.cause))
       }
@@ -470,15 +443,13 @@ const discoverFromDb = Effect.fn('discoverHermesSessionsFromDb')(function* (
 function createParser(
   source: SessionSource,
   seenKeys: Set<string>,
-  hermesHome: string,
+  hermesHomeEffect: Effect.Effect<string, never, AppConfig>,
   context?: ProviderScanContext,
-): SessionParser {
+): SessionParser<AppConfig> {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseEffect = Effect.fnUntraced(function* (
     onUnparsedCall: Effect.Effect<void>,
-  ): Effect.fn.Return<Stream.Stream<ParsedProviderCall, Error>, Error> {
-    yield* checkScanAbort(signal)
+  ): Effect.fn.Return<Stream.Stream<ParsedProviderCall, Error>, Error, AppConfig> {
     if (!isSqliteAvailable()) {
       reportProviderIssue('hermes', 'sqlite-unavailable')
       return Stream.empty
@@ -486,7 +457,7 @@ function createParser(
 
     const decoded = decodeSourcePath(source.path)
     if (!decoded) return Stream.empty
-    const profile = parseProfileName(decoded.dbPath, hermesHome)
+    const profile = parseProfileName(decoded.dbPath, yield* hermesHomeEffect)
 
     const materialized = yield* sourceRows(decoded.dbPath, db => {
       if (!validateSchema(db)) return null
@@ -530,7 +501,7 @@ function createParser(
       )
       return { rows, messages }
     }).pipe(
-      Effect.catchTag('HermesDatabaseError', error => {
+      Effect.catchTag('ProviderDatabaseError', error => {
         if (error.operation === 'open') {
           reportProviderIssue('hermes', fileErrorCode(error.cause, 'db-open-failed'))
           return Effect.succeed(null)
@@ -542,7 +513,6 @@ function createParser(
         return Effect.succeed(null)
       }),
     )
-    yield* checkScanAbort(signal)
     if (materialized === null) return Stream.empty
 
     const sessionRaw = materialized.rows[0]
@@ -603,7 +573,6 @@ function createParser(
       Stream.rechunk(1),
       Stream.mapEffect(call =>
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           if (seenKeys.has(dedupKey)) return Result.fail(undefined)
           seenKeys.add(dedupKey)
 
@@ -629,7 +598,6 @@ function createParser(
           const recordedCost = decodedRecordedCost.success
           const costUSD = recordedCost ?? calculatedCost
           const costIsEstimated = recordedCost === null
-          yield* checkScanAbort(signal)
           return Result.succeed({ ...call, costUSD, costIsEstimated } satisfies ParsedProviderCall)
         }),
       ),
@@ -637,27 +605,28 @@ function createParser(
     )
   })
 
-  const parseStream = (onUnparsedCall: Effect.Effect<void> = Effect.void): Stream.Stream<ParsedProviderCall, Error> =>
-    Stream.unwrap(parseEffect(onUnparsedCall))
+  const parseStream = (
+    onUnparsedCall: Effect.Effect<void> = Effect.void,
+  ): Stream.Stream<ParsedProviderCall, Error, AppConfig> => Stream.unwrap(parseEffect(onUnparsedCall))
   return {
     parseStream,
   }
 }
 
-export function createHermesProvider(hermesHomeOverride?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverHermesSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
+export function createHermesProvider(hermesHomeOverride?: string, paths?: AppPaths): Provider<AppConfig> {
+  const hermesHomeEffect = resolveHermesHome(hermesHomeOverride, paths)
+  const discoverEffect = Effect.fn('discoverHermesSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
     if (!isSqliteAvailable()) return []
-    const hermesHome = getHermesHome(hermesHomeOverride, paths)
-    const dbs = yield* findStateDbs(hermesHome, context?.signal)
+    const hermesHome = yield* hermesHomeEffect
+    const dbs = yield* findStateDbs(hermesHome)
     const sessions: SessionSource[] = []
     for (const { dbPath, profile } of dbs) {
-      yield* checkScanAbort(context?.signal)
       sessions.push(...(yield* discoverFromDb(dbPath, profile)))
     }
-    yield* checkScanAbort(context?.signal)
     return sessions
   })
 
@@ -680,8 +649,8 @@ export function createHermesProvider(hermesHomeOverride?: string, paths?: AppPat
       seenKeys: Set<string>,
       _dateRange?: DateRange,
       context?: ProviderScanContext,
-    ): SessionParser {
-      return createParser(source, seenKeys, getHermesHome(hermesHomeOverride, paths), context)
+    ): SessionParser<AppConfig> {
+      return createParser(source, seenKeys, hermesHomeEffect, context)
     },
   }
 }

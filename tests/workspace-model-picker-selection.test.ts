@@ -1,15 +1,18 @@
-import { describe, expect, it } from 'vitest'
-
 import {
   catalogView,
+  connectionDetail,
   connectionStatus,
   effortFor,
   knownModels,
   type ModelChoice,
   modelDisplayName,
+  withCallerInspection,
 } from '@/renderer/features/workspace/model-picker/catalog.js'
 import { modeForModelCommit, resolveAgentChoice } from '@/renderer/features/workspace/model-picker/selection.js'
+import { type Remote, remoteLoading } from '@/renderer/platform/lib/remote.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
+
+import { describe, expect, it } from './support/effect.js'
 
 const models: readonly ModelChoice[] = [
   {
@@ -236,58 +239,108 @@ describe('modeForModelCommit', () => {
 
 describe('catalogView', () => {
   it('lists a connection-scoped catalog, including an empty one', () => {
-    const view = catalogView({
-      inspection: inspection({ state: 'connection-scoped', items: models }),
-      failed: false,
-    })
+    const view = catalogView({ inspection: ready(inspection({ state: 'connection-scoped', items: models })) })
     expect(view).toEqual({ kind: 'listed', models })
     expect(knownModels(view)).toEqual(models)
     expect(
-      knownModels(catalogView({ inspection: inspection({ state: 'connection-scoped', items: [] }), failed: false })),
+      knownModels(catalogView({ inspection: ready(inspection({ state: 'connection-scoped', items: [] })) })),
     ).toEqual([])
   })
 
   it('shows only the observed models for a session-scoped or unknown catalog', () => {
     const observed = [{ id: 'live', label: 'Live' }]
-    expect(catalogView({ inspection: inspection({ state: 'unknown', items: [] }), failed: false })).toEqual({
+    expect(catalogView({ inspection: ready(inspection({ state: 'unknown', items: [] })) })).toEqual({
       kind: 'session',
       models: [],
     })
+    expect(knownModels(catalogView({ inspection: ready(inspection({ state: 'unknown', items: [] })) }))).toBeNull()
     expect(
-      knownModels(catalogView({ inspection: inspection({ state: 'unknown', items: [] }), failed: false })),
-    ).toBeNull()
-    expect(
-      catalogView({ inspection: inspection({ state: 'unknown', items: [] }), failed: false, sessionModels: observed }),
+      catalogView({ inspection: ready(inspection({ state: 'unknown', items: [] })), sessionModels: observed }),
     ).toEqual({ kind: 'session', models: observed })
   })
 
   it('uses the session models a parent merged into a session-scoped inspection', () => {
     const merged = inspection({ state: 'session-scoped', items: observedModels() })
-    expect(catalogView({ inspection: merged, failed: false })).toEqual({ kind: 'session', models: observedModels() })
+    expect(catalogView({ inspection: ready(merged) })).toEqual({ kind: 'session', models: observedModels() })
   })
 
   it('is loading before any inspection and failed when inspection failed without a value', () => {
-    expect(catalogView({ inspection: null, failed: false })).toEqual({ kind: 'loading' })
-    expect(catalogView({ inspection: null, failed: true })).toEqual({ kind: 'failed' })
+    expect(catalogView({ inspection: remoteLoading })).toEqual({ kind: 'loading' })
+    expect(catalogView({ inspection: failed })).toEqual({ kind: 'failed' })
+    expect(catalogView({ inspection: stale(inspection({ state: 'connection-scoped', items: models })) })).toEqual({
+      kind: 'listed',
+      models,
+    })
     expect(knownModels({ kind: 'failed' })).toBeNull()
   })
 
   it('reports the rail status from the inspection state', () => {
-    expect(connectionStatus({ inspection: null, pending: true, failed: false })).toBe('pending')
-    expect(connectionStatus({ inspection: null, pending: false, failed: true })).toBe('error')
-    expect(
-      connectionStatus({ inspection: inspection({ state: 'unknown', items: [] }), pending: false, failed: false }),
-    ).toBe('ready')
+    expect(connectionStatus({ inspection: remoteLoading, pending: true })).toBe('pending')
+    expect(connectionStatus({ inspection: failed, pending: false })).toBe('error')
+    expect(connectionStatus({ inspection: ready(inspection({ state: 'unknown', items: [] })), pending: false })).toBe(
+      'ready',
+    )
     expect(
       connectionStatus({
-        inspection: inspection({ state: 'unknown', items: [] }, undefined, 'not-established'),
+        inspection: ready(inspection({ state: 'unknown', items: [] }, undefined, 'not-established')),
         pending: false,
-        failed: false,
       }),
     ).toBe('warning')
-    expect(connectionStatus({ inspection: null, pending: false, failed: false })).toBe('ready')
+    expect(connectionStatus({ inspection: remoteLoading, pending: false })).toBe('ready')
+  })
+
+  it('keeps the last facts after a failed refresh and says the refresh failed', () => {
+    const reading = { inspection: stale(inspection({ state: 'unknown', items: [] })), pending: false }
+    expect(connectionStatus(reading)).toBe('warning')
+    expect(connectionDetail(reading)).toBe('Refresh failed: unreachable agent')
+    expect(connectionDetail({ inspection: failed, pending: false })).toBe('Could not be checked. Try again.')
+    expect(connectionDetail({ inspection: failed, pending: true })).toBe('Checking…')
   })
 })
+
+describe('withCallerInspection', () => {
+  const own = inspection({ state: 'unknown', items: [] })
+  const caller = inspection({ state: 'session-scoped', items: observedModels() })
+
+  it('shows the caller facts with the own read refresh state', () => {
+    expect(withCallerInspection(remoteLoading, caller)).toEqual({
+      _tag: 'Ready',
+      data: caller,
+      refreshing: false,
+      staleError: null,
+    })
+    expect(withCallerInspection({ _tag: 'Ready', data: own, refreshing: true, staleError: null }, caller)).toEqual({
+      _tag: 'Ready',
+      data: caller,
+      refreshing: true,
+      staleError: null,
+    })
+  })
+
+  it('reads a failed own read as a failed refresh behind the caller facts', () => {
+    expect(withCallerInspection(failed, caller)).toEqual({
+      _tag: 'Ready',
+      data: caller,
+      refreshing: false,
+      staleError: unreachable,
+    })
+  })
+
+  it('keeps the own read when the caller has no facts', () => {
+    expect(withCallerInspection(failed, null)).toBe(failed)
+  })
+})
+
+const unreachable = { kind: 'failed', message: 'unreachable agent' } as const
+const failed: Remote<WorkspaceConnectionInspection> = { _tag: 'Failed', error: unreachable }
+
+function ready(value: WorkspaceConnectionInspection): Remote<WorkspaceConnectionInspection> {
+  return { _tag: 'Ready', data: value, refreshing: false, staleError: null }
+}
+
+function stale(value: WorkspaceConnectionInspection): Remote<WorkspaceConnectionInspection> {
+  return { _tag: 'Ready', data: value, refreshing: false, staleError: unreachable }
+}
 
 function observedModels(): readonly ModelChoice[] {
   return [{ id: 'observed', label: 'Observed' }]

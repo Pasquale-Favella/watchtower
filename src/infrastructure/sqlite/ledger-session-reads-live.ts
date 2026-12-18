@@ -10,7 +10,7 @@ import {
   priceOverrideRowSchema,
 } from '@/shared/schemas/ledger.js'
 import { SELECT_MODEL_ALIASES, SELECT_PRICE_OVERRIDES } from '@/infrastructure/sqlite/ledger-config-live.js'
-import { decodeRows } from '@/infrastructure/sqlite/ledger-repository-codec.js'
+import { decodeMaterializedRows } from '@/infrastructure/sqlite/ledger-repository-codec.js'
 import { LedgerSessionReads } from '@/core/ports/ledger-session-reads.js'
 import { ledgerCallFactsRowSchema } from '@/core/analytics/projections/read-projections.js'
 import {
@@ -108,6 +108,20 @@ export const LedgerSessionReadsLive = Layer.effect(
   LedgerSessionReads,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+
+    // Each read materializes its statements in one transaction and decodes the rows after it commits.
+    const decodeSummarySessions = decodeMaterializedRows(sessionSummarySessionSchema)
+    const decodeSummaryTurns = decodeMaterializedRows(sessionSummaryTurnSchema)
+    const decodeSummaryCalls = decodeMaterializedRows(sessionSummaryCallSchema)
+    const decodeSearchSessions = decodeMaterializedRows(sessionSearchSessionSchema)
+    const decodeSearchTurns = decodeMaterializedRows(sessionSearchTurnSchema)
+    const decodeSearchCalls = decodeMaterializedRows(sessionSearchCallSchema)
+    const decodeSources = decodeMaterializedRows(ledgerSourceRowSchema)
+    const decodeSessions = decodeMaterializedRows(ledgerSessionRowSchema)
+    const decodeTurns = decodeMaterializedRows(ledgerTurnRowSchema)
+    const decodeCallFacts = decodeMaterializedRows(ledgerCallFactsRowSchema)
+    const decodeAliases = decodeMaterializedRows(modelAliasRowSchema)
+    const decodeOverrides = decodeMaterializedRows(priceOverrideRowSchema)
     const getSessionSummaryData = Effect.fn('LedgerSessionReads.getSessionSummaryData')(function* () {
       const rawRows = yield* sql.withTransaction(
         Effect.gen(function* () {
@@ -119,11 +133,11 @@ export const LedgerSessionReadsLive = Layer.effect(
           return { sessions, turns, calls, aliases, overrides }
         }),
       )
-      const sessions = yield* decodeRows(sessionSummarySessionSchema)(rawRows.sessions)
-      const turns = yield* decodeRows(sessionSummaryTurnSchema)(rawRows.turns)
-      const calls = yield* decodeRows(sessionSummaryCallSchema)(rawRows.calls)
-      const aliases = yield* decodeRows(modelAliasRowSchema)(rawRows.aliases)
-      const overrides = yield* decodeRows(priceOverrideRowSchema)(rawRows.overrides)
+      const sessions = yield* decodeSummarySessions(rawRows.sessions)
+      const turns = yield* decodeSummaryTurns(rawRows.turns)
+      const calls = yield* decodeSummaryCalls(rawRows.calls)
+      const aliases = yield* decodeAliases(rawRows.aliases)
+      const overrides = yield* decodeOverrides(rawRows.overrides)
       return { sessions, turns, calls, aliases, overrides }
     })
 
@@ -146,12 +160,12 @@ export const LedgerSessionReadsLive = Layer.effect(
         }),
       )
 
-      const sources = yield* decodeRows(ledgerSourceRowSchema)(rawRows.sources)
-      const sessions = yield* decodeRows(ledgerSessionRowSchema)(rawRows.sessions)
-      const turns = yield* decodeRows(ledgerTurnRowSchema)(rawRows.turns)
-      const calls = yield* decodeRows(ledgerCallFactsRowSchema)(rawRows.calls)
-      const aliases = yield* decodeRows(modelAliasRowSchema)(rawRows.aliases)
-      const overrides = yield* decodeRows(priceOverrideRowSchema)(rawRows.overrides)
+      const sources = yield* decodeSources(rawRows.sources)
+      const sessions = yield* decodeSessions(rawRows.sessions)
+      const turns = yield* decodeTurns(rawRows.turns)
+      const calls = yield* decodeCallFacts(rawRows.calls)
+      const aliases = yield* decodeAliases(rawRows.aliases)
+      const overrides = yield* decodeOverrides(rawRows.overrides)
       return { sources, sessions, turns, calls, aliases, overrides }
     })
 
@@ -165,10 +179,10 @@ export const LedgerSessionReadsLive = Layer.effect(
           return { sessions, turns, calls, aliases }
         }),
       )
-      const sessions = yield* decodeRows(sessionSearchSessionSchema)(rawRows.sessions)
-      const turns = yield* decodeRows(sessionSearchTurnSchema)(rawRows.turns)
-      const calls = yield* decodeRows(sessionSearchCallSchema)(rawRows.calls)
-      const aliases = yield* decodeRows(modelAliasRowSchema)(rawRows.aliases)
+      const sessions = yield* decodeSearchSessions(rawRows.sessions)
+      const turns = yield* decodeSearchTurns(rawRows.turns)
+      const calls = yield* decodeSearchCalls(rawRows.calls)
+      const aliases = yield* decodeAliases(rawRows.aliases)
       return { sessions, turns, calls, aliases }
     })
     return LedgerSessionReads.of({

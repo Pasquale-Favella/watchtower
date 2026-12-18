@@ -1,4 +1,4 @@
-import { type ChildProcessWithoutNullStreams, execFile, spawn as spawnProcess } from 'node:child_process'
+import { type ChildProcessWithoutNullStreams, spawn as spawnProcess } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { Readable, Writable } from 'node:stream'
 
@@ -11,8 +11,10 @@ import {
 } from '@agentclientprotocol/sdk'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as Scope from 'effect/Scope'
 
 import type { CommandRunner } from '@/core/ports/process.js'
 import { probeClaudeAuthStatus, runClaudeAuthProbe } from '@/infrastructure/agent-harnesses/auth-probe.js'
@@ -23,7 +25,9 @@ import {
   killProcessTree,
   PROBE_TEARDOWN_TIMEOUT_MS,
   type ProcessTreeTermination,
+  type WindowsProcesses,
 } from '@/infrastructure/agent-harnesses/process-tree.js'
+import { forkWithBoundedStop } from '@/infrastructure/process/bounded-release.js'
 import { platformSpawnCommand } from '@/infrastructure/process/executable.js'
 
 import {
@@ -125,7 +129,8 @@ export interface ProbeDeps {
         child: ProbeChild,
         platform: NodeJS.Platform,
       ) => ProcessTreeTermination | Promise<ProcessTreeTermination> | Promise<void>)
-  execFile?: typeof execFile
+  /** The Windows primitives of the default tree kill. */
+  windowsProcesses?: WindowsProcesses
   clientVersion?: string
   timeoutMs?: number
   teardownTimeoutMs?: number
@@ -162,29 +167,32 @@ function defaultConnectionFactory(child: ProbeChild): ProbeConnection {
   return new ClientSideConnection(() => client, stream)
 }
 
-function teardownProbe(child: ProbeChild, platform: NodeJS.Platform, deps: ProbeDeps): Promise<ProcessTreeTermination> {
-  const timeoutMs = deps.teardownTimeoutMs ?? PROBE_TEARDOWN_TIMEOUT_MS
+/** The ACP child's tree kill. The caller bounds the wait on the Effect Clock; the default kill also bounds itself and
+ *  confirms the tree is gone by PID, never by `taskkill`'s report alone. */
+function teardownProbe(
+  child: ProbeChild,
+  platform: NodeJS.Platform,
+  deps: ProbeDeps,
+  timeoutMs: number,
+): Effect.Effect<ProcessTreeTermination> {
   const kill = deps.kill
   if (!kill) {
-    if (child.pid !== undefined) return killProcessTree(child.pid, platform, deps.execFile, timeoutMs)
-    child.kill('SIGKILL')
-    return Promise.resolve({ status: 'confirmed' })
+    if (child.pid !== undefined)
+      return killProcessTree(child.pid, {
+        platform,
+        timeoutMs,
+        ...(deps.windowsProcesses ? { windows: deps.windowsProcesses } : {}),
+      })
+    return Effect.sync((): ProcessTreeTermination => {
+      child.kill('SIGKILL')
+      return { status: 'confirmed' }
+    })
   }
-  return new Promise<ProcessTreeTermination>((resolve, reject) => {
-    const timer = setTimeout(() => resolve({ status: 'unconfirmed', reason: 'deadline' }), timeoutMs)
+  return Effect.promise(() =>
     Promise.resolve()
       .then(() => kill(child, platform))
-      .then(
-        result => {
-          clearTimeout(timer)
-          resolve(typeof result === 'object' ? result : { status: 'confirmed' })
-        },
-        error => {
-          clearTimeout(timer)
-          reject(error)
-        },
-      )
-  })
+      .then((result): ProcessTreeTermination => (typeof result === 'object' ? result : { status: 'confirmed' })),
+  )
 }
 
 function failureMessage(info: HarnessInfo, failure: ProbeOperationalFailure): string {
@@ -239,7 +247,8 @@ function authFromInitialize(
   return Effect.succeed('unknown')
 }
 
-function initializeProbe<R = never>(
+/** The ACP initialize probe with an injectable auth step; exported for the teardown tests. */
+export function initializeProbe<R = never>(
   info: HarnessInfo,
   deps: ProbeDeps,
   authenticate: (
@@ -249,102 +258,116 @@ function initializeProbe<R = never>(
   environment?: Readonly<Record<string, string>>,
 ): Effect.Effect<ProbeResult, ProbeOperationalFailure, R> {
   const timeoutMs = deps.timeoutMs ?? probeTimeoutFor(info.kind)
+  const teardownTimeoutMs = deps.teardownTimeoutMs ?? PROBE_TEARDOWN_TIMEOUT_MS
   const platform = deps.platform ?? process.platform
   return Effect.suspend(() => {
     let termination: ProcessTreeTermination | undefined
-    return Effect.scoped(
-      Effect.acquireRelease(
-        Effect.try({
-          try: () => {
-            const descriptor = createHarnessSpawn(info, tmpdir(), platform, environment)
-            return (deps.spawn ?? defaultSpawn)(descriptor.command, descriptor.args, {
-              ...descriptor,
-              stdio: ['pipe', 'pipe', 'pipe'],
-              windowsHide: true,
-              detached: platform !== 'win32',
-            })
-          },
-          catch: () => new ProbeOperationalFailure({ reason: 'spawn' }),
-        }),
-        child =>
-          Effect.promise(() => teardownProbe(child, platform, deps)).pipe(
-            Effect.tap(result => {
-              termination = result
-              return result.status === 'unconfirmed'
-                ? Effect.logError('harness.probe.teardown').pipe(
-                    Effect.annotateLogs({
-                      kind: info.kind,
-                      status: result.status,
-                      reason: result.reason,
-                    }),
-                  )
-                : Effect.void
-            }),
-            Effect.ensuring(
-              Effect.sync(() => {
-                child.stdin?.destroy()
-                child.stdout?.destroy()
-                child.stderr?.destroy()
+    // A parallel scope: the ACP child's tree kill and the auth-status child's kill run side by side when the probe ends,
+    // each bounded by the teardown deadline (on Windows each `taskkill` can take seconds).
+    return Effect.acquireUseRelease(
+      Scope.make('parallel'),
+      scope =>
+        Effect.acquireRelease(
+          Effect.try({
+            try: () => {
+              const descriptor = createHarnessSpawn(info, tmpdir(), platform, environment)
+              return (deps.spawn ?? defaultSpawn)(descriptor.command, descriptor.args, {
+                ...descriptor,
+                stdio: ['pipe', 'pipe', 'pipe'],
+                windowsHide: true,
+                detached: platform !== 'win32',
+              })
+            },
+            catch: () => new ProbeOperationalFailure({ reason: 'spawn' }),
+          }),
+          child =>
+            teardownProbe(child, platform, deps, teardownTimeoutMs).pipe(
+              Effect.timeoutOption(Duration.millis(teardownTimeoutMs)),
+              Effect.map(
+                Option.getOrElse((): ProcessTreeTermination => ({ status: 'unconfirmed', reason: 'deadline' })),
+              ),
+              Effect.tap(result => {
+                termination = result
+                return result.status === 'unconfirmed'
+                  ? Effect.logError('harness.probe.teardown').pipe(
+                      // `code` is the field the operational log files: whether the kill overran or failed outright.
+                      Effect.annotateLogs({ kind: info.kind, code: result.reason }),
+                    )
+                  : Effect.void
               }),
-            ),
-          ),
-      ).pipe(
-        Effect.flatMap(child => {
-          child.stderr?.resume()
-          child.stdin?.on('error', () => {})
-          let settled = false
-          const childFailure = new Promise<never>((_, reject) => {
-            child.on('error', () => reject(new ProbeOperationalFailure({ reason: 'spawn' })))
-            child.on('exit', () => {
-              if (!settled) reject(new ProbeOperationalFailure({ reason: 'child-exit' }))
-            })
-          })
-          // Late child errors (after success, timeout, or teardown) must never surface as unhandled rejections.
-          childFailure.catch(() => {})
-          return Effect.try({
-            try: () => (deps.connectionFactory ?? defaultConnectionFactory)(child),
-            catch: () => new ProbeOperationalFailure({ reason: 'connect' }),
-          }).pipe(
-            Effect.flatMap(connection =>
-              Effect.tryPromise({
-                try: () =>
-                  Promise.race([
-                    connection.initialize({
-                      protocolVersion: PROTOCOL_VERSION,
-                      clientInfo: { name: 'watchtower', version: deps.clientVersion ?? '0.0.0' },
-                      clientCapabilities: {},
-                    }),
-                    childFailure,
-                  ]),
-                catch: error =>
-                  error instanceof ProbeOperationalFailure
-                    ? error
-                    : new ProbeOperationalFailure({ reason: 'handshake' }),
-              }).pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    settled = true
-                  }),
-                ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  child.stdin?.destroy()
+                  child.stdout?.destroy()
+                  child.stderr?.destroy()
+                }),
               ),
             ),
-            Effect.flatMap(response =>
-              authenticate(info, deps).pipe(
-                Effect.map(auth =>
-                  handshakeResult(info, auth, info.resolvedLaunch?.version ?? response.agentInfo?.version ?? undefined),
+        ).pipe(
+          Effect.flatMap(child => {
+            child.stderr?.resume()
+            child.stdin?.on('error', () => {})
+            let settled = false
+            const childFailure = new Promise<never>((_, reject) => {
+              child.on('error', () => reject(new ProbeOperationalFailure({ reason: 'spawn' })))
+              child.on('exit', () => {
+                if (!settled) reject(new ProbeOperationalFailure({ reason: 'child-exit' }))
+              })
+            })
+            // Late child errors (after success, timeout, or teardown) must never surface as unhandled rejections.
+            childFailure.catch(() => {})
+            return Effect.try({
+              try: () => (deps.connectionFactory ?? defaultConnectionFactory)(child),
+              catch: () => new ProbeOperationalFailure({ reason: 'connect' }),
+            }).pipe(
+              Effect.flatMap(connection =>
+                Effect.tryPromise({
+                  try: () =>
+                    Promise.race([
+                      connection.initialize({
+                        protocolVersion: PROTOCOL_VERSION,
+                        clientInfo: { name: 'watchtower', version: deps.clientVersion ?? '0.0.0' },
+                        clientCapabilities: {},
+                      }),
+                      childFailure,
+                    ]),
+                  catch: error =>
+                    error instanceof ProbeOperationalFailure
+                      ? error
+                      : new ProbeOperationalFailure({ reason: 'handshake' }),
+                }).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      settled = true
+                    }),
+                  ),
                 ),
               ),
-            ),
-            Effect.timeoutOption(Duration.millis(timeoutMs)),
-            Effect.flatMap(outcome =>
-              Option.match(outcome, {
-                onNone: () => Effect.fail(new ProbeOperationalFailure({ reason: 'deadline', timeoutMs })),
-                onSome: Effect.succeed,
-              }),
-            ),
-          )
-        }),
-      ),
+              Effect.flatMap(response =>
+                // The auth probe owns its own child: its stop is a finalizer of the parallel scope, beside the ACP kill.
+                forkWithBoundedStop(authenticate(info, deps), scope, teardownTimeoutMs).pipe(
+                  Effect.flatMap(Fiber.join),
+                  Effect.map(auth =>
+                    handshakeResult(
+                      info,
+                      auth,
+                      info.resolvedLaunch?.version ?? response.agentInfo?.version ?? undefined,
+                    ),
+                  ),
+                ),
+              ),
+              Effect.timeoutOption(Duration.millis(timeoutMs)),
+              Effect.flatMap(outcome =>
+                Option.match(outcome, {
+                  onNone: () => Effect.fail(new ProbeOperationalFailure({ reason: 'deadline', timeoutMs })),
+                  onSome: Effect.succeed,
+                }),
+              ),
+            )
+          }),
+          Scope.provide(scope),
+        ),
+      (scope, exit) => Scope.close(scope, exit),
     ).pipe(
       Effect.catchTag('ProbeOperationalFailure', failure =>
         Effect.fail(
@@ -368,11 +391,11 @@ export function probeHarness(info: HarnessInfo, deps: ProbeDeps = {}): Effect.Ef
 }
 
 /** Live main-root path: auth probing stays in the supplied CommandRunner graph. */
-export function probeHarnessWithCommandRunner(
+export const probeHarnessWithCommandRunner: (
   info: HarnessInfo,
   clientVersion: string,
-): Effect.Effect<ProbeResult, never, CommandRunner> {
-  return Effect.gen(function* () {
+) => Effect.Effect<ProbeResult, never, CommandRunner> = Effect.fn('Probe.probeHarnessWithCommandRunner')(
+  function* (info: HarnessInfo, clientVersion: string) {
     if (info.nativeExecutable) return handshakeResult(info, 'unknown', info.nativeExecutable.version)
     const environment = yield* info.resolveEnvironment ?? Effect.succeed({})
     if (info.isRuntimeCurrent && !(yield* info.isRuntimeCurrent)) {
@@ -391,10 +414,12 @@ export function probeHarnessWithCommandRunner(
       harness => (harness.kind === 'claude' ? probeAuth : Effect.succeed('unknown')),
       environment,
     )
-  }).pipe(
-    Effect.catchTag('ProbeOperationalFailure', failure => Effect.succeed(errorResult(info, failure))),
-    Effect.catchTag('HarnessSettingsError', () =>
-      Effect.succeed<ProbeResult>({ status: 'error', auth: { status: 'unknown' }, message: UNAVAILABLE_ENVIRONMENT }),
+  },
+  (effect, info) =>
+    effect.pipe(
+      Effect.catchTag('ProbeOperationalFailure', failure => Effect.succeed(errorResult(info, failure))),
+      Effect.catchTag('HarnessSettingsError', () =>
+        Effect.succeed<ProbeResult>({ status: 'error', auth: { status: 'unknown' }, message: UNAVAILABLE_ENVIRONMENT }),
+      ),
     ),
-  )
-}
+)

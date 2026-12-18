@@ -3,10 +3,10 @@ import type { Effect, Stream } from 'effect'
 import type { ParsedProviderCall, ProbeRoot, SessionSource } from '@/shared/schemas/providers.js'
 export type { ParsedProviderCall, ProbeRoot, SessionSource } from '@/shared/schemas/providers.js'
 
-import type { Env } from '@/infrastructure/config/environment.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
 import type { GatewayReportRow } from '@/core/domain/providers/gateway-report.js'
+import type { AppConfig } from '@/infrastructure/config/app-config.js'
 
 /** Effect capabilities captured once by the scan's composition root. */
 export interface ProviderScanServices {
@@ -15,13 +15,12 @@ export interface ProviderScanServices {
    * direct factory/helper and ingest callers supply scan-owned pricing. */
   readonly pricing?: ScanPricing
   readonly gatewayEnabled?: boolean
-  readonly fetchGatewayReport?: (range: DateRange, signal?: AbortSignal) => Effect.Effect<GatewayReportRow[], Error>
+  readonly fetchGatewayReport?: (range: DateRange) => Effect.Effect<GatewayReportRow[], Error>
 }
 
-/** Each scan supplies its own stop signal to provider discovery and parsing. */
-export interface ProviderScanContext extends ProviderScanServices {
-  readonly signal?: AbortSignal
-}
+/** What each scan hands provider discovery and parsing. Cancellation is fiber
+ * interruption of the scan; adapters never see an AbortSignal. */
+export type ProviderScanContext = ProviderScanServices
 
 export type SessionParser<R = never> = {
   /** Native parser path. The per-file collector supplies an Effect to count
@@ -44,12 +43,12 @@ export type DiscoverableProvider<R = never> = {
   modelDisplayName(model: string): string
   toolDisplayName(rawTool: string): string
   /** Native discovery used by the scan and direct callers. */
-  discoverSessionsEffect: (context?: ProviderScanContext) => Effect.Effect<SessionSource[], Error, Env | R>
+  discoverSessionsEffect: (context?: ProviderScanContext) => Effect.Effect<SessionSource[], Error, AppConfig | R>
   // The exact directories/dbs discoverSessionsEffect() scans, resolved the same way.
   // Optional: providers that implement it let the diagnostic probe show and
   // existence-check the probed paths even when zero sessions are found (so
   // "tool not installed" vs "wrong override" is distinguishable).
-  probeRootsEffect?(): Effect.Effect<ProbeRoot[], Error>
+  probeRootsEffect?(): Effect.Effect<ProbeRoot[], Error, AppConfig>
 }
 
 /** Providers with per-source session parsing expose a native Effect stream. */

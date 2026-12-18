@@ -51,3 +51,5 @@ channel was a Delegation between a parent Run and the Delegated Task it started.
   two chats waking each other is the loop the hop limit exists to stop.
 - Let any chat message any chat, including Delegated Tasks and side chats: a Delegated Task belongs to its parent's
   Delegation, and a side chat to its parent chat.
+
+Amendment (ADR 0054): a Delegated Task now receives `chat_send`, `chat_wait` and `chat_read`, limited to its parent chat, to report or ask while it works; `delegation_send` queues for a delegate that cannot steer, and the next child Run carries the message.

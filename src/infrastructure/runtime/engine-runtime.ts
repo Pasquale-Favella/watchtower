@@ -17,7 +17,8 @@ import { LedgerMaintenance } from '@/core/ports/ledger-maintenance.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
 import { CommandRunner } from '@/core/ports/process.js'
 import { RepositoryInspection } from '@/core/ports/repository-inspection.js'
-import { Env } from '@/infrastructure/config/environment.js'
+import { AppConfig } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, defaultCacheDir, readProcessAppPathsEffect } from '@/infrastructure/config/environment.js'
 import { HttpFetch } from '@/infrastructure/ingestion/fetch-utils.js'
 import { ScanSourcesLive } from '@/infrastructure/ingestion/scan-sources-live.js'
 import {
@@ -47,6 +48,7 @@ import {
   LedgerSessionReads,
   LedgerViewReads,
 } from '@/infrastructure/sqlite/ledger-repository.js'
+import { recogniseDamagedDatabase } from '@/infrastructure/sqlite/owned-store.js'
 
 export type EngineServices =
   | ScanSources
@@ -58,7 +60,7 @@ export type EngineServices =
   | CommandRunner
   | PricingDiagnostics
   | OperationalLog
-  | Env
+  | AppConfig
   | HttpFetch
   | FxRates
   | LedgerIngest
@@ -74,7 +76,7 @@ export type EngineOverrides =
   | ScanSources
   | NodePlatformServices
   | OperationalLog
-  | Env
+  | AppConfig
   | HttpFetch
   | FxRates
   | LedgerIngest
@@ -99,6 +101,7 @@ export function makeEngineLive<Overrides extends EngineOverrides = never>(
   sink?: OperationalLogSink,
   overrides?: Layer.Layer<Overrides>,
   sqliteLayer: EngineSqlLayer = Sqlite.SqliteClient.layer({ filename: dbPath }),
+  appPaths?: AppPaths,
 ): Layer.Layer<EngineServices, SqlError> {
   const ledger = LedgerPortsLayer.pipe(Layer.provideMerge(sqliteLayer))
   const liveFetch = HttpFetch.layer.pipe(Layer.provide(FetchHttpClient.layer))
@@ -108,7 +111,14 @@ export function makeEngineLive<Overrides extends EngineOverrides = never>(
   // collisions. CommandRunner captures this same layer; the other adapters
   // receive the completed capability graph below.
   const log = sink ? OperationalLog.layerWithSink(sink, 'worker') : OperationalLog.layer
-  const capabilities = Layer.mergeAll(ledger, log, AssistantSetupLive, commandRunner, Env.layer, liveFetch, platform)
+  // Paths are the record main's AppConfig resolved (handed to the worker in workerData); a caller without one (a test
+  // or script opening the engine directly) reads them from this process's environment. Secrets and feature switches
+  // are read from this isolate's own environment, so credentials never cross the worker boundary.
+  const config =
+    appPaths === undefined
+      ? Layer.unwrap(Effect.map(readProcessAppPathsEffect(defaultCacheDir()), AppConfig.layerWithPaths))
+      : AppConfig.layerWithPaths(appPaths)
+  const capabilities = Layer.mergeAll(ledger, log, AssistantSetupLive, commandRunner, config, liveFetch, platform)
   const exportFiles = ExportFilesLive.pipe(Layer.provide(capabilities))
   const fxRates = FxRates.layer.pipe(Layer.provide(capabilities))
   const repositoryInspection = RepositoryInspectionLive.pipe(Layer.provide(capabilities))
@@ -120,7 +130,7 @@ export function makeEngineLive<Overrides extends EngineOverrides = never>(
     OperationalLogMetricLayer,
     sink ? operationalLogLoggerLayerWithSink(sink, 'worker') : OperationalLogLoggerLayer,
     OperationalLogTracerLayer('worker', sink),
-    PricingDiagnosticsLive,
+    PricingDiagnosticsLive.pipe(Layer.provide(capabilities)),
     exportFiles,
     fxRates,
     repositoryInspection,
@@ -141,7 +151,8 @@ export function makeEngineRuntime(
 
 /**
  * Initializes the worker's one SQL client before the worker can publish ready.
- * Failed boot disposes that runtime and preserves the initialization failure.
+ * Failed boot disposes that runtime and preserves the initialization failure; a ledger file that is not a readable
+ * SQLite database fails as `DamagedDatabase` instead.
  */
 export function openEngineRuntime<Overrides extends EngineOverrides = never>(
   dbPath: string,
@@ -150,10 +161,12 @@ export function openEngineRuntime<Overrides extends EngineOverrides = never>(
   options: {
     readonly sqliteLayer?: EngineSqlLayer
     readonly makeRuntime?: typeof makeEngineRuntime
+    /** The path record main resolved; without one the engine reads this process's environment. */
+    readonly appPaths?: AppPaths
   } = {},
 ): EngineRuntime {
   mkdirSync(dirname(dbPath), { recursive: true })
-  const layer = makeEngineLive(dbPath, sink, overrides, options.sqliteLayer)
+  const layer = makeEngineLive(dbPath, sink, overrides, options.sqliteLayer, options.appPaths)
   const runtime = (options.makeRuntime ?? makeEngineRuntime)(dbPath, layer)
   try {
     runtime.runSync(initializeLedger)
@@ -164,6 +177,6 @@ export function openEngineRuntime<Overrides extends EngineOverrides = never>(
     } catch {
       // Preserve the initialization failure as the boot error.
     }
-    throw error
+    throw recogniseDamagedDatabase('ledger', dbPath)(error)
   }
 }

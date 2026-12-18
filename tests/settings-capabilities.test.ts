@@ -4,14 +4,7 @@ import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { RpcDataWorker } from '../src/platform/electron/main/rpc/handlers.js'
 import type { NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
-import { appliedLedgerGenerationAtom } from '../src/renderer/stores/atoms/config-change.js'
-import {
-  type AppLifecycleReadiness,
-  applyLifecycleFrame,
-  type LifecycleCursor,
-} from '../src/renderer/stores/atoms/rpc-lifecycle.js'
 import {
   createSettingsCapabilityAtoms,
   MCP_STATUS_REQUEST,
@@ -19,7 +12,14 @@ import {
   SETTINGS_INFO_REQUEST,
 } from '../src/renderer/features/settings/capability-atoms.js'
 import { mountSettingsCapabilityWorkflow } from '../src/renderer/features/settings/capability-atoms.js'
+import { appliedLedgerGenerationAtom } from '../src/renderer/platform/atoms/config-change-atoms.js'
+import {
+  type AppLifecycleReadiness,
+  applyLifecycleFrame,
+  type LifecycleCursor,
+} from '../src/renderer/platform/atoms/rpc-lifecycle.js'
 import type { AppLifecycleFrame } from '../src/shared/rpc/lifecycle.js'
+import type { FakeDbWorkerRequest } from './db-worker-fake.js'
 import { makeSettingsRpcTestClient } from './settings-rpc-test-helper.js'
 
 const registries: AtomRegistry.AtomRegistry[] = []
@@ -45,7 +45,7 @@ const analytics = {
 }
 
 interface SettingsOverrides {
-  readonly request?: RpcDataWorker['request']
+  readonly request?: FakeDbWorkerRequest
   readonly native?: Partial<NativeRpcCapabilities>
   readonly openSettings?: () => Effect.Effect<boolean>
   readonly ledgerGeneration?: number
@@ -114,20 +114,20 @@ describe('settings capability atoms', () => {
       throw new Error(`Unexpected worker request: ${operation}`)
     })
     const { atoms, registry } = setup({ request })
-    registry.set(atoms.settingsInfoQuery.requestAtom, SETTINGS_INFO_REQUEST)
-    registry.set(atoms.providersQuery.requestAtom, PROVIDERS_REQUEST)
-    const releaseSettings = atoms.settingsInfoQuery.pin(registry)
-    const releaseProviders = atoms.providersQuery.pin(registry)
+    registry.set(atoms.settingsInfoSlot.requestAtom, SETTINGS_INFO_REQUEST)
+    registry.set(atoms.providersSlot.requestAtom, PROVIDERS_REQUEST)
+    const releaseSettings = atoms.settingsInfoSlot.pin(registry)
+    const releaseProviders = atoms.providersSlot.pin(registry)
     try {
       await Promise.all([
-        waitForSuccess(registry, atoms.settingsInfoQuery.resultAtom),
-        waitForSuccess(registry, atoms.providersQuery.resultAtom),
+        waitForSuccess(registry, atoms.settingsInfoSlot.resultAtom),
+        waitForSuccess(registry, atoms.providersSlot.resultAtom),
       ])
-      expect(registry.get(atoms.settingsInfoQuery.resultAtom)).toMatchObject({ value: settings })
-      expect(registry.get(atoms.providersQuery.resultAtom)).toMatchObject({ value: analytics })
+      expect(registry.get(atoms.settingsInfoSlot.resultAtom)).toMatchObject({ value: settings })
+      expect(registry.get(atoms.providersSlot.resultAtom)).toMatchObject({ value: analytics })
       expect(request).toHaveBeenCalledTimes(2)
-      expect(request).toHaveBeenCalledWith('settings:info')
-      expect(request).toHaveBeenCalledWith('store:analytics')
+      expect(request).toHaveBeenCalledWith('settings:info', undefined)
+      expect(request).toHaveBeenCalledWith('store:analytics', undefined)
     } finally {
       releaseSettings()
       releaseProviders()
@@ -188,14 +188,14 @@ describe('settings capability atoms', () => {
     const atoms = createSettingsCapabilityAtoms(client, {
       rescan: () => events.push('rescan'),
     })
-    registry.set(atoms.providersQuery.requestAtom, PROVIDERS_REQUEST)
-    const unpin = atoms.providersQuery.pin(registry)
-    await waitForSuccess(registry, atoms.providersQuery.resultAtom)
+    registry.set(atoms.providersSlot.requestAtom, PROVIDERS_REQUEST)
+    const unpin = atoms.providersSlot.pin(registry)
+    await waitForSuccess(registry, atoms.providersSlot.resultAtom)
     const result = await dispatch(registry, atoms.clearDataAtom, undefined)
     expect(result).toEqual({ ok: true, settings })
     expect(events).toEqual(['clear', 'reset', 'invalidate', 'rescan'])
-    expect(registry.get(atoms.settingsInfoQuery.requestAtom)).toBeNull()
-    expect(registry.get(atoms.providersQuery.requestAtom)).toEqual(PROVIDERS_REQUEST)
+    expect(registry.get(atoms.settingsInfoSlot.requestAtom)).toBeNull()
+    expect(registry.get(atoms.providersSlot.requestAtom)).toEqual(PROVIDERS_REQUEST)
     expect(request.mock.calls.filter(([operation]) => operation === 'store:analytics')).toHaveLength(1)
     unpin()
   })
@@ -267,7 +267,7 @@ describe('settings capability atoms', () => {
     const result = await dispatch(registry, atoms.clearDataAtom, undefined)
     expect(result).toEqual({ ok: false, message: 'Configuration command failed' })
     expect(events).toEqual([])
-    expect(registry.get(atoms.settingsInfoQuery.requestAtom)).toBeNull()
+    expect(registry.get(atoms.settingsInfoSlot.requestAtom)).toBeNull()
   })
 
   it('finishes an admitted clear after its pane subscriber unmounts', async () => {
@@ -307,10 +307,10 @@ describe('settings capability atoms', () => {
     const { atoms, registry } = setup({
       native: { getLedgerMcpStatus, setLedgerMcpStartupMode, regenerateLedgerMcpToken },
     })
-    registry.set(atoms.mcpStatusQuery.requestAtom, MCP_STATUS_REQUEST)
-    const unpin = atoms.mcpStatusQuery.pin(registry)
+    registry.set(atoms.mcpStatusSlot.requestAtom, MCP_STATUS_REQUEST)
+    const unpin = atoms.mcpStatusSlot.pin(registry)
     try {
-      await waitForSuccess(registry, atoms.mcpStatusQuery.resultAtom)
+      await waitForSuccess(registry, atoms.mcpStatusSlot.resultAtom)
       expect(await dispatch(registry, atoms.setMcpStartupModeAtom, 'at-launch')).toEqual({ ok: true })
       await vi.waitFor(() => expect(getLedgerMcpStatus).toHaveBeenCalledTimes(2))
       expect(await dispatch(registry, atoms.regenerateMcpTokenAtom, undefined)).toEqual({ ok: true })
@@ -354,14 +354,14 @@ describe('settings capability atoms', () => {
         throw new Error(`Unexpected worker request: ${operation}`)
       },
     })
-    const modelsQuery = client.query(
+    const modelsSlot = client.query(
       'models:view',
       { scope: { period: 'week' } },
       { serializationKey: 'settings-pricing', reactivityKeys: ['pricing'] },
     )
-    registry.mount(modelsQuery)
+    registry.mount(modelsSlot)
 
-    await waitForSuccess(registry, modelsQuery)
+    await waitForSuccess(registry, modelsSlot)
     expect(modelReads).toBe(1)
     expect(await dispatch(registry, atoms.refreshPricingAtom, undefined)).toMatchObject({ ok: true })
     await vi.waitFor(() => expect(modelReads).toBe(2))

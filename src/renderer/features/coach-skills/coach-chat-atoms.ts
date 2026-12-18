@@ -1,11 +1,11 @@
 import * as Atom from 'effect/reactivity/Atom'
 
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc.js'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query.js'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 
 export const coachChatRequest = {}
 export const coachChatKey = () => 'coach-chat'
-export const coachChatQuery = createRpcQuerySlot({
+export const coachChatSlot = createRpcQuerySlot({
   key: coachChatKey,
   query: (_: typeof coachChatRequest, serializationKey) =>
     ApplicationClient.query('workspace:getCoachChat', {}, { serializationKey }),

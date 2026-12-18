@@ -2,16 +2,18 @@ import { FileTree, useFileTreeSearch, useFileTreeSelector } from '@pierre/trees/
 import { ChevronsDownUp, ChevronsUpDown, RefreshCw } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 
-import { LoadingRegion } from '@/renderer/components/skeletons'
+import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { cn } from '@/renderer/shared/lib/utils'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
-import { usePromptContextSearch } from '../prompt-context-hooks.js'
-import { filePromptToken } from '../prompt-editor.js'
+import { usePromptContextSearch } from '../prompt/prompt-context-hooks.js'
+import { filePromptToken } from '../prompt/prompt-editor.js'
 import { useCodeTheme } from '../review/use-code-theme.js'
+import { editorChoices } from './editor-choices.js'
 import { buildFileTreePaths } from './file-tree-paths.js'
 import { InspectionNotice } from './inspection-ui.js'
 import { useDirectoryTree } from './use-directory-tree.js'
@@ -33,7 +35,6 @@ const LOADING_TREE_ROWS = [
 
 export interface FileExplorerProps {
   readonly scope: CheckoutScope
-  readonly revision: number
   readonly root?: string | undefined
   readonly selectedPath?: string | null | undefined
   readonly onOpenFile: (path: string) => void
@@ -42,7 +43,7 @@ export interface FileExplorerProps {
 
 export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.JSX.Element {
   const theme = useCodeTheme()
-  const directory = useDirectoryTree(props.scope, root, props.revision)
+  const directory = useDirectoryTree(props.scope, root)
   const loadDirectory = directory.load
   const [query, setQuery] = useState('')
   const [expandAll, setExpandAll] = useState(false)
@@ -62,6 +63,7 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
     [props.scope.projectId, props.scope.checkoutId, query],
   )
   const search = usePromptContextSearch(request)
+  const searchData = remoteData(search)
   const ignoredDirectories = useMemo(() => {
     const ignored = new Set<string>()
     for (const listing of directory.listings.values()) {
@@ -84,9 +86,9 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
       for (const entry of listing.entries) paths.push(entry.path + (entry.kind === 'directory' ? '/' : ''))
       for (const entry of listing.entries) if (entry.kind === 'directory') pending.push(entry.path)
     }
-    if (query.trim()) for (const entry of search.data?.items ?? []) if (entry.kind === 'file') paths.push(entry.path)
+    if (query.trim()) for (const entry of searchData?.items ?? []) if (entry.kind === 'file') paths.push(entry.path)
     return buildFileTreePaths(paths, root)
-  }, [directory.listings, query, root, search.data])
+  }, [directory.listings, query, root, searchData])
   const autoExpandable = useCallback(
     (path: string): boolean => {
       return (
@@ -109,7 +111,7 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
     onContextMenuOpen: setMenuPath,
   })
   const treeSearch = useFileTreeSearch(model)
-  const noMatches = query.trim().length > 0 && treeSearch.matchingPaths.length === 0 && search.status !== 'loading'
+  const noMatches = query.trim().length > 0 && treeSearch.matchingPaths.length === 0 && search._tag !== 'Loading'
   const allExpanded = useFileTreeSelector(model, current => {
     const folders = entries.filter(autoExpandable)
     return (
@@ -162,10 +164,10 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
           {expandAll || allExpanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
         </Button>
       </div>
-      {(directory.error || search.error) && (
-        <InspectionNotice tone="error">{directory.error ?? search.error}</InspectionNotice>
+      {(directory.error || remoteErrorMessage(search)) && (
+        <InspectionNotice tone="error">{directory.error ?? remoteErrorMessage(search)}</InspectionNotice>
       )}
-      {search.data?.truncated && query.trim() && (
+      {searchData?.truncated && query.trim() && (
         <InspectionNotice>More matches available. Refine your search.</InspectionNotice>
       )}
       {directory.listings.size === 0 && directory.pending && (
@@ -221,19 +223,19 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
                   Open file
                 </button>
               )}
-              {(['vscode', 'cursor', 'vscodium', 'system'] as const).map(editor => (
+              {editorChoices(navigation.editors).map(editor => (
                 <button
-                  key={editor}
+                  key={editor.id}
                   type="button"
                   role="menuitem"
                   className={menuClass}
                   onClick={() =>
                     action(() => {
-                      void navigation.open(editor)
+                      void navigation.open(editor.id)
                     })
                   }
                 >
-                  Open in {editor}
+                  Open in {editor.label}
                 </button>
               ))}
               <button

@@ -3,20 +3,18 @@ import type { KeyboardEvent, Ref } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
-import { HarnessStatusDot } from '@/renderer/features/coach-skills/harness-status.js'
-import { statusLabel } from '@/renderer/features/coach-skills/lib.js'
-import { cn } from '@/renderer/shared/lib/utils'
+import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
+import { HarnessStatusDot } from '@/renderer/features/harnesses/public.js'
+import { statusLabel } from '@/renderer/features/harnesses/public.js'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
-import { useWorkspaceConnectionCatalog, type WorkspaceConnectionCatalog } from '../connection-hooks.js'
-import { useHarnessSettingsView } from '../harness-preferences-hooks.js'
-import { connectionDetail, connectionStatus } from './catalog.js'
+import { useWorkspaceConnectionCatalog } from '../connections/connection-hooks.js'
+import { useHarnessSettingsView } from './harness-preferences-hooks.js'
+import { connectionDetail, type ConnectionReading, connectionStatus } from './catalog.js'
 import { connectionIdentity } from './connection-identity.js'
 
 const LOCKED_CONNECTION_MESSAGE = 'Start a new chat to use another agent'
-
-type ConnectionReading = Pick<WorkspaceConnectionCatalog, 'inspection' | 'pending' | 'failed'>
 
 /**
  * Harness rail: one icon per detected agent, each with its status. Browsing previews an

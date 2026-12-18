@@ -1,11 +1,10 @@
 import { useState } from 'react'
 
-import { navigateToSession } from '@/renderer/app/navigation'
 import { impactDot, trendLabel } from '@/renderer/features/optimize/lib'
-import { formatCompact } from '@/renderer/shared/lib/models'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import { cn } from '@/renderer/shared/lib/utils'
-
+import { formatCompact } from '@/renderer/platform/lib/models'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { cn } from '@/renderer/platform/lib/utils'
+import { navigateToSession } from '@/renderer/platform/navigation'
 import type { OptimizeFinding, WasteAction } from '@/shared/schemas/optimize.js'
 
 type FindingProps = { finding: OptimizeFinding }

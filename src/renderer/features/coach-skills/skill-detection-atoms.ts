@@ -2,9 +2,9 @@ import type * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type * as Atom from 'effect/reactivity/Atom'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
 
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc.js'
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query.js'
-import type { AnalyticsRpcError } from '@/shared/rpc/errors.js'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
+import type { AnalyticsCallError } from '@/shared/rpc/errors.js'
 import type { OverviewScope } from '@/shared/schemas/overview.js'
 import type { SkillsPayload } from '@/shared/schemas/skills.js'
 
@@ -17,7 +17,7 @@ export interface CoachDetectionRequest {
 export type CoachDetectionQuery = (
   request: CoachDetectionRequest,
   selectionId: string,
-) => Atom.Atom<AsyncResult.AsyncResult<SkillsPayload | null, AnalyticsRpcError | RpcClientError>>
+) => Atom.Atom<AsyncResult.AsyncResult<SkillsPayload | null, AnalyticsCallError | RpcClientError>>
 
 const applicationCoachDetectionQuery =
   (client: typeof ApplicationClient): CoachDetectionQuery =>
@@ -32,10 +32,10 @@ export function createCoachDetectionSlot(
   client: typeof ApplicationClient = ApplicationClient,
   detectionQuery: CoachDetectionQuery = applicationCoachDetectionQuery(client),
 ) {
-  return createRpcQuerySlot<CoachDetectionRequest, SkillsPayload | null, AnalyticsRpcError | RpcClientError>({
+  return createRpcQuerySlot<CoachDetectionRequest, SkillsPayload | null, AnalyticsCallError | RpcClientError>({
     key: request => `${JSON.stringify(request.scope)}:${request.frequency}:${request.spread}`,
     query: detectionQuery,
   })
 }
 
-export const coachSkillDetection = createCoachDetectionSlot()
+export const coachSkillDetectionSlot = createCoachDetectionSlot()

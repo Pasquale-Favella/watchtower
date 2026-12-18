@@ -5,7 +5,7 @@ import { RpcClient } from 'effect/rpc'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Stream from 'effect/Stream'
 
-import { rpcMessagePortFromBridge } from '../../src/renderer/shared/lib/rpc-port.js'
+import { rpcMessagePortFromBridge } from '../../src/renderer/platform/lib/rpc-port.js'
 import type { RpcBridge } from '../../src/shared/rpc/bridge.js'
 import { clientProtocolLayer } from '../../src/shared/rpc/port-protocol.js'
 import { ProbeRpcGroup } from './rpc-transport-contract.js'

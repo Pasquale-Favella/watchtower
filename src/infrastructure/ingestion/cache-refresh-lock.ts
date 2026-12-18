@@ -9,7 +9,7 @@ import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import { join } from 'path'
 
-import { resolveCacheDir } from '@/infrastructure/config/environment.js'
+import { type AppConfig, configuredCacheDir } from '@/infrastructure/config/app-config.js'
 
 const LOCK_FILE = 'session-refresh.lock'
 const TAKEOVER_FILE = `${LOCK_FILE}.takeover`
@@ -19,6 +19,7 @@ const DEFAULT_WAIT_MS = 30_000
 const DEFAULT_POLL_MS = 100
 const WINDOWS_RETRIES = 3
 const LockRecordSchema = Schema.Struct({ pid: Schema.Number, token: Schema.String, at: Schema.Number })
+const decodeLockRecord = Schema.decodeUnknownResult(LockRecordSchema)
 
 type LockRecord = { pid: number; token: string; at: number }
 
@@ -141,7 +142,7 @@ const observe = (
           catch: () => new Error('invalid lock JSON'),
         }).pipe(Effect.catch(() => Effect.succeed(null)))
         if (json === null) return 'invalid' as const
-        const parsed = Schema.decodeUnknownResult(LockRecordSchema)(json)
+        const parsed = decodeLockRecord(json)
         if (parsed._tag === 'Success') return { record: parsed.success, mtimeMs: afterMtime }
         return 'invalid' as const
       }).pipe(
@@ -165,8 +166,9 @@ function sameObservation(a: Observation, b: Observation): boolean {
 /** Native Effect workflow for the warm cache transaction's cross-process lock. */
 export const acquireCacheRefreshLockEffect = Effect.fn('acquireCacheRefreshLockEffect')(function* (
   options: RefreshLockOptions = {},
-): Effect.fn.Return<RefreshLockOutcome, Error, FileSystem.FileSystem> {
+): Effect.fn.Return<RefreshLockOutcome, Error, AppConfig | FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem
+  const cacheDir = options.cacheDir ?? (yield* configuredCacheDir)
   let ownsPermit = false
   const leave = Effect.suspend(() => {
     if (!ownsPermit) return Effect.void
@@ -176,7 +178,6 @@ export const acquireCacheRefreshLockEffect = Effect.fn('acquireCacheRefreshLockE
 
   let acquiredHandle: RefreshLockHandle | undefined
   const acquire: Effect.Effect<RefreshLockOutcome, Error> = Effect.gen(function* () {
-    const cacheDir = options.cacheDir ?? resolveCacheDir()
     const injectedClock = options.clock
     const wallNow = (): Effect.Effect<number> =>
       injectedClock ? Effect.sync(() => injectedClock.wallNow()) : Clock.currentTimeMillis

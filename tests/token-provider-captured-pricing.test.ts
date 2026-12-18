@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import type { ScanCostCalculation, ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createDroidProvider } from '../src/infrastructure/provider-adapters/droid.js'
 import { createForgeProvider } from '../src/infrastructure/provider-adapters/forge.js'
@@ -19,7 +21,6 @@ import type {
   ProviderScanContext,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanCostCalculation, ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 const directories: string[] = []
@@ -43,7 +44,7 @@ function makePricing(cost: number): { pricing: ScanPricing; calculations: Parame
 }
 
 async function firstCall(
-  provider: Provider,
+  provider: Provider<AppConfig>,
   source: SessionSource,
   context?: ProviderScanContext,
 ): Promise<IteratorResult<ParsedProviderCall>> {

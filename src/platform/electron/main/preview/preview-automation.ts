@@ -4,7 +4,6 @@ import type { WorkspaceBrowserInput, WorkspaceBrowserOperation } from '@/shared/
 
 const MAX_SNAPSHOT_CHARS = 64_000
 const MAX_SNAPSHOT_ELEMENTS = 60
-const MAX_DIAGNOSTICS = 24
 const MAX_DIAGNOSTIC_TEXT = 800
 const MAX_RECORDING_BYTES = 32 * 1024 * 1024
 const MAX_RECORDING_FRAMES = 900
@@ -170,66 +169,11 @@ export function createPreviewAutomation(contents: WebContents): PreviewAutomatio
   let recording: { frames: RecordingFrame[]; bytes: number; truncated: boolean } | null = null
   let pendingDialog: { type: string; message: string; defaultPrompt?: string } | null = null
   let pendingPick: PendingPick | null = null
-  const consoleEntries: Array<{ level: string; text: string; timestamp: number }> = []
-  const networkEntries: Array<{
-    requestId: string
-    url: string
-    method: string
-    status: number | null
-    failed: boolean
-    timestamp: number
-  }> = []
   let refGeneration = 0
 
-  const pushBounded = <A>(buffer: A[], value: A) => {
-    buffer.push(value)
-    if (buffer.length > MAX_DIAGNOSTICS) buffer.splice(0, buffer.length - MAX_DIAGNOSTICS)
-  }
-
+  // Console output and failed requests are recorded by the page's diagnostics buffer, without the debugger.
   const onMessage: CdpMessageListener = (_event, method, params) => {
-    if (method === 'Runtime.consoleAPICalled') {
-      const args = Array.isArray(params.args) ? (params.args as Array<{ value?: unknown; description?: string }>) : []
-      pushBounded(consoleEntries, {
-        level: boundedText(params.type, 32),
-        text: boundedText(args.map(arg => arg.value ?? arg.description ?? '').join(' ')),
-        timestamp: Number(params.timestamp ?? Date.now()),
-      })
-    } else if (method === 'Log.entryAdded') {
-      const entry = params.entry as { level?: string; text?: string; timestamp?: number } | undefined
-      if (entry)
-        pushBounded(consoleEntries, {
-          level: boundedText(entry.level, 32),
-          text: boundedText(entry.text),
-          timestamp: Number(entry.timestamp ?? Date.now()),
-        })
-    } else if (method === 'Network.requestWillBeSent') {
-      const request = params.request as { url?: string; method?: string } | undefined
-      if (request)
-        pushBounded(networkEntries, {
-          requestId: boundedText(params.requestId, 128),
-          url: boundedText(request.url, 8192),
-          method: boundedText(request.method, 32),
-          status: null,
-          failed: false,
-          timestamp: Number(params.timestamp ?? Date.now()),
-        })
-    } else if (method === 'Network.responseReceived') {
-      const response = params.response as { url?: string; status?: number } | undefined
-      if (response) {
-        const entry = [...networkEntries].reverse().find(item => item.url === response.url && item.status === null)
-        if (entry) {
-          const index = networkEntries.lastIndexOf(entry)
-          networkEntries[index] = { ...entry, status: Number(response.status ?? 0) }
-        }
-      }
-    } else if (method === 'Network.loadingFailed') {
-      const id = boundedText(params.requestId, 128)
-      const entry = [...networkEntries].reverse().find(item => item.requestId === id && item.status === null)
-      if (entry) {
-        const index = networkEntries.lastIndexOf(entry)
-        networkEntries[index] = { ...entry, failed: true }
-      }
-    } else if (method === 'Page.javascriptDialogOpening') {
+    if (method === 'Page.javascriptDialogOpening') {
       pendingDialog = {
         type: boundedText(params.type, 32),
         message: boundedText(params.message),
@@ -285,8 +229,6 @@ export function createPreviewAutomation(contents: WebContents): PreviewAutomatio
       await debuggerApi.sendCommand('Page.enable')
       await debuggerApi.sendCommand('Runtime.enable')
       await debuggerApi.sendCommand('DOM.enable')
-      await debuggerApi.sendCommand('Network.enable', { maxTotalBufferSize: 1_000_000, maxResourceBufferSize: 100_000 })
-      await debuggerApi.sendCommand('Log.enable').catch(() => undefined)
     })().catch(cause => {
       attachment = null
       throw cause
@@ -428,18 +370,6 @@ export function createPreviewAutomation(contents: WebContents): PreviewAutomatio
                 visibleText: '',
                 interactiveElements: [],
                 accessibilityTree: '',
-                console: consoleEntries.slice(-12).map(({ level, text, timestamp }) => ({
-                  level,
-                  text: text.slice(0, 500),
-                  timestamp,
-                })),
-                network: networkEntries.slice(-12).map(entry => ({
-                  url: entry.url,
-                  method: entry.method,
-                  status: entry.status,
-                  failed: entry.failed,
-                  timestamp: entry.timestamp,
-                })),
                 dialog: pendingDialog,
               }
             }
@@ -472,38 +402,18 @@ export function createPreviewAutomation(contents: WebContents): PreviewAutomatio
               ...snapshot,
               visibleText: String(snapshot.visibleText ?? '').slice(0, 24_000),
               accessibilityTree,
-              console: (input.includeDiagnostics ? consoleEntries : [])
-                .slice(-12)
-                .map(({ level, text, timestamp }) => ({ level, text: text.slice(0, 500), timestamp })),
-              network: (input.includeDiagnostics ? networkEntries : [])
-                .slice(-12)
-                .map(({ url, method, status, failed, timestamp }) => ({
-                  url: url.slice(0, 500),
-                  method,
-                  status,
-                  failed,
-                  timestamp,
-                })),
               dialog: pendingDialog,
             }
             while (JSON.stringify(payload).length > MAX_SNAPSHOT_CHARS) {
-              const network = payload.network as unknown[]
-              if (network.length > 0) network.shift()
+              const visibleText = String(payload.visibleText ?? '')
+              if (visibleText) payload.visibleText = visibleText.slice(0, Math.floor(visibleText.length * 0.75))
               else {
-                const logs = payload.console as unknown[]
-                if (logs.length > 0) logs.shift()
+                const tree = String(payload.accessibilityTree ?? '')
+                if (tree) payload.accessibilityTree = tree.slice(0, Math.floor(tree.length * 0.75))
                 else {
-                  const visibleText = String(payload.visibleText ?? '')
-                  if (visibleText) payload.visibleText = visibleText.slice(0, Math.floor(visibleText.length * 0.75))
-                  else {
-                    const tree = String(payload.accessibilityTree ?? '')
-                    if (tree) payload.accessibilityTree = tree.slice(0, Math.floor(tree.length * 0.75))
-                    else {
-                      const elements = payload.interactiveElements as unknown[]
-                      if (elements.length > 0) elements.pop()
-                      else break
-                    }
-                  }
+                  const elements = payload.interactiveElements as unknown[]
+                  if (elements.length > 0) elements.pop()
+                  else break
                 }
               }
             }

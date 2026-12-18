@@ -1,4 +1,3 @@
-import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -6,9 +5,10 @@ import * as Path from 'effect/Path'
 
 import { CheckoutBranches } from '@/core/ports/checkout-branches.js'
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
+import { WorkspaceCheckouts } from '@/core/ports/workspace-checkouts.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
-import { type CheckoutBranches as CheckoutBranchList, CheckoutResolverError } from '@/shared/schemas/checkout.js'
-import type { ProjectId, WorkspaceCheckout, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
+import { CheckoutResolverError } from '@/shared/schemas/checkout.js'
+import type { ProjectId, WorkspaceCheckoutId } from '@/shared/schemas/workspace.js'
 import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
 /** Branches created for new worktrees are named `watchtower/<token>`. */
@@ -22,32 +22,6 @@ export function worktreeRepositoryFolder(name: string): string {
     .replace(/^[.-]+|-+$/g, '')
   return folder.slice(0, 64) || 'repository'
 }
-
-type CheckoutError = CheckoutResolverError | WorkspaceStoreError
-
-export class WorkspaceCheckouts extends Context.Service<
-  WorkspaceCheckouts,
-  {
-    readonly branches: (request: {
-      readonly projectId: ProjectId
-      readonly checkoutId?: WorkspaceCheckoutId | undefined
-    }) => Effect.Effect<CheckoutBranchList, CheckoutError>
-    readonly switchBranch: (request: {
-      readonly projectId: ProjectId
-      readonly checkoutId: WorkspaceCheckoutId
-      readonly branch: string
-    }) => Effect.Effect<CheckoutBranchList, CheckoutError>
-    /** Creates an isolated worktree from a base branch and registers it as a checkout of the Project. The token is
-     *  stable per command, so a retried creation names the same branch and folder. */
-    readonly createWorktree: (request: {
-      readonly commandId: string
-      readonly token: string
-      readonly checkoutId: WorkspaceCheckoutId
-      readonly projectId: ProjectId
-      readonly baseBranch: string
-    }) => Effect.Effect<WorkspaceCheckout, CheckoutError>
-  }
->()('watchtower/core/application/WorkspaceCheckouts') {}
 
 /** Branch and worktree choices for a chat. New worktrees go under `worktreesDirectory/<repository>/`. */
 export const WorkspaceCheckoutsLive = (worktreesDirectory: string) =>

@@ -2,17 +2,18 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import {
   billableOutputTokens,
   OUTPUT_INCLUSIVE_REASONING_PROVIDERS,
 } from '../src/core/ingestion/normalization/billable-output.js'
-import { calculateCost } from '../src/infrastructure/pricing/models.js'
 import { cachedTurnToClassified } from '../src/infrastructure/ingestion/parser.js'
+import { calculateCost, captureScanPricing } from '../src/infrastructure/pricing/models.js'
 import { codex } from '../src/infrastructure/provider-adapters/codex.js'
 import { buildFixtureCachedCall } from './fixtures/cached-file.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { appConfigWithPaths } from './support/app-config.js'
 
 // Reasoning is billed once, not twice (pricing-input correctness).
 //
@@ -80,22 +81,11 @@ describe('OUTPUT_INCLUSIVE_REASONING_PROVIDERS', () => {
   })
 })
 
-// The codex case below points the pricing engine's cache-dir seam at a temp
-// directory, so it MUST be undone here: `resolveCacheDir()` falls back to
-// `process.env['WATCHTOWER_CACHE_DIR']` on every pricing call, and an env var
-// left set by one suite decides where a LATER suite in the same worker writes
-// its cache. `tests/price-engine-seams.test.ts` and `tests/pricing-effect.test.ts`
-// already clean up in an `afterEach`; this file did not, which meant the value
-// survived into whatever ran next and made this suite's own ordering a factor
-// in someone else's result.
-afterEach(() => {
-  delete process.env['WATCHTOWER_CACHE_DIR']
-})
-
 describe('codex through the real parser path', () => {
   it('bills the reported output alone instead of output + reasoning', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tr-reasoning-codex-'))
-    process.env['WATCHTOWER_CACHE_DIR'] = mkdtempSync(join(tmpdir(), 'tr-reasoning-cache-'))
+    // The Codex result cache and the pricing cache go to a temp dir, never the real one.
+    const config = appConfigWithPaths({ cacheDir: mkdtempSync(join(tmpdir(), 'tr-reasoning-cache-')) })
     const filePath = join(dir, 'rollout-2026-07-20.jsonl')
     // A Codex rollout `token_count` event in the OpenAI shape: 30 output tokens
     // of which 10 are reasoning, so the two are nested, not additive.
@@ -137,7 +127,7 @@ describe('codex through the real parser path', () => {
 
     const parser = codex.createSessionParser({ path: filePath, project: 'demo', provider: 'codex' }, new Set())
     const calls = []
-    for await (const call of providerParserIterator(parser)) calls.push(call)
+    for await (const call of providerParserIterator(parser, config)) calls.push(call)
 
     expect(calls).toHaveLength(1)
     const call = calls[0]!
@@ -175,7 +165,7 @@ describe('codex through the real parser path', () => {
         },
       ],
     }
-    const classified = cachedTurnToClassified(turn)
+    const classified = cachedTurnToClassified(turn, undefined, captureScanPricing())
     const roundTripped = classified.assistantCalls[0]!
     expect(roundTripped.usage.outputTokens).toBe(30)
     expect(roundTripped.usage.reasoningTokens).toBe(10)
@@ -193,7 +183,7 @@ describe('refactor regression: a non-set provider still gets the fold', () => {
       // The shared fixture: opencode / demo-model, output 50 + reasoning 5.
       calls: [buildFixtureCachedCall(0)],
     }
-    const classified = cachedTurnToClassified(turn)
+    const classified = cachedTurnToClassified(turn, undefined, captureScanPricing())
     const call = classified.assistantCalls[0]!
 
     // The fixture pins a recorded costUSD, so the re-derivation is bypassed;
@@ -211,7 +201,7 @@ describe('refactor regression: a non-set provider still gets the fold', () => {
       userMessage: 'Refactor the auth module',
       calls: [{ ...base, costUSD: undefined }],
     }
-    const call = cachedTurnToClassified(turn).assistantCalls[0]!
+    const call = cachedTurnToClassified(turn, undefined, captureScanPricing()).assistantCalls[0]!
     // demo-model output 50 + reasoning 5 = 55 billed output tokens.
     expect(call.costUSD).toBeCloseTo(calculateCost('demo-model', 100, 55, 0, 20, 0), 12)
   })

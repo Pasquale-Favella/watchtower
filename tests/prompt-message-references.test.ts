@@ -2,11 +2,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { Markdown } from '@/renderer/components/Markdown'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import {
   PROMPT_MESSAGE_MARKDOWN_COMPONENTS,
   remarkPromptMessageReferences,
-} from '@/renderer/features/workspace/prompt-message-references.js'
+} from '@/renderer/features/workspace/prompt/prompt-message-references.js'
 
 describe('sent prompt references', () => {
   it('resolves annotation and file links only against the message attachments and leaves code alone', () => {
@@ -160,5 +160,19 @@ describe('sent prompt references', () => {
     expect(markup).toContain('>#12 Speed up</span>')
     expect(markup).not.toContain('chat-Fix-login.md')
     expect(markup).toContain('model:missing/gpt-5')
+  })
+
+  it('shows a reply link as a reply chip, not as a link', () => {
+    const markup = renderToStaticMarkup(
+      createElement(Markdown, {
+        children: '[It starts in lexer.ts.](watchtower-reply://task-1/conversation-1/run-1) Why there?',
+        remarkPlugins: [[remarkPromptMessageReferences, { commands: [] }]],
+        components: PROMPT_MESSAGE_MARKDOWN_COMPONENTS,
+        singleDollarMath: false,
+      }),
+    )
+    expect(markup).toContain('aria-label="Reply to It starts in lexer.ts."')
+    expect(markup).not.toContain('watchtower-reply://')
+    expect(markup).toContain('Why there?')
   })
 })

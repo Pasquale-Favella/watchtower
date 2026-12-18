@@ -4,9 +4,9 @@ import { useState } from 'react'
 import { Button } from '@/renderer/components/ui/button'
 import { ColorPicker } from '@/renderer/components/ui/color-picker'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
-import { HARNESS_ACCENT_PRESETS } from './harness-state'
+import { HARNESS_ACCENT_PRESETS } from './harness-runtime-config'
 
 const FALLBACK_COLOR = '#3b82f6'
 

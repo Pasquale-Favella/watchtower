@@ -1,12 +1,15 @@
 import { RegistryContext, useAtomMount, useAtomValue } from '@effect/atom-react'
+import * as Option from 'effect/Option'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
-import { useCallback, useContext, useState } from 'react'
+import { useCallback, useContext } from 'react'
 
-import type { CheckoutScope, DirectoryListing } from '@/shared/schemas/checkout-inspection.js'
+import { runtime as windowRuntime } from '@/renderer/platform/renderer-runtime.js'
+import type { CheckoutScope, DirectoryListing, ListEntriesRequest } from '@/shared/schemas/checkout-inspection.js'
 
 import { runWorkspaceOperation } from '../workspace-operation.js'
 import { checkoutListEntriesAtom } from './checkout-inspection-atoms.js'
+import { CHECKOUT_INSPECTION_KEY, checkoutInspectionKey, parseCheckoutInspectionKey } from './checkout-refresh-atoms.js'
 
 interface QueuedDirectoryLoad {
   readonly run: () => Promise<void>
@@ -106,6 +109,8 @@ interface DirectoryTreeState {
   readonly listings: DirectoryCache
   readonly requests: DirectoryRequestCoordinator
   readonly queue: DirectoryLoadQueue
+  /** The targets an explorer shows, by their JSON: a checkout refresh rereads what each of them has cached. */
+  readonly shown: Map<string, DirectoryTarget>
 }
 
 type DirectoryTreeStateWrite = { readonly path: string; readonly listing: DirectoryListing }
@@ -116,11 +121,13 @@ export function createDirectoryTreeStateAtom(scopeKey: string): DirectoryTreeSta
     Atom.make(get => {
       const requests = new DirectoryRequestCoordinator()
       const queue = new DirectoryLoadQueue()
+      const shown = new Map<string, DirectoryTarget>()
       get.addFinalizer(() => {
         requests.close()
         queue.close()
+        shown.clear()
       })
-      return { scopeKey, requests, queue }
+      return { scopeKey, requests, queue, shown }
     }),
   )
   const listings = Atom.keepAlive(Atom.make<DirectoryCache>(new Map()))
@@ -147,8 +154,6 @@ export function createDirectoryTreeStateAtom(scopeKey: string): DirectoryTreeSta
     ),
   )
 }
-
-const directoryTreeStateAtom = Atom.family(createDirectoryTreeStateAtom)
 
 function directoryScopeKey(scope: CheckoutScope): string {
   return JSON.stringify([scope.projectId, scope.checkoutId ?? null])
@@ -188,7 +193,7 @@ function reachableListings(listings: ReadonlyMap<string, DirectoryListing>, root
 }
 
 /** One explorer's tree: a checkout and the folder it is rooted at. */
-interface DirectoryTarget {
+export interface DirectoryTarget {
   readonly projectId: CheckoutScope['projectId']
   readonly checkoutId: NonNullable<CheckoutScope['checkoutId']> | null
   readonly root: string
@@ -201,103 +206,150 @@ interface DirectoryStatus {
 
 const IDLE_STATUS: DirectoryStatus = { pending: 0, error: null }
 
-/** Reads in flight and the last failure for one target. It starts over once no explorer shows the target. */
-const directoryStatusAtom = Atom.family<DirectoryTarget, Atom.Writable<DirectoryStatus>>(() =>
-  Atom.make<DirectoryStatus>(IDLE_STATUS),
-)
-
 function targetScope(target: DirectoryTarget): CheckoutScope {
   return { projectId: target.projectId, ...(target.checkoutId ? { checkoutId: target.checkoutId } : {}) }
 }
 
-/** Reads one folder into the shared cache unless it is cached or already being read; `force` reads it again. */
-function loadDirectory(
+/** Reads one folder of a checkout. */
+export type DirectoryRead = (
   registry: AtomRegistry.AtomRegistry,
-  target: DirectoryTarget,
-  path: string,
-  force = false,
-  generation?: number | symbol,
-): Promise<void> {
-  const stateAtom = directoryTreeStateAtom(directoryScopeKey(targetScope(target)))
-  const statusAtom = directoryStatusAtom(target)
-  const { requests, queue, listings } = registry.get(stateAtom)
-  const shared = requests.get(path)
-  if (shared && !force) return shared
-  if (!force && listings.has(path)) return Promise.resolve()
-  registry.update(statusAtom, status => ({ ...status, pending: status.pending + 1 }))
-  const request = requests.run(
-    path,
-    () =>
-      queue.run(async () => {
-        try {
-          const listing = await runWorkspaceOperation(registry, checkoutListEntriesAtom, {
-            ...targetScope(target),
-            path,
-            includeIgnored: true,
-          })
-          if (requests.isClosed()) return
-          registry.set(stateAtom, { path, listing })
-          registry.update(statusAtom, status => ({ ...status, error: null }))
-        } catch (cause) {
-          registry.update(statusAtom, status => ({
-            ...status,
-            error: cause instanceof Error ? cause.message : 'Could not load files.',
-          }))
-        }
-      }),
-    generation,
+  request: ListEntriesRequest,
+) => Promise<DirectoryListing>
+
+/**
+ * The directory tree atoms of one runtime: the shared listing cache per checkout, each target's read status, and the
+ * atoms an explorer mounts. `read` lists one folder; `factory` carries the Reactivity a checkout refresh goes through.
+ */
+export function createDirectoryTreeAtoms(factory: Atom.RuntimeFactory, read: DirectoryRead) {
+  const directoryTreeStateAtom = Atom.family(createDirectoryTreeStateAtom)
+
+  /** Reads in flight and the last failure for one target. It starts over once no explorer shows the target. */
+  const directoryStatusAtom = Atom.family<DirectoryTarget, Atom.Writable<DirectoryStatus>>(() =>
+    Atom.make<DirectoryStatus>(IDLE_STATUS),
   )
-  void request.finally(() => {
-    registry.update(statusAtom, status => ({ ...status, pending: Math.max(0, status.pending - 1) }))
-  })
-  return request
-}
 
-/** Reads every cached folder reachable from the root again, and the root itself when it is not cached. */
-function refreshDirectories(
-  registry: AtomRegistry.AtomRegistry,
-  target: DirectoryTarget,
-  generation: number | symbol,
-): void {
-  const { listings } = registry.get(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
-  for (const path of reachableListings(listings, target.root)) {
-    if (listings.has(path)) void loadDirectory(registry, target, path, true, generation)
+  /** Reads one folder into the shared cache unless it is cached or already being read; `force` reads it again. */
+  function loadDirectory(
+    registry: AtomRegistry.AtomRegistry,
+    target: DirectoryTarget,
+    path: string,
+    force = false,
+    generation?: number | symbol,
+  ): Promise<void> {
+    const stateAtom = directoryTreeStateAtom(directoryScopeKey(targetScope(target)))
+    const statusAtom = directoryStatusAtom(target)
+    const { requests, queue, listings } = registry.get(stateAtom)
+    const shared = requests.get(path)
+    if (shared && !force) return shared
+    if (!force && listings.has(path)) return Promise.resolve()
+    registry.update(statusAtom, status => ({ ...status, pending: status.pending + 1 }))
+    const request = requests.run(
+      path,
+      () =>
+        queue.run(async () => {
+          try {
+            const listing = await read(registry, { ...targetScope(target), path, includeIgnored: true })
+            if (requests.isClosed()) return
+            registry.set(stateAtom, { path, listing })
+            registry.update(statusAtom, status => ({ ...status, error: null }))
+          } catch (cause) {
+            registry.update(statusAtom, status => ({
+              ...status,
+              error: cause instanceof Error ? cause.message : 'Could not load files.',
+            }))
+          }
+        }),
+      generation,
+    )
+    void request.finally(() => {
+      registry.update(statusAtom, status => ({ ...status, pending: Math.max(0, status.pending - 1) }))
+    })
+    return request
   }
-  if (!listings.has(target.root)) void loadDirectory(registry, target, target.root, true, generation)
+
+  /** Reads every cached folder reachable from the root again, and the root itself when it is not cached. */
+  function refreshDirectories(
+    registry: AtomRegistry.AtomRegistry,
+    target: DirectoryTarget,
+    generation: number | symbol,
+  ): void {
+    const { listings } = registry.get(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
+    for (const path of reachableListings(listings, target.root)) {
+      if (listings.has(path)) void loadDirectory(registry, target, path, true, generation)
+    }
+    if (!listings.has(target.root)) void loadDirectory(registry, target, target.root, true, generation)
+  }
+
+  /** While mounted, reads the target's root folder whenever the cache does not hold it. */
+  const rootListingAtom = Atom.family((target: DirectoryTarget) =>
+    Atom.readable(get => {
+      const { listings } = get(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
+      if (!listings.has(target.root)) void loadDirectory(get.registry, target, target.root)
+      return null
+    }),
+  )
+
+  /** While mounted, lists the target among the shown ones of its checkout. */
+  const shownTargetAtom = Atom.family((target: DirectoryTarget) =>
+    Atom.readable(get => {
+      const { shown } = get.once(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
+      const key = JSON.stringify(target)
+      shown.set(key, target)
+      get.addFinalizer(() => shown.delete(key))
+      return null
+    }),
+  )
+
+  /**
+   * While mounted, each refresh of the checkout (its key or the shared key) rereads what every shown target has
+   * cached, as one generation, so explorers of the same checkout share the reads. Mounting refreshes nothing: a tree
+   * shown for the first time keeps its cached folders.
+   */
+  const checkoutDirectoryRefreshAtom = Atom.family((checkoutKey: string) =>
+    factory.withReactivity([CHECKOUT_INSPECTION_KEY, checkoutKey])(
+      Atom.readable(get => {
+        if (Option.isSome(get.self<true>())) {
+          const { shown } = get.once(directoryTreeStateAtom(directoryScopeKey(parseCheckoutInspectionKey(checkoutKey))))
+          const generation = Symbol('checkout-refresh')
+          for (const target of [...shown.values()]) refreshDirectories(get.registry, target, generation)
+        }
+        return true as const
+      }),
+    ),
+  )
+
+  return {
+    directoryTreeStateAtom,
+    directoryStatusAtom,
+    loadDirectory,
+    refreshDirectories,
+    rootListingAtom,
+    shownTargetAtom,
+    checkoutDirectoryRefreshAtom,
+  }
 }
 
-/** While mounted, reads the target's root folder whenever the cache does not hold it. */
-const rootListingAtom = Atom.family((target: DirectoryTarget) =>
-  Atom.readable(get => {
-    const { listings } = get(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
-    if (!listings.has(target.root)) void loadDirectory(get.registry, target, target.root)
-    return null
-  }),
+const {
+  directoryTreeStateAtom,
+  directoryStatusAtom,
+  loadDirectory,
+  refreshDirectories,
+  rootListingAtom,
+  shownTargetAtom,
+  checkoutDirectoryRefreshAtom,
+} = createDirectoryTreeAtoms(windowRuntime, (registry, request) =>
+  runWorkspaceOperation(registry, checkoutListEntriesAtom, request),
 )
-
-/** Mounted once per revision: refreshes what the target has cached, sharing the reads with other explorers. */
-const revisionRefreshAtom = Atom.family((request: { readonly target: DirectoryTarget; readonly revision: number }) =>
-  Atom.readable(get => {
-    refreshDirectories(get.registry, request.target, request.revision)
-    return null
-  }),
-)
-
-const noRefreshAtom = Atom.make(null)
 
 /** Lazy listings retain loaded folders and refresh them without blanking the explorer. */
-export function useDirectoryTree(scope: CheckoutScope, root: string, revision: number) {
+export function useDirectoryTree(scope: CheckoutScope, root: string) {
   const registry = useContext(RegistryContext)
   const target: DirectoryTarget = { projectId: scope.projectId, checkoutId: scope.checkoutId ?? null, root }
   const cacheState = useAtomValue(directoryTreeStateAtom(directoryScopeKey(scope)))
   const status = useAtomValue(directoryStatusAtom(target))
-  // A tree shown for the first time keeps its cached folders; only a later revision refreshes them.
-  const identity = JSON.stringify([target.projectId, target.checkoutId, root])
-  const [shown, setShown] = useState({ identity, revision })
-  if (shown.identity !== identity) setShown({ identity, revision })
-  const shownRevision = shown.identity === identity ? shown.revision : revision
   useAtomMount(rootListingAtom(target))
-  useAtomMount(revision === shownRevision ? noRefreshAtom : revisionRefreshAtom({ target, revision }))
+  useAtomMount(shownTargetAtom(target))
+  useAtomMount(checkoutDirectoryRefreshAtom(checkoutInspectionKey(scope)))
   const { projectId, checkoutId } = target
   const load = useCallback(
     (path: string, force = false, generation?: number | symbol): Promise<void> =>

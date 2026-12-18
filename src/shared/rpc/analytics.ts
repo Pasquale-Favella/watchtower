@@ -18,7 +18,7 @@ import {
   sessionRowSchema,
 } from '@/shared/schemas/views.js'
 import { yieldPayloadSchema } from '@/shared/schemas/yield.js'
-import { AnalyticsRpcError } from '@/shared/rpc/errors.js'
+import { AnalyticsCallError } from '@/shared/rpc/errors.js'
 
 const sessionListFilterSchema = Schema.Struct({
   project: Schema.optional(Schema.String),
@@ -39,75 +39,75 @@ const queryRequestSchema = Schema.Struct({ query: Schema.String })
 /** Renderer analytics calls, retaining the existing channel as each RPC tag. */
 export const GetViews = Rpc.make('store:views', {
   success: Schema.NullOr(dashboardViewsSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetProjects = Rpc.make('store:projects', {
   success: Schema.mutable(Schema.Array(projectRowSchema)),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetSessions = Rpc.make('store:sessions', {
   payload: { filter: Schema.optional(sessionListFilterSchema) },
   success: Schema.mutable(Schema.Array(sessionRowSchema)),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetSession = Rpc.make('store:session', {
   payload: sessionDetailRequestSchema,
   success: Schema.NullOr(sessionDetailSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetAnalytics = Rpc.make('store:analytics', {
   success: Schema.NullOr(analyticalViewsSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetOverview = Rpc.make('overview:query', {
   payload: scopeRequestSchema,
   success: Schema.NullOr(overviewPayloadSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetSessionRows = Rpc.make('sessions:view', {
   payload: scopeRequestSchema,
   success: Schema.mutable(Schema.Array(sessionRowSchema)),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetPullRequests = Rpc.make('pullRequests:view', {
   payload: scopeRequestSchema,
   success: Schema.NullOr(pullRequestsPayloadSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetSpend = Rpc.make('spend:view', {
   payload: scopeRequestSchema,
   success: Schema.NullOr(spendPayloadSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetModels = Rpc.make('models:view', {
   payload: scopeRequestSchema,
   success: Schema.NullOr(modelsPayloadSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetCompare = Rpc.make('compare:view', {
   payload: compareRequestSchema,
   success: Schema.NullOr(comparePayloadSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetOptimize = Rpc.make('optimize:view', {
   payload: scopeRequestSchema,
   success: Schema.NullOr(optimizePayloadSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetYield = Rpc.make('optimize:yield', {
   payload: scopeRequestSchema,
   success: Schema.NullOr(yieldPayloadSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const GetSkills = Rpc.make('skills:view', {
   payload: skillsRequestSchema,
   success: Schema.NullOr(skillsPayloadSchema),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 export const Search = Rpc.make('store:search', {
   payload: queryRequestSchema,
   success: Schema.mutable(Schema.Array(searchHitSchema)),
-  error: AnalyticsRpcError,
+  error: AnalyticsCallError,
 })
 
 export const AnalyticsRpcGroup = RpcGroup.make(

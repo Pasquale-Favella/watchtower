@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   type AppPaths,
-  appPaths,
   ENV_VAR_SOURCES,
   PROVIDER_ENV_KEYS,
   type ProviderOverrides,
@@ -18,6 +17,7 @@ import {
   PROVIDER_ENV_VARS,
   PROVIDER_PARSE_VERSIONS,
 } from '../src/infrastructure/ingestion/session-cache.js'
+import { ambientAppPaths } from './support/app-config.js'
 
 // `session-cache.computeEnvFingerprint` is the hard precondition for threading
 // `AppPaths` records into the provider seams: while it read `process.env`
@@ -52,7 +52,7 @@ const NO_PLATFORM = { appData: null, localAppData: null, xdgConfigHome: null, xd
 
 /** A record carrying only what the case plants; the rest mirrors production. */
 function pathsOf(overrides: ProviderOverrides = {}, fields: Partial<AppPaths> = {}): AppPaths {
-  return { ...appPaths(), platform: NO_PLATFORM, overrides, ...fields }
+  return { ...ambientAppPaths(), platform: NO_PLATFORM, overrides, ...fields }
 }
 
 /** Every var the fingerprint is claimed to name, across every provider. */
@@ -147,7 +147,7 @@ describe('an unset var still hashes as the empty string (byte-identity pin)', ()
   })
 
   it('unthreaded, the hash still matches the ambient env read it replaced', () => {
-    // No record threaded: `appPaths()` resolves the same ambient values through
+    // No record threaded: `ambientAppPaths()` resolves the same ambient values through
     // the same pure resolvers, so an uninitialized isolate is byte-identical.
     for (const provider of OVERRIDE_PLATFORM_PROVIDERS) {
       const ambient: Record<string, string> = {}
@@ -155,7 +155,7 @@ describe('an unset var still hashes as the empty string (byte-identity pin)', ()
         const raw = process.env[name]
         if (raw !== undefined) ambient[name] = raw
       }
-      expect(computeEnvFingerprint(provider), provider).toBe(legacyFingerprint(provider, ambient))
+      expect(computeEnvFingerprint(provider, ambientAppPaths()), provider).toBe(legacyFingerprint(provider, ambient))
     }
   })
 
@@ -246,7 +246,7 @@ describe('a threaded record moves the fingerprint for the provider that reads it
 describe('field-shaped vars: the deliberate one-time re-parse', () => {
   // `WATCHTOWER_CACHE_DIR` and `CODEX_HOME` are answered by a snapshot FIELD,
   // not by a raw env read: `providers/codex.ts:createCodexProvider` reads
-  // `appPaths().codexHome`, and the cache dir is `appPaths().cacheDir`. The
+  // `ambientAppPaths().codexHome`, and the cache dir is `ambientAppPaths().cacheDir`. The
   // field carries the seam's own default (`~/.codex`, the boot cache dir), so
   // hashing the RESOLVED value is the only way a threaded field can invalidate
   // its rows. Rejected alternative: keep hashing `''` for an unset var, which

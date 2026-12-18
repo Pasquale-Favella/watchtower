@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Minus, Plus, Scan } from 'lucide-react'
 import { useState } from 'react'
 
-import { Markdown } from '@/renderer/components/Markdown'
+import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 

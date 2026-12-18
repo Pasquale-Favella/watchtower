@@ -3,7 +3,7 @@ import gsap from 'gsap'
 import { useRef } from 'react'
 import { IconBase, type IconBaseProps } from 'react-icons'
 
-import { motionEnabled } from '@/renderer/shared/lib/motion'
+import { motionEnabled } from '@/renderer/platform/lib/motion'
 
 import { mascotArt, mascotViewBox, origins } from './mascot-art.js'
 

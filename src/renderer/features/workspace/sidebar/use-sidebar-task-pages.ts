@@ -1,7 +1,7 @@
 import { useAtomValue } from '@effect/atom-react'
 import { useMemo } from 'react'
 
-import { querySnapshot } from '@/renderer/stores/hooks/use-remote-query.js'
+import { resultErrorMessage } from '@/renderer/platform/hooks/use-remote-query.js'
 
 import { type SidebarTaskPageRef, sidebarTaskPagesAtom, sidebarTaskPagesKey } from './sidebar-task-pages-atoms.js'
 
@@ -15,7 +15,7 @@ export function useSidebarTaskPages(pages: ReadonlyArray<SidebarTaskPageRef>) {
     () =>
       failures.map(failure => ({
         projectId: failure.projectId,
-        error: querySnapshot(failure.result).error ?? 'Unable to load data. Try again.',
+        error: resultErrorMessage(failure.result) ?? 'Unable to load data. Try again.',
       })),
     [failures],
   )

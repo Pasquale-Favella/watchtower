@@ -1,14 +1,15 @@
 import { type ReactNode, type RefObject, useRef, useState } from 'react'
 
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { WorkspaceConnection } from '@/shared/schemas/workspace-connections.js'
 
-import type { AgentChoice } from '../agent-preferences.js'
-import { useWorkspaceConnectionCatalog, type WorkspaceConnectionCatalog } from '../connection-hooks.js'
+import type { AgentChoice } from './agent-preferences.js'
+import { useWorkspaceConnectionCatalog, type WorkspaceConnectionCatalog } from '../connections/connection-hooks.js'
 import {
   useHarnessModelPreferences,
   useHarnessSettingsView,
   useToggleFavoriteModel,
-} from '../harness-preferences-hooks.js'
+} from './harness-preferences-hooks.js'
 import { agentSetupState } from './agent-setup-state.js'
 import { AgentSetupWelcome } from './agent-setup-welcome.js'
 import {
@@ -82,6 +83,7 @@ export function ModelPickerPanel({
   // Only a previewed connection is inspected here, and only while this popover is open.
   const previewed = useWorkspaceConnectionCatalog(previewId)
   const catalog = previewIsActive ? activeCatalog : previewed
+  const previewInspection = remoteData(catalog.inspection)
   const previewInstanceId = previewConnectionInfo ? connectionInstanceId(previewConnectionInfo) : null
   const preferences = useHarnessModelPreferences(previewInstanceId)
   const favorites = useToggleFavoriteModel()
@@ -94,7 +96,6 @@ export function ModelPickerPanel({
   })
   const liveView = catalogView({
     inspection: catalog.inspection,
-    failed: catalog.failed,
     sessionModels: previewIsActive ? sessionModels : undefined,
   })
   // Selections validate against live plus custom models. Hidden models stay valid, so a hidden choice is kept.
@@ -105,7 +106,7 @@ export function ModelPickerPanel({
         conversation: AGENT_DEFAULT,
         remembered: rememberedFor(previewId),
         models: knownModels(view),
-        connectionEffort: connectionEffort(catalog.inspection),
+        connectionEffort: connectionEffort(previewInspection),
       }).choice
   const checkedId = previewChoice.modelId
   // The list drops hidden models unless one is the current selection, orders them and marks favourites.
@@ -165,7 +166,7 @@ export function ModelPickerPanel({
       modelId,
       modeId: previewChoice.modeId,
       models: knownModels(view),
-      connectionEffort: connectionEffort(catalog.inspection),
+      connectionEffort: connectionEffort(previewInspection),
     })
     onCommit(previewId, modelId, modeId)
   }
@@ -236,7 +237,7 @@ export function ModelPickerPanel({
         {!showingFavorites && previewConnectionInfo && (
           <PreviewOptionsColumn
             view={view}
-            inspection={catalog.inspection}
+            inspection={previewInspection}
             modelId={previewChoice.modelId}
             modeId={previewChoice.modeId}
             configValues={previewConfigValues}

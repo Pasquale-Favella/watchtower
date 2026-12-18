@@ -1,24 +1,23 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 
-import { querySnapshot } from '@/renderer/stores/hooks/use-remote-query'
-import { useScanning } from '@/renderer/stores/hooks/use-scan-store'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-
 import { orbControls } from '@/renderer/orb/native-shell.js'
 import {
-  orbRecentQuery,
-  orbTodayQuery,
+  orbRecentSlot,
+  orbTodaySlot,
   scanStartErrorAtom,
   scanStartPendingAtom,
   startScanAtom,
 } from '@/renderer/orb/panel-atoms.js'
 import { placementAtom } from '@/renderer/orb/placement-atoms.js'
+import { remoteOf } from '@/renderer/platform/hooks/use-remote-query'
+import { useScanning } from '@/renderer/platform/hooks/use-scan-store'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 export function useOrbPanelStore() {
   const { currency, formatUsd } = useCurrencyFormatter()
   const placement = useAtomValue(placementAtom)
-  const today = querySnapshot(useAtomValue(orbTodayQuery.resultAtom))
-  const recent = querySnapshot(useAtomValue(orbRecentQuery.resultAtom))
+  const today = remoteOf(useAtomValue(orbTodaySlot.resultAtom))
+  const recent = remoteOf(useAtomValue(orbRecentSlot.resultAtom))
   const scanning = useScanning()
   const scanPending = useAtomValue(scanStartPendingAtom)
   const scanCommandError = useAtomValue(scanStartErrorAtom)

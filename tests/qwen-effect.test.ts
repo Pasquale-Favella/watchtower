@@ -1,8 +1,11 @@
-import { Effect, Fiber, Stream } from 'effect'
+import { Cause, Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
+
+import { ambientAppConfig } from './support/app-config.js'
+import { describe, expect, it } from './support/effect.js'
 
 const readerHooks = vi.hoisted(() => ({
   onClose: undefined as (() => void) | undefined,
@@ -39,11 +42,9 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { calculateCost } from '../src/infrastructure/pricing/models.js'
 import { createQwenProvider } from '../src/infrastructure/provider-adapters/qwen.js'
 import type { Provider, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
 
 let root = ''
@@ -110,14 +111,16 @@ describe('Qwen Effect provider', () => {
     await writeFile(join(secondChats, 'second.jsonl'), '{}')
 
     const provider = createQwenProvider(projects)
-    const effectSources = await Effect.runPromise(nativeDiscovery(provider)().pipe(Effect.provide(Env.layer)))
+    const effectSources = await Effect.runPromise(nativeDiscovery(provider)().pipe(Effect.provide(ambientAppConfig)))
     expect(effectSources).toEqual([
       { path: join(firstChats, 'first.jsonl'), project: 'repo', provider: 'qwen' },
       { path: join(secondChats, 'second.jsonl'), project: 'plain', provider: 'qwen' },
     ])
     await expect(discoverProviderSessions(provider)).resolves.toEqual(effectSources)
     await expect(
-      Effect.runPromise(nativeDiscovery(createQwenProvider(join(root, 'missing')))().pipe(Effect.provide(Env.layer))),
+      Effect.runPromise(
+        nativeDiscovery(createQwenProvider(join(root, 'missing')))().pipe(Effect.provide(ambientAppConfig)),
+      ),
     ).resolves.toEqual([])
   })
 
@@ -239,36 +242,28 @@ describe('Qwen Effect provider', () => {
     expect(seenKeys).toEqual(new Set(['qwen:session-1:first']))
   })
 
-  it('preserves the typed scan-abort reason and closes the reader', async () => {
-    const path = join(root, 'cancel.jsonl')
-    await writeFile(path, [record({ uuid: 'first' }), record({ uuid: 'second' })].join('\n'))
-    let markClosed!: () => void
-    const closed = new Promise<void>(resolve => {
-      markClosed = resolve
-    })
-    readerHooks.onClose = markClosed
-    const reason = new ScanAbortedError({ message: 'stop Qwen scan' })
-    const controller = new AbortController()
-    const parser = createQwenProvider().createSessionParser(source(path), new Set(), undefined, {
-      signal: controller.signal,
-    })
-    const calls = parserStream(parser)().pipe(Stream.tap(() => Effect.sync(() => controller.abort(reason))))
+  it.effect('closes the reader when the parse is interrupted after a yielded call', () =>
+    Effect.gen(function* () {
+      const path = join(root, 'cancel.jsonl')
+      yield* Effect.promise(() => writeFile(path, [record({ uuid: 'first' }), record({ uuid: 'second' })].join('\n')))
+      const yielded = yield* Deferred.make<undefined>()
+      const closed = yield* Deferred.make<undefined>()
+      readerHooks.onClose = () => Deferred.doneUnsafe(closed, Exit.succeed(undefined))
+      const seenKeys = new Set<string>()
+      const parser = createQwenProvider().createSessionParser(source(path), seenKeys)
+      const calls = parserStream(parser)().pipe(
+        Stream.tap(() => Deferred.succeed(yielded, undefined).pipe(Effect.andThen(Effect.never))),
+      )
+      const fiber = yield* Effect.forkChild(Stream.runCollect(calls))
+      yield* Deferred.await(yielded)
+      yield* Fiber.interrupt(fiber)
 
-    await expect(Effect.runPromise(Stream.runCollect(calls))).rejects.toBe(reason)
-    await closed
-  })
-
-  it('preserves the typed scan-abort reason before discovery IO', async () => {
-    const reason = new ScanAbortedError({ message: 'stop Qwen discovery' })
-    const controller = new AbortController()
-    controller.abort(reason)
-
-    await expect(
-      Effect.runPromise(
-        nativeDiscovery(createQwenProvider(root))({ signal: controller.signal }).pipe(Effect.provide(Env.layer)),
-      ),
-    ).rejects.toBe(reason)
-  })
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      yield* Deferred.await(closed)
+      expect(seenKeys).toEqual(new Set(['qwen:session-1:first']))
+    }),
+  )
 
   it('waits for a pending directory read to settle before interrupted discovery exits', async () => {
     const projects = join(root, 'projects')
@@ -280,7 +275,7 @@ describe('Qwen Effect provider', () => {
     })
     readerHooks.onReaddirStarted = markStarted
     readerHooks.releaseReaddir = () => undefined
-    const fiber = Effect.runFork(nativeDiscovery(createQwenProvider(projects))().pipe(Effect.provide(Env.layer)))
+    const fiber = Effect.runFork(nativeDiscovery(createQwenProvider(projects))().pipe(Effect.provide(ambientAppConfig)))
     await started
 
     let settled = false

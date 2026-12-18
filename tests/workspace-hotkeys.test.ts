@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { displayShortcutForAction, shortcutForAction, SHORTCUTS } from '../src/renderer/app/shortcuts.js'
 import {
   isOverlayOpen,
   OPEN_OVERLAY_SELECTOR,
   shouldHandleWorkspaceHotkey,
   WORKSPACE_SHORTCUTS,
-} from '../src/renderer/features/workspace/use-workspace-hotkeys.js'
+} from '../src/renderer/features/workspace/navigation/use-workspace-hotkeys.js'
+import { displayShortcutForAction, shortcutForAction, SHORTCUTS } from '../src/renderer/platform/shortcuts.js'
 
 describe('workspace hotkeys', () => {
   it('registers exactly the workspace-scoped entries from the shortcut table', () => {

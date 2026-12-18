@@ -18,6 +18,8 @@ import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { NO_RELEASE_INFO, type ReleaseInfo } from '@/platform/electron/main/release-notes.js'
 import { type UpdateStatus, updateStatusSchema } from '@/shared/schemas/updates.js'
 
+const decodeUpdateStatus = Schema.decodeUnknownEffect(updateStatusSchema)
+
 /** Automatic checks run this long after the service starts, then every interval (ADR 0048). */
 export const AUTOMATIC_CHECK_STARTUP_DELAY = Duration.seconds(15)
 export const AUTOMATIC_CHECK_INTERVAL = Duration.hours(4)
@@ -140,7 +142,7 @@ export function updatesLayer(
       const status = Ref.get(state).pipe(Effect.map(state => state.status))
 
       const publish = Effect.fn('AppUpdates.publish')(function* (next: UpdateStatus) {
-        const validated = yield* Schema.decodeUnknownEffect(updateStatusSchema)(next).pipe(Effect.orDie)
+        const validated = yield* decodeUpdateStatus(next).pipe(Effect.orDie)
         const published = yield* Ref.modify(state, current => {
           const status = { ...validated, revision: current.status.revision + 1 }
           return [status, { ...current, status }]

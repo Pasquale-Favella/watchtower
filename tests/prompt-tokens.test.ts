@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { collectPromptInlineTokens, splitPromptTokens } from '@/renderer/features/workspace/prompt-tokens.js'
+import { collectPromptInlineTokens, splitPromptTokens } from '@/renderer/features/workspace/prompt/prompt-tokens.js'
 
 describe('prompt inline tokens', () => {
   it('splits file references and skills while preserving their source text', () => {

@@ -1,6 +1,6 @@
 import { WatchtowerGreeting } from '@/renderer/components/mascot/WatchtowerGreeting.js'
 import { Button } from '@/renderer/components/ui/button'
-import { useOpenProvidersSettings } from '@/renderer/features/updates/use-providers-navigation.js'
+import { useOpenProvidersSettings } from '@/renderer/features/updates/public.js'
 
 import { agentSetupCopy, type AgentSetupState } from './agent-setup-state.js'
 

@@ -1,6 +1,8 @@
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Schema from 'effect/Schema'
 import * as SqlClient from 'effect/sql/SqlClient'
+import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import {
   ledgerCallRowSchema,
@@ -13,7 +15,7 @@ import {
 import type { DateRange } from '@/core/domain/observations/types.js'
 import { SELECT_MODEL_ALIASES, SELECT_PRICE_OVERRIDES } from '@/infrastructure/sqlite/ledger-config-live.js'
 import { LedgerQueries } from '@/core/ports/repository.js'
-import { decodeRows } from '@/infrastructure/sqlite/ledger-repository-codec.js'
+import { decodeMaterializedRows } from '@/infrastructure/sqlite/ledger-repository-codec.js'
 import {
   ledgerCallDiagnosticsRowSchema,
   ledgerCallFactsRowSchema,
@@ -170,9 +172,45 @@ export const LedgerQueriesLive = Layer.effect(
   LedgerQueries,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+
+    // Single-statement reads decode straight from their query.
+    const findSources = SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: ledgerSourceRowSchema,
+      execute: () => sql.unsafe(SELECT_SOURCES),
+    })
+    const findSessions = SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: ledgerSessionRowSchema,
+      execute: () => sql.unsafe(SELECT_SESSIONS + ORDER_SESSIONS),
+    })
+    const findTurns = SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: ledgerTurnRowSchema,
+      execute: () => sql.unsafe(SELECT_TURNS + ORDER_TURNS),
+    })
+    const findCalls = SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: ledgerCallRowSchema,
+      execute: () => sql.unsafe(SELECT_CALLS + ORDER_CALLS),
+    })
+    const findCallFacts = SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: ledgerCallFactsRowSchema,
+      execute: () => sql.unsafe(SELECT_CALL_FACTS + ORDER_CALLS),
+    })
+
+    // The request snapshot reads its rows in one transaction and decodes them after it commits.
+    const decodeSources = decodeMaterializedRows(ledgerSourceRowSchema)
+    const decodeSessions = decodeMaterializedRows(ledgerSessionRowSchema)
+    const decodeTurns = decodeMaterializedRows(ledgerTurnRowSchema)
+    const decodeCallFacts = decodeMaterializedRows(ledgerCallFactsRowSchema)
+    const decodeCallDiagnostics = decodeMaterializedRows(ledgerCallDiagnosticsRowSchema)
+    const decodeLifetimeModels = decodeMaterializedRows(ledgerLifetimeModelSchema)
+    const decodeAliases = decodeMaterializedRows(modelAliasRowSchema)
+    const decodeOverrides = decodeMaterializedRows(priceOverrideRowSchema)
     const getSources = Effect.fn('LedgerQueries.getSources')(function* () {
-      const rows = yield* sql.unsafe(SELECT_SOURCES)
-      return yield* decodeRows(ledgerSourceRowSchema)(rows)
+      return yield* findSources(undefined)
     })
 
     const hasSources = Effect.fn('LedgerQueries.hasSources')(function* () {
@@ -181,18 +219,15 @@ export const LedgerQueriesLive = Layer.effect(
     })
 
     const getSessions = Effect.fn('LedgerQueries.getSessions')(function* () {
-      const rows = yield* sql.unsafe(SELECT_SESSIONS + ORDER_SESSIONS)
-      return yield* decodeRows(ledgerSessionRowSchema)(rows)
+      return yield* findSessions(undefined)
     })
 
     const getTurns = Effect.fn('LedgerQueries.getTurns')(function* () {
-      const rows = yield* sql.unsafe(SELECT_TURNS + ORDER_TURNS)
-      return yield* decodeRows(ledgerTurnRowSchema)(rows)
+      return yield* findTurns(undefined)
     })
 
     const getCalls = Effect.fn('LedgerQueries.getCalls')(function* () {
-      const rows = yield* sql.unsafe(SELECT_CALLS + ORDER_CALLS)
-      return yield* decodeRows(ledgerCallRowSchema)(rows)
+      return yield* findCalls(undefined)
     })
 
     /** The same rows, shaped to what the query-time aggregation seam reads:
@@ -210,8 +245,7 @@ export const LedgerQueriesLive = Layer.effect(
      *  which `call_key` alone is 34.1 B — a STORED generated column SQLite has
      *  to materialise for every row. */
     const getCallFacts = Effect.fn('LedgerQueries.getCallFacts')(function* () {
-      const rows = yield* sql.unsafe(SELECT_CALL_FACTS + ORDER_CALLS)
-      return yield* decodeRows(ledgerCallFactsRowSchema)(rows)
+      return yield* findCallFacts(undefined)
     })
 
     /** One request-level read unit for view inputs. Materialize all selected
@@ -250,16 +284,16 @@ export const LedgerQueriesLive = Layer.effect(
         }),
       )
 
-      const sources = yield* decodeRows(ledgerSourceRowSchema)(rawRows.sources)
-      const sessions = yield* decodeRows(ledgerSessionRowSchema)(rawRows.sessions)
-      const turns = yield* decodeRows(ledgerTurnRowSchema)(rawRows.turns)
-      const calls = yield* decodeRows(ledgerCallFactsRowSchema)(rawRows.calls)
+      const sources = yield* decodeSources(rawRows.sources)
+      const sessions = yield* decodeSessions(rawRows.sessions)
+      const turns = yield* decodeTurns(rawRows.turns)
+      const calls = yield* decodeCallFacts(rawRows.calls)
       const callDiagnostics = rawRows.callDiagnostics
-        ? yield* decodeRows(ledgerCallDiagnosticsRowSchema)(rawRows.callDiagnostics)
+        ? yield* decodeCallDiagnostics(rawRows.callDiagnostics)
         : undefined
-      const lifetimeModels = bounded ? yield* decodeRows(ledgerLifetimeModelSchema)(rawRows.lifetimeModels) : undefined
-      const aliases = yield* decodeRows(modelAliasRowSchema)(rawRows.aliases)
-      const overrides = yield* decodeRows(priceOverrideRowSchema)(rawRows.overrides)
+      const lifetimeModels = bounded ? yield* decodeLifetimeModels(rawRows.lifetimeModels) : undefined
+      const aliases = yield* decodeAliases(rawRows.aliases)
+      const overrides = yield* decodeOverrides(rawRows.overrides)
       return {
         sources,
         sessions,

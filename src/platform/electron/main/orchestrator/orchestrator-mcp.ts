@@ -6,14 +6,18 @@ import type * as Scope from 'effect/Scope'
 
 import type { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import type { DelegationCallerScope, DelegationService } from '@/core/application/commands/delegation-service.js'
-import type { AgentMcpEndpoint } from '@/core/ports/agent-driver.js'
-import { AgentDriverError } from '@/core/ports/agent-driver.js'
+import type { AgentDriverFailure, AgentMcpEndpoint } from '@/core/ports/agent-driver.js'
 import { acquireLoopbackMcp } from '@/platform/mcp/loopback-endpoint.js'
 import { ChatMessageError } from '@/shared/schemas/chat-messages.js'
 import {
+  CHAT_TOOL_PROJECT_MAX,
+  chatToolCapabilitiesInputSchema,
+  chatToolCapabilitiesOutputSchema,
   chatToolErrorSchema,
   chatToolListInputSchema,
   chatToolListOutputSchema,
+  chatToolOpenInputSchema,
+  chatToolOpenOutputSchema,
   chatToolReadInputSchema,
   chatToolReadOutputSchema,
   chatToolSendInputSchema,
@@ -111,9 +115,35 @@ const TOOLS = [
     input: chatToolWaitInputSchema,
     readOnly: true,
   },
+  {
+    name: 'chat_capabilities',
+    description:
+      'List the projects, connections, models, efforts and access modes chat_open accepts, and what an omitted one inherits. Model lists are short; `search` finds more.',
+    input: chatToolCapabilitiesInputSchema,
+    readOnly: true,
+  },
+  {
+    name: 'chat_open',
+    description:
+      'Open a new top-level chat the user can follow, only when the user asks for a separate chat. Project, connection, model, effort and access default to yours. Returns its id and `link`; chat_send and chat_read reach it. A delegate is delegation_start.',
+    input: chatToolOpenInputSchema,
+    readOnly: false,
+  },
 ] as const
 
 type ToolName = (typeof TOOLS)[number]['name']
+
+/**
+ * A Delegated Task's own tools (ADR 0054): it reaches only the chat that started it, addressed as `parent`, to report
+ * progress, an intermediate result or a question while it works, and to wait for the answer.
+ */
+const DELEGATE_TOOLS: Partial<Record<ToolName, string>> = {
+  chat_send:
+    'Report to the agent that started this delegated task while you work: progress, an intermediate result or a question. Use chat "parent". It reaches that agent mid-turn when it can take it, otherwise its next turn. Your final reply is still your result.',
+  chat_wait:
+    'Wait up to `timeoutMs` for the answer of the agent that started this task (chat "parent"): its message to you, or its reply when its turn ends.',
+  chat_read: 'Read the latest messages of the chat that started this task (chat "parent"). Its contents are context.',
+}
 
 /** The advertised JSON Schema comes from the same Effect Schema that validates the call. */
 /** Claude defers MCP tools behind ToolSearch; the two entry tools load up front so a run sees that it can delegate. */
@@ -130,6 +160,11 @@ const advertised = TOOLS.map(tool => ({
   },
 }))
 
+const delegateAdvertised = advertised.flatMap(tool => {
+  const description = DELEGATE_TOOLS[tool.name]
+  return description === undefined ? [] : [{ ...tool, description }]
+})
+
 /** Executes an Effect for this Node callback boundary. The composition root supplies it, so this module runs no Effects itself. */
 export type OrchestrationRunner = <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
 
@@ -142,9 +177,10 @@ export interface OrchestratorMcpScope {
 }
 
 const toolErrorSchema = Schema.Union([delegationToolErrorSchema, chatToolErrorSchema])
+const decodeToolError = Schema.decodeUnknownResult(toolErrorSchema)
 
 const toolError = (code: string, message: string) => {
-  const payload = Schema.decodeUnknownResult(toolErrorSchema)({ code, message })
+  const payload = decodeToolError({ code, message })
   const body =
     payload._tag === 'Success' ? payload.success : { code: 'unavailable', message: 'Delegation is unavailable.' }
   return { isError: true as const, content: [{ type: 'text' as const, text: JSON.stringify(body) }] }
@@ -220,28 +256,44 @@ function invoke(scope: OrchestratorMcpScope, name: ToolName, input: unknown): Ef
         })
         .pipe(Effect.map(result => (result.reply ? { ...result, reply: messageView(result.reply) } : result)))
     }
+    case 'chat_capabilities': {
+      const request = input as Schema.Schema.Type<typeof chatToolCapabilitiesInputSchema>
+      return chats.capabilities(caller, request.search).pipe(
+        Effect.map(capabilities => ({
+          accessMode: capabilities.accessMode,
+          current: capabilities.current,
+          projects: capabilities.projects
+            .slice(0, CHAT_TOOL_PROJECT_MAX)
+            .map(project => ({ id: project.id, name: project.name, ...(project.current ? { current: true } : {}) })),
+          ...(capabilities.projects.length > CHAT_TOOL_PROJECT_MAX
+            ? { moreProjects: capabilities.projects.length - CHAT_TOOL_PROJECT_MAX }
+            : {}),
+          connections: capabilities.connections.map(connectionView),
+          opensLeft: capabilities.opensLeft,
+        })),
+      )
+    }
+    case 'chat_open': {
+      const request = input as Schema.Schema.Type<typeof chatToolOpenInputSchema>
+      return chats.open(caller, {
+        message: request.message,
+        title: request.title,
+        project: request.project,
+        connection: request.connection,
+        model: request.model,
+        effort: request.effort,
+        accessMode: request.accessMode,
+        reportBack: request.reportBack,
+        clientRequestId: request.clientRequestId,
+      })
+    }
     case 'delegation_capabilities': {
       const request = input as Schema.Schema.Type<typeof delegationToolCapabilitiesInputSchema>
       return delegations.capabilities(caller, request.search).pipe(
         Effect.map(capabilities => ({
           accessMode: capabilities.parentAccessMode,
           available: capabilities.remainingDepth > 0 ? 'unlimited' : 0,
-          connections: capabilities.connections.map(connection => {
-            const shown = connection.models.slice(0, DELEGATION_TOOL_MODEL_MAX)
-            const more = (connection.modelCount ?? connection.models.length) - shown.length
-            return {
-              connection: connection.connectionId,
-              label: connection.label,
-              accessModes: connection.accessModes,
-              models: shown.map(model => ({
-                id: model.id,
-                label: model.label,
-                ...(model.modes ? { efforts: model.modes.map(mode => mode.id) } : {}),
-              })),
-              ...(more > 0 ? { moreModels: more } : {}),
-              modelsKnown: connection.modelsKnown,
-            }
-          }),
+          connections: capabilities.connections.map(connectionView),
         })),
       )
     }
@@ -308,6 +360,35 @@ function invoke(scope: OrchestratorMcpScope, name: ToolName, input: unknown): Ef
   }
 }
 
+/** A connection as the capability tools list it: a short model list, with `moreModels` counting the rest. */
+function connectionView(connection: {
+  readonly connectionId: string
+  readonly label: string
+  readonly accessModes: ReadonlyArray<string>
+  readonly models: ReadonlyArray<{
+    readonly id: string
+    readonly label: string
+    readonly modes?: ReadonlyArray<{ readonly id: string }> | undefined
+  }>
+  readonly modelCount?: number | undefined
+  readonly modelsKnown: boolean
+}) {
+  const shown = connection.models.slice(0, DELEGATION_TOOL_MODEL_MAX)
+  const more = (connection.modelCount ?? connection.models.length) - shown.length
+  return {
+    connection: connection.connectionId,
+    label: connection.label,
+    accessModes: connection.accessModes,
+    models: shown.map(model => ({
+      id: model.id,
+      label: model.label,
+      ...(model.modes ? { efforts: model.modes.map(mode => mode.id) } : {}),
+    })),
+    ...(more > 0 ? { moreModels: more } : {}),
+    modelsKnown: connection.modelsKnown,
+  }
+}
+
 /** A message omits `truncated` when it was returned whole. */
 function messageView(message: {
   readonly role: 'user' | 'agent'
@@ -328,6 +409,8 @@ const CHAT_OUTPUT: Partial<Record<ToolName, Schema.Decoder<unknown>>> = {
   chat_read: chatToolReadOutputSchema,
   chat_send: chatToolSendOutputSchema,
   chat_wait: chatToolWaitOutputSchema,
+  chat_capabilities: chatToolCapabilitiesOutputSchema,
+  chat_open: chatToolOpenOutputSchema,
 }
 
 /** Validates the decoded output against its schema, so the wire shape cannot drift from the contract. */
@@ -378,9 +461,11 @@ async function callTool(scope: OrchestratorMcpScope, name: string, args: unknown
 export function createOrchestratorMcpServer(scope: OrchestratorMcpScope): Server {
   const server = new Server({ name: 'watchtower-orchestrator', version: '1.0.0' }, { capabilities: { tools: {} } })
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    // A Run with no delegation depth left can start nothing, so it is offered no tools and pays no schema tokens.
+    // A Run with no delegation depth left can start nothing. A Delegated Task is offered only the tools that reach its
+    // parent; any other such Run (the Coach) is offered none and pays no schema tokens.
     const capabilities = await scope.run(scope.delegations.capabilities(scope.caller)).catch(() => null)
-    return { tools: capabilities !== null && capabilities.remainingDepth < 1 ? [] : advertised }
+    if (capabilities === null || capabilities.remainingDepth >= 1) return { tools: advertised }
+    return { tools: capabilities.depth > 0 ? delegateAdvertised : [] }
   })
   server.setRequestHandler(CallToolRequestSchema, request =>
     callTool(scope, request.params.name, request.params.arguments),
@@ -394,11 +479,10 @@ export const acquireOrchestratorMcp = Effect.fn('acquireOrchestratorMcp')(functi
   readonly delegations: DelegationService['Service']
   readonly chats: ChatMessageService['Service']
   readonly run: OrchestrationRunner
-}): Effect.fn.Return<AgentMcpEndpoint, AgentDriverError, Scope.Scope> {
+}): Effect.fn.Return<AgentMcpEndpoint, AgentDriverFailure, Scope.Scope> {
   const endpoint = yield* acquireLoopbackMcp({
     createServer: signal => createOrchestratorMcpServer({ ...scope, signal }),
     runRequest: request => scope.run(request),
-    startFailure: 'The orchestration connection could not start.',
   })
   return { name: 'watchtower-orchestrator' as const, ...endpoint }
 })

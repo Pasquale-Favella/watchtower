@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  calculateCost,
+  calculateRepricedCostResult,
+  capturePricingCatalogue,
+  getModelCosts,
+  getTieredModelCosts,
+  type ModelCosts,
+} from '../src/core/domain/pricing/pricing-calculation.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import {
   calculateRepricedCost,
@@ -10,14 +18,7 @@ import {
   setPriceOverrides,
   setProxyPaths,
 } from '../src/infrastructure/pricing/models.js'
-import {
-  calculateCost,
-  calculateRepricedCostResult,
-  capturePricingCatalogue,
-  getModelCosts,
-  getTieredModelCosts,
-  type ModelCosts,
-} from '../src/core/domain/pricing/pricing-calculation.js'
+import { ambientAppPaths } from './support/app-config.js'
 
 afterEach(() => {
   takeQueuedLogRecords()
@@ -169,8 +170,8 @@ describe('explicit pricing catalogue calculation', () => {
 
     expect(calculateRepricedCostResult(snapshot, pricingConfig, call)).toEqual({ cost: 0, priced: false })
     expect(takeQueuedLogRecords()).toEqual([])
-    expect(calculateRepricedCost(snapshot, pricingConfig, call)).toBe(0)
-    expect(calculateRepricedCost(snapshot, pricingConfig, call)).toBe(0)
+    expect(calculateRepricedCost(snapshot, pricingConfig, call, ambientAppPaths())).toBe(0)
+    expect(calculateRepricedCost(snapshot, pricingConfig, call, ambientAppPaths())).toBe(0)
     expect(takeQueuedLogRecords()).toEqual([
       {
         logEvent: 'pricing.unpriced',
@@ -206,13 +207,18 @@ describe('explicit pricing catalogue calculation', () => {
       recordedCost: 42,
     }
 
-    expect(calculateRepricedCost(snapshot, overrideConfig, baseCall)).toBe(14)
+    expect(calculateRepricedCost(snapshot, overrideConfig, baseCall, ambientAppPaths())).toBe(14)
     expect(
-      calculateRepricedCost(snapshot, createPricingConfigLookup([], []), {
-        ...baseCall,
-        model: unknown,
-        effectiveModel: unknown,
-      }),
+      calculateRepricedCost(
+        snapshot,
+        createPricingConfigLookup([], []),
+        {
+          ...baseCall,
+          model: unknown,
+          effectiveModel: unknown,
+        },
+        ambientAppPaths(),
+      ),
     ).toBe(42)
     expect(takeQueuedLogRecords()).toEqual([])
   })

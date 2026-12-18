@@ -5,11 +5,12 @@ import * as Stream from 'effect/Stream'
 import { homedir, platform } from 'os'
 import { basename, join } from 'path'
 
+import type { DateRange } from '@/core/domain/observations/types.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
+import { readDirectoryOrEmpty } from '@/infrastructure/ingestion/scan-io.js'
 import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort, readDirectoryOrEmpty } from '@/infrastructure/ingestion/scan-io.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -76,7 +77,7 @@ type ZerostackDiscovery = Schema.Schema.Type<typeof zerostackDiscoverySchema>
 // ~/Library/Application Support, everything else to $XDG_DATA_HOME or
 // ~/.local/share, then a `zerostack` subdir. ZS_DATA_DIR overrides the whole
 // data dir (sessions live directly under it). Matches src/session/storage.rs.
-function defaultSessionsDir(paths?: AppPaths): string {
+function defaultSessionsDir(paths: AppPaths): string {
   const override = overrideFor(paths, 'ZS_DATA_DIR')
   if (override) return join(override, 'sessions')
   const base =
@@ -123,13 +124,10 @@ function firstUserMessage(messages: unknown): string {
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseStream = (): Stream.Stream<ParsedProviderCall, Error> =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* checkScanAbort(signal)
-        const raw = yield* readSessionFileEffect(source.path, 'utf-8', signal ? { signal } : {})
-        yield* checkScanAbort(signal)
+        const raw = yield* readSessionFileEffect(source.path, 'utf-8')
         if (raw === null) return Stream.empty
         const session = decodeSession(raw)
         if (!session) return Stream.empty
@@ -169,13 +167,11 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
         }
 
         return Stream.fromEffect(
-          checkScanAbort(signal).pipe(
-            Effect.map(() => {
-              if (seenKeys.has(dedupKey)) return Result.fail(undefined)
-              seenKeys.add(dedupKey)
-              return Result.succeed(call)
-            }),
-          ),
+          Effect.sync(() => {
+            if (seenKeys.has(dedupKey)) return Result.fail(undefined)
+            seenKeys.add(dedupKey)
+            return Result.succeed(call)
+          }),
         ).pipe(Stream.filterMap(value => value))
       }),
     )
@@ -186,19 +182,18 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createZerostackProvider(sessionsDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverZerostackSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    yield* checkScanAbort(context?.signal)
-    const dir = sessionsDir ?? defaultSessionsDir(paths)
-    const files = yield* readDirectoryOrEmpty(dir, context?.signal)
+  const discoverEffect = Effect.fn('discoverZerostackSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const dir = sessionsDir ?? defaultSessionsDir(yield* resolveAppPaths(paths))
+    const files = yield* readDirectoryOrEmpty(dir)
     const sources: SessionSource[] = []
     for (const file of files) {
-      yield* checkScanAbort(context?.signal)
       if (!file.endsWith('.json')) continue
       const path = join(dir, file)
-      const raw = yield* readSessionFileEffect(path, 'utf-8', context?.signal ? { signal: context.signal } : {})
-      yield* checkScanAbort(context?.signal)
+      const raw = yield* readSessionFileEffect(path, 'utf-8')
       if (raw === null) continue
       const session = decodeDiscoverySession(raw)
       if (!session) continue

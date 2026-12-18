@@ -1,7 +1,7 @@
 import { useGSAP } from '@gsap/react'
 import { useRef } from 'react'
 
-import { motionEnabled } from '@/renderer/shared/lib/motion'
+import { motionEnabled } from '@/renderer/platform/lib/motion'
 
 import { mascotTimeline } from './mascot-timeline.js'
 import type { MascotMood } from './WatchtowerMascot.js'

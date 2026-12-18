@@ -14,15 +14,17 @@ import * as Scope from 'effect/Scope'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import type { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
+import { ChatMessageService } from '@/core/application/commands/chat-message-service.js'
 import { type DelegationCallerScope, DelegationService } from '@/core/application/commands/delegation-service.js'
 import { ExecutionService } from '@/core/application/commands/execution-service.js'
 import { DelegationCoordinator } from '@/core/application/execution/delegation-coordinator.js'
 import { AgentDriver } from '@/core/ports/agent-driver.js'
 import { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
+import { IdGeneratorLive } from '@/infrastructure/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '@/infrastructure/sqlite/workspace/workspace-store.js'
 import { acquireOrchestratorMcp } from '@/platform/electron/main/orchestrator/orchestrator-mcp.js'
+import { chatToolCapabilitiesInputSchema, chatToolOpenInputSchema } from '@/shared/schemas/chat-tools.js'
 import {
   delegationToolCancelInputSchema,
   delegationToolCapabilitiesInputSchema,
@@ -143,8 +145,9 @@ function buildRuntime(filename: string) {
         enqueueFollowUp: () => Effect.succeed({} as never),
       } as unknown as ExecutionService['Service'])
     }),
-  ).pipe(Layer.provideMerge(Layer.merge(storeLayer, registry)))
+  ).pipe(Layer.provideMerge(Layer.mergeAll(storeLayer, registry, IdGeneratorLive)))
   const service = DelegationService.layer({ loadConnections: () => Effect.succeed(catalog) }).pipe(
+    Layer.provideMerge(ChatMessageService.layer()),
     Layer.provideMerge(DelegationCoordinator.layer),
     Layer.provideMerge(execution),
   )
@@ -236,6 +239,8 @@ describe('orchestrator MCP endpoint over the real delegation service', () => {
       'chat_read',
       'chat_send',
       'chat_wait',
+      'chat_capabilities',
+      'chat_open',
     ])
     const byName = new Map(listed.tools.map(tool => [tool.name, tool]))
     expect(byName.get('delegation_capabilities')?.inputSchema).toEqual(
@@ -246,6 +251,8 @@ describe('orchestrator MCP endpoint over the real delegation service', () => {
     expect(byName.get('delegation_read')?.inputSchema).toEqual(expectedSchema(delegationToolReadInputSchema))
     expect(byName.get('delegation_send')?.inputSchema).toEqual(expectedSchema(delegationToolSendInputSchema))
     expect(byName.get('delegation_cancel')?.inputSchema).toEqual(expectedSchema(delegationToolCancelInputSchema))
+    expect(byName.get('chat_open')?.inputSchema).toEqual(expectedSchema(chatToolOpenInputSchema))
+    expect(byName.get('chat_capabilities')?.inputSchema).toEqual(expectedSchema(chatToolCapabilitiesInputSchema))
   }, 30_000)
 
   it('reports connections and unlimited delegation through delegation_capabilities', async () => {

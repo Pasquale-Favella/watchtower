@@ -1,8 +1,13 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+
+import { atomicWriteErrorCode, writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
+
+const decodeErrorCode = Schema.decodeUnknownResult(Schema.Struct({ code: Schema.String }))
 
 const positionSchema = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 const defaultBoolean = Schema.Boolean.pipe(
@@ -21,6 +26,8 @@ export const shellPreferencesSchema = Schema.Struct({
     ),
   ),
 })
+const decodeShellPreferences = Schema.decodeUnknownEffect(shellPreferencesSchema)
+const decodeShellPreferencesJson = Schema.decodeUnknownEffect(Schema.fromJsonString(shellPreferencesSchema))
 export type ShellPreferences = Schema.Schema.Type<typeof shellPreferencesSchema>
 
 export const DEFAULT_SHELL_PREFERENCES: ShellPreferences = {
@@ -35,13 +42,13 @@ export class ShellPreferencesError extends Schema.TaggedError<ShellPreferencesEr
 }) {}
 
 function fileError(operation: 'read' | 'write', cause: unknown): ShellPreferencesError {
-  const parsed = Schema.decodeUnknownResult(Schema.Struct({ code: Schema.String }))(cause)
+  const parsed = decodeErrorCode(cause)
   return new ShellPreferencesError({ operation, code: parsed._tag === 'Success' ? parsed.success.code : 'io-failed' })
 }
 
 export const loadShellPreferences = Effect.fn('loadShellPreferences')(function* (file: string) {
   const json = yield* Effect.try({ try: () => readFileSync(file, 'utf8'), catch: cause => fileError('read', cause) })
-  const preferences = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(shellPreferencesSchema))(json).pipe(
+  const preferences = yield* decodeShellPreferencesJson(json).pipe(
     Effect.mapError(() => new ShellPreferencesError({ operation: 'decode', code: 'invalid-json' })),
   )
   return {
@@ -56,11 +63,11 @@ export const saveShellPreferences = Effect.fn('saveShellPreferences')(function* 
   file: string,
   prefs: ShellPreferences,
 ) {
-  const validated = yield* Schema.decodeUnknownEffect(shellPreferencesSchema)(prefs).pipe(
+  const validated = yield* decodeShellPreferences(prefs).pipe(
     Effect.mapError(() => new ShellPreferencesError({ operation: 'decode', code: 'invalid-preferences' })),
   )
-  yield* Effect.try({
-    try: () => writeFileSync(file, JSON.stringify(validated, null, 2), 'utf8'),
-    catch: cause => fileError('write', cause),
-  })
+  yield* writeFileAtomic(file, JSON.stringify(validated, null, 2)).pipe(
+    Effect.mapError(error => fileError('write', { code: atomicWriteErrorCode(error) })),
+    Effect.provide(NodeFileSystem.layer),
+  )
 })

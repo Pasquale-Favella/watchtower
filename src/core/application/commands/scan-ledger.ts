@@ -4,16 +4,14 @@ import * as Clock from '@/core/ports/clock.js'
 import { CommandRunner } from '@/core/ports/process.js'
 import { ScanSources, type DeltaHandler } from '@/core/ports/ingestion.js'
 import { getRepoUrlEffect } from '@/core/ingestion/discovery/git-remote.js'
-import { ScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
 import { LedgerIngest } from '@/core/ports/repository.js'
 import { GatewayReports } from '@/core/ports/gateway-reports.js'
 
 /** Port lifetime data through the worker's existing services. The worker owns
- * the scan fiber and supplies its cooperative stop state and progress callback. */
+ * the scan fiber (scan:abort interrupts it) and supplies the progress callback. */
 export const scanLedger = Effect.fnUntraced(function* (
   options: { provider?: string } | undefined,
   emit: (progress: ScanProgress) => void,
-  control: { isAborted(): boolean },
 ): Effect.fn.Return<ScanMetadata, unknown, LedgerIngest | CommandRunner | GatewayReports | ScanSources> {
   const ingest = yield* LedgerIngest
   const runner = yield* CommandRunner
@@ -25,7 +23,6 @@ export const scanLedger = Effect.fnUntraced(function* (
   const repoUrls = new Map<string, string | undefined>()
   const portIn: DeltaHandler = Effect.fnUntraced(function* (delta, pricing) {
     if (delta.cachedFile.failed) return
-    if (control.isAborted()) return yield* new ScanAbortedError({ message: 'scan aborted' })
     const cwd = delta.cachedFile.canonicalCwd ?? delta.workingDirectory ?? delta.cachedFile.workingDirectory
     let repoUrl: string | undefined
     if (cwd) {
@@ -35,10 +32,9 @@ export const scanLedger = Effect.fnUntraced(function* (
       }
       repoUrl = repoUrls.get(cwd)
     }
-    if (control.isAborted()) return yield* new ScanAbortedError({ message: 'scan aborted' })
     yield* ingest.portIn({ ...delta, repoUrl }, pricing)
   })
-  return yield* sources.run({ range, provider: options?.provider }, emit, control, portIn, {
+  return yield* sources.run({ range, provider: options?.provider }, emit, portIn, {
     gatewayEnabled: gateway.enabled,
     fetchGatewayReport: gateway.getReport,
   })

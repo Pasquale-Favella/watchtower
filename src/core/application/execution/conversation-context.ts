@@ -11,6 +11,12 @@ import {
   type WorkspacePayloadReference,
 } from '@/shared/schemas/workspace-store.js'
 
+const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
+
+const decodeWorkspaceExecutionEvent = Schema.decodeUnknownEffect(workspaceExecutionEventSchema)
+
+const decodeWorkspaceConversationMessage = Schema.decodeUnknownEffect(workspaceConversationMessageSchema)
+
 /** Maximum prior context sent when a Conversation starts on a fresh native session. */
 export const CONVERSATION_HANDOFF_MAX_CHARS = 131072
 
@@ -46,15 +52,19 @@ export interface ConversationContextSnapshot {
 
 const contextUnavailable = () => new Error('Conversation context could not be read.')
 
-/** Capture a bounded, stable snapshot of the most recent Conversation history. */
+/**
+ * Capture a bounded, stable snapshot of the most recent Conversation history. `throughSequence` ends the snapshot at
+ * that event, as a fork does at the turn it was made from; without it the snapshot ends at the high watermark.
+ */
 export const captureConversationContext = Effect.fnUntraced(function* (
   store: WorkspaceStore['Service'],
   conversationId: ConversationId,
-  excludeRunId: AgentRunId,
+  excludeRunId: AgentRunId | null,
   budget: number = CONVERSATION_HANDOFF_MAX_CHARS,
+  throughSequence?: number,
 ): Effect.fn.Return<ConversationContextSnapshot, Error> {
   let before: number | undefined
-  let through: number | undefined
+  let through: number | undefined = throughSequence
   let windowCharacters = 0
   let truncated = false
   let pagesRead = 0
@@ -132,9 +142,7 @@ export const captureConversationContext = Effect.fnUntraced(function* (
         if (!user.payloadRef) return yield* Effect.fail(contextUnavailable())
         const value = yield* readPayload(user.payloadRef)
         if (value !== undefined)
-          user = yield* Schema.decodeUnknownEffect(workspaceConversationMessageSchema)(value).pipe(
-            Effect.mapError(() => contextUnavailable()),
-          )
+          user = yield* decodeWorkspaceConversationMessage(value).pipe(Effect.mapError(() => contextUnavailable()))
         else chunks.push('\n[User message truncated]')
       }
       if (user && !seenUsers.has(user.id)) {
@@ -147,13 +155,11 @@ export const captureConversationContext = Effect.fnUntraced(function* (
         if (!event.payloadRef) return yield* Effect.fail(contextUnavailable())
         const value = yield* readPayload(event.payloadRef)
         if (value !== undefined)
-          event = yield* Schema.decodeUnknownEffect(workspaceExecutionEventSchema)(value).pipe(
-            Effect.mapError(() => contextUnavailable()),
-          )
+          event = yield* decodeWorkspaceExecutionEvent(value).pipe(Effect.mapError(() => contextUnavailable()))
         else chunks.push('\n[Event payload truncated]')
       }
       if (event.kind !== 'driverEvent') continue
-      const decoded = Schema.decodeUnknownOption(agentDriverEventSchema)(event.data['event'])
+      const decoded = decodeAgentDriverEvent(event.data['event'])
       if (decoded._tag === 'None') continue
       const driver = decoded.value
       const toolKey = `${event.runId}:${'toolCallId' in driver ? driver.toolCallId : ''}`

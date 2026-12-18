@@ -1,7 +1,7 @@
 import { cva, type VariantProps } from 'class-variance-authority'
 import * as React from 'react'
 
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 /** A centred placeholder for a region with nothing to show yet: loading, empty or failed. */
 function Empty({ className, ...props }: React.ComponentProps<'div'>) {

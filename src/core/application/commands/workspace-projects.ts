@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto'
-
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -9,6 +7,7 @@ import * as Path from 'effect/Path'
 import * as Schema from 'effect/Schema'
 
 import { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
+import { IdGenerator } from '@/core/ports/id-generator.js'
 import { ProjectProvisioner } from '@/core/ports/project-provisioner.js'
 import { convertDirectoryProject, WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { CheckoutResolverError } from '@/shared/schemas/checkout.js'
@@ -22,6 +21,8 @@ import {
   type WorkspaceProjectRegistration,
 } from '@/shared/schemas/workspace-projects.js'
 import { type InitializeProjectGitRequest, WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
+
+const decodeRegisterWorkspaceProject = Schema.decodeUnknownEffect(registerWorkspaceProjectSchema)
 
 export class WorkspaceProjects extends Context.Service<
   WorkspaceProjects,
@@ -44,8 +45,9 @@ export const WorkspaceProjectsLive = Layer.effect(
     const provisioner = yield* ProjectProvisioner
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
+    const ids = yield* IdGenerator
     const register = Effect.fn('WorkspaceProjects.register')(function* (input: RegisterWorkspaceProject) {
-      const request = yield* Schema.decodeUnknownEffect(registerWorkspaceProjectSchema)(input).pipe(
+      const request = yield* decodeRegisterWorkspaceProject(input).pipe(
         Effect.mapError(
           () => new CheckoutResolverError({ code: 'invalid-input', message: 'Project registration is invalid.' }),
         ),
@@ -124,7 +126,7 @@ export const WorkspaceProjectsLive = Layer.effect(
       if (mainCheckout.kind !== 'directory') return yield* ProjectSetupError.of('already-git')
 
       const target = mainCheckout.path
-      const reservationId = randomUUID()
+      const reservationId = yield* ids.randomUuid
       return yield* Effect.acquireUseRelease(
         store.reserveGitInitialization(target, reservationId),
         () =>

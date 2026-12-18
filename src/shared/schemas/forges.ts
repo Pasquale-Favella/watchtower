@@ -193,6 +193,7 @@ export const forgeHostSchema = Schema.String.check(
   Schema.isMaxLength(253),
   Schema.isPattern(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/),
 )
+const isForgeHost = Schema.is(forgeHostSchema)
 
 export function normalizeForgeHost(value: string): string | null {
   const trimmed = value
@@ -200,7 +201,7 @@ export function normalizeForgeHost(value: string): string | null {
     .toLowerCase()
     .replace(/^https?:\/\//, '')
     .replace(/\/.*$/, '')
-  return Schema.is(forgeHostSchema)(trimmed) ? trimmed : null
+  return isForgeHost(trimmed) ? trimmed : null
 }
 
 /** Where a remote points, before any forge is chosen. `path` keeps nested groups and has no `.git` suffix. */

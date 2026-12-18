@@ -16,7 +16,7 @@ const makeDriver = (driverId: string): AgentDriver['Service'] =>
 describe('AgentDriverRegistry', () => {
   it('rejects duplicate driver ids at construction rather than silently replacing a driver', () => {
     expect(() => AgentDriverRegistry.fromDrivers([makeDriver('same'), makeDriver('same')])).toThrow(
-      expect.objectContaining({ _tag: 'AgentDriverError', code: 'invalid-state' }),
+      expect.objectContaining({ _tag: 'InvalidDriverStateError', operation: 'registerDriver', driver: 'same' }),
     )
   })
 
@@ -25,8 +25,9 @@ describe('AgentDriverRegistry', () => {
 
     expect(registry.driverIds).toEqual([])
     await expect(Effect.runPromise(registry.resolve('missing'))).rejects.toMatchObject({
-      _tag: 'AgentDriverError',
-      code: 'driver-unavailable',
+      _tag: 'DriverUnavailableError',
+      operation: 'resolveDriver',
+      driver: 'missing',
     })
   })
 

@@ -1,8 +1,8 @@
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { describe, expect, it } from 'vitest'
 
-import { openProjectRequest } from '@/renderer/features/workspace/project-request.js'
-import { createQuerySelectionState } from '@/renderer/stores/atoms/query-slot.js'
+import { openProjectRequest } from '@/renderer/features/workspace/conversation-details/project-request.js'
+import { createQuerySelectionState } from '@/renderer/platform/atoms/query-slot.js'
 import { projectIdSchema } from '@/shared/schemas/workspace.js'
 
 const scratch = projectIdSchema.make('workspace-scratch-project')

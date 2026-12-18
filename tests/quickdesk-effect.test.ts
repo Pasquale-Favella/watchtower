@@ -3,15 +3,17 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { Effect, Stream } from 'effect'
-import { afterEach, describe, expect, it } from 'vitest'
+import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
+import { afterEach } from 'vitest'
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
+import { estimateTokensFromChars } from '../src/core/ingestion/parsers/token-estimate.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { setPriceOverrides } from '../src/infrastructure/pricing/models.js'
 import { createQuickdeskProvider } from '../src/infrastructure/provider-adapters/quickdesk.js'
 import type { ParsedProviderCall, SessionParser, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
-import { estimateTokensFromChars } from '../src/core/ingestion/parsers/token-estimate.js'
+import { ambientAppConfig } from './support/app-config.js'
+import { describe, expect, it } from './support/effect.js'
 
 const directories: string[] = []
 
@@ -40,12 +42,12 @@ function makeDatabaseSource(path: string, sourcePath: string): SessionSource {
   return { path, project: 'fixture', provider: 'quickdesk', sourceId: 'sessions-db', sourcePath }
 }
 
-function parseStream(parser: SessionParser): Stream.Stream<ParsedProviderCall, Error> {
+function parseStream(parser: SessionParser<AppConfig>): Stream.Stream<ParsedProviderCall, Error> {
   if (!parser.parseStream) throw new Error('QuickDesk parser did not provide parseStream')
-  return parser.parseStream()
+  return parser.parseStream().pipe(Stream.provide(ambientAppConfig))
 }
 
-async function collect(parser: SessionParser): Promise<ParsedProviderCall[]> {
+async function collect(parser: SessionParser<AppConfig>): Promise<ParsedProviderCall[]> {
   return Array.from(await Effect.runPromise(Stream.runCollect(parseStream(parser))))
 }
 
@@ -98,7 +100,7 @@ describe('QuickDesk Effect provider', () => {
 
     const discovered = await providerAt(root).discoverSessionsEffect?.()
     if (!discovered) throw new Error('QuickDesk provider did not provide discoverSessionsEffect')
-    const sources = await Effect.runPromise(discovered.pipe(Effect.provide(Env.layer)))
+    const sources = await Effect.runPromise(discovered.pipe(Effect.provide(ambientAppConfig)))
 
     expect(sources.map(source => [source.project, source.sourceId, source.path])).toEqual([
       ['first-profile', 'metrics', join(first, 'metrics', 'metrics-2026-01-01.jsonl')],
@@ -111,7 +113,7 @@ describe('QuickDesk Effect provider', () => {
     ])
     const provider = providerAt(root)
     if (!provider.probeRootsEffect) throw new Error('QuickDesk provider did not provide probeRootsEffect')
-    expect(await Effect.runPromise(provider.probeRootsEffect())).toEqual([
+    expect(await Effect.runPromise(provider.probeRootsEffect().pipe(Effect.provide(ambientAppConfig)))).toEqual([
       { path: first, label: 'first-profile' },
       { path: second, label: 'second-profile' },
       { path: root, label: 'default' },
@@ -128,7 +130,7 @@ describe('QuickDesk Effect provider', () => {
 
       const discovered = await providerAt(root).discoverSessionsEffect?.()
       if (!discovered) throw new Error('QuickDesk provider did not provide discoverSessionsEffect')
-      const sources = await Effect.runPromise(discovered.pipe(Effect.provide(Env.layer)))
+      const sources = await Effect.runPromise(discovered.pipe(Effect.provide(ambientAppConfig)))
 
       expect(sources).toEqual([
         {
@@ -327,25 +329,30 @@ describe('QuickDesk Effect provider', () => {
     await iterator.return?.()
   })
 
-  it('checks cancellation between metric pulls', async () => {
-    const root = tempDirectory()
-    const metricsPath = join(root, 'metrics-2026-01-01.jsonl')
-    writeFileSync(
-      metricsPath,
-      [
-        JSON.stringify({ Model: 'first', InputTokens: 1, OutputTokens: 1 }),
-        JSON.stringify({ Model: 'second', InputTokens: 1, OutputTokens: 1 }),
-      ].join('\n'),
-    )
-    const controller = new AbortController()
-    const parser = providerAt(root).createSessionParser(makeMetricsSource(metricsPath, root), new Set(), undefined, {
-      pricing: fixedPricing(1),
-      signal: controller.signal,
-    })
-    const iterator = Stream.toAsyncIterable(parseStream(parser))[Symbol.asyncIterator]()
+  it.effect('admits no later metric once the parsing fiber is interrupted', () =>
+    Effect.gen(function* () {
+      const root = tempDirectory()
+      const metricsPath = join(root, 'metrics-2026-01-01.jsonl')
+      writeFileSync(
+        metricsPath,
+        [
+          JSON.stringify({ Model: 'first', InputTokens: 1, OutputTokens: 1 }),
+          JSON.stringify({ Model: 'second', InputTokens: 1, OutputTokens: 1 }),
+        ].join('\n'),
+      )
+      const parser = providerAt(root).createSessionParser(makeMetricsSource(metricsPath, root), new Set(), undefined, {
+        pricing: fixedPricing(1),
+      })
+      const seen: string[] = []
+      const parsing = yield* parseStream(parser).pipe(
+        Stream.tap(call => Effect.sync(() => seen.push(call.model)).pipe(Effect.andThen(Effect.interrupt))),
+        Stream.runCollect,
+        Effect.forkChild,
+      )
 
-    expect((await iterator.next()).value?.model).toBe('first')
-    controller.abort()
-    await expect(iterator.next()).rejects.toMatchObject({ _tag: 'ScanAbortedError' })
-  })
+      const exit = yield* Fiber.await(parsing)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(seen).toEqual(['first'])
+    }),
+  )
 })

@@ -21,6 +21,10 @@ import {
 } from '@/shared/schemas/workspace-projects.js'
 import type { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
+const decodeCloneWorkspaceProject = Schema.decodeUnknownEffect(cloneWorkspaceProjectSchema)
+
+const decodeCreateWorkspaceProject = Schema.decodeUnknownEffect(createWorkspaceProjectSchema)
+
 type SetupFailure = ProjectSetupError | CheckoutResolverError | WorkspaceStoreError
 
 export class WorkspaceProjectSetup extends Context.Service<
@@ -60,9 +64,7 @@ export const WorkspaceProjectSetupLive = Layer.effect(
     })
 
     const create = Effect.fn('WorkspaceProjectSetup.create')(function* (input: CreateWorkspaceProject) {
-      const { publish, ...registration } = yield* Schema.decodeUnknownEffect(createWorkspaceProjectSchema)(input).pipe(
-        Effect.mapError(invalid),
-      )
+      const { publish, ...registration } = yield* decodeCreateWorkspaceProject(input).pipe(Effect.mapError(invalid))
       yield* checkSetupPath(registration.path)
       yield* provisioner.initialize(registration.path, registration.name)
       if (publish === 'github-private') yield* provisioner.publishToGitHub(registration.path, registration.name)
@@ -70,9 +72,7 @@ export const WorkspaceProjectSetupLive = Layer.effect(
     })
 
     const clone = Effect.fn('WorkspaceProjectSetup.clone')(function* (input: CloneWorkspaceProject) {
-      const { source, ...registration } = yield* Schema.decodeUnknownEffect(cloneWorkspaceProjectSchema)(input).pipe(
-        Effect.mapError(invalid),
-      )
+      const { source, ...registration } = yield* decodeCloneWorkspaceProject(input).pipe(Effect.mapError(invalid))
       yield* checkSetupPath(registration.path)
       yield* provisioner.clone(source, registration.path)
       return yield* projects.register(registration)

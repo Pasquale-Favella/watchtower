@@ -11,7 +11,7 @@ import {
   PENDING_START_RETENTION_MS,
   type PendingStartStorage,
   readPendingStartStore,
-} from '@/renderer/features/workspace/pending-start-state.js'
+} from '@/renderer/features/workspace/pending-start/pending-start-state.js'
 import { conversationIdSchema, taskIdSchema, workspaceCheckoutIdSchema } from '@/shared/schemas/workspace.js'
 
 class MemoryStorage implements PendingStartStorage {

@@ -130,6 +130,7 @@ describe('typed db-worker RPC contract', () => {
       'unsupported-schema-version',
       'invalid-stored-data',
       'database-unavailable',
+      'database-damaged',
       'database-access-denied',
       'database-query-invalid',
       'database-operation-failed',

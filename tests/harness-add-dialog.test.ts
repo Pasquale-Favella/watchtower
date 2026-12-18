@@ -26,6 +26,7 @@ import {
   wizardIdsInUse,
   wizardMoreDrivers,
 } from '@/renderer/features/settings/harness-add-dialog-logic.js'
+import { emptyEnvironmentDraft } from '@/renderer/features/settings/harness-environment-drafts.js'
 import {
   authAccountDescription,
   authStartLabel,
@@ -37,7 +38,6 @@ import {
   isInstallActive,
   selectedAuthMethod,
 } from '@/renderer/features/settings/harness-setup-logic.js'
-import { emptyEnvironmentDraft } from '@/renderer/features/settings/harness-state.js'
 import type { AcpRegistryAgent } from '@/shared/schemas/acp-registry.js'
 import type { HarnessAuthMethod, HarnessAuthState } from '@/shared/schemas/harness-auth.js'
 import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'

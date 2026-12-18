@@ -11,7 +11,8 @@ import { DelegationWakeNoticeView } from '../src/renderer/features/workspace/del
 import { readFullResult, resultCopySource } from '../src/renderer/features/workspace/delegation/result-copy.js'
 import { DelegationRowView } from '../src/renderer/features/workspace/timeline/DelegationRow.js'
 import type { ToolBlock } from '../src/renderer/features/workspace/timeline/work-log.js'
-import type { DelegationRecord, DelegationWakeMessage } from '../src/shared/schemas/delegation.js'
+import type { Remote } from '../src/renderer/platform/lib/remote.js'
+import type { DelegationList, DelegationRecord, DelegationWakeMessage } from '../src/shared/schemas/delegation.js'
 import type { TaskId } from '../src/shared/schemas/workspace.js'
 
 function record(id: string, values: Partial<DelegationRecord> = {}): DelegationRecord {
@@ -51,6 +52,10 @@ function record(id: string, values: Partial<DelegationRecord> = {}): DelegationR
 }
 
 const noop = () => undefined
+
+function ready(items: readonly DelegationRecord[], truncated = false): Remote<DelegationList> {
+  return { _tag: 'Ready', data: { items, truncated }, refreshing: false, staleError: null }
+}
 
 function buttonTag(markup: string, label: string): string {
   return markup.match(new RegExp('<button[^>]*aria-label="' + label + '"[^>]*>'))?.[0] ?? ''
@@ -173,14 +178,14 @@ describe('delegation details section', () => {
   it('shows every live delegate and held result while history is collapsed', () => {
     const markup = renderToStaticMarkup(
       createElement(DelegationDetailsView, {
-        records: [
-          ...Array.from({ length: 55 }, (_, index) => record(`live-${index}`)),
-          record('held', { status: 'completed', wakeState: 'pending', settledAt: '2026-11-19T10:03:00Z' }),
-          record('history', { status: 'completed', wakeState: 'delivered', settledAt: '2026-11-19T10:02:00Z' }),
-        ],
-        status: 'ready',
-        error: null,
-        truncated: true,
+        delegations: ready(
+          [
+            ...Array.from({ length: 55 }, (_, index) => record(`live-${index}`)),
+            record('held', { status: 'completed', wakeState: 'pending', settledAt: '2026-11-19T10:03:00Z' }),
+            record('history', { status: 'completed', wakeState: 'delivered', settledAt: '2026-11-19T10:02:00Z' }),
+          ],
+          true,
+        ),
         isStopPending: () => false,
         onOpen: noop,
         onStop: noop,
@@ -195,9 +200,7 @@ describe('delegation details section', () => {
   it('lists active delegations with Stop, folds settled ones under Previous, and hides when empty', () => {
     const markup = renderToStaticMarkup(
       createElement(DelegationDetailsView, {
-        records: [record('a'), record('b', { status: 'failed', settledAt: '2026-11-19T10:02:00.000Z' })],
-        status: 'ready',
-        error: null,
+        delegations: ready([record('a'), record('b', { status: 'failed', settledAt: '2026-11-19T10:02:00.000Z' })]),
         isStopPending: () => false,
         onOpen: noop,
         onStop: noop,
@@ -212,9 +215,7 @@ describe('delegation details section', () => {
 
     const empty = renderToStaticMarkup(
       createElement(DelegationDetailsView, {
-        records: [],
-        status: 'ready',
-        error: null,
+        delegations: ready([]),
         isStopPending: () => false,
         onOpen: noop,
         onStop: noop,
@@ -222,20 +223,65 @@ describe('delegation details section', () => {
     )
     expect(empty).toBe('')
   })
+
+  it('shows the parent link with a skeleton while loading and the error panel after a failed read', () => {
+    const view = (delegations: Remote<DelegationList>) =>
+      renderToStaticMarkup(
+        createElement(DelegationDetailsView, {
+          delegations,
+          parent: createElement('p', null, 'Parent link'),
+          isStopPending: () => false,
+          onOpen: noop,
+          onStop: noop,
+        }),
+      )
+
+    const loading = view({ _tag: 'Loading' })
+    expect(loading).toContain('Parent link')
+    expect(loading).toContain('Loading delegated tasks…')
+    expect(loading).not.toContain('role="alert"')
+
+    const failed = view({ _tag: 'Failed', error: { kind: 'failed', message: 'Could not read delegations.' } })
+    expect(failed).toContain('Parent link')
+    expect(failed).toContain('role="alert"')
+    expect(failed).toContain('Could not read delegations.')
+    expect(failed).not.toContain('Loading delegated tasks…')
+
+    const stale = view({
+      _tag: 'Ready',
+      data: { items: [record('a')], truncated: false },
+      refreshing: false,
+      staleError: { kind: 'failed', message: 'Could not read delegations.' },
+    })
+    expect(stale).toContain('Refresh failed: Could not read delegations.')
+    expect(stale).toContain('Delegate a<')
+    expect(stale).not.toContain('role="alert"')
+  })
+
+  it('hides without a parent while the first read is loading or failed', () => {
+    const reads: Remote<DelegationList>[] = [
+      { _tag: 'Loading' },
+      { _tag: 'Failed', error: { kind: 'failed', message: 'Could not read delegations.' } },
+    ]
+    for (const delegations of reads) {
+      const markup = renderToStaticMarkup(
+        createElement(DelegationDetailsView, { delegations, isStopPending: () => false, onOpen: noop, onStop: noop }),
+      )
+      expect(markup).toBe('')
+    }
+  })
 })
 
 describe('delegation details heading', () => {
   it('counts only running delegates as running and names the rest by their own status', () => {
     const markup = renderToStaticMarkup(
       createElement(DelegationDetailsView, {
-        records: [
+        delegations: ready([
           record('a'),
           record('b'),
           record('c', { status: 'queued' }),
           record('d', { status: 'waiting', pendingRequest: { requestId: 'q', kind: 'question' } }),
-        ],
-        status: 'ready',
-        error: null,
+        ]),
         isStopPending: () => false,
         onOpen: noop,
         onStop: noop,

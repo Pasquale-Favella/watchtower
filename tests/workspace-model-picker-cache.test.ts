@@ -1,9 +1,12 @@
 import * as Effect from 'effect/Effect'
 import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
-import { describe, expect, it } from 'vitest'
 
-import { keepAliveFamily, readInspection } from '@/renderer/features/workspace/model-picker/inspection-family.js'
+import { keepAliveFamily } from '@/renderer/features/workspace/model-picker/inspection-family.js'
+import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
+
+import { describe, expect, it } from './support/effect.js'
 
 async function waitUntil(check: () => boolean) {
   const deadline = Date.now() + 2000
@@ -42,7 +45,8 @@ describe('keyed connection inspection cache', () => {
     const scripted = scriptedInspection()
     const atom = keepAliveFamily(() => Atom.make(scripted.load()))('codex-local')
     registry.mount(atom)
-    expect(readInspection(registry.get(atom))).toEqual({ value: null, pending: true, failed: false })
+    expect(remoteOf(registry.get(atom))).toEqual({ _tag: 'Loading' })
+    expect(registry.get(atom).waiting).toBe(true)
   })
 
   it('keeps the last value on screen while a refresh is in flight', async () => {
@@ -51,28 +55,33 @@ describe('keyed connection inspection cache', () => {
     const atom = keepAliveFamily(() => Atom.make(scripted.load()))('codex-local')
     registry.mount(atom)
     scripted.succeed('first')
-    await waitUntil(() => readInspection(registry.get(atom)).value === 'first')
+    await waitUntil(() => remoteData(remoteOf(registry.get(atom))) === 'first')
 
     registry.refresh(atom)
-    expect(readInspection(registry.get(atom))).toEqual({ value: 'first', pending: true, failed: false })
+    expect(remoteOf(registry.get(atom))).toEqual({ _tag: 'Ready', data: 'first', refreshing: true, staleError: null })
 
     scripted.succeed('second')
-    await waitUntil(() => readInspection(registry.get(atom)).value === 'second')
-    expect(readInspection(registry.get(atom))).toEqual({ value: 'second', pending: false, failed: false })
+    await waitUntil(() => remoteData(remoteOf(registry.get(atom))) === 'second')
+    expect(remoteOf(registry.get(atom))).toEqual({ _tag: 'Ready', data: 'second', refreshing: false, staleError: null })
   })
 
-  it('keeps the earlier value when a later refresh fails', async () => {
+  it('keeps the earlier value as stale when a later refresh fails', async () => {
     const registry = AtomRegistry.make()
     const scripted = scriptedInspection()
     const atom = keepAliveFamily(() => Atom.make(scripted.load()))('codex-local')
     registry.mount(atom)
     scripted.succeed('first')
-    await waitUntil(() => readInspection(registry.get(atom)).value === 'first')
+    await waitUntil(() => remoteData(remoteOf(registry.get(atom))) === 'first')
 
     registry.refresh(atom)
     scripted.fail()
     await waitUntil(() => registry.get(atom)._tag === 'Failure' && !registry.get(atom).waiting)
-    expect(readInspection(registry.get(atom))).toEqual({ value: 'first', pending: false, failed: false })
+    expect(remoteOf(registry.get(atom))).toEqual({
+      _tag: 'Ready',
+      data: 'first',
+      refreshing: false,
+      staleError: { kind: 'failed', message: 'unreachable agent' },
+    })
   })
 
   it('reports failure only when no earlier value exists', async () => {
@@ -82,7 +91,10 @@ describe('keyed connection inspection cache', () => {
     registry.mount(atom)
     scripted.fail()
     await waitUntil(() => registry.get(atom)._tag === 'Failure')
-    expect(readInspection(registry.get(atom))).toEqual({ value: null, pending: false, failed: true })
+    expect(remoteOf(registry.get(atom))).toEqual({
+      _tag: 'Failed',
+      error: { kind: 'failed', message: 'unreachable agent' },
+    })
   })
 
   it('keeps a completed inspection after its last subscriber leaves, so switching back is instant', async () => {
@@ -91,13 +103,14 @@ describe('keyed connection inspection cache', () => {
     const inspection = keepAliveFamily(() => Atom.make(scripted.load()))
     const unmount = registry.mount(inspection('codex-local'))
     scripted.succeed('cached')
-    await waitUntil(() => readInspection(registry.get(inspection('codex-local'))).value === 'cached')
+    await waitUntil(() => remoteData(remoteOf(registry.get(inspection('codex-local')))) === 'cached')
     unmount()
 
-    expect(readInspection(registry.get(inspection('codex-local')))).toEqual({
-      value: 'cached',
-      pending: false,
-      failed: false,
+    expect(remoteOf(registry.get(inspection('codex-local')))).toEqual({
+      _tag: 'Ready',
+      data: 'cached',
+      refreshing: false,
+      staleError: null,
     })
     expect(scripted.started()).toBe(0)
   })

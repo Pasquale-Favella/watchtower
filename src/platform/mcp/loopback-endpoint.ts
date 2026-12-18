@@ -5,7 +5,7 @@ import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import * as Effect from 'effect/Effect'
 import type * as Scope from 'effect/Scope'
 
-import { AgentDriverError } from '@/core/ports/agent-driver.js'
+import { type AgentDriverFailure, InvalidDriverStateError } from '@/core/ports/agent-driver.js'
 import { handleMcpHttpRequest } from '@/platform/mcp/http-server.js'
 
 export interface LoopbackMcpEndpoint {
@@ -22,8 +22,7 @@ export const acquireLoopbackMcp = Effect.fn('acquireLoopbackMcp')(function* (opt
   readonly createServer: (signal: AbortSignal) => Server
   readonly runRequest: (request: Effect.Effect<void>) => Promise<void>
   readonly release?: (() => Promise<void>) | undefined
-  readonly startFailure: string
-}): Effect.fn.Return<LoopbackMcpEndpoint, AgentDriverError, Scope.Scope> {
+}): Effect.fn.Return<LoopbackMcpEndpoint, AgentDriverFailure, Scope.Scope> {
   const token = randomBytes(32).toString('hex')
   const controller = new AbortController()
   const http = createServer((req, res) => {
@@ -48,9 +47,9 @@ export const acquireLoopbackMcp = Effect.fn('acquireLoopbackMcp')(function* (opt
     ),
   )
   yield* Effect.acquireRelease(
-    Effect.callback<undefined, AgentDriverError>(resume => {
-      const failed = () =>
-        resume(Effect.fail(new AgentDriverError({ code: 'invalid-state', message: options.startFailure })))
+    Effect.callback<undefined, AgentDriverFailure>(resume => {
+      const failed = (error: Error) =>
+        resume(Effect.fail(new InvalidDriverStateError({ operation: 'prepareSession', cause: error })))
       http.once('error', failed)
       http.listen(0, '127.0.0.1', () => {
         http.off('error', failed)
@@ -61,6 +60,6 @@ export const acquireLoopbackMcp = Effect.fn('acquireLoopbackMcp')(function* (opt
   )
   const address = http.address()
   if (!address || typeof address === 'string')
-    return yield* new AgentDriverError({ code: 'invalid-state', message: options.startFailure })
+    return yield* new InvalidDriverStateError({ operation: 'prepareSession' })
   return { url: `http://127.0.0.1:${address.port}/mcp`, token }
 })

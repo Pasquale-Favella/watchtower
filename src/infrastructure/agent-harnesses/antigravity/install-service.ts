@@ -1,17 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import {
-  chmod,
-  copyFile,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  statfs,
-  writeFile,
-} from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, statfs } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 
 import * as Cause from 'effect/Cause'
@@ -29,6 +17,7 @@ import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { HarnessSetupEvents } from '@/core/ports/harness-setup-events.js'
 import { JsonRpcClient, spawnJsonRpcStdio } from '@/infrastructure/agent-harnesses/drivers/json-rpc.js'
 import { HarnessSetupActivity, withRelease } from '@/infrastructure/agent-harnesses/harness-auth/activity.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { HarnessInstallRpcError, harnessInstallRpcMessages } from '@/shared/rpc/harness-install.js'
 import {
   type HarnessInstallCancelInput,
@@ -53,7 +42,6 @@ import {
   maxRuntimeBytes,
   parseAntigravityRelease,
   type ReleaseTarget,
-  writeAtomic,
 } from './release.js'
 
 type Driver = HarnessInstallState['driver']
@@ -109,6 +97,7 @@ const handshake = Schema.Struct({
   }),
   authMethods: Schema.Array(Schema.Struct({ id: Schema.String })),
 })
+const decodeHandshake = Schema.decodeUnknownOption(handshake)
 
 const verifyRuntime = Effect.fn('AntigravityInstall.verifyRuntime')(function* (
   executable: string,
@@ -128,7 +117,7 @@ const verifyRuntime = Effect.fn('AntigravityInstall.verifyRuntime')(function* (
     env: { ...setupProcessEnvironment(launch), ...temp },
   })
   const rpc = yield* JsonRpcClient.make(transport)
-  const result = Schema.decodeUnknownOption(handshake)(
+  const result = decodeHandshake(
     yield* rpc.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: {},
@@ -415,23 +404,29 @@ export function harnessInstallServiceLayer(options: HarnessInstallOptions) {
         )
         if (!verified) return yield* verificationFailed()
         // Commit point. Never interrupt between moving the verified tree and replacing the active record.
-        yield* Effect.tryPromise({
-          try: async () => {
-            await writeFile(join(runtime, 'release.json'), encodeReleaseRecord({ version: release.version, bytes }), {
-              mode: 0o600,
-            })
-            const destination = join(versions, releaseId)
-            const existing = await lstat(destination).catch(error => {
-              if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-              throw error
-            })
-            const publishedId = existing
-              ? createHash('sha256').update(releaseId).update(staging).digest('hex')
-              : releaseId
-            await rename(runtime, join(versions, publishedId))
-            await writeAtomic(activeFile, encodeActiveRecord({ releaseId: publishedId }))
-          },
-          catch: verificationFailed,
+        const writeRecord = (file: string, contents: string) =>
+          writeFileAtomic(file, contents, { mode: 0o600 }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.mapError(verificationFailed),
+          )
+        yield* Effect.gen(function* () {
+          yield* writeRecord(join(runtime, 'release.json'), encodeReleaseRecord({ version: release.version, bytes }))
+          const publishedId = yield* Effect.tryPromise({
+            try: async () => {
+              const destination = join(versions, releaseId)
+              const existing = await lstat(destination).catch(error => {
+                if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+                throw error
+              })
+              const publishedId = existing
+                ? createHash('sha256').update(releaseId).update(staging).digest('hex')
+                : releaseId
+              await rename(runtime, join(versions, publishedId))
+              return publishedId
+            },
+            catch: verificationFailed,
+          })
+          yield* writeRecord(activeFile, encodeActiveRecord({ releaseId: publishedId }))
         }).pipe(
           Effect.tap(() =>
             Effect.sync(() => {

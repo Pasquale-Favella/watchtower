@@ -25,14 +25,8 @@ import {
   type HarnessInstanceView,
 } from '@/shared/schemas/harness-settings.js'
 
-import {
-  binaryPathIssue,
-  type EnvironmentDraft,
-  environmentDraftsToInput,
-  isAccentColor,
-  launchArgsIssue,
-  normalizeLaunchArgs,
-} from './harness-state'
+import { type EnvironmentDraft, environmentDraftsToInput } from './harness-environment-drafts'
+import { binaryPathIssue, isAccentColor, launchArgsIssue, normalizeLaunchArgs } from './harness-runtime-config'
 
 /** The ACP driver behind registry agents and local ACP commands; it never appears in the driver grids. */
 export const ACP_DRIVER: HarnessDriver = 'acp-registry'

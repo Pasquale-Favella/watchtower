@@ -1,7 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as PubSub from 'effect/PubSub'
 import * as Redacted from 'effect/Redacted'
@@ -12,6 +11,7 @@ import * as Stream from 'effect/Stream'
 
 import { SecretCipher } from '@/core/ports/secret-cipher.js'
 import { SourceControlSettingsError, SourceControlSettingsStore } from '@/core/ports/source-control-settings.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { forgeDefinition, type ForgeKind } from '@/shared/schemas/forges.js'
 import {
   configuredForgeHosts,
@@ -26,41 +26,29 @@ import {
   toSourceControlSettingsView,
 } from '@/shared/schemas/source-control-settings.js'
 
+const decodeStoredForgeSettings = Schema.decodeUnknownEffect(storedForgeSettingsSchema)
+
 /** Raw document IO, so tests can run the store in memory. `read` yields undefined when no file exists. */
 export interface SourceControlSettingsPersistence {
   readonly read: Effect.Effect<string | undefined, SourceControlSettingsError>
   readonly write: (json: string) => Effect.Effect<void, SourceControlSettingsError>
 }
 
-const errorCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }))
 const persistFailed = () => new SourceControlSettingsError({ code: 'persist-failed' })
 
 /** `<userData>/source-control-settings.json`, written through a temporary file and a rename. */
 export function sourceControlSettingsFilePersistence(file: string): SourceControlSettingsPersistence {
   return {
-    read: Effect.try({ try: () => readFileSync(file, 'utf8'), catch: cause => cause }).pipe(
-      Effect.catch(cause => {
-        const code = errorCode(cause)
-        return code._tag === 'Some' && code.value.code === 'ENOENT'
-          ? Effect.succeed(undefined)
-          : Effect.fail(persistFailed())
-      }),
+    read: Effect.flatMap(FileSystem.FileSystem, fs => fs.readFileString(file)).pipe(
+      Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(undefined)),
+      Effect.mapError(persistFailed),
+      Effect.provide(NodeFileSystem.layer),
     ),
     write: json =>
-      Effect.try({
-        try: () => {
-          const temporary = `${file}.${process.pid}.tmp`
-          mkdirSync(dirname(file), { recursive: true })
-          try {
-            writeFileSync(temporary, json, { encoding: 'utf8', mode: 0o600 })
-            renameSync(temporary, file)
-          } catch (error) {
-            rmSync(temporary, { force: true })
-            throw error
-          }
-        },
-        catch: persistFailed,
-      }),
+      writeFileAtomic(file, json, { mode: 0o600, makeDirectory: true }).pipe(
+        Effect.mapError(persistFailed),
+        Effect.provide(NodeFileSystem.layer),
+      ),
   }
 }
 
@@ -195,7 +183,7 @@ const makeSourceControlSettingsStore = Effect.fnUntraced(function* (options: Sou
       Effect.gen(function* () {
         const current = yield* Ref.get(state)
         const forge = compact(yield* nextForge(current.forges[mutation.forge] ?? {}, mutation))
-        const validated = yield* Schema.decodeUnknownEffect(storedForgeSettingsSchema)(forge).pipe(
+        const validated = yield* decodeStoredForgeSettings(forge).pipe(
           Effect.mapError(() => new SourceControlSettingsError({ code: 'invalid-settings' })),
         )
         const forges: Partial<Record<ForgeKind, StoredForgeSettings>> = { ...current.forges }

@@ -9,10 +9,12 @@ import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it, vi } from 'vitest'
 
+import { updatesMachineAtom } from '../src/renderer/features/updates/updates-atoms.js'
+import { updatesLifecycleHandler } from '../src/renderer/features/updates/updates-lifecycle.js'
 import {
   appliedLedgerGenerationAtom,
   configInvalidationRevisionAtom,
-} from '../src/renderer/stores/atoms/config-change.js'
+} from '../src/renderer/platform/atoms/config-change-atoms.js'
 import {
   APP_LIFECYCLE_CATEGORIES,
   type AppLifecycleReadiness,
@@ -20,10 +22,10 @@ import {
   createRpcLifecycleAtom,
   dispatchAppLifecycleEvent,
   type LifecycleCursor,
-} from '../src/renderer/stores/atoms/rpc-lifecycle.js'
-import { initialScanState, scanHydrationStateAtom, scanStateAtom } from '../src/renderer/stores/atoms/scan.js'
-import { activeCurrencyAtom } from '../src/renderer/features/settings/atoms.js'
-import { updatesMachineAtom } from '../src/renderer/features/settings/updates-atoms.js'
+  registerAppLifecycleHandler,
+} from '../src/renderer/platform/atoms/rpc-lifecycle.js'
+import { initialScanState, scanHydrationStateAtom, scanStateAtom } from '../src/renderer/platform/atoms/scan-atoms.js'
+import { activeCurrencyAtom } from '../src/renderer/platform/atoms/settings-atoms.js'
 import type { AppLifecycleFrame } from '../src/shared/rpc/lifecycle.js'
 import { RendererConnection, type RendererConnectionState } from '../src/shared/rpc/reconnecting-protocol.js'
 
@@ -180,6 +182,7 @@ describe('root RPC lifecycle subscription', () => {
     const registry = AtomRegistry.make()
     registry.set(scanStateAtom, initialScanState())
     registry.set(updatesMachineAtom, { state: 'uninitialized' })
+    const unregisterUpdates = registerAppLifecycleHandler(updatesLifecycleHandler)
     const metadata = {
       scanId: 'scan-2',
       startedAt: '2026-01-01T00:00:00Z',
@@ -272,6 +275,7 @@ describe('root RPC lifecycle subscription', () => {
     expect(registry.get(configInvalidationRevisionAtom)).toBe(0)
     expect(registry.get(activeCurrencyAtom)).toEqual(currency)
     expect(registry.get(updatesMachineAtom)).toMatchObject({ state: 'synced', status: { revision: 2 } })
+    unregisterUpdates()
     registry.dispose()
   })
 

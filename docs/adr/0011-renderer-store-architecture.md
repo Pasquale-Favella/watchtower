@@ -1,6 +1,6 @@
 # Renderer architecture: scope-keyed SWR data stores, a shared refresh tick, central IPC wiring, and a composition-root shell
 
-Status: accepted
+Status: superseded by [ADR 0036](0036-effect-renderer-composition.md). The paths below name the layout at the time of the decision; see "Current layout" at the end.
 
 The renderer is built from three cooperating layers, all store-driven:
 
@@ -23,3 +23,11 @@ The renderer is built from three cooperating layers, all store-driven:
 - `orb/panel-wiring.ts` (the spend panel) mounts the full data plane, settings sync and its placement. Opening, folding and the first-close peek (its note and timer) belong to the main process; the panel only mirrors the placement it broadcasts.
 
 The rule is unchanged: wiring modules and `lib/api.ts` are the only code that touches `window`, and every subscription feeds a store action, never component state. The split exists so that each window's bundle loads only the stores it uses. A single module statically importing every store made the orb load the Coach store and the app load the orb store.
+
+**Current layout (after ADR 0036):** the Zustand stores and the `src/renderer/src/app/stores/` folder are gone; the renderer root is `src/renderer/`.
+
+- `data-store.ts` (scoped SWR slices) → query atoms and `RpcQuerySlot`s: `platform/atoms/rpc-query.ts` and `platform/atoms/query-slot.ts`, read through `useRemote` (`platform/hooks/use-remote-query.ts`) as a `Remote<V>` (`platform/lib/remote.ts`).
+- `scan-store.ts` (shared refresh tick) → `platform/atoms/scan-atoms.ts` and `platform/atoms/config-change-atoms.ts`; reads refresh by reactivity key rather than a listener set.
+- `app/stores/shared-wiring.ts` and `app/stores/subscribe.ts` → per-window lifecycle handlers (`app/lifecycle-handlers.ts`, each feature's `*-lifecycle.ts`) and `platform/subscribe.ts` (shell navigation events); the orb windows keep `orb/beacon-wiring.ts` and `orb/panel-wiring.ts`.
+- `lib/api.ts` → the application RPC client, `platform/lib/application-rpc.ts` over `platform/lib/rpc-connection.ts`.
+- `AppShell.tsx` / `use-theme-effect` → `app/AppRoot.tsx` and `platform/hooks/use-appearance-effect.ts`; the Atom registry is provided in `app/renderer-root.tsx`.

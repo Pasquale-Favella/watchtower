@@ -1,18 +1,18 @@
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { captureModelPricingCatalogue, getShortModelName } from '@/infrastructure/pricing/models.js'
 import {
   buildPrAttribution as buildPrAttributionFromSummaries,
   type PrAttribution,
   type PrRow,
   type PrTotals,
 } from '@/core/analytics/attribution/pr-attribution.js'
+import type { ProjectSummary, SessionSummary } from '@/core/domain/observations/types.js'
 import {
   aggregateSessionRows,
   inferProvider,
   type SessionRow,
   sessionRowFromSummary,
 } from '@/core/domain/sessions/session-row.js'
-import type { ProjectSummary, SessionSummary } from '@/core/domain/observations/types.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { captureModelPricingCatalogue, getShortModelName } from '@/infrastructure/pricing/models.js'
 
 /** Compatibility re-exports. Remove after report consumers import the pure row module. */
 export { inferProvider, sessionRowFromSummary }
@@ -42,7 +42,7 @@ export type SessionTableOptions = {
   terminalWidth?: number
 }
 
-function defaultTerminalWidth(paths?: AppPaths): number {
+function defaultTerminalWidth(paths: AppPaths): number {
   const cols = process.stdout.columns
   if (typeof cols === 'number' && cols > 0) return cols
   // The seam keeps its own chain: truthy guard, then `parseInt`, then the NaN
@@ -162,7 +162,7 @@ function cellValue(row: SessionRow, key: SessionColumnKey): string {
   }
 }
 
-export function renderTable(rows: SessionRow[], opts: SessionTableOptions = {}, paths?: AppPaths): string {
+export function renderTable(rows: SessionRow[], opts: SessionTableOptions, paths: AppPaths): string {
   const sorted = [...rows].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
   const hasSavings = sorted.some(row => row.savingsUSD > 0)
   const allColumns: SessionColumn[] = [

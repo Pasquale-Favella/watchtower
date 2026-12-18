@@ -12,7 +12,7 @@ import type { ExtraProps } from 'streamdown'
 import { Button } from '@/renderer/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/renderer/components/ui/dialog'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { useNativeStore } from '@/renderer/shared/hooks/use-native-store'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import { parseChatLinkHref } from '@/shared/chat-links.js'
 
 import { isEmbeddedMarkdownImage, isExternalMarkdownUrl, markdownFilePath, markdownImagePath } from './markdown-url'

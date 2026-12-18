@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 
 import type { ProbeSpawn } from '../src/infrastructure/agent-harnesses/probe.js'
-import { killProcessTree } from '../src/infrastructure/agent-harnesses/process-tree.js'
+import { killProcessTreeSync } from '../src/infrastructure/agent-harnesses/process-tree.js'
 
 export function processIsRunning(pid: number): boolean {
   try {
@@ -51,7 +51,7 @@ export function probeProcessTree() {
     ready,
     spawn: spawnTree,
     dispose: async () => {
-      if (rootPid !== undefined && processIsRunning(rootPid)) await killProcessTree(rootPid)
+      if (rootPid !== undefined && processIsRunning(rootPid)) killProcessTreeSync(rootPid)
       if (grandchildPid !== undefined && processIsRunning(grandchildPid)) {
         try {
           process.kill(grandchildPid, 'SIGKILL')

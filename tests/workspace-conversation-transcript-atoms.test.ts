@@ -7,10 +7,10 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it } from 'vitest'
 
-import { createWorkspaceAtoms } from '../src/renderer/features/workspace/atoms.js'
-import { conversationInstanceKey } from '../src/renderer/features/workspace/conversation-transcript.js'
-import { canonicalPayload } from '../src/renderer/features/workspace/conversation-view.js'
+import { conversationInstanceKey } from '../src/renderer/features/workspace/conversation/conversation-transcript.js'
+import { canonicalPayload } from '../src/renderer/features/workspace/conversation/conversation-view.js'
 import type { WorkspaceRequest } from '../src/renderer/features/workspace/lib.js'
+import { createWorkspaceAtoms } from '../src/renderer/features/workspace/workspace-atoms.js'
 import { RendererConnection } from '../src/shared/rpc/reconnecting-protocol.js'
 import { WorkspaceRpcError, WorkspaceRpcGroup } from '../src/shared/rpc/workspace.js'
 

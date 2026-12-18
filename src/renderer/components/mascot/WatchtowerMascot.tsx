@@ -1,6 +1,6 @@
 import type { IconBaseProps } from 'react-icons'
 
-import { motionEnabled } from '@/renderer/shared/lib/motion'
+import { motionEnabled } from '@/renderer/platform/lib/motion'
 
 import { mascotArt, mascotViewBox, staticMascotArt } from './mascot-art.js'
 import { useMascotMotion } from './use-mascot-motion.js'

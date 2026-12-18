@@ -1,12 +1,17 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { NodeServices } from '@effect/platform-node'
+import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
-import { afterEach, describe, expect, it } from 'vitest'
+import * as Stream from 'effect/Stream'
 
-import { createPromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
+import { CommandRunner } from '@/core/ports/process.js'
+import { FileWriterLive } from '@/infrastructure/filesystem/file-writer-live.js'
+import { PromptAttachments, PromptAttachmentsLive } from '@/infrastructure/workspace/prompt-attachments.js'
 import {
   attachmentPromptToken,
   commandPromptToken,
@@ -19,179 +24,267 @@ import {
   promptTrigger,
   skillPromptToken,
   visiblePromptAttachments,
-} from '@/renderer/features/workspace/prompt-editor.js'
+} from '@/renderer/features/workspace/prompt/prompt-editor.js'
 import {
   PROMPT_ATTACHMENT_MAX_BYTES,
   type PromptAttachment,
   promptAttachmentsSchema,
 } from '@/shared/schemas/prompt-context.js'
 
-const directories: string[] = []
-async function fixture() {
-  const directory = await mkdtemp(join(tmpdir(), 'watchtower-prompt-'))
-  directories.push(directory)
+import { describe, expect, it } from './support/effect.js'
+import { promptAttachmentStore } from './support/prompt-attachments.js'
+
+const io = <A>(run: () => Promise<A>) => Effect.promise(run)
+
+/** A Git checkout and an attachment store in a temporary directory the test's scope removes. */
+const fixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'watchtower-prompt-' })
   const root = join(directory, 'repository')
-  await mkdir(root)
-  execFileSync('git', ['init', root], { windowsHide: true, stdio: 'ignore' })
-  return { directory, root, store: createPromptAttachmentStore(join(directory, 'assets')) }
-}
-afterEach(async () => {
-  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
-})
+  yield* fs.makeDirectory(root)
+  yield* Effect.sync(() => execFileSync('git', ['init', root], { windowsHide: true, stdio: 'ignore' }))
+  return { directory, root, store: yield* promptAttachmentStore(join(directory, 'assets')) }
+}).pipe(Effect.provide(NodeServices.layer))
 
 describe('workspace prompt context', () => {
-  it('preserves annotation metadata, binds it to the screenshot identity and removes it with its token', async () => {
-    const { store } = await fixture()
-    const input = {
-      name: 'workspace-screenshot.png',
-      mediaType: 'image/png',
-      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ioAAAAASUVORK5CYII=',
-      annotation: {
-        pageUrl: 'http://localhost:3000/',
-        pageTitle: 'Preview',
-        comment: 'Fix spacing',
-        elementCount: 1,
-        regionCount: 0,
-        context: 'Selector: #greet',
-      },
-    }
-    const attachment = await store.import(input)
-    expect(attachment.annotation).toEqual(input.annotation)
-    expect((await store.resolve([attachment]))[0].annotation).toEqual(input.annotation)
-    expect(visiblePromptAttachments([attachment])).toEqual([])
-    const token = attachmentPromptToken(attachment)
-    expect(token).toContain('[Fix spacing](attachment:')
-    expect(promptContextAttachmentIsReferenced(token, attachment)).toBe(true)
-    expect(promptContextAttachmentIsReferenced('', attachment)).toBe(false)
-    const changed = await store.import({ ...input, annotation: { ...input.annotation, comment: 'Other note' } })
-    expect(changed.id).not.toBe(attachment.id)
-    await expect(store.resolve([{ ...attachment, annotation: changed.annotation }])).rejects.toThrow('integrity')
-  })
+  it.effect('preserves annotation metadata, binds it to the screenshot identity and removes it with its token', () =>
+    Effect.gen(function* () {
+      const { store } = yield* fixture
+      const input = {
+        name: 'workspace-screenshot.png',
+        mediaType: 'image/png',
+        data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ioAAAAASUVORK5CYII=',
+        annotation: {
+          pageUrl: 'http://localhost:3000/',
+          pageTitle: 'Preview',
+          comment: 'Fix spacing',
+          elementCount: 1,
+          regionCount: 0,
+          context: 'Selector: #greet',
+        },
+      }
+      const attachment = yield* store.import(input)
+      expect(attachment.annotation).toEqual(input.annotation)
+      expect((yield* store.resolve([attachment]))[0].annotation).toEqual(input.annotation)
+      expect(visiblePromptAttachments([attachment])).toEqual([])
+      const token = attachmentPromptToken(attachment)
+      expect(token).toContain('[Fix spacing](attachment:')
+      expect(promptContextAttachmentIsReferenced(token, attachment)).toBe(true)
+      expect(promptContextAttachmentIsReferenced('', attachment)).toBe(false)
+      const changed = yield* store.import({ ...input, annotation: { ...input.annotation, comment: 'Other note' } })
+      expect(changed.id).not.toBe(attachment.id)
+      expect((yield* Effect.flip(store.resolve([{ ...attachment, annotation: changed.annotation }]))).code).toBe(
+        'integrity',
+      )
+    }),
+  )
 
-  it('returns nested local skills with bounded descriptions while searching their full metadata', async () => {
-    const { root, store } = await fixture()
-    const skillDirectory = join(root, '.agents', 'skills', 'group', 'nested', 'review')
-    await mkdir(skillDirectory, { recursive: true })
-    const description = 'Review changes '.repeat(60) + 'unique-search-term'
-    await writeFile(
-      join(skillDirectory, 'SKILL.md'),
-      `---\nname: nested-review\ndescription: ${description}\n---\nInstructions`,
-    )
-    const result = await store.search(root, 'command', 'unique-search-term')
-    expect(result.items).toEqual([
-      {
-        path: '.agents/skills/group/nested/review/SKILL.md',
-        label: 'nested-review',
-        kind: 'skill',
-        description: description.slice(0, 512),
-      },
-    ])
-  })
+  it.effect('returns nested local skills with bounded descriptions while searching their full metadata', () =>
+    Effect.gen(function* () {
+      const { root, store } = yield* fixture
+      const skillDirectory = join(root, '.agents', 'skills', 'group', 'nested', 'review')
+      yield* io(() => mkdir(skillDirectory, { recursive: true }))
+      const description = 'Review changes '.repeat(60) + 'unique-search-term'
+      yield* io(() =>
+        writeFile(
+          join(skillDirectory, 'SKILL.md'),
+          `---\nname: nested-review\ndescription: ${description}\n---\nInstructions`,
+        ),
+      )
+      const result = yield* store.search(root, 'command', 'unique-search-term')
+      expect(result.items).toEqual([
+        {
+          path: '.agents/skills/group/nested/review/SKILL.md',
+          label: 'nested-review',
+          kind: 'skill',
+          description: description.slice(0, 512),
+        },
+      ])
+    }),
+  )
 
-  it('captures content once and validates metadata and bytes on replay', async () => {
-    const { root, store, directory } = await fixture()
-    await writeFile(join(root, 'README.md'), 'Original content')
-    const reference = await store.attach(root, 'README.md', 'file')
-    await writeFile(join(root, 'README.md'), 'New content')
-    const [resolved] = await store.resolve([reference])
-    expect(resolved).toMatchObject({
-      ...reference,
-      content: 'Original content',
-      source: 'reference',
-      mediaType: 'text/plain',
-    })
-    expect(await readFile(resolved.localPath!, 'utf8')).toBe('Original content')
-    await expect(store.resolve([{ ...reference, name: 'other.md' }])).rejects.toThrow('integrity')
-    const metadata = join(directory, 'assets', `${reference.id}.json`)
-    await writeFile(metadata, JSON.stringify({ ...resolved, content: 'Tampered content' }))
-    await expect(store.resolve([reference])).rejects.toThrow('integrity')
-  })
+  it.effect('captures content once and validates metadata and bytes on replay', () =>
+    Effect.gen(function* () {
+      const { root, store, directory } = yield* fixture
+      yield* io(() => writeFile(join(root, 'README.md'), 'Original content'))
+      const reference = yield* store.attach(root, 'README.md', 'file')
+      yield* io(() => writeFile(join(root, 'README.md'), 'New content'))
+      const [resolved] = yield* store.resolve([reference])
+      expect(resolved).toMatchObject({
+        ...reference,
+        content: 'Original content',
+        source: 'reference',
+        mediaType: 'text/plain',
+      })
+      const localPath = resolved.localPath ?? ''
+      expect(yield* io(() => readFile(localPath, 'utf8'))).toBe('Original content')
+      // An intact copy is left alone; an edited one is restored from the snapshot.
+      const past = new Date('2020-01-01T00:00:00Z')
+      yield* io(() => utimes(localPath, past, past))
+      yield* store.resolve([reference])
+      expect((yield* io(() => stat(localPath))).mtimeMs).toBe(past.getTime())
+      yield* io(() => writeFile(localPath, 'Edited by an agent'))
+      yield* store.resolve([reference])
+      expect(yield* io(() => readFile(localPath, 'utf8'))).toBe('Original content')
+      expect((yield* Effect.flip(store.resolve([{ ...reference, name: 'other.md' }]))).code).toBe('integrity')
+      const metadata = join(directory, 'assets', `${reference.id}.json`)
+      yield* io(() => writeFile(metadata, JSON.stringify({ ...resolved, content: 'Tampered content' })))
+      expect((yield* Effect.flip(store.resolve([reference]))).code).toBe('integrity')
+    }),
+  )
 
-  it('identifies pasted images by their bytes and retains arbitrary local file attachments', async () => {
-    const { store } = await fixture()
-    const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ioAAAAASUVORK5CYII=',
-      'base64',
-    )
-    const image = await store.import({ name: 'clipboard.png', mediaType: '', data: png.toString('base64') })
-    expect(image.mediaType).toBe('image/png')
-    expect(await store.preview(image)).toBe(`data:image/png;base64,${png.toString('base64')}`)
-    const binary = await store.import({
-      name: 'binary.bin',
-      mediaType: 'application/octet-stream',
-      data: Buffer.from([0, 255, 0]).toString('base64'),
-    })
-    const [resolved] = await store.resolve([binary])
-    expect(await readFile(resolved.localPath!)).toEqual(Buffer.from([0, 255, 0]))
-    await expect(
-      store.import({ name: 'bad.png', mediaType: 'image/png', data: Buffer.from('not an image').toString('base64') }),
-    ).rejects.toThrow('format')
-  })
+  it.effect('identifies pasted images by their bytes and retains arbitrary local file attachments', () =>
+    Effect.gen(function* () {
+      const { store } = yield* fixture
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ioAAAAASUVORK5CYII=',
+        'base64',
+      )
+      const image = yield* store.import({ name: 'clipboard.png', mediaType: '', data: png.toString('base64') })
+      expect(image.mediaType).toBe('image/png')
+      expect(yield* store.preview(image)).toBe(`data:image/png;base64,${png.toString('base64')}`)
+      const binary = yield* store.import({
+        name: 'binary.bin',
+        mediaType: 'application/octet-stream',
+        data: Buffer.from([0, 255, 0]).toString('base64'),
+      })
+      const [resolved] = yield* store.resolve([binary])
+      expect(yield* io(() => readFile(resolved.localPath ?? ''))).toEqual(Buffer.from([0, 255, 0]))
+      const mismatch = yield* Effect.flip(
+        store.import({ name: 'bad.png', mediaType: 'image/png', data: Buffer.from('not an image').toString('base64') }),
+      )
+      expect(mismatch.code).toBe('format-mismatch')
+      expect(mismatch.message).toContain('format')
+    }),
+  )
 
-  it('searches Git files and project skills, without following references outside the checkout', async () => {
-    const { root, directory, store } = await fixture()
-    await writeFile(join(root, '.gitignore'), 'ignored.txt\n')
-    await writeFile(join(root, 'ignored.txt'), 'Ignored')
-    await writeFile(join(root, 'visible.ts'), 'export const value = 1')
-    await mkdir(join(root, '.agents', 'skills', 'review'), { recursive: true })
-    await writeFile(join(root, '.agents', 'skills', 'review', 'SKILL.md'), 'Review this change carefully.')
-    expect((await store.search(root, 'file', 'visible')).items[0]).toEqual({
-      path: 'visible.ts',
-      label: 'visible.ts',
-      kind: 'file',
-    })
-    expect((await store.search(root, 'file', 'ignored')).items.map(item => item.path)).not.toContain('ignored.txt')
-    const commands = await store.search(root, 'command', 'review')
-    expect(commands.items).toEqual([{ path: '.agents/skills/review/SKILL.md', label: 'review', kind: 'skill' }])
-    const skill = await store.attach(root, commands.items[0].path, 'skill')
-    expect(skill.token).toBe('$review')
-    expect((await store.resolve([skill]))[0].content).toBe('Review this change carefully.')
-    await expect(store.attach(root, 'visible.ts', 'command')).rejects.toThrow('no longer available')
-    await writeFile(join(directory, 'outside.txt'), 'Outside')
-    await expect(store.attach(root, '../outside.txt', 'file')).rejects.toThrow('inside')
-    await expect(store.attach(root, join(directory, 'outside.txt'), 'file')).rejects.toThrow('inside')
-    const outsideDirectory = join(directory, 'outside')
-    await mkdir(outsideDirectory)
-    await writeFile(join(outsideDirectory, 'secret.txt'), 'Outside via link')
-    await symlink(outsideDirectory, join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
-    await expect(store.attach(root, 'linked/secret.txt', 'file')).rejects.toThrow('inside')
-  })
+  it.effect('searches Git files and project skills, without following references outside the checkout', () =>
+    Effect.gen(function* () {
+      const { root, directory, store } = yield* fixture
+      yield* io(() => writeFile(join(root, '.gitignore'), 'ignored.txt\n'))
+      yield* io(() => writeFile(join(root, 'ignored.txt'), 'Ignored'))
+      yield* io(() => writeFile(join(root, 'visible.ts'), 'export const value = 1'))
+      yield* io(() => mkdir(join(root, '.agents', 'skills', 'review'), { recursive: true }))
+      yield* io(() => writeFile(join(root, '.agents', 'skills', 'review', 'SKILL.md'), 'Review this change carefully.'))
+      expect((yield* store.search(root, 'file', 'visible')).items[0]).toEqual({
+        path: 'visible.ts',
+        label: 'visible.ts',
+        kind: 'file',
+      })
+      expect((yield* store.search(root, 'file', 'ignored')).items.map(item => item.path)).not.toContain('ignored.txt')
+      const commands = yield* store.search(root, 'command', 'review')
+      expect(commands.items).toEqual([{ path: '.agents/skills/review/SKILL.md', label: 'review', kind: 'skill' }])
+      const skill = yield* store.attach(root, commands.items[0].path, 'skill')
+      expect(skill.token).toBe('$review')
+      expect((yield* store.resolve([skill]))[0].content).toBe('Review this change carefully.')
+      expect((yield* Effect.flip(store.attach(root, 'visible.ts', 'command'))).code).toBe('command-unavailable')
+      yield* io(() => writeFile(join(directory, 'outside.txt'), 'Outside'))
+      expect((yield* Effect.flip(store.attach(root, '../outside.txt', 'file'))).code).toBe('outside-checkout')
+      expect((yield* Effect.flip(store.attach(root, join(directory, 'outside.txt'), 'file'))).code).toBe(
+        'outside-checkout',
+      )
+      const outsideDirectory = join(directory, 'outside')
+      yield* io(() => mkdir(outsideDirectory))
+      yield* io(() => writeFile(join(outsideDirectory, 'secret.txt'), 'Outside via link'))
+      yield* io(() =>
+        symlink(outsideDirectory, join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir'),
+      )
+      expect((yield* Effect.flip(store.attach(root, 'linked/secret.txt', 'file'))).code).toBe('outside-checkout')
+      expect((yield* Effect.flip(store.attach(root, 'linked/', 'file'))).code).toBe('outside-checkout')
+    }),
+  )
 
-  it('returns all matching local skills for the ACP fallback menu', async () => {
-    const { root, store } = await fixture()
-    const skillsRoot = join(root, '.agents', 'skills')
-    for (let index = 0; index < 40; index += 1) {
-      const name = `skill-${index}`
-      const path = join(skillsRoot, name)
-      await mkdir(path, { recursive: true })
-      await writeFile(join(path, 'SKILL.md'), `Instructions for ${name}.`)
-    }
+  it.effect('lists a checkout folder reference through Git', () =>
+    Effect.gen(function* () {
+      const { root, store } = yield* fixture
+      yield* io(() => mkdir(join(root, 'src')))
+      yield* io(() => writeFile(join(root, 'src', 'a.ts'), 'export {}'))
+      yield* io(() => writeFile(join(root, 'src', 'b.ts'), 'export {}'))
+      const folder = yield* store.attach(root, 'src/', 'file')
+      expect(folder).toMatchObject({ name: 'src/', source: 'reference', mediaType: 'text/plain' })
+      const [resolved] = yield* store.resolve([folder])
+      expect(resolved.content).toBe(
+        'Directory reference "src/" in the selected checkout. Inspect files using your tools.\nsrc/a.ts\nsrc/b.ts',
+      )
+    }),
+  )
 
-    const result = await store.search(root, 'command', '')
+  it.effect('fails a folder reference whose Git listing exceeds 1 MiB instead of buffering it', () =>
+    Effect.gen(function* () {
+      const { directory, root } = yield* fixture
+      yield* io(() => mkdir(join(root, 'huge')))
+      const chunk = new Uint8Array(512 * 1024).fill(97)
+      let chunksRead = 0
+      const runner = CommandRunner.layerWithRunner(
+        () => Effect.die('unused'),
+        () =>
+          Effect.succeed({
+            pid: -1,
+            exitCode: Effect.succeed(0),
+            isRunning: Effect.succeed(true),
+            // An endless listing: only the cap can end the read.
+            stdout: Stream.fromEffectRepeat(Effect.sync(() => (chunksRead++, chunk))),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            kill: Effect.void,
+          }),
+      )
+      const store = yield* Effect.provide(
+        Effect.gen(function* () {
+          return yield* PromptAttachments
+        }),
+        PromptAttachmentsLive(join(directory, 'capped')).pipe(
+          Layer.provide(Layer.mergeAll(FileWriterLive, runner)),
+          Layer.provide(NodeServices.layer),
+        ),
+      )
+      const error = yield* Effect.flip(store.attach(root, 'huge/', 'file'))
+      expect(error.code).toBe('io')
+      expect(chunksRead).toBe(3)
+    }),
+  )
 
-    expect(result.items).toHaveLength(40)
-    expect(result.truncated).toBe(false)
-  })
+  it.effect('returns all matching local skills for the ACP fallback menu', () =>
+    Effect.gen(function* () {
+      const { root, store } = yield* fixture
+      const skillsRoot = join(root, '.agents', 'skills')
+      for (let index = 0; index < 40; index += 1) {
+        const name = `skill-${index}`
+        const path = join(skillsRoot, name)
+        yield* io(() => mkdir(path, { recursive: true }))
+        yield* io(() => writeFile(join(path, 'SKILL.md'), `Instructions for ${name}.`))
+      }
 
-  it('bounds individual and aggregate attachments before a native turn can start', async () => {
-    const { store } = await fixture()
-    await expect(
-      store.import({
-        name: 'oversized',
+      const result = yield* store.search(root, 'command', '')
+
+      expect(result.items).toHaveLength(40)
+      expect(result.truncated).toBe(false)
+    }),
+  )
+
+  it.effect('bounds individual and aggregate attachments before a native turn can start', () =>
+    Effect.gen(function* () {
+      const { store } = yield* fixture
+      const oversized = yield* Effect.flip(
+        store.import({
+          name: 'oversized',
+          mediaType: '',
+          data: Buffer.alloc(PROMPT_ATTACHMENT_MAX_BYTES + 1).toString('base64'),
+        }),
+      )
+      expect(oversized.code).toBe('too-large')
+      expect(oversized.message).toContain('4 MiB')
+      const attachment = yield* store.import({
+        name: 'file.txt',
         mediaType: '',
-        data: Buffer.alloc(PROMPT_ATTACHMENT_MAX_BYTES + 1).toString('base64'),
-      }),
-    ).rejects.toThrow('4 MiB')
-    const attachment = await store.import({
-      name: 'file.txt',
-      mediaType: '',
-      data: Buffer.from('test').toString('base64'),
-    })
-    expect(Schema.is(promptAttachmentsSchema)(Array.from({ length: 9 }, () => attachment))).toBe(false)
-    expect(Schema.is(promptAttachmentsSchema)([{ ...attachment, size: PROMPT_ATTACHMENT_MAX_BYTES }, attachment])).toBe(
-      false,
-    )
-  })
+        data: Buffer.from('test').toString('base64'),
+      })
+      expect(Schema.is(promptAttachmentsSchema)(Array.from({ length: 9 }, () => attachment))).toBe(false)
+      expect(
+        Schema.is(promptAttachmentsSchema)([{ ...attachment, size: PROMPT_ATTACHMENT_MAX_BYTES }, attachment]),
+      ).toBe(false)
+    }),
+  )
 })
 
 describe('prompt editing', () => {

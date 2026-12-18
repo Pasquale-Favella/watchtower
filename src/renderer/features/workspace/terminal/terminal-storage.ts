@@ -38,6 +38,7 @@ const entrySchema = Schema.Struct({
   updatedAt: Schema.Finite,
 })
 const stateSchema = Schema.Record(Schema.String, entrySchema)
+const decodeState = Schema.decodeUnknownOption(stateSchema)
 
 export type TerminalDrawerEntry = Schema.Schema.Type<typeof entrySchema>
 export type TerminalDrawerState = Readonly<Record<string, TerminalDrawerEntry>>
@@ -88,7 +89,7 @@ export function readTerminalDrawerState(
   try {
     const value = storage.getItem(STORAGE_KEY)
     if (!value) return {}
-    const decoded = Schema.decodeUnknownOption(stateSchema)(JSON.parse(value))
+    const decoded = decodeState(JSON.parse(value))
     if (decoded._tag === 'None') {
       storage.setItem(STORAGE_KEY, '{}')
       return {}

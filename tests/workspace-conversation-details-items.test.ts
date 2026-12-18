@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest'
 import {
   readConversationDetailsItems,
   writeConversationDetailsItems,
-} from '../src/renderer/features/workspace/conversation-details-items.js'
+} from '../src/renderer/features/workspace/conversation-details/conversation-details-items.js'
 import {
   CONVERSATION_DETAILS_ITEMS,
   decodeConversationDetailsItems,
-} from '../src/renderer/features/workspace/use-conversation-details-items.js'
+} from '../src/renderer/features/workspace/conversation-details/use-conversation-details-items.js'
 
 describe('conversation details items', () => {
   it('defaults every supported row to visible', () => {

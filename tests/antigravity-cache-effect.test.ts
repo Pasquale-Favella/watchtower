@@ -7,6 +7,8 @@ import { Cause, Effect, Exit, Fiber, FileSystem, Scope, Stream } from 'effect'
 import * as PlatformError from 'effect/PlatformError'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { appConfigWithPaths, withAppPaths } from './support/app-config.js'
+
 const hooks = vi.hoisted(() => ({
   failCacheRead: false,
   failWrite: false,
@@ -16,7 +18,6 @@ const hooks = vi.hoisted(() => ({
   failRandomBytes: false,
   renameCalls: 0,
   pauseWrite: false,
-  abortOnWrite: undefined as (() => void) | undefined,
   onWriteStarted: undefined as (() => void) | undefined,
   releaseWrite: undefined as (() => void) | undefined,
   cleanupAfterClose: [] as boolean[],
@@ -90,7 +91,6 @@ function hookedFileSystem(fs: FileSystem.FileSystem): FileSystem.FileSystem {
           sync: handle.sync.pipe(Effect.asVoid),
           writeAll: bytes =>
             Effect.promise(async () => {
-              hooks.abortOnWrite?.()
               if (!hooks.pauseWrite) return
               hooks.pauseWrite = false
               await new Promise<void>(resolve => {
@@ -144,14 +144,11 @@ beforeEach(async () => {
   hooks.failRandomBytes = false
   hooks.renameCalls = 0
   hooks.pauseWrite = false
-  hooks.abortOnWrite = undefined
   hooks.onWriteStarted = undefined
   hooks.releaseWrite = undefined
   hooks.cleanupAfterClose.length = 0
   hooks.closedBeforeRename.length = 0
   openedTempFiles = []
-  const env = await import('../src/infrastructure/config/environment.js')
-  env.initAppPaths({ cacheDir: root })
   provider = await import('../src/infrastructure/provider-adapters/antigravity.js')
 })
 
@@ -210,13 +207,18 @@ async function loadThroughParser(sourcePath: string): Promise<unknown[]> {
     .createSessionParser({ path: sourcePath, project: 'antigravity-cli', provider: 'antigravity' }, new Set())
   const calls: unknown[] = []
   const fs = await Effect.runPromise(Effect.provide(FileSystem.FileSystem, NodeFileSystem.layer))
-  const stream = parser.parseStream().pipe(Stream.provideService(FileSystem.FileSystem, hookedFileSystem(fs)))
+  const stream = parser
+    .parseStream()
+    .pipe(
+      Stream.provideService(FileSystem.FileSystem, hookedFileSystem(fs)),
+      Stream.provide(appConfigWithPaths({ cacheDir: root })),
+    )
   for await (const call of Stream.toAsyncIterable(stream)) calls.push(call)
   return calls
 }
 
 function flushCache(liveIds?: Set<string>): Promise<void> {
-  return runWithFileSystem(provider.flushAntigravityCacheEffect(liveIds))
+  return runWithFileSystem(provider.flushAntigravityCacheEffect(liveIds).pipe(withAppPaths({ cacheDir: root })))
 }
 
 async function expectTempHandleClosed(): Promise<void> {
@@ -241,8 +243,6 @@ describe('Antigravity native cache effects', () => {
     expect(await loadThroughParser(sourcePath)).toEqual([])
 
     vi.resetModules()
-    const env = await import('../src/infrastructure/config/environment.js')
-    env.initAppPaths({ cacheDir: root })
     provider = await import('../src/infrastructure/provider-adapters/antigravity.js')
     hooks.failCacheRead = true
     expect(await loadThroughParser(sourcePath)).toEqual([])
@@ -350,7 +350,7 @@ describe('Antigravity native cache effects', () => {
         const fs = yield* FileSystem.FileSystem
         yield* provider
           .flushAntigravityCacheEffect(new Set())
-          .pipe(Effect.provideService(FileSystem.FileSystem, hookedFileSystem(fs)))
+          .pipe(Effect.provideService(FileSystem.FileSystem, hookedFileSystem(fs)), withAppPaths({ cacheDir: root }))
       }).pipe(Effect.provide(NodeFileSystem.layer)),
     )
     expect(Exit.isFailure(result)).toBe(true)
@@ -367,27 +367,36 @@ describe('Antigravity native cache effects', () => {
     await expectTempHandleClosed()
   })
 
-  it('preserves an arbitrary close defect alongside a typed scan abort', async () => {
+  it('preserves an arbitrary close defect alongside an interruption', async () => {
     const { sourcePath } = await seedCache()
     await loadThroughParser(sourcePath)
-    const controller = new AbortController()
-    hooks.abortOnWrite = () => controller.abort()
+    hooks.pauseWrite = true
     hooks.dieClose = true
+    let writeStarted!: () => void
+    const started = new Promise<void>(resolve => {
+      writeStarted = resolve
+    })
+    hooks.onWriteStarted = writeStarted
 
-    const result = await Effect.runPromiseExit(
+    const result = await Effect.runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
-        yield* provider
-          .flushAntigravityCacheEffect(new Set(), controller.signal)
-          .pipe(Effect.provideService(FileSystem.FileSystem, hookedFileSystem(fs)))
+        const fiber = yield* Effect.forkChild(
+          provider
+            .flushAntigravityCacheEffect(new Set())
+            .pipe(Effect.provideService(FileSystem.FileSystem, hookedFileSystem(fs)), withAppPaths({ cacheDir: root })),
+        )
+        yield* Effect.promise(() => started)
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+        yield* Effect.sync(() => hooks.releaseWrite?.())
+        yield* Fiber.join(interrupting)
+        return yield* Fiber.await(fiber)
       }).pipe(Effect.provide(NodeFileSystem.layer)),
     )
 
     expect(Exit.isFailure(result)).toBe(true)
     if (Exit.isFailure(result)) {
-      expect(
-        result.cause.reasons.some(reason => Cause.isFailReason(reason) && reason.error._tag === 'ScanAbortedError'),
-      ).toBe(true)
+      expect(Cause.hasInterrupts(result.cause)).toBe(true)
       expect(result.cause.reasons.some(Cause.isDieReason)).toBe(true)
     }
     expect(hooks.renameCalls).toBe(0)
@@ -411,7 +420,7 @@ describe('Antigravity native cache effects', () => {
         yield* Effect.scoped(
           provider
             .flushAntigravityCacheEffect(new Set())
-            .pipe(Effect.provideService(FileSystem.FileSystem, hookedFileSystem(fs))),
+            .pipe(Effect.provideService(FileSystem.FileSystem, hookedFileSystem(fs)), withAppPaths({ cacheDir: root })),
         )
       }).pipe(Effect.provide(NodeFileSystem.layer)),
     )
@@ -427,15 +436,6 @@ describe('Antigravity native cache effects', () => {
     expect(hooks.cleanupAfterClose).toEqual([true, false])
     expect((await readdir(root)).filter(name => name.endsWith('.tmp'))).toEqual([])
     await expectTempHandleClosed()
-  })
-
-  it('surfaces a pre-aborted caller signal as a typed scan cancellation', async () => {
-    const controller = new AbortController()
-    controller.abort()
-
-    await expect(
-      runWithFileSystem(provider.flushAntigravityCacheEffect(undefined, controller.signal)),
-    ).rejects.toMatchObject({ _tag: 'ScanAbortedError' })
   })
 
   it('preserves defects instead of recovering them as best-effort filesystem failures', async () => {

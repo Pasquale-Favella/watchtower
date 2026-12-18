@@ -6,12 +6,13 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
 
-import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -110,7 +111,7 @@ function field(record: JsonRecord | null, key: string): unknown {
   return record?.[key]
 }
 
-function getCodebuffBaseDir(override: string | undefined, paths: AppPaths | undefined): string {
+function getCodebuffBaseDir(override: string | undefined, paths: AppPaths): string {
   if (override && override.trim()) return override
   const envPath = overrideFor(paths, ENV_DIR)
   if (envPath && envPath.trim()) return envPath
@@ -239,72 +240,51 @@ function usageFromHistory(metadata: JsonRecord | null): {
   return { model: null, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 }
 
-const readJsonEffect = Effect.fnUntraced(function* (
-  filePath: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<unknown | null, Error> {
-  const raw = yield* scanIo(() => readFile(filePath, 'utf-8'), signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
+const readJsonEffect = Effect.fnUntraced(function* (filePath: string): Effect.fn.Return<unknown | null, Error> {
+  const raw = yield* scanIo(() => readFile(filePath, 'utf-8')).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
   if (raw === null) return null
   const decoded = decodeRunStateJson(raw)
   return Result.isSuccess(decoded) ? decoded.success : null
 })
 
-const directoryNamesEffect = Effect.fnUntraced(function* (
-  directory: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<string[], Error> {
-  return yield* scanIo(() => readdir(directory), signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
-  )
+const directoryNamesEffect = Effect.fnUntraced(function* (directory: string): Effect.fn.Return<string[], Error> {
+  return yield* scanIo(() => readdir(directory)).pipe(catchUnlessScanAborted(() => Effect.succeed([])))
 })
 
-const isDirectoryEffect = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isDirectoryEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isDirectory()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
-const isFileEffect = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isFileEffect = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
-const discoverChannelEffect = Effect.fnUntraced(function* (
-  root: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<SessionSource[], Error> {
+const discoverChannelEffect = Effect.fnUntraced(function* (root: string): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
   const projectsDir = join(root, 'projects')
-  const projectNames = yield* directoryNamesEffect(projectsDir, signal)
+  const projectNames = yield* directoryNamesEffect(projectsDir)
 
   for (const projectName of projectNames) {
-    yield* checkScanAbort(signal)
     const chatsDir = join(projectsDir, projectName, 'chats')
-    const chatIds = yield* directoryNamesEffect(chatsDir, signal)
+    const chatIds = yield* directoryNamesEffect(chatsDir)
 
     for (const chatId of chatIds) {
-      yield* checkScanAbort(signal)
       const chatDir = join(chatsDir, chatId)
-      if (!(yield* isDirectoryEffect(chatDir, signal))) continue
+      if (!(yield* isDirectoryEffect(chatDir))) continue
 
       const messagesPath = join(chatDir, 'chat-messages.json')
-      if (!(yield* isFileEffect(messagesPath, signal))) continue
+      if (!(yield* isFileEffect(messagesPath))) continue
 
       // Resolve the real cwd from run-state.json so sessions group by the
       // originating project directory instead of the sanitized chat folder
       // name (which is often the same for many users).
-      const runState = yield* readJsonEffect(join(chatDir, 'run-state.json'), signal)
+      const runState = yield* readJsonEffect(join(chatDir, 'run-state.json'))
       const cwd = extractCwd({ runState })
       const project = cwd ? basename(cwd) : projectName
       sources.push({ path: chatDir, project, provider: PROVIDER_NAME })
@@ -317,20 +297,18 @@ const discoverChannelEffect = Effect.fnUntraced(function* (
 const discoverSessionsInBaseEffect = Effect.fnUntraced(function* (
   baseDir: string,
   singleRoot: boolean,
-  signal?: AbortSignal,
 ): Effect.fn.Return<SessionSource[], Error> {
   const results: SessionSource[] = []
   if (singleRoot) {
-    if (!(yield* isDirectoryEffect(baseDir, signal))) return results
-    return yield* discoverChannelEffect(baseDir, signal)
+    if (!(yield* isDirectoryEffect(baseDir))) return results
+    return yield* discoverChannelEffect(baseDir)
   }
 
   const configDir = join(homedir(), '.config')
   for (const channel of CHANNELS) {
-    yield* checkScanAbort(signal)
     const root = join(configDir, channel)
-    if (!(yield* isDirectoryEffect(root, signal))) continue
-    results.push(...(yield* discoverChannelEffect(root, signal)))
+    if (!(yield* isDirectoryEffect(root))) continue
+    results.push(...(yield* discoverChannelEffect(root)))
   }
   return results
 })
@@ -363,17 +341,14 @@ function createParser(
   source: SessionSource,
   seenKeys: Set<string>,
   pricing: ReturnType<typeof captureScanPricing>,
-  context?: ProviderScanContext,
 ): SessionParser {
-  const signal = context?.signal
   const parseEffect = Effect.fn('parseCodebuffSession')(function* (
     onUnparsedCall?: Effect.Effect<void>,
   ): Effect.fn.Return<Stream.Stream<ParsedProviderCall, Error>, Error> {
-    yield* checkScanAbort(signal)
     // Keep the legacy uncapped, single source read. In particular, do not stat
     // first or route this through the capped shared whole-file reader.
-    const raw = yield* scanIo(() => readFile(join(source.path, 'chat-messages.json'), 'utf-8'), signal).pipe(
-      Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+    const raw = yield* scanIo(() => readFile(join(source.path, 'chat-messages.json'), 'utf-8')).pipe(
+      catchUnlessScanAborted(() => Effect.succeed(null)),
     )
     if (raw === null) return Stream.empty
 
@@ -391,7 +366,6 @@ function createParser(
     return Stream.fromIterable(decodedMessages.success).pipe(
       Stream.mapEffect(candidate =>
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const index = messageIndex++
           const msg = asRecord(candidate)
           if (!msg) return Result.fail(undefined)
@@ -497,17 +471,20 @@ function createParser(
 }
 
 export function createCodebuffProvider(baseDir?: string, paths?: AppPaths): Provider {
-  const envOverride = overrideFor(paths, ENV_DIR)
-  const dir = getCodebuffBaseDir(baseDir, paths)
   const defaultDir = join(homedir(), '.config', 'manicode')
-  // Match the old resolver: raw truthy env overrides force one root even if
-  // trimming resolves them back to the default path.
-  const singleRoot = Boolean(envOverride) || dir !== defaultDir
 
-  const discoverEffect = Effect.fn('discoverCodebuffSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    return yield* discoverSessionsInBaseEffect(dir, singleRoot, context?.signal)
+  const discoverEffect = Effect.fn('discoverCodebuffSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const resolved = yield* resolveAppPaths(paths)
+    const envOverride = overrideFor(resolved, ENV_DIR)
+    const dir = getCodebuffBaseDir(baseDir, resolved)
+    // Match the old resolver: raw truthy env overrides force one root even if
+    // trimming resolves them back to the default path.
+    const singleRoot = Boolean(envOverride) || dir !== defaultDir
+    return yield* discoverSessionsInBaseEffect(dir, singleRoot)
   })
 
   return {
@@ -531,7 +508,7 @@ export function createCodebuffProvider(baseDir?: string, paths?: AppPaths): Prov
       context?: ProviderScanContext,
     ): SessionParser {
       const pricing = context?.pricing ?? captureScanPricing()
-      return createParser(source, seenKeys, pricing, context)
+      return createParser(source, seenKeys, pricing)
     },
   }
 }

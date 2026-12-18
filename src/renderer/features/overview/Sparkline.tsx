@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { Area, AreaChart, ResponsiveContainer, Tooltip } from 'recharts'
 
-import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 
 /** A labeled sparkline point: `v` plots, `label` names the day in tooltips. */
 export type SparkPoint = { v: number; label: string }

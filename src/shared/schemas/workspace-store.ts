@@ -1,6 +1,6 @@
 import * as Schema from 'effect/Schema'
 
-import { chatMessageSenderSchema } from '@/shared/schemas/chat-messages.js'
+import { chatMessageSenderSchema, chatOpenerSchema, openedChatSchema } from '@/shared/schemas/chat-messages.js'
 import {
   DELEGATION_RESULT_MAX_CHARS,
   delegationIdSchema,
@@ -54,9 +54,13 @@ export const workspaceStoreErrorCodeSchema = Schema.Literals([
   'invalid-transition',
   'invalid-data',
   'database-unavailable',
+  'database-damaged',
   'worker-overloaded',
 ])
 export type WorkspaceStoreErrorCode = Schema.Schema.Type<typeof workspaceStoreErrorCodeSchema>
+
+/** The fixed message of a `database-damaged` store error. The file and the recovery steps travel separately. */
+export const WORKSPACE_DATABASE_DAMAGED = 'The workspace database is damaged and cannot be opened.'
 
 export const AGENT_RUN_BLOCKS_GIT_INITIALIZATION = 'Wait for the agent to finish before initializing Git.'
 export const GIT_INITIALIZATION_IN_PROGRESS = 'Git initialization is already in progress for this checkout.'
@@ -221,6 +225,19 @@ export const createTaskCommandSchema = Schema.Struct({
     /** Set by side-chat creation to keep the parent's checkout binding. */
     inheritedCheckoutId: Schema.optional(workspaceCheckoutIdSchema),
   }),
+  /**
+   * Set when another chat's agent opens this chat (`chat_open`). The store records the link in the same transaction,
+   * after checking that the opening Run is live and still within the limits.
+   */
+  openedBy: Schema.optional(
+    Schema.Struct({
+      ...chatOpenerSchema.fields,
+      limits: Schema.Struct({
+        maxDepth: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
+        maxPerRun: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
+      }),
+    }),
+  ),
 })
 export type CreateTaskCommand = Schema.Schema.Type<typeof createTaskCommandSchema>
 
@@ -252,6 +269,11 @@ export const settleDelegationCommandSchema = Schema.Struct({
   resultText: Schema.NullOr(Schema.String.check(Schema.isMaxLength(DELEGATION_RESULT_MAX_CHARS))),
   resultTruncated: Schema.Boolean,
   occurredAt: timestamp,
+  /**
+   * The wake this settlement owes, decided by the caller under the Delegation lock. `pending` also enqueues the
+   * `delegation.wake` outbox effect in the same transaction. A Delegation already `disposed` stays disposed.
+   */
+  wakeState: Schema.optional(Schema.Literals(['pending', 'disposed'])),
 })
 export type SettleDelegationCommand = Schema.Schema.Type<typeof settleDelegationCommandSchema>
 export const setDelegationWakeCommandSchema = Schema.Struct({
@@ -778,6 +800,10 @@ export const workspaceTaskDetailSchema = Schema.Struct({
   nextAfterConversationId: Schema.NullOr(conversationIdSchema),
   /** The Delegation that started this Task, so a child can open its parent without a list query. */
   delegatedFrom: Schema.optional(workspaceTaskRuntimeSummarySchema.fields.delegatedFrom),
+  /** The chat whose agent opened this one with `chat_open`, when one did. */
+  openedFrom: Schema.optional(Schema.NullOr(chatOpenerSchema)),
+  /** Chats this one's agent opened, newest first, at most `OPENED_CHATS_LISTED_MAX`. */
+  openedChats: Schema.optional(Schema.Array(openedChatSchema)),
 })
 export type WorkspaceTaskDetail = Schema.Schema.Type<typeof workspaceTaskDetailSchema>
 

@@ -1,7 +1,7 @@
 import { useAtomMount, useAtomSet } from '@effect/atom-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { openExternalAtom } from '@/renderer/shared/lib/native-capabilities.js'
+import { openExternalAtom } from '@/renderer/platform/lib/native-capabilities.js'
 import {
   TERMINAL_WRITE_MAX_CHARS,
   type TerminalId,

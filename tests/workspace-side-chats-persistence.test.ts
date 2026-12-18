@@ -7,7 +7,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { describe, expect, it } from 'vitest'
 
-import { SideChatPersistence } from '../src/core/application/commands/workspace-side-chats.js'
+import { SideChatPersistence } from '../src/core/ports/side-chat-persistence.js'
 import { NodePlatformLive } from '../src/infrastructure/platform/platform-live.js'
 import { sideChatPersistenceLayer } from '../src/infrastructure/workspace/side-chat-store.js'
 import {

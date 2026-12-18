@@ -11,6 +11,12 @@ import { type SequencedWorkerEvent, WorkerRpcError, WorkerRpcGroup } from '../..
 
 if (!parentPort) throw new Error('typed RPC fixture must run in a worker thread')
 
+/** Stores a counter value and wakes the test waiting on it. */
+const signal = (count: Int32Array, value: number): void => {
+  Atomics.store(count, 0, value)
+  Atomics.notify(count, 0)
+}
+
 const program = Effect.scoped(
   Effect.gen(function* () {
     const protocol = yield* RpcServer.makeProtocolWorkerRunner.pipe(Effect.provide(NodeWorkerRunner.layer))
@@ -49,15 +55,16 @@ const program = Effect.scoped(
           case 'ledger-mcp:scope':
             return () => {
               const count = new Int32Array(workerData.counters)
-              return Effect.sync(() => Atomics.store(count, 0, 1)).pipe(
+              return Effect.sync(() => signal(count, 1)).pipe(
                 Effect.andThen(Effect.never),
-                Effect.onInterrupt(() => Effect.sync(() => Atomics.store(count, 0, 2))),
+                Effect.onInterrupt(() => Effect.sync(() => signal(count, 2))),
               )
             }
           case 'models:addAlias':
             return () => {
               const count = new Int32Array(workerData.counters)
               Atomics.add(count, 0, 1)
+              Atomics.notify(count, 0)
               if (workerData.blockCommit) return Effect.never
               eventSequence += 1
               Queue.offerUnsafe(events, {

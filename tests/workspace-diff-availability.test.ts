@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isDiffAvailable } from '@/renderer/features/workspace/diff-availability.js'
+import { isDiffAvailable } from '@/renderer/features/workspace/conversation/diff-availability.js'
 
 const detail = (isScratch: boolean, kind: 'main' | 'worktree' | 'directory', isCoach = false) =>
   ({ project: { isScratch, isCoach }, mainCheckout: { kind } }) as unknown as Parameters<typeof isDiffAvailable>[0]

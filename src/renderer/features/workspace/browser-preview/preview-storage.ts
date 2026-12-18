@@ -3,8 +3,11 @@ import * as Schema from 'effect/Schema'
 
 import { type WorkspacePreviewRef, workspacePreviewUrlSchema } from '@/shared/schemas/workspace-preview.js'
 
+const isWorkspacePreviewUrl = Schema.is(workspacePreviewUrlSchema)
+
 const STORAGE_KEY = 'watchtower.workspace.browser-urls.v1'
 const urlsSchema = Schema.Record(Schema.String, workspacePreviewUrlSchema)
+const decodeUrlsJson = Schema.decodeUnknownOption(Schema.fromJsonString(urlsSchema))
 const LIMIT = 100
 
 interface PreviewStorage {
@@ -24,7 +27,7 @@ function readUrls(storage: PreviewStorage | null): Record<string, string> {
   try {
     const raw = storage?.getItem(STORAGE_KEY)
     if (!raw || raw.length > 1_000_000) return {}
-    return Option.getOrElse(Schema.decodeUnknownOption(Schema.fromJsonString(urlsSchema))(raw), () => ({}))
+    return Option.getOrElse(decodeUrlsJson(raw), () => ({}))
   } catch {
     return {}
   }
@@ -43,7 +46,7 @@ export function rememberWorkspacePreviewUrl(
   ref: WorkspacePreviewRef,
   url: string,
 ): void {
-  if (!Schema.is(workspacePreviewUrlSchema)(url)) return
+  if (!isWorkspacePreviewUrl(url)) return
   const urls = readUrls(storage)
   const key = identity(ref)
   if (urls[key] === url) return

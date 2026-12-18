@@ -1,6 +1,6 @@
-import { WatchtowerIcon } from '@/renderer/components/shell/WatchtowerIcon'
-import { displayShortcutForAction } from '@/renderer/app/shortcuts'
-import { cn } from '@/renderer/shared/lib/utils'
+import { WatchtowerIcon } from '@/renderer/components/blocks/WatchtowerIcon'
+import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { ORB_SIZE } from '@/shared/schemas/orb.js'
 import { useOrbDrag } from '@/renderer/orb/beacon-hooks'

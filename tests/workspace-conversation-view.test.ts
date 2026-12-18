@@ -6,7 +6,7 @@ import {
   decodeConversationPayload,
   mergeConversationItems,
   projectConversationView,
-} from '../src/renderer/features/workspace/conversation-view.js'
+} from '../src/renderer/features/workspace/conversation/conversation-view.js'
 import { nextConversationRequest } from '../src/renderer/features/workspace/lib.js'
 import type { ConversationId } from '../src/shared/schemas/workspace.js'
 import type { WorkspaceConversationPageItem, WorkspaceExecutionEvent } from '../src/shared/schemas/workspace-store.js'

@@ -28,7 +28,12 @@ export class WorkspacePullRequestRpcError extends Schema.TaggedError<WorkspacePu
     ),
     message: Schema.Literals(Object.values(pullRequestRpcMessages)),
   },
-) {}
+) {
+  /** The error for a code, with its fixed message. */
+  static of(code: WorkspacePullRequestRpcError['code']): WorkspacePullRequestRpcError {
+    return new WorkspacePullRequestRpcError({ code, message: pullRequestRpcMessages[code] })
+  }
+}
 
 const error = WorkspacePullRequestRpcError
 export const WorkspacePullRequestRpcGroup = RpcGroup.make(

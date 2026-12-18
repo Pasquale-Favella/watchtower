@@ -1,10 +1,12 @@
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
+import * as Redacted from 'effect/Redacted'
 import * as Stream from 'effect/Stream'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { Env, resolveGatewayKey } from '../src/infrastructure/config/environment.js'
+import type { DateRange } from '../src/core/domain/observations/types.js'
+import { resolveGatewayKey } from '../src/infrastructure/config/environment.js'
 import { HttpFetch, worstCaseRetryWindowMs } from '../src/infrastructure/ingestion/fetch-utils.js'
 import { takeQueuedLogRecords } from '../src/infrastructure/ingestion/file-errors.js'
 import type { SessionParser } from '../src/infrastructure/provider-adapters/types.js'
@@ -13,10 +15,9 @@ import {
   type ReportRow,
   vercelGateway,
 } from '../src/infrastructure/provider-adapters/vercel-gateway.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { DateRange } from '../src/core/domain/observations/types.js'
 import { deferred } from './helpers/deferred.js'
 import { runEffectTest, runWithTestClockWindow } from './helpers/run-effect-test.js'
+import { appConfigWithGatewayKey, appConfigWithValues } from './support/app-config.js'
 
 const RANGE: DateRange = {
   start: new Date('2026-01-01T00:00:00.000Z'),
@@ -36,7 +37,7 @@ function runEffect(dateRange: DateRange, fetchImpl: typeof fetch, gatewayKey: st
   return Effect.runPromise(
     fetchVercelGatewayReportEffect(dateRange).pipe(
       Effect.provide(HttpFetch.layerWithFetch(fetchImpl)),
-      Effect.provide(Env.layerWithGatewayKey(gatewayKey)),
+      Effect.provide(appConfigWithGatewayKey(gatewayKey)),
     ),
   )
 }
@@ -100,8 +101,8 @@ describe('fetchVercelGatewayReportEffect (Effect-native gateway boundary)', () =
       fetchVercelGatewayReportEffect(RANGE).pipe(
         Effect.provide(HttpFetch.layerWithFetch(fakeJsonFetch(200, { results }))),
         Effect.provide(
-          Env.layerWithValues({
-            vercelGatewayApiKey: 'test-key',
+          appConfigWithValues({
+            vercelGatewayApiKey: Redacted.make('test-key'),
             pricingCacheTtlMs: Infinity,
           }),
         ),
@@ -144,7 +145,7 @@ describe('fetchVercelGatewayReportEffect (Effect-native gateway boundary)', () =
         return yield* runWithTestClockWindow(
           fetchVercelGatewayReportEffect(RANGE).pipe(
             Effect.provide(HttpFetch.layerWithFetch(neverFetch())),
-            Effect.provide(Env.layerWithGatewayKey('test-key')),
+            Effect.provide(appConfigWithGatewayKey('test-key')),
           ),
           yield* worstCaseRetryWindowMs(8_000),
         )
@@ -200,14 +201,14 @@ describe('Vercel Gateway native discovery', () => {
 
   it('no-key returns [] with zero fetch and zero process.env mutation', async () => {
     const rows = await runWithGuardedFetch(() =>
-      Effect.runPromise(vercelGateway.discoverSessionsEffect().pipe(Effect.provide(Env.layerWithGatewayKey(null)))),
+      Effect.runPromise(vercelGateway.discoverSessionsEffect().pipe(Effect.provide(appConfigWithGatewayKey(null)))),
     )
     expect(rows).toEqual([])
   })
 
-  it('keyed discovery returns the gateway source via fake Env layer', async () => {
+  it('keyed discovery returns the gateway source via fake AppConfig layer', async () => {
     const rows = await Effect.runPromise(
-      vercelGateway.discoverSessionsEffect().pipe(Effect.provide(Env.layerWithGatewayKey('test-key'))),
+      vercelGateway.discoverSessionsEffect().pipe(Effect.provide(appConfigWithGatewayKey('test-key'))),
     )
     expect(rows).toEqual([
       { path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' },
@@ -219,10 +220,10 @@ describe('Vercel Gateway native parser stream', () => {
   it('consumes the captured report capability without global fetch or environment reads', async () => {
     const rows = [{ day: '2026-01-05', model: 'openai/gpt-4o', total_cost: 1.5 }]
     const { fetch: fetcher, getCalls } = fakeCountingFetch({ results: rows })
-    const fetchReport = (range: DateRange, signal?: AbortSignal) =>
-      fetchVercelGatewayReportEffect(range, signal).pipe(
+    const fetchReport = (range: DateRange) =>
+      fetchVercelGatewayReportEffect(range).pipe(
         Effect.provide(HttpFetch.layerWithFetch(fetcher)),
-        Effect.provide(Env.layerWithGatewayKey('standalone-key')),
+        Effect.provide(appConfigWithGatewayKey('standalone-key')),
       )
     const parser = vercelGateway.createSessionParser(
       { path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' },
@@ -238,21 +239,9 @@ describe('Vercel Gateway native parser stream', () => {
     expect(parsed[0]).toMatchObject({ model: 'openai/gpt-4o', costUSD: 1.5, timestamp: '2026-01-05T12:00:00.000Z' })
     await expect(
       Effect.runPromise(
-        vercelGateway.discoverSessionsEffect().pipe(Effect.provide(Env.layerWithGatewayKey('standalone-key'))),
+        vercelGateway.discoverSessionsEffect().pipe(Effect.provide(appConfigWithGatewayKey('standalone-key'))),
       ),
     ).resolves.toEqual([{ path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' }])
-  })
-
-  it('preserves abort identity through the native parser stream', async () => {
-    const abort = new ScanAbortedError({ message: 'standalone scan stopped' })
-    const parser = vercelGateway.createSessionParser(
-      { path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' },
-      new Set(),
-      RANGE,
-      { fetchGatewayReport: () => Effect.fail(abort) },
-    )
-
-    await expect(Effect.runPromise(Stream.runCollect(gatewayStream(parser)))).rejects.toBe(abort)
   })
 
   it('consumes the captured report Effect and deduplicates repeated model-day rows', async () => {
@@ -285,16 +274,16 @@ describe('Vercel Gateway native parser stream', () => {
     )
   })
 
-  it('preserves the scan abort error from the native report capability', async () => {
-    const abort = new ScanAbortedError({ message: 'gateway scan stopped' })
+  it('propagates a native report capability failure through the parser stream', async () => {
+    const failure = new Error('gateway report failed')
     const parser = vercelGateway.createSessionParser(
       { path: 'vercel-ai-gateway:report', project: 'Vercel AI Gateway', provider: 'vercel-gateway' },
       new Set(),
       RANGE,
-      { gatewayEnabled: true, fetchGatewayReport: () => Effect.fail(abort) },
+      { gatewayEnabled: true, fetchGatewayReport: () => Effect.fail(failure) },
     )
 
-    await expect(Effect.runPromise(Stream.runCollect(gatewayStream(parser)))).rejects.toBe(abort)
+    await expect(Effect.runPromise(Stream.runCollect(gatewayStream(parser)))).rejects.toBe(failure)
   })
 
   it('runs the report capability finalizer when native stream consumption is interrupted', async () => {

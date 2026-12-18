@@ -8,13 +8,14 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, dirname, join } from 'path'
 
-import { type AppPaths, overrideFor, readOptionalEnv } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, overrideFor, readOptionalEnv } from '@/infrastructure/config/environment.js'
+import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -74,8 +75,18 @@ const toolNameMap: Record<string, string> = {
   SendDMail: 'DMail',
 }
 
-function getShareDir(overrideDir?: string, paths?: AppPaths): string {
+function getShareDir(overrideDir: string | undefined, paths: AppPaths): string {
   return overrideDir ?? overrideFor(paths, 'KIMI_SHARE_DIR') ?? join(homedir(), '.kimi')
+}
+
+/** The share dir for a factory: its explicit override, else the pinned or configured record's. */
+function resolveShareDir(
+  overrideDir: string | undefined,
+  paths: AppPaths | undefined,
+): Effect.Effect<string, never, AppConfig> {
+  return overrideDir !== undefined
+    ? Effect.succeed(overrideDir)
+    : Effect.map(resolveAppPaths(paths), resolved => getShareDir(undefined, resolved))
 }
 
 function md5(text: string): string {
@@ -87,12 +98,9 @@ function projectNameFromPath(pathValue: string): string {
   return basename(cleaned) || cleaned || 'kimi'
 }
 
-const loadProjectNames = Effect.fnUntraced(function* (
-  shareDir: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<Map<string, string>, Error> {
-  const raw = yield* scanIo(() => readFile(join(shareDir, 'kimi.json'), 'utf-8'), signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+const loadProjectNames = Effect.fnUntraced(function* (shareDir: string): Effect.fn.Return<Map<string, string>, Error> {
+  const raw = yield* scanIo(() => readFile(join(shareDir, 'kimi.json'), 'utf-8')).pipe(
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
   const projects = new Map<string, string>()
   if (raw === null) return projects
@@ -177,13 +185,12 @@ function parseModelIdForKey(configToml: string, modelKey: string): string | null
 const getConfiguredModel = Effect.fnUntraced(function* (
   shareDir: string,
   envModelValue: string | undefined,
-  signal?: AbortSignal,
 ): Effect.fn.Return<string, Error> {
   const envModel = envModelValue?.trim()
   if (envModel) return envModel
 
-  const raw = yield* scanIo(() => readFile(join(shareDir, 'config.toml'), 'utf-8'), signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
+  const raw = yield* scanIo(() => readFile(join(shareDir, 'config.toml'), 'utf-8')).pipe(
+    catchUnlessScanAborted(() => Effect.succeed(null)),
   )
   if (!raw) return 'kimi-auto'
   const defaultModel = parseDefaultModelKey(raw)
@@ -377,32 +384,28 @@ function parseLine(line: string):
 
 function createParser(
   source: SessionSource,
-  shareDir: string,
+  shareDirEffect: Effect.Effect<string, never, AppConfig>,
   seenKeys: Set<string>,
   context?: ProviderScanContext,
-): SessionParser {
+): SessionParser<AppConfig> {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const sessionId = basename(dirname(source.path))
 
   const parseEffect = Effect.fn('parseKimiSession')(function* (): Effect.fn.Return<
     Stream.Stream<ParsedProviderCall, Error>,
-    Error
+    Error,
+    AppConfig
   > {
-    yield* checkScanAbort(signal)
     const envModel = yield* readOptionalEnv('KIMI_MODEL_NAME')
-    const configuredModel = yield* getConfiguredModel(shareDir, envModel, signal)
+    const configuredModel = yield* getConfiguredModel(yield* shareDirEffect, envModel)
     let currentUserMessage = ''
     let index = 0
     const tools = new Set<string>()
     const bashCommands = new Set<string>()
 
-    return readSessionLinesStream(source.path, undefined, {
-      ...(signal ? { signal } : {}),
-    }).pipe(
+    return readSessionLinesStream(source.path, undefined, {}).pipe(
       Stream.mapEffect(line =>
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const item = parseLine(line.toString())
           if (item.kind === 'skip') return Result.fail(undefined)
           if (item.kind === 'user') {
@@ -464,10 +467,10 @@ function createParser(
   }
 }
 
-const isFile = Effect.fnUntraced(function* (path: string, signal?: AbortSignal): Effect.fn.Return<boolean, Error> {
-  return yield* scanIo(() => stat(path), signal).pipe(
+const isFile = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, Error> {
+  return yield* scanIo(() => stat(path)).pipe(
     Effect.map(info => info.isFile()),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(false))),
+    catchUnlessScanAborted(() => Effect.succeed(false)),
   )
 })
 
@@ -475,51 +478,45 @@ const addWireSource = Effect.fnUntraced(function* (
   sources: SessionSource[],
   filePath: string,
   project: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<void, Error> {
-  if (!(yield* isFile(filePath, signal))) return
+  if (!(yield* isFile(filePath))) return
   sources.push({ path: filePath, project, provider: 'kimi' })
 })
 
-const readDirectories = Effect.fnUntraced(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<Dirent[], Error> {
-  return yield* scanIo(() => readdir(path, { withFileTypes: true }), signal).pipe(
+const readDirectories = Effect.fnUntraced(function* (path: string): Effect.fn.Return<Dirent[], Error> {
+  return yield* scanIo(() => readdir(path, { withFileTypes: true })).pipe(
     Effect.map(entries => entries.filter(entry => entry.isDirectory())),
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([]))),
+    catchUnlessScanAborted(() => Effect.succeed([])),
   )
 })
 
-export function createKimiProvider(overrideDir?: string, paths?: AppPaths): Provider {
-  const discoverEffect = Effect.fn('discoverKimiSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    const signal = context?.signal
-    yield* checkScanAbort(signal)
-    const shareDir = getShareDir(overrideDir, paths)
+export function createKimiProvider(overrideDir?: string, paths?: AppPaths): Provider<AppConfig> {
+  const shareDirEffect = resolveShareDir(overrideDir, paths)
+  const discoverEffect = Effect.fn('discoverKimiSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
+    const shareDir = yield* shareDirEffect
     const sessionsDir = join(shareDir, 'sessions')
     const sources: SessionSource[] = []
-    const projectNames = yield* loadProjectNames(shareDir, signal)
-    const workDirs = yield* readDirectories(sessionsDir, signal)
+    const projectNames = yield* loadProjectNames(shareDir)
+    const workDirs = yield* readDirectories(sessionsDir)
 
     for (const workDir of workDirs) {
-      yield* checkScanAbort(signal)
       const project = projectNames.get(workDir.name) ?? workDir.name
       const workDirPath = join(sessionsDir, workDir.name)
-      const sessionDirs = yield* readDirectories(workDirPath, signal)
+      const sessionDirs = yield* readDirectories(workDirPath)
 
       for (const sessionDir of sessionDirs) {
-        yield* checkScanAbort(signal)
         const sessionPath = join(workDirPath, sessionDir.name)
         const wirePath = join(sessionPath, 'wire.jsonl')
-        yield* addWireSource(sources, wirePath, project, signal)
+        yield* addWireSource(sources, wirePath, project)
 
         const subagentsPath = join(sessionPath, 'subagents')
-        const subagents = yield* readDirectories(subagentsPath, signal)
+        const subagents = yield* readDirectories(subagentsPath)
         for (const subagent of subagents) {
-          yield* checkScanAbort(signal)
-          yield* addWireSource(sources, join(subagentsPath, subagent.name, 'wire.jsonl'), project, signal)
+          yield* addWireSource(sources, join(subagentsPath, subagent.name, 'wire.jsonl'), project)
         }
       }
     }
@@ -545,7 +542,7 @@ export function createKimiProvider(overrideDir?: string, paths?: AppPaths): Prov
       _dateRange?: DateRange,
       context?: ProviderScanContext,
     ) {
-      return createParser(source, getShareDir(overrideDir, paths), seenKeys, context)
+      return createParser(source, shareDirEffect, seenKeys, context)
     },
   }
 }

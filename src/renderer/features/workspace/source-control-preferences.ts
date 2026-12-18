@@ -14,6 +14,7 @@ const storedSchema = Schema.Struct({
   githubOffered: Schema.optional(Schema.Boolean),
   mergeMethod: Schema.optional(mergeMethodSchema),
 })
+const decodeStored = Schema.decodeUnknownOption(storedSchema)
 export interface SourceControlPreferences {
   /** Whether add-project offers cloning from and publishing to GitHub. */
   readonly githubOffered: boolean
@@ -36,7 +37,7 @@ export const MERGE_METHOD_OPTIONS: readonly { readonly value: MergeMethod; reado
 export function decodeSourceControlPreferences(raw: string | null): SourceControlPreferences | null {
   if (!raw) return null
   try {
-    const decoded = Schema.decodeUnknownOption(storedSchema)(JSON.parse(raw))
+    const decoded = decodeStored(JSON.parse(raw))
     return decoded._tag === 'Some' ? { ...DEFAULT_SOURCE_CONTROL_PREFERENCES, ...decoded.value } : null
   } catch {
     return null
@@ -79,4 +80,9 @@ export function useSourceControlPreferences() {
     resetGithubOffered: () => save(registry, { githubOffered: DEFAULT_SOURCE_CONTROL_PREFERENCES.githubOffered }),
     resetMergeMethod: () => save(registry, { mergeMethod: DEFAULT_SOURCE_CONTROL_PREFERENCES.mergeMethod }),
   }
+}
+
+/** The merge method a pull request uses: the per-PR choice, else the configured default. */
+export function effectiveMergeMethod(chosen: MergeMethod | null, configured: MergeMethod): MergeMethod {
+  return chosen ?? configured
 }

@@ -9,9 +9,13 @@ import { expect, it } from 'vitest'
 
 import { WorkspaceProjects } from '@/core/application/commands/workspace-projects.js'
 import { WorkspacePullRequests } from '@/core/ports/workspace-pull-requests.js'
-import type { PromptAttachmentStore } from '@/infrastructure/workspace/prompt-attachments.js'
+import { PromptAttachments } from '@/infrastructure/workspace/prompt-attachments.js'
 import { workspaceHandlers } from '@/platform/electron/main/rpc/workspace-handlers.js'
-import { WorkspaceHost, type WorkspaceHostStatus } from '@/platform/electron/main/workspace/host.js'
+import {
+  WorkspaceHost,
+  type WorkspaceHostStatus,
+  WorkspacePromptCatalogs,
+} from '@/platform/electron/main/workspace/host.js'
 import { WorkspaceRpcGroup } from '@/shared/rpc/workspace.js'
 import { promptContextSearchResultSchema } from '@/shared/schemas/prompt-context.js'
 import { projectIdSchema, workspaceCheckoutIdSchema } from '@/shared/schemas/workspace.js'
@@ -63,37 +67,46 @@ it.each(['', 'rvw'])(
               executions++
               throw new Error('Prompt search must not execute a turn')
             }),
-          discoverPromptCatalog: (_connection, root) => {
-            roots.push(root)
-            return Effect.succeed({
-              skills: [
-                { name: 'review', scope: 'repo', enabled: true, description: 'Review this change '.repeat(40) },
-                { name: 'tools:nested-review', scope: 'app', enabled: true, description: 'Nested plugin review' },
-                { name: 'system-review', scope: 'system', enabled: true },
-              ],
-              skillsComplete: true,
-              commands: [],
-            })
-          },
           status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),
           eventHighWatermark: yield* SubscriptionRef.make(0),
+          finishedRuns: yield* SubscriptionRef.make(0),
+          deadOutboxEntries: yield* SubscriptionRef.make(0),
         })
       }),
     )
-    const attachmentStore = {
-      search: async () => ({ items: [], truncated: false }),
-    } as unknown as PromptAttachmentStore
+    const attachments = Layer.mock(PromptAttachments)({
+      search: () => Effect.succeed({ items: [], truncated: false }),
+    })
     const pulls = {
       list: () => Effect.succeed({ items: [pullRequest(122)], truncated: false }),
       detail: (_root: string, number: number) => Effect.succeed(pullRequest(number)),
     } as unknown as WorkspacePullRequests['Service']
     const runtime = ManagedRuntime.make(
       workspaceHandlers({
-        attachments: attachmentStore,
         prepareScratchProject: () =>
           Effect.succeed({ mainCheckout: { path: 'managed-scratch' } } as WorkspaceProjectRegistration),
       }).pipe(
         Layer.provide(host),
+        Layer.provide(attachments),
+        Layer.provide(
+          Layer.succeed(
+            WorkspacePromptCatalogs,
+            WorkspacePromptCatalogs.of({
+              discover: (_connection, root) => {
+                roots.push(root)
+                return Effect.succeed({
+                  skills: [
+                    { name: 'review', scope: 'repo', enabled: true, description: 'Review this change '.repeat(40) },
+                    { name: 'tools:nested-review', scope: 'app', enabled: true, description: 'Nested plugin review' },
+                    { name: 'system-review', scope: 'system', enabled: true },
+                  ],
+                  skillsComplete: true,
+                  commands: [],
+                })
+              },
+            }),
+          ),
+        ),
         Layer.provide(
           Layer.succeed(WorkspaceProjects, {
             register: () => Effect.die('unused'),

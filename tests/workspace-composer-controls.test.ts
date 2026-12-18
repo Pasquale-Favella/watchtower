@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { branchTriggerLabel } from '@/renderer/features/workspace/checkout-strip-state.js'
+import { branchTriggerLabel } from '@/renderer/features/workspace/composer/checkout-strip-state.js'
 import { resolveAccessMode } from '@/renderer/features/workspace/model-picker/access-mode.js'
 import { effortTitleFor } from '@/renderer/features/workspace/model-picker/catalog.js'
 

@@ -1,4 +1,4 @@
-import type { ConversationTurnBlock } from '../conversation-view.js'
+import type { ConversationTurnBlock } from '../conversation/conversation-view.js'
 import { delegationStartId, delegationToolVerb } from './delegation-tools.js'
 
 export type ToolBlock = Extract<ConversationTurnBlock, { readonly kind: 'tool' }>

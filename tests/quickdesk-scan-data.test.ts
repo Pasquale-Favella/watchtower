@@ -58,6 +58,7 @@ import {
   QuickdeskScanReads,
 } from '../src/infrastructure/provider-adapters/quickdesk.js'
 import type { ParsedProviderCall, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
+import { ambientAppConfig } from './support/app-config.js'
 
 let root = ''
 
@@ -91,7 +92,10 @@ async function parse(path: string, scanData: QuickdeskScanData): Promise<ParsedP
   const parser = createQuickdeskProvider(root).createSessionParser(source, new Set())
   if (!parser.parseStream) throw new Error('Missing native parser')
   return Effect.runPromise(
-    Stream.runCollect(parser.parseStream()).pipe(Effect.provideService(QuickdeskScanReads, scanData)),
+    Stream.runCollect(parser.parseStream()).pipe(
+      Effect.provideService(QuickdeskScanReads, scanData),
+      Effect.provide(ambientAppConfig),
+    ),
   )
 }
 
@@ -146,17 +150,6 @@ describe('QuickDesk scan-owned decoded data', () => {
     const next = await Effect.runPromise(createQuickdeskScanData())
     expect((await parse(path, next))[0]?.costUSD).toBe(3)
     expect(native.reads.get(path)).toBe(2)
-  })
-
-  it('rejects an aborted lookup even when its decoded records are already cached', async () => {
-    const path = join(root, 'metrics-2026-10-01.jsonl')
-    metric(path, 'one', 1)
-    const controller = new AbortController()
-    const data = await Effect.runPromise(createQuickdeskScanData(controller.signal))
-    await Effect.runPromise(data.readMetrics(path))
-    controller.abort(new Error('stop scan'))
-    await expect(Effect.runPromise(data.readMetrics(path))).rejects.toHaveProperty('name', 'ScanAbortedError')
-    expect(native.reads.get(path)).toBe(1)
   })
 
   it('drains the pending shared native read before its last consumer finishes interruption', async () => {

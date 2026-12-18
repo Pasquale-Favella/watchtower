@@ -2,8 +2,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { projectMonogram, projectMonogramColor } from '../src/renderer/features/workspace/project-avatar.js'
-import { ProjectAvatar } from '../src/renderer/features/workspace/ProjectAvatar.js'
+import { projectMonogram, projectMonogramColor } from '../src/renderer/features/workspace/projects/project-avatar.js'
+import { ProjectAvatar } from '../src/renderer/features/workspace/projects/ProjectAvatar.js'
 
 describe('projectMonogram', () => {
   it('uses the initials of the first two words', () => {

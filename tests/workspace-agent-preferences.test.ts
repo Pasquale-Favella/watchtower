@@ -5,14 +5,14 @@ import {
   decodeAgentPreferences,
   rememberedChoice,
   withRememberedChoice,
-} from '@/renderer/features/workspace/agent-preferences.js'
+} from '@/renderer/features/workspace/model-picker/agent-preferences.js'
 import {
   configValueForOption,
   configValuesForOptions,
   needsNativeChoiceControl,
   orderedConfigOptions,
   withoutModelSpecificConfigValues,
-} from '@/renderer/features/workspace/config-values.js'
+} from '@/renderer/features/workspace/model-picker/config-values.js'
 
 const empty: AgentPreferences = { connectionId: '', choices: {} }
 

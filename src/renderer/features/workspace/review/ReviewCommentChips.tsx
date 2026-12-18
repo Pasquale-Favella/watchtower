@@ -3,11 +3,13 @@ import { MessageSquare, X } from 'lucide-react'
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 
+import { useRequestReviewCommentReveal } from '../right-panel/use-review-comment-reveal.js'
 import { formatRange } from './review-comments.js'
 import { useReviewComments } from './use-review-comments.js'
 
 export function ReviewCommentChips({ ownerKey }: { readonly ownerKey: string }): React.JSX.Element | null {
   const review = useReviewComments(ownerKey)
+  const reveal = useRequestReviewCommentReveal()
   if (!review.items.length) return null
   return (
     <ul aria-label="Review comments" className="flex flex-wrap gap-1 px-3 pt-3">
@@ -22,17 +24,13 @@ export function ReviewCommentChips({ ownerKey }: { readonly ownerKey: string }):
                 type="button"
                 className="max-w-48 truncate text-left hover:underline"
                 onClick={() =>
-                  window.dispatchEvent(
-                    new CustomEvent('watchtower:reveal-review-comment', {
-                      detail: {
-                        ownerKey,
-                        path: comment.path,
-                        line: comment.startLine,
-                        sectionId: comment.sectionId,
-                        mode: comment.source ?? (comment.language === 'diff' ? 'diff' : 'file'),
-                      },
-                    }),
-                  )
+                  reveal({
+                    ownerKey,
+                    path: comment.path,
+                    line: comment.startLine,
+                    sectionId: comment.sectionId,
+                    mode: comment.source ?? (comment.language === 'diff' ? 'diff' : 'file'),
+                  })
                 }
               >
                 {comment.path.split('/').at(-1)}:{formatRange(comment.startLine, comment.endLine)}

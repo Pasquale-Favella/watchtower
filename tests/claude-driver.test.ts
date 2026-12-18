@@ -10,7 +10,7 @@ import type {
   SDKSystemMessage,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
-import { Effect, Fiber, Schema, Stream } from 'effect'
+import { ConfigProvider, Effect, Fiber, Schema, Stream } from 'effect'
 import { describe, expect, it, vi } from 'vitest'
 
 import { AgentDriver } from '@/core/ports/agent-driver.js'
@@ -525,7 +525,7 @@ describe('Claude Agent SDK native driver', () => {
           expect(fakeCall(fake, 1).options).not.toHaveProperty('effort')
           const third = yield* driver.connect({ connectionId: 'connection' })
           const rejected = yield* third.openSession({ ...context, modeId: 'plan' }).pipe(Effect.flip)
-          expect(rejected).toMatchObject({ code: 'invalid-state' })
+          expect(rejected).toMatchObject({ _tag: 'InvalidDriverStateError', operation: 'openSession' })
         }).pipe(Effect.provide(layer)),
       ),
     )
@@ -579,7 +579,7 @@ describe('Claude Agent SDK native driver', () => {
           const unsupportedEffort = yield* connection
             .openSession({ ...context, modelId: 'haiku', modeId: 'high' })
             .pipe(Effect.flip)
-          expect(unsupportedEffort).toMatchObject({ code: 'invalid-state' })
+          expect(unsupportedEffort).toMatchObject({ _tag: 'InvalidDriverStateError', operation: 'openSession' })
           return catalog
         }).pipe(Effect.provide(layer)),
       ),
@@ -1498,17 +1498,17 @@ describe('Claude Agent SDK native driver', () => {
           }).pipe(Effect.provide(layer)),
         ),
       ),
-    ).rejects.toMatchObject({ code: 'authentication-required' })
+    ).rejects.toMatchObject({ _tag: 'AuthenticationRequiredError', driver: 'claude-agent-sdk' })
     expect(fake.calls[0]?.closed).toBe(true)
   })
 })
 
 it('uses the workspace Claude initialization result for provider slash commands', async () => {
   const configDirectory = await mkdtemp(join(tmpdir(), 'watchtower-claude-catalog-'))
-  const previousConfigDirectory = process.env.CLAUDE_CONFIG_DIR
-  const previousPluginDirectory = process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR
-  process.env.CLAUDE_CONFIG_DIR = configDirectory
-  process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR = join(configDirectory, 'plugins')
+  const environment = ConfigProvider.fromUnknown({
+    CLAUDE_CONFIG_DIR: configDirectory,
+    CLAUDE_CODE_PLUGIN_CACHE_DIR: join(configDirectory, 'plugins'),
+  })
   await mkdir(join(configDirectory, 'skills', 'review'), { recursive: true })
   await writeFile(
     join(configDirectory, 'skills', 'review', 'SKILL.md'),
@@ -1565,7 +1565,7 @@ it('uses the workspace Claude initialization result for provider slash commands'
           if (!connection.discoverPromptCatalog)
             return yield* Effect.die(new Error('Claude must expose prompt catalog discovery'))
           return yield* connection.discoverPromptCatalog(context.workspacePath)
-        }).pipe(Effect.provide(layer)),
+        }).pipe(Effect.provide(layer), Effect.provideService(ConfigProvider.ConfigProvider, environment)),
       ),
     )
 
@@ -1580,10 +1580,6 @@ it('uses the workspace Claude initialization result for provider slash commands'
     })
     expect(catalog.commands.some(command => command.name === 'compact')).toBe(true)
   } finally {
-    if (previousConfigDirectory === undefined) delete process.env.CLAUDE_CONFIG_DIR
-    else process.env.CLAUDE_CONFIG_DIR = previousConfigDirectory
-    if (previousPluginDirectory === undefined) delete process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR
-    else process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR = previousPluginDirectory
     await rm(configDirectory, { recursive: true, force: true })
   }
 })

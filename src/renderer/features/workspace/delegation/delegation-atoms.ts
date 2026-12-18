@@ -4,7 +4,7 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type { DelegationError, DelegationId, DelegationList, DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { TaskId } from '@/shared/schemas/workspace.js'
 

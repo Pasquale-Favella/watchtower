@@ -1,6 +1,8 @@
-import { LoadingRegion, SkeletonPills } from '@/renderer/components/skeletons'
+import { DamagedLedgerPanel } from '@/renderer/components/blocks/DamagedLedgerPanel'
+import { LoadingRegion, SkeletonPills } from '@/renderer/components/blocks/skeletons'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
+import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote.js'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
 import { candidateKey, craftSkillPrompt } from './lib.js'
 import { useCoachSkillDetection } from './skill-detection-hooks.js'
@@ -14,9 +16,10 @@ export function SuggestedSkillChips({
 }) {
   const { formatUsd } = useCurrencyFormatter()
   const detection = useCoachSkillDetection()
-  const drafts = detection.data?.drafts ?? []
+  const detectionData = remoteData(detection)
+  const drafts = detectionData?.drafts ?? []
 
-  if (detection.status === 'loading' && detection.data === null) {
+  if (detection._tag === 'Loading' && detectionData === null) {
     return (
       <LoadingRegion
         label="Loading detected patterns…"
@@ -27,10 +30,13 @@ export function SuggestedSkillChips({
       </LoadingRegion>
     )
   }
-  if (detection.error)
+  // The detected patterns come from the usage ledger: a damaged or rebuilding ledger shows its own state here, while the
+  // coaching chat (stored in the workspace) keeps working.
+  if (remoteLedgerUnavailable(detection)) return <DamagedLedgerPanel className="w-full" />
+  if (remoteErrorMessage(detection))
     return (
       <p className="text-destructive text-center text-xs" role="alert">
-        {detection.error}
+        {remoteErrorMessage(detection)}
       </p>
     )
   if (drafts.length === 0) {

@@ -1,12 +1,13 @@
 import { RegistryContext } from '@effect/atom-react'
+import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { connectionInspectionAtom } from '@/renderer/features/workspace/connection-atoms.js'
-import { useSelectedConnectionInspection } from '@/renderer/features/workspace/connection-hooks.js'
+import { connectionInspectionAtom } from '@/renderer/features/workspace/connections/connection-atoms.js'
+import { useSelectedConnectionInspection } from '@/renderer/features/workspace/connections/connection-hooks.js'
 import type { WorkspaceConnectionInspection } from '@/shared/schemas/workspace-connections.js'
 
 const supported = { support: 'supported' as const, restrictions: [], evidence: [] }
@@ -59,8 +60,14 @@ describe('selected connection inspection', () => {
     })
     try {
       const [first, second] = renderInspections(registry, ['parent-agent', 'side-agent'])
-      expect(first).toMatchObject({ data: parent, pending: false, error: null })
-      expect(second).toMatchObject({ data: side, pending: true, error: null })
+      expect(first).toEqual({
+        inspection: { _tag: 'Ready', data: parent, refreshing: false, staleError: null },
+        pending: false,
+      })
+      expect(second).toEqual({
+        inspection: { _tag: 'Ready', data: side, refreshing: true, staleError: null },
+        pending: true,
+      })
     } finally {
       registry.dispose()
     }
@@ -76,8 +83,51 @@ describe('selected connection inspection', () => {
     })
     try {
       const [first, second] = renderInspections(registry, ['parent-agent', 'side-agent'])
-      expect(first).toMatchObject({ data: parent, pending: false, error: null })
-      expect(second).toMatchObject({ data: null, pending: false, error: 'Side agent unavailable' })
+      expect(first).toMatchObject({ inspection: { _tag: 'Ready', data: parent }, pending: false })
+      expect(second).toEqual({
+        inspection: { _tag: 'Failed', error: { kind: 'failed', message: 'Side agent unavailable' } },
+        pending: false,
+      })
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it('reads nothing without a selected connection, distinct from an inspection that is loading', () => {
+    const registry = AtomRegistry.make({
+      initialValues: [[connectionInspectionAtom('slow-agent'), AsyncResult.initial(true)]],
+    })
+    try {
+      const [idle, empty, loading] = renderInspections(registry, [null, '', 'slow-agent'])
+      expect(idle).toEqual({ inspection: null, pending: false })
+      expect(empty).toEqual({ inspection: null, pending: false })
+      expect(loading).toEqual({ inspection: { _tag: 'Loading' }, pending: true })
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it('keeps the facts with a stale error when a re-inspection fails', () => {
+    const parent = inspection('parent-agent')
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [
+          connectionInspectionAtom('parent-agent'),
+          AsyncResult.fail(new Error('Agent crashed'), { previousSuccess: Option.some(AsyncResult.success(parent)) }),
+        ],
+      ],
+    })
+    try {
+      const [first] = renderInspections(registry, ['parent-agent'])
+      expect(first).toEqual({
+        inspection: {
+          _tag: 'Ready',
+          data: parent,
+          refreshing: false,
+          staleError: { kind: 'failed', message: 'Agent crashed' },
+        },
+        pending: false,
+      })
     } finally {
       registry.dispose()
     }

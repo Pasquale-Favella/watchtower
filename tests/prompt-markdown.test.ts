@@ -4,7 +4,7 @@ import {
   backspacePromptCodeFence,
   continuePromptCodeFence,
   indentPromptBlock,
-} from '@/renderer/features/workspace/prompt-markdown.js'
+} from '@/renderer/features/workspace/prompt/prompt-markdown.js'
 
 describe('workspace prompt Markdown editing', () => {
   it('opens fenced code blocks and keeps Enter inside the block', () => {

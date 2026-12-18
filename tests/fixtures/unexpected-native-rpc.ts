@@ -7,10 +7,13 @@ import { AcpRegistryRpcGroup } from '../../src/shared/rpc/acp-registry.js'
 import { CheckoutActionsRpcGroup } from '../../src/shared/rpc/checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from '../../src/shared/rpc/checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from '../../src/shared/rpc/checkout-navigation.js'
+import { ConversationForkRpcGroup } from '../../src/shared/rpc/conversation-forks.js'
+import { ExternalEditorsRpcGroup } from '../../src/shared/rpc/external-editors.js'
 import { HarnessAuthRpcGroup } from '../../src/shared/rpc/harness-auth.js'
 import { HarnessInstallRpcGroup } from '../../src/shared/rpc/harness-install.js'
 import { HarnessMaintenanceRpcGroup } from '../../src/shared/rpc/harness-maintenance.js'
 import { HarnessSettingsRpcGroup } from '../../src/shared/rpc/harness-settings.js'
+import { LedgerRpcGroup } from '../../src/shared/rpc/ledger.js'
 import { ShellRpcGroup } from '../../src/shared/rpc/shell.js'
 import { SourceControlRpcGroup } from '../../src/shared/rpc/source-control.js'
 import { TerminalRpcGroup } from '../../src/shared/rpc/terminal.js'
@@ -39,6 +42,13 @@ export const unexpectedCheckoutInspectionHandlers = CheckoutInspectionRpcGroup.t
   'checkout:listEntries': unexpected,
   'checkout:readFile': unexpected,
   'checkout:writeFile': unexpected,
+})
+
+/** The ledger reads as ready and is never rebuilt or revealed in a data-query test. */
+export const unexpectedLedgerHandlers = LedgerRpcGroup.toLayer({
+  'ledger:status': () => Stream.concat(Stream.make({ _tag: 'ready' } as const), Stream.never),
+  'ledger:rebuild': unexpected,
+  'ledger:reveal': unexpected,
 })
 
 export const unexpectedSourceControlHandlers = SourceControlRpcGroup.toLayer({
@@ -94,6 +104,10 @@ const unexpectedCheckoutNavigationHandlers = CheckoutNavigationRpcGroup.toLayer(
   'checkout:openFile': unexpected,
   'checkout:revealFile': unexpected,
   'checkout:downloadFile': unexpected,
+})
+
+const unexpectedExternalEditorsHandlers = ExternalEditorsRpcGroup.toLayer({
+  'editors:list': unexpected,
 })
 
 const unexpectedCheckoutActionsRpcGroupHandlers = CheckoutActionsRpcGroup.toLayer({
@@ -154,6 +168,11 @@ const unexpectedWorkspaceSideChatRpcGroupHandlers = WorkspaceSideChatRpcGroup.to
   'sideChat:delete': unexpected,
 })
 
+const unexpectedConversationForkRpcGroupHandlers = ConversationForkRpcGroup.toLayer({
+  'conversationFork:create': unexpected,
+  'conversationFork:links': unexpected,
+})
+
 const unexpectedWorkspaceDelegationRpcGroupHandlers = WorkspaceDelegationRpcGroup.toLayer({
   'delegation:list': unexpected,
   'delegation:get': unexpected,
@@ -162,11 +181,13 @@ const unexpectedWorkspaceDelegationRpcGroupHandlers = WorkspaceDelegationRpcGrou
 
 export const unexpectedWorkspacePanelHandlers = Layer.mergeAll(
   unexpectedCheckoutNavigationHandlers,
+  unexpectedExternalEditorsHandlers,
   unexpectedCheckoutActionsRpcGroupHandlers,
   unexpectedWorkspacePreviewRpcGroupHandlers,
   unexpectedWorkspaceDeviceRpcGroupHandlers,
   unexpectedWorkspacePullRequestRpcGroupHandlers,
   unexpectedWorkspaceSideChatRpcGroupHandlers,
+  unexpectedConversationForkRpcGroupHandlers,
   unexpectedWorkspaceDelegationRpcGroupHandlers,
 )
 
@@ -244,4 +265,5 @@ export const unexpectedNativeHandlers = Layer.mergeAll(
   unexpectedTerminalHandlers,
   unexpectedWorkspacePanelHandlers,
   unexpectedHarnessHandlers,
+  unexpectedLedgerHandlers,
 )

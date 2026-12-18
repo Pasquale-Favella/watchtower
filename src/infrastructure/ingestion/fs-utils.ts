@@ -1,15 +1,16 @@
 import { basename } from 'node:path'
 
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { createReadStream, readFileSync, statSync } from 'fs'
 import { readFile, stat } from 'fs/promises'
 
+import { AppConfig } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor } from '@/infrastructure/config/environment.js'
 import { logFileName, queueLogRecord } from '@/infrastructure/ingestion/file-errors.js'
-import { throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
 
 // Hard cap well below V8's 512 MB string limit. Callers that need line-by-line
 // processing should use readSessionLinesStream(), which avoids materializing the
@@ -27,17 +28,25 @@ export const MAX_STREAM_SESSION_FILE_BYTES = 4 * 1024 * 1024 * 1024
 
 /**
  * The one verbose-gate read in this module, through the `AppPaths` seam
- * (`overrideFor`, so an unthreaded caller reads the same `process.env` value it
- * always did). The `=== '1'` comparison is deliberately strict equality:
- * 'true' or 'yes' never enabled it, and that has not changed. Callers inside
- * this module call it with no argument, so they compile and behave as before.
+ * (`overrideFor`). The `=== '1'` comparison is deliberately strict equality:
+ * 'true' or 'yes' never enabled it, and that has not changed.
  */
-function verbose(paths?: AppPaths): boolean {
-  return overrideFor(paths, 'WATCHTOWER_VERBOSE') === '1'
+function verbose(paths: AppPaths | undefined): boolean {
+  return paths !== undefined && overrideFor(paths, 'WATCHTOWER_VERBOSE') === '1'
 }
 
-function warn(msg: string): void {
-  if (verbose()) process.stderr.write(`watchtower: ${msg}\n`)
+/**
+ * The record the Effect readers gate on: the running fiber's `AppConfig.paths`.
+ * Optional on purpose — these readers are shared by every provider's parse and
+ * a diagnostic must not add a service requirement to all of them — so a fiber
+ * with no `AppConfig` (a direct helper call outside a scan) logs nothing.
+ */
+const diagnosticPaths: Effect.Effect<AppPaths | undefined> = Effect.map(Effect.serviceOption(AppConfig), config =>
+  Option.isSome(config) ? config.value.paths : undefined,
+)
+
+function warn(paths: AppPaths | undefined, msg: string): void {
+  if (verbose(paths)) process.stderr.write(`watchtower: ${msg}\n`)
 }
 
 /** Basename a path for verbose diagnostics — absolute paths embed usernames
@@ -61,55 +70,49 @@ function notice(filePath: string, code: string): void {
 export const readSessionFileEffect = Effect.fn('readSessionFile')(function* (
   filePath: string,
   encoding: BufferEncoding = 'utf-8',
-  options: { readonly signal?: AbortSignal } = {},
 ): Effect.fn.Return<string | null, Error> {
-  const checkAbort = Effect.try({ try: () => throwIfScanAborted(options.signal), catch: toError })
-  yield* checkAbort
+  const paths = yield* diagnosticPaths
   const statResult = yield* Effect.uninterruptible(
     Effect.result(Effect.tryPromise({ try: () => stat(filePath), catch: toError })),
   )
-  yield* checkAbort
   if (Result.isFailure(statResult)) {
-    warn(`stat failed for ${shortPath(filePath)}: ${errorCode(statResult.failure)}`)
+    warn(paths, `stat failed for ${shortPath(filePath)}: ${errorCode(statResult.failure)}`)
     return null
   }
   const size = statResult.success.size
   if (size > MAX_SESSION_FILE_BYTES) {
-    warn(`skipped oversize file ${shortPath(filePath)} (${size} bytes > cap ${MAX_SESSION_FILE_BYTES})`)
+    warn(paths, `skipped oversize file ${shortPath(filePath)} (${size} bytes > cap ${MAX_SESSION_FILE_BYTES})`)
     return null
   }
 
   const readResult = yield* Effect.uninterruptible(
-    Effect.result(
-      Effect.tryPromise({ try: () => readFile(filePath, { encoding, signal: options.signal }), catch: toError }),
-    ),
+    Effect.result(Effect.tryPromise({ try: () => readFile(filePath, { encoding }), catch: toError })),
   )
-  yield* checkAbort
   if (Result.isFailure(readResult)) {
-    warn(`read failed for ${shortPath(filePath)}: ${errorCode(readResult.failure)}`)
+    warn(paths, `read failed for ${shortPath(filePath)}: ${errorCode(readResult.failure)}`)
     return null
   }
   return readResult.success
 })
 
-export function readSessionFileSync(filePath: string): string | null {
+export function readSessionFileSync(filePath: string, paths: AppPaths): string | null {
   let size: number
   try {
     size = statSync(filePath).size
   } catch (err) {
-    warn(`stat failed for ${shortPath(filePath)}: ${(err as NodeJS.ErrnoException).code ?? 'unknown'}`)
+    warn(paths, `stat failed for ${shortPath(filePath)}: ${(err as NodeJS.ErrnoException).code ?? 'unknown'}`)
     return null
   }
 
   if (size > MAX_SESSION_FILE_BYTES) {
-    warn(`skipped oversize file ${shortPath(filePath)} (${size} bytes > cap ${MAX_SESSION_FILE_BYTES})`)
+    warn(paths, `skipped oversize file ${shortPath(filePath)} (${size} bytes > cap ${MAX_SESSION_FILE_BYTES})`)
     return null
   }
 
   try {
     return readFileSync(filePath, 'utf-8')
   } catch (err) {
-    warn(`read failed for ${shortPath(filePath)}: ${(err as NodeJS.ErrnoException).code ?? 'unknown'}`)
+    warn(paths, `read failed for ${shortPath(filePath)}: ${(err as NodeJS.ErrnoException).code ?? 'unknown'}`)
     return null
   }
 }
@@ -128,7 +131,6 @@ type ReadSessionLinesOptions = {
   maxBytes?: number
   preserveEmptyLines?: boolean
   readFailure?: 'fail'
-  signal?: AbortSignal
 }
 
 /**
@@ -144,22 +146,18 @@ export function readSessionLinesStream(
 ): Stream.Stream<SessionLine, Error> {
   const scoped = Stream.unwrap(
     Effect.gen(function* () {
-      yield* Effect.try({ try: () => throwIfScanAborted(options.signal), catch: toError })
+      const paths = yield* diagnosticPaths
       const maxBytes = options.maxBytes ?? MAX_STREAM_SESSION_FILE_BYTES
       if (maxBytes !== Infinity) {
         const statResult = yield* Effect.uninterruptible(
           Effect.result(Effect.tryPromise({ try: () => stat(filePath), catch: toError })),
         )
         if (Result.isFailure(statResult)) {
-          if (options.signal?.aborted) {
-            yield* Effect.try({ try: () => throwIfScanAborted(options.signal), catch: toError })
-          }
-          warn(`stat failed for ${shortPath(filePath)}: ${errorCode(statResult.failure)}`)
+          warn(paths, `stat failed for ${shortPath(filePath)}: ${errorCode(statResult.failure)}`)
           if (options.readFailure === 'fail') return yield* new SessionLineReadError({ cause: statResult.failure })
           return Stream.empty
         }
         const size = statResult.success.size
-        yield* Effect.try({ try: () => throwIfScanAborted(options.signal), catch: toError })
 
         if (size > maxBytes) {
           notice(filePath, 'oversize')
@@ -173,9 +171,8 @@ export function readSessionLinesStream(
             (() => {
               const stream = createReadStream(filePath, {
                 ...(options.startByteOffset !== undefined ? { start: options.startByteOffset } : {}),
-                ...(options.signal ? { signal: options.signal } : {}),
               })
-              const iterator = splitNativeSessionLines(stream, filePath, shouldSkipHead, options)[
+              const iterator = splitNativeSessionLines(stream, filePath, shouldSkipHead, options, paths)[
                 Symbol.asyncIterator
               ]()
               return { stream, iterator }
@@ -217,6 +214,7 @@ async function* splitNativeSessionLines(
   filePath: string,
   shouldSkipHead: ((head: string) => boolean) | undefined,
   options: ReadSessionLinesOptions,
+  paths: AppPaths | undefined,
 ): AsyncGenerator<SessionLine> {
   const SKIP_HEAD = 2048
   const largeLineThreshold = options.largeLineThresholdBytes ?? LARGE_STREAM_LINE_BYTES
@@ -233,11 +231,9 @@ async function* splitNativeSessionLines(
 
   try {
     for await (const raw of stream) {
-      throwIfScanAborted(options.signal)
       const chunk = raw as Buffer
       let pos = 0
       while (pos < chunk.length) {
-        throwIfScanAborted(options.signal)
         const nl = chunk.indexOf(0x0a, pos)
         if (skipping) {
           if (nl === -1) pos = chunk.length
@@ -290,7 +286,6 @@ async function* splitNativeSessionLines(
       }
       chunkBase += chunk.length
     }
-    throwIfScanAborted(options.signal)
     if (!skipping && len > 0) {
       const buf = parts.length === 1 ? parts[0]! : Buffer.concat(parts, len)
       const lineLen = len
@@ -300,8 +295,7 @@ async function* splitNativeSessionLines(
       } else yield formatLine(buf, lineLen)
     }
   } catch (error) {
-    throwIfScanAborted(options.signal)
-    warn(`stream read failed for ${shortPath(filePath)}: ${errorCode(error)}`)
+    warn(paths, `stream read failed for ${shortPath(filePath)}: ${errorCode(error)}`)
     if (options.readFailure === 'fail') throw new SessionLineReadError({ cause: error })
   }
 }

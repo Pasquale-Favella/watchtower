@@ -1,10 +1,10 @@
 import { ChevronRightIcon, FileMinusIcon, FilePenLineIcon, FilePlusIcon } from 'lucide-react'
 
-import { withOccurrenceKeys } from '@/renderer/components/occurrence-keys'
+import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { useTimelineRoutes } from './timeline-routes.js'
 import { ToolOutputPanel } from './ToolOutputPanel.js'

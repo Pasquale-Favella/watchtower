@@ -3,8 +3,10 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
+import * as Config from 'effect/Config'
 import * as Schema from 'effect/Schema'
 
+import { optionalEnvString } from '@/infrastructure/config/environment.js'
 import { type AgentPromptCatalog, agentPromptCatalogSchema } from '@/shared/schemas/execution.js'
 import { PROMPT_CONTEXT_SEARCH_MAX_RESULTS, type PromptContextSearchResult } from '@/shared/schemas/prompt-context.js'
 import {
@@ -16,6 +18,28 @@ import {
 } from '@/shared/search-ranking.js'
 
 import { parseSkillFrontmatter } from './skill-frontmatter.js'
+
+const decodeAgentPromptCatalog = Schema.decodeUnknownSync(agentPromptCatalogSchema)
+
+const decodePluginManifest = Schema.decodeUnknownSync(
+  Schema.Struct({
+    name: Schema.optional(Schema.NonEmptyString),
+    skills: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+  }),
+)
+
+const decodeUnknownOptionStructScopeLiteralsInstallPathNonEmptyStringProjectPathOptionalNonEmptyString =
+  Schema.decodeUnknownOption(
+    Schema.Struct({
+      scope: Schema.Literals(['user', 'project', 'local', 'managed']),
+      installPath: Schema.NonEmptyString,
+      projectPath: Schema.optional(Schema.NonEmptyString),
+    }),
+  )
+
+const decodeInstalledPlugins = Schema.decodeUnknownSync(
+  Schema.Struct({ plugins: Schema.Record(Schema.String, Schema.Array(Schema.Unknown)) }),
+)
 
 function isMissingPath(cause: unknown): boolean {
   return cause instanceof Error && 'code' in cause && (cause.code === 'ENOENT' || cause.code === 'ENOTDIR')
@@ -112,25 +136,43 @@ const claudeSettingsSchema = Schema.Struct({
   skillOverrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 })
+const decodeClaudeSettings = Schema.decodeUnknownSync(claudeSettingsSchema)
 
 async function readSettings(path: string): Promise<ClaudeSettings | undefined> {
   const contents = await readText(path)
   if (contents === undefined) return undefined
-  return Schema.decodeUnknownSync(claudeSettingsSchema)(parseLenientJson(contents))
+  return decodeClaudeSettings(parseLenientJson(contents))
 }
 
-function managedSettingsPath(): string | undefined {
+/** The environment Claude Code itself reads to find its configuration, as raw values. */
+export interface ClaudeCatalogEnvironment {
+  readonly configDirectory: string | undefined
+  readonly pluginCacheDirectory: string | undefined
+  readonly programData: string | undefined
+}
+
+export const claudeCatalogEnvironmentConfig: Config.Config<ClaudeCatalogEnvironment> = Config.all({
+  configDirectory: optionalEnvString('CLAUDE_CONFIG_DIR'),
+  pluginCacheDirectory: optionalEnvString('CLAUDE_CODE_PLUGIN_CACHE_DIR'),
+  programData: optionalEnvString('PROGRAMDATA'),
+})
+
+function managedSettingsPath(environment: ClaudeCatalogEnvironment): string | undefined {
   if (process.platform === 'darwin') return '/Library/Application Support/ClaudeCode/managed-settings.json'
   if (process.platform === 'win32') {
-    const programData = process.env.PROGRAMDATA?.trim()
+    const programData = environment.programData?.trim()
     return programData ? join(programData, 'ClaudeCode', 'managed-settings.json') : undefined
   }
   return '/etc/claude-code/managed-settings.json'
 }
 
-async function claudeSettings(cwd: string, configDirectory: string): Promise<ClaudeSettings> {
+async function claudeSettings(
+  cwd: string,
+  configDirectory: string,
+  environment: ClaudeCatalogEnvironment,
+): Promise<ClaudeSettings> {
   const settings: ClaudeSettings[] = []
-  const managedPath = managedSettingsPath()
+  const managedPath = managedSettingsPath(environment)
   const paths = [
     join(configDirectory, 'settings.json'),
     join(cwd, '.claude', 'settings.json'),
@@ -154,28 +196,22 @@ async function pluginSkillEntries(
   cwd: string,
   configDirectory: string,
   enabledPlugins: Readonly<Record<string, unknown>>,
+  environment: ClaudeCatalogEnvironment,
 ): Promise<AgentPromptCatalog['skills'][number][]> {
-  const configuredPluginDirectory = process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR?.trim()
+  const configuredPluginDirectory = environment.pluginCacheDirectory?.trim()
   const pluginDirectory = configuredPluginDirectory
     ? resolve(cwd, configuredPluginDirectory.replace(/^~(?=$|[\\/])/, homedir()))
     : join(configDirectory, 'plugins')
   const registryPath = join(pluginDirectory, 'installed_plugins.json')
   const contents = await readText(registryPath)
   if (contents === undefined) return []
-  const registry = Schema.decodeUnknownSync(
-    Schema.Struct({ plugins: Schema.Record(Schema.String, Schema.Array(Schema.Unknown)) }),
-  )(JSON.parse(contents))
+  const registry = decodeInstalledPlugins(JSON.parse(contents))
   const skills: AgentPromptCatalog['skills'][number][] = []
   for (const [pluginId, records] of Object.entries(registry.plugins).sort(([a], [b]) => a.localeCompare(b))) {
     if (enabledPlugins[pluginId] !== true) continue
     for (const record of records) {
-      const parsed = Schema.decodeUnknownOption(
-        Schema.Struct({
-          scope: Schema.Literals(['user', 'project', 'local', 'managed']),
-          installPath: Schema.NonEmptyString,
-          projectPath: Schema.optional(Schema.NonEmptyString),
-        }),
-      )(record)
+      const parsed =
+        decodeUnknownOptionStructScopeLiteralsInstallPathNonEmptyStringProjectPathOptionalNonEmptyString(record)
       if (parsed._tag === 'None') continue
       const install = parsed.value
       if (
@@ -186,14 +222,7 @@ async function pluginSkillEntries(
         continue
       const installPath = resolve(cwd, install.installPath)
       const manifestText = await readText(join(installPath, '.claude-plugin', 'plugin.json'))
-      const manifest = manifestText
-        ? Schema.decodeUnknownSync(
-            Schema.Struct({
-              name: Schema.optional(Schema.NonEmptyString),
-              skills: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
-            }),
-          )(JSON.parse(manifestText))
-        : undefined
+      const manifest = manifestText ? decodePluginManifest(JSON.parse(manifestText)) : undefined
       const prefix = manifest?.name ?? pluginId.split('@')[0] ?? basename(installPath)
       const defaultRoot = join(installPath, 'skills')
       const roots: string[] = []
@@ -263,23 +292,26 @@ function dedupeCommands(
 export function normalizeAgentPromptCatalog(catalog: AgentPromptCatalog): AgentPromptCatalog {
   const skills = dedupeSkills(catalog.skills)
   const commands = dedupeCommands(catalog.commands, skills)
-  return Schema.decodeUnknownSync(agentPromptCatalogSchema)({
+  return decodeAgentPromptCatalog({
     skills,
     skillsComplete: catalog.skillsComplete,
     commands,
   })
 }
 
-export async function discoverClaudePromptCatalog(cwd: string): Promise<AgentPromptCatalog> {
+export async function discoverClaudePromptCatalog(
+  cwd: string,
+  environment: ClaudeCatalogEnvironment,
+): Promise<AgentPromptCatalog> {
   const home = homedir()
-  const configuredDirectory = process.env.CLAUDE_CONFIG_DIR?.trim()
+  const configuredDirectory = environment.configDirectory?.trim()
   const configDirectory = configuredDirectory ? resolve(cwd, configuredDirectory) : join(home, '.claude')
-  const settings = await claudeSettings(cwd, configDirectory)
+  const settings = await claudeSettings(cwd, configDirectory, environment)
   const skillCandidates: AgentPromptCatalog['skills'][number][] = []
   for (const root of [join(configDirectory, 'skills'), join(cwd, '.claude', 'skills')]) {
     skillCandidates.push(...(await skillEntries(root)))
   }
-  skillCandidates.push(...(await pluginSkillEntries(cwd, configDirectory, settings.enabledPlugins ?? {})))
+  skillCandidates.push(...(await pluginSkillEntries(cwd, configDirectory, settings.enabledPlugins ?? {}, environment)))
   const skills = uniqueSkills(
     skillCandidates.map(skill => ({
       ...skill,
@@ -287,7 +319,7 @@ export async function discoverClaudePromptCatalog(cwd: string): Promise<AgentPro
     })),
   )
 
-  return Schema.decodeUnknownSync(agentPromptCatalogSchema)({
+  return decodeAgentPromptCatalog({
     skills: skills.slice(0, 512),
     skillsComplete: true,
     commands: [],

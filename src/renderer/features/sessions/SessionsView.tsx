@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react'
 
-import { navigateToSession } from '@/renderer/app/navigation'
+import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
+import { type SegOption, SegTabs } from '@/renderer/components/blocks/SegTabs'
+import { LoadingRegion, SkeletonRows } from '@/renderer/components/blocks/skeletons'
+import { Skeleton } from '@/renderer/components/ui/skeleton'
 import type { SessionRow } from '@/renderer/features/sessions/drilldown'
 import {
   filterSessions,
@@ -10,14 +13,12 @@ import {
   summarizeSessions,
 } from '@/renderer/features/sessions/sessions-lib'
 import { useSessionsStore } from '@/renderer/features/sessions/use-sessions-store'
-import { QueryErrorNotice } from '@/renderer/components/QueryErrorNotice'
-import { type SegOption, SegTabs } from '@/renderer/components/SegTabs'
-import { LoadingRegion, SkeletonRows } from '@/renderer/components/skeletons'
-import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { motionClass } from '@/renderer/shared/lib/motion'
-import { providerOptionsFromDetected } from '@/renderer/shared/lib/shell'
-import { useCurrencyFormatter } from '@/renderer/shared/lib/use-currency-formatter'
-import { cn } from '@/renderer/shared/lib/utils'
+import { motionClass } from '@/renderer/platform/lib/motion'
+import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+import { remoteData } from '@/renderer/platform/lib/remote'
+import { cn } from '@/renderer/platform/lib/utils'
+import { navigateToSession } from '@/renderer/platform/navigation'
 
 const SORT_OPTIONS: SegOption[] = [
   { value: 'cost', label: 'Cost' },
@@ -110,12 +111,12 @@ function SessionListRow({ row, onOpen }: { row: SessionRow; onOpen: (sessionId: 
 
 export function SessionsView(): React.JSX.Element {
   const { formatUsd } = useCurrencyFormatter()
-  const { data: rows, error, provider, setProvider, detectedProviders } = useSessionsStore()
+  const { sessions, provider, setProvider, detectedProviders } = useSessionsStore()
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SessionSort>('cost')
   const [grouped, setGrouped] = useState(true)
 
-  const filtered = useMemo(() => filterSessions(rows ?? [], query), [rows, query])
+  const filtered = useMemo(() => filterSessions(remoteData(sessions) ?? [], query), [sessions, query])
   const summary = useMemo(() => summarizeSessions(filtered), [filtered])
   const groups = useMemo(() => (grouped ? groupSessionsByProvider(filtered, sort) : []), [filtered, sort, grouped])
   const flat = useMemo(() => (grouped ? [] : sortSessions(filtered, sort)), [filtered, sort, grouped])
@@ -125,14 +126,13 @@ export function SessionsView(): React.JSX.Element {
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
       {providerOptions.length > 1 && (
         <div className="flex justify-center">
-          <SegTabs options={providerOptions} value={provider} onChange={setProvider} />
+          <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         </div>
       )}
 
-      {rows === null ? (
-        error ? (
-          <QueryErrorNotice error={error} hasData={false} />
-        ) : (
+      <RemoteBoundary
+        remote={sessions}
+        loading={
           <LoadingRegion label="Loading sessions…" className="border-border bg-card overflow-hidden rounded-lg border">
             <div className="border-border flex flex-wrap items-center gap-2.5 border-b px-3.5 py-3">
               <Skeleton className="h-[25px] w-full max-w-xs rounded-md" />
@@ -141,80 +141,85 @@ export function SessionsView(): React.JSX.Element {
             </div>
             <SkeletonRows rows={8} className="px-3.5" />
           </LoadingRegion>
-        )
-      ) : rows.length === 0 ? (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <div className="border-border bg-card text-muted-foreground rounded-lg border px-3.5 py-6 text-[12px]">
-            No sessions in this range yet.
-          </div>
-        </>
-      ) : (
-        <>
-          <QueryErrorNotice error={error} hasData />
-          <div className="flex flex-wrap items-center gap-2.5">
-            <input
-              aria-label="Search sessions"
-              placeholder="Search project, model, or id…"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              className="border-border bg-card text-foreground placeholder:text-muted-foreground focus:border-brand h-[25px] w-full max-w-xs rounded-md border px-2 text-[11px] outline-none"
-            />
-            <SegTabs options={SORT_OPTIONS} value={sort} onChange={value => setSort(value as SessionSort)} />
-            <button
-              type="button"
-              aria-pressed={grouped}
-              onClick={() => setGrouped(v => !v)}
-              className={cn(
-                'rounded-md border px-2.5 py-[3px] text-[11px] transition-colors',
-                grouped
-                  ? 'border-brand bg-card text-foreground font-medium'
-                  : 'border-border text-muted-foreground hover:text-foreground',
-              )}
-            >
-              Group by provider
-            </button>
-          </div>
-
-          <div className="text-muted-foreground text-[11px]">
-            {summary.count.toLocaleString('en-US')} {summary.count === 1 ? 'session' : 'sessions'} ·{' '}
-            {formatUsd(summary.costUSD)} · {formatCompact(summary.tokens)} tokens
-          </div>
-
-          {filtered.length === 0 ? (
-            <div className="border-border bg-card rounded-lg border px-3.5 py-6 text-center">
-              <p className="text-muted-foreground text-[12px]">No sessions match “{query}”.</p>
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="text-brand-text mt-2 text-[11px] font-medium hover:underline"
-              >
-                Clear search
-              </button>
+        }
+      >
+        {rows =>
+          rows.length === 0 ? (
+            <div className="border-border bg-card text-muted-foreground rounded-lg border px-3.5 py-6 text-[12px]">
+              No sessions in this range yet.
             </div>
           ) : (
-            <div className="border-border bg-card overflow-hidden rounded-lg border">
-              <ColumnHeaders />
-              {grouped
-                ? groups.map(group => (
-                    <div key={group.provider}>
-                      <div className="border-border bg-muted/30 text-muted-foreground flex items-center gap-2 border-t px-3 py-1 text-[11px]">
-                        <span className="text-foreground font-medium">{titleCase(group.provider)}</span>
-                        <span>
-                          {group.count} {group.count === 1 ? 'session' : 'sessions'}
-                        </span>
-                        <span className="ml-auto font-mono tabular-nums">{formatUsd(group.cost)}</span>
-                      </div>
-                      {group.rows.map(row => (
-                        <SessionListRow key={row.sessionId} row={row} onOpen={navigateToSession} />
-                      ))}
-                    </div>
-                  ))
-                : flat.map(row => <SessionListRow key={row.sessionId} row={row} onOpen={navigateToSession} />)}
-            </div>
-          )}
-        </>
-      )}
+            <>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  aria-label="Search sessions"
+                  placeholder="Search project, model, or id…"
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  className="border-border bg-card text-foreground placeholder:text-muted-foreground focus:border-brand h-[25px] w-full max-w-xs rounded-md border px-2 text-[11px] outline-none"
+                />
+                <SegTabs
+                  aria-label="Sort"
+                  options={SORT_OPTIONS}
+                  value={sort}
+                  onChange={value => setSort(value as SessionSort)}
+                />
+                <button
+                  type="button"
+                  aria-pressed={grouped}
+                  onClick={() => setGrouped(v => !v)}
+                  className={cn(
+                    'rounded-md border px-2.5 py-[3px] text-[11px] transition-colors',
+                    grouped
+                      ? 'border-brand bg-card text-foreground font-medium'
+                      : 'border-border text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Group by provider
+                </button>
+              </div>
+
+              <div className="text-muted-foreground text-[11px]">
+                {summary.count.toLocaleString('en-US')} {summary.count === 1 ? 'session' : 'sessions'} ·{' '}
+                {formatUsd(summary.costUSD)} · {formatCompact(summary.tokens)} tokens
+              </div>
+
+              {filtered.length === 0 ? (
+                <div className="border-border bg-card rounded-lg border px-3.5 py-6 text-center">
+                  <p className="text-muted-foreground text-[12px]">No sessions match “{query}”.</p>
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    className="text-brand-text mt-2 text-[11px] font-medium hover:underline"
+                  >
+                    Clear search
+                  </button>
+                </div>
+              ) : (
+                <div className="border-border bg-card overflow-hidden rounded-lg border">
+                  <ColumnHeaders />
+                  {grouped
+                    ? groups.map(group => (
+                        <div key={group.provider}>
+                          <div className="border-border bg-muted/30 text-muted-foreground flex items-center gap-2 border-t px-3 py-1 text-[11px]">
+                            <span className="text-foreground font-medium">{titleCase(group.provider)}</span>
+                            <span>
+                              {group.count} {group.count === 1 ? 'session' : 'sessions'}
+                            </span>
+                            <span className="ml-auto font-mono tabular-nums">{formatUsd(group.cost)}</span>
+                          </div>
+                          {group.rows.map(row => (
+                            <SessionListRow key={row.sessionId} row={row} onOpen={navigateToSession} />
+                          ))}
+                        </div>
+                      ))
+                    : flat.map(row => <SessionListRow key={row.sessionId} row={row} onOpen={navigateToSession} />)}
+                </div>
+              )}
+            </>
+          )
+        }
+      </RemoteBoundary>
     </div>
   )
 }

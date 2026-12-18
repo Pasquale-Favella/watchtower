@@ -15,7 +15,7 @@ import {
   WorkspaceWorkerStoreLive,
   type WorkspaceWorkerStoreOptions,
 } from '@/platform/electron/workers/workspace/client.js'
-import { WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
+import { WORKSPACE_DATABASE_DAMAGED, WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
 
 const UNAVAILABLE = 'Workspace storage is unavailable.'
 const CLEANUP_FAILED = 'Workspace worker cleanup did not complete.'
@@ -31,6 +31,8 @@ export interface WorkspaceWorkerSupervisorOptions extends WorkspaceWorkerStoreOp
 export interface WorkspaceWorkerSupervisorStatus {
   readonly state: 'starting' | 'ready' | 'replacing' | 'unavailable' | 'stopped'
   readonly lastFailure: string | null
+  /** Set when the worker could not open the store because its file is damaged. Opening is not retried then. */
+  readonly damaged?: true
 }
 
 export class WorkspaceWorkerSupervisor extends Context.Service<
@@ -52,6 +54,21 @@ interface Generation {
 
 const unavailable = (): WorkspaceStoreError =>
   new WorkspaceStoreError({ code: 'database-unavailable', message: UNAVAILABLE })
+
+const damagedStore = (): WorkspaceStoreError =>
+  new WorkspaceStoreError({ code: 'database-damaged', message: WORKSPACE_DATABASE_DAMAGED })
+
+/** The worker reported a damaged store file: a new worker would fail the same way, so it is never retried. */
+const isDamaged = (cause: Cause.Cause<unknown>): boolean => {
+  const error = Cause.findErrorOption(cause)
+  return error._tag === 'Some' && error.value instanceof WorkspaceStoreError && error.value.code === 'database-damaged'
+}
+
+const damagedStatus: WorkspaceWorkerSupervisorStatus = {
+  state: 'unavailable',
+  lastFailure: WORKSPACE_DATABASE_DAMAGED,
+  damaged: true,
+}
 
 export const WorkspaceWorkerSupervisorLive = (options: WorkspaceWorkerSupervisorOptions) =>
   Layer.effect(
@@ -199,10 +216,12 @@ export const WorkspaceWorkerSupervisorLive = (options: WorkspaceWorkerSupervisor
             yield* closeGeneration(current)
             current = undefined
           }
-          yield* SubscriptionRef.set(status, {
-            state: 'unavailable',
-            lastFailure: cleanupFailureCause ? CLEANUP_FAILED : UNAVAILABLE,
-          })
+          yield* SubscriptionRef.set(
+            status,
+            !cleanupFailureCause && isDamaged(opened.cause)
+              ? damagedStatus
+              : { state: 'unavailable' as const, lastFailure: cleanupFailureCause ? CLEANUP_FAILED : UNAVAILABLE },
+          )
         }
       }
 
@@ -212,8 +231,9 @@ export const WorkspaceWorkerSupervisorLive = (options: WorkspaceWorkerSupervisor
           return (...args: ReadonlyArray<unknown>) =>
             Effect.suspend(() => {
               const generation = current
-              if (stopping || SubscriptionRef.getUnsafe(status).state !== 'ready' || !generation?.store)
-                return Effect.fail(unavailable())
+              const state = SubscriptionRef.getUnsafe(status)
+              if (stopping || state.state !== 'ready' || !generation?.store)
+                return Effect.fail(!stopping && state.damaged ? damagedStore() : unavailable())
               const operation: unknown = Reflect.get(generation.store, key)
               if (typeof operation !== 'function')
                 return Effect.fail(
@@ -271,6 +291,10 @@ export const WorkspaceWorkerSupervisorLive = (options: WorkspaceWorkerSupervisor
                   }
                 }
                 current = undefined
+                if (isDamaged(replacement.cause)) {
+                  yield* SubscriptionRef.set(status, damagedStatus)
+                  return
+                }
               }
             }
           }),

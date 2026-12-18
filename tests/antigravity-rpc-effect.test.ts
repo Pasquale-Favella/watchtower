@@ -2,7 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import * as Cause from 'effect/Cause'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
+import * as Stream from 'effect/Stream'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   calls: [] as Array<{ command: string; args: string[] }>,
@@ -21,6 +28,9 @@ const state = vi.hoisted(() => ({
   processKill: vi.fn(),
   agentOptions: [] as Array<{ rejectUnauthorized: boolean }>,
   oversizedCountdown: 0,
+  /** Called on each execFile and HTTPS request, so a test waits for the call instead of polling for it. */
+  onExec: undefined as (() => void) | undefined,
+  onRequest: undefined as (() => void) | undefined,
 }))
 
 vi.mock('child_process', async importOriginal => {
@@ -35,6 +45,7 @@ vi.mock('child_process', async importOriginal => {
     ) => {
       state.calls.push({ command, args })
       state.execTimeouts.push((_options as { timeout: number }).timeout)
+      state.onExec?.()
       if (state.hangNextExec) {
         state.hangNextExec = false
         const handlers = new Map<string, () => void>()
@@ -113,6 +124,7 @@ vi.mock('https', async importOriginal => {
     }
     req.destroy = recorded.destroy.mockImplementation(() => Emitter.prototype.destroy.call(req))
     state.requests.push(recorded)
+    state.onRequest?.()
     req.write = data => {
       body += data
       recorded.body = body
@@ -151,11 +163,35 @@ vi.mock('https', async importOriginal => {
 
 import type { SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { appConfigWithPaths, withAppPaths } from './support/app-config.js'
+import { describe, expect, it } from './support/effect.js'
 
 let createAntigravityProvider: typeof import('../src/infrastructure/provider-adapters/antigravity.js').createAntigravityProvider
 let extractAntigravityModelMap: typeof import('../src/infrastructure/provider-adapters/antigravity.js').extractAntigravityModelMap
 
+/** Forks the pull of the first parsed call; interrupting the fiber stops the scan. */
+function forkFirstParsedCall(parser: Parameters<typeof providerParserIterator>[0]) {
+  return Effect.forkChild(
+    Stream.runHead(
+      parser
+        .parseStream()
+        .pipe(Stream.provide(NodeFileSystem.layer), Stream.provide(appConfigWithPaths({ cacheDir: cacheDir() }))),
+    ),
+  )
+}
+
+/** Interrupts the scan fiber (which settles any in-flight native work) and asserts it ended interrupted. */
+const interruptScan = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Effect.gen(function* () {
+    yield* Fiber.interrupt(fiber)
+    const exit = yield* Fiber.await(fiber)
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+  })
+
 let root = ''
+/** This case's cache dir, handed to the provider as `AppConfig.paths.cacheDir`. */
+const cacheDir = (): string => join(root, 'cache')
+
 const source = (): SessionSource => ({
   path: join(root, '.gemini', 'antigravity-cli', 'conversations', 'rpc-effect.pb'),
   project: 'antigravity-cli',
@@ -165,8 +201,6 @@ const source = (): SessionSource => ({
 beforeEach(async () => {
   vi.resetModules()
   root = mkdtempSync(join(tmpdir(), 'watchtower-antigravity-rpc-effect-'))
-  const { initAppPaths } = await import('../src/infrastructure/config/environment.js')
-  initAppPaths({ cacheDir: join(root, 'cache') })
   ;({ createAntigravityProvider, extractAntigravityModelMap } =
     await import('../src/infrastructure/provider-adapters/antigravity.js'))
   const file = source().path
@@ -182,6 +216,8 @@ beforeEach(async () => {
   state.processKill.mockClear()
   state.agentOptions.length = 0
   state.oversizedCountdown = 0
+  state.onExec = undefined
+  state.onRequest = undefined
 })
 
 afterEach(() => {
@@ -212,26 +248,29 @@ describe('Antigravity RPC Effects', () => {
     ).toEqual({ 'gemini-3-pro': 'gemini-3-pro' })
   })
 
-  it('kills and settles process inspection when the parser signal aborts', async () => {
-    const controller = new AbortController()
-    const ideSource: SessionSource = {
-      ...source(),
-      path: join(root, '.gemini', 'antigravity-ide', 'conversations', 'rpc-effect-ide.pb'),
-    }
-    mkdirSync(join(root, '.gemini', 'antigravity-ide', 'conversations'), { recursive: true })
-    writeFileSync(ideSource.path, new Uint8Array())
-    state.hangNextExec = true
-    const pending = providerParserIterator(
-      createAntigravityProvider().createSessionParser(ideSource, new Set(), undefined, { signal: controller.signal }),
-    ).next()
-    while (state.calls.length === 0) await new Promise(resolve => setTimeout(resolve, 0))
-    controller.abort()
-    await expect(pending).rejects.toHaveProperty('name', 'ScanAbortedError')
-    expect(state.processKill).toHaveBeenCalledTimes(1)
-  })
+  it.effect('kills and settles process inspection when the parser fiber is interrupted', () =>
+    Effect.gen(function* () {
+      const ideSource: SessionSource = {
+        ...source(),
+        path: join(root, '.gemini', 'antigravity-ide', 'conversations', 'rpc-effect-ide.pb'),
+      }
+      mkdirSync(join(root, '.gemini', 'antigravity-ide', 'conversations'), { recursive: true })
+      writeFileSync(ideSource.path, new Uint8Array())
+      state.hangNextExec = true
+      const execStarted = yield* Deferred.make()
+      state.onExec = () => Deferred.doneUnsafe(execStarted, Effect.void)
+      const fiber = yield* forkFirstParsedCall(createAntigravityProvider().createSessionParser(ideSource, new Set()))
+      yield* Deferred.await(execStarted)
+      yield* interruptScan(fiber)
+      expect(state.processKill).toHaveBeenCalledTimes(1)
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
+  )
 
   it('resolves ephemeral ports after process inspection and applies the local RPC protocol', async () => {
-    const pending = providerParserIterator(createAntigravityProvider().createSessionParser(source(), new Set())).next()
+    const pending = providerParserIterator(
+      createAntigravityProvider().createSessionParser(source(), new Set()),
+      appConfigWithPaths({ cacheDir: cacheDir() }),
+    ).next()
     await pending
 
     expect(state.calls.map(call => call.command)).toEqual(
@@ -260,27 +299,33 @@ describe('Antigravity RPC Effects', () => {
     'accepts probe headers without waiting for or reading the unused response body',
     async () => {
       state.holdProbeBody = true
-      await providerParserIterator(createAntigravityProvider().createSessionParser(source(), new Set())).next()
+      await providerParserIterator(
+        createAntigravityProvider().createSessionParser(source(), new Set()),
+        appConfigWithPaths({ cacheDir: cacheDir() }),
+      ).next()
       expect(state.requests).toHaveLength(3)
       expect(state.requests[0]?.destroy).toHaveBeenCalledTimes(1)
     },
   )
 
-  it('destroys and settles an in-flight HTTPS request when the parser signal aborts', async () => {
-    const controller = new AbortController()
-    state.hangNextRequest = true
-    const pending = providerParserIterator(
-      createAntigravityProvider().createSessionParser(source(), new Set(), undefined, { signal: controller.signal }),
-    ).next()
-    while (state.requests.length === 0) await new Promise(resolve => setTimeout(resolve, 0))
-    controller.abort()
-    await expect(pending).rejects.toHaveProperty('name', 'ScanAbortedError')
-    expect(state.requests[0]?.destroy).toHaveBeenCalledTimes(1)
-  })
+  it.effect('destroys and settles an in-flight HTTPS request when the parser fiber is interrupted', () =>
+    Effect.gen(function* () {
+      state.hangNextRequest = true
+      const requested = yield* Deferred.make()
+      state.onRequest = () => Deferred.doneUnsafe(requested, Effect.void)
+      const fiber = yield* forkFirstParsedCall(createAntigravityProvider().createSessionParser(source(), new Set()))
+      yield* Deferred.await(requested)
+      yield* interruptScan(fiber)
+      expect(state.requests[0]?.destroy).toHaveBeenCalledTimes(1)
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
+  )
 
   it('falls back from an invalid model-map RPC response and continues to metadata', async () => {
     state.invalidJsonCountdown = process.platform === 'win32' ? 2 : 1
-    await providerParserIterator(createAntigravityProvider().createSessionParser(source(), new Set())).next()
+    await providerParserIterator(
+      createAntigravityProvider().createSessionParser(source(), new Set()),
+      appConfigWithPaths({ cacheDir: cacheDir() }),
+    ).next()
     expect(state.requests.map(request => request.path.endsWith('GetCascadeTrajectoryGeneratorMetadata'))).toEqual(
       process.platform === 'win32' ? [false, false, true] : [false, true],
     )
@@ -288,7 +333,10 @@ describe('Antigravity RPC Effects', () => {
 
   it('closes an oversized model-map response and continues with the empty fallback map', async () => {
     state.oversizedCountdown = process.platform === 'win32' ? 2 : 1
-    await providerParserIterator(createAntigravityProvider().createSessionParser(source(), new Set())).next()
+    await providerParserIterator(
+      createAntigravityProvider().createSessionParser(source(), new Set()),
+      appConfigWithPaths({ cacheDir: cacheDir() }),
+    ).next()
     expect(state.requests[process.platform === 'win32' ? 1 : 0]?.destroy).toHaveBeenCalledTimes(1)
     expect(state.requests.at(-1)?.path.endsWith('GetCascadeTrajectoryGeneratorMetadata')).toBe(true)
   })

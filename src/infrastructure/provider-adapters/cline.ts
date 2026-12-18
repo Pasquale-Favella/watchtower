@@ -45,9 +45,9 @@ function dedupeTaskCandidates(candidates: ClineTaskCandidate[]): SessionSource[]
 
 export function createClineProvider(overrideDirs?: string | string[]): Provider {
   const configuredDirs = normalizeOverrideDirs(overrideDirs)
-  const discoverEffect = (context?: ProviderScanContext) => {
+  const discoverEffect = () => {
     const baseDirs = configuredDirs ?? [getVSCodeGlobalStoragePath(EXTENSION_ID), getClineDataPath()]
-    return discoverClineTaskCandidatesInBaseDirsEffect(baseDirs, 'cline', 'Cline', context?.signal).pipe(
+    return discoverClineTaskCandidatesInBaseDirsEffect(baseDirs, 'cline', 'Cline').pipe(
       Effect.map(dedupeTaskCandidates),
     )
   }
@@ -64,8 +64,8 @@ export function createClineProvider(overrideDirs?: string | string[]): Provider 
       return rawTool
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext) {
-      return discoverEffect(context)
+    discoverSessionsEffect() {
+      return discoverEffect()
     },
 
     createSessionParser(

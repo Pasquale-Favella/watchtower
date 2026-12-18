@@ -32,12 +32,11 @@ describe('ledger scan application workflow', () => {
     const { runtime } = openLedgerFixture()
     const now = new Date('2026-10-09T08:00:00.000Z')
     const emit = vi.fn()
-    const control = { isAborted: () => false }
     const getReport = () => Effect.succeed([])
     vi.mocked(runScan).mockReturnValue(Effect.succeed(metadata))
 
     const result = await runtime.runPromise(
-      atTime(scanLedger({ provider: 'codex' }, emit, control), now).pipe(
+      atTime(scanLedger({ provider: 'codex' }, emit), now).pipe(
         Effect.provideService(GatewayReports, GatewayReports.of({ enabled: true, getReport })),
       ),
     )
@@ -46,7 +45,6 @@ describe('ledger scan application workflow', () => {
     expect(runScan).toHaveBeenCalledExactlyOnceWith(
       { range: { start: new Date(0), end: now }, provider: 'codex' },
       emit,
-      control,
       expect.any(Function),
       { gatewayEnabled: true, fetchGatewayReport: getReport },
     )
@@ -58,7 +56,7 @@ describe('ledger scan application workflow', () => {
     const reason = new ScanAbortedError({ message: 'scan aborted' })
     vi.mocked(runScan).mockReturnValue(Effect.fail(reason))
 
-    const result = await runtime.runPromiseExit(scanLedger(undefined, vi.fn(), { isAborted: () => false }))
+    const result = await runtime.runPromiseExit(scanLedger(undefined, vi.fn()))
 
     expect(Exit.isFailure(result)).toBe(true)
     if (Exit.isFailure(result)) {

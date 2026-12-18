@@ -7,16 +7,18 @@ import { readdir, readFile, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { basename, delimiter as pathDelimiter, join, resolve } from 'path'
 
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
 import { type AppPaths, overrideFor, platformFor } from '@/infrastructure/config/environment.js'
 import { reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
 import { getShortModelName } from '@/infrastructure/pricing/models.js'
-import { scanAbortError } from '@/core/ingestion/reconciliation/scan-control.js'
 import type {
   DiscoverableProvider,
   ProbeRoot,
   ProviderScanContext,
   SessionSource,
 } from '@/infrastructure/provider-adapters/types.js'
+
+const decodeString = Schema.decodeUnknownResult(Schema.String)
 
 export type ClaudeConfigSource = {
   id: string
@@ -72,13 +74,17 @@ const claudeConfigSchema = Schema.Struct({
   claudeConfigDirs: writable(Schema.optional(Schema.mutable(Schema.Array(Schema.Unknown)))),
 })
 const claudeConfigJsonSchema = Schema.fromJsonString(claudeConfigSchema)
+const decodeClaudeConfigJson = Schema.decodeUnknownEffect(claudeConfigJsonSchema)
 const coworkSpacesContainerSchema = Schema.Struct({ spaces: writable(Schema.mutable(Schema.Array(Schema.Unknown))) })
+const decodeCoworkSpacesContainerJson = Schema.decodeUnknownEffect(Schema.fromJsonString(coworkSpacesContainerSchema))
 const coworkSpaceSchema = Schema.Struct({ id: writable(Schema.String), name: writable(Schema.String) })
+const decodeCoworkSpace = Schema.decodeUnknownEffect(coworkSpaceSchema)
 const coworkSessionSchema = Schema.Struct({
   spaceId: writable(Schema.optional(Schema.Unknown)),
   userSelectedFolders: writable(Schema.optional(Schema.mutable(Schema.Array(Schema.Unknown)))),
   title: writable(Schema.optional(Schema.Unknown)),
 })
+const decodeCoworkSessionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(coworkSessionSchema))
 
 function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
@@ -86,12 +92,8 @@ function toError(cause: unknown): Error {
 
 /** Ignore one malformed optional field without dropping valid sibling data. */
 function decodeOptionalString(value: unknown): string | undefined {
-  const decoded = Schema.decodeUnknownResult(Schema.String)(value)
+  const decoded = decodeString(value)
   return Result.isSuccess(decoded) ? decoded.success : undefined
-}
-
-function checkDiscoveryAbort(context?: ProviderScanContext): Effect.Effect<void, Error> {
-  return Effect.suspend(() => (context?.signal?.aborted ? Effect.fail(scanAbortError(context.signal)) : Effect.void))
 }
 
 /** A native filesystem call must finish before its caller can release scan ownership. */
@@ -99,20 +101,15 @@ function claudeFileIo<A>(operation: () => Promise<A>): Effect.Effect<A, Error> {
   return Effect.uninterruptible(Effect.tryPromise({ try: operation, catch: toError }))
 }
 
-function readClaudeFile(path: string, context?: ProviderScanContext): Effect.Effect<string, Error> {
-  return claudeFileIo(() =>
-    readFile(path, {
-      encoding: 'utf-8',
-      ...(context?.signal ? { signal: context.signal } : {}),
-    }),
-  )
+function readClaudeFile(path: string): Effect.Effect<string, Error> {
+  return claudeFileIo(() => readFile(path, 'utf-8'))
 }
 
 export const getClaudeConfigDirsEffect = Effect.fnUntraced(function* (
   context?: ProviderScanContext,
-  paths?: AppPaths,
-): Effect.fn.Return<string[], Error> {
-  yield* checkDiscoveryAbort(context)
+  pinnedPaths?: AppPaths,
+): Effect.fn.Return<string[], Error, AppConfig> {
+  const paths = yield* resolveAppPaths(pinnedPaths)
   const multi = overrideFor(paths, 'CLAUDE_CONFIG_DIRS')
   if (multi !== undefined && multi !== '') {
     const dirs = multi
@@ -126,14 +123,9 @@ export const getClaudeConfigDirsEffect = Effect.fnUntraced(function* (
   const single = overrideFor(paths, 'CLAUDE_CONFIG_DIR')
   if (single !== undefined && single !== '') return [resolve(expandHome(single))]
 
-  const configRead = yield* Effect.result(
-    readClaudeFile(join(homedir(), '.config', 'watchtower', 'config.json'), context),
-  )
-  yield* checkDiscoveryAbort(context)
+  const configRead = yield* Effect.result(readClaudeFile(join(homedir(), '.config', 'watchtower', 'config.json')))
   if (Result.isSuccess(configRead)) {
-    const decoded = yield* Schema.decodeUnknownEffect(claudeConfigJsonSchema)(configRead.success).pipe(
-      Effect.catch(() => Effect.succeed(null)),
-    )
+    const decoded = yield* decodeClaudeConfigJson(configRead.success).pipe(Effect.catch(() => Effect.succeed(null)))
     if (decoded?.claudeConfigDirs) {
       const dirs = decoded.claudeConfigDirs
         .map(decodeOptionalString)
@@ -147,7 +139,7 @@ export const getClaudeConfigDirsEffect = Effect.fnUntraced(function* (
 
 const discoverClaudeConfigSourcesEffect = Effect.fnUntraced(function* (
   context?: ProviderScanContext,
-): Effect.fn.Return<ClaudeConfigSource[], Error> {
+): Effect.fn.Return<ClaudeConfigSource[], Error, AppConfig> {
   const dirs = yield* getClaudeConfigDirsEffect(context)
   return makeUniqueLabels(
     dirs.map(path => ({
@@ -167,7 +159,7 @@ function cacheDesktopSessionsDirs(key: string, candidates: string[]): string[] {
   return [...dirs]
 }
 
-export function getDesktopSessionsDirs(paths?: AppPaths): string[] {
+export function getDesktopSessionsDirs(paths: AppPaths): string[] {
   const override = overrideFor(paths, 'WATCHTOWER_DESKTOP_SESSIONS_DIR')
   // `appDataInput` / `localAppDataInput` are `string | null` on the snapshot
   // ("null means unset"), so both normalization sites below stay byte-identical
@@ -228,33 +220,23 @@ export function getDesktopSessionsDirs(paths?: AppPaths): string[] {
   return cacheDesktopSessionsDirs(cacheKey, [join(homedir(), '.config', 'Claude', 'local-agent-mode-sessions')])
 }
 
-const findDesktopProjectDirsEffect = Effect.fnUntraced(function* (
-  base: string,
-  context?: ProviderScanContext,
-): Effect.fn.Return<string[], Error> {
+const findDesktopProjectDirsEffect = Effect.fnUntraced(function* (base: string): Effect.fn.Return<string[], Error> {
   const results: string[] = []
   const walk = Effect.fnUntraced(function* (dir: string, depth: number): Effect.fn.Return<void, Error> {
-    yield* checkDiscoveryAbort(context)
     if (depth > 8) return
     const entriesResult = yield* Effect.result(claudeFileIo(() => readdir(dir)))
-    yield* checkDiscoveryAbort(context)
     if (Result.isFailure(entriesResult)) return
     for (const entry of entriesResult.success) {
-      yield* checkDiscoveryAbort(context)
       if (entry === 'node_modules' || entry === '.git') continue
       const full = join(dir, entry)
       const statResult = yield* Effect.result(claudeFileIo(() => stat(full)))
-      yield* checkDiscoveryAbort(context)
       if (Result.isFailure(statResult) || !statResult.success.isDirectory()) continue
       if (entry === 'projects') {
         const projectEntries = yield* Effect.result(claudeFileIo(() => readdir(full)))
-        yield* checkDiscoveryAbort(context)
         if (Result.isFailure(projectEntries)) continue
         for (const projectEntry of projectEntries.success) {
-          yield* checkDiscoveryAbort(context)
           const projectPath = join(full, projectEntry)
           const projectStat = yield* Effect.result(claudeFileIo(() => stat(projectPath)))
-          yield* checkDiscoveryAbort(context)
           if (Result.isSuccess(projectStat) && projectStat.success.isDirectory()) results.push(projectPath)
         }
       } else {
@@ -283,23 +265,17 @@ type CoworkSpacesFile = { spaces: CoworkSpace[] }
 
 const loadSpacesJsonEffect = Effect.fnUntraced(function* (
   workspaceDir: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<CoworkSpacesFile | null, Error> {
   if (spacesJsonCache.has(workspaceDir)) return spacesJsonCache.get(workspaceDir) ?? null
-  const read = yield* Effect.result(readClaudeFile(join(workspaceDir, 'spaces.json'), context))
-  yield* checkDiscoveryAbort(context)
+  const read = yield* Effect.result(readClaudeFile(join(workspaceDir, 'spaces.json')))
   if (Result.isFailure(read)) {
     spacesJsonCache.set(workspaceDir, null)
     return null
   }
-  const container = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(coworkSpacesContainerSchema))(
-    read.success,
-  ).pipe(Effect.catch(() => Effect.succeed(null)))
+  const container = yield* decodeCoworkSpacesContainerJson(read.success).pipe(Effect.catch(() => Effect.succeed(null)))
   const spaces: CoworkSpace[] = []
   for (const candidate of container?.spaces ?? []) {
-    const decoded = yield* Schema.decodeUnknownEffect(coworkSpaceSchema)(candidate).pipe(
-      Effect.catch(() => Effect.succeed(null)),
-    )
+    const decoded = yield* decodeCoworkSpace(candidate).pipe(Effect.catch(() => Effect.succeed(null)))
     if (decoded) spaces.push(decoded)
   }
   const result = container ? { spaces } : null
@@ -310,17 +286,13 @@ const loadSpacesJsonEffect = Effect.fnUntraced(function* (
 const resolveCoworkSpaceNameEffect = Effect.fnUntraced(function* (
   workspaceDir: string,
   sessionId: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<string | null, Error> {
   const [spacesFile, sessionMetaRead] = yield* Effect.all([
-    loadSpacesJsonEffect(workspaceDir, context),
-    Effect.result(readClaudeFile(join(workspaceDir, `${sessionId}.json`), context)),
+    loadSpacesJsonEffect(workspaceDir),
+    Effect.result(readClaudeFile(join(workspaceDir, `${sessionId}.json`))),
   ])
-  yield* checkDiscoveryAbort(context)
   if (Result.isFailure(sessionMetaRead)) return null
-  const meta = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(coworkSessionSchema))(
-    sessionMetaRead.success,
-  ).pipe(Effect.catch(() => Effect.succeed(null)))
+  const meta = yield* decodeCoworkSessionJson(sessionMetaRead.success).pipe(Effect.catch(() => Effect.succeed(null)))
   if (!meta) return null
   const spaceId = decodeOptionalString(meta.spaceId)
   if (spaceId !== undefined && spacesFile) {
@@ -336,18 +308,15 @@ const resolveCoworkSpaceNameEffect = Effect.fnUntraced(function* (
 
 const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
   context?: ProviderScanContext,
-): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkDiscoveryAbort(context)
+): Effect.fn.Return<SessionSource[], Error, AppConfig> {
   const sources: SessionSource[] = []
   const seenProjectDirs = new Set<string>()
   const configSources = yield* discoverClaudeConfigSourcesEffect(context)
   let anyDirReadable = false
 
   for (const configSource of configSources) {
-    yield* checkDiscoveryAbort(context)
     const projectsDir = join(configSource.path, 'projects')
     const entriesRead = yield* Effect.result(claudeFileIo(() => readdir(projectsDir)))
-    yield* checkDiscoveryAbort(context)
     if (Result.isFailure(entriesRead)) {
       // Missing or unreadable dir is not fatal: a user can configure both
       // a real and a stale path in CLAUDE_CONFIG_DIRS without breaking.
@@ -355,7 +324,6 @@ const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
     }
     anyDirReadable = true
     for (const dirName of entriesRead.success) {
-      yield* checkDiscoveryAbort(context)
       const dirPath = join(projectsDir, dirName)
       // Resolve before deduping so two CLAUDE_CONFIG_DIRS entries that
       // reach the same projects/<slug> directory (via symlinks or
@@ -363,7 +331,6 @@ const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
       const resolved = resolve(dirPath)
       if (seenProjectDirs.has(resolved)) continue
       const dirStat = yield* Effect.result(claudeFileIo(() => stat(dirPath)))
-      yield* checkDiscoveryAbort(context)
       if (Result.isFailure(dirStat) || !dirStat.success.isDirectory()) continue
       seenProjectDirs.add(resolved)
       // `project: dirName` is identical across config dirs for the same
@@ -386,15 +353,15 @@ const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
   // misconfiguration: a Windows user typing `:` (POSIX delimiter) when
   // the platform expects `;`, which produces a single bogus path that
   // silently resolves to nothing on disk.
-  const explicitMulti = overrideFor(undefined, 'CLAUDE_CONFIG_DIRS')
+  const paths = yield* resolveAppPaths(undefined)
+  const explicitMulti = overrideFor(paths, 'CLAUDE_CONFIG_DIRS')
   if (!anyDirReadable && explicitMulti !== undefined && explicitMulti !== '' && configSources.length > 0) {
     // User-configured paths never reach any output — provider + code only.
     yield* Effect.sync(() => reportProviderIssue('claude', 'config-unreadable'))
   }
 
-  for (const desktopBase of getDesktopSessionsDirs()) {
-    yield* checkDiscoveryAbort(context)
-    const desktopDirs = yield* findDesktopProjectDirsEffect(desktopBase, context)
+  for (const desktopBase of getDesktopSessionsDirs(paths)) {
+    const desktopDirs = yield* findDesktopProjectDirsEffect(desktopBase)
     const sep = desktopBase.includes('\\') ? '\\' : '/'
     // Desktop / Cowork sessions belong to no CLAUDE_CONFIG_DIR. Tag them with a
     // distinct source so a per-config view can account for them as their own
@@ -403,7 +370,6 @@ const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
     const desktopSourceId =
       'claude-desktop:' + createHash('sha256').update(resolve(desktopBase)).digest('hex').slice(0, 16)
     for (const dirPath of desktopDirs) {
-      yield* checkDiscoveryAbort(context)
       const resolved = resolve(dirPath)
       if (seenProjectDirs.has(resolved)) continue
       seenProjectDirs.add(resolved)
@@ -428,7 +394,7 @@ const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
           projectsDir === 'projects'
         ) {
           const workspaceDir = join(resolvedBase, appId, workspaceId)
-          const spaceName = yield* resolveCoworkSpaceNameEffect(workspaceDir, sessionId, context)
+          const spaceName = yield* resolveCoworkSpaceNameEffect(workspaceDir, sessionId)
           if (spaceName) projectName = spaceName
         }
       }
@@ -463,10 +429,10 @@ export const claude: DiscoverableProvider = {
   // Each config dir's `projects/` subdir is what discoverSessions readdir's,
   // plus the Claude Desktop sessions base. Resolved via the same helpers so a
   // CLAUDE_CONFIG_DIR(S) override is reflected exactly.
-  probeRootsEffect: Effect.fnUntraced(function* (): Effect.fn.Return<ProbeRoot[], Error> {
+  probeRootsEffect: Effect.fnUntraced(function* (): Effect.fn.Return<ProbeRoot[], Error, AppConfig> {
     const dirs = yield* getClaudeConfigDirsEffect()
     const roots: ProbeRoot[] = dirs.map(dir => ({ path: join(dir, 'projects'), label: 'projects' }))
-    roots.push(...getDesktopSessionsDirs().map(path => ({ path, label: 'desktop' })))
+    roots.push(...getDesktopSessionsDirs(yield* resolveAppPaths(undefined)).map(path => ({ path, label: 'desktop' })))
     return roots
   }),
 

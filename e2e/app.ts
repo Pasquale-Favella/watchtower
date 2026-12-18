@@ -1,7 +1,7 @@
 import { type ChildProcess, execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 
 import {
   _electron as electron,
@@ -44,6 +44,9 @@ const FORCED_EXIT_TIMEOUT_MS = 5_000
 interface ElectronProcessState {
   readonly child: ChildProcess | null
   closeCompleted: boolean
+  /** Electron exited with code 0 and all its stdio closed: the app shut down cleanly even if Playwright's close is still
+   *  pending. */
+  exitedCleanly?: boolean
 }
 
 const childHasExited = (child: ChildProcess): boolean => child.exitCode !== null || child.signalCode !== null
@@ -96,8 +99,20 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   const { child } = state
   if (!child) throw new Error('Cannot confirm Electron shutdown: owned child process handle is unavailable')
 
-  const onProcessExit = (): void => closeExitedProcessStreams(child)
+  // When the owned process exited and when all its stdio closed, relative to the close request: tells an Electron that
+  // exited late apart from a Playwright close that is still pending after a prompt exit.
+  const closeStarted = performance.now()
+  let exitedAfterMs: number | undefined
+  let stdioClosedAfterMs: number | undefined
+  const onProcessExit = (): void => {
+    exitedAfterMs = Math.round(performance.now() - closeStarted)
+    closeExitedProcessStreams(child)
+  }
+  const onProcessClose = (): void => {
+    stdioClosedAfterMs = Math.round(performance.now() - closeStarted)
+  }
   child.once('exit', onProcessExit)
+  child.once('close', onProcessClose)
   if (childHasExited(child)) closeExitedProcessStreams(child)
 
   let closeFailed = false
@@ -114,12 +129,29 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   const gracefulClose = Promise.all([closeRequest, waitForProcessExit(child, CLOSE_TIMEOUT_MS)])
   const result = await raceTimeout(gracefulClose, CLOSE_TIMEOUT_MS)
   if (result._tag === 'Finished' && !closeFailed && child.exitCode === 0 && child.signalCode === null) return
+  // Playwright's close can stay pending after Electron has already exited cleanly (seen on Windows: exit and stdio close
+  // ~1.2 s after the request, close still pending at 15 s). The app's own shutdown is what the specs assert, so a clean
+  // exit with every pipe closed counts as a successful close; a non-zero exit, a signal or a live process still fails.
+  if (
+    !closeFailed &&
+    child.exitCode === 0 &&
+    child.signalCode === null &&
+    exitedAfterMs !== undefined &&
+    stdioClosedAfterMs !== undefined
+  ) {
+    state.exitedCleanly = true
+    console.warn(
+      `Playwright close still pending after a clean Electron exit (exitedAfterMs=${exitedAfterMs}, ` +
+        `stdioClosedAfterMs=${stdioClosedAfterMs}); treating the close as complete.`,
+    )
+    return
+  }
 
   let reason = `Playwright graceful close did not complete within ${CLOSE_TIMEOUT_MS} ms`
   if (closeFailed) reason = `Playwright graceful close failed: ${String(closeFailure)}`
   else if (result._tag === 'Finished') reason = 'Electron exited unsuccessfully or Playwright close did not complete'
 
-  const initialState = childState(child)
+  const initialState = `${childState(child)}, exitedAfterMs=${exitedAfterMs ?? 'n/a'}, stdioClosedAfterMs=${stdioClosedAfterMs ?? 'n/a'}`
   let killRequested = false
   if (!childHasExited(child)) {
     try {
@@ -139,6 +171,21 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   )
 }
 
+/**
+ * `WATCHTOWER_E2E_KEEP_LOGS=<dir>` copies each launch's operational log folder into `<dir>/<profile name>` once the app
+ * has closed, so a repeated run can be searched for shutdown records after its profiles are gone.
+ */
+function keepOperationalLog(userDataDir: string): void {
+  const archive = process.env.WATCHTOWER_E2E_KEEP_LOGS
+  const logs = join(userDataDir, 'logs')
+  if (!archive || !existsSync(logs)) return
+  try {
+    cpSync(logs, join(archive, basename(userDataDir)), { recursive: true })
+  } catch {
+    /* diagnostics only: never fail a spec over a copy */
+  }
+}
+
 async function closeAndRemoveProfile(
   app: ElectronApplication,
   state: ElectronProcessState,
@@ -152,7 +199,10 @@ async function closeAndRemoveProfile(
   }
 
   const { child } = state
-  const safeToRemoveProfile = child ? childHasExited(child) && state.closeCompleted : closeError === undefined
+  const safeToRemoveProfile = child
+    ? childHasExited(child) && (state.closeCompleted || state.exitedCleanly === true)
+    : closeError === undefined
+  keepOperationalLog(userDataDir)
   if (safeToRemoveProfile) {
     try {
       rmSync(userDataDir, { recursive: true, force: true })

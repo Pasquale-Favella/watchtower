@@ -1,7 +1,9 @@
-import type { HarnessMaintenanceUpdateResult } from '@/renderer/features/settings/harness-maintenance-atoms'
-import { HARNESS_DEFAULT_NAMES, type HarnessEntry, isUpdateInFlight } from '@/renderer/features/settings/harness-state'
+import type { HarnessMaintenanceUpdateResult } from '@/renderer/features/harnesses/public'
+import { HARNESS_DEFAULT_NAMES, type HarnessEntry } from '@/renderer/features/harnesses/public'
 import type { HarnessKind } from '@/shared/schemas/harness-settings.js'
 import type { UpdateStatus } from '@/shared/schemas/updates.js'
+
+import { isUpdateInFlight } from './harness-updates'
 
 /** One Harness row in the "Update everything" confirmation. */
 export interface HarnessUpdateItem {

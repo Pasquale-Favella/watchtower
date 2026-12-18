@@ -1,14 +1,21 @@
-import { type RefObject, useCallback, useEffect, useEffectEvent, useRef } from 'react'
+import { RegistryContext } from '@effect/atom-react'
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react'
 
 import type { AgentRequest } from '@/shared/schemas/execution.js'
 
-import type { ResponseDeliveryState } from '../request-controls.js'
-import {
-  digitShortcutIndex,
-  forgetQuestionDraft,
-  type QuestionDraft,
-  rememberQuestionDraft,
-} from '../request-drawer-state.js'
+import { questionDraftAtom, questionDraftKey, rememberQuestionDraft } from './question-draft-atoms.js'
+import type { ResponseDeliveryState } from './request-controls.js'
+import { digitShortcutIndex, type QuestionDraft } from './request-drawer-state.js'
 
 function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && Boolean(target.closest('input, textarea, select, [contenteditable="true"]'))
@@ -38,16 +45,22 @@ export function useQuestionAutoAdvance(): {
   return { schedule, cancel }
 }
 
-/** Keeps the module draft memory in step with the form: remembered while open, forgotten once accepted. */
+/** The form's draft, starting from the one remembered for this request (an empty draft when none is). */
+export function useQuestionDraft(request: AgentRequest): [QuestionDraft, Dispatch<SetStateAction<QuestionDraft>>] {
+  const registry = useContext(RegistryContext)
+  return useState(() => registry.get(questionDraftAtom(questionDraftKey(request))))
+}
+
+/** Keeps the remembered draft in step with the form: remembered while open, forgotten once accepted. */
 export function useQuestionDraftMemory(
   request: AgentRequest,
   draft: QuestionDraft,
   delivery: ResponseDeliveryState | null,
 ): void {
+  const registry = useContext(RegistryContext)
   useEffect(() => {
-    if (delivery === 'accepted') forgetQuestionDraft(request)
-    else rememberQuestionDraft(request, draft)
-  }, [request, draft, delivery])
+    rememberQuestionDraft(registry, request, delivery === 'accepted' ? null : draft)
+  }, [registry, request, draft, delivery])
 }
 
 /**

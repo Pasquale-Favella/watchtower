@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { CopyCommandButton } from '@/renderer/components/CopyCommandButton'
+import { CopyCommandButton } from '@/renderer/components/blocks/CopyCommandButton'
 import { Button } from '@/renderer/components/ui/button'
 import {
   Dialog,

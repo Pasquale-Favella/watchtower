@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { Cause, Effect, Exit, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 const nativeIo = vi.hoisted(() => ({
   home: '',
   reads: [] as string[],
@@ -73,7 +75,6 @@ vi.mock('../src/infrastructure/ingestion/sqlite.js', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { MAX_SESSION_FILE_BYTES } from '../src/infrastructure/ingestion/fs-utils.js'
 import { createDevinProvider } from '../src/infrastructure/provider-adapters/devin.js'
 import type {
@@ -82,7 +83,6 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 
 let root = ''
 let cliDir = ''
@@ -163,9 +163,9 @@ function source(path: string): SessionSource {
   return { path, project: 'fallback-project', provider: 'devin' }
 }
 
-function discovery(provider: Provider, signal?: AbortSignal) {
+function discovery(provider: Provider) {
   if (!provider.discoverSessionsEffect) throw new Error('Devin provider did not expose native discovery')
-  return provider.discoverSessionsEffect(signal ? { signal } : undefined).pipe(Effect.provide(Env.layer))
+  return provider.discoverSessionsEffect().pipe(Effect.provide(ambientAppConfig))
 }
 
 function parser(value: SessionParser): NonNullable<SessionParser['parseStream']> {
@@ -297,24 +297,23 @@ describe('Devin native Effect provider', () => {
     }
   })
 
-  it('waits for a pending config read to settle before returning typed cancellation', async () => {
+  it('waits for a pending config read to settle before finishing interruption', async () => {
     const configPath = writeConfig()
-    const controller = new AbortController()
     nativeIo.pendingPath = configPath
     const started = new Promise<void>(resolve => {
       nativeIo.readStarted = resolve
     })
-    const exit = Effect.runPromiseExit(discovery(createDevinProvider(cliDir), controller.signal))
+    const fiber = Effect.runFork(discovery(createDevinProvider(cliDir)))
+    const exit = new Promise<Exit.Exit<unknown, unknown>>(resolve => fiber.addObserver(resolve))
     await started
-    controller.abort()
+    fiber.interruptUnsafe()
     await Promise.resolve()
+    expect(fiber.pollUnsafe()).toBeUndefined()
     expect(nativeIo.releaseRead).toBeDefined()
     nativeIo.releaseRead?.(JSON.stringify({ devin: { acuUsdRate: 0.05 } }))
     const result = await exit
-    expect(Exit.isFailure(result)).toBe(true)
-    if (Exit.isFailure(result)) {
-      expect(Option.getOrUndefined(Cause.findErrorOption(result.cause))).toBeInstanceOf(ScanAbortedError)
-    }
+    expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
+    expect(nativeIo.closed).toBe(0)
   })
 
   it('skips malformed transcripts and tallies malformed billable steps without unsafe coercion', async () => {

@@ -1,15 +1,4 @@
 import type { SkillCandidate } from '@/shared/schemas/skills.js'
-import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
-
-export function statusLabel(status: CoachHarnessRow['status']): string {
-  return {
-    ready: 'Ready',
-    warning: 'Needs attention',
-    error: 'Unavailable',
-    pending: 'Checking…',
-    disabled: 'Disabled',
-  }[status]
-}
 
 /** Composite candidate key: the same name can come from different sources
  *  (skill vs bash), so the chip key must be source\0name. */

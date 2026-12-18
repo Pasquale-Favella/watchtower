@@ -8,7 +8,6 @@ import * as Effect from 'effect/Effect'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { HttpFetch, worstCaseRetryWindowMs } from '../src/infrastructure/ingestion/fetch-utils.js'
 import {
   getModelCosts,
@@ -17,6 +16,7 @@ import {
   refreshPricingNowEffect,
 } from '../src/infrastructure/pricing/models.js'
 import { runEffectTest, runWithTestClockWindow } from './helpers/run-effect-test.js'
+import { appConfigWithValues } from './support/app-config.js'
 
 function okResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -38,8 +38,8 @@ function freshCacheDir(): string {
   return dir
 }
 
-function pricingEnv(ttlMs: number = Infinity): ReturnType<typeof Env.layerWithValues> {
-  return Env.layerWithValues({
+function pricingEnv(ttlMs: number = Infinity): ReturnType<typeof appConfigWithValues> {
+  return appConfigWithValues({
     vercelGatewayApiKey: null,
     pricingCacheTtlMs: ttlMs,
   })
@@ -72,7 +72,7 @@ function expectSnapshotMerged(): void {
 afterEach(() => {
   // `WATCHTOWER_CACHE_DIR` stays via `process.env` until the startup-snapshot
   // design lands (later slice — explicitly NOT this one). TTL no longer
-  // mutates env: it arrives via `Env.layerWithValues` fakes.
+  // mutates env: it arrives via `appConfigWithValues` fakes.
   delete process.env['WATCHTOWER_CACHE_DIR']
 })
 
@@ -176,12 +176,12 @@ describe('pricing effects (Effect-native pricing boundary)', () => {
     vi.resetModules()
     const freshModels = await import('../src/infrastructure/pricing/models.js')
     const freshFetch = await import('../src/infrastructure/ingestion/fetch-utils.js')
-    const freshEnv = await import('../src/infrastructure/config/environment.js')
+    const freshConfig = await import('./support/app-config.js')
     await Effect.runPromise(
       freshModels.loadPricingEffect().pipe(
         Effect.provide(freshFetch.HttpFetch.layerWithFetch(throwingFetch())),
         Effect.provide(
-          freshEnv.Env.layerWithValues({
+          freshConfig.appConfigWithValues({
             vercelGatewayApiKey: null,
             pricingCacheTtlMs: Infinity,
           }),

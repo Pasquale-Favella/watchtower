@@ -6,6 +6,7 @@ import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
+import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
 import {
   type AppLifecycleFrame,
   appLifecycleFrameSchema,
@@ -27,6 +28,40 @@ import { coachHarnessesResultSchema, type CoachHarnessRow } from '@/shared/schem
 import { type ActiveCurrency, activeCurrencySchema } from '@/shared/schemas/fx.js'
 import { type ScanStatus, scanStatusSchema } from '@/shared/schemas/ipc.js'
 import { type UpdateStatus, updateStatusSchema } from '@/shared/schemas/updates.js'
+
+const decodeCoachHarnessesResult = Schema.decodeUnknownEffect(coachHarnessesResultSchema)
+
+const decodeUpdateStatus = Schema.decodeUnknownEffect(updateStatusSchema)
+
+const decodeActiveCurrency = Schema.decodeUnknownEffect(activeCurrencySchema)
+
+const decodeScanStatus = Schema.decodeUnknownEffect(scanStatusSchema)
+
+const decodeLifecycleScanActivity = Schema.decodeUnknownEffect(lifecycleScanActivitySchema)
+
+const decodeBeaconLifecycleFrame = Schema.decodeUnknownSync(beaconLifecycleFrameSchema)
+
+const decodePanelLifecycleFrame = Schema.decodeUnknownSync(panelLifecycleFrameSchema)
+
+const decodeAppLifecycleFrame = Schema.decodeUnknownSync(appLifecycleFrameSchema)
+
+const snapshotFailed = () => new LifecycleRpcError({ code: 'snapshot-failed', message: 'Lifecycle snapshot failed' })
+
+/** A snapshot read that fails with a typed error (the worker is not ready, a decode) is retried by the subscriber, so
+ *  it is expected; a defect is logged. Both cross as `snapshot-failed`. */
+const snapshotBoundary = rpcBoundary({
+  op: 'rpc.lifecycle.snapshot',
+  expected: snapshotFailed,
+  unexpected: snapshotFailed,
+})
+
+/** The hub fails its streams with the wire error; only a defect is logged, and it crosses as `snapshot-failed`, which
+ *  the subscriber answers by subscribing again. */
+const streamBoundary = rpcBoundary({
+  op: 'rpc.lifecycle',
+  expected: (error: LifecycleRpcError) => error,
+  unexpected: snapshotFailed,
+})
 
 type SnapshotField = 'scanStatus' | 'scanActivity' | 'currency' | 'updater' | 'harnesses'
 export type LifecyclePublishEvent =
@@ -199,7 +234,7 @@ function buildFrame(
   switch (role) {
     case 'app': {
       const selected = categories ?? ALL_CATEGORIES
-      return Schema.decodeUnknownSync(appLifecycleFrameSchema)({
+      return decodeAppLifecycleFrame({
         _tag: 'Snapshot',
         role,
         state: {
@@ -214,7 +249,7 @@ function buildFrame(
       })
     }
     case 'panel':
-      return Schema.decodeUnknownSync(panelLifecycleFrameSchema)({
+      return decodePanelLifecycleFrame({
         _tag: 'Snapshot',
         role,
         state: {
@@ -227,7 +262,7 @@ function buildFrame(
         },
       })
     case 'beacon':
-      return Schema.decodeUnknownSync(beaconLifecycleFrameSchema)({
+      return decodeBeaconLifecycleFrame({
         _tag: 'Snapshot',
         role,
         state: { epoch: state.epoch, sequence: state.sequence, scanActivity: makeActivitySnapshot(state) },
@@ -309,10 +344,10 @@ function eventFrame(
   envelope: LifecycleEnvelope,
   role: Subscriber['role'],
 ): AppLifecycleFrame | PanelLifecycleFrame | BeaconLifecycleFrame {
-  if (role === 'app') return Schema.decodeUnknownSync(appLifecycleFrameSchema)({ _tag: 'Event', envelope })
+  if (role === 'app') return decodeAppLifecycleFrame({ _tag: 'Event', envelope })
   if (role === 'panel') {
     const event = panelEventFor(envelope)
-    return Schema.decodeUnknownSync(panelLifecycleFrameSchema)({
+    return decodePanelLifecycleFrame({
       _tag: 'Event',
       envelope: {
         epoch: envelope.epoch,
@@ -324,7 +359,7 @@ function eventFrame(
     })
   }
   const event = beaconEventFor(envelope)
-  return Schema.decodeUnknownSync(beaconLifecycleFrameSchema)({
+  return decodeBeaconLifecycleFrame({
     _tag: 'Event',
     envelope: { epoch: envelope.epoch, sequence: envelope.sequence, event },
   })
@@ -399,28 +434,22 @@ const makeLifecycleHub = Effect.fnUntraced(function* <R>(
       const reads: Partial<Pick<HubState, SnapshotField>> = {}
       if (role !== 'app' || categories.has('scan')) {
         reads.scanActivity = yield* Effect.suspend(options.readSnapshot.scanActivity).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(lifecycleScanActivitySchema)),
+          Effect.flatMap(decodeLifecycleScanActivity),
         )
       }
       if (role === 'panel' || (role === 'app' && categories.has('store'))) {
-        reads.scanStatus = yield* Effect.suspend(options.readSnapshot.scanStatus).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(scanStatusSchema)),
-        )
+        reads.scanStatus = yield* Effect.suspend(options.readSnapshot.scanStatus).pipe(Effect.flatMap(decodeScanStatus))
       }
       if (role === 'panel' || (role === 'app' && categories.has('currency'))) {
-        reads.currency = yield* Effect.suspend(options.readSnapshot.currency).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(activeCurrencySchema)),
-        )
+        reads.currency = yield* Effect.suspend(options.readSnapshot.currency).pipe(Effect.flatMap(decodeActiveCurrency))
       }
       if (role === 'app') {
         if (categories.has('updates')) {
-          reads.updater = yield* Effect.suspend(options.readSnapshot.updater).pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(updateStatusSchema)),
-          )
+          reads.updater = yield* Effect.suspend(options.readSnapshot.updater).pipe(Effect.flatMap(decodeUpdateStatus))
         }
         if (categories.has('harnesses')) {
           reads.harnesses = yield* Effect.suspend(options.readSnapshot.harnesses).pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(coachHarnessesResultSchema)),
+            Effect.flatMap(decodeCoachHarnessesResult),
           )
         }
       }
@@ -449,11 +478,7 @@ const makeLifecycleHub = Effect.fnUntraced(function* <R>(
       })
     }).pipe(
       Effect.provideContext(readerContext),
-      Effect.catchCause(cause =>
-        Cause.hasInterrupts(cause)
-          ? Effect.interrupt
-          : Effect.fail(new LifecycleRpcError({ code: 'snapshot-failed', message: 'Lifecycle snapshot failed' })),
-      ),
+      Effect.catchCause(cause => (Cause.hasInterrupts(cause) ? Effect.interrupt : snapshotBoundary.fromCause(cause))),
     )
 
   function events(
@@ -565,9 +590,9 @@ export const lifecycleHandlers = LifecycleRpcGroup.toLayer(
   Effect.gen(function* () {
     const hub = yield* LifecycleHub
     return {
-      'app:events': ({ categories, snapshot }) => hub.events('app', categories, snapshot),
-      'panel:events': () => hub.events('panel'),
-      'beacon:events': () => hub.events('beacon'),
+      'app:events': ({ categories, snapshot }) => streamBoundary.stream(hub.events('app', categories, snapshot)),
+      'panel:events': () => streamBoundary.stream(hub.events('panel')),
+      'beacon:events': () => streamBoundary.stream(hub.events('beacon')),
     }
   }),
 )

@@ -2,12 +2,23 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import type * as Schema from 'effect/Schema'
 
+import type {
+  ConversationFork,
+  ConversationForkContext,
+  ConversationForkLinks,
+  CreateConversationForkCommand,
+} from '@/shared/schemas/conversation-forks.js'
 import type { DelegationList, DelegationRecord } from '@/shared/schemas/delegation.js'
 import type {
   promptConversationMatchesSchema,
   promptConversationSearchSchema,
 } from '@/shared/schemas/prompt-context.js'
 import type { AgentRunId, ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
+import type {
+  ClaimOutboxEffectsCommand,
+  SettleOutboxEffectCommand,
+  WorkspaceOutboxClaim,
+} from '@/shared/schemas/workspace-outbox.js'
 import type {
   BeginRunCommand,
   CheckoutRegistrationReceipt,
@@ -17,7 +28,6 @@ import type {
   ConvertDirectoryProjectCommand,
   CreateDelegationCommand,
   CreateTaskCommand,
-  DelegationCursor,
   DelegationQuery,
   DelegationReceipt,
   DeleteSideChatTaskCommand,
@@ -191,6 +201,18 @@ export class WorkspaceStore extends Context.Service<
     readonly readPendingSideChatBringBack: (
       conversationId: ConversationId,
     ) => Effect.Effect<SideChatBringBackRecord | null, WorkspaceStoreError>
+    /** Creates a forked chat's Task, Conversation and fork record in one transaction, idempotent on commandId. */
+    readonly createConversationFork: (
+      command: CreateConversationForkCommand,
+    ) => Effect.Effect<ConversationFork, WorkspaceStoreError>
+    /** Where a Conversation was forked from, and the chats forked from it, newest first. */
+    readonly readConversationForks: (
+      conversationId: ConversationId,
+    ) => Effect.Effect<ConversationForkLinks, WorkspaceStoreError>
+    /** The transcript a forked Conversation's fresh Agent Sessions start from; null when it was not forked. */
+    readonly readConversationForkContext: (
+      conversationId: ConversationId,
+    ) => Effect.Effect<ConversationForkContext | null, WorkspaceStoreError>
     /** Deletes a side chat Task and its Conversation; `false` when `onlyIfUnused` finds Runs. */
     readonly deleteSideChatTask: (command: DeleteSideChatTaskCommand) => Effect.Effect<boolean, WorkspaceStoreError>
     readonly acquireOwnerEpoch: (recoveredAt: string) => Effect.Effect<OwnerEpochAcquisition, WorkspaceStoreError>
@@ -274,11 +296,19 @@ export class WorkspaceStore extends Context.Service<
       delegationId: string,
       requestedAt: string,
     ) => Effect.Effect<DelegationRecord, WorkspaceStoreError>
-    /** Pending wakes oldest first, after the cursor. A page can hold fewer than `limit` rows when results are large. */
-    readonly listDueDelegationWakes: (
-      limit: number,
-      after?: DelegationCursor,
-    ) => Effect.Effect<ReadonlyArray<DelegationRecord>, WorkspaceStoreError>
+    /**
+     * Claims due outbox entries for the current owner, oldest first, and reports when the next pending one is due.
+     * Fails `stale-epoch` for any owner but the current one.
+     */
+    readonly claimOutboxEffects: (
+      command: ClaimOutboxEffectsCommand,
+    ) => Effect.Effect<WorkspaceOutboxClaim, WorkspaceStoreError>
+    /** Settles a claimed outbox entry as done, retried later, or given up. A replay of a settled entry is a no-op. */
+    readonly settleOutboxEffect: (command: SettleOutboxEffectCommand) => Effect.Effect<void, WorkspaceStoreError>
+    /** When the earliest pending outbox entry is due, or null when nothing is owed. */
+    readonly readOutboxDueAt: () => Effect.Effect<number | null, WorkspaceStoreError>
+    /** How many outbox entries were given up (`dead`). Dead rows are kept, so this counts every one ever given up. */
+    readonly countDeadOutboxEffects: () => Effect.Effect<number, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}
 

@@ -7,6 +7,8 @@ import { delimiter, join, resolve } from 'node:path'
 import { Effect, Fiber } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ambientAppConfig } from './support/app-config.js'
+
 vi.mock('fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('fs/promises')>()
   return { ...actual, readdir: vi.fn(actual.readdir) }
@@ -14,7 +16,6 @@ vi.mock('fs/promises', async importOriginal => {
 
 import { readdir as nativeReaddir } from 'fs/promises'
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { claude } from '../src/infrastructure/provider-adapters/claude.js'
 
 let root = ''
@@ -57,7 +58,7 @@ describe('Claude Effect discovery', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', join(root, 'ignored-single'))
     vi.stubEnv('WATCHTOWER_DESKTOP_SESSIONS_DIR', desktopDir)
 
-    const discovered = await Effect.runPromise(discoverSessionsEffect()().pipe(Effect.provide(Env.layer)))
+    const discovered = await Effect.runPromise(discoverSessionsEffect()().pipe(Effect.provide(ambientAppConfig)))
     const resolvedConfig = resolve(configDir)
     const resolvedDesktop = resolve(desktopDir)
     const desktopId = `claude-desktop:${createHash('sha256').update(resolvedDesktop).digest('hex').slice(0, 16)}`
@@ -84,15 +85,6 @@ describe('Claude Effect discovery', () => {
     ])
   })
 
-  it('checks an already-aborted scan before starting filesystem discovery', async () => {
-    const reason = new Error('stop scan')
-    const controller = new AbortController()
-    controller.abort(reason)
-    await expect(
-      Effect.runPromise(discoverSessionsEffect()({ signal: controller.signal }).pipe(Effect.provide(Env.layer))),
-    ).rejects.toHaveProperty('name', 'ScanAbortedError')
-  })
-
   it('settles the native discovery fiber when interrupted', async () => {
     const projectsDir = join(root, 'claude-config', 'projects')
     await mkdir(projectsDir, { recursive: true })
@@ -112,7 +104,7 @@ describe('Claude Effect discovery', () => {
       }) as unknown as Awaited<ReturnType<typeof nativeReaddir>>
     }) as typeof nativeReaddir)
 
-    const fiber = Effect.runFork(discoverSessionsEffect()().pipe(Effect.provide(Env.layer)))
+    const fiber = Effect.runFork(discoverSessionsEffect()().pipe(Effect.provide(ambientAppConfig)))
     await started
     let interruptionSettled = false
     const interruption = Effect.runPromise(Fiber.interrupt(fiber)).then(() => {
@@ -133,7 +125,7 @@ describe('Claude Effect discovery', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIRS', [first, '', second].join(delimiter))
     vi.stubEnv('WATCHTOWER_DESKTOP_SESSIONS_DIR', join(root, 'desktop-missing'))
 
-    const discovered = await Effect.runPromise(discoverSessionsEffect()().pipe(Effect.provide(Env.layer)))
+    const discovered = await Effect.runPromise(discoverSessionsEffect()().pipe(Effect.provide(ambientAppConfig)))
     expect(discovered).toEqual([])
   })
 
@@ -145,7 +137,7 @@ describe('Claude Effect discovery', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIRS', [configDir, configAlias].join(delimiter))
     vi.stubEnv('WATCHTOWER_DESKTOP_SESSIONS_DIR', join(root, 'desktop-missing'))
 
-    const discovered = await Effect.runPromise(discoverSessionsEffect()().pipe(Effect.provide(Env.layer)))
+    const discovered = await Effect.runPromise(discoverSessionsEffect()().pipe(Effect.provide(ambientAppConfig)))
     expect(discovered.map(source => source.path)).toEqual([
       join(configDir, 'projects', 'shared-project'),
       join(configAlias, 'projects', 'shared-project'),

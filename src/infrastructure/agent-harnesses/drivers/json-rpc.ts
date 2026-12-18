@@ -51,6 +51,7 @@ const JsonRpcEnvelope = Schema.Struct({
     }),
   ),
 })
+const decodeJsonRpcEnvelope = Schema.decodeUnknownSync(JsonRpcEnvelope)
 
 export type JsonRpcEvent =
   | { readonly _tag: 'Notification'; readonly sequence: number; readonly method: string; readonly params: unknown }
@@ -89,13 +90,24 @@ export const childExited = (handle: Pick<ChildProcessHandle, 'exitCode'>): Effec
 const HARNESS_GROUP_GRACE_MS = 500
 
 /** Windows harness launchers are `cmd.exe` shims, so the direct child alone would leave its node and agent grandchildren running.
- *  POSIX harnesses are spawned detached, so their group id is the tree: SIGTERM the group, then SIGKILL it after the grace period. */
-const killHarnessProcess = (handle: ChildProcessHandle): Effect.Effect<void, unknown> =>
-  Effect.gen(function* () {
-    if (process.platform === 'win32') yield* Effect.promise(() => killProcessTree(handle.pid))
-    else yield* Effect.promise(() => terminateProcessGroup(handle.pid, HARNESS_GROUP_GRACE_MS))
-    yield* handle.kill()
-  })
+ *  POSIX harnesses are spawned detached, so their group id is the tree: SIGTERM the group, then SIGKILL it after the grace period.
+ *  The Windows tree kill is uninterruptible and bounds itself by the close deadline: an interrupted Windows tree kill stops between
+ *  `taskkill` and the sweep that ends what it missed, so a caller that gives up on the close (an inspection a Refresh
+ *  replaces) would leave the agent's children running, holding their working directory open after the app quits. */
+export const killHarnessProcess = Effect.fn('JsonRpc.killHarnessProcess')(function* (
+  handle: Pick<ChildProcessHandle, 'kill'> & { readonly pid: number },
+  deadlineMs: number,
+  options: {
+    readonly platform?: NodeJS.Platform
+    readonly killTree?: (pid: number, timeoutMs: number) => Effect.Effect<unknown>
+  } = {},
+) {
+  if ((options.platform ?? process.platform) === 'win32') {
+    const killTree = options.killTree ?? ((pid, timeoutMs) => killProcessTree(pid, { timeoutMs }))
+    yield* Effect.uninterruptible(killTree(handle.pid, Math.max(0, deadlineMs)))
+  } else yield* Effect.promise(() => terminateProcessGroup(handle.pid, HARNESS_GROUP_GRACE_MS))
+  yield* handle.kill()
+})
 
 /** Spawn a long-lived stdio peer using Effect's managed process handle. stderr is drained and discarded. */
 export const spawnJsonRpcStdio = Effect.fn('spawnJsonRpcStdio')(function* (
@@ -139,7 +151,7 @@ export const spawnJsonRpcStdio = Effect.fn('spawnJsonRpcStdio')(function* (
       Effect.gen(function* () {
         yield* Queue.shutdown(input)
         yield* closeChildProcess(
-          () => killHarnessProcess(handle),
+          () => killHarnessProcess(handle, deadlineMs),
           () => childExited(handle),
           deadlineMs,
         )
@@ -156,7 +168,7 @@ interface Pending {
 const encode = (message: object): Uint8Array => new TextEncoder().encode(`${JSON.stringify(message)}\n`)
 
 function decodeFrame(line: string): JsonRpcMessage | undefined {
-  const value = Schema.decodeUnknownSync(JsonRpcEnvelope)(JSON.parse(line))
+  const value = decodeJsonRpcEnvelope(JSON.parse(line))
   if (value.method !== undefined) {
     return value.id !== undefined
       ? { id: value.id, method: value.method, params: value.params }

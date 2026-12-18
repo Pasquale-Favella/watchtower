@@ -3,14 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
-import { Effect, type FileSystem, Stream } from 'effect'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Cause, Deferred, Effect, Exit, Fiber, type FileSystem, Stream } from 'effect'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 import { withProviderFileSystem } from './fixtures/provider-effects.js'
+import { appConfigWithPaths, withAppPaths } from './support/app-config.js'
+import { describe, expect, it } from './support/effect.js'
 
 const hooks = vi.hoisted(() => ({
   streamFactory: undefined as (() => unknown) | undefined,
-  lastOptions: undefined as { maxBytes?: number; signal?: AbortSignal } | undefined,
+  lastOptions: undefined as { maxBytes?: number } | undefined,
   acquired: 0,
   released: 0,
 }))
@@ -19,11 +21,7 @@ vi.mock('../src/infrastructure/ingestion/fs-utils.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/infrastructure/ingestion/fs-utils.js')>()
   return {
     ...actual,
-    readSessionLinesStream: (
-      path: string,
-      skipHead?: (head: string) => boolean,
-      options?: { maxBytes?: number; signal?: AbortSignal },
-    ) => {
+    readSessionLinesStream: (path: string, skipHead?: (head: string) => boolean, options?: { maxBytes?: number }) => {
       hooks.lastOptions = options
       if (hooks.streamFactory) return hooks.streamFactory() as ReturnType<typeof actual.readSessionLinesStream>
       return actual.readSessionLinesStream(path, skipHead, options)
@@ -31,7 +29,7 @@ vi.mock('../src/infrastructure/ingestion/fs-utils.js', async importOriginal => {
   }
 })
 
-import { appPaths, initAppPaths } from '../src/infrastructure/config/environment.js'
+import type { AppConfig } from '../src/infrastructure/config/app-config.js'
 import { SessionLineReadError } from '../src/infrastructure/ingestion/fs-utils.js'
 import {
   createAntigravityProvider,
@@ -40,12 +38,16 @@ import {
 import type { ParsedProviderCall, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
 
 let root = ''
-let priorCacheDir = ''
+/** This case's cache dir, handed to the provider as `AppConfig.paths.cacheDir`. */
+const cacheDir = (): string => root
+
+/** Node filesystem plus this case's cache dir. */
+function withRootPaths<A, E, R>(effect: Effect.Effect<A, E, R>) {
+  return withProviderFileSystem(effect).pipe(withAppPaths({ cacheDir: cacheDir() }))
+}
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'watchtower-antigravity-statusline-effect-'))
-  priorCacheDir = appPaths().cacheDir
-  initAppPaths({ cacheDir: root })
   hooks.streamFactory = undefined
   hooks.lastOptions = undefined
   hooks.acquired = 0
@@ -53,12 +55,11 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  initAppPaths({ cacheDir: priorCacheDir })
   rmSync(root, { recursive: true, force: true })
 })
 
 function source(): SessionSource {
-  return { path: getAntigravityStatusLineEventsPath(), project: 'antigravity-cli', provider: 'antigravity' }
+  return { path: getAntigravityStatusLineEventsPath(cacheDir()), project: 'antigravity-cli', provider: 'antigravity' }
 }
 
 function event(conversationId: string, inputTokens: number, at: string, model = 'test-model') {
@@ -83,12 +84,16 @@ function createPricing() {
 }
 
 async function collect(
-  stream: Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem>,
+  stream: Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem | AppConfig>,
 ): Promise<ParsedProviderCall[]> {
-  return await Effect.runPromise(withProviderFileSystem(Stream.runCollect(stream)))
+  return await Effect.runPromise(withRootPaths(Stream.runCollect(stream)))
 }
 
-function acquiredLineStream(lines: string[], onLine?: (line: string) => void): Stream.Stream<string, Error> {
+function acquiredLineStream(
+  lines: string[],
+  onLine?: (line: string) => void,
+  tail: Stream.Stream<string, Error> = Stream.empty,
+): Stream.Stream<string, Error> {
   return Stream.scoped(
     Stream.unwrap(
       Effect.acquireRelease(
@@ -104,6 +109,7 @@ function acquiredLineStream(lines: string[], onLine?: (line: string) => void): S
               onLine?.(line)
               return line
             }),
+            Stream.concat(tail),
           ),
         ),
       ),
@@ -157,9 +163,7 @@ describe('Antigravity statusline Effect parser', () => {
     const parser = createAntigravityProvider().createSessionParser(source(), seen, undefined, { pricing })
     if (!parser.parseStream) throw new Error('Statusline parser did not expose its native stream')
 
-    const calls = await Effect.runPromise(
-      withProviderFileSystem(Stream.runCollect(parser.parseStream().pipe(Stream.take(1)))),
-    )
+    const calls = await Effect.runPromise(withRootPaths(Stream.runCollect(parser.parseStream().pipe(Stream.take(1)))))
 
     expect(calls).toHaveLength(1)
     expect(pricing.calculateCost).toHaveBeenCalledTimes(1)
@@ -175,9 +179,11 @@ describe('Antigravity statusline Effect parser', () => {
     const parser = createAntigravityProvider().createSessionParser(source(), new Set())
     if (!parser.parseStream) throw new Error('Statusline parser did not expose its native stream')
 
-    const iterator = Stream.toAsyncIterable(parser.parseStream().pipe(Stream.provide(NodeFileSystem.layer)))[
-      Symbol.asyncIterator
-    ]()
+    const iterator = Stream.toAsyncIterable(
+      parser
+        .parseStream()
+        .pipe(Stream.provide(NodeFileSystem.layer), Stream.provide(appConfigWithPaths({ cacheDir: cacheDir() }))),
+    )[Symbol.asyncIterator]()
     const first = await iterator.next()
 
     expect(first.done).toBe(false)
@@ -221,21 +227,28 @@ describe('Antigravity statusline Effect parser', () => {
     expect(hooks.released).toBe(1)
   })
 
-  it('fails an aborted parse and releases its acquired reader', async () => {
-    const controller = new AbortController()
-    hooks.streamFactory = () =>
-      acquiredLineStream([JSON.stringify(event('one', 1, '2026-10-01T00:00:01.000Z'))], () =>
-        controller.abort(new Error('stop scan')),
-      )
-    const parser = createAntigravityProvider().createSessionParser(source(), new Set(), undefined, {
-      signal: controller.signal,
-    })
-    if (!parser.parseStream) throw new Error('Statusline parser did not expose its native stream')
+  it.effect('releases its acquired reader when the parse is interrupted', () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<undefined>()
+      hooks.streamFactory = () =>
+        acquiredLineStream(
+          [JSON.stringify(event('one', 1, '2026-10-01T00:00:01.000Z'))],
+          undefined,
+          Stream.fromEffect(Deferred.succeed(reading, undefined)).pipe(Stream.drain, Stream.concat(Stream.never)),
+        )
+      const parser = createAntigravityProvider().createSessionParser(source(), new Set())
+      if (!parser.parseStream) throw new Error('Statusline parser did not expose its native stream')
 
-    await expect(collect(parser.parseStream())).rejects.toHaveProperty('name', 'ScanAbortedError')
-    expect(hooks.acquired).toBe(1)
-    expect(hooks.released).toBe(1)
-  })
+      const fiber = yield* Effect.forkChild(withRootPaths(Stream.runCollect(parser.parseStream())))
+      yield* Deferred.await(reading)
+      yield* Fiber.interrupt(fiber)
+
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      expect(hooks.acquired).toBe(1)
+      expect(hooks.released).toBe(1)
+    }).pipe(withAppPaths({ cacheDir: cacheDir() })),
+  )
 
   it('does not recover a read-shaped defect raised by the unparsed callback', async () => {
     hooks.streamFactory = () => acquiredLineStream(['invalid json'])

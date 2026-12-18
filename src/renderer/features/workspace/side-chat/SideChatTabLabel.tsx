@@ -1,4 +1,4 @@
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { useSideChatTabs } from './hooks.js'
 

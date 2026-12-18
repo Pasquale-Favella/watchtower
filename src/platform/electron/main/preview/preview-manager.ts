@@ -17,6 +17,8 @@ import {
   type WorkspacePreviewState,
 } from '@/shared/schemas/workspace-preview.js'
 
+import type { BrowserDiagnostics, BrowserDiagnosticsPage } from './browser-diagnostics.js'
+
 export interface WorkspacePreviewView {
   readonly nativeView: unknown
   readonly loadURL: (url: string) => Promise<void>
@@ -39,6 +41,7 @@ export interface WorkspacePreviewView {
   readonly automate?:
     | ((operation: WorkspaceBrowserOperation, input: WorkspaceBrowserInput, signal?: AbortSignal) => Promise<unknown>)
     | undefined
+  readonly diagnostics?: BrowserDiagnostics['read'] | undefined
 }
 
 export interface WorkspacePreviewWindow {
@@ -49,7 +52,8 @@ export interface WorkspacePreviewWindow {
 }
 
 export interface WorkspacePreviewAdapter {
-  readonly createView: () => WorkspacePreviewView
+  /** A Project's pages share one persistent browser profile; pages without a Project share the default one. */
+  readonly createView: (projectId?: string) => WorkspacePreviewView
 }
 
 interface BrowserTab {
@@ -103,7 +107,7 @@ export class WorkspacePreviewManager {
     const existing = this.tabs.get(key(host, request))
     if (existing) return existing.state
     if (this.tabs.size >= MAX_BROWSER_TABS) throw failure('limit-reached')
-    const view = this.adapter.createView()
+    const view = this.adapter.createView(request.projectId)
     const tab: BrowserTab = {
       host,
       view,
@@ -114,10 +118,12 @@ export class WorkspacePreviewManager {
       agentOwner: null,
       operations: new Set(),
       state: {
-        ...request,
+        ownerKey: request.ownerKey,
+        tabId: request.tabId,
         ...view.snapshot(),
         error: null,
         agentPaused: false,
+        agentActive: false,
         visible: false,
         closed: false,
         popupUrl: null,
@@ -167,6 +173,20 @@ export class WorkspacePreviewManager {
     if (!url) throw failure('invalid-request')
     this.load(tab, url)
     return tab.state
+  }
+
+  /** Console output and failed requests of an agent-readable tab, after `since`. */
+  diagnostics(
+    taskId: string,
+    sessionId: string,
+    tabId?: string,
+    since?: number,
+    limit?: number,
+  ): BrowserDiagnosticsPage {
+    const target = this.agentTab(taskId, sessionId, tabId)
+    const tab = this.require(target.host, target.ref)
+    if (!tab.view.diagnostics) throw failure('unavailable')
+    return tab.view.diagnostics(since, limit)
   }
 
   async command(host: WorkspacePreviewWindow, request: WorkspacePreviewCommand): Promise<WorkspacePreviewState> {
@@ -421,6 +441,10 @@ export class WorkspacePreviewManager {
     if (mutate) {
       if (tab.agentOwner && tab.agentOwner !== sessionId) throw failure('agent-owned')
       tab.agentOwner = sessionId
+      if (!tab.state.agentActive) {
+        tab.state = { ...tab.state, agentActive: true }
+        this.publish(tab)
+      }
     }
     return { host: binding.host, ref: { ownerKey: binding.ownerKey, tabId: state.tabId } }
   }
@@ -459,6 +483,10 @@ export class WorkspacePreviewManager {
       owned.map(async state => {
         const tab = this.tabs.get(key(binding.host, state))
         if (!tab) return
+        if (tab.state.agentActive) {
+          tab.state = { ...tab.state, agentActive: false }
+          this.publish(tab)
+        }
         for (const controller of tab.operations) {
           if (controller !== tab.pickController) controller.abort()
         }

@@ -5,13 +5,14 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
-import { type AppPaths, appPaths, type ProviderOverrides } from '../src/infrastructure/config/environment.js'
+import type { AppPaths, ProviderOverrides } from '../src/infrastructure/config/environment.js'
 import {
   createSqliteSessionParser,
   OPENCODE_FAMILY_1X,
   type SqliteProviderConfig,
 } from '../src/infrastructure/provider-adapters/opencode-family-sqlite.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
+import { ambientAppPaths } from './support/app-config.js'
 
 // The shared reader's ONE env consumer: the verbose "yielded 0 calls" notice
 // for a session that has messages but produced no calls. This was the last
@@ -40,7 +41,7 @@ afterAll(() => {
 })
 
 function pathsWith(overrides: ProviderOverrides): AppPaths {
-  return { ...appPaths(), overrides }
+  return { ...ambientAppPaths(), overrides }
 }
 
 function configFor(dbDir: string, displayName: string, providerName: string): SqliteProviderConfig {

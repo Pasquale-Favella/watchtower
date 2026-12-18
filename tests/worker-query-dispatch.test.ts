@@ -1,51 +1,58 @@
 import * as Effect from 'effect/Effect'
 import { describe, expect, it } from 'vitest'
 
-import { ledgerQueryRequest } from '../src/platform/electron/workers/query-dispatch.js'
+import {
+  isLedgerQueryCall,
+  ledgerQueryRequest,
+  type LedgerQueryTag,
+} from '../src/platform/electron/workers/query-dispatch.js'
+import type { DbWorkerCall } from '../src/platform/electron/workers/rpc-operations.js'
 import { openLedgerFixture } from './fixtures/ledger-runtime.js'
 
-const scope = { period: 'lifetime' }
-const requests: Array<[string, unknown[]]> = [
-  ['store:views', []],
-  ['store:projects', []],
-  ['store:sessions', []],
-  ['sessions:view', [scope]],
-  ['pullRequests:view', [scope]],
-  ['spend:view', [scope]],
-  ['models:view', [scope]],
-  ['compare:view', [scope]],
-  ['optimize:view', [scope]],
-  ['skills:view', [scope]],
-  ['optimize:yield', [scope]],
-  ['store:session', ['missing-session']],
-  ['store:analytics', []],
-  ['overview:query', [scope]],
-  ['store:search', ['']],
+const scope = { period: 'lifetime' } as const
+const calls: Array<DbWorkerCall<LedgerQueryTag>> = [
+  { tag: 'store:views', payload: undefined },
+  { tag: 'store:projects', payload: undefined },
+  { tag: 'store:sessions', payload: {} },
+  { tag: 'sessions:view', payload: { scope } },
+  { tag: 'pullRequests:view', payload: { scope } },
+  { tag: 'spend:view', payload: { scope } },
+  { tag: 'models:view', payload: { scope } },
+  { tag: 'compare:view', payload: { scope } },
+  { tag: 'optimize:view', payload: { scope } },
+  { tag: 'skills:view', payload: { scope } },
+  { tag: 'optimize:yield', payload: { scope } },
+  { tag: 'store:session', payload: { sessionId: 'missing-session' } },
+  { tag: 'store:analytics', payload: undefined },
+  { tag: 'overview:query', payload: { scope } },
+  { tag: 'store:search', payload: { query: '' } },
 ]
+const requests = calls.map((call): [LedgerQueryTag, DbWorkerCall<LedgerQueryTag>] => [call.tag, call])
 
 describe('worker query transport', () => {
-  it.each(requests)('runs %s in the existing native worker runtime', async (operation, args) => {
+  it.each(requests)('runs %s in the existing native worker runtime', async (tag, call) => {
     const fixture = openLedgerFixture()
-    const query = ledgerQueryRequest(operation, args)
+    const query = ledgerQueryRequest(call)
     expect(Effect.isEffect(query)).toBe(true)
-    if (!query) throw new Error(`Missing query for ${operation}`)
     const result = await fixture.runtime.runPromise(query)
-    if (operation === 'store:session') expect(result).toBeNull()
+    if (tag === 'store:session') expect(result).toBeNull()
     else expect(result).toBeDefined()
   })
 
-  it.each(['export:csv', 'export:json'])('%s avoids file access for an empty ledger', async operation => {
+  it.each(['export:csv', 'export:json'] as const)('%s avoids file access for an empty ledger', async tag => {
     const fixture = openLedgerFixture()
-    const query = ledgerQueryRequest(operation, ['unused-destination'])
-    expect(query).toBeDefined()
-    if (!query) throw new Error(`Missing query for ${operation}`)
+    const query = ledgerQueryRequest({ tag, payload: { outputPath: 'unused-destination' } })
     expect(await fixture.runtime.runPromise(query)).toEqual({
       ok: false,
       error: 'no data to export yet — scan first',
     })
   })
 
-  it.each(['scan:start', 'scan:abort', 'settings:clear', 'unknown'])('leaves %s with the supervisor', operation => {
-    expect(ledgerQueryRequest(operation, [])).toBeUndefined()
+  it.each([
+    { tag: 'scan:start', payload: {} },
+    { tag: 'scan:abort', payload: undefined },
+    { tag: 'settings:clear', payload: undefined },
+  ] satisfies DbWorkerCall[])('leaves $tag with the supervisor', call => {
+    expect(isLedgerQueryCall(call)).toBe(false)
   })
 })

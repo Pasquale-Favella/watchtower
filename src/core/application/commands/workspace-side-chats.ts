@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 
 import { SCRATCH_PROJECT_ID, SCRATCH_ROOT_CHECKOUT_ID } from '@/core/application/commands/scratch-checkouts.js'
+import { SideChatPersistence } from '@/core/ports/side-chat-persistence.js'
 import { WorkspaceStore } from '@/core/ports/workspace-store.js'
 import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 import { agentDriverEventSchema, type AgentRun } from '@/shared/schemas/execution.js'
@@ -33,15 +34,12 @@ import {
   type WorkspacePayloadReference,
 } from '@/shared/schemas/workspace-store.js'
 
-export class SideChatPersistence extends Context.Service<
-  SideChatPersistence,
-  {
-    readonly get: (id: string) => Effect.Effect<SideChatRecord | null, SideChatError>
-    readonly put: (record: SideChatRecord) => Effect.Effect<void, SideChatError>
-    readonly list: () => Effect.Effect<readonly SideChatRecord[], SideChatError>
-    readonly remove: (id: string) => Effect.Effect<void, SideChatError>
-  }
->()('watchtower/core/SideChatPersistence') {}
+const decodeWorkspaceExecutionEvent = Schema.decodeUnknownEffect(workspaceExecutionEventSchema)
+
+const decodeWorkspaceConversationMessage = Schema.decodeUnknownEffect(workspaceConversationMessageSchema)
+
+const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
+
 export class WorkspaceSideChats extends Context.Service<
   WorkspaceSideChats,
   {
@@ -122,7 +120,7 @@ export function sideChatDigest(
       lines.push(`User: ${item.userMessage.content}`)
     }
     if (item.event.kind !== 'driverEvent') continue
-    const decoded = Schema.decodeUnknownOption(agentDriverEventSchema)(item.event.data['event'])
+    const decoded = decodeAgentDriverEvent(item.event.data['event'])
     if (Option.isNone(decoded)) continue
     const driver = decoded.value
     if (driver.kind === 'textDelta') {
@@ -326,9 +324,7 @@ export const WorkspaceSideChatsLive = Layer.effect(
             if (!user.payloadRef) return yield* contextFailure()
             const payload = yield* readContextPayload(user.payloadRef)
             if (payload !== undefined)
-              user = yield* Schema.decodeUnknownEffect(workspaceConversationMessageSchema)(payload).pipe(
-                Effect.mapError(contextFailure),
-              )
+              user = yield* decodeWorkspaceConversationMessage(payload).pipe(Effect.mapError(contextFailure))
             else chunks.push('\n[User message truncated]')
           }
           if (user && !users.has(user.id)) {
@@ -341,13 +337,11 @@ export const WorkspaceSideChatsLive = Layer.effect(
             if (!event.payloadRef) return yield* contextFailure()
             const payload = yield* readContextPayload(event.payloadRef)
             if (payload !== undefined)
-              event = yield* Schema.decodeUnknownEffect(workspaceExecutionEventSchema)(payload).pipe(
-                Effect.mapError(contextFailure),
-              )
+              event = yield* decodeWorkspaceExecutionEvent(payload).pipe(Effect.mapError(contextFailure))
             else chunks.push('\n[Event payload truncated]')
           }
           if (event.kind === 'driverEvent') {
-            const decoded = Schema.decodeUnknownOption(agentDriverEventSchema)(event.data['event'])
+            const decoded = decodeAgentDriverEvent(event.data['event'])
             if (decoded._tag === 'Some') {
               const driver = decoded.value
               const toolKey = `${event.runId}:${'toolCallId' in driver ? driver.toolCallId : ''}`

@@ -5,7 +5,7 @@ import type {
   ConversationRun,
   ConversationRunStatus,
   ConversationTurnBlock,
-} from '../src/renderer/features/workspace/conversation-view.js'
+} from '../src/renderer/features/workspace/conversation/conversation-view.js'
 import { formatRunDuration } from '../src/renderer/features/workspace/timeline/duration.js'
 import {
   buildTurnSegments,

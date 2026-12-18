@@ -12,7 +12,6 @@ import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Path from 'effect/Path'
-import type * as PlatformError from 'effect/PlatformError'
 import * as Ref from 'effect/Ref'
 import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
@@ -25,6 +24,7 @@ import {
 } from '@/core/ports/harness-launchers.js'
 import { HarnessSettingsStore } from '@/core/ports/harness-settings.js'
 import { CommandRunner } from '@/core/ports/process.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { executablePathEnv, which } from '@/infrastructure/process/executable.js'
 import {
   ACP_REGISTRY_LIMITS,
@@ -148,7 +148,6 @@ const WINDOWS_WRAPPER = /[.](?:cmd|bat)$/i
 const fail = (reason: AcpRegistryErrorReason, detail: string) => new AcpRegistryError({ reason, detail })
 const unavailable = (reason: HarnessLaunchUnavailable['reason'], message: string) =>
   new HarnessLaunchUnavailable({ reason, message })
-const isAlreadyExists = (error: PlatformError.PlatformError) => error.reason._tag === 'AlreadyExists'
 /** Keeps typed service errors and turns every other failure into `reason` with a fixed detail. */
 const orFail =
   (reason: AcpRegistryErrorReason, detail: string) =>
@@ -202,16 +201,8 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false))
   const runnerAvailable = (kind: 'npx' | 'uvx') => resolveCommand(kind === 'npx' ? 'npm' : 'uv') !== null
 
-  const writeAtomic = (file: string, text: string) => {
-    const temporary = file + '.' + randomUUID() + '.tmp'
-    return fs
-      .makeDirectory(path.dirname(file), { recursive: true })
-      .pipe(
-        Effect.andThen(fs.writeFileString(temporary, text)),
-        Effect.andThen(fs.rename(temporary, file)),
-        Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
-      )
-  }
+  const writeAtomic = (file: string, text: string) =>
+    writeFileAtomic(file, text, { makeDirectory: true }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
   // ── Network ──────────────────────────────────────────────────────────────
 
@@ -368,7 +359,7 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
           for (let attempt = 0; attempt < limits.lockAttempts; attempt += 1) {
             const acquired = yield* fs.writeFileString(lockFile, token, { flag: 'wx' }).pipe(
               Effect.as(true),
-              Effect.catchIf(isAlreadyExists, () => Effect.succeed(false)),
+              Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.succeed(false)),
             )
             if (acquired) return
             const seen = yield* lockSnapshot(lockFile)

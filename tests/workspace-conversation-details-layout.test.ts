@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { resolveConversationDetailsLayout } from '../src/renderer/features/workspace/use-conversation-details-layout.js'
+import { resolveConversationDetailsLayout } from '../src/renderer/features/workspace/conversation-details/use-conversation-details-layout.js'
 
 describe('conversation details placement', () => {
   it('requires enough width for the card, chat clearance and a usable conversation', () => {

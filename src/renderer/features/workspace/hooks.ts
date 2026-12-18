@@ -1,13 +1,18 @@
 import { RegistryContext, useAtom, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react'
-import * as Option from 'effect/Option'
-import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type * as Atom from 'effect/reactivity/Atom'
-import { useCallback, useContext, useEffect, useId, useMemo, useState } from 'react'
+import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
+import { useCallback, useContext, useEffect, useId, useMemo } from 'react'
 
-import type { RpcQuerySlot } from '@/renderer/stores/atoms/rpc-query.js'
-import { pinWindowAtom, querySnapshot, useRemoteQuery } from '@/renderer/stores/hooks/use-remote-query.js'
-import type { ConversationId, TaskId } from '@/shared/schemas/workspace.js'
+import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
+import type { RpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
+import { pinWindowAtom, remoteErrorOf, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
+import { type Remote, remoteData, type RemoteError } from '@/renderer/platform/lib/remote.js'
+import type { DamagedDatabaseInfo } from '@/shared/schemas/damaged-database.js'
+import type { ConversationId, ProjectId, TaskId } from '@/shared/schemas/workspace.js'
 
+import { conversationInstanceKey, type PayloadTarget } from './conversation/conversation-transcript.js'
+import { type WorkspaceCommandInput, type WorkspaceRequest, type WorkspaceResult } from './lib.js'
+import { WorkspaceQueryScopeContext } from './side-chat/scope-context.js'
 import {
   cancelQueuedFollowUpAtom,
   cloneProjectAtom,
@@ -17,6 +22,7 @@ import {
   createProjectAtom,
   createTaskAtom,
   enqueueFollowUpAtom,
+  forkConversationAtom,
   initializeProjectGitAtom,
   interruptAtom,
   loadConversationPayloadAtom,
@@ -28,32 +34,30 @@ import {
   retainWorkspaceChatReferenceQuery,
   retainWorkspaceQuery,
   retainWorkspaceSidebarQuery,
+  retainWorkspaceSideChatSnapshotQuery,
   setTaskArchivedAtom,
   startRunAtom,
   steerAtom,
   switchBranchAtom,
-  workspaceBranches,
-  workspaceFollowUps,
-  workspaceNativeAgentSessions,
-  workspaceProject,
+  workspaceBranchesSlot,
+  workspaceFollowUpsSlot,
+  workspaceNativeAgentSessionsSlot,
   workspaceProjectionAtom,
-  workspaceProjects,
-  workspaceRequestResponses,
-  workspaceRequests,
-  workspaceStatus,
-  workspaceSteerIntents,
+  workspaceProjectSlot,
+  workspaceProjectsSlot,
+  workspaceRequestResponsesSlot,
+  workspaceRequestsSlot,
+  workspaceStatusSlot,
+  workspaceSteerIntentsSlot,
   workspaceStreamStateAtom,
   workspaceSubscriptionAtom,
-  workspaceTask,
   workspaceTaskForChatReference,
-  workspaceTasks,
   workspaceTasksForSidebar,
-  workspaceTaskSnapshot,
-} from './atoms.js'
-import { conversationInstanceKey, type PayloadTarget, readFailureMessage } from './conversation-transcript.js'
-import { type WorkspaceCommandInput, workspaceQueryKey, type WorkspaceRequest } from './lib.js'
-import { WorkspaceQueryScopeContext } from './side-chat/scope-context.js'
-import { useWorkspaceOperation } from './use-workspace-operation.js'
+  workspaceTaskSlot,
+  workspaceTaskSnapshotForSideChat,
+  workspaceTaskSnapshotSlot,
+  workspaceTasksSlot,
+} from './workspace-atoms.js'
 
 function useWorkspaceLifetime() {
   const registry = useContext(RegistryContext)
@@ -77,7 +81,15 @@ function useWorkspaceQuery<Request, Value, Error>(slot: RpcQuerySlot<Request, Va
   const selectedSlot = (overrides?.get(slot) as RpcQuerySlot<Request, Value, Error> | undefined) ?? slot
   const retained = request === null ? null : selectedSlot
   useEffect(() => retainWorkspaceQueryWhenActive(registry, retained), [registry, retained])
-  return useRemoteQuery(selectedSlot, request, workspaceQueryKey)
+  return useRemote(selectedSlot, request)
+}
+
+/**
+ * Keeps the one-per-window subscription running without reading it, for hooks whose atoms follow the event projection
+ * on their own: the caller does not re-render on every workspace event.
+ */
+export function useWorkspaceSubscription(): void {
+  useWorkspaceLifetime()
 }
 
 /** Activates the one-per-window subscription; unmounting a view never interrupts a Run. */
@@ -87,70 +99,104 @@ export function useWorkspaceEvents() {
 }
 
 const statusRequest = {}
-export const useWorkspaceStatus = () => useWorkspaceQuery(workspaceStatus, statusRequest)
+export const useWorkspaceStatus = () => useWorkspaceQuery(workspaceStatusSlot, statusRequest)
+/** The damaged store file while Workspace cannot open because of it; null otherwise (and while the status loads). */
+export function useWorkspaceDamage(): DamagedDatabaseInfo | null {
+  return remoteData(useWorkspaceStatus())?.damaged ?? null
+}
 export const useWorkspaceProjects = (request: WorkspaceRequest<'workspace:listProjects'> | null) =>
-  useWorkspaceQuery(workspaceProjects, request)
+  useWorkspaceQuery(workspaceProjectsSlot, request)
 export const useWorkspaceProject = (request: WorkspaceRequest<'workspace:getProject'> | null) =>
-  useWorkspaceQuery(workspaceProject, request)
+  useWorkspaceQuery(workspaceProjectSlot, request)
 export const useWorkspaceTasks = (request: WorkspaceRequest<'workspace:listTasks'> | null) =>
-  useWorkspaceQuery(workspaceTasks, request)
-export function useWorkspaceSidebarTasks(
-  projectId: import('@/shared/schemas/workspace.js').ProjectId,
+  useWorkspaceQuery(workspaceTasksSlot, request)
+type TaskListSlot = ReturnType<typeof workspaceTasksForSidebar>
+type TaskDetailSlot = ReturnType<typeof workspaceTaskForChatReference>
+type TaskSnapshotSlot = ReturnType<typeof workspaceTaskSnapshotForSideChat>
+
+/** A sidebar page holds its request only while its loader is mounted; the merged pages read the slots it selected. */
+function retainSidebarPage(
+  registry: AtomRegistry.AtomRegistry,
+  slot: TaskListSlot,
   request: WorkspaceRequest<'workspace:listTasks'> | null,
-) {
+): (() => void) | undefined {
+  if (request === null) return undefined
+  const release = retainWorkspaceSidebarQuery(registry, slot)
+  registry.set(slot.requestAtom, request)
+  return () => {
+    registry.set(slot.requestAtom, null)
+    release()
+  }
+}
+
+function retainChatReference(
+  registry: AtomRegistry.AtomRegistry,
+  slot: TaskDetailSlot,
+  request: WorkspaceRequest<'workspace:readTaskDetail'> | null,
+): (() => void) | undefined {
+  return request === null ? undefined : retainWorkspaceChatReferenceQuery(registry, slot, request)
+}
+
+function retainSideChatSnapshot(
+  registry: AtomRegistry.AtomRegistry,
+  slot: TaskSnapshotSlot,
+  request: WorkspaceRequest<'workspace:readTaskSnapshot'> | null,
+): (() => void) | undefined {
+  return request === null ? undefined : retainWorkspaceSideChatSnapshotQuery(registry, slot, request)
+}
+
+export function useWorkspaceSidebarTasks(
+  projectId: ProjectId,
+  request: WorkspaceRequest<'workspace:listTasks'> | null,
+): Remote<WorkspaceResult<'workspace:listTasks'>> {
   useWorkspaceLifetime()
-  const registry = useContext(RegistryContext)
-  const slot = workspaceTasksForSidebar(projectId, request?.options?.afterId ?? null)
-  const selected = useAtomValue(slot.requestAtom)
-  const result = useAtomValue(slot.resultAtom)
-  const select = useAtomSet(slot.requestAtom)
-  const active = request !== null
-  useEffect(() => {
-    if (!request) return
-    const release = retainWorkspaceSidebarQuery(registry, slot)
-    select(request)
-    return () => {
-      select(null)
-      release()
-    }
-  }, [active, registry, request, select, slot])
-  if (!request || !selected || workspaceQueryKey(selected) !== workspaceQueryKey(request))
-    return querySnapshot(AsyncResult.initial())
-  return querySnapshot(result)
+  return useRemote(workspaceTasksForSidebar(projectId, request?.options?.afterId ?? null), request, retainSidebarPage)
 }
 /**
- * The detail of a chat a chip cites. It reads through its own slot per chat, never the window's `workspaceTask` slot,
+ * The detail of a chat a chip cites. It reads through its own slot per chat, never the window's `workspaceTaskSlot`,
  * which belongs to the open chat: sharing it would make the two requests replace each other forever.
  */
-export function useWorkspaceChatReferenceTask(taskId: TaskId) {
+export function useWorkspaceChatReferenceTask(taskId: TaskId): Remote<WorkspaceResult<'workspace:readTaskDetail'>> {
   useWorkspaceLifetime()
-  const registry = useContext(RegistryContext)
-  const slot = workspaceTaskForChatReference(taskId)
   const request = useMemo(() => ({ taskId }), [taskId])
-  const selected = useAtomValue(slot.requestAtom)
-  const result = useAtomValue(slot.resultAtom)
-  useEffect(() => retainWorkspaceChatReferenceQuery(registry, slot, request), [registry, request, slot])
-  if (!selected || workspaceQueryKey(selected) !== workspaceQueryKey(request))
-    return querySnapshot(AsyncResult.initial())
-  return querySnapshot(result)
+  return useRemote(workspaceTaskForChatReference(taskId), request, retainChatReference)
+}
+/**
+ * A side chat Task's snapshot, read through its own slot per Task (never the open chat's `workspaceTaskSnapshotSlot`),
+ * so every side chat row reads its own status; `sideChatRunningCountAtom` counts the running ones from the same slots.
+ */
+export function useWorkspaceSideChatSnapshot(taskId: TaskId): Remote<WorkspaceResult<'workspace:readTaskSnapshot'>> {
+  useWorkspaceLifetime()
+  const request = useMemo(() => ({ taskId, runLimit: 100 }), [taskId])
+  return useRemote(workspaceTaskSnapshotForSideChat(taskId), request, retainSideChatSnapshot)
 }
 export const useWorkspaceTask = (request: WorkspaceRequest<'workspace:readTaskDetail'> | null) =>
-  useWorkspaceQuery(workspaceTask, request)
+  useWorkspaceQuery(workspaceTaskSlot, request)
 export const useWorkspaceTaskSnapshot = (request: WorkspaceRequest<'workspace:readTaskSnapshot'> | null) =>
-  useWorkspaceQuery(workspaceTaskSnapshot, request)
+  useWorkspaceQuery(workspaceTaskSnapshotSlot, request)
 export const useWorkspaceNativeAgentSessions = (
   request: WorkspaceRequest<'workspace:listNativeAgentSessions'> | null,
-) => useWorkspaceQuery(workspaceNativeAgentSessions, request)
+) => useWorkspaceQuery(workspaceNativeAgentSessionsSlot, request)
 export const useWorkspacePendingRequests = (request: WorkspaceRequest<'workspace:listPendingRuntimeRequests'> | null) =>
-  useWorkspaceQuery(workspaceRequests, request)
+  useWorkspaceQuery(workspaceRequestsSlot, request)
 export const useWorkspaceRequestResponses = (request: WorkspaceRequest<'workspace:listRequestResponses'> | null) =>
-  useWorkspaceQuery(workspaceRequestResponses, request)
+  useWorkspaceQuery(workspaceRequestResponsesSlot, request)
 export const useWorkspaceSteerIntents = (request: WorkspaceRequest<'workspace:listSteerIntents'> | null) =>
-  useWorkspaceQuery(workspaceSteerIntents, request)
+  useWorkspaceQuery(workspaceSteerIntentsSlot, request)
 export const useWorkspaceQueuedFollowUps = (request: WorkspaceRequest<'workspace:listQueuedFollowUps'> | null) =>
-  useWorkspaceQuery(workspaceFollowUps, request)
+  useWorkspaceQuery(workspaceFollowUpsSlot, request)
 export const useWorkspaceBranches = (request: WorkspaceRequest<'workspace:listBranches'> | null) =>
-  useWorkspaceQuery(workspaceBranches, request)
+  useWorkspaceQuery(workspaceBranchesSlot, request)
+
+/** Where a transcript's reads stand. `Settled`: the last page landed and no read has started since. */
+export type TranscriptRead =
+  { readonly _tag: 'Loading' } | { readonly _tag: 'Failed'; readonly error: RemoteError } | { readonly _tag: 'Settled' }
+
+/**
+ * Older history above the loaded pages. `pending`: unknown until the tail page lands (or a forward read settles);
+ * `loading` implies more is available; `exhausted`: the oldest page is loaded.
+ */
+export type TranscriptOlderHistory = 'pending' | 'available' | 'loading' | 'exhausted'
 
 /** The mounted Conversation's transcript: pages load in order and catch up with new events on their own. */
 export function useConversationTranscript(conversationId: ConversationId) {
@@ -160,18 +206,28 @@ export function useConversationTranscript(conversationId: ConversationId) {
   const [transcript, askOlderPage] = useAtom(conversationTranscriptAtom(key))
   const loadOlder = useCallback(() => askOlderPage(undefined), [askOlderPage])
   const active = transcript.activeRequest
-  const failed = transcript.failure !== null
+  const read: TranscriptRead = transcript.failure
+    ? { _tag: 'Failed', error: remoteErrorOf(transcript.failure.error) }
+    : transcript.settled
+      ? { _tag: 'Settled' }
+      : { _tag: 'Loading' }
+  const older: TranscriptOlderHistory =
+    transcript.olderRequest !== null
+      ? active?.direction === 'backward' &&
+        active.beforeSequence !== undefined &&
+        read._tag !== 'Failed' &&
+        transcript.items.length > 0
+        ? 'loading'
+        : 'available'
+      : transcript.settled && active?.direction !== 'backward'
+        ? 'exhausted'
+        : 'pending'
   return {
     items: transcript.items,
-    error: transcript.failure ? readFailureMessage(transcript.failure.error) : null,
-    /** No page has landed since the last read started, and that read has not failed. */
-    loading: !transcript.settled && !failed,
-    settled: transcript.settled,
+    read,
+    older,
+    /** A page read is in flight, including a catch-up read behind settled pages. */
     busy: active !== null,
-    hasOlderHistory: transcript.olderRequest !== null,
-    loadingOlder:
-      active?.direction === 'backward' && active.beforeSequence !== undefined && !failed && transcript.items.length > 0,
-    historyExhausted: transcript.settled && transcript.olderRequest === null && active?.direction !== 'backward',
     loadOlder,
   }
 }
@@ -188,29 +244,16 @@ export function useConversationPayloads(conversationId: ConversationId) {
   return { active: payloads.active, results: payloads.results, pending: load.waiting, load: loadPayload }
 }
 
-function commandStatus(result: AsyncResult.AsyncResult<unknown, unknown>): 'idle' | 'pending' | 'success' | 'error' {
-  if (result.waiting) return 'pending'
-  if (result._tag === 'Success') return 'success'
-  if (result._tag === 'Failure') return 'error'
-  return 'idle'
-}
-
+/** A window-pinned command: `execute` resolves with this run's value; `pending` is true while any run is in flight. */
 function useWorkspaceCommand<Input, Value, Error>(atom: Atom.AtomResultFn<Input, Value, Error>) {
   useWorkspaceLifetime()
   const registry = useContext(RegistryContext)
   useEffect(() => {
     pinWindowAtom(registry, atom)
   }, [registry, atom])
-  const result = useAtomValue(atom)
+  const pending = useAtomValue(atom, result => result.waiting)
   const execute = useAtomSet(atom, { mode: 'promise' })
-  return {
-    execute: (input: Input) => execute(input),
-    pending: result.waiting,
-    status: commandStatus(result),
-    data: Option.getOrNull(AsyncResult.value(result)),
-    error: querySnapshot(result).error,
-    failure: Option.getOrNull(AsyncResult.error(result)),
-  }
+  return { execute: (input: Input) => execute(input), pending }
 }
 
 export const useRegisterProject = () => useWorkspaceCommand(registerProjectAtom)
@@ -221,6 +264,7 @@ export const useCreateTask = () => useWorkspaceCommand(createTaskAtom)
 export const useRenameTask = () => useWorkspaceCommand(renameTaskAtom)
 export const useSetTaskArchived = () => useWorkspaceCommand(setTaskArchivedAtom)
 export const useStartRun = () => useWorkspaceCommand(startRunAtom)
+export const useForkConversation = () => useWorkspaceCommand(forkConversationAtom)
 export const useInterruptRun = () => useWorkspaceCommand(interruptAtom)
 export const useRespondToRuntimeRequest = () => useWorkspaceCommand(respondAtom)
 export const useSteerRun = () => useWorkspaceCommand(steerAtom)
@@ -228,22 +272,17 @@ export const useEnqueueFollowUp = () => useWorkspaceCommand(enqueueFollowUpAtom)
 export const useCancelQueuedFollowUp = () => useWorkspaceCommand(cancelQueuedFollowUpAtom)
 export const usePromoteQueuedFollowUp = () => useWorkspaceCommand(promoteQueuedFollowUpAtom)
 export const useSwitchBranch = () => useWorkspaceCommand(switchBranchAtom)
+// Each worktree creation runs on its own atom, so two in flight never resolve with each other's result.
+const createWorktreeCommand = isolatedCommand(makeCreateWorktreeAtom)
 export function useCreateWorktree() {
   useWorkspaceLifetime()
-  const run = useWorkspaceOperation(makeCreateWorktreeAtom)
-  const [pendingCount, setPendingCount] = useState(0)
-  const execute = useCallback(
-    async (request: WorkspaceCommandInput<'workspace:createWorktree'>) => {
-      setPendingCount(count => count + 1)
-      try {
-        return await run(request)
-      } finally {
-        setPendingCount(count => count - 1)
-      }
-    },
-    [run],
-  )
-  return { execute, pending: pendingCount > 0 }
+  const registry = useContext(RegistryContext)
+  const inFlight = useAtomValue(createWorktreeCommand.inFlightAtom)
+  return {
+    execute: (request: WorkspaceCommandInput<'workspace:createWorktree'>) =>
+      createWorktreeCommand.run(registry, request),
+    pending: inFlight > 0,
+  }
 }
 
 export type {

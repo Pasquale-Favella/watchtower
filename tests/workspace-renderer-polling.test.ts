@@ -5,7 +5,7 @@ import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createWorkspaceQueryPolling } from '../src/renderer/features/workspace/polling.js'
-import { createRpcQuerySlot } from '../src/renderer/stores/atoms/rpc-query.js'
+import { createRpcQuerySlot } from '../src/renderer/platform/atoms/rpc-query.js'
 
 async function waitUntil(check: () => boolean) {
   const deadline = Date.now() + 2000

@@ -1,9 +1,11 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Effect, Stream } from 'effect'
+import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ambientAppConfig } from './support/app-config.js'
 
 const hooks = vi.hoisted(() => ({
   afterRead: undefined as (() => void) | undefined,
@@ -24,10 +26,8 @@ vi.mock('../src/infrastructure/ingestion/fs-utils.js', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
 import { createOmpProvider, createPiProvider } from '../src/infrastructure/provider-adapters/pi.js'
 import type { ProviderScanContext, SessionSource } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
 
 let root = ''
@@ -63,7 +63,7 @@ async function collect(source: SessionSource, provider = createPiProvider(root))
 function discover(provider: ReturnType<typeof createPiProvider>, context?: ProviderScanContext) {
   const discoverEffect = provider.discoverSessionsEffect
   if (!discoverEffect) throw new Error('Pi provider is missing native discovery')
-  return Effect.runPromise(discoverEffect(context).pipe(Effect.provide(Env.layer)))
+  return Effect.runPromise(discoverEffect(context).pipe(Effect.provide(ambientAppConfig)))
 }
 
 describe('Pi and OMP Effect workflows', () => {
@@ -171,31 +171,22 @@ describe('Pi and OMP Effect workflows', () => {
     })
   })
 
-  it('preserves the abort reason and closes the line stream on interruption', async () => {
+  it('closes the line stream when the parser fiber is interrupted mid-read', async () => {
     const path = await createSessionFile(
       root,
       'cancel.jsonl',
       `${session()}\n${JSON.stringify({ type: 'message', message: { role: 'assistant', usage: { input: 1, output: 1 } } })}\n`,
     )
-    const reason = new ScanAbortedError({ message: 'stop Pi scan' })
-    const controller = new AbortController()
     const source: SessionSource = { path, project: 'project', provider: 'pi' }
-    const parser = createPiProvider(root).createSessionParser(source, new Set(), undefined, {
-      signal: controller.signal,
-    })
-    hooks.afterRead = () => controller.abort(reason)
+    const parser = createPiProvider(root).createSessionParser(source, new Set())
+    // The line read runs inside the parsing fiber, so the hook interrupts that fiber.
+    hooks.afterRead = () => Fiber.getCurrent()?.interruptUnsafe()
 
     const parseStream = parser.parseStream
     if (!parseStream) throw new Error('Pi parser is missing its native Stream')
-    await expect(Effect.runPromise(Stream.runCollect(parseStream()))).rejects.toBe(reason)
+    const fiber = Effect.runFork(Stream.runCollect(parseStream()))
+    const exit = await new Promise<Exit.Exit<unknown, unknown>>(resolve => fiber.addObserver(resolve))
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     expect(hooks.finalized).toBe(true)
-  })
-
-  it('preserves the discovery abort reason', async () => {
-    const reason = new ScanAbortedError({ message: 'stop Pi discovery' })
-    const controller = new AbortController()
-    controller.abort(reason)
-
-    await expect(discover(createPiProvider(root), { signal: controller.signal })).rejects.toBe(reason)
   })
 })

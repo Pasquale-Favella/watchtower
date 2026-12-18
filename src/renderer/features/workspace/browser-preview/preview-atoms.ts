@@ -6,7 +6,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type { WorkspacePreviewConfigure } from '@/shared/rpc/workspace-preview.js'
 import { WorkspacePreviewRpcError } from '@/shared/rpc/workspace-preview.js'
 import type { TaskId } from '@/shared/schemas/workspace.js'
@@ -21,6 +21,8 @@ import type {
 } from '@/shared/schemas/workspace-preview.js'
 
 import { createPreviewEventHub, type WorkspacePreviewListener } from './preview-events.js'
+
+const isWorkspacePreviewRpcError = Schema.is(WorkspacePreviewRpcError)
 
 const runtime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
@@ -127,7 +129,7 @@ function makeTabsSession(ownerKey: string) {
         if (Exit.isFailure(outcome)) {
           if (Cause.hasInterruptsOnly(outcome.cause)) return
           const error = Option.getOrUndefined(Cause.findErrorOption(outcome.cause))
-          if (Schema.is(WorkspacePreviewRpcError)(error) && error.code === 'invalid-request') return
+          if (isWorkspacePreviewRpcError(error) && error.code === 'invalid-request') return
         }
         yield* Effect.sleep(Math.min(5000, 250 * 2 ** attempt++))
       }
@@ -154,7 +156,7 @@ function key(ref: WorkspacePreviewRef): string {
 }
 
 export function describeWorkspacePreviewError(error: unknown): string {
-  return Schema.is(WorkspacePreviewRpcError)(error) ? error.message : 'Browser connection interrupted. Reconnecting.'
+  return isWorkspacePreviewRpcError(error) ? error.message : 'Browser connection interrupted. Reconnecting.'
 }
 
 export function subscribeWorkspacePreview(ref: WorkspacePreviewRef, listener: WorkspacePreviewListener): () => void {
@@ -183,10 +185,7 @@ function makeSession(ref: WorkspacePreviewOpen) {
           if (Cause.hasInterruptsOnly(outcome.cause)) return
           const error = Option.getOrUndefined(Cause.findErrorOption(outcome.cause))
           publish(ref, { _tag: 'failed', message: describeWorkspacePreviewError(error) })
-          if (
-            Schema.is(WorkspacePreviewRpcError)(error) &&
-            (error.code === 'limit-reached' || error.code === 'invalid-request')
-          )
+          if (isWorkspacePreviewRpcError(error) && (error.code === 'limit-reached' || error.code === 'invalid-request'))
             return
         }
         yield* Effect.sleep(Math.min(5000, 250 * 2 ** attempt++))

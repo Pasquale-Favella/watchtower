@@ -194,7 +194,7 @@
 }
 
 /* Accent colour (Settings › General). Teal is the default above and has no override.
- * Keep these in step with ACCENT_OPTIONS in shared/lib/appearance.ts. */
+ * Keep these in step with ACCENT_OPTIONS in platform/lib/appearance.ts. */
 :root[data-accent='indigo'] { --accent-tint: #4f46e5; }
 :root.dark[data-accent='indigo'] { --accent-tint: #6366f1; }
 :root[data-accent='violet'] { --accent-tint: #7c3aed; }

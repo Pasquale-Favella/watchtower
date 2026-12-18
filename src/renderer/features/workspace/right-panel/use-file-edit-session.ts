@@ -7,11 +7,12 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Schema from 'effect/Schema'
 import { useCallback, useContext, useEffect, useMemo } from 'react'
 
-import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/shared/lib/application-rpc.js'
+import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import type { CheckoutScope, FileContent, WriteFileRequest } from '@/shared/schemas/checkout-inspection.js'
 
 import { runWorkspaceOperation } from '../workspace-operation.js'
 import { checkoutFileKey, lastCheckoutFileReadAtom, parseCheckoutFileKey } from './checkout-file-atoms.js'
+import { refreshCheckout } from './checkout-refresh-atoms.js'
 import { FileEditSession, type FileEditState } from './file-edit-session.js'
 
 const runtime = ApplicationClient.runtime.factory(get =>
@@ -27,6 +28,7 @@ const snapshots = Atom.family((key: string) =>
 )
 const sessions = new WeakMap<AtomRegistry.AtomRegistry, Map<string, FileEditSession>>()
 const retainedDraftSchema = Schema.Struct({ content: Schema.String, savedContent: Schema.String })
+const isRetainedDraft = Schema.is(retainedDraftSchema)
 
 function storageKey(key: string): string {
   return `watchtower.workspace.file-draft.v1:${key}`
@@ -35,7 +37,7 @@ function storageKey(key: string): string {
 function readDraft(key: string): Partial<FileEditState> {
   try {
     const draft: unknown = JSON.parse(localStorage.getItem(storageKey(key)) ?? 'null')
-    if (Schema.is(retainedDraftSchema)(draft)) {
+    if (isRetainedDraft(draft)) {
       return { content: draft.content, savedContent: draft.savedContent }
     }
   } catch {
@@ -110,7 +112,7 @@ function openFileEditSession(source: SessionSource, draft: Partial<FileEditState
         }, 150)
       }
     },
-    confirmed: () => window.dispatchEvent(new Event('watchtower:checkout-files-changed')),
+    confirmed: () => refreshCheckout(registry, scope),
   })
 }
 

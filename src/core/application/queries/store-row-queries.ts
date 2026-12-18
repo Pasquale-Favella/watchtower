@@ -2,14 +2,18 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import { type ProjectRow, projectRowSchema, type SessionRow, sessionRowSchema } from '@/shared/schemas/views.js'
-import type { PricingCatalogue } from '@/core/domain/pricing/pricing-calculation.js'
-import { LedgerSessionReads } from '@/core/ports/ledger-session-reads.js'
 import {
   buildProjectRowsFromSessionData,
   querySessionRowsFromSessionData,
 } from '@/core/analytics/projections/store-rows-calculation.js'
+import type { PricingCatalogue } from '@/core/domain/pricing/pricing-calculation.js'
+import { LedgerSessionReads } from '@/core/ports/ledger-session-reads.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
+import { type ProjectRow, projectRowSchema, type SessionRow, sessionRowSchema } from '@/shared/schemas/views.js'
+
+const decodeSessionRowList = Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(sessionRowSchema)))
+
+const decodeProjectRowList = Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(projectRowSchema)))
 
 export const queryProjectRows = Effect.fn('queryProjectRows')(function* (input: {
   readonly catalogue: PricingCatalogue
@@ -19,7 +23,7 @@ export const queryProjectRows = Effect.fn('queryProjectRows')(function* (input: 
   const result = buildProjectRowsFromSessionData(data, input.catalogue)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(projectRowSchema)))(result.rows)
+  return yield* decodeProjectRowList(result.rows)
 })
 
 export const querySessionRows = Effect.fn('querySessionRows')(function* (input: {
@@ -31,5 +35,5 @@ export const querySessionRows = Effect.fn('querySessionRows')(function* (input: 
   const result = querySessionRowsFromSessionData(data, input.catalogue, input.filter)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(result.unpricedModels)
-  return yield* Schema.decodeUnknownEffect(Schema.mutable(Schema.Array(sessionRowSchema)))(result.rows)
+  return yield* decodeSessionRowList(result.rows)
 })

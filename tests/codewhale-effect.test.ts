@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { Effect, Stream } from 'effect'
+import { Cause, Effect, Exit, Stream } from 'effect'
 import { mkdir, writeFile } from 'fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ambientAppConfig } from './support/app-config.js'
 
 const nativeIo = vi.hoisted(() => ({
   opens: [] as string[],
@@ -70,7 +72,7 @@ vi.mock('fs/promises', async importOriginal => {
   }
 })
 
-import { Env } from '../src/infrastructure/config/environment.js'
+import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 import { createCodeWhaleProvider } from '../src/infrastructure/provider-adapters/codewhale.js'
 import type {
   Provider,
@@ -78,8 +80,6 @@ import type {
   SessionParser,
   SessionSource,
 } from '../src/infrastructure/provider-adapters/types.js'
-import { ScanAbortedError } from '../src/core/ingestion/reconciliation/scan-control.js'
-import type { ScanPricing } from '../src/core/domain/pricing/scan-pricing.js'
 
 let root = ''
 
@@ -123,7 +123,7 @@ async function writeSession(path: string, metadata: Record<string, unknown>, mes
 function nativeDiscovery(provider: Provider): (context?: ProviderScanContext) => Effect.Effect<SessionSource[], Error> {
   const discover = provider.discoverSessionsEffect
   if (!discover) throw new Error('CodeWhale native discovery is unavailable')
-  return context => discover(context).pipe(Effect.provide(Env.layer))
+  return context => discover(context).pipe(Effect.provide(ambientAppConfig))
 }
 
 function nativeStream(parser: SessionParser): NonNullable<SessionParser['parseStream']> {
@@ -139,7 +139,7 @@ function parser(path: string, seenKeys = new Set<string>(), context?: ProviderSc
   return createCodeWhaleProvider(root).createSessionParser(source(path), seenKeys, undefined, context)
 }
 
-type ProviderScanContextFixture = { readonly signal?: AbortSignal; readonly pricing?: ScanPricing }
+type ProviderScanContextFixture = { readonly pricing?: ScanPricing }
 
 describe('CodeWhale native Effect path', () => {
   it('uses the metadata prefix, preserves directory order, and lets the primary root win duplicate ids', async () => {
@@ -231,7 +231,7 @@ describe('CodeWhale native Effect path', () => {
     nativeIo.oversizedPath = path
     const capturedPricing: ScanPricing = { calculateCost: vi.fn(() => 17), calculateLocalModelSavings: () => null }
     const laterPricing: ScanPricing = { calculateCost: vi.fn(() => 29), calculateLocalModelSavings: () => null }
-    const context: { signal?: AbortSignal; pricing?: ScanPricing } = { pricing: capturedPricing }
+    const context: { pricing?: ScanPricing } = { pricing: capturedPricing }
     const sessionParser = createCodeWhaleProvider(root).createSessionParser(source(path), new Set(), undefined, context)
     context.pricing = laterPricing
     const calls = await Effect.runPromise(Stream.runCollect(nativeStream(sessionParser)()))
@@ -285,23 +285,22 @@ describe('CodeWhale native Effect path', () => {
     expect(seen).toEqual(new Set(['codewhale:tools']))
   })
 
-  it('drains a pending prefix open, closes the acquired handle, and propagates the scan abort', async () => {
+  it('drains a pending prefix open and closes the acquired handle when discovery is interrupted', async () => {
     const path = join(root, 'pending-open.json')
     await writeSession(path, { id: 'pending-open', total_tokens: 3 })
     nativeIo.pendingOpenPath = path
     let markStarted!: () => void
     const started = new Promise<void>(resolve => (markStarted = resolve))
     nativeIo.onPendingOpen = markStarted
-    const controller = new AbortController()
-    const abort = new ScanAbortedError({ message: 'stop opening metadata' })
-    const running = Effect.runPromise(nativeDiscovery(createCodeWhaleProvider(root))({ signal: controller.signal }))
-    const rejection = expect(running).rejects.toBe(abort)
+    const fiber = Effect.runFork(nativeDiscovery(createCodeWhaleProvider(root))())
+    const exited = new Promise<Exit.Exit<SessionSource[], Error>>(resolve => fiber.addObserver(resolve))
 
     await started
-    controller.abort(abort)
+    fiber.interruptUnsafe()
     expect(nativeIo.closes).toEqual([])
     nativeIo.releasePendingOpen?.()
-    await rejection
+    const exit = await exited
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
     expect(nativeIo.closes).toEqual([path])
     expect(nativeIo.prefixReads).toEqual([])
   })

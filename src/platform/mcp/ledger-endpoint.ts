@@ -1,7 +1,7 @@
 import * as Effect from 'effect/Effect'
 import type * as Scope from 'effect/Scope'
 
-import type { AgentDriverError, AgentMcpEndpoint } from '@/core/ports/agent-driver.js'
+import type { AgentDriverFailure, AgentMcpEndpoint } from '@/core/ports/agent-driver.js'
 import { bearerHeaderValue } from '@/platform/mcp/auth.js'
 import { acquireLoopbackMcp, type LoopbackMcpEndpoint } from '@/platform/mcp/loopback-endpoint.js'
 import type { LedgerMcpQueries } from '@/platform/mcp/query-api.js'
@@ -12,11 +12,10 @@ export type LedgerMcpEndpoint = LoopbackMcpEndpoint & { readonly name: 'watchtow
 export const acquireLedgerMcp = Effect.fn('acquireLedgerMcp')(function* (
   queries: LedgerMcpQueries,
   runRequest: (request: Effect.Effect<void>) => Promise<void>,
-): Effect.fn.Return<LedgerMcpEndpoint, AgentDriverError, Scope.Scope> {
+): Effect.fn.Return<LedgerMcpEndpoint, AgentDriverFailure, Scope.Scope> {
   const endpoint = yield* acquireLoopbackMcp({
     createServer: signal => createLedgerMcpServer(queries, signal),
     runRequest,
-    startFailure: 'The ledger MCP connection could not start.',
   })
   return { name: 'watchtower-ledger', ...endpoint }
 })

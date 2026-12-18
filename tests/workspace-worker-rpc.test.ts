@@ -229,11 +229,6 @@ describe('workspace worker RPC server', () => {
             wakeState: 'pending',
             occurredAt: command.issuedAt,
           })
-          const due = yield* client['workspace-worker:listDueDelegationWakes']({ limit: 10 })
-          const afterDue = yield* client['workspace-worker:listDueDelegationWakes']({
-            limit: 10,
-            after: { createdAt: woken.createdAt, id: woken.id },
-          })
           const settled = yield* client['workspace-worker:settleDelegation']({
             commandId: 'settle-rpc',
             delegationId,
@@ -250,7 +245,7 @@ describe('workspace worker RPC server', () => {
             delegationId,
             requestedAt: command.issuedAt,
           })
-          return { receipt, replay, byId, byChild, listed, woken, due, afterDue, settled, read, cancelling }
+          return { receipt, replay, byId, byChild, listed, woken, settled, read, cancelling }
         }).pipe(Effect.provide(workspaceWorkerRpcServerLayer({ store, onShutdown: Scope.close(sqlScope, Exit.void) }))),
       ),
     )
@@ -260,8 +255,6 @@ describe('workspace worker RPC server', () => {
     expect(result.byChild).toMatchObject({ id: delegationId })
     expect(result.listed.items.map(item => item.id)).toEqual([delegationId])
     expect(result.woken).toMatchObject({ wakeState: 'pending' })
-    expect(result.due.map(item => item.id)).toEqual([delegationId])
-    expect(result.afterDue).toEqual([])
     expect(result.settled).toMatchObject({ status: 'completed', resultText: 'Audit done' })
     expect(result.read.resultReadAt).toBe(command.issuedAt)
     expect(result.cancelling.cancelRequestedAt).toBeNull()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { readPromptStash, writePromptStash } from '@/renderer/features/workspace/prompt-stash.js'
+import { readPromptStash, writePromptStash } from '@/renderer/features/workspace/prompt/prompt-stash.js'
 
 describe('workspace prompt stash', () => {
   it('round trips prompt text and attachment metadata', () => {

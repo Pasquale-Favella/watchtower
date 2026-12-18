@@ -35,13 +35,13 @@ const summary: DelegationSummary = {
   next: 'Completion wakes this run. Do not poll; continue other work or end your turn.',
 }
 
-function fakeDelegations(remainingDepth: number) {
+function fakeDelegations(remainingDepth: number, depth = 0) {
   const start = vi.fn(() => Effect.succeed(summary))
   const models = Array.from({ length: 25 }, (_, index) => ({ id: `opencode/model-${index}`, label: `Model ${index}` }))
   const capabilities = vi.fn((_caller: unknown, _search?: string) =>
     Effect.succeed({
       parentAccessMode: 'auto',
-      depth: 0,
+      depth,
       remainingDepth,
       connections: [
         {
@@ -124,7 +124,9 @@ describe('watchtower-orchestrator endpoint', () => {
       return listed.tools.map(tool => tool.name)
     })
     expect(names.sort()).toEqual([
+      'chat_capabilities',
       'chat_list',
+      'chat_open',
       'chat_read',
       'chat_send',
       'chat_wait',
@@ -144,6 +146,18 @@ describe('watchtower-orchestrator endpoint', () => {
       return listed.tools.map(tool => tool.name)
     })
     expect(withoutStart).toEqual([])
+  })
+
+  it('offers a delegated task only the chat tools that reach its parent', async () => {
+    const delegate = fakeDelegations(0, 1)
+    const tools = await withEndpoint(delegate.service, async (url, token) => {
+      const client = await connect(url, token)
+      const listed = await client.listTools()
+      await client.close()
+      return listed.tools
+    })
+    expect(tools.map(tool => tool.name).sort()).toEqual(['chat_read', 'chat_send', 'chat_wait'])
+    expect(tools.every(tool => tool.description?.includes('"parent"'))).toBe(true)
   })
 
   it('reports unlimited delegation and counts the models past the short list', async () => {

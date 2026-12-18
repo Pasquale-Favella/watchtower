@@ -1,3 +1,7 @@
+import type * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import type * as Scope from 'effect/Scope'
+
 import {
   DbWorkerClient,
   type DbWorkerPort,
@@ -6,6 +10,21 @@ import {
   type DbWorkerTransportFactory,
 } from '../src/platform/electron/workers/client.js'
 import type { DbWorkerData } from '../src/platform/electron/workers/protocol.js'
+import type { DbWorkerCall, DbWorkerTag } from '../src/platform/electron/workers/rpc-operations.js'
+import type { OverviewPeriod, OverviewScope } from '../src/shared/schemas/overview.js'
+
+/** Typed calls the supervisor tests send. */
+export const overviewCall = (period: OverviewPeriod | OverviewScope = 'today'): DbWorkerCall<'overview:query'> => ({
+  tag: 'overview:query',
+  payload: { scope: typeof period === 'string' ? { period } : period },
+})
+export const addAliasCall = (model: string): DbWorkerCall<'models:addAlias'> => ({
+  tag: 'models:addAlias',
+  payload: { model, aliasOf: 'target' },
+})
+export const currencyGetCall: DbWorkerCall<'currency:get'> = { tag: 'currency:get', payload: undefined }
+export const scanStartCall: DbWorkerCall<'scan:start'> = { tag: 'scan:start', payload: {} }
+export const scanAbortCall: DbWorkerCall<'scan:abort'> = { tag: 'scan:abort', payload: undefined }
 
 export interface ControlledWorker extends DbWorkerPort {
   readonly listeners: Map<string, Array<(...args: unknown[]) => void>>
@@ -15,13 +34,14 @@ export interface ControlledWorker extends DbWorkerPort {
 }
 
 export interface ControlledCall {
-  readonly operation: string
-  readonly args: unknown[]
+  readonly tag: DbWorkerTag
+  readonly payload: unknown
   readonly resolve: (value: unknown) => void
   readonly reject: (error: Error) => void
 }
 
 export interface ControlledTransport extends DbWorkerTransport {
+  readonly ready: Promise<void>
   readonly calls: ControlledCall[]
   readonly closeCalls: number
   resolveReady(): void
@@ -98,7 +118,23 @@ class ControlledTransportImpl implements ControlledTransport {
     return this.closeCount
   }
 
-  request(operation: string, args: unknown[]): Promise<unknown> {
+  readonly request = (request: DbWorkerCall): Effect.Effect<unknown, unknown> =>
+    Effect.tryPromise({ try: () => this.send(request), catch: cause => cause })
+
+  /** Open once the boot handshake resolves; the scope closes the transport. */
+  readonly open: Effect.Effect<DbWorkerTransport, Error, Scope.Scope> = Effect.addFinalizer(() =>
+    Effect.promise(() => this.close()),
+  ).pipe(
+    Effect.andThen(
+      Effect.tryPromise({
+        try: () => this.ready,
+        catch: cause => (cause instanceof Error ? cause : new Error(String(cause))),
+      }),
+    ),
+    Effect.as(this),
+  )
+
+  private send(request: DbWorkerCall): Promise<unknown> {
     return this.ready.then(() => {
       if (this.closed) throw new Error('worker transport closed')
       const pending = deferred<unknown>()
@@ -108,8 +144,8 @@ class ControlledTransportImpl implements ControlledTransport {
         settle()
       }
       const call: ControlledCall = {
-        operation,
-        args,
+        tag: request.tag,
+        payload: request.payload,
         resolve: value => finish(() => pending.resolve(value)),
         reject: error => finish(() => pending.reject(error)),
       }
@@ -119,7 +155,7 @@ class ControlledTransportImpl implements ControlledTransport {
     })
   }
 
-  close(): Promise<void> {
+  private close(): Promise<void> {
     this.closeCount++
     this.closed = true
     if (!this.readySettled) {
@@ -160,14 +196,18 @@ class ControlledTransportImpl implements ControlledTransport {
   }
 }
 
-export function makeControlledDbWorker(
+export interface ControlledDbWorkerOptions {
+  readonly respawnDelay?: (attempt: number) => Effect.Effect<Duration.Duration>
+}
+
+function controlledParts(
   responder?: Responder,
   onWorker?: (worker: ControlledWorker, transport: ControlledTransport) => void,
-): ControlledDbWorker {
+) {
   const workers: ControlledWorker[] = []
   const transports: ControlledTransport[] = []
   const init: DbWorkerData = { dbPath: ':memory:', dataDir: ':memory:', cacheDir: ':memory:' }
-  const spawn = (): ControlledWorker => {
+  const spawnWorker = (): ControlledWorker => {
     const worker = new ControlledWorkerPort()
     workers.push(worker)
     return worker
@@ -177,8 +217,31 @@ export function makeControlledDbWorker(
     transports.push(transport)
     const worker = workers[workers.length - 1]
     if (worker) onWorker?.(worker, transport)
-    return transport
+    return transport.open
   }
-  const client = new DbWorkerClient(init, 'controlled-worker.js', spawn, makeTransport)
+  return { workers, transports, init, spawnWorker, makeTransport }
+}
+
+/** A client that owns its lifetime until `shutdown`, on the live Clock. */
+export function makeControlledDbWorker(
+  responder?: Responder,
+  onWorker?: (worker: ControlledWorker, transport: ControlledTransport) => void,
+): ControlledDbWorker {
+  const { workers, transports, init, spawnWorker, makeTransport } = controlledParts(responder, onWorker)
+  const client = new DbWorkerClient(init, 'controlled-worker.js', spawnWorker, makeTransport)
   return { client, workers, transports }
 }
+
+/** A client owned by the current scope; its supervisor runs on the caller's Clock (TestClock under `it.effect`). */
+export const makeScopedControlledDbWorker = (
+  responder?: Responder,
+  onWorker?: (worker: ControlledWorker, transport: ControlledTransport) => void,
+  options: ControlledDbWorkerOptions = {},
+): Effect.Effect<ControlledDbWorker, never, Scope.Scope> =>
+  Effect.suspend(() => {
+    const { workers, transports, init, spawnWorker, makeTransport } = controlledParts(responder, onWorker)
+    return Effect.map(
+      DbWorkerClient.make(init, 'controlled-worker.js', { spawnWorker, makeTransport, ...options }),
+      client => ({ client, workers, transports }),
+    )
+  })

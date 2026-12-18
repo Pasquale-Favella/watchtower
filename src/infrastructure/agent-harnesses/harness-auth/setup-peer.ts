@@ -46,6 +46,7 @@ const initializeResponse = Schema.Struct({
   info: Schema.optional(Schema.Struct({ name: Schema.String })),
   authMethods: Schema.optional(Schema.Array(rawMethod)),
 })
+const decodeInitializeResponse = Schema.decodeUnknownEffect(initializeResponse)
 
 export interface RegistryAuthMethod {
   readonly id: string
@@ -73,7 +74,7 @@ export function registryAuthMethods(result: typeof initializeResponse.Type): rea
 }
 
 const initialize = Effect.fn('HarnessAuth.initialize')(function* (rpc: JsonRpcClient) {
-  return yield* Schema.decodeUnknownEffect(initializeResponse)(
+  return yield* decodeInitializeResponse(
     yield* rpc.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: {},
@@ -113,7 +114,7 @@ const spawnSetupProcess = Effect.fn('HarnessAuth.spawnSetupProcess')(function* (
       yield* closeChildProcess(
         () =>
           Effect.gen(function* () {
-            if (process.platform === 'win32') yield* Effect.promise(() => killProcessTree(child.pid))
+            if (process.platform === 'win32') yield* killProcessTree(child.pid)
             else yield* Effect.promise(() => terminateProcessGroup(child.pid, 500))
             yield* child.kill()
           }),

@@ -3,6 +3,7 @@ import { type RefCallback, type RefObject, useCallback, useEffect, useEffectEven
 
 import type { ReviewAnnotationGroup } from '../review/AnnotationComment.js'
 import type { CodeSearchMatch } from './code-processing-protocol.js'
+import { useReviewCommentReveal } from './use-review-comment-reveal.js'
 
 type ReviewViewer = RefObject<CodeViewHandle<ReviewAnnotationGroup, undefined> | null>
 
@@ -17,19 +18,14 @@ export function useRevealLine(viewer: ReviewViewer, id: string, line: number | n
   }, [viewer, id, line])
 }
 
-/** Scrolls to a review comment when the window asks to reveal one in this owner's file. */
+/** Scrolls to a review comment when its owner asks to reveal one in this file. */
 export function useRevealReviewComment(viewer: ReviewViewer, id: string, ownerKey: string, path: string): void {
-  useEffect(() => {
-    function revealComment(event: Event): void {
-      const detail = (event as CustomEvent<{ ownerKey: string; path: string; line: number }>).detail
-      if (detail.ownerKey !== ownerKey || detail.path !== path) return
-      requestAnimationFrame(() =>
-        viewer.current?.scrollTo({ id, type: 'line', lineNumber: detail.line, align: 'center' }),
-      )
-    }
-    window.addEventListener('watchtower:reveal-review-comment', revealComment)
-    return () => window.removeEventListener('watchtower:reveal-review-comment', revealComment)
-  }, [viewer, id, ownerKey, path])
+  useReviewCommentReveal(ownerKey, request => {
+    if (request.path !== path) return
+    requestAnimationFrame(() =>
+      viewer.current?.scrollTo({ id, type: 'line', lineNumber: request.line, align: 'center' }),
+    )
+  })
 }
 
 /** Calls `onOutside` for every pointer press outside `root` while `enabled`. */

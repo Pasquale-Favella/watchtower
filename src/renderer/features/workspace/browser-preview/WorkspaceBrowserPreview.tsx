@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Bot,
   Camera,
   Copy,
   ExternalLink,
@@ -25,10 +26,11 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import type { ProjectId } from '@/shared/schemas/workspace.js'
 import type { WorkspacePreviewAction, WorkspacePreviewShortcut } from '@/shared/schemas/workspace-preview.js'
 import { normalizeWorkspacePreviewUrl } from '@/shared/schemas/workspace-preview.js'
 
-import { WorkspaceImageAnnotation, type WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import { WorkspaceImageAnnotation, type WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import {
   type PickOperation,
   useAddressInputSync,
@@ -41,6 +43,8 @@ import { useWorkspacePreview, useWorkspacePreviewCommands } from './use-workspac
 
 export interface WorkspaceBrowserPreviewProps {
   readonly ownerKey: string
+  /** The Project whose browser profile a new tab uses. */
+  readonly projectId?: ProjectId | undefined
   readonly tabId: string
   readonly initialUrl?: string | undefined
   readonly visible: boolean
@@ -52,6 +56,7 @@ export interface WorkspaceBrowserPreviewProps {
 
 export function WorkspaceBrowserPreview({
   ownerKey,
+  projectId,
   tabId,
   initialUrl,
   visible,
@@ -76,7 +81,12 @@ export function WorkspaceBrowserPreview({
   const capture = previewCommands.capture
   const normalizedInitial = initialUrl ? normalizeWorkspacePreviewUrl(initialUrl) : null
   const preview = useWorkspacePreview(
-    normalizedInitial ? { ownerKey, tabId, url: normalizedInitial } : { ownerKey, tabId },
+    {
+      ownerKey,
+      tabId,
+      ...(normalizedInitial ? { url: normalizedInitial } : {}),
+      ...(projectId ? { projectId } : {}),
+    },
     hostRef,
     visible,
   )
@@ -307,6 +317,27 @@ export function WorkspaceBrowserPreview({
           </DropdownMenuContent>
         </DropdownMenu>
       </form>
+      {state && (state.agentActive || state.agentPaused) && (
+        <div
+          role="status"
+          data-slot="browser-preview-agent"
+          className="border-border bg-muted/40 flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs"
+        >
+          <Bot aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
+            {state.agentPaused ? 'Agent control is paused' : 'An agent is controlling this tab'}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => action(state.agentPaused ? 'resume-agent' : 'pause-agent')}
+          >
+            {state.agentPaused ? <Play /> : <Pause />}
+            {state.agentPaused ? 'Let agent continue' : 'Stop agent'}
+          </Button>
+        </div>
+      )}
       {picking && (
         <div
           role="status"

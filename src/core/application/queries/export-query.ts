@@ -3,8 +3,6 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import { type ExportResult, exportResultSchema } from '@/shared/schemas/export.js'
-import type { ActiveCurrency } from '@/shared/schemas/fx.js'
 import {
   buildCsvExportFilesFromRows,
   buildJsonExportFromRows,
@@ -13,10 +11,14 @@ import { buildExportRows, calculateExportData } from '@/core/analytics/projectio
 import { activeFromCachedRate, isValidCurrencyCode, USD_CURRENCY } from '@/core/analytics/projections/fx-calculation.js'
 import type { PricingCatalogue } from '@/core/domain/pricing/pricing-calculation.js'
 import type { ProxyPathConfig } from '@/core/domain/sessions/proxy-paths.js'
-import { LedgerExportReads } from '@/core/ports/ledger-export-reads.js'
-import { LedgerConfig } from '@/core/ports/repository.js'
 import { exportFileErrorMessage, ExportFiles } from '@/core/ports/export-files.js'
+import { LedgerExportReads } from '@/core/ports/ledger-export-reads.js'
 import { PricingDiagnostics } from '@/core/ports/pricing-diagnostics.js'
+import { LedgerConfig } from '@/core/ports/repository.js'
+import { type ExportResult, exportResultSchema } from '@/shared/schemas/export.js'
+import type { ActiveCurrency } from '@/shared/schemas/fx.js'
+
+const decodeExportResult = Schema.decodeUnknownEffect(exportResultSchema)
 
 export type ExportQueryInputs = {
   readonly kind: 'csv' | 'json'
@@ -53,7 +55,7 @@ export const queryExport = Effect.fn('queryExport')(function* (
   yield* diagnostics.reportUnpricedModels(calculation.unpricedModels)
 
   if (calculation.sessionCount === 0) {
-    return yield* Schema.decodeUnknownEffect(exportResultSchema)({
+    return yield* decodeExportResult({
       ok: false,
       error: 'no data to export yet — scan first',
     })
@@ -71,6 +73,6 @@ export const queryExport = Effect.fn('queryExport')(function* (
     Effect.catchTag('ExportFileError', error =>
       Effect.succeed({ ok: false as const, error: exportFileErrorMessage(error) }),
     ),
-    Effect.flatMap(result => Schema.decodeUnknownEffect(exportResultSchema)(result)),
+    Effect.flatMap(result => decodeExportResult(result)),
   )
 })

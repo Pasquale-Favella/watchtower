@@ -8,8 +8,9 @@ import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as PlatformError from 'effect/PlatformError'
 
-import { ExportFileError, type ExportFileErrorReason, ExportFiles } from '@/core/ports/export-files.js'
 import type { ExportFileContent } from '@/core/analytics/projections/export-calculation.js'
+import { ExportFileError, type ExportFileErrorReason, ExportFiles } from '@/core/ports/export-files.js'
+import { writeFileAtomic } from '@/infrastructure/filesystem/atomic-write.js'
 import { mapPlatformCloseCause } from '@/infrastructure/platform/platform-file-errors.js'
 
 const EXPORT_MARKER_FILE = '.watchtower-export'
@@ -25,10 +26,6 @@ function fileError(reason: ExportFileErrorReason): ExportFileError {
 
 function isMissingNative(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
-}
-
-function isMissingPlatform(error: PlatformError.PlatformError): boolean {
-  return error.reason._tag === 'NotFound'
 }
 
 function toFileError(): ExportFileError {
@@ -60,7 +57,7 @@ function existingInfo(path: string, fs: FileSystem.FileSystem): Effect.Effect<Ex
   return Effect.gen(function* () {
     if (yield* isSymbolicLink(path)) return { type: 'SymbolicLink' }
     return yield* Effect.uninterruptible(fs.stat(path)).pipe(
-      Effect.catchIf(isMissingPlatform, () => Effect.succeed(null)),
+      Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(null)),
       Effect.mapError(toFileError),
     )
   })
@@ -162,7 +159,11 @@ const writeJsonExportFileEffect = Effect.fnUntraced(function* (
   if (current?.type === 'File') yield* readExistingJsonHeader(target, fs)
   if (current?.type === 'Directory') return yield* Effect.fail(fileError('json-directory-target'))
   yield* io(fs.makeDirectory(dirname(target), { recursive: true }))
-  yield* io(fs.writeFileString(target, contents))
+  // Replacing an earlier export must never leave it half-written.
+  yield* writeFileAtomic(target, contents).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.mapError(toFileError),
+  )
   return target
 })
 

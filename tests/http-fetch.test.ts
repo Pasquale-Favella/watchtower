@@ -13,18 +13,18 @@ import * as TestClock from 'effect/testing/TestClock'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
+  HttpFetch,
+  type HttpFetchCounters,
+  HttpFetchError,
+  type HttpFetchResponse,
+} from '../src/infrastructure/ingestion/fetch-utils.js'
+import {
   closeOperationalLog,
   FETCH_TIMEOUT_COUNTER,
   initOperationalLog,
   OperationalLogLoggerLayer,
   safeLogOperationalEvent,
 } from '../src/infrastructure/logging/operational-log.js'
-import {
-  HttpFetch,
-  type HttpFetchCounters,
-  HttpFetchError,
-  type HttpFetchResponse,
-} from '../src/infrastructure/ingestion/fetch-utils.js'
 
 function okResponse(body: unknown = {}): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -277,56 +277,6 @@ describe('HttpFetch.live (FetchHttpClient platform path)', () => {
     expect(sent.get('authorization')).toBe('Bearer key')
     expect(sent.get('accept')).toBe('application/json')
     expect(observed?.init.method).toBe('GET')
-  })
-
-  it('fails fast on a pre-aborted caller signal without calling fetch', async () => {
-    let calls = 0
-    const fetchImpl = (async () => {
-      calls += 1
-      return new Response('{}', { status: 200 })
-    }) as typeof fetch
-    const error = await Effect.runPromise(
-      provideLiveFetch(
-        Effect.gen(function* () {
-          const http = yield* HttpFetch
-          return yield* http.fetch('https://example.test/x', { signal: AbortSignal.abort() })
-        }),
-        fetchImpl,
-      ).pipe(Effect.flip),
-    )
-    expect(error).toBeInstanceOf(HttpFetchError)
-    expect(error.reason).toBe('abort')
-    expect(calls).toBe(0)
-  })
-
-  it('propagates a mid-flight caller abort as reason abort', async () => {
-    let observedSignal: AbortSignal | undefined
-    const hangingFetch = ((_: string, init: RequestInit = {}) => {
-      observedSignal = init.signal ?? undefined
-      return new Promise<Response>((_, reject) => {
-        init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
-      })
-    }) as typeof fetch
-    const controller = new AbortController()
-    const error = await Effect.runPromise(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(
-          provideLiveFetch(
-            Effect.gen(function* () {
-              const http = yield* HttpFetch
-              return yield* http.fetch('https://example.test/hanging', { signal: controller.signal }, 8000)
-            }),
-            hangingFetch,
-          ),
-        )
-        yield* Effect.yieldNow
-        yield* Effect.sync(() => controller.abort())
-        return yield* Fiber.join(fiber).pipe(Effect.flip)
-      }),
-    )
-    expect(error).toBeInstanceOf(HttpFetchError)
-    expect(error.reason).toBe('abort')
-    expect(observedSignal?.aborted).toBe(true)
   })
 })
 

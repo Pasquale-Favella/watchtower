@@ -2,13 +2,16 @@ import { Trash2 } from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
+import { useHarnessSettingsStore } from '@/renderer/features/harnesses/public'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import type { HarnessDriver } from '@/shared/schemas/harness-drivers.js'
 
 import { HarnessAuthSection } from './harness-auth-section'
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { ConfirmIconButton, Section } from './harness-pane-parts'
+import { ConfirmIconButton } from './harness-pane-parts'
 import { installActionLabel, installProgress, installStatusText, isInstallActive } from './harness-setup-logic'
-import { useHarnessInstallStore, useHarnessInstancesStore, useHarnessSettingsStore } from './use-settings-store'
+import { SettingsSection } from './settings-row'
+import { useHarnessInstallStore, useHarnessInstancesStore } from './use-settings-store'
 
 /**
  * What an instance needs before it can run, beyond its form: Antigravity's managed runtime and account, and the
@@ -24,9 +27,9 @@ export function HarnessSetupSection({
   if (driver === 'antigravity') return <AntigravitySetup instanceId={instanceId} />
   if (driver === 'acp-registry')
     return (
-      <Section title="Sign in">
+      <SettingsSection title="Sign in">
         <HarnessAuthSection instanceId={instanceId} driver={driver} />
-      </Section>
+      </SettingsSection>
     )
   return null
 }
@@ -67,12 +70,12 @@ function AntigravitySetup({ instanceId }: { readonly instanceId: string }) {
   const enabled = entry?.enabled ?? false
   const customBinary = entry?.instance.config?.binaryPath?.trim() ?? ''
   const usesCustomBinary = customBinary !== ''
-  const state = install.state.data
+  const state = remoteData(install.state)
   const active = isInstallActive(state)
   const installed = state?.installedVersion != null
   const label = installActionLabel(state)
   const progress = installProgress(state)
-  const loadError = install.state.error
+  const loadError = remoteErrorMessage(install.state)
   const status = installStatusText(state, { usesCustomBinary, enabled })
   const busy = action.pending || loadError !== null
 
@@ -96,7 +99,7 @@ function AntigravitySetup({ instanceId }: { readonly instanceId: string }) {
         : undefined
 
   return (
-    <Section title="Setup">
+    <SettingsSection title="Setup">
       <SetupRow
         title="Environment"
         description="Antigravity runs on this computer."
@@ -206,6 +209,6 @@ function AntigravitySetup({ instanceId }: { readonly instanceId: string }) {
           )}
         </div>
       )}
-    </Section>
+    </SettingsSection>
   )
 }

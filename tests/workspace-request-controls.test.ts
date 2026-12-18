@@ -8,7 +8,7 @@ import {
   requestIsCurrent,
   requestLabel,
   requestResponseState,
-} from '../src/renderer/features/workspace/request-controls.js'
+} from '../src/renderer/features/workspace/requests/request-controls.js'
 import type { AgentRequest, AgentRun } from '../src/shared/schemas/execution.js'
 import type { WorkspacePendingRuntimeRequest, WorkspaceRunContext } from '../src/shared/schemas/workspace-store.js'
 

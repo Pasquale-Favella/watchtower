@@ -2,6 +2,10 @@ import { basename, dirname } from 'node:path'
 
 import * as Schema from 'effect/Schema'
 
+import type { ParsedApiCall } from '@/core/domain/observations/types.js'
+import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
+import { cachedTurnToClassified } from '@/infrastructure/ingestion/parser.js'
+import type { CachedCall } from '@/infrastructure/ingestion/session-cache.js'
 import {
   type MappedCall,
   type MappedFile,
@@ -11,11 +15,8 @@ import {
   type MappedTurn,
   type PortInput,
 } from '@/shared/schemas/port.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { cachedTurnToClassified } from '@/infrastructure/ingestion/parser.js'
-import type { ScanPricing } from '@/core/domain/pricing/scan-pricing.js'
-import type { CachedCall } from '@/infrastructure/ingestion/session-cache.js'
-import type { ParsedApiCall } from '@/core/domain/observations/types.js'
+
+const decodeMappedFile = Schema.decodeSync(mappedFileSchema)
 
 export type {
   FileVerdict,
@@ -37,7 +38,7 @@ export type {
  * every read.
  */
 
-export function mapFileToLedgerRows(input: PortInput, pricing: ScanPricing = captureScanPricing()): MappedFile {
+export function mapFileToLedgerRows(input: PortInput, pricing: ScanPricing): MappedFile {
   const { provider, envFingerprint, filePath, cachedFile, repoUrl, project, workingDirectory } = input
 
   // Branch carry-forward across the full turn list, mirroring the pipeline so
@@ -141,7 +142,7 @@ export function mapFileToLedgerRows(input: PortInput, pricing: ScanPricing = cap
 
   // Validate the assembled mapping at the seam before any ledger write: a bad
   // mapping fails loudly here, never as a silently corrupt ledger row.
-  return Schema.decodeUnknownSync(mappedFileSchema)({ source, session, turns, calls })
+  return decodeMappedFile({ source, session, turns, calls })
 }
 
 function mapCallToLedgerRow(

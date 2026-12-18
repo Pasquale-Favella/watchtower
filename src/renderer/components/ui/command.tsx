@@ -1,11 +1,11 @@
 'use client'
 
-import * as React from 'react'
 import { Command as CommandPrimitive } from 'cmdk'
-import { SearchIcon, CheckIcon } from 'lucide-react'
+import { CheckIcon, SearchIcon } from 'lucide-react'
+import * as React from 'react'
 
-import { cn } from '@/renderer/shared/lib/utils'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
+import { cn } from '@/renderer/platform/lib/utils'
 
 function Command({ className, ...props }: React.ComponentProps<typeof CommandPrimitive>): React.ReactElement {
   return (
@@ -157,11 +157,11 @@ function CommandShortcut({ className, ...props }: React.ComponentProps<'span'>):
 export {
   Command,
   CommandDialog,
-  CommandInput,
-  CommandList,
   CommandEmpty,
   CommandGroup,
+  CommandInput,
   CommandItem,
-  CommandShortcut,
+  CommandList,
   CommandSeparator,
+  CommandShortcut,
 }

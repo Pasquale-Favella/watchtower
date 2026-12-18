@@ -2,10 +2,10 @@ import { Check, TriangleAlert } from 'lucide-react'
 import type { KeyboardEvent, Ref } from 'react'
 import { Fragment, useId } from 'react'
 
-import { LoadingRegion } from '@/renderer/components/skeletons'
+import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { cn } from '@/renderer/shared/lib/utils'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import type { CatalogView } from './catalog.js'
 import { FavoriteStarButton, ModelSearchField } from './model-list-parts.js'

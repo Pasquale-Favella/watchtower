@@ -9,7 +9,7 @@ import {
   sectionsRangeLabel,
   shortcutForAction,
   SHORTCUTS,
-} from '../src/renderer/app/shortcuts.js'
+} from '../src/renderer/platform/shortcuts.js'
 import { acceleratorFor } from '../src/shared/lib/shortcuts.js'
 
 describe('shortcut registry', () => {

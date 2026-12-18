@@ -4,7 +4,7 @@ import * as Atom from 'effect/reactivity/Atom'
 
 import type { ProjectId } from '@/shared/schemas/workspace.js'
 
-import { workspaceTasksForSidebar } from '../atoms.js'
+import { workspaceTasksForSidebar } from '../workspace-atoms.js'
 import { type LoadedTasksByProject, type SidebarTaskPage, withTasksPage } from './sidebar-task-pages.js'
 
 /** One cursor page of one Project's chats that the sidebar keeps live. */

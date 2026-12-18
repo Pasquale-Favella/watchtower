@@ -40,7 +40,7 @@ describe('engine dependency boundaries (ADR 0038)', () => {
       'src/platform/electron/main/main-runtime.ts',
       'src/infrastructure/runtime/engine-runtime.ts',
       'src/platform/electron/preload/rpc.ts',
-      'src/renderer/shared/lib/utils.ts',
+      'src/renderer/platform/lib/utils.ts',
     ]) {
       for (const source of [sourceImport(engineProbe, target), `@/${target.slice(4)}`]) {
         for (const qualifier of ['', 'type ']) {
@@ -55,7 +55,7 @@ describe('engine dependency boundaries (ADR 0038)', () => {
     }
     expect(
       await errorRules(
-        "import * as dependency from '@/renderer/shared/lib/utils'\nexport { dependency }\n",
+        "import * as dependency from '@/renderer/platform/lib/utils'\nexport { dependency }\n",
         engineProbe,
       ),
     ).toContain('import-x/no-restricted-paths')
@@ -128,9 +128,9 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
   it('requires renderer components to consume store hooks instead of atoms and query plumbing', async () => {
     const component = 'src/renderer/features/overview/__boundary-probe.tsx'
     for (const source of [
-      '@/renderer/stores/atoms/scope',
-      '../settings/preferences-atoms',
-      '@/renderer/stores/hooks/use-remote-query',
+      '@/renderer/platform/atoms/scope-atoms',
+      '../settings/capability-atoms',
+      '@/renderer/platform/hooks/use-remote-query',
     ]) {
       expect(await errorRules(`import * as state from '${source}'\nexport const probe = state\n`, component)).toContain(
         'import-x/no-restricted-paths',
@@ -224,6 +224,29 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
     )
   })
 
+  it('layers the renderer and reaches other features only through public.ts', async () => {
+    const rule = 'renderer-boundaries/no-restricted-paths'
+    const probe = (source: string) => `import * as dependency from '${source}'\nexport const probe = dependency\n`
+    const feature = 'src/renderer/features/overview/__boundary-probe.ts'
+    expect(await errorRules(probe('@/renderer/features/workspace/hooks'), feature)).toContain(rule)
+    expect(await errorRules(probe('../workspace/connections/connection-hooks'), feature)).toContain(rule)
+    expect(await errorRules(probe('@/renderer/features/workspace/public'), feature)).not.toContain(rule)
+    expect(await errorRules(probe('./lib'), feature)).not.toContain(rule)
+    expect(await errorRules(probe('@/renderer/app/renderer-root'), feature)).toContain(rule)
+    expect(
+      await errorRules(probe('@/renderer/features/workspace/public'), 'src/renderer/platform/__boundary-probe.ts'),
+    ).toContain(rule)
+    expect(
+      await errorRules(probe('@/renderer/app/renderer-root'), 'src/renderer/components/blocks/__boundary-probe.ts'),
+    ).toContain(rule)
+    expect(
+      await errorRules(probe('@/renderer/features/overview/lib'), 'src/renderer/orb/__boundary-probe.ts'),
+    ).toContain(rule)
+    expect(
+      await errorRules(probe('@/renderer/features/overview/public'), 'src/renderer/orb/__boundary-probe.ts'),
+    ).not.toContain(rule)
+  })
+
   it('rejects react-hooks disables and disables without a reason', async () => {
     expect(
       await errorRules(
@@ -284,7 +307,7 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
 
   it('rejects renderer imports and DOM globals in main', async () => {
     const importRules = await errorRules(
-      `import { localDateKey } from '../../../renderer/shared/lib/utils.js'\nexport const probe = localDateKey\n`,
+      `import { localDateKey } from '../../../renderer/platform/lib/utils.js'\nexport const probe = localDateKey\n`,
       mainProbe,
     )
     expect(importRules).toContain('import-x/no-restricted-paths')
@@ -330,5 +353,32 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
       deepPreloadProbe,
     )
     expect(valueRules).toContain('no-restricted-imports')
+  })
+})
+
+describe('typed SQL access in owned SQLite stores (ADR 0053)', () => {
+  const inlineDecode = `import * as Schema from 'effect/Schema'\nexport const probe = Schema.decodeUnknownEffect(Schema.String)\n`
+  const importedDecode = `import { decodeUnknownSync } from 'effect/Schema'\nexport const probe = decodeUnknownSync\n`
+
+  it('rejects inline Schema.decodeUnknown* in a migrated or new store module', async () => {
+    for (const file of [
+      'src/infrastructure/sqlite/workspace/__boundary-probe.ts',
+      'src/infrastructure/sqlite/workspace/coach-chats.ts',
+      'src/infrastructure/sqlite/workspace/tasks.ts',
+      'src/infrastructure/sqlite/__boundary-probe.ts',
+    ]) {
+      expect(await errorRules(inlineDecode, file)).toContain('no-restricted-syntax')
+      expect(await errorRules(importedDecode, file)).toContain('no-restricted-syntax')
+    }
+  })
+
+  it('exempts the helper homes and code outside the owned stores', async () => {
+    for (const file of [
+      'src/infrastructure/sqlite/sql-schema-support.ts',
+      'src/infrastructure/sqlite/workspace/store-support.ts',
+      'src/infrastructure/provider-adapters/__boundary-probe.ts',
+    ]) {
+      expect(await errorRules(inlineDecode, file)).not.toContain('no-restricted-syntax')
+    }
   })
 })

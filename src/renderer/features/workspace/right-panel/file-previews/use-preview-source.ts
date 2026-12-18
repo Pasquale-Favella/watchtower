@@ -5,7 +5,7 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { useMemo } from 'react'
 
-import { runtime } from '@/renderer/app/renderer-runtime.js'
+import { runtime } from '@/renderer/platform/renderer-runtime.js'
 
 const sourceRuntime = runtime(Layer.empty)
 

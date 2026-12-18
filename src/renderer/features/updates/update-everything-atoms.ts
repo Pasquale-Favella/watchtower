@@ -2,8 +2,8 @@ import * as Effect from 'effect/Effect'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
-import { updateHarnessEffect } from '@/renderer/features/settings/harness-maintenance-atoms'
-import { downloadUpdateAtom, installUpdateAtom, updatesMachineAtom } from '@/renderer/features/settings/updates-atoms'
+import { updateHarnessEffect } from '@/renderer/features/harnesses/public'
+import { downloadUpdateAtom, installUpdateAtom, updatesMachineAtom } from '@/renderer/features/updates/updates-atoms'
 import {
   RESTART_DELAY_MS,
   startRun,
@@ -12,7 +12,7 @@ import {
   type UpdateEverythingRun,
   type UpdateSelection,
 } from '@/renderer/features/updates/update-everything'
-import { ApplicationClient } from '@/renderer/shared/lib/application-rpc'
+import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import type { HarnessKind } from '@/shared/schemas/harness-settings.js'
 
 /** The "Update everything" run in flight (or waiting for a restart decision); null when none is running. */

@@ -3,53 +3,61 @@ import { describe, expect, it } from 'vitest'
 import {
   acpRegistryIconUrlForAgent,
   resolveAcpRegistryIconUrl,
-} from '@/renderer/features/coach-skills/acp-registry-icon-url.js'
-import { SETTINGS_PANES } from '@/renderer/features/settings/dialog-navigation.js'
+} from '@/renderer/features/harnesses/acp-registry-icon-url.js'
 import {
-  advisoryPresentation,
-  applyModelOrder,
-  binaryPathIssue,
-  buildModelList,
-  checkCustomModel,
-  commitConfigField,
-  configFieldSwitch,
-  configFieldText,
-  configSecretStored,
-  describeUpdateState,
+  formatVersionLabel,
+  instanceIconUrl,
+  isToggledOffDefault,
+  maskEmail,
+  mergeHarnessEntries,
+  mergeHarnessInstances,
+  resolveSelectedInstanceId,
+  sortHarnessInstances,
+  splitAuthEmail,
+  visibleHarnessInstances,
+} from '@/renderer/features/harnesses/harness-state.js'
+import {
   editEnvironmentDraftValue,
   emptyEnvironmentDraft,
   environmentDraftsToInput,
   environmentToDrafts,
-  filterModelRows,
-  formatLastChecked,
-  formatVersionLabel,
-  instanceIconUrl,
   isEnvironmentUnchanged,
-  isToggledOffDefault,
-  latestCheckedAt,
-  launchArgsIssue,
-  maskEmail,
-  mergeHarnessEntries,
-  mergeHarnessInstances,
+  reconcileEnvironmentDrafts,
+  renameEnvironmentDraft,
+  setDraftSensitive,
+} from '@/renderer/features/settings/harness-environment-drafts.js'
+import {
+  applyModelOrder,
+  buildModelList,
+  checkCustomModel,
+  filterModelRows,
   modelCounts,
   modelCountsLabel,
   moveModel,
   nextHiddenForBulk,
-  reconcileEnvironmentDrafts,
-  redactSentSecrets,
-  renameEnvironmentDraft,
-  resolveSelectedInstanceId,
-  setDraftSensitive,
-  sortHarnessInstances,
-  splitAuthEmail,
-  supportsMaintenance,
   toggleSlug,
+} from '@/renderer/features/settings/harness-model-list.js'
+import {
+  binaryPathIssue,
+  commitConfigField,
+  configFieldSwitch,
+  configFieldText,
+  configSecretStored,
+  launchArgsIssue,
+  redactSentSecrets,
+  withInstanceConfig,
+} from '@/renderer/features/settings/harness-runtime-config.js'
+import {
+  advisoryPresentation,
+  describeUpdateState,
+  formatLastChecked,
+  latestCheckedAt,
+  supportsMaintenance,
   updateAllTooltip,
   updateCandidates,
-  visibleHarnessInstances,
-  withInstanceConfig,
-} from '@/renderer/features/settings/harness-state.js'
-import { hexToHsv, hsvToHex, isHexColor } from '@/renderer/shared/lib/color.js'
+} from '@/renderer/features/updates/harness-updates.js'
+import { hexToHsv, hsvToHex, isHexColor } from '@/renderer/platform/lib/color.js'
+import { SETTINGS_PANES } from '@/renderer/platform/lib/settings-dialog-navigation.js'
 import type { CoachHarnessRow } from '@/shared/schemas/agents.js'
 import { harnessConfigFormFields } from '@/shared/schemas/harness-driver-config.js'
 import type { HarnessMaintenanceRow, HarnessVersionAdvisory } from '@/shared/schemas/harness-maintenance.js'

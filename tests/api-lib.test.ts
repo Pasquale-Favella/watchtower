@@ -1,22 +1,23 @@
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Layer from 'effect/Layer'
 import * as RpcTest from 'effect/rpc/RpcTest'
-import * as Schema from 'effect/Schema'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { configHandlers } from '../src/platform/electron/main/rpc/handlers.js'
 import { ConfigRpcGroup } from '../src/shared/rpc/config.js'
+import { fakeDbWorker } from './db-worker-fake.js'
 
 describe('generated config RPC contracts', () => {
-  it('preserves arbitrary cadence strings, validates FX payloads, and hides malformed worker data', async () => {
+  it('preserves arbitrary cadence strings, validates FX payloads, and hides worker failure detail', async () => {
     let invalidCurrency = false
-    const request = vi.fn(async (operation: string, ...args: unknown[]) => {
-      if (operation === 'cadence:get') return 'custom-cadence'
-      if (operation === 'cadence:set') return args[0]
-      if (operation === 'currency:get') return { code: 'EUR', symbol: '€', rate: invalidCurrency ? Number.NaN : 0.9 }
+    const request = vi.fn(async (tag: string, payload: unknown) => {
+      if (tag === 'cadence:get') return 'custom-cadence'
+      if (tag === 'cadence:set') return (payload as { value: unknown }).value
+      if (tag === 'currency:get' && !invalidCurrency) return { code: 'EUR', symbol: '€', rate: 0.9 }
       throw new Error('private worker detail')
     })
-    const handlers = configHandlers({ request }, Effect.succeed(0))
+    const handlers = configHandlers(Effect.succeed(0)).pipe(Layer.provide(fakeDbWorker(request)))
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* RpcTest.makeClient(ConfigRpcGroup)
@@ -37,10 +38,10 @@ describe('generated config RPC contracts', () => {
     expect(Exit.isFailure(result.invalidResponse)).toBe(true)
     expect(JSON.stringify(result.invalidResponse)).not.toContain('private worker detail')
     expect(request.mock.calls).toEqual([
-      ['cadence:get'],
-      ['cadence:set', 'manual-custom'],
-      ['currency:get'],
-      ['currency:get'],
+      ['cadence:get', undefined],
+      ['cadence:set', { value: 'manual-custom' }],
+      ['currency:get', undefined],
+      ['currency:get', undefined],
     ])
   })
 })

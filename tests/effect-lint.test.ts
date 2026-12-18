@@ -65,4 +65,43 @@ describe('Effect-specific architecture lint', () => {
     )
     expect(deferredRules).not.toContain('watchtower-effect/no-bare-throw-in-sync')
   })
+
+  it('keeps Effect.run* out of modules that are no longer composition roots', async () => {
+    const rules = await ruleIds(
+      `import * as Effect from 'effect/Effect'\nexport const result = Effect.runPromise(Effect.succeed(1))\n`,
+      'src/infrastructure/agent-harnesses/process-tree.ts',
+    )
+    expect(rules).toContain('watchtower-effect/no-run-outside-composition-root')
+  })
+
+  it('applies the Effect idiom rules to production source', async () => {
+    const cases: ReadonlyArray<readonly [rule: string, code: string, file?: string]> = [
+      [
+        'prefer-catch-tags',
+        "import * as Effect from 'effect/Effect'\nexport const a = (e: Effect.Effect<number, { _tag: 'A' }>) => e.pipe(Effect.catch(error => (error._tag === 'A' ? Effect.succeed(1) : Effect.fail(error))))\n",
+      ],
+      [
+        'prefer-effect-fn',
+        "import * as Effect from 'effect/Effect'\nexport const a = (n: number) => Effect.gen(function* () { return n })\n",
+      ],
+      [
+        'no-inline-schema-compile',
+        "import * as Schema from 'effect/Schema'\nconst Item = Schema.String\nexport const a = (u: unknown) => Schema.decodeUnknownSync(Item)(u)\n",
+        'src/renderer/features/__boundary-probe.ts',
+      ],
+      ['no-check-scan-abort', "import { checkScanAbort } from './scan.js'\nexport const scan = checkScanAbort\n"],
+      [
+        'no-write-file-sync',
+        "import { writeFileSync } from 'node:fs'\nexport const save = () => writeFileSync('a', 'b')\n",
+        'src/core/__effect-lint-probe.ts',
+      ],
+      [
+        'no-fiber-collection',
+        "import * as Fiber from 'effect/Fiber'\nexport const fibers = new Set<Fiber.Fiber<unknown, unknown>>()\n",
+      ],
+    ]
+    for (const [rule, code, file] of cases) {
+      expect(await ruleIds(code, file)).toContain(`watchtower-effect/${rule}`)
+    }
+  })
 })

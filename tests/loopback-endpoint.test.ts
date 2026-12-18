@@ -9,7 +9,6 @@ const newServer = () => new Server({ name: 'loopback-test', version: '1.0.0' }, 
 const endpointOptions = {
   createServer: () => newServer(),
   runRequest: (request: Effect.Effect<void>) => Effect.runPromise(request),
-  startFailure: 'The test endpoint could not start.',
 }
 
 const healthOf = (url: string) => url.replace(/\/mcp$/, '/health')

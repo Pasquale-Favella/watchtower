@@ -8,15 +8,16 @@ import { open, readdir, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 
-import type { AppPaths, Env } from '@/infrastructure/config/environment.js'
-import { overrideFor } from '@/infrastructure/config/environment.js'
-import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
-import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
-import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import type { DateRange } from '@/core/domain/observations/types.js'
 import type { ToolCall } from '@/core/domain/observations/types.js'
+import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { catchUnlessScanAborted, isScanAbortedError } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import type { AppPaths } from '@/infrastructure/config/environment.js'
+import { overrideFor } from '@/infrastructure/config/environment.js'
+import { readSessionFileEffect } from '@/infrastructure/ingestion/fs-utils.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { captureScanPricing, getShortModelName } from '@/infrastructure/pricing/models.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -239,18 +240,14 @@ function extractTopLevelMetadata(source: string): CodeWhaleMetadata | null {
 type PrefixRead =
   { readonly _tag: 'ReadFailed' } | { readonly _tag: 'Read'; readonly metadata: CodeWhaleMetadata | null }
 
-const readMetadataPrefix = Effect.fnUntraced(function* (
-  filePath: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<PrefixRead, Error> {
+const readMetadataPrefix = Effect.fnUntraced(function* (filePath: string): Effect.fn.Return<PrefixRead, Error> {
   const result = yield* Effect.result(
     Effect.acquireUseRelease(
       scanIo(() => open(filePath, 'r')),
       handle =>
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const prefix = Buffer.alloc(METADATA_PREFIX_BYTES)
-          const readResult = yield* Effect.result(scanIo(() => handle.read(prefix, 0, prefix.length, 0), signal))
+          const readResult = yield* Effect.result(scanIo(() => handle.read(prefix, 0, prefix.length, 0)))
           if (Result.isFailure(readResult)) {
             if (isScanAbortedError(readResult.failure)) return yield* Effect.fail(readResult.failure)
             return { _tag: 'ReadFailed' } as const
@@ -265,10 +262,6 @@ const readMetadataPrefix = Effect.fnUntraced(function* (
   )
   if (Result.isFailure(result)) {
     if (isScanAbortedError(result.failure)) return yield* Effect.fail(result.failure)
-    if (signal?.aborted) {
-      yield* checkScanAbort(signal)
-      return yield* Effect.fail(result.failure)
-    }
     return { _tag: 'ReadFailed' }
   }
   return result.success
@@ -276,28 +269,24 @@ const readMetadataPrefix = Effect.fnUntraced(function* (
 
 const readSessionMetadataEffect = Effect.fnUntraced(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<CodeWhaleMetadata | null, Error> {
-  const prefix = yield* readMetadataPrefix(filePath, signal)
+  const prefix = yield* readMetadataPrefix(filePath)
   if (prefix._tag === 'ReadFailed') return null
   if (prefix.metadata) return prefix.metadata
 
-  const raw = yield* readSessionFileEffect(filePath, 'utf-8', signal ? { signal } : {})
+  const raw = yield* readSessionFileEffect(filePath, 'utf-8')
   if (raw === null) return null
   const saved = decodeSessionJson(raw)
   return Result.isSuccess(saved) ? parseMetadata(saved.success.metadata) : null
 })
 
-const readDirectoryEntries = Effect.fnUntraced(function* (
-  dir: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<Dirent[], Error> {
-  return yield* scanIo(() => readdir(dir, { withFileTypes: true }), signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed([] as Dirent[]))),
+const readDirectoryEntries = Effect.fnUntraced(function* (dir: string): Effect.fn.Return<Dirent[], Error> {
+  return yield* scanIo(() => readdir(dir, { withFileTypes: true })).pipe(
+    catchUnlessScanAborted(() => Effect.succeed([] as Dirent[])),
   )
 })
 
-function defaultSessionDirs(paths?: AppPaths): string[] {
+function defaultSessionDirs(paths: AppPaths): string[] {
   const configuredHome = overrideFor(paths, 'CODEWHALE_HOME')?.trim()
   if (configuredHome) return [join(configuredHome, 'sessions')]
   return [join(homedir(), '.codewhale', 'sessions'), join(homedir(), '.deepseek', 'sessions')]
@@ -314,17 +303,15 @@ function projectName(workspace: string | undefined): string {
 
 const discoverInDir = Effect.fnUntraced(function* (
   dir: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<Array<{ source: SessionSource; id: string }>, Error> {
-  const entries = yield* readDirectoryEntries(dir, signal)
+  const entries = yield* readDirectoryEntries(dir)
   const results: Array<{ source: SessionSource; id: string }> = []
 
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    yield* checkScanAbort(signal)
     if (!entry.isFile() || !entry.name.endsWith('.json')) continue
     const name = entry.name
     const path = join(dir, name)
-    const metadata = yield* readSessionMetadataEffect(path, signal)
+    const metadata = yield* readSessionMetadataEffect(path)
     if (!metadata) continue
     results.push({
       id: metadata.id,
@@ -484,13 +471,11 @@ function decodeMessages(value: unknown): CodeWhaleMessage[] {
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
   const pricing = context?.pricing ?? captureScanPricing()
-  const signal = context?.signal
   const parseEffect = Effect.fn('parseCodeWhaleSession')(function* (): Effect.fn.Return<
     Stream.Stream<ParsedProviderCall, Error>,
     Error
   > {
-    yield* checkScanAbort(signal)
-    const raw = yield* readSessionFileEffect(source.path, 'utf-8', signal ? { signal } : {})
+    const raw = yield* readSessionFileEffect(source.path, 'utf-8')
     let metadata: CodeWhaleMetadata | null = null
     let messages: CodeWhaleMessage[] = []
 
@@ -501,9 +486,8 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
         messages = decodeMessages(saved.success.messages)
       }
     }
-    metadata ??= yield* readSessionMetadataEffect(source.path, signal)
+    metadata ??= yield* readSessionMetadataEffect(source.path)
     if (!metadata) return Stream.empty
-    yield* checkScanAbort(signal)
 
     const totalTokens = metadata.total_tokens
     const model = metadata.model ?? metadata.model_provider ?? 'unknown'
@@ -513,14 +497,13 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 
     const deduplicationKey = `codewhale:${metadata.id}`
     if (seenKeys.has(deduplicationKey)) return Stream.empty
-    yield* checkScanAbort(signal)
     yield* Effect.sync(() => seenKeys.add(deduplicationKey))
 
     let timestamp = normalizeTimestamp(metadata.updated_at) || normalizeTimestamp(metadata.created_at)
     if (!timestamp) {
-      const fileStat = yield* scanIo(() => stat(source.path), signal).pipe(
+      const fileStat = yield* scanIo(() => stat(source.path)).pipe(
         Effect.map(value => value.mtime.toISOString()),
-        Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(''))),
+        catchUnlessScanAborted(() => Effect.succeed('')),
       )
       timestamp = fileStat
     }
@@ -566,19 +549,18 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 export function createCodeWhaleProvider(overrideDirs?: string | string[], paths?: AppPaths): Provider {
   const configuredDirs =
     overrideDirs === undefined ? undefined : Array.isArray(overrideDirs) ? overrideDirs : [overrideDirs]
-  const sessionDirs = (): string[] => configuredDirs ?? defaultSessionDirs(paths)
-
-  const discoverEffect = Effect.fn('discoverCodeWhaleSessions')(function* (
-    context?: ProviderScanContext,
-  ): Effect.fn.Return<SessionSource[], Error> {
-    const signal = context?.signal
-    yield* checkScanAbort(signal)
+  const discoverEffect = Effect.fn('discoverCodeWhaleSessions')(function* (): Effect.fn.Return<
+    SessionSource[],
+    Error,
+    AppConfig
+  > {
     const seenSessionIds = new Set<string>()
     const sources: SessionSource[] = []
+    const sessionDirs = configuredDirs ?? defaultSessionDirs(yield* resolveAppPaths(paths))
 
     // Primary roots precede legacy roots; duplicate ids retain the primary copy.
-    for (const dir of sessionDirs()) {
-      for (const candidate of yield* discoverInDir(dir, signal)) {
+    for (const dir of sessionDirs) {
+      for (const candidate of yield* discoverInDir(dir)) {
         if (seenSessionIds.has(candidate.id)) continue
         seenSessionIds.add(candidate.id)
         sources.push(candidate.source)
@@ -599,8 +581,8 @@ export function createCodeWhaleProvider(overrideDirs?: string | string[], paths?
       return mapToolName(rawTool)
     },
 
-    discoverSessionsEffect(context?: ProviderScanContext): Effect.Effect<SessionSource[], Error, Env> {
-      return discoverEffect(context)
+    discoverSessionsEffect(): Effect.Effect<SessionSource[], Error, AppConfig> {
+      return discoverEffect()
     },
 
     createSessionParser(

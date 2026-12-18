@@ -5,7 +5,7 @@ import {
   compareTaskActivity,
   searchLoaded,
   taskActivityAt,
-} from '@/renderer/features/workspace/project-ui.js'
+} from '@/renderer/features/workspace/projects/project-ui.js'
 
 describe('workspace project and task browsing helpers', () => {
   it('moves refreshed chats ahead of older activity across loaded pages without mutating the records', () => {

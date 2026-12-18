@@ -6,19 +6,20 @@ import { createReadStream } from 'fs'
 import { readdir, stat } from 'fs/promises'
 import { basename, join } from 'path'
 
-import { type AppPaths, appPaths, resolveCodexHome } from '@/infrastructure/config/environment.js'
+import type { DateRange, ToolCall } from '@/core/domain/observations/types.js'
 import { billableOutputTokens } from '@/core/ingestion/normalization/billable-output.js'
+import { normalizeContentBlocks } from '@/core/ingestion/parsers/content-utils.js'
+import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
+import { catchUnlessScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, resolveCodexHome } from '@/infrastructure/config/environment.js'
 import {
   getCachedCodexProjectEffect,
   lookupCachedCodexResultsEffect,
   writeCachedCodexResultsEffect,
 } from '@/infrastructure/ingestion/codex-cache.js'
-import { normalizeContentBlocks } from '@/core/ingestion/parsers/content-utils.js'
 import { readSessionLinesStream } from '@/infrastructure/ingestion/fs-utils.js'
 import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { isScanAbortedError, throwIfScanAborted } from '@/core/ingestion/reconciliation/scan-control.js'
-import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import type { DateRange, ToolCall } from '@/core/domain/observations/types.js'
 import type {
   ParsedProviderCall,
   ProbeRoot,
@@ -162,16 +163,13 @@ function toError(cause: unknown): Error {
 
 const readFirstLine = Effect.fn('readCodexFirstLine')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<CodexEntry | null, Error, Scope.Scope> {
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   const resource = yield* Effect.acquireRelease(
     Effect.try({
       try: () => {
         const stream = createReadStream(filePath, {
           start: 0,
           end: FIRST_LINE_READ_CAP - 1,
-          ...(signal ? { signal } : {}),
         })
         // A late stream error after finding the newline must not become an
         // unhandled event while the scope drains the native reader.
@@ -205,7 +203,6 @@ const readFirstLine = Effect.fn('readCodexFirstLine')(function* (
     }
     return bytes.toString('utf-8').replace(/\r$/, '')
   })
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   if (!firstLine.trim()) return null
   try {
     return JSON.parse(firstLine) as CodexEntry
@@ -216,12 +213,8 @@ const readFirstLine = Effect.fn('readCodexFirstLine')(function* (
 
 const isValidCodexSession = Effect.fn('isValidCodexSession')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<{ valid: boolean; meta?: CodexEntry }, Error, Scope.Scope> {
-  const entry = yield* readFirstLine(filePath, signal).pipe(
-    Effect.catch(error => (isScanAbortedError(error) ? Effect.fail(error) : Effect.succeed(null))),
-  )
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
+  const entry = yield* readFirstLine(filePath).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
   if (!entry) return { valid: false }
   const valid =
     entry.type === 'session_meta' &&
@@ -345,27 +338,22 @@ function parseCodexLine(line: string | Buffer): CodexEntry | null {
 
 const statForDiscovery = Effect.fn('codexDiscoveryStat')(function* (
   filePath: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<boolean, Error> {
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   const result = yield* Effect.uninterruptible(
     Effect.result(Effect.tryPromise({ try: () => stat(filePath), catch: toError })),
   )
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   return result._tag === 'Success' && result.success.isFile()
 })
 
 const discoverSessionFile = Effect.fn('discoverCodexSessionFile')(function* (
   filePath: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<SessionSource | null, Error, FileSystem.FileSystem> {
-  if (!(yield* statForDiscovery(filePath, signal))) return null
+): Effect.fn.Return<SessionSource | null, Error, FileSystem.FileSystem | AppConfig> {
+  if (!(yield* statForDiscovery(filePath))) return null
 
-  const cachedProject = yield* getCachedCodexProjectEffect(filePath, signal)
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
+  const cachedProject = yield* getCachedCodexProjectEffect(filePath)
   if (cachedProject) return { path: filePath, project: cachedProject, provider: 'codex' }
 
-  const { valid, meta } = yield* Effect.scoped(isValidCodexSession(filePath, signal))
+  const { valid, meta } = yield* Effect.scoped(isValidCodexSession(filePath))
   if (!valid || !meta) return null
 
   const cwd = meta.payload?.cwd ?? 'unknown'
@@ -379,38 +367,32 @@ const discoverSessionFile = Effect.fn('discoverCodexSessionFile')(function* (
   }
 })
 
-const readdirOrEmpty = Effect.fn('codexDiscoveryReaddir')(function* (
-  path: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<string[], Error> {
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
+const readdirOrEmpty = Effect.fn('codexDiscoveryReaddir')(function* (path: string): Effect.fn.Return<string[], Error> {
   const result = yield* Effect.uninterruptible(
     Effect.result(Effect.tryPromise({ try: () => readdir(path), catch: toError })),
   )
-  yield* Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
   return result._tag === 'Success' ? result.success : []
 })
 
 const discoverSessionsInDir = Effect.fn('discoverCodexSessionsInDir')(function* (
   codexDir: string,
-  signal?: AbortSignal,
-): Effect.fn.Return<SessionSource[], Error, FileSystem.FileSystem> {
+): Effect.fn.Return<SessionSource[], Error, FileSystem.FileSystem | AppConfig> {
   const sources: SessionSource[] = []
-  const years = yield* readdirOrEmpty(join(codexDir, 'sessions'), signal)
+  const years = yield* readdirOrEmpty(join(codexDir, 'sessions'))
 
   for (const year of years) {
     if (!/^\d{4}$/.test(year)) continue
-    const months = yield* readdirOrEmpty(join(codexDir, 'sessions', year), signal)
+    const months = yield* readdirOrEmpty(join(codexDir, 'sessions', year))
     for (const month of months) {
       if (!/^\d{2}$/.test(month)) continue
-      const days = yield* readdirOrEmpty(join(codexDir, 'sessions', year, month), signal)
+      const days = yield* readdirOrEmpty(join(codexDir, 'sessions', year, month))
       for (const day of days) {
         if (!/^\d{2}$/.test(day)) continue
         const dayDir = join(codexDir, 'sessions', year, month, day)
-        const files = yield* readdirOrEmpty(dayDir, signal)
+        const files = yield* readdirOrEmpty(dayDir)
         for (const file of files) {
           if (!file.startsWith('rollout-') || !file.endsWith('.jsonl')) continue
-          const source = yield* discoverSessionFile(join(dayDir, file), signal)
+          const source = yield* discoverSessionFile(join(dayDir, file))
           if (source) sources.push(source)
         }
       }
@@ -419,10 +401,10 @@ const discoverSessionsInDir = Effect.fn('discoverCodexSessionsInDir')(function* 
 
   // Archived sessions live in a flat directory and remain part of usage reports.
   const archivedDir = join(codexDir, 'archived_sessions')
-  const archivedFiles = yield* readdirOrEmpty(archivedDir, signal)
+  const archivedFiles = yield* readdirOrEmpty(archivedDir)
   for (const file of archivedFiles) {
     if (!file.startsWith('rollout-') || !file.endsWith('.jsonl')) continue
-    const source = yield* discoverSessionFile(join(archivedDir, file), signal)
+    const source = yield* discoverSessionFile(join(archivedDir, file))
     if (source) sources.push(source)
   }
 
@@ -437,17 +419,13 @@ function createParser(
   source: SessionSource,
   seenKeys: Set<string>,
   context?: ProviderScanContext,
-): SessionParser<FileSystem.FileSystem> {
+): SessionParser<FileSystem.FileSystem | AppConfig> {
   const pricing = context?.pricing ?? captureScanPricing()
-  const parseStream = (): Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem> =>
+  const parseStream = (): Stream.Stream<ParsedProviderCall, Error, FileSystem.FileSystem | AppConfig> =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          const { signal } = context ?? {}
-          const checkAbort = Effect.try({ try: () => throwIfScanAborted(signal), catch: toError })
-          yield* checkAbort
-          const lookup = yield* lookupCachedCodexResultsEffect(source.path, signal)
-          yield* checkAbort
+          const lookup = yield* lookupCachedCodexResultsEffect(source.path)
           const cached = lookup.calls
           if (cached) {
             return Stream.fromIterable(cached).pipe(
@@ -455,7 +433,6 @@ function createParser(
               Stream.filterEffect(call =>
                 Effect.try({
                   try: () => {
-                    throwIfScanAborted(signal)
                     if (seenKeys.has(call.deduplicationKey)) return false
                     seenKeys.add(call.deduplicationKey)
                     return true
@@ -467,7 +444,6 @@ function createParser(
           }
 
           const fp = lookup.fingerprint
-          yield* checkAbort
           if (!fp) return Stream.empty
 
           let sessionModel: string | undefined
@@ -507,7 +483,6 @@ function createParser(
           // Per-line state changes remain synchronous; file IO and stream
           // lifecycle belong to the native Effect workflow below.
           const processLine = (rawLine: string | Buffer): void => {
-            throwIfScanAborted(signal)
             const entry = parseCodexLine(rawLine)
             if (!entry) return
 
@@ -823,7 +798,6 @@ function createParser(
           yield* Stream.runForEach(
             readSessionLinesStream(source.path, undefined, {
               largeLineAsBuffer: true,
-              ...(signal ? { signal } : {}),
             }),
             rawLine =>
               Effect.try({
@@ -838,11 +812,9 @@ function createParser(
           // If the stream yielded nothing the file was unreadable, oversized, or
           // empty. Skip cache write so a transient failure can't pin an empty
           // result set against a fingerprint that would otherwise be re-parsed.
-          yield* checkAbort
           if (!sawAnyLine) return Stream.empty
 
-          yield* writeCachedCodexResultsEffect(source.path, source.project, results, fp, signal)
-          yield* checkAbort
+          yield* writeCachedCodexResultsEffect(source.path, source.project, results, fp)
 
           return Stream.fromIterable(results)
         }),
@@ -854,26 +826,19 @@ function createParser(
   }
 }
 
-export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provider<FileSystem.FileSystem> {
-  // One trailing snapshot param, never a second "override" slot: the explicit
+export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provider<FileSystem.FileSystem | AppConfig> {
+  // One trailing record param, never a second "override" slot: the explicit
   // `codexDir` wins, then `AppPaths.codexHome` — the `CODEX_HOME` value the
-  // startup snapshot reports, or the homedir default when the var is unset.
-  // The seam keeps its own `??` chain, so an uninitialized snapshot resolves
-  // exactly the `process.env['CODEX_HOME']` the pre-snapshot read saw.
+  // record reports, or the homedir default when the var is unset.
   //
-  // A FUNCTION, not a value: the dir is resolved per call so this factory is
-  // safe to run at module-evaluation time (the registry imports the singleton
-  // below, and module bodies evaluate before any importer's body, so a value
-  // captured here would freeze the pre-`initAppPaths` snapshot). Every other
-  // seam already resolves `appPaths()` inside its call; this one now does too.
-  const dir = (): string => resolveCodexHome((paths ?? appPaths()).codexHome, codexDir)
-  const discoverEffect = (
-    context?: ProviderScanContext,
-  ): Effect.Effect<SessionSource[], Error, FileSystem.FileSystem> =>
+  // An EFFECT, not a value: the record is read from `AppConfig` (unless the
+  // factory was pinned to one) each time discovery runs, so this factory is
+  // safe to run at module-evaluation time for the registry singleton below.
+  const dir = Effect.map(resolveAppPaths(paths), resolved => resolveCodexHome(resolved.codexHome, codexDir))
+  const discoverEffect = (): Effect.Effect<SessionSource[], Error, FileSystem.FileSystem | AppConfig> =>
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Effect.try({ try: () => throwIfScanAborted(context?.signal), catch: toError })
-        return yield* discoverSessionsInDir(dir(), context?.signal)
+        return yield* discoverSessionsInDir(yield* dir)
       }),
     )
 
@@ -893,16 +858,13 @@ export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provid
     },
 
     // `<home>/sessions` (dated rollout files) and `<home>/archived_sessions`
-    // are the two roots `discoverSessionsInDir` walks, where `home` is `dir()`
+    // are the two roots `discoverSessionsInDir` walks, where `home` is `dir`
     // resolved at this call. Honors CODEX_HOME.
-    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error> {
-      return Effect.sync(() => {
-        const home = dir()
-        return [
-          { path: join(home, 'sessions'), label: 'sessions' },
-          { path: join(home, 'archived_sessions'), label: 'archived' },
-        ]
-      })
+    probeRootsEffect(): Effect.Effect<ProbeRoot[], Error, AppConfig> {
+      return Effect.map(dir, home => [
+        { path: join(home, 'sessions'), label: 'sessions' },
+        { path: join(home, 'archived_sessions'), label: 'archived' },
+      ])
     },
 
     discoverSessionsEffect: discoverEffect,
@@ -912,24 +874,12 @@ export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provid
       seenKeys: Set<string>,
       _dateRange?: DateRange,
       context?: ProviderScanContext,
-    ): SessionParser<FileSystem.FileSystem> {
+    ): SessionParser<FileSystem.FileSystem | AppConfig> {
       return createParser(source, seenKeys, context)
     },
   }
 }
 
-// The registry (`providers/index.ts`) imports this singleton, and it is built
-// with NO threaded record for the same reason `export const opencode =
-// createOpenCodeProvider()` is: the seam falls back to `appPaths()` at CALL
-// time, so the record the importer's `initAppPaths` installs is honoured.
-//
-// LAZY, deliberately — and the ordering constraint that used to force the
-// opposite is gone. Module bodies evaluate BEFORE any importer's body, so the
-// previous `createCodexProvider(undefined, appPaths())` captured the snapshot
-// from BEFORE `initAppPaths` runs in either isolate: a boot-time
-// `initAppPaths({ codexHome })` would have been ignored by `codex` while every
-// other provider honoured it. That was invisible only because an uninitialized
-// `codexHome` falls back to the same `process.env['CODEX_HOME']` the seam
-// always read. Per-call resolution is what makes `codex` report the pin the
-// moment boot makes it, with no import-order contract to maintain.
+// The registry (`providers/index.ts`) imports this singleton, built with NO
+// pinned record: discovery reads the running isolate's `AppConfig.paths`.
 export const codex = createCodexProvider()

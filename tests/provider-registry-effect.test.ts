@@ -1,4 +1,6 @@
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Stream from 'effect/Stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -78,43 +80,32 @@ describe('native optional provider registry', () => {
     expect(loads).not.toHaveBeenCalled()
   })
 
-  it('interrupts and drains pending imports before returning the abort identity', async () => {
+  it('drains a pending import before its interruption completes', async () => {
     const pending = deferred<Provider>()
     const started = deferred<undefined>()
-    let drained = false
+    let interruptCompleted = false
+    let interruptCompletedBeforeDrain: boolean | undefined
     const registry = await registryWithMocks(async name => {
       if (name === 'zed') {
         started.resolve(undefined)
         return pending.promise.finally(() => {
-          drained = true
+          interruptCompletedBeforeDrain = interruptCompleted
         })
       }
       return provider(name)
     })
-    const { ScanAbortedError } = await import('../src/core/ingestion/reconciliation/scan-control.js')
-    const abort = new ScanAbortedError({ message: 'scan aborted' })
-    let stopCalled = false
-    const fiber = Effect.runFork(
-      registry.getProviderEffect('zed', {
-        stop: () => {
-          stopCalled = true
-          pending.resolve(provider('zed'))
-        },
-      }),
-    )
+    const fiber = Effect.runFork(registry.getProviderEffect('zed'))
 
     await started.promise
-    await Effect.runPromise(Fiber.interrupt(fiber))
-    expect(stopCalled).toBe(true)
-    expect(drained).toBe(true)
-    const exit = await Effect.runPromise(Fiber.await(fiber))
-    expect(exit._tag).toBe('Failure')
+    const interrupted = Effect.runPromise(Fiber.interrupt(fiber)).then(() => {
+      interruptCompleted = true
+    })
+    pending.resolve(provider('zed'))
+    await interrupted
 
-    const stopped = await Effect.runPromise(
-      registry.getProviderEffect('zed', { signal: AbortSignal.abort(abort) }).pipe(Effect.result),
-    )
-    expect(stopped._tag).toBe('Failure')
-    if (stopped._tag === 'Failure') expect(stopped.failure).toBe(abort)
+    expect(interruptCompletedBeforeDrain).toBe(false)
+    const exit = await Effect.runPromise(Fiber.await(fiber))
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
   })
 
   it('shares concurrent lazy imports and preserves the canonical provider order', async () => {

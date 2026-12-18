@@ -2,6 +2,7 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import * as Checkout from '@/shared/schemas/checkout.js'
+import { damagedDatabaseSchema } from '@/shared/schemas/damaged-database.js'
 import * as PromptContext from '@/shared/schemas/prompt-context.js'
 import {
   agentRunIdSchema,
@@ -14,9 +15,11 @@ import {
 import * as Connections from '@/shared/schemas/workspace-connections.js'
 import {
   browseWorkspaceDirectoriesSchema,
+  CHOOSE_LOCAL_PROJECT_FOLDER,
   cloneWorkspaceProjectSchema,
   createWorkspaceProjectSchema,
   githubRepositorySchema,
+  MANAGED_PROJECT_FOLDER,
   PROJECT_SETUP_MESSAGES,
   ProjectSetupError,
   registerWorkspaceProjectSchema,
@@ -31,54 +34,81 @@ export const WORKSPACE_RPC_PROTOCOL_VERSION = 1
 const beginRunFields = Store.beginRunCommandSchema.fields
 const commandId = beginRunFields.commandId.check(Schema.isMaxLength(128))
 
-export class WorkspaceRpcError extends Schema.TaggedError<WorkspaceRpcError>()('WorkspaceRpcError', {
-  code: Schema.Literals([
-    'unavailable',
-    'not-found',
-    'conflict',
-    'stale',
-    'invalid-request',
-    'failed',
-    'stream-overflow',
-    'cleanup-unconfirmed',
-    'unsupported-access-mode',
-    'checkout-busy',
-    'conversation-in-use',
-    'git-initialization-conflict',
-    'path-missing',
-    'not-a-directory',
-    'not-a-repository',
-    'not-local-folder',
-    'managed-folder',
-    'scratch-inside-git',
-  ]),
-  message: Schema.Literals([
-    'Workspace is unavailable.',
-    'Workspace record was not found.',
-    'Workspace command conflicts with existing state.',
-    'Workspace command is stale.',
-    'Workspace request is invalid.',
-    'Workspace operation failed.',
-    'Workspace stream exceeded its limit. Resume from the last received sequence.',
-    'Native connection cleanup could not be confirmed.',
-    'The selected access mode is not available for this agent connection.',
+const workspaceRpcErrorCodeSchema = Schema.Literals([
+  'unavailable',
+  'database-damaged',
+  'not-found',
+  'conflict',
+  'stale',
+  'invalid-request',
+  'failed',
+  'stream-overflow',
+  'cleanup-unconfirmed',
+  'unsupported-access-mode',
+  'checkout-busy',
+  'conversation-in-use',
+  'git-initialization-conflict',
+  'path-missing',
+  'not-a-directory',
+  'not-a-repository',
+  'not-local-folder',
+  'managed-folder',
+  'scratch-inside-git',
+])
+export type WorkspaceRpcErrorCode = typeof workspaceRpcErrorCodeSchema.Type
+/** `git-initialization-conflict` carries the store's own fixed message; every other code has exactly one. */
+export type WorkspaceRpcFixedMessageCode = Exclude<WorkspaceRpcErrorCode, 'git-initialization-conflict'>
+
+/** The fixed message for each failure code. Paths, causes and native error text never cross this boundary. */
+export const workspaceRpcMessages = {
+  unavailable: 'Workspace is unavailable.',
+  'database-damaged': Store.WORKSPACE_DATABASE_DAMAGED,
+  'not-found': 'Workspace record was not found.',
+  conflict: 'Workspace command conflicts with existing state.',
+  stale: 'Workspace command is stale.',
+  'invalid-request': 'Workspace request is invalid.',
+  failed: 'Workspace operation failed.',
+  'stream-overflow': 'Workspace stream exceeded its limit. Resume from the last received sequence.',
+  'cleanup-unconfirmed': 'Native connection cleanup could not be confirmed.',
+  'unsupported-access-mode': 'The selected access mode is not available for this agent connection.',
+  'checkout-busy':
     'Git refused the change. Commit or stash conflicting changes, or pick a branch no other worktree uses.',
-    'This conversation already has an active agent turn. Wait for it to finish or stop it.',
-    ...Store.gitInitializationConflictMessages,
-    'This folder does not exist.',
-    'This path is not a folder.',
-    'This folder is not a Git repository.',
-    'Choose a folder on this computer.',
-    'This folder is managed by Watchtower.',
+  'conversation-in-use': 'This conversation already has an active agent turn. Wait for it to finish or stop it.',
+  'path-missing': 'This folder does not exist.',
+  'not-a-directory': 'This path is not a folder.',
+  'not-a-repository': 'This folder is not a Git repository.',
+  'not-local-folder': CHOOSE_LOCAL_PROJECT_FOLDER,
+  'managed-folder': MANAGED_PROJECT_FOLDER,
+  'scratch-inside-git':
     'Chats without a project are off because the Watchtower data folder is inside a Git repository.',
-  ]),
-}) {}
+} as const satisfies Record<WorkspaceRpcFixedMessageCode, string>
+
+export class WorkspaceRpcError extends Schema.TaggedError<WorkspaceRpcError>()('WorkspaceRpcError', {
+  code: workspaceRpcErrorCodeSchema,
+  message: Schema.Literals([...Object.values(workspaceRpcMessages), ...Store.gitInitializationConflictMessages]),
+}) {
+  /** The error for a code, with its fixed message. */
+  static of(code: WorkspaceRpcFixedMessageCode): WorkspaceRpcError {
+    return new WorkspaceRpcError({ code, message: workspaceRpcMessages[code] })
+  }
+
+  /** A Git initialization admission conflict, carrying which of the store's fixed messages applies. */
+  static gitInitializationConflict(
+    message: (typeof Store.gitInitializationConflictMessages)[number],
+  ): WorkspaceRpcError {
+    return new WorkspaceRpcError({ code: 'git-initialization-conflict', message })
+  }
+}
 
 export const workspaceStatusSchema = Schema.Struct({
   protocolVersion: Schema.Literal(WORKSPACE_RPC_PROTOCOL_VERSION),
   state: Schema.Literals(['not-started', 'opening', 'ready', 'replacing', 'unavailable', 'stopped']),
   ownerEpoch: Schema.NullOr(Store.workerEpochSchema),
   highWatermark: Store.workspaceEventPageSchema.fields.highWatermark,
+  /** Present while the store cannot open because its file is damaged: the file to move aside or restore. */
+  damaged: Schema.optional(damagedDatabaseSchema),
+  /** Outbox entries given up since the app started; each also has a `workspace.outbox.dead` Operational log record. */
+  deadOutboxEntries: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 })
 
 /** Snapshot pages share one throughSequence; Events pages advance to later fixed watermarks.

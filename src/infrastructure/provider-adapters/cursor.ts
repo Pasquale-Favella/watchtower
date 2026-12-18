@@ -10,22 +10,22 @@ import { existsSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 
-import { parsedProviderCallSchema } from '@/shared/schemas/providers.js'
-import { type AppPaths, readOptionalEnv } from '@/infrastructure/config/environment.js'
+import type { DateRange } from '@/core/domain/observations/types.js'
 import { extractBashCommands } from '@/core/ingestion/parsers/bash-utils.js'
+import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
+import { type AppConfig, resolveAppPaths } from '@/infrastructure/config/app-config.js'
+import { type AppPaths, readOptionalEnv } from '@/infrastructure/config/environment.js'
 import { readCachedResultsEffect, writeCachedResultsEffect } from '@/infrastructure/ingestion/cursor-cache.js'
 import { fileErrorCode, queueLogRecord, reportProviderIssue } from '@/infrastructure/ingestion/file-errors.js'
-import { captureScanPricing } from '@/infrastructure/pricing/models.js'
-import { checkScanAbort, scanIo } from '@/infrastructure/ingestion/scan-io.js'
+import { scanIo } from '@/infrastructure/ingestion/scan-io.js'
 import {
   blobToText,
   isSqliteAvailable,
   isSqliteBusyError,
-  openDatabase,
   type SqliteDatabase,
 } from '@/infrastructure/ingestion/sqlite.js'
-import { estimateTokensFromChars } from '@/core/ingestion/parsers/token-estimate.js'
-import type { DateRange } from '@/core/domain/observations/types.js'
+import { captureScanPricing } from '@/infrastructure/pricing/models.js'
+import { makeProviderSqlite, type ProviderDatabaseError } from '@/infrastructure/provider-adapters/provider-sqlite.js'
 import type {
   ParsedProviderCall,
   Provider,
@@ -33,6 +33,7 @@ import type {
   SessionParser,
   SessionSource,
 } from '@/infrastructure/provider-adapters/types.js'
+import { parsedProviderCallSchema } from '@/shared/schemas/providers.js'
 
 /** Matches cli-date.ts "all" period cap (6 months). */
 const CURSOR_MAX_LOOKBACK_MONTHS = 6
@@ -46,26 +47,16 @@ export function getCursorTimeFloor(dateRange?: DateRange, now = new Date()): str
 
 const CURSOR_COST_MODEL = 'claude-sonnet-4-5'
 
-class CursorDatabaseError extends Schema.TaggedError<CursorDatabaseError>()('CursorDatabaseError', {
-  operation: Schema.Literals(['open', 'read', 'close']),
-  cause: Schema.Defect(),
-  message: Schema.String,
-}) {}
-
-function databaseError(operation: CursorDatabaseError['operation'], cause: unknown): CursorDatabaseError {
-  const error = cause instanceof Error ? cause : new Error(String(cause), { cause })
-  return new CursorDatabaseError({ operation, cause: error, message: error.message })
-}
+const sqlite = makeProviderSqlite('cursor')
+const openCursorDatabase = sqlite.openOwned
+const closeCursorDatabase = sqlite.closeOwned
 
 function queryCursorRows(
   db: SqliteDatabase,
   sql: string,
   params?: ReadonlyArray<unknown>,
-): Effect.Effect<unknown[], CursorDatabaseError> {
-  return Effect.try({
-    try: () => db.query<Record<string, unknown>>(sql, params ? [...params] : undefined),
-    catch: cause => databaseError('read', cause),
-  })
+): Effect.Effect<unknown[], ProviderDatabaseError> {
+  return sqlite.query(db, sql, params)
 }
 
 const modelDisplayNames: Record<string, string> = {
@@ -264,7 +255,6 @@ const decodeWorkspaceValueRow = Schema.decodeUnknownResult(workspaceValueRowSche
 
 const loadWorkspaceMapEffect = Effect.fnUntraced(function* (
   workspaceStorageDir: string,
-  signal?: AbortSignal,
 ): Effect.fn.Return<WorkspaceMapping, Error> {
   const cached = yield* Effect.sync(() =>
     workspaceMapCache && workspaceMapCacheRoot === workspaceStorageDir ? workspaceMapCache : null,
@@ -272,16 +262,15 @@ const loadWorkspaceMapEffect = Effect.fnUntraced(function* (
   if (cached) return cached
 
   const result: WorkspaceMapping = { composerToWorkspace: new Map(), workspaceProjectName: new Map() }
-  const entries = yield* scanIo(() => fsPromises.readdir(workspaceStorageDir), signal).pipe(
-    Effect.catch(() => Effect.as(checkScanAbort(signal), [] as string[])),
+  const entries = yield* scanIo(() => fsPromises.readdir(workspaceStorageDir)).pipe(
+    Effect.catch(() => Effect.succeed([] as string[])),
   )
 
   for (const hashDir of entries) {
-    yield* checkScanAbort(signal)
     const wsJsonPath = join(workspaceStorageDir, hashDir, 'workspace.json')
     const wsDbPath = join(workspaceStorageDir, hashDir, 'state.vscdb')
-    const json = yield* scanIo(() => fsPromises.readFile(wsJsonPath, 'utf-8'), signal).pipe(
-      Effect.catch(() => Effect.as(checkScanAbort(signal), null)),
+    const json = yield* scanIo(() => fsPromises.readFile(wsJsonPath, 'utf-8')).pipe(
+      Effect.catch(() => Effect.succeed(null)),
     )
     if (json === null) continue
     const decodedWorkspace = decodeWorkspaceJson(json)
@@ -295,7 +284,7 @@ const loadWorkspaceMapEffect = Effect.fnUntraced(function* (
 
     const rows = yield* Effect.acquireUseRelease(
       openCursorDatabase(wsDbPath).pipe(
-        Effect.catchTag('CursorDatabaseError', error =>
+        Effect.catchTag('ProviderDatabaseError', error =>
           isSqliteBusyError(error) ? Effect.fail(error) : Effect.succeed(null),
         ),
       ),
@@ -305,7 +294,7 @@ const loadWorkspaceMapEffect = Effect.fnUntraced(function* (
               owned.db,
               "SELECT value FROM ItemTable WHERE key IN ('composer.composerData', 'composer.composerHeaders')",
             ).pipe(
-              Effect.catchTag('CursorDatabaseError', error =>
+              Effect.catchTag('ProviderDatabaseError', error =>
                 isSqliteBusyError(error) ? Effect.fail(error) : Effect.succeed([]),
               ),
             )
@@ -554,7 +543,7 @@ const scanBubblesPagedEffect = Effect.fnUntraced(function* (
   db: SqliteDatabase,
   timeFloor: string,
   budget: number,
-): Effect.fn.Return<{ rows: BubbleRow[]; truncated: boolean; skipped: number }, CursorDatabaseError> {
+): Effect.fn.Return<{ rows: BubbleRow[]; truncated: boolean; skipped: number }, ProviderDatabaseError> {
   const BATCH = 25_000
   const collected: BubbleRow[] = []
   let beforeRowId = Number.MAX_SAFE_INTEGER
@@ -822,7 +811,7 @@ const decodeBubbleCountRow = Schema.decodeUnknownResult(bubbleCountRowSchema)
 
 const validateCursorSchema = Effect.fnUntraced(function* (
   db: SqliteDatabase,
-): Effect.fn.Return<boolean, CursorDatabaseError> {
+): Effect.fn.Return<boolean, ProviderDatabaseError> {
   const result = yield* Effect.result(queryCursorRows(db, 'SELECT 1 FROM cursorDiskKV LIMIT 0'))
   if (Result.isFailure(result)) {
     if (isSqliteBusyError(result.failure)) return yield* Effect.fail(result.failure)
@@ -834,7 +823,7 @@ const validateCursorSchema = Effect.fnUntraced(function* (
 const readCursorFacts = Effect.fnUntraced(function* (
   db: SqliteDatabase,
   timeFloor: string,
-): Effect.fn.Return<CursorFacts, CursorDatabaseError> {
+): Effect.fn.Return<CursorFacts, ProviderDatabaseError> {
   const countResult = yield* Effect.result(
     queryCursorRows(db, "SELECT COUNT(*) as cnt FROM cursorDiskKV WHERE key LIKE 'bubbleId:%'"),
   )
@@ -870,7 +859,7 @@ const readCursorFacts = Effect.fnUntraced(function* (
 
   const readOptionalRows = (sql: string, params?: ReadonlyArray<unknown>) =>
     queryCursorRows(db, sql, params).pipe(
-      Effect.catchTag('CursorDatabaseError', error =>
+      Effect.catchTag('ProviderDatabaseError', error =>
         isSqliteBusyError(error) ? Effect.fail(error) : Effect.succeed([]),
       ),
     )
@@ -1146,26 +1135,6 @@ function parseBubbles(
   return { calls: results }
 }
 
-type OwnedDatabase = { readonly db: SqliteDatabase; closed: boolean }
-
-function openCursorDatabase(path: string): Effect.Effect<OwnedDatabase, CursorDatabaseError> {
-  return Effect.try({
-    try: () => ({ db: openDatabase(path), closed: false }),
-    catch: cause => databaseError('open', cause),
-  })
-}
-
-function closeCursorDatabase(owned: OwnedDatabase): Effect.Effect<void, CursorDatabaseError> {
-  return Effect.suspend(() => {
-    if (owned.closed) return Effect.void
-    owned.closed = true
-    return Effect.try({
-      try: () => owned.db.close(),
-      catch: cause => databaseError('close', cause),
-    })
-  })
-}
-
 const decodeCachedCalls = Schema.decodeUnknownResult(Schema.Array(parsedProviderCallSchema))
 
 function matchesWorkspaceFilter(
@@ -1190,12 +1159,10 @@ function emitCursorCalls(
   calls: ReadonlyArray<ParsedProviderCall>,
   seenKeys: Set<string>,
   workspacePath: string | undefined,
-  signal?: AbortSignal,
 ): Stream.Stream<ParsedProviderCall, Error> {
   return Stream.fromIterable(calls).pipe(
     Stream.mapEffect(call =>
-      Effect.gen(function* () {
-        yield* checkScanAbort(signal)
+      Effect.sync(() => {
         if (seenKeys.has(call.deduplicationKey)) return Result.fail(undefined)
         seenKeys.add(call.deduplicationKey)
         return Result.succeed(attachWorkspacePaths(call, workspacePath))
@@ -1208,19 +1175,17 @@ function emitCursorCalls(
 function createParser(
   source: SessionSource,
   seenKeys: Set<string>,
-  dateRange?: DateRange,
-  paths?: AppPaths,
-  pricing = captureScanPricing(),
-  signal?: AbortSignal,
-): SessionParser<FileSystem.FileSystem> {
+  dateRange: DateRange | undefined,
+  paths: AppPaths | undefined,
+  pricing = captureScanPricing(paths),
+): SessionParser<FileSystem.FileSystem | AppConfig> {
   const { dbPath, workspaceTag } = decodeSourcePath(source.path)
   const workspacePath = workspaceFsPath(workspaceTag)
 
-  const parseStream: NonNullable<SessionParser<FileSystem.FileSystem>['parseStream']> = () =>
+  const parseStream: SessionParser<FileSystem.FileSystem | AppConfig>['parseStream'] = () =>
     Stream.scoped(
       Stream.unwrap(
         Effect.gen(function* () {
-          yield* checkScanAbort(signal)
           const timeFloor = getCursorTimeFloor(dateRange, new Date(yield* Clock.currentTimeMillis))
           if (!isSqliteAvailable()) {
             reportProviderIssue('cursor', 'sqlite-unavailable')
@@ -1228,31 +1193,25 @@ function createParser(
           }
 
           const workspaceMap =
-            workspaceTag === '__all__'
-              ? null
-              : yield* loadWorkspaceMapEffect(getCursorWorkspaceStorageDir(dbPath), signal)
+            workspaceTag === '__all__' ? null : yield* loadWorkspaceMapEffect(getCursorWorkspaceStorageDir(dbPath))
           const { composers: composerFilter, mode: filterMode } = getComposerFilter(workspaceTag, workspaceMap)
 
-          const cachedUnknown = yield* readCachedResultsEffect(dbPath, timeFloor, signal)
+          const cachedUnknown = yield* readCachedResultsEffect(dbPath, timeFloor)
           const cached = cachedUnknown === null ? null : decodeCachedCalls(cachedUnknown)
           if (cached !== null && Result.isSuccess(cached)) {
             return emitCursorCalls(
               filterWorkspaceCalls(cached.success, composerFilter, filterMode),
               seenKeys,
               workspacePath,
-              signal,
             )
           }
 
-          const acquired = yield* Effect.acquireRelease(
-            openCursorDatabase(dbPath).pipe(
-              Effect.catchTag('CursorDatabaseError', error => {
-                if (isSqliteBusyError(error)) return Effect.fail(error)
-                reportProviderIssue('cursor', fileErrorCode(error.cause, 'db-open-failed'))
-                return Effect.succeed(null)
-              }),
-            ),
-            owned => (owned ? closeCursorDatabase(owned).pipe(Effect.orDie) : Effect.void),
+          const acquired = yield* sqlite.acquire(dbPath).pipe(
+            Effect.catchTag('ProviderDatabaseError', error => {
+              if (isSqliteBusyError(error)) return Effect.fail(error)
+              reportProviderIssue('cursor', fileErrorCode(error.cause, 'db-open-failed'))
+              return Effect.succeed(null)
+            }),
           )
           if (!acquired) return Stream.empty
 
@@ -1262,7 +1221,6 @@ function createParser(
             return Stream.fromEffectDrain(closeCursorDatabase(acquired))
           }
 
-          yield* checkScanAbort(signal)
           const localSeen = new Set<string>()
           const agentKvTimestamp = yield* Effect.try({
             try: () => {
@@ -1272,7 +1230,7 @@ function createParser(
                 return new Date().toISOString()
               }
             },
-            catch: cause => databaseError('read', cause),
+            catch: cause => sqlite.error('read', cause),
           })
           const facts = yield* readCursorFacts(acquired.db, timeFloor)
           const extracted = parseBubbles(
@@ -1285,7 +1243,6 @@ function createParser(
             localSeen,
             agentKvTimestamp,
           ).calls
-          yield* checkScanAbort(signal)
           // The SQLite snapshot is complete. Close it before per-call pricing,
           // which remains lazy and follows downstream stream demand.
           yield* closeCursorDatabase(acquired)
@@ -1293,8 +1250,7 @@ function createParser(
           const cacheCalls: ParsedProviderCall[] = []
           const neutralCalls = Stream.fromIterable(extracted).pipe(
             Stream.mapEffect(candidate =>
-              Effect.gen(function* () {
-                yield* checkScanAbort(signal)
+              Effect.sync(() => {
                 const { pricingModel, ...call } = candidate
                 const pricedCall: ParsedProviderCall = {
                   ...call,
@@ -1308,8 +1264,7 @@ function createParser(
           const publicCalls = neutralCalls.pipe(
             Stream.filter(call => matchesWorkspaceFilter(call.sessionId, composerFilter, filterMode)),
             Stream.mapEffect(call =>
-              Effect.gen(function* () {
-                yield* checkScanAbort(signal)
+              Effect.sync(() => {
                 if (seenKeys.has(call.deduplicationKey)) return Result.fail(undefined)
                 seenKeys.add(call.deduplicationKey)
                 return Result.succeed(attachWorkspacePaths(call, workspacePath))
@@ -1320,7 +1275,9 @@ function createParser(
           return Stream.concat(
             publicCalls,
             Stream.fromEffectDrain(
-              writeCachedResultsEffect(dbPath, cacheCalls, timeFloor, paths?.suppressCacheWrites, signal),
+              Effect.flatMap(resolveAppPaths(paths), resolved =>
+                writeCachedResultsEffect(dbPath, cacheCalls, timeFloor, resolved.suppressCacheWrites),
+              ),
             ),
           )
         }),
@@ -1334,22 +1291,18 @@ function createParser(
 
 const discoverCursorSessionsEffect = Effect.fn('discoverCursorSessions')(function* (
   dbPathOverride?: string,
-  context?: ProviderScanContext,
 ): Effect.fn.Return<SessionSource[], Error> {
-  yield* checkScanAbort(context?.signal)
   if (!isSqliteAvailable()) return []
   const dbPath = dbPathOverride ?? getCursorDbPath()
   const exists = yield* Effect.try({
     try: () => existsSync(dbPath),
     catch: cause => (cause instanceof Error ? cause : new Error(String(cause), { cause })),
   })
-  yield* checkScanAbort(context?.signal)
   if (!exists) return []
 
-  const wsMap = yield* loadWorkspaceMapEffect(getCursorWorkspaceStorageDir(dbPath), context?.signal)
+  const wsMap = yield* loadWorkspaceMapEffect(getCursorWorkspaceStorageDir(dbPath))
   const sources: SessionSource[] = []
   for (const [folder, project] of wsMap.workspaceProjectName) {
-    yield* checkScanAbort(context?.signal)
     const workspacePath = workspaceFsPath(folder)
     sources.push({
       path: encodeSourcePath(dbPath, folder),
@@ -1362,7 +1315,10 @@ const discoverCursorSessionsEffect = Effect.fn('discoverCursorSessions')(functio
   return sources
 })
 
-export function createCursorProvider(dbPathOverride?: string, paths?: AppPaths): Provider<FileSystem.FileSystem> {
+export function createCursorProvider(
+  dbPathOverride?: string,
+  paths?: AppPaths,
+): Provider<FileSystem.FileSystem | AppConfig> {
   return {
     name: 'cursor',
     displayName: 'Cursor',
@@ -1375,15 +1331,15 @@ export function createCursorProvider(dbPathOverride?: string, paths?: AppPaths):
       return rawTool
     },
 
-    discoverSessionsEffect: context => discoverCursorSessionsEffect(dbPathOverride, context),
+    discoverSessionsEffect: () => discoverCursorSessionsEffect(dbPathOverride),
 
     createSessionParser(
       source: SessionSource,
       seenKeys: Set<string>,
       dateRange?: DateRange,
       context?: ProviderScanContext,
-    ): SessionParser<FileSystem.FileSystem> {
-      return createParser(source, seenKeys, dateRange, paths, context?.pricing ?? captureScanPricing(), context?.signal)
+    ): SessionParser<FileSystem.FileSystem | AppConfig> {
+      return createParser(source, seenKeys, dateRange, paths, context?.pricing ?? captureScanPricing(paths))
     },
   }
 }

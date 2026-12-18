@@ -5,12 +5,12 @@ import {
   clearNewChatDraftIfUnchangedAtom,
   newChatDraftAtom,
   updateNewChatDraftAtom,
-} from '@/renderer/features/workspace/new-chat-atoms.js'
+} from '@/renderer/features/workspace/new-chat/new-chat-atoms.js'
 import {
   NEW_CHAT_DRAFT_MAX_LENGTH,
   readNewChatDraft,
   writeNewChatDraft,
-} from '@/renderer/features/workspace/new-chat-state.js'
+} from '@/renderer/features/workspace/new-chat/new-chat-state.js'
 import { taskTitleFromPrompt } from '@/shared/lib/task-title.js'
 
 const storageKey = 'watchtower.workspace.new-chat-draft.v1'

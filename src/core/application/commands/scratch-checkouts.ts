@@ -1,25 +1,20 @@
-import { randomBytes } from 'node:crypto'
-
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as Path from 'effect/Path'
 import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 
+import { SCRATCH_ROOT_CHECKOUT_ID } from '@/core/domain/workspace/scratch-ids.js'
 import type { CheckoutResolver } from '@/core/ports/checkout-resolver.js'
+import { IdGenerator } from '@/core/ports/id-generator.js'
 import type { WorkspaceStore } from '@/core/ports/workspace-store.js'
-import {
-  type ConversationId,
-  projectIdSchema,
-  type WorkspaceCheckoutId,
-  workspaceCheckoutIdSchema,
-} from '@/shared/schemas/workspace.js'
+import { type ConversationId, type WorkspaceCheckoutId, workspaceCheckoutIdSchema } from '@/shared/schemas/workspace.js'
 import { type WorkspaceProjectDetail, WorkspaceStoreError } from '@/shared/schemas/workspace-store.js'
+
+export { SCRATCH_PROJECT_ID, SCRATCH_ROOT_CHECKOUT_ID } from '@/core/domain/workspace/scratch-ids.js'
 
 export const SCRATCH_INSIDE_GIT_MESSAGE =
   'Chats without a project are off because the Watchtower data folder is inside a Git repository.'
-export const SCRATCH_PROJECT_ID = projectIdSchema.make('workspace-scratch-project')
-export const SCRATCH_ROOT_CHECKOUT_ID = workspaceCheckoutIdSchema.make('workspace-scratch-checkout')
 const CHECKOUT_PREFIX = 'scratch-checkout:'
 
 export class ScratchProjectInsideGitError extends Schema.TaggedError<ScratchProjectInsideGitError>()(
@@ -40,7 +35,12 @@ const hasGitMarker = Effect.fnUntraced(
     if (info.type === 'File' && info.size <= 4096n) return /^gitdir: \S/m.test(yield* fs.readFileString(marker))
     return false
   },
-  Effect.catch(error => (error.reason._tag === 'NotFound' ? Effect.succeed(false) : Effect.fail(folderUnavailable()))),
+  Effect.catchReason(
+    'PlatformError',
+    'NotFound',
+    () => Effect.succeed(false),
+    () => Effect.fail(folderUnavailable()),
+  ),
 )
 
 export const resolveScratchRoot = Effect.fnUntraced(function* (
@@ -97,6 +97,7 @@ const claimFolder = Effect.fnUntraced(function* (
 ) {
   const fs = yield* FileSystem.FileSystem
   const { join } = yield* Path.Path
+  const ids = yield* IdGenerator
   const id = conversationId
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -109,8 +110,11 @@ const claimFolder = Effect.fnUntraced(function* (
     const path = join(root, name)
     const claimed = yield* fs.makeDirectory(path, { recursive: false }).pipe(
       Effect.as(true),
-      Effect.catch(error =>
-        error.reason._tag === 'AlreadyExists' ? Effect.succeed(false) : Effect.fail(folderUnavailable()),
+      Effect.catchReason(
+        'PlatformError',
+        'AlreadyExists',
+        () => Effect.succeed(false),
+        () => Effect.fail(folderUnavailable()),
       ),
     )
     if (claimed) {
@@ -124,7 +128,7 @@ const claimFolder = Effect.fnUntraced(function* (
       )
       if (receipt) return receipt.checkout
     }
-    name = attempt === 0 && name !== fullName ? fullName : `${fullName}-${randomBytes(4).toString('hex')}`
+    name = attempt === 0 && name !== fullName ? fullName : `${fullName}-${yield* ids.randomHex(4)}`
   }
 })
 
@@ -193,9 +197,12 @@ export const recreateScratchCheckout = Effect.fnUntraced(function* (
   const root = yield* verifyScratchCheckoutPath(resolver, detail, checkoutPath)
   if (checkoutPath === root) return yield* folderUnavailable()
   const fs = yield* FileSystem.FileSystem
-  yield* fs
-    .makeDirectory(checkoutPath, { recursive: false })
-    .pipe(
-      Effect.catch(error => (error.reason._tag === 'AlreadyExists' ? Effect.void : Effect.fail(folderUnavailable()))),
-    )
+  yield* fs.makeDirectory(checkoutPath, { recursive: false }).pipe(
+    Effect.catchReason(
+      'PlatformError',
+      'AlreadyExists',
+      () => Effect.void,
+      () => Effect.fail(folderUnavailable()),
+    ),
+  )
 })

@@ -5,8 +5,8 @@ import type { HarnessPillTone } from '@/renderer/features/updates/harness-update
 import { isRunPendingRestart, restartNoticeText } from '@/renderer/features/updates/update-everything'
 import { useHarnessPillAutoDismiss } from '@/renderer/features/updates/use-harness-pill-auto-dismiss'
 import { useHarnessUpdatePillStore, useUpdateRestartStore } from '@/renderer/features/updates/use-updates-store'
-import { useTick } from '@/renderer/shared/hooks/use-tick'
-import { cn } from '@/renderer/shared/lib/utils'
+import { useTick } from '@/renderer/platform/hooks/use-tick'
+import { cn } from '@/renderer/platform/lib/utils'
 
 const TONE_STYLES: Record<HarnessPillTone, string> = {
   loading: 'bg-sidebar-accent text-sidebar-accent-foreground',

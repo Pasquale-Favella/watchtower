@@ -30,7 +30,6 @@ import {
 } from '../src/infrastructure/pricing/models.js'
 import type { DeltaHandler } from '../src/infrastructure/ingestion/parser.js'
 import type { ProviderScanServices } from '../src/infrastructure/provider-adapters/types.js'
-import { runOwnedScanPromise } from '../src/infrastructure/ingestion/scan.js'
 import { LedgerIngest, LedgerQueries } from '../src/core/ports/repository.js'
 import { openEngineRuntime, type EngineRuntime } from '../src/infrastructure/runtime/engine-runtime.js'
 import type { ScanDelta } from '../src/shared/schemas/scan.js'
@@ -155,7 +154,7 @@ describe('scan lifetime ownership', () => {
     hooks.parseEffect.mockImplementation((...args: unknown[]) =>
       Effect.gen(function* () {
         const onDelta = args[2] as DeltaHandler
-        const services = args[5] as ProviderScanServices
+        const services = args[4] as ProviderScanServices
         expect(services.pricing).toBeDefined()
         yield* onDelta(firstDelta)
       }),
@@ -171,7 +170,7 @@ describe('scan lifetime ownership', () => {
       releaseRepo.resolve('https://example.test/project')
     }
     await expect(firstScan).resolves.toEqual({ ok: true })
-    const firstPricing = hooks.parseEffect.mock.calls[0][5].pricing
+    const firstPricing = hooks.parseEffect.mock.calls[0][4].pricing
     expect(portIn.mock.calls[0][1]).toBe(firstPricing)
     expect(runtime.runSync(Effect.flatMap(LedgerQueries, queries => queries.getCalls()))).toEqual(
       expect.arrayContaining([
@@ -193,7 +192,7 @@ describe('scan lifetime ownership', () => {
       }),
     )
     await expect(c.dispatch('scan:start', [])).resolves.toEqual({ ok: true })
-    const nextPricing = hooks.parseEffect.mock.calls[1][5].pricing
+    const nextPricing = hooks.parseEffect.mock.calls[1][4].pricing
     expect(nextPricing).not.toBe(firstPricing)
     expect(portIn.mock.calls[1][1]).toBe(nextPricing)
     expect(
@@ -291,64 +290,5 @@ describe('scan lifetime ownership', () => {
     expect(portIn).not.toHaveBeenCalled()
     expect(closeLedger).toHaveBeenCalledOnce()
     expect(events.filter(event => event.event === 'store:changed')).toHaveLength(0)
-  })
-
-  it('drains the owned Promise after interruption before releasing its scope', async () => {
-    const release = deferred<undefined>()
-    const parserEntered = deferred<undefined>()
-    const holdParent = deferred<undefined>()
-    const promise = release.promise
-    const parent = Effect.runFork(
-      Effect.gen(function* () {
-        yield* Effect.forkChild(
-          runOwnedScanPromise(() => {
-            parserEntered.resolve(undefined)
-            return promise
-          }),
-        )
-        yield* Effect.promise(() => holdParent.promise)
-      }),
-    )
-    await parserEntered.promise
-    const interruption = Effect.runPromise(Fiber.interrupt(parent))
-    let interrupted = false
-    void interruption.then(() => {
-      interrupted = true
-    })
-
-    expect(interrupted).toBe(false)
-    release.resolve(undefined)
-    await interruption
-    expect(interrupted).toBe(true)
-  })
-
-  it('requests parser stop independently, then drains its callback before releasing scope', async () => {
-    const release = deferred<undefined>()
-    const parserEntered = deferred<AbortSignal>()
-    const parent = Effect.runFork(
-      Effect.gen(function* () {
-        yield* Effect.forkChild(
-          runOwnedScanPromise(signal => {
-            parserEntered.resolve(signal)
-            return release.promise
-          }),
-        )
-        return yield* Effect.promise(() => new Promise<never>(() => undefined))
-      }),
-    )
-    const signal = await parserEntered.promise
-    const interruption = Effect.runPromise(Fiber.interrupt(parent))
-    await Promise.resolve()
-
-    expect(signal.aborted).toBe(true)
-    let interrupted = false
-    void interruption.then(() => {
-      interrupted = true
-    })
-    expect(interrupted).toBe(false)
-
-    release.resolve(undefined)
-    await interruption
-    expect(interrupted).toBe(true)
   })
 })

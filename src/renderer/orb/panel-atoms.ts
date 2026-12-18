@@ -4,15 +4,15 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as RpcClientError from 'effect/rpc/RpcClientError'
 
-import { createRpcQuerySlot } from '@/renderer/stores/atoms/rpc-query'
-import { keyOfScope } from '@/renderer/shared/lib/query-keys'
-
-import type { AnalyticsRpcError } from '@/shared/rpc/errors.js'
-import type { ScanResult } from '@/shared/schemas/ipc.js'
-import type { OverviewPayload, OverviewScope } from '@/shared/schemas/overview.js'
-import { scanStateAtom } from '@/renderer/stores/atoms/scan.js'
-import { runtime } from '@/renderer/app/renderer-runtime.js'
 import { PanelRoleClient } from '@/renderer/orb/panel-role-client.js'
+import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
+import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms.js'
+import { keyOfScope } from '@/renderer/platform/lib/query-keys'
+import { runtime } from '@/renderer/platform/renderer-runtime.js'
+import type { AnalyticsCallError } from '@/shared/rpc/errors.js'
+import type { ScanResult } from '@/shared/schemas/ipc.js'
+import { LedgerUnavailable } from '@/shared/schemas/ledger-status.js'
+import type { OverviewPayload, OverviewScope } from '@/shared/schemas/overview.js'
 
 /** The panel has no Scope selector: today is the headline and 30 days feed the trend. */
 export const ORB_SCOPES = {
@@ -23,7 +23,7 @@ export const ORB_SCOPES = {
 export type PanelOverviewQuery = (
   scope: OverviewScope,
   selectionId: string,
-) => Atom.Atom<AsyncResult.AsyncResult<OverviewPayload | null, AnalyticsRpcError | RpcClientError.RpcClientError>>
+) => Atom.Atom<AsyncResult.AsyncResult<OverviewPayload | null, AnalyticsCallError | RpcClientError.RpcClientError>>
 
 const panelOverviewQuery: PanelOverviewQuery = (scope, selectionId) =>
   PanelRoleClient.query(
@@ -40,29 +40,29 @@ export function createPanelAtoms(
   const querySlot = (scope: OverviewScope) =>
     createRpcQuerySlot({ key: keyOfScope, query: (_request, selectionId) => query(scope, selectionId) })
 
-  const orbTodayQuery = querySlot(ORB_SCOPES.today)
-  const orbRecentQuery = querySlot(ORB_SCOPES.recent)
+  const orbTodaySlot = querySlot(ORB_SCOPES.today)
+  const orbRecentSlot = querySlot(ORB_SCOPES.recent)
 
   const loadOrbOverviewAtom = remote.fn<undefined>()((_, get) =>
     Effect.gen(function* () {
-      get.set(orbTodayQuery.requestAtom, ORB_SCOPES.today)
-      get.set(orbRecentQuery.requestAtom, ORB_SCOPES.recent)
+      get.set(orbTodaySlot.requestAtom, ORB_SCOPES.today)
+      get.set(orbRecentSlot.requestAtom, ORB_SCOPES.recent)
       yield* Effect.all([
-        Effect.result(get.result(orbTodayQuery.resultAtom)),
-        Effect.result(get.result(orbRecentQuery.resultAtom)),
+        Effect.result(get.result(orbTodaySlot.resultAtom)),
+        Effect.result(get.result(orbRecentSlot.resultAtom)),
       ])
     }),
   )
 
   const orbOverviewLoadedAtom = Atom.keepAlive(
     Atom.readable(get => {
-      const today = get(orbTodayQuery.resultAtom)
-      const recent = get(orbRecentQuery.resultAtom)
+      const today = get(orbTodaySlot.resultAtom)
+      const recent = get(orbRecentSlot.resultAtom)
       return !AsyncResult.isInitial(today) && !AsyncResult.isInitial(recent)
     }),
   )
 
-  return { orbTodayQuery, orbRecentQuery, loadOrbOverviewAtom, orbOverviewLoadedAtom }
+  return { orbTodaySlot, orbRecentSlot, loadOrbOverviewAtom, orbOverviewLoadedAtom }
 }
 
 export function createPanelScanCommandAtoms<Service, RuntimeError>(
@@ -81,7 +81,13 @@ export function createPanelScanCommandAtoms<Service, RuntimeError>(
         return Effect.gen(function* () {
           const result = yield* Effect.result(startScan(get))
           if (result._tag === 'Failure') {
-            registry.set(errorAtom, 'Could not start a scan. Check the connection and try again.')
+            // A damaged or rebuilding ledger refuses the scan with its own message; the app window offers the rebuild.
+            registry.set(
+              errorAtom,
+              result.failure instanceof LedgerUnavailable
+                ? result.failure.message
+                : 'Could not start a scan. Check the connection and try again.',
+            )
             return undefined
           }
           const scan = result.success
@@ -95,7 +101,7 @@ export function createPanelScanCommandAtoms<Service, RuntimeError>(
   return { startScanAtom, pendingAtom, errorAtom }
 }
 
-export const { orbTodayQuery, orbRecentQuery, loadOrbOverviewAtom, orbOverviewLoadedAtom } = createPanelAtoms()
+export const { orbTodaySlot, orbRecentSlot, loadOrbOverviewAtom, orbOverviewLoadedAtom } = createPanelAtoms()
 
 const startScanRpc = PanelRoleClient.mutation('scan:start')
 

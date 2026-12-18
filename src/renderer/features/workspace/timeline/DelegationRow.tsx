@@ -4,8 +4,10 @@ import { useState } from 'react'
 import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { HarnessIcon } from '@/renderer/features/coach-skills/harness-icon.js'
-import { cn } from '@/renderer/shared/lib/utils'
+import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
+import { cn } from '@/renderer/platform/lib/utils'
 import type { DelegationRecord } from '@/shared/schemas/delegation.js'
 import type { TaskId } from '@/shared/schemas/workspace.js'
 
@@ -20,7 +22,6 @@ import {
 } from '../delegation/hooks.js'
 import { readFullResult, resultCopySource } from '../delegation/result-copy.js'
 import { toneDotClass, toneTextClass } from '../delegation/tone-classes.js'
-import { showErrorToast } from '../error-toast.js'
 import { CopyTextButton } from './MessageActions.js'
 import { ToolOutputPanel } from './ToolOutputPanel.js'
 import type { ToolBlock } from './work-log.js'
@@ -73,7 +74,7 @@ export function DelegationRow({
       childTaskId={childTaskId}
       connectionLabels={connectionLabels}
       harnessKind={harnessKind}
-      fullResultText={full.data?.resultText}
+      fullResultText={remoteData(full)?.resultText}
       loadFullResult={loadFullResult}
       onOpenChange={setExpanded}
       stopPending={delegation ? cancel.isPending(delegation.id) : false}

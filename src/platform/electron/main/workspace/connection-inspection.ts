@@ -5,7 +5,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 
-import { agentDriverAccessModes, AgentDriverError } from '@/core/ports/agent-driver.js'
+import { agentDriverAccessModes, type AgentDriverFailure, ProtocolError } from '@/core/ports/agent-driver.js'
 import type { AgentDriverRegistry } from '@/core/ports/agent-driver-registry.js'
 import {
   HarnessConnectionResolutionError,
@@ -59,7 +59,7 @@ export const inspectWorkspaceConnection = Effect.fn('inspectWorkspaceConnection'
   options: ConnectionInspectionOptions = {},
 ): Effect.fn.Return<
   WorkspaceConnectionInspection,
-  ConnectionInspectionError | AgentDriverError | HarnessConnectionResolutionError
+  ConnectionInspectionError | AgentDriverFailure | HarnessConnectionResolutionError
 > {
   const initializeDeadlineMs = options.initializeDeadlineMs ?? 15_000
   const cleanupDeadlineMs = options.cleanupDeadlineMs ?? 5_000
@@ -188,7 +188,7 @@ export const discoverWorkspacePromptCatalog = Effect.fn('discoverWorkspacePrompt
   options: ConnectionInspectionOptions = {},
 ): Effect.fn.Return<
   AgentPromptCatalog,
-  ConnectionInspectionError | AgentDriverError | HarnessConnectionResolutionError
+  ConnectionInspectionError | AgentDriverFailure | HarnessConnectionResolutionError
 > {
   const initializeDeadlineMs = options.initializeDeadlineMs ?? 15_000
   const cleanupDeadlineMs = options.cleanupDeadlineMs ?? 5_000
@@ -227,10 +227,8 @@ export const discoverWorkspacePromptCatalog = Effect.fn('discoverWorkspacePrompt
       }
       if (!connection.discoverPromptCatalog) {
         yield* closeConnection()
-        return yield* new AgentDriverError({
-          code: 'protocol-error',
-          message: 'The selected agent does not expose a workspace prompt catalog.',
-        })
+        // The selected agent does not expose a workspace prompt catalog.
+        return yield* new ProtocolError({ operation: 'discoverPromptCatalog', driver: selected.driverId })
       }
       const promptCatalog = yield* timed(
         connection.discoverPromptCatalog(workspacePath),

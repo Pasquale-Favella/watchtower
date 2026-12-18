@@ -1,41 +1,25 @@
-import {
-  Check,
-  Code2,
-  Copy,
-  Download,
-  ExternalLink,
-  Eye,
-  FolderOpen,
-  FolderTree,
-  MoreHorizontal,
-  Save,
-  WrapText,
-} from 'lucide-react'
+import { Code2, Eye, FolderTree, WrapText } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 
-import { LoadingRegion, SkeletonCode, SkeletonLines } from '@/renderer/components/skeletons'
+import { RefreshFailedNotice } from '@/renderer/components/blocks/RemoteBoundary'
+import { LoadingRegion, SkeletonCode, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/renderer/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import type { CheckoutEditor } from '@/shared/rpc/checkout-navigation.js'
+import { remoteData } from '@/renderer/platform/lib/remote.js'
 import type { CheckoutScope } from '@/shared/schemas/checkout-inspection.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
-import { useMarkdownImageLoader } from '../markdown-navigation-hooks.js'
-import type { WorkspaceImageContext } from '../WorkspaceImageAnnotation.js'
+import { useMarkdownImageLoader } from '../conversation/markdown-navigation-hooks.js'
+import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
 import { ExplorerPane } from './ExplorerPane.js'
 import { renderedFileKind } from './file-preview-kind.js'
 import { extendedFilePreviewKind } from './file-previews/preview-types.js'
+import { FileActionsMenu } from './FileActionsMenu.js'
 import { FileBreadcrumbs } from './FileBreadcrumbs.js'
 import { FileExplorer } from './FileExplorer.js'
 import { ImageFilePreview, MediaFilePreview, RenderedTextPreview } from './FilePreviews.js'
 import { InspectionNotice } from './inspection-ui.js'
+import { OpenInEditorButton } from './OpenInEditorButton.js'
 import { ReviewCodeSurface } from './ReviewCodeSurface.js'
 import { useCheckoutFileContent } from './use-checkout-inspection.js'
 import { useFileEditSession } from './use-file-edit-session.js'
@@ -45,16 +29,8 @@ const ExtendedFilePreview = lazy(() =>
   import('./file-previews/ExtendedFilePreview.js').then(module => ({ default: module.ExtendedFilePreview })),
 )
 
-const EDITORS: readonly { readonly value: CheckoutEditor; readonly label: string }[] = [
-  { value: 'vscode', label: 'VS Code' },
-  { value: 'cursor', label: 'Cursor' },
-  { value: 'vscodium', label: 'VSCodium' },
-  { value: 'system', label: 'Default app' },
-]
-
 export interface FilesTabProps {
   readonly scope: CheckoutScope
-  readonly revision: number
   readonly onReferencePath: (path: string) => void
   readonly onOpenFile?: ((path: string) => void) | undefined
   readonly selectedPath?: string | null | undefined
@@ -120,10 +96,11 @@ interface ViewerProps extends FilePanelProps {
 
 /** Breadcrumbs and file actions share the subheader, leaving the code the full content height. */
 export function FileViewer(props: ViewerProps): React.JSX.Element {
-  const { scope, path, revision } = props
+  const { scope, path } = props
   const viewingFolder = (props.folder !== null && props.folder !== undefined) || path === null
-  const file = useCheckoutFileContent(scope, viewingFolder ? null : path, revision)
-  const edit = useFileEditSession(scope, path, file.data)
+  const file = useCheckoutFileContent(scope, viewingFolder ? null : path)
+  const fileData = remoteData(file)
+  const edit = useFileEditSession(scope, path, fileData)
   const loadImage = useMarkdownImageLoader(scope)
   const navigation = useCheckoutNavigation(scope, path)
   const [wrap, setWrap] = usePanelBoolean('watchtower.workspace.file-wrap.v1', false)
@@ -135,6 +112,8 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
   const [dismissedReveal, setDismissedReveal] = useState<number | null>(null)
   const revealLine = props.revealLine === dismissedReveal ? null : props.revealLine
   const showRendered = rendered && revealLine == null
+  // An editor opens at the line the panel was asked to reveal.
+  const openPosition = revealLine == null ? {} : { line: revealLine }
 
   async function download(): Promise<void> {
     if (!path) return
@@ -157,7 +136,6 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
       <div className="border-border flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
         <FileBreadcrumbs
           scope={scope}
-          revision={revision}
           path={props.folder ?? path ?? ''}
           folder={viewingFolder}
           onNavigateFolder={props.onNavigateFolder ?? (() => {})}
@@ -178,15 +156,19 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
               }
               className={`mx-1 size-1.5 shrink-0 rounded-full ${edit.dirty ? 'bg-warning' : 'bg-transparent'}`}
             />
-            <FileAction
-              label={`Open file in ${EDITORS.find(item => item.value === navigation.editor)?.label ?? 'editor'}`}
-              disabled={navigation.pending}
-              onClick={() => {
-                void navigation.open()
+            <OpenInEditorButton
+              picker={navigation.editors}
+              pending={navigation.pending}
+              onOpen={editor => {
+                void navigation.open(editor, openPosition)
               }}
-            >
-              <ExternalLink />
-            </FileAction>
+              onReveal={() => {
+                void navigation.reveal()
+              }}
+              onCopyPath={() => {
+                void navigator.clipboard.writeText(path)
+              }}
+            />
             {renderedKind && (
               <FileAction
                 label={showRendered ? 'Show source' : 'Show rendered preview'}
@@ -199,66 +181,32 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
                 {showRendered ? <Code2 /> : <Eye />}
               </FileAction>
             )}
-            {(!renderedKind || !showRendered) && !file.data?.binary && (
+            {(!renderedKind || !showRendered) && !fileData?.binary && (
               <FileAction label="Wrap file lines" pressed={wrap} onClick={() => setWrap(!wrap)}>
                 <WrapText />
               </FileAction>
             )}
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label="File actions" />}>
-                <MoreHorizontal />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {EDITORS.map(editor => (
-                  <DropdownMenuItem
-                    key={editor.value}
-                    onClick={() => {
-                      void navigation.open(editor.value)
-                    }}
-                  >
-                    <span className="size-4">{navigation.editor === editor.value && <Check />}</span>Open in{' '}
-                    {editor.label}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => {
-                    void navigation.reveal()
-                  }}
-                >
-                  <FolderOpen />
-                  Reveal in file manager
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    void navigator.clipboard.writeText(path)
-                  }}
-                >
-                  <Copy />
-                  Copy file path
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => props.onReferencePath(path)}>Add to chat</DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    void download()
-                  }}
-                  disabled={navigation.pending}
-                >
-                  <Download />
-                  Download file
-                </DropdownMenuItem>
-                {edit.writable && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      void edit.save()
-                    }}
-                  >
-                    <Save />
-                    Save file
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <FileActionsMenu
+              picker={navigation.editors}
+              pending={navigation.pending}
+              writable={edit.writable}
+              onOpen={editor => {
+                void navigation.open(editor, openPosition)
+              }}
+              onReveal={() => {
+                void navigation.reveal()
+              }}
+              onCopyPath={() => {
+                void navigator.clipboard.writeText(path)
+              }}
+              onReference={() => props.onReferencePath(path)}
+              onDownload={() => {
+                void download()
+              }}
+              onSave={() => {
+                void edit.save()
+              }}
+            />
             {props.onToggleExplorer && (
               <FileAction
                 label={props.explorer ? 'Hide file tree' : 'Show file tree'}
@@ -308,6 +256,9 @@ interface ContentViewProps extends FilePanelProps {
 
 function FileContentView(props: ContentViewProps): React.JSX.Element {
   const { scope, path, file, edit, wrap, rendered } = props
+  const data = remoteData(file)
+  const failure = file._tag === 'Failed' ? file.error : null
+  const staleError = file._tag === 'Ready' ? file.staleError : null
   const renderedKind = path ? renderedFileKind(path) : null
   const source = path ? (
     <ReviewCodeSurface
@@ -322,9 +273,9 @@ function FileContentView(props: ContentViewProps): React.JSX.Element {
     />
   ) : null
   let body: React.ReactNode
-  if (edit.dirty && path && (file.error || !file.data)) body = source
-  else if (file.error) body = <InspectionNotice tone="error">{file.error.message}</InspectionNotice>
-  else if (!file.data || !path)
+  if (edit.dirty && path && (failure || !data)) body = source
+  else if (failure) body = <InspectionNotice tone="error">{failure.message}</InspectionNotice>
+  else if (!data || !path)
     body = (
       <LoadingRegion label="Loading file…" className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
         <SkeletonCode lines={20} />
@@ -339,20 +290,20 @@ function FileContentView(props: ContentViewProps): React.JSX.Element {
           </LoadingRegion>
         }
       >
-        <ExtendedFilePreview path={path} dataUrl={file.data.previewDataUrl} content={file.data.content} />
+        <ExtendedFilePreview path={path} dataUrl={data.previewDataUrl} content={data.content} />
       </Suspense>
     )
-  else if (file.data.previewDataUrl?.startsWith('data:image/'))
+  else if (data.previewDataUrl?.startsWith('data:image/'))
     body = (
       <ImageFilePreview
-        key={`${path}:${file.data.revision ?? file.data.previewDataUrl.length}`}
+        key={`${path}:${data.revision ?? data.previewDataUrl.length}`}
         path={path}
-        dataUrl={file.data.previewDataUrl}
+        dataUrl={data.previewDataUrl}
         onAddImage={props.onAddImage}
       />
     )
-  else if (file.data.previewDataUrl) body = <MediaFilePreview path={path} dataUrl={file.data.previewDataUrl} />
-  else if (file.data.content === null)
+  else if (data.previewDataUrl) body = <MediaFilePreview path={path} dataUrl={data.previewDataUrl} />
+  else if (data.content === null)
     body = (
       <InspectionNotice>
         Preview unavailable for this file type. Download the file or open it in an editor.
@@ -372,8 +323,13 @@ function FileContentView(props: ContentViewProps): React.JSX.Element {
   else body = source
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {file.error && edit.dirty && (
-        <InspectionNotice tone="error">{file.error.message} Your draft remains editable.</InspectionNotice>
+      {failure && edit.dirty && (
+        <InspectionNotice tone="error">{failure.message} Your draft remains editable.</InspectionNotice>
+      )}
+      {staleError && (
+        <div className="border-b px-3 py-1.5">
+          <RefreshFailedNotice message={staleError.message} />
+        </div>
       )}
       {edit.error && (
         <div role="alert" className="border-destructive/30 text-destructive border-b px-3 py-2 text-xs">
@@ -395,7 +351,7 @@ function FileContentView(props: ContentViewProps): React.JSX.Element {
           </div>
         </div>
       )}
-      {file.data?.truncated && (
+      {data?.truncated && (
         <InspectionNotice>Preview is limited. Open the complete file in an editor to edit it.</InspectionNotice>
       )}
       {body}

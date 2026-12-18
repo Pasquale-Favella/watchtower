@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
+
 import {
   isOnboarded,
   markOnboarded,
   ONBOARDING_KEY,
   ONBOARDING_STEPS,
-} from '../src/renderer/components/shell/onboarding-steps.js'
+} from '../src/renderer/features/shell/onboarding-steps.js'
 
 describe('ONBOARDING_STEPS', () => {
   it('covers the welcome screen plus the 9 sections that exist in the app today', () => {
