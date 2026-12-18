@@ -4,7 +4,7 @@ Read this before you write, keep, or review a `useEffect`, `useLayoutEffect`, `u
 Part 1 says when an Effect is the wrong tool and what to use instead. Part 2 covers writing one that holds up under StrictMode, races and remounts.
 Part 3 covers `useEffectEvent` (stable in React 19.2) and how to migrate away from the latest-ref pattern. Part 4 covers custom hooks, layout Effects and external stores.
 Atom-backed data (queries, commands, pinning) is in effect-atoms.md. Derived state and render purity are in state-and-purity.md.
-Repo baseline: React 19.2, StrictMode on in every window (`src/renderer/main.tsx`), eslint-plugin-react-hooks 7.1.1 `recommended-latest` at error, zero lint baseline (lint.md), no React Compiler. Effects never appear in `.tsx` (`watchtower-effect/no-effect-in-component`) and never contain `async` or `.then` (`no-async-effect`): they live in named `use-*.ts` hooks.
+Repo baseline: React 19.2, StrictMode on in every window (`apps/desktop/src/renderer/main.tsx`), eslint-plugin-react-hooks 7.1.1 `recommended-latest` at error, zero lint baseline (lint.md), no React Compiler. Effects never appear in `.tsx` (`watchtower-effect/no-effect-in-component`) and never contain `async` or `.then` (`no-async-effect`): they live in named `use-*.ts` hooks.
 
 ## 0. Decision tree
 
@@ -66,7 +66,7 @@ export function ConversationComposer(props: Props) {
 Lint: `react-hooks/set-state-in-effect`.
 
 **Adjust part of the state during render, guarded.**
-If a single field must follow a prop, compare it with a stored previous value and set the state during render, for this component only. A good repo example is `RightPanel.Root` in `src/renderer/features/workspace/right-panel/RightPanel.tsx` (it adds the active surface to its `mounted` set during render, and the `has` guard ends the loop).
+If a single field must follow a prop, compare it with a stored previous value and set the state during render, for this component only. A good repo example is `RightPanel.Root` in `apps/desktop/src/renderer/features/workspace/right-panel/RightPanel.tsx` (it adds the active surface to its `mounted` set during render, and the `has` guard ends the loop).
 **Why:** React re-renders immediately, before children render or the DOM commits. An Effect paints first. An unguarded set during render loops forever.
 ```tsx
 const [prevSource, setPrevSource] = useState(source)
@@ -75,7 +75,7 @@ if (source !== prevSource) { setPrevSource(source); setPage(1) }
 Lint: `react-hooks/set-state-in-render` (error; it accepts the conditional form).
 
 **Clamp where you set, not afterwards.**
-Enforce invariants in the updater (`setIndex(i => Math.min(i + 1, total - 1))`), the way `goTo` in `src/renderer/features/workspace/requests/QuestionForm.tsx` clamps `index` inside the updater.
+Enforce invariants in the updater (`setIndex(i => Math.min(i + 1, total - 1))`), the way `goTo` in `apps/desktop/src/renderer/features/workspace/requests/QuestionForm.tsx` clamps `index` inside the updater.
 **Why:** `if (index > max) setIndex(max)` in render or in an Effect either loops or paints the invalid value first.
 Lint: `react-hooks/set-state-in-render`.
 
@@ -99,7 +99,7 @@ Lint: none. Check by hand.
 **Notify the parent from the same event.**
 Call `onChange(next)` in the handler that calls `setX(next)`, or lift the state and make the child controlled.
 **Why:** `useEffect(() => onChange(x), [x, onChange])` lands one render late, and it reruns whenever the parent passes a new inline callback. Bad example: picking a fallback conversation by calling `onSelectConversation` from an Effect; derive the fallback or pick it in the handler.
-Exception: if the change comes from an external stream (terminal status, browser page title), there is no handler. Keep the Effect and wrap the callback in `useEffectEvent` (Part 3). `useReportedBrowserTitle` in `src/renderer/features/workspace/browser-preview/use-browser-preview-sync.ts` and `useReportedDeviceTitle` in `devices/use-device-panel-sync.ts` are cases of this.
+Exception: if the change comes from an external stream (terminal status, browser page title), there is no handler. Keep the Effect and wrap the callback in `useEffectEvent` (Part 3). `useReportedBrowserTitle` in `apps/desktop/src/renderer/features/workspace/browser-preview/use-browser-preview-sync.ts` and `useReportedDeviceTitle` in `devices/use-device-panel-sync.ts` are cases of this.
 Lint: `react-you-might-not-need-an-effect/no-pass-live-state-to-parent` and `no-pass-data-to-parent` catch the plain shapes; the external-stream exception is a one-line disable with a reason if the rule misfires.
 
 **Data flows down.**
@@ -108,7 +108,7 @@ Never pass fetched data up with `useEffect(() => onLoaded(data), [data])`. The s
 Lint: none. Check by hand.
 
 **One-time init lives at the window root.**
-Storage hydration, bootstrap and main-process subscriptions run in `initializeRendererWindow` / `src/renderer/app/renderer-root.tsx` or in a pinned atom. They do not run in `useEffect(..., [])` inside a component.
+Storage hydration, bootstrap and main-process subscriptions run in `initializeRendererWindow` / `apps/desktop/src/renderer/app/renderer-root.tsx` or in a pinned atom. They do not run in `useEffect(..., [])` inside a component.
 **Why:** `[]` Effects run twice in dev and again on every remount (route change, `key`, `<Activity>`). Do not copy a hook that hydrates from `localStorage` in the Effect of every caller (`useWorkspaceNavigation` in `features/workspace/navigation/use-workspace-navigation.ts` still does).
 Lint: none. Check by hand.
 
@@ -155,7 +155,7 @@ Setup says how to start syncing with the *current* props. Cleanup says how to st
 Lint: `react-hooks/exhaustive-deps`.
 
 **Cleanup mirrors setup.**
-Pair `addEventListener`/`removeEventListener`, `setInterval`/`clearInterval`, `observe`/`disconnect`, `new Terminal`/`dispose`, `showModal`/`close`. Idempotent setters need no cleanup. Good examples: `usePdfViewportWidth` in `src/renderer/features/workspace/right-panel/file-previews/use-pdf-preview.ts` (ResizeObserver), `src/renderer/features/workspace/terminal/use-terminal-pane.ts` (xterm plus observers disposed together), `src/renderer/platform/hooks/use-media-query.ts` (matchMedia listener).
+Pair `addEventListener`/`removeEventListener`, `setInterval`/`clearInterval`, `observe`/`disconnect`, `new Terminal`/`dispose`, `showModal`/`close`. Idempotent setters need no cleanup. Good examples: `usePdfViewportWidth` in `apps/desktop/src/renderer/features/workspace/right-panel/file-previews/use-pdf-preview.ts` (ResizeObserver), `apps/desktop/src/renderer/features/workspace/terminal/use-terminal-pane.ts` (xterm plus observers disposed together), `apps/desktop/src/renderer/platform/hooks/use-media-query.ts` (matchMedia listener).
 **Why:** a missing cleanup gives two intervals ticking after a remount, duplicate key handlers, and leaked IPC subscriptions on every navigation.
 ```tsx
 useEffect(() => {
@@ -188,7 +188,7 @@ Lint: none. Check by hand.
 
 **Async work: ignore or abort stale results in cleanup.**
 Every Effect that starts async work must make sure a superseded run cannot set state. Use `AbortController` when the work is cancellable, and check `signal.aborted` (or a per-run `let active = true`) before each `setState`, including after chained awaits. The Effect callback cannot be `async` and, under `watchtower-effect/no-async-effect`, cannot contain `async` functions or `.then` either: put the awaits in a module-level function that starts the work and returns its cancel function, and let the Effect call it.
-**Why:** responses arrive out of order. Switching file A to file B can paint A last. Good example: `usePdfDocument` in `src/renderer/features/workspace/right-panel/file-previews/use-pdf-preview.ts` hands an `AbortSignal` to `loadPdfDocument`, which checks `aborted` after its awaits and returns the destroy function the Effect's cleanup calls.
+**Why:** responses arrive out of order. Switching file A to file B can paint A last. Good example: `usePdfDocument` in `apps/desktop/src/renderer/features/workspace/right-panel/file-previews/use-pdf-preview.ts` hands an `AbortSignal` to `loadPdfDocument`, which checks `aborted` after its awaits and returns the destroy function the Effect's cleanup calls.
 ```tsx
 // module level: owns the awaits, returns how to stop
 function loadBytes(source: string, onBytes: (bytes: Uint8Array) => void, onError: (message: string) => void): () => void {
@@ -213,7 +213,7 @@ A component-wide "is mounted" ref is not request-scoped. A request for the old `
 Lint: none. Check by hand.
 
 **Do not set state synchronously at the top of an Effect.**
-`setLoading(true)` or `setNow(Date.now())` as the first statement of an Effect forces an extra render. Seed the value in the `useState` initializer, derive "loading" from the request identity, set it in the handler that starts the work, or read a ticking source through `useSyncExternalStore`. Good example: `src/renderer/features/workspace/timeline/use-elapsed.ts` (a per-hook clock whose subscription starts the interval; no `setState` in an Effect).
+`setLoading(true)` or `setNow(Date.now())` as the first statement of an Effect forces an extra render. Seed the value in the `useState` initializer, derive "loading" from the request identity, set it in the handler that starts the work, or read a ticking source through `useSyncExternalStore`. Good example: `apps/desktop/src/renderer/features/workspace/timeline/use-elapsed.ts` (a per-hook clock whose subscription starts the interval; no `setState` in an Effect).
 **Why:** a cascading render, and the first paint shows the value from before the Effect.
 Lint: `react-hooks/set-state-in-effect` (error). Calls inside subscription callbacks and after `await` are not reported (the `await` form is `no-async-effect`'s).
 
@@ -250,7 +250,7 @@ Lint: none. Check by hand.
 ## 3. `useEffectEvent` (stable in React 19.2)
 
 **Use it for non-reactive reads inside an Effect.**
-When an Effect must call the latest callback or read the latest props without resubscribing, wrap that logic: `const onKey = useEffectEvent((id: string) => choose(question, id, false))`. Good example: `useQuestionDigitShortcuts` in `src/renderer/features/workspace/requests/question-form-hooks.ts` (the keydown listener resubscribes only on `disabled`/`options` and still reads the current `question`).
+When an Effect must call the latest callback or read the latest props without resubscribing, wrap that logic: `const onKey = useEffectEvent((id: string) => choose(question, id, false))`. Good example: `useQuestionDigitShortcuts` in `apps/desktop/src/renderer/features/workspace/requests/question-form-hooks.ts` (the keydown listener resubscribes only on `disabled`/`options` and still reads the current `question`).
 **Why:** without it, a parent's new inline callback reconnects the listener or socket on every render, or an interval keeps resetting and never fires.
 Lint: `react-hooks/exhaustive-deps` knows Effect Events and does not ask for them as deps.
 
@@ -310,7 +310,7 @@ If several Effects have to sequence one protocol, put it in a plain module or an
 Lint: none. Check by hand.
 
 **Default to `useEffect`. Use `useLayoutEffect` only to measure or pin before paint.**
-Use the layout variant when the user would see a flicker otherwise: measure and reposition, keep a scroll anchor, pin to bottom. Good example: `useToolOutputFollow` in `src/renderer/features/workspace/timeline/use-tool-output-follow.ts` keeps the running tool output scrolled to the end.
+Use the layout variant when the user would see a flicker otherwise: measure and reposition, keep a scroll anchor, pin to bottom. Good example: `useToolOutputFollow` in `apps/desktop/src/renderer/features/workspace/timeline/use-tool-output-follow.ts` keeps the running tool output scrolled to the end.
 **Why:** layout Effects block paint, and a `setState` inside one flushes every pending Effect synchronously. Overuse makes typing and scrolling janky.
 Lint: `react-hooks/set-state-in-effect` accepts `setState` from a ref measurement in `useLayoutEffect`.
 
@@ -320,7 +320,7 @@ It is for CSS-in-JS libraries.
 Lint: none.
 
 **Read external mutable sources with `useSyncExternalStore`.**
-For matchMedia, `navigator.onLine`, or a module-level store outside Atom, use `useSyncExternalStore(subscribe, getSnapshot)` in a named hook. Do not mirror the value into `useState` from an Effect. Good examples: `src/renderer/features/workspace/terminal/terminal-command-queue.ts` (module-scope `subscribe`, cached snapshot with a shared `EMPTY`), `src/renderer/platform/hooks/use-mobile.ts` (matchMedia, formerly an Effect that called `setIsMobile` and started `undefined`), `timeline/use-elapsed.ts` (a clock).
+For matchMedia, `navigator.onLine`, or a module-level store outside Atom, use `useSyncExternalStore(subscribe, getSnapshot)` in a named hook. Do not mirror the value into `useState` from an Effect. Good examples: `apps/desktop/src/renderer/features/workspace/terminal/terminal-command-queue.ts` (module-scope `subscribe`, cached snapshot with a shared `EMPTY`), `apps/desktop/src/renderer/platform/hooks/use-mobile.ts` (matchMedia, formerly an Effect that called `setIsMobile` and started `undefined`), `timeline/use-elapsed.ts` (a clock).
 **Why:** the Effect version renders a guessed default first, can tear under concurrent rendering, and fails `set-state-in-effect`.
 ```ts
 const query = window.matchMedia('(max-width: 767px)')
@@ -364,5 +364,5 @@ Lint: `no-restricted-syntax` / `import-x/no-restricted-paths` stop `.tsx` files 
 - https://overreacted.io/a-complete-guide-to-useeffect/
 - `eslint.config.mjs` (renderer blocks), `scripts/lint/effect-rules.mjs` (`no-effect-in-component`, `no-async-effect`)
 - `docs/adr/0036-effect-renderer-composition.md`, `docs/adr/0014-tanstack-router-navigation.md` (no route loaders), `docs/development.md` (renderer state guidance)
-- Repo examples cited above under `src/renderer/`
+- Repo examples cited above under `apps/desktop/src/renderer/`
 - Siblings: SKILL.md, state-and-purity.md, effect-atoms.md, react-19.md, lint.md

@@ -54,7 +54,7 @@ Do not disable the updater's signature or checksum checks to bypass failures.
 
 ## Publishing
 
-The tag must equal `v` followed by package.json's version. All three packaging
+The tag must equal `v` followed by the version in `apps/desktop/package.json`. All three packaging
 jobs must succeed before publication. They run with `--publish never` and
 upload artifacts, `latest*.yml`, and blockmaps to the final release job.
 Each packaging job verifies the actual installer artifacts before uploading
@@ -82,15 +82,17 @@ in parallel with those checks rather than after them.
 Packaged-app checks scale with what changed:
 
 - Runtime changes build and verify the Linux application directory.
-- Dependency changes (`package.json`, the lockfile, `.npmrc`) also build and
+- Dependency changes (any workspace `package.json`, `pnpm-lock.yaml`,
+  `pnpm-workspace.yaml`, `.npmrc`) also build and
   verify the macOS universal application directory, where native modules break.
-- Packaging inputs (electron-builder config, `build/`, packaging scripts) and
+- Packaging inputs (electron-builder config, `apps/desktop/build/`, packaging scripts) and
   CI files build and verify every installer format instead. Installer
   acceptance launches the packaged app, so no directory build runs then.
 
 The Linux/Windows Electron suite fails its job when a test fails every attempt.
-It is not a required check. All jobs share `.github/actions/setup`, which caches
-npm and the Electron downloads.
+It is not a required check. All jobs share `.github/actions/setup`, which installs
+the pnpm version `package.json` pins, caches the pnpm store, the lockfile's
+supply-chain verification and the Electron downloads, and runs a frozen install.
 
 Protected `main` requires the PR checks, so merging does not start a second
 copy of CI. Use `workflow_dispatch` on `test.yml` to run full checks manually,

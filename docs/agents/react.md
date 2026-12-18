@@ -1,6 +1,6 @@
 # React
 
-Before writing or reviewing any React component or hook under `src/renderer`, read
+Before writing or reviewing any React component or hook under `apps/desktop/src/renderer`, read
 `.claude/skills/react/SKILL.md` **completely** (mirrored at `.agents/skills/react/SKILL.md`),
 then the reference file it points to for your task.
 

@@ -25,13 +25,13 @@ describe('CI change selection', () => {
     }
     try {
       git('init', '--quiet')
-      mkdirSync(join(directory, 'src'))
-      writeFileSync(join(directory, 'src', 'example.ts'), 'export const example = true\n')
+      mkdirSync(join(directory, 'apps', 'desktop', 'src'), { recursive: true })
+      writeFileSync(join(directory, 'apps', 'desktop', 'src', 'example.ts'), 'export const example = true\n')
       git('add', '.')
       git('-c', 'user.name=CI test', '-c', 'user.email=ci@example.com', 'commit', '--quiet', '-m', 'base')
       const base = git('rev-parse', 'HEAD')
       mkdirSync(join(directory, 'docs'))
-      renameSync(join(directory, 'src', 'example.ts'), join(directory, 'docs', 'example.md'))
+      renameSync(join(directory, 'apps', 'desktop', 'src', 'example.ts'), join(directory, 'docs', 'example.md'))
       git('add', '.')
       git('-c', 'user.name=CI test', '-c', 'user.email=ci@example.com', 'commit', '--quiet', '-m', 'move')
       const output = join(directory, 'outputs')
@@ -54,35 +54,48 @@ describe('CI change selection', () => {
     })
   })
 
-  it('verifies the Linux application directory for runtime changes without building installers', () => {
-    expect(classifyChanges(['src/platform/electron/main/index.ts'])).toEqual({
-      checks: true,
-      runtime: true,
-      packaging: 'linux',
-    })
+  it.each([
+    'apps/desktop/src/platform/electron/main/index.ts',
+    'apps/desktop/e2e/app.ts',
+    'packages/shared/src/schemas/overview.ts',
+    'packages/core/src/ports/process.ts',
+    'packages/infrastructure/src/pricing/data/pricing-fallback.json',
+  ])('verifies the Linux application directory for runtime change %s without building installers', file => {
+    expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'linux' })
   })
 
-  it.each(['package.json', 'package-lock.json', '.npmrc'])(
-    'adds the macOS application directory when %s changes',
-    file => {
-      expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'dirs' })
-    },
-  )
+  it.each([
+    'package.json',
+    'apps/desktop/package.json',
+    'packages/infrastructure/package.json',
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+    '.npmrc',
+  ])('adds the macOS application directory when %s changes', file => {
+    expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'dirs' })
+  })
 
   it.each([
-    'electron-builder.config.cjs',
-    'build/icon.png',
-    'scripts/verify-packaged.cjs',
+    'apps/desktop/electron-builder.config.cjs',
+    'apps/desktop/build/icon.png',
+    'apps/desktop/scripts/verify-packaged.cjs',
     '.github/workflows/release.yml',
     '.github/actions/setup/action.yml',
     'scripts/ci-changes.cjs',
-    'scripts/ensure-electron.cjs',
+    'apps/desktop/scripts/ensure-electron.cjs',
   ])('builds installers when packaging input %s changes', file => {
     expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'installers' })
   })
 
   it('keeps tests and unfamiliar files in the core checks', () => {
-    expect(classifyChanges(['tests/updates.test.ts', 'new-config.json'])).toEqual({
+    expect(
+      classifyChanges([
+        'apps/desktop/tests/updates.test.ts',
+        'packages/core/tests/report.test.ts',
+        'packages/test-support/src/effect.ts',
+        'new-config.json',
+      ]),
+    ).toEqual({
       checks: true,
       runtime: false,
       packaging: 'none',

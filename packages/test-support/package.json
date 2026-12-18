@@ -1,0 +1,23 @@
+{
+  "name": "@watchtower/test-support",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared Vitest helpers: Effect test runners, the network guard and the agent transcript replay engine.",
+  "license": "MIT",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "node ../../scripts/typecheck.mjs .",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@effect/vitest": "catalog:",
+    "effect": "catalog:",
+    "esbuild": "catalog:",
+    "vitest": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

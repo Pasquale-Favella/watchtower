@@ -12,8 +12,8 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
   interface, with `readonly` members returning `Effect`/`Stream`:
   `export class WorkspaceCheckouts extends Context.Service<WorkspaceCheckouts, { ... }>()('watchtower/...')`.
   The key is `watchtower/<area>/<Name>`.
-- Ports (the interface only) live in `src/core/ports`; implementations live in
-  `src/infrastructure` or `src/platform` and depend on core, never the reverse.
+- Ports (the interface only) live in `packages/core/src/ports`; implementations live in
+  `packages/infrastructure/src` or `apps/desktop/src/platform` and depend on core, never the reverse.
 - The implementation is an exported layer next to the service. Application
   services use `XxxLive` (`WorkspaceCheckoutsLive`, `ScanSourcesLive`,
   `NodePlatformLive`); a layer that takes options is a function returning the
@@ -34,7 +34,7 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
   `cause.message`: causes can carry tokens, paths and subprocess output.
 - Domain errors stay domain errors through core and infrastructure. They are
   translated to the transport error of an RPC group only in the handler under
-  `src/platform/electron/main/rpc/` (or the worker protocol boundary), with a
+  `apps/desktop/src/platform/electron/main/rpc/` (or the worker protocol boundary), with a
   fixed message per code.
 - `Effect.sync` callbacks never throw (lint: `no-bare-throw-in-sync`). Use
   `Effect.try`/`Effect.tryPromise` with a `catch` that builds the tagged error.
@@ -55,10 +55,10 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
 - Recurring and retrying work uses `Schedule`/`Effect.sleep` on the Clock, so
   TestClock controls it. Never `setTimeout` or `Date.now()` in Effect code.
 - Files that hold state (settings, caches, manifests) are written with
-  `writeFileAtomic` (`src/infrastructure/filesystem/atomic-write.ts`): temp file
+  `writeFileAtomic` (`packages/infrastructure/src/filesystem/atomic-write.ts`): temp file
   in the same directory, mode preserved, synced, renamed, with a retry for a
   briefly locked file on Windows and cleanup on failure or interruption. Core code
-  cannot import it and uses the `FileWriter` port (`src/core/ports/file-writer.ts`,
+  cannot import it and uses the `FileWriter` port (`packages/core/src/ports/file-writer.ts`,
   `FileWriterLive` in the main runtime) instead. Never an in-place `writeFile`,
   never `writeFileSync` on the Electron main thread.
 - Cancellation is interruption. A scan or job runs in a fiber the owner can
@@ -84,7 +84,7 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
 
 Use these before writing a new variant; each replaced several copies.
 
-- **`rpcBoundary`** (`src/platform/electron/main/rpc/rpc-boundary.ts`): the one
+- **`rpcBoundary`** (`apps/desktop/src/platform/electron/main/rpc/rpc-boundary.ts`): the one
   error boundary for main-process RPC handlers. `expected` maps a domain error to
   its wire error (exhaustive, by tag/code, never by message text); defects and
   unmapped failures are logged with their cause and cross as the safe generic
@@ -93,24 +93,24 @@ Use these before writing a new variant; each replaced several copies.
 - **`ErrorReporter`** (`main/rpc/error-reporter.ts`): defects that escape a
   handler's boundary are reported to the Operational log as a code only. Mark an
   expected error with `ErrorReporter.ignore` instead of swallowing it.
-- **`IdGenerator`** (`src/core/ports/id-generator.ts`): `randomUuid`,
+- **`IdGenerator`** (`packages/core/src/ports/id-generator.ts`): `randomUuid`,
   `randomHex`, `derivedKey(seed)`. Core never imports `node:crypto`. Derived keys
   are persisted in command ids: the derivation and the seed formats never change.
-- **`AppConfig`** (`src/infrastructure/config/app-config.ts`): the isolate's
+- **`AppConfig`** (`packages/infrastructure/src/config/app-config.ts`): the isolate's
   startup configuration read once through `Config` (`paths`, `Redacted`
   `secrets`, `features`). Read the section you need from the service; never read
   `process.env` in new code. Tests use `AppConfig.layerWithValues`.
 - **`makeProviderSqlite(provider)`**
-  (`src/infrastructure/provider-adapters/provider-sqlite.ts`): open/acquire,
+  (`packages/infrastructure/src/provider-adapters/provider-sqlite.ts`): open/acquire,
   `query`, `rows(schema)` (drops rows that do not decode), `hasTables`,
   `withDatabase`, all failing with one `ProviderDatabaseError{provider,
 operation, cause}`. Provider adapters do not define their own database errors.
-- **`SupervisedRpcWorker.make`** (`src/platform/electron/workers/supervised-rpc-worker.ts`):
+- **`SupervisedRpcWorker.make`** (`apps/desktop/src/platform/electron/workers/supervised-rpc-worker.ts`):
   one supervised worker client: generation in a ref, bounded calls (`capacity`,
   `overflow`), respawn on a `Schedule`, an `events` Stream, a `status`
   `SubscriptionRef`, and a drain finalizer. New worker clients use it instead of
   a hand-written Promise class.
-- **`LifecycleEvents`** (`src/platform/electron/main/lifecycle-events.ts`): the
+- **`LifecycleEvents`** (`apps/desktop/src/platform/electron/main/lifecycle-events.ts`): the
   main isolate's lifecycle topic (an unbounded `PubSub` with early replay).
   Stores and adapters `publish` into it as a dependency; do not add
   `on*Change` callbacks or `runSync` bridges. `publishUnsafe` is only for
@@ -119,11 +119,11 @@ operation, cause}`. Provider adapters do not define their own database errors.
   each window's RPC server fiber; a disconnect interrupts its own, quit
   interrupts all.
 - **Keyed run coordinator**
-  (`src/core/application/execution/keyed-run-coordinator.ts`): per-key
+  (`packages/core/src/application/execution/keyed-run-coordinator.ts`): per-key
   background drains where a wake during a drain re-runs instead of being lost
   (`wake/run/interrupt/awaitIdle`). Use it for "process this key's work until
   idle" instead of flags and ad hoc fibers; see
-  `src/core/application/execution/AGENTS.md`.
+  `packages/core/src/application/execution/AGENTS.md`.
 - **One phase value, not flags**: a lifecycle with several states is a
   `Data.TaggedEnum` in one `Ref`/`SubscriptionRef` (`ExecutionPhase`), moving
   forward only.
@@ -132,19 +132,19 @@ Effect.context())` then `Effect.runPromiseWith(context)` (main runtime, ACP
   driver callbacks). A layer never calls the runtime that is building it.
 
 - **Typed SQL access** (ADR 0053): every query of an owned SQLite store
-  (`src/infrastructure/sqlite/**`) is an `effect/sql/SqlSchema` function with
+  (`packages/infrastructure/src/sqlite/**`) is an `effect/sql/SqlSchema` function with
   camelCase SQL aliases, built once per store construction over its `sql`.
-  `src/infrastructure/sqlite/sql-schema-support.ts` has `mapSchemaError`,
+  `packages/infrastructure/src/sqlite/sql-schema-support.ts` has `mapSchemaError`,
   `mapNoSuchElement` and `decodeInputWith`; the workspace store wraps them as
   `orInvalidData`, `storedData`, `orNotFound` and `decodeInput`. No inline
   `Schema.decodeUnknown*` in SQL modules (lint; only the helper homes are exempt).
-  Reference: `src/infrastructure/sqlite/workspace/coach-chats.ts`; conventions
-  in `src/infrastructure/sqlite/workspace/AGENTS.md`.
+  Reference: `packages/infrastructure/src/sqlite/workspace/coach-chats.ts`; conventions
+  in `packages/infrastructure/src/sqlite/workspace/AGENTS.md`.
 
 Folder-level invariants live next to the code:
-`src/infrastructure/agent-harnesses/drivers/AGENTS.md`,
-`src/core/application/execution/AGENTS.md`,
-`src/infrastructure/sqlite/workspace/AGENTS.md`, `src/renderer/AGENTS.md`.
+`packages/infrastructure/src/agent-harnesses/drivers/AGENTS.md`,
+`packages/core/src/application/execution/AGENTS.md`,
+`packages/infrastructure/src/sqlite/workspace/AGENTS.md`, `apps/desktop/src/renderer/AGENTS.md`.
 
 ## Renderer data layer
 
@@ -195,5 +195,5 @@ The renderer side of the same rules (ADR 0036; details in
 - Is cancellation fiber interruption, with no new `AbortSignal` parameter?
 - Are new `run*` calls only at a composition root, and new tests on
   `it.effect` with no sleeps or polling?
-- `npm run typecheck`, `npm run lint`, `npm run lint:effect` and the touched
+- `pnpm typecheck`, `pnpm lint`, `pnpm lint:effect` and the touched
   tests pass.

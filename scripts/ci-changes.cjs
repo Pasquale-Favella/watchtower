@@ -3,17 +3,20 @@ const { appendFileSync } = require('node:fs')
 
 // Inputs that change what electron-builder produces: build full installers on all three targets.
 const installerInputs = new Set([
-  'electron-builder.yml',
-  'electron-builder.config.cjs',
-  'scripts/verify-packaged.cjs',
-  'scripts/verify-installer-artifacts.cjs',
-  'scripts/prepare-release-artifacts.cjs',
+  'apps/desktop/electron-builder.yml',
+  'apps/desktop/electron-builder.config.cjs',
+  'apps/desktop/scripts/verify-packaged.cjs',
+  'apps/desktop/scripts/verify-installer-artifacts.cjs',
+  'apps/desktop/scripts/prepare-release-artifacts.cjs',
+  'apps/desktop/scripts/ensure-electron.cjs',
+  'apps/desktop/scripts/generate-icons.cjs',
   'scripts/ci-changes.cjs',
-  'scripts/ensure-electron.cjs',
-  'scripts/generate-icons.cjs',
 ])
-// Dependency inputs can bring native modules: package the macOS universal app too.
-const dependencyInputs = new Set(['package.json', 'package-lock.json', '.npmrc', '.node-version', '.nvmrc'])
+// Dependency inputs can bring native modules: package the macOS universal app too. Every workspace manifest counts,
+// and pnpm-workspace.yaml holds the catalog versions, the node_modules layout and the allowed install scripts.
+const dependencyInputs = new Set(['pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.node-version', '.nvmrc'])
+const isDependencyInput = file =>
+  dependencyInputs.has(file) || /^(?:(?:apps|packages)\/[^/]+\/)?package\.json$/.test(file)
 
 /**
  * `packaging` names the packaged-app check: `linux` for any app change, `dirs` adds the macOS universal
@@ -23,15 +26,20 @@ function classifyChanges(files) {
   const installers = files.some(
     file =>
       installerInputs.has(file) ||
-      file.startsWith('build/') ||
+      file.startsWith('apps/desktop/build/') ||
       file.startsWith('.github/workflows/') ||
       file.startsWith('.github/actions/'),
   )
-  const dependencies = files.some(file => dependencyInputs.has(file))
+  const dependencies = files.some(isDependencyInput)
   const runtime =
     installers ||
     dependencies ||
-    files.some(file => /^(src\/|e2e\/|electron\.vite\.config\.ts$|playwright\.config\.ts$)/.test(file))
+    files.some(file =>
+      // Engine packages ship inside the app; test-support and the packages' tests do not.
+      /^(?:packages\/(?:shared|core|infrastructure)\/src\/|apps\/desktop\/(?:src|e2e)\/|apps\/desktop\/(?:electron\.vite|playwright)\.config\.ts$)/.test(
+        file,
+      ),
+    )
   const checks = files.some(file => !/^(?:README\.md|CONTEXT\.md|AGENTS\.md|docs\/.*\.md|\.agents\/.*\.md)$/.test(file))
   let packaging = 'none'
   if (installers) packaging = 'installers'

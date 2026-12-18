@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
  * `eslint.config.mjs` enforces the process seams — sandboxed renderer
  * (ADR 0005), db-worker data plane with no view dependency (ADR 0023) — with
  * `no-restricted-imports`/`no-restricted-globals`. A probe `import` must fail
- * `npm run lint`; this test pins that contract so a future config edit can't
+ * `pnpm lint`; this test pins that contract so a future config edit can't
  * silently open the seam. Virtual file paths (no files are written): only the
  * path decides which config block applies.
  */
@@ -22,12 +22,18 @@ async function errorRules(code: string, file: string): Promise<string[]> {
   return result.messages.filter(message => message.severity === 2).map(message => String(message.ruleId))
 }
 
-const rendererProbe = 'src/renderer/__boundary-probe.ts'
-const rendererRoot = 'src/renderer/app/renderer-root.tsx'
-const mainProbe = 'src/platform/electron/main/__boundary-probe.ts'
-const preloadProbe = 'src/platform/electron/preload/__boundary-probe.ts'
-const deeplyNestedRendererProbe = 'src/renderer/features/account/overview/__boundary-probe.ts'
-const engineProbe = 'src/core/application/queries/nested/__boundary-probe.ts'
+const rendererProbe = 'apps/desktop/src/renderer/__boundary-probe.ts'
+const rendererRoot = 'apps/desktop/src/renderer/app/renderer-root.tsx'
+const mainProbe = 'apps/desktop/src/platform/electron/main/__boundary-probe.ts'
+const preloadProbe = 'apps/desktop/src/platform/electron/preload/__boundary-probe.ts'
+const deeplyNestedRendererProbe = 'apps/desktop/src/renderer/features/account/overview/__boundary-probe.ts'
+const engineProbe = 'packages/core/src/application/queries/nested/__boundary-probe.ts'
+
+/** The package specifier a workspace package exposes `target` under, when it lives in one. */
+function packageImport(target: string): string[] {
+  const match = /^packages\/([^/]+)\/src\/(.+)\.ts$/.exec(target)
+  return match ? [`@watchtower/${match[1]}/${match[2]}`] : []
+}
 
 function sourceImport(file: string, target: string): string {
   const source = relative(dirname(resolve(file)), resolve(target)).replaceAll('\\', '/')
@@ -37,12 +43,12 @@ function sourceImport(file: string, target: string): string {
 describe('engine dependency boundaries (ADR 0038)', () => {
   it('rejects desktop, renderer and preload dependencies, including types and resolved aliases', async () => {
     for (const target of [
-      'src/platform/electron/main/main-runtime.ts',
-      'src/infrastructure/runtime/engine-runtime.ts',
-      'src/platform/electron/preload/rpc.ts',
-      'src/renderer/platform/lib/utils.ts',
+      'apps/desktop/src/platform/electron/main/main-runtime.ts',
+      'packages/infrastructure/src/runtime/engine-runtime.ts',
+      'apps/desktop/src/platform/electron/preload/rpc.ts',
+      'apps/desktop/src/renderer/platform/lib/utils.ts',
     ]) {
-      for (const source of [sourceImport(engineProbe, target), `@/${target.slice(4)}`]) {
+      for (const source of [sourceImport(engineProbe, target), ...packageImport(target)]) {
         for (const qualifier of ['', 'type ']) {
           expect(
             await errorRules(
@@ -53,12 +59,32 @@ describe('engine dependency boundaries (ADR 0038)', () => {
         }
       }
     }
+    // The desktop app is no dependency of the engine packages, so even its package name is out of reach.
     expect(
       await errorRules(
-        "import * as dependency from '@/renderer/platform/lib/utils'\nexport { dependency }\n",
+        "import * as dependency from 'watchtower-desktop/src/renderer/platform/lib/utils'\nexport { dependency }\n",
         engineProbe,
       ),
-    ).toContain('import-x/no-restricted-paths')
+    ).toContain('import-x/no-extraneous-dependencies')
+  })
+
+  it('limits each package to the dependencies its package.json declares', async () => {
+    // Core does not depend on the infrastructure package, and infrastructure does not depend on React.
+    expect(
+      await errorRules(
+        "import * as dependency from '@watchtower/infrastructure/runtime/engine-runtime'\nexport { dependency }\n",
+        engineProbe,
+      ),
+    ).toContain('import-x/no-extraneous-dependencies')
+    expect(
+      await errorRules(
+        "import * as dependency from 'pdfjs-dist'\nexport { dependency }\n",
+        'packages/infrastructure/src/process/__boundary-probe.ts',
+      ),
+    ).toContain('import-x/no-extraneous-dependencies')
+    expect(
+      await errorRules("import * as dependency from 'pdfjs-dist'\nexport { dependency }\n", rendererProbe),
+    ).not.toContain('import-x/no-extraneous-dependencies')
   })
 
   it('rejects Electron and React dependencies even when only their types are imported', async () => {
@@ -80,10 +106,10 @@ describe('engine dependency boundaries (ADR 0038)', () => {
   })
 
   it('keeps engine implementations out of renderer, preload and shared contracts', async () => {
-    for (const probe of [rendererProbe, preloadProbe, 'src/shared/__boundary-probe.ts']) {
+    for (const probe of [rendererProbe, preloadProbe, 'packages/shared/src/__boundary-probe.ts']) {
       expect(
         await errorRules(
-          `import type { EngineRuntime } from '${sourceImport(probe, 'src/infrastructure/runtime/engine-runtime.ts')}'\nexport type Probe = EngineRuntime\n`,
+          `import type { EngineRuntime } from '${sourceImport(probe, 'packages/infrastructure/src/runtime/engine-runtime.ts')}'\nexport type Probe = EngineRuntime\n`,
           probe,
         ),
       ).toContain('import-x/no-restricted-paths')
@@ -96,13 +122,13 @@ describe('engine dependency boundaries (ADR 0038)', () => {
     ).toEqual([])
     expect(
       await errorRules(
-        `import type { OverviewScope } from '${sourceImport(engineProbe, 'src/shared/schemas/overview.ts')}'\nexport type Probe = OverviewScope\n`,
+        `import type { OverviewScope } from '${sourceImport(engineProbe, 'packages/shared/src/schemas/overview.ts')}'\nexport type Probe = OverviewScope\n`,
         engineProbe,
       ),
     ).toEqual([])
     expect(
       await errorRules(
-        `import { openEngineRuntime } from '${sourceImport(mainProbe, 'src/infrastructure/runtime/engine-runtime.ts')}'\nexport const probe = openEngineRuntime\n`,
+        `import { openEngineRuntime } from '${sourceImport(mainProbe, 'packages/infrastructure/src/runtime/engine-runtime.ts')}'\nexport const probe = openEngineRuntime\n`,
         mainProbe,
       ),
     ).toEqual([])
@@ -112,12 +138,12 @@ describe('engine dependency boundaries (ADR 0038)', () => {
 describe('source-root aliases', () => {
   it('allows aliases in every application layer', async () => {
     for (const [file, source] of [
-      [engineProbe, '@/core/ports/process.js'],
-      ['src/infrastructure/process/__boundary-probe.ts', '@/core/ports/process.js'],
-      [mainProbe, '@/infrastructure/runtime/engine-runtime.js'],
-      [preloadProbe, '@/shared/schemas/ipc.js'],
-      [rendererProbe, '@/shared/schemas/ipc.js'],
-      ['src/shared/__boundary-probe.ts', '@/shared/schemas/overview.js'],
+      [engineProbe, '@watchtower/core/ports/process'],
+      ['packages/infrastructure/src/process/__boundary-probe.ts', '@watchtower/core/ports/process'],
+      [mainProbe, '@watchtower/infrastructure/runtime/engine-runtime'],
+      [preloadProbe, '@watchtower/shared/schemas/ipc'],
+      [rendererProbe, '@watchtower/shared/schemas/ipc'],
+      ['packages/shared/src/__boundary-probe.ts', '@watchtower/shared/schemas/overview'],
     ]) {
       expect(await errorRules(`import * as dependency from '${source}'\nexport { dependency }\n`, file)).toEqual([])
     }
@@ -126,7 +152,7 @@ describe('source-root aliases', () => {
 
 describe('process boundaries (ADR 0005 / ADR 0023)', () => {
   it('requires renderer components to consume store hooks instead of atoms and query plumbing', async () => {
-    const component = 'src/renderer/features/overview/__boundary-probe.tsx'
+    const component = 'apps/desktop/src/renderer/features/overview/__boundary-probe.tsx'
     for (const source of [
       '@/renderer/platform/atoms/scope-atoms',
       '../settings/capability-atoms',
@@ -150,7 +176,7 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
     expect(
       await errorRules(
         "import { useAtomValue } from '@effect/atom-react'\nexport const probe = useAtomValue\n",
-        'src/renderer/features/overview/__boundary-probe.ts',
+        'apps/desktop/src/renderer/features/overview/__boundary-probe.ts',
       ),
     ).not.toContain('no-restricted-syntax')
     expect(
@@ -160,8 +186,8 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
     ).not.toContain('no-restricted-syntax')
   })
   it('rejects React 18 component APIs and render-time atom construction', async () => {
-    const component = 'src/renderer/features/overview/__boundary-probe.tsx'
-    const hook = 'src/renderer/features/overview/__boundary-probe.ts'
+    const component = 'apps/desktop/src/renderer/features/overview/__boundary-probe.tsx'
+    const hook = 'apps/desktop/src/renderer/features/overview/__boundary-probe.ts'
     expect(
       await errorRules(
         "import { forwardRef } from 'react'\nexport const Probe = forwardRef<HTMLDivElement>((_props, ref) => <div ref={ref} />)\n",
@@ -192,7 +218,7 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
   })
 
   it('keeps effects out of components and async work out of effects', async () => {
-    const component = 'src/renderer/features/overview/__boundary-probe.tsx'
+    const component = 'apps/desktop/src/renderer/features/overview/__boundary-probe.tsx'
     for (const code of [
       "import { useEffect } from 'react'\nexport function Probe() {\n  useEffect(() => {}, [])\n  return null\n}\n",
       "import * as React from 'react'\nexport function Probe() {\n  React.useLayoutEffect(() => {}, [])\n  return null\n}\n",
@@ -202,13 +228,13 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
     expect(
       await errorRules(
         "import { useEffect } from 'react'\nexport function useProbe(id: string) {\n  useEffect(() => {\n    document.title = id\n  }, [id])\n}\n",
-        'src/renderer/features/overview/use-probe/__boundary-probe.ts',
+        'apps/desktop/src/renderer/features/overview/use-probe/__boundary-probe.ts',
       ),
     ).toEqual([])
     expect(
       await errorRules(
         "import { useEffect } from 'react'\nexport function useProbe(load: () => Promise<string>) {\n  useEffect(() => {\n    void load().then(value => {\n      document.title = value\n    })\n  }, [load])\n}\n",
-        'src/renderer/features/overview/use-probe/__boundary-probe.ts',
+        'apps/desktop/src/renderer/features/overview/use-probe/__boundary-probe.ts',
       ),
     ).toContain('watchtower-effect/no-async-effect')
   })
@@ -216,10 +242,10 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
   it('bans <Ctx.Provider> outside the vendored ui primitives', async () => {
     const code =
       "import { createContext } from 'react'\nconst Ctx = createContext(0)\nexport function Probe() {\n  return <Ctx.Provider value={1} />\n}\n"
-    expect(await errorRules(code, 'src/renderer/features/overview/__boundary-probe.tsx')).toContain(
+    expect(await errorRules(code, 'apps/desktop/src/renderer/features/overview/__boundary-probe.tsx')).toContain(
       'no-restricted-syntax',
     )
-    expect(await errorRules(code, 'src/renderer/components/ui/__boundary-probe.tsx')).not.toContain(
+    expect(await errorRules(code, 'apps/desktop/src/renderer/components/ui/__boundary-probe.tsx')).not.toContain(
       'no-restricted-syntax',
     )
   })
@@ -227,23 +253,32 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
   it('layers the renderer and reaches other features only through public.ts', async () => {
     const rule = 'renderer-boundaries/no-restricted-paths'
     const probe = (source: string) => `import * as dependency from '${source}'\nexport const probe = dependency\n`
-    const feature = 'src/renderer/features/overview/__boundary-probe.ts'
+    const feature = 'apps/desktop/src/renderer/features/overview/__boundary-probe.ts'
     expect(await errorRules(probe('@/renderer/features/workspace/hooks'), feature)).toContain(rule)
     expect(await errorRules(probe('../workspace/connections/connection-hooks'), feature)).toContain(rule)
     expect(await errorRules(probe('@/renderer/features/workspace/public'), feature)).not.toContain(rule)
     expect(await errorRules(probe('./lib'), feature)).not.toContain(rule)
     expect(await errorRules(probe('@/renderer/app/renderer-root'), feature)).toContain(rule)
     expect(
-      await errorRules(probe('@/renderer/features/workspace/public'), 'src/renderer/platform/__boundary-probe.ts'),
+      await errorRules(
+        probe('@/renderer/features/workspace/public'),
+        'apps/desktop/src/renderer/platform/__boundary-probe.ts',
+      ),
     ).toContain(rule)
     expect(
-      await errorRules(probe('@/renderer/app/renderer-root'), 'src/renderer/components/blocks/__boundary-probe.ts'),
+      await errorRules(
+        probe('@/renderer/app/renderer-root'),
+        'apps/desktop/src/renderer/components/blocks/__boundary-probe.ts',
+      ),
     ).toContain(rule)
     expect(
-      await errorRules(probe('@/renderer/features/overview/lib'), 'src/renderer/orb/__boundary-probe.ts'),
+      await errorRules(probe('@/renderer/features/overview/lib'), 'apps/desktop/src/renderer/orb/__boundary-probe.ts'),
     ).toContain(rule)
     expect(
-      await errorRules(probe('@/renderer/features/overview/public'), 'src/renderer/orb/__boundary-probe.ts'),
+      await errorRules(
+        probe('@/renderer/features/overview/public'),
+        'apps/desktop/src/renderer/orb/__boundary-probe.ts',
+      ),
     ).not.toContain(rule)
   })
 
@@ -251,7 +286,7 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
     expect(
       await errorRules(
         "import { useEffect } from 'react'\nexport function useProbe(id: string) {\n  // eslint-disable-next-line react-hooks/exhaustive-deps -- run once\n  useEffect(() => {\n    document.title = id\n  }, [])\n}\n",
-        'src/renderer/features/overview/use-probe/__boundary-probe.ts',
+        'apps/desktop/src/renderer/features/overview/use-probe/__boundary-probe.ts',
       ),
     ).toContain('@eslint-community/eslint-comments/no-restricted-disable')
     expect(
@@ -342,7 +377,7 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
   })
 
   it('allows a preload type import from main and rejects its value import at arbitrary depth', async () => {
-    const deepPreloadProbe = 'src/platform/electron/preload/nested/contracts/__boundary-probe.ts'
+    const deepPreloadProbe = 'apps/desktop/src/platform/electron/preload/nested/contracts/__boundary-probe.ts'
     const typeRules = await errorRules(
       `import type { MainRuntime } from '../../../main/main-runtime.js'\nexport type Probe = MainRuntime\n`,
       deepPreloadProbe,
@@ -362,10 +397,10 @@ describe('typed SQL access in owned SQLite stores (ADR 0053)', () => {
 
   it('rejects inline Schema.decodeUnknown* in a migrated or new store module', async () => {
     for (const file of [
-      'src/infrastructure/sqlite/workspace/__boundary-probe.ts',
-      'src/infrastructure/sqlite/workspace/coach-chats.ts',
-      'src/infrastructure/sqlite/workspace/tasks.ts',
-      'src/infrastructure/sqlite/__boundary-probe.ts',
+      'packages/infrastructure/src/sqlite/workspace/__boundary-probe.ts',
+      'packages/infrastructure/src/sqlite/workspace/coach-chats.ts',
+      'packages/infrastructure/src/sqlite/workspace/tasks.ts',
+      'packages/infrastructure/src/sqlite/__boundary-probe.ts',
     ]) {
       expect(await errorRules(inlineDecode, file)).toContain('no-restricted-syntax')
       expect(await errorRules(importedDecode, file)).toContain('no-restricted-syntax')
@@ -374,9 +409,9 @@ describe('typed SQL access in owned SQLite stores (ADR 0053)', () => {
 
   it('exempts the helper homes and code outside the owned stores', async () => {
     for (const file of [
-      'src/infrastructure/sqlite/sql-schema-support.ts',
-      'src/infrastructure/sqlite/workspace/store-support.ts',
-      'src/infrastructure/provider-adapters/__boundary-probe.ts',
+      'packages/infrastructure/src/sqlite/sql-schema-support.ts',
+      'packages/infrastructure/src/sqlite/workspace/store-support.ts',
+      'packages/infrastructure/src/provider-adapters/__boundary-probe.ts',
     ]) {
       expect(await errorRules(inlineDecode, file)).not.toContain('no-restricted-syntax')
     }

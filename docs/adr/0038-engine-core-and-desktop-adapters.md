@@ -28,3 +28,6 @@ A future CLI must select its storage paths and resource lifetime explicitly;
 this extraction does not permit a second writer on the desktop ledger or make
 the process-local provider/pricing snapshots safe for independent concurrent
 engine instances.
+
+Update: ADR 0058 turns these layers into pnpm workspace packages. `src/shared`, `src/core` and
+`src/infrastructure` are now `packages/<layer>/src`, and `src/platform` and `src/renderer` live in `apps/desktop/src`.

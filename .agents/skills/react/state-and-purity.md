@@ -105,7 +105,7 @@ setRows(prev => prev.toSorted(byDate))
 Lint: `react-hooks/immutability`.
 
 **Initializers, updaters and reducers are pure.**
-StrictMode calls them twice in dev (all three renderer entries use StrictMode: `src/renderer/main.tsx`, `orb/main.tsx`, `orb/panel-main.tsx`). No ids, timestamps, storage writes, logging-as-behaviour or IPC inside them. Generate ids/timestamps in the event handler and put them in the action.
+StrictMode calls them twice in dev (all three renderer entries use StrictMode: `apps/desktop/src/renderer/main.tsx`, `orb/main.tsx`, `orb/panel-main.tsx`). No ids, timestamps, storage writes, logging-as-behaviour or IPC inside them. Generate ids/timestamps in the event handler and put them in the action.
 **Why:** a reducer that calls `crypto.randomUUID()` or bumps a module counter produces two different ids for one action; a toast in an updater fires twice.
 ```ts
 // GOOD
@@ -253,7 +253,7 @@ Prop drilling through two or three layers is fine and explicit. If middle layers
 Lint: none, check by hand.
 
 **Don't build a context for router or store data.**
-TanStack Router owns navigation; the atom registry (provided once in `src/renderer/app/renderer-root.tsx`) owns shared state. Domain data reaches components through feature store hooks, not a new provider.
+TanStack Router owns navigation; the atom registry (provided once in `apps/desktop/src/renderer/app/renderer-root.tsx`) owns shared state. Domain data reaches components through feature store hooks, not a new provider.
 **Why:** a parallel context is a second cache that misses `store:changed` invalidation.
 Lint: none, check by hand.
 
@@ -302,4 +302,4 @@ Lint: none, check by hand.
 - `docs/adr/0036-effect-renderer-composition.md` (store hooks, no mirroring, React keeps interaction-local state)
 - `docs/development.md` (renderer state guidance, "Components retain local interaction state")
 - `eslint.config.mjs`, `tests/lint-boundaries.test.ts`
-- `src/renderer/app/renderer-root.tsx`, `src/renderer/features/workspace/WorkspaceView.tsx`, `src/renderer/features/workspace/conversation/WorkspaceConversation.tsx`, `src/renderer/features/workspace/side-chat/SideChatPane.tsx`, `src/renderer/features/workspace/conversation/WorkspaceChatColumn.tsx`
+- `apps/desktop/src/renderer/app/renderer-root.tsx`, `apps/desktop/src/renderer/features/workspace/WorkspaceView.tsx`, `apps/desktop/src/renderer/features/workspace/conversation/WorkspaceConversation.tsx`, `apps/desktop/src/renderer/features/workspace/side-chat/SideChatPane.tsx`, `apps/desktop/src/renderer/features/workspace/conversation/WorkspaceChatColumn.tsx`

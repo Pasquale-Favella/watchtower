@@ -1,0 +1,32 @@
+{
+  "name": "@watchtower/shared",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Wire contracts shared by every Watchtower process: Effect schemas, RPC groups and pure helpers.",
+  "license": "MIT",
+  "exports": {
+    "./*.json": "./src/*.json",
+    "./testing/*": "./tests/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "node ../../scripts/typecheck.mjs .",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "@tanstack/react-hotkeys": "catalog:",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@tanstack/react-hotkeys": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@watchtower/test-support": "workspace:*",
+    "react": "catalog:",
+    "vitest": "catalog:"
+  }
+}
