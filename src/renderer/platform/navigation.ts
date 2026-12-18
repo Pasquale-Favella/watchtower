@@ -1,4 +1,4 @@
-import { ROUTES, type Section, SECTIONS } from '@/shared/schemas/navigation.js'
+import { type RoutedSection, ROUTES, type Section, SECTIONS } from '@/shared/schemas/navigation.js'
 
 export type AppVertical = 'analytics' | 'workspace'
 
@@ -11,7 +11,7 @@ export function routeForVertical(vertical: AppVertical): string {
 // themselves are declared once in shared/schemas/navigation.ts.
 
 /** The route path for a section. */
-export function routeFor(section: Section): string {
+export function routeFor(section: RoutedSection): string {
   return ROUTES[section]
 }
 
@@ -22,7 +22,7 @@ export function sectionForPath(pathname: string): Section {
   if (pathname === ROUTES.sessions || pathname.startsWith(`${ROUTES.sessions}/`)) {
     return 'sessions'
   }
-  const section = SECTIONS.find(section => ROUTES[section] === pathname)
+  const section = SECTIONS.find(section => section !== 'settings' && ROUTES[section] === pathname)
   return section ?? 'overview'
 }
 
@@ -47,7 +47,6 @@ export function setSettingsOpener(open: () => void): void {
 export function navigateToSection(section: Section): void {
   if (section === 'settings') {
     if (openSettings) openSettings()
-    else if (navigate) navigate(routeFor(section))
     return
   }
   if (navigate) navigate(routeFor(section))
