@@ -5,7 +5,7 @@ import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { useSettingsGeneralStore } from '@/renderer/features/settings/use-settings-store'
-import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toast'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { remoteData } from '@/renderer/platform/lib/remote'
 import { DEFAULT_PERIOD_OPTIONS } from '@/renderer/platform/lib/settings-constants'
 import { CADENCE_UI_OPTIONS } from '@/renderer/platform/lib/shell'
@@ -23,15 +23,11 @@ export function AnalyticsPane(): React.JSX.Element {
     setCurrency,
     cadencePending,
     currencyPending,
-    cadenceError,
-    currencyError,
     openSystemSettings,
     settingsInfo: settingsInfoRemote,
   } = useSettingsGeneralStore()
   const [fdaDismissed, setFdaDismissed] = useState(false)
   const settingsInfo = remoteData(settingsInfoRemote)
-  useErrorToast('settings:currency', "Couldn't change the display currency", currencyError)
-  useErrorToast('settings:cadence', "Couldn't change the scan cadence", cadenceError)
 
   function choosePeriod(value: string): void {
     setPreferences({ defaultPeriod: value as typeof preferences.defaultPeriod })

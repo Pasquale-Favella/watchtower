@@ -17,9 +17,11 @@ import {
 import { useOverridePricingStore } from '@/renderer/features/models/public'
 import { validatePricing } from '@/renderer/features/settings/lib'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { useErrorToast } from '@/renderer/platform/lib/error-toast'
+import { reportCommandResult } from '@/renderer/platform/lib/error-toast'
 import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+
+const SET_OVERRIDE_TOAST_ID = 'settings:pricing:set'
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
 
@@ -35,7 +37,6 @@ export function PricingPane() {
     knownModels: knownModelsQuery,
     setOverride,
     removeOverride,
-    commandErrors,
     unpriced,
   } = useOverridePricingStore()
   const { currency } = useCurrencyFormatter()
@@ -48,8 +49,6 @@ export function PricingPane() {
   const [output, setOutput] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  useErrorToast('settings:pricing:set', "Couldn't save the price override", commandErrors.setOverride)
-  useErrorToast('settings:pricing:remove', "Couldn't remove the price override", commandErrors.removeOverride)
 
   // Picker candidates: existing overrides with their rates, every aliased
   // target, and the query-derived usage models not priced yet — deduped so
@@ -99,7 +98,7 @@ export function PricingPane() {
         inputPricePerMillion: pricing.inputPricePerMillion,
         outputPricePerMillion: pricing.outputPricePerMillion,
       })
-      if (result.ok) {
+      if (reportCommandResult(SET_OVERRIDE_TOAST_ID, "Couldn't save the price override", result)) {
         setModel('')
         setInput('')
         setOutput('')
@@ -144,7 +143,15 @@ export function PricingPane() {
                   <ConfirmRemove
                     label="Remove"
                     prompt="Remove?"
-                    onConfirm={() => void removeOverride(override.model)}
+                    onConfirm={() =>
+                      void removeOverride(override.model).then(result =>
+                        reportCommandResult(
+                          `settings:pricing:remove:${override.model}`,
+                          "Couldn't remove the price override",
+                          result,
+                        ),
+                      )
+                    }
                   />
                 </li>
               ))}

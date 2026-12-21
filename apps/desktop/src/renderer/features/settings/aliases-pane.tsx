@@ -15,9 +15,11 @@ import {
 } from '@/renderer/features/models/public'
 import { useAliasPricingStore } from '@/renderer/features/models/public'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { useErrorToast } from '@/renderer/platform/lib/error-toast'
+import { reportCommandResult } from '@/renderer/platform/lib/error-toast'
 import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
+
+const ADD_ALIAS_TOAST_ID = 'settings:aliases:add'
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
 
@@ -28,16 +30,13 @@ const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
  * side lists the not-yet-mapped models, the priced side the already-priced
  * models. */
 export function AliasesPane() {
-  const { aliases, overrides, knownModels, addAlias, removeAlias, commandErrors, unpriced, priced } =
-    useAliasPricingStore()
+  const { aliases, overrides, knownModels, addAlias, removeAlias, unpriced, priced } = useAliasPricingStore()
   const { currency } = useCurrencyFormatter()
   // The lifetime models split by price status are shared with the Models
   // quick-add picker.
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [busy, setBusy] = useState(false)
-  useErrorToast('settings:aliases:add', "Couldn't add the alias", commandErrors.addAlias)
-  useErrorToast('settings:aliases:remove', "Couldn't remove the alias", commandErrors.removeAlias)
 
   const aliasRows = remoteData(aliases)
   const overrideRows = remoteData(overrides)
@@ -112,7 +111,7 @@ export function AliasesPane() {
     setBusy(true)
     try {
       const result = await addAlias({ model, aliasOf })
-      if (result.ok) {
+      if (reportCommandResult(ADD_ALIAS_TOAST_ID, "Couldn't add the alias", result)) {
         setFrom('')
         setTo('')
       }
@@ -155,7 +154,19 @@ export function AliasesPane() {
                   <code className="text-foreground min-w-0 flex-1 truncate font-mono text-[11.5px]">
                     {alias.aliasOf}
                   </code>
-                  <ConfirmRemove label="Remove" prompt="Remove?" onConfirm={() => void removeAlias(alias.model)} />
+                  <ConfirmRemove
+                    label="Remove"
+                    prompt="Remove?"
+                    onConfirm={() =>
+                      void removeAlias(alias.model).then(result =>
+                        reportCommandResult(
+                          `settings:aliases:remove:${alias.model}`,
+                          "Couldn't remove the alias",
+                          result,
+                        ),
+                      )
+                    }
+                  />
                 </li>
               ))}
             </ul>

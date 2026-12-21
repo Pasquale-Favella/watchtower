@@ -7,7 +7,6 @@ import {
   pricedModelsAtom,
   PRICING_REQUEST,
   pricingAliasesSlot,
-  pricingCommandErrorsAtom,
   pricingKnownModelsSlot,
   pricingOverridesSlot,
   pricingPaneCommands,
@@ -30,7 +29,6 @@ export function useAliasPricingStore() {
     knownModels: useRemote(pricingKnownModelsSlot, KNOWN_MODELS_REQUEST, undefined, () => 'known-models'),
     addAlias: useAtomSet(aliasesPricingCommands.addAliasAtom, { mode: 'promise' }),
     removeAlias: useAtomSet(aliasesPricingCommands.removeAliasAtom, { mode: 'promise' }),
-    commandErrors: useAtomValue(pricingCommandErrorsAtom),
     unpriced: useAtomValue(unpricedModelsAtom),
     priced: useAtomValue(pricedModelsAtom),
   }
@@ -50,7 +48,6 @@ export function useOverridePricingStore() {
     knownModels: useRemote(pricingKnownModelsSlot, KNOWN_MODELS_REQUEST, undefined, () => 'known-models'),
     setOverride: useAtomSet(pricingPaneCommands.setOverrideAtom, { mode: 'promise' }),
     removeOverride: useAtomSet(pricingPaneCommands.removeOverrideAtom, { mode: 'promise' }),
-    commandErrors: useAtomValue(pricingCommandErrorsAtom),
     unpriced: useAtomValue(unpricedModelsAtom),
   }
 }

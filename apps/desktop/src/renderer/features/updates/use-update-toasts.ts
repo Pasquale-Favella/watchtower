@@ -7,9 +7,18 @@ import { restartNoticeText } from '@/renderer/features/updates/update-everything
 import { useHarnessUpdatePillStore, useUpdateRestartStore } from '@/renderer/features/updates/use-updates-store'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 
-/** One toast slot each, so progress, then the result, update the same toast in place. */
-export const HARNESS_UPDATE_TOAST_ID = 'harness-update-status'
-export const UPDATE_RESTART_TOAST_ID = 'update-restart'
+/** The restart countdown's own toaster: one toast, never stacked behind other notices (see renderer-root). */
+export const UPDATE_RESTART_TOASTER_ID = 'update-restart'
+export const UPDATE_RESTART_TOAST_ID = 'update-restart-countdown'
+
+/**
+ * The Harness notice's toast id. Progress and the result that follows share one id, so the toast changes in place; once
+ * a result is seen (closed, expired or opened) the next one gets a new id. Sonner removes a closed toast by id after its
+ * exit animation, so a next result raised under the same id would be removed with it.
+ */
+export function harnessUpdateToastId(generation: number): string {
+  return `harness-update-status:${generation}`
+}
 
 const SHOW_BY_TONE: Record<HarnessPillTone, (title: string, options: ExternalToast) => string | number> = {
   loading: toast.loading,
@@ -25,26 +34,32 @@ const SHOW_BY_TONE: Record<HarnessPillTone, (title: string, options: ExternalToa
  */
 export function useHarnessUpdateToast(): void {
   const { view, dismiss, openProviders } = useHarnessUpdatePillStore()
-  const active = useRef(true)
+  // Set by the unmount cleanup: the toast it closes there was not seen by the user, so it records nothing.
+  const closingOnUnmount = useRef(false)
+  // Bumped when a result is seen, so the next result does not reuse the id of a toast still leaving the screen.
+  const generation = useRef(0)
   const key = view?.key ?? null
   const title = view?.title ?? null
   const description = view?.description ?? null
   const readView = useEffectEvent(() => view)
   const markSeen = useEffectEvent((shownKey: string, keys: readonly string[]) => {
-    if (active.current && view?.key === shownKey) dismiss(keys)
+    if (closingOnUnmount.current || view?.key !== shownKey) return
+    generation.current += 1
+    dismiss(keys)
   })
   const open = useEffectEvent((kind: HarnessKind) => openProviders(kind))
 
   useEffect(() => {
     const current = readView()
+    const id = harnessUpdateToastId(generation.current)
     if (current === null) {
-      toast.dismiss(HARNESS_UPDATE_TOAST_ID)
+      toast.dismiss(id)
       return
     }
     const { key: shownKey, dismissKeys, kind } = current
     const loading = current.tone === 'loading'
     SHOW_BY_TONE[current.tone](current.title, {
-      id: HARNESS_UPDATE_TOAST_ID,
+      id,
       ...(current.description ? { description: current.description } : {}),
       duration: current.dismissAfterMs ?? Number.POSITIVE_INFINITY,
       dismissible: current.dismissible,
@@ -65,17 +80,18 @@ export function useHarnessUpdateToast(): void {
 
   // The toast does not outlive the view that drives it; closing it here records nothing.
   useEffect(() => {
-    active.current = true
+    closingOnUnmount.current = false
     return () => {
-      active.current = false
-      toast.dismiss(HARNESS_UPDATE_TOAST_ID)
+      closingOnUnmount.current = true
+      toast.dismiss(harnessUpdateToastId(generation.current))
     }
   }, [])
 }
 
 /**
- * Raises the restart countdown after "Update everything" downloaded the app update as a toast: Restart now, or
- * Later (also closing the toast), which postpones the restart. A postponed restart is left to the sidebar Update
+ * Raises the restart countdown after "Update everything" downloaded the app update: Restart now, or Later (also closing
+ * the toast), which postpones the restart. The restart runs on its own when the countdown ends, so the toast lives on
+ * its own toaster where newer notices can never push it out of reach. A postponed restart is left to the sidebar Update
  * button, which offers "Restart to update" until the user takes it.
  */
 export function useUpdateRestartToast(): void {
@@ -96,6 +112,7 @@ export function useUpdateRestartToast(): void {
     }
     toast.info(text, {
       id: UPDATE_RESTART_TOAST_ID,
+      toasterId: UPDATE_RESTART_TOASTER_ID,
       duration: Number.POSITIVE_INFINITY,
       action: {
         label: 'Restart now',

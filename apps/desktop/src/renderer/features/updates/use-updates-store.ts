@@ -19,7 +19,6 @@ import {
   type UpdateSelection,
 } from '@/renderer/features/updates/update-everything'
 import {
-  clearUpdateRunAtom,
   postponeRestartAtom,
   restartNowAtom,
   startUpdateEverythingAtom,
@@ -51,7 +50,6 @@ export function useSidebarUpdatesStore() {
   const startEverything = useAtomSet(startUpdateEverythingAtom, { mode: 'promise' })
   const restartNow = useAtomSet(restartNowAtom, { mode: 'promise' })
   const postpone = useAtomSet(postponeRestartAtom)
-  const clearRun = useAtomSet(clearUpdateRunAtom)
   const [harnessChecking, setHarnessChecking] = useState(false)
 
   const settingsView = remoteData(harnessSettings.settings)
@@ -136,11 +134,10 @@ export function useSidebarUpdatesStore() {
     installApp,
     runEverything,
     postponeRestart: useCallback(() => postpone(undefined), [postpone]),
-    dismissRunNotice: useCallback(() => clearRun(undefined), [clearRun]),
   }
 }
 
-/** The countdown notice after "Update everything": restart now, postpone or dismiss. */
+/** The countdown after "Update everything": restart now or postpone. */
 export function useUpdateRestartStore() {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -149,12 +146,10 @@ export function useUpdateRestartStore() {
   const run = useAtomValue(updateEverythingRunAtom)
   const restartNow = useAtomSet(restartNowAtom, { mode: 'promise' })
   const postpone = useAtomSet(postponeRestartAtom)
-  const clearRun = useAtomSet(clearUpdateRunAtom)
   return {
     run,
     restartNow: useCallback(() => void restartNow(undefined), [restartNow]),
     postponeRestart: useCallback(() => postpone(undefined), [postpone]),
-    dismissRunNotice: useCallback(() => clearRun(undefined), [clearRun]),
   }
 }
 

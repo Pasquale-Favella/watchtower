@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import type { ReactNode } from 'react'
 
 import { Toaster } from '@/renderer/components/ui/sonner'
+import { UPDATE_RESTART_TOASTER_ID } from '@/renderer/features/updates/public'
 import { hydrateWorkspaceDrafts } from '@/renderer/features/workspace/drafts/draft-atoms.js'
 import { hydrateNewChatDraft } from '@/renderer/features/workspace/new-chat/new-chat-atoms.js'
 import { hydrateAppVertical } from '@/renderer/platform/atoms/app-vertical-atoms.js'
@@ -78,9 +79,20 @@ export function RendererRoot({ children }: RendererRootProps) {
 
 function AppToaster() {
   const theme = useAtomValue(preferencesAtom).theme
-  // Three toasts at most stay in view (the rest wait); hovering the stack expands it. Alt+T focuses it.
+  // Three toasts at most stay in view (the rest wait); hovering the stack expands it. Alt+T focuses it. The restart
+  // countdown has a toaster of its own: it acts on its own when it ends, so other notices must never cover it.
   return (
-    <Toaster theme={theme} position="bottom-right" closeButton visibleToasts={3} containerAriaLabel="Notifications" />
+    <>
+      <Toaster theme={theme} position="bottom-right" closeButton visibleToasts={3} containerAriaLabel="Notifications" />
+      <Toaster
+        id={UPDATE_RESTART_TOASTER_ID}
+        theme={theme}
+        position="bottom-center"
+        visibleToasts={1}
+        hotkey={[]}
+        containerAriaLabel="Restart countdown"
+      />
+    </>
   )
 }
 

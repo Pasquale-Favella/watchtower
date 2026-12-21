@@ -10,7 +10,7 @@ import { formatAppLastChecked, releaseNotesView } from '@/renderer/features/upda
 import { ReleaseNotesDialog } from '@/renderer/features/updates/public'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
-import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toast'
+import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast'
 
 const AUTOMATIC_CHECKS_TOAST_ID = 'settings:automatic-update-checks'
 
@@ -24,6 +24,7 @@ function AutomaticChecksSwitch(): React.JSX.Element {
 
   const change = async (next: boolean) => {
     setPending(true)
+    dismissErrorToast(AUTOMATIC_CHECKS_TOAST_ID)
     try {
       const result = await setEnabled(next)
       if (!result.ok)
@@ -87,7 +88,6 @@ export function AboutSection(): React.JSX.Element {
   const [notesOpen, setNotesOpen] = useState(false)
   const now = useTick(60_000)
   const lastChecked = formatAppLastChecked(status?.checkedAt ?? null, now)
-  useErrorToast('settings:app-update', "Couldn't update Watchtower", error)
 
   return (
     <div>
@@ -156,6 +156,7 @@ export function AboutSection(): React.JSX.Element {
         {status?.phase === 'installing' && <p>Closing Watchtower to install the update…</p>}
         {status?.message && <p>{status.message}</p>}
         {lastChecked && <p>{lastChecked}</p>}
+        {error && <p role="alert">{error}</p>}
       </div>
       <AutomaticChecksSwitch />
       {notes !== null && <ReleaseNotesDialog notes={notes} open={notesOpen} onOpenChange={setNotesOpen} />}
