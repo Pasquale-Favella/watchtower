@@ -133,7 +133,7 @@ const CONSUMER_FILES = [
   '../core/src/analytics/attribution/pr-attribution.ts',
   '../core/src/domain/sessions/session-row.ts',
   '../core/src/ingestion/normalization/parser-calculations.ts',
-  '../../apps/desktop/src/platform/mcp/tools.ts',
+  '../../apps/server/src/mcp/tools.ts',
 ]
 
 const RANGE = {

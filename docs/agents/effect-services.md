@@ -34,7 +34,7 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
   `cause.message`: causes can carry tokens, paths and subprocess output.
 - Domain errors stay domain errors through core and infrastructure. They are
   translated to the transport error of an RPC group only in the handler under
-  `apps/desktop/src/platform/electron/main/rpc/` (or the worker protocol boundary), with a
+  `apps/server/src/rpc/` (or the shell's `apps/desktop/src/platform/electron/main/rpc/`, or the worker protocol boundary), with a
   fixed message per code.
 - `Effect.sync` callbacks never throw (lint: `no-bare-throw-in-sync`). Use
   `Effect.try`/`Effect.tryPromise` with a `catch` that builds the tagged error.
@@ -84,7 +84,7 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
 
 Use these before writing a new variant; each replaced several copies.
 
-- **`rpcBoundary`** (`apps/desktop/src/platform/electron/main/rpc/rpc-boundary.ts`): the one
+- **`rpcBoundary`** (`packages/infrastructure/src/rpc/rpc-boundary.ts`): the one
   error boundary for main-process RPC handlers. `expected` maps a domain error to
   its wire error (exhaustive, by tag/code, never by message text); defects and
   unmapped failures are logged with their cause and cross as the safe generic
@@ -110,7 +110,7 @@ operation, cause}`. Provider adapters do not define their own database errors.
   `overflow`), respawn on a `Schedule`, an `events` Stream, a `status`
   `SubscriptionRef`, and a drain finalizer. New worker clients use it instead of
   a hand-written Promise class.
-- **`LifecycleEvents`** (`apps/desktop/src/platform/electron/main/lifecycle-events.ts`): the
+- **`LifecycleEvents`** (`apps/server/src/lifecycle-events.ts`): the
   main isolate's lifecycle topic (an unbounded `PubSub` with early replay).
   Stores and adapters `publish` into it as a dependency; do not add
   `on*Change` callbacks or `runSync` bridges. `publishUnsafe` is only for

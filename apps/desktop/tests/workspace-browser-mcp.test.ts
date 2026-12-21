@@ -134,7 +134,7 @@ function makeHarness() {
 
 async function openMcpEndpoint(manager: WorkspacePreviewManager, host: WorkspacePreviewWindow) {
   const scope = await Effect.runPromise(Scope.make())
-  const prepared = await Effect.runPromise(
+  const browserMcp = await Effect.runPromise(
     acquireBrowserMcp(
       {
         manager,
@@ -145,8 +145,6 @@ async function openMcpEndpoint(manager: WorkspacePreviewManager, host: Workspace
       request => Effect.runPromise(request),
     ).pipe(Effect.provideService(Scope.Scope, scope)),
   )
-  const browserMcp = prepared.mcpEndpoints.find(endpoint => endpoint.name === 'watchtower-browser')
-  if (!browserMcp) throw new Error('Browser MCP endpoint was not prepared.')
   return { scope, browserMcp }
 }
 

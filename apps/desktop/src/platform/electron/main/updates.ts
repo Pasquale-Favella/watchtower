@@ -54,6 +54,27 @@ export interface UpdatesOptions {
   readonly requestInstall: (install: () => void) => void
 }
 
+/**
+ * Whether automatic update checks are on, as it changes. The toggle is a Harness Setting the server owns (ADR 0060);
+ * the shell reads it over its host connection.
+ */
+export class AutomaticUpdateChecks extends Context.Service<
+  AutomaticUpdateChecks,
+  { readonly enabled: Stream.Stream<boolean> }
+>()('watchtower/main/AutomaticUpdateChecks') {
+  /** Reads the toggle from a Harness Settings store in the same process. */
+  static readonly fromHarnessSettings: Layer.Layer<AutomaticUpdateChecks, never, HarnessSettingsStore> = Layer.effect(
+    AutomaticUpdateChecks,
+    Effect.map(HarnessSettingsStore, settings =>
+      AutomaticUpdateChecks.of({
+        enabled: Stream.fromEffect(Effect.map(settings.get, stored => stored.automaticUpdateChecks)).pipe(
+          Stream.concat(Stream.map(settings.changes, view => view.automaticUpdateChecks)),
+        ),
+      }),
+    ),
+  )
+}
+
 export class AppUpdates extends Context.Service<
   AppUpdates,
   {
@@ -108,17 +129,16 @@ function statusAfterCheck(current: UpdateStatus, result: UpdateCheckResult, chec
 const isoNow = Effect.map(Clock.currentTimeMillis, millis => new Date(millis).toISOString())
 
 /**
- * Needs the Harness Settings store for the automatic-check toggle. Both come from the same main runtime, so a
- * toggle change reaches the schedule without any extra wiring (see MainServices).
+ * Needs the automatic-check toggle (AutomaticUpdateChecks): a change restarts or stops the schedule.
  */
 export function updatesLayer(
   options: UpdatesOptions,
-): Layer.Layer<AppUpdates, never, FileSystem.FileSystem | HarnessSettingsStore> {
+): Layer.Layer<AppUpdates, never, FileSystem.FileSystem | AutomaticUpdateChecks> {
   return Layer.effect(
     AppUpdates,
     Effect.gen(function* () {
       const scope = yield* Effect.scope
-      const settings = yield* HarnessSettingsStore
+      const automaticChecks = yield* AutomaticUpdateChecks
       const { driver, unavailableReason } = yield* options.source
       const state = yield* Ref.make<UpdateState>({
         status: {
@@ -297,11 +317,8 @@ export function updatesLayer(
           Effect.asVoid,
         )
         const handle = yield* FiberHandle.make<unknown>()
-        const enabled = Stream.fromEffect(Effect.map(settings.get, stored => stored.automaticUpdateChecks)).pipe(
-          Stream.concat(Stream.map(settings.changes, view => view.automaticUpdateChecks)),
-          // Other settings changes must not restart the schedule.
-          Stream.changes,
-        )
+        // Other settings changes must not restart the schedule.
+        const enabled = automaticChecks.enabled.pipe(Stream.changes)
         yield* Effect.forkScoped(
           Stream.runForEach(enabled, on =>
             on ? Effect.asVoid(FiberHandle.run(handle, schedule)) : FiberHandle.clear(handle),

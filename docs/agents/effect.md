@@ -64,7 +64,7 @@ the codemod. Shapes it cannot prove are still reported and need a manual rewrite
   `FileWriter` port (see [effect-services.md](effect-services.md)).
 - `no-fiber-collection`: no `Set<Fiber>` or `Map<K, Fiber>`, as a constructor type
   argument or a type annotation. Use `FiberSet`, `FiberMap` or `FiberHandle`.
-  Exception: `OwnedExecution.leases` in `apps/desktop/src/platform/electron/main/workspace/host.ts`,
+  Exception: `OwnedExecution.leases` in `apps/server/src/workspace/host.ts`,
   whose leases close their parent scope themselves (disable comment with the reason).
 
 An exception is a `// eslint-disable-next-line <rule> -- <reason>` on the line

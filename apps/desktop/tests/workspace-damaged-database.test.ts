@@ -20,11 +20,8 @@ import { build } from 'esbuild'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll } from 'vitest'
+import { WorkspaceWorkerSupervisor, WorkspaceWorkerSupervisorLive } from 'watchtower-server/workspace/supervisor'
 
-import {
-  WorkspaceWorkerSupervisor,
-  WorkspaceWorkerSupervisorLive,
-} from '@/platform/electron/main/workspace/supervisor.js'
 import { DamagedDatabasePanel } from '@/renderer/components/blocks/DamagedDatabasePanel'
 
 // Not SQLite's 16-byte header, so every read of the file fails with SQLITE_NOTADB.
@@ -39,7 +36,7 @@ beforeAll(async () => {
   directory = await mkdtemp(join(cache, 'workspace-damaged-'))
   workerPath = join(directory, 'workspace-worker.mjs')
   await build({
-    entryPoints: [resolve('src/platform/electron/workers/workspace/entry.ts')],
+    entryPoints: [resolve('../server/src/workers/workspace/entry.ts')],
     outfile: workerPath,
     bundle: true,
     plugins: [externalDependencies],

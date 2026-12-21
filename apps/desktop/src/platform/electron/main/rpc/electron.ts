@@ -1,5 +1,6 @@
 import { RpcConnectionRequestSchema, RpcConnectionResponseSchema } from '@watchtower/shared/rpc/bridge'
 import { type RpcMessagePort, RpcPortError } from '@watchtower/shared/rpc/port-protocol'
+import type { RpcWindowRole } from '@watchtower/shared/rpc/routing'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { IpcMain, IpcMainEvent, MessagePortMain, WebContents } from 'electron'
@@ -13,7 +14,7 @@ const CONNECT_CHANNEL = 'rpc:v1:connect'
 const PORT_CHANNEL = 'rpc:v1:port'
 const PROTOCOL_VERSION = 1
 
-export type RpcWindowRole = 'app' | 'beacon' | 'panel'
+export type { RpcWindowRole } from '@watchtower/shared/rpc/routing'
 
 export interface RpcSenderContext {
   readonly webContents: WebContents
@@ -28,6 +29,9 @@ export interface RegisterElectronRpcOptions {
   /** Installs the existing main-runtime server and returns its scoped teardown. */
   readonly onConnection: (port: RpcMessagePort, role: RpcWindowRole, webContents: WebContents) => () => void
   readonly createChannel?: () => { readonly port1: MessagePortMain; readonly port2: MessagePortMain }
+  /** The window's Watchtower server connection (ADR 0060), handed to its preload with the port; undefined while the
+   *  server is not listening. */
+  readonly serverEndpoint?: (role: RpcWindowRole) => { readonly url: string; readonly token: string } | undefined
 }
 
 interface NativeConnection {
@@ -225,6 +229,9 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): (() =>
 
     try {
       connection.stopServer = options.onConnection(rpcPort, role, sender)
+      // With a server endpoint configured the window learns its role, and the server's address once it listens.
+      const server = options.serverEndpoint?.(role)
+      const routed = options.serverEndpoint !== undefined
       sender.postMessage(
         PORT_CHANNEL,
         decodeRpcConnectionResponse({
@@ -232,6 +239,8 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): (() =>
           version: PROTOCOL_VERSION,
           requestId: request.requestId,
           generation,
+          ...(routed ? { role } : {}),
+          ...(server ? { server: { url: server.url, token: server.token } } : {}),
         }),
         [channel.port2],
       )

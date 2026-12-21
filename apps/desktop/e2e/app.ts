@@ -221,6 +221,8 @@ export async function launchApp(
   profileRoot = tmpdir(),
   beforeLaunch?: (profile: string) => Promise<void>,
   harnessDirectory?: string,
+  /** Added to the app's environment, which the server process inherits. */
+  extraEnv: Readonly<Record<string, string>> = {},
 ): Promise<LaunchedApp> {
   const userDataDir = mkdtempSync(join(profileRoot, 'watchtower-e2e-'))
   const args = [
@@ -253,6 +255,7 @@ export async function launchApp(
       env.PATH = [systemDirectory, dirname(process.execPath), dirname(git)].join(delimiter)
     }
     if (harnessDirectory) env.PATH = [harnessDirectory, env.PATH ?? process.env.PATH ?? ''].join(delimiter)
+    Object.assign(env, extraEnv)
     const launchedApp = await electron.launch({ args, env, timeout: 60_000 })
     app = launchedApp
     state = { child: launchedApp.process(), closeCompleted: false }

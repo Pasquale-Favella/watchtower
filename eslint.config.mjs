@@ -37,19 +37,26 @@ const bareNodeCores = builtinModules.filter(name => !name.startsWith('node:') &&
 // contract. Other main-process modules return Effects to their owner.
 const EFFECT_COMPOSITION_ROOTS = [
   'apps/desktop/src/platform/electron/preload/rpc.ts',
-  'apps/desktop/src/platform/electron/main/main-runtime.ts',
+  // The desktop shell (ADR 0060): its runtime, its launch settings and the server's host connection.
+  'apps/desktop/src/platform/electron/main/index.ts',
+  'apps/desktop/src/platform/electron/main/desktop-config.ts',
+  'apps/desktop/src/platform/electron/main/server/server-host.ts',
+  'apps/server/src/main-runtime.ts',
+  // The server's composition root and process entry (ADR 0060).
+  'apps/server/src/server.ts',
+  'apps/server/src/bin.ts',
   // Electron's before-quit callback: the quit phases run on the Effect Clock outside the runtime they dispose.
-  'apps/desktop/src/platform/electron/main/quit-coordinator.ts',
+  'packages/infrastructure/src/runtime/quit-coordinator.ts',
   // The exit watchdog runs after the quit disposed the main runtime, on an unref'd clock of its own.
   'apps/desktop/src/platform/electron/main/exit-watchdog.ts',
   'packages/infrastructure/src/runtime/engine-runtime.ts',
   'packages/infrastructure/src/agent-harnesses/drivers/claude/driver.ts',
   'packages/infrastructure/src/agent-harnesses/drivers/acp/driver.ts',
   'packages/infrastructure/src/agent-harnesses/auth-probe.ts',
-  'apps/desktop/src/platform/electron/workers/context.ts',
-  'apps/desktop/src/platform/electron/workers/client.ts',
+  'apps/server/src/workers/context.ts',
+  'apps/server/src/workers/client.ts',
   // db-worker thread entry point: it owns its runtime like the other worker roots.
-  'apps/desktop/src/platform/electron/workers/entry.ts',
+  'apps/server/src/workers/entry.ts',
   'apps/desktop/src/renderer/features/workspace/right-panel/code-processing.worker.ts',
   'apps/desktop/src/renderer/features/workspace/right-panel/csv-preview.worker.ts',
   'apps/desktop/src/renderer/features/workspace/right-panel/file-previews/preview.worker.ts',
@@ -57,7 +64,7 @@ const EFFECT_COMPOSITION_ROOTS = [
 const processBoundaryZones = [
   {
     target: 'apps/desktop/src/renderer/**',
-    from: ['packages/core/src/**', 'packages/infrastructure/src/**', 'apps/desktop/src/platform/**'],
+    from: ['packages/core/src/**', 'packages/infrastructure/src/**', 'apps/desktop/src/platform/**', 'apps/server/**'],
     message: 'Renderer code uses shared contracts and the preload bridge (ADR 0005 / ADR 0038).',
   },
   {
@@ -65,8 +72,7 @@ const processBoundaryZones = [
       'packages/core/src/**',
       'packages/infrastructure/src/**',
       'apps/desktop/src/platform/electron/main/**',
-      'apps/desktop/src/platform/electron/workers/**',
-      'apps/desktop/src/platform/mcp/**',
+      'apps/server/src/**',
     ],
     from: ['apps/desktop/src/renderer/**', 'apps/desktop/src/platform/electron/preload/**'],
     message: 'Backend code cannot depend on renderer or preload implementations.',
@@ -78,13 +84,35 @@ const processBoundaryZones = [
       'packages/infrastructure/src/**',
       'apps/desktop/src/platform/**',
       'apps/desktop/src/renderer/**',
+      'apps/server/**',
     ],
     message: 'Shared contracts cannot depend on implementation or platform code.',
   },
   {
     target: 'packages/core/src/**',
-    from: ['packages/infrastructure/src/**', 'apps/desktop/src/platform/**', 'apps/desktop/src/renderer/**'],
+    from: [
+      'packages/infrastructure/src/**',
+      'apps/desktop/src/platform/**',
+      'apps/desktop/src/renderer/**',
+      'apps/server/**',
+    ],
     message: 'Core declares domain policy and ports; implementations depend on core (ADR 0038).',
+  },
+  {
+    target: 'packages/infrastructure/src/**',
+    from: ['apps/server/**', 'apps/desktop/**'],
+    message: 'Infrastructure is shared by the apps; it cannot depend on either of them (ADR 0060).',
+  },
+  {
+    target: 'apps/server/src/**',
+    from: ['apps/desktop/**'],
+    message:
+      'The Watchtower server runs without the desktop shell; native capabilities reach it over the host connection (ADR 0060).',
+  },
+  {
+    target: 'apps/desktop/src/platform/electron/main/**',
+    from: ['apps/server/src/**'],
+    message: 'The shell talks to the Watchtower server over RPC, never by importing its modules (ADR 0060).',
   },
   {
     target: 'packages/infrastructure/src/**',
@@ -239,7 +267,12 @@ export default tseslint.config(
     settings: {
       'import-x/resolver-next': [
         createTypeScriptImportResolver({
-          project: ['tsconfig.json', 'packages/*/tsconfig*.json', 'apps/desktop/tsconfig.*.json'],
+          project: [
+            'tsconfig.json',
+            'packages/*/tsconfig*.json',
+            'apps/desktop/tsconfig.*.json',
+            'apps/server/tsconfig*.json',
+          ],
           noWarnOnMultipleProjects: true,
         }),
       ],
@@ -313,6 +346,7 @@ export default tseslint.config(
       'packages/infrastructure/src/**/*.{ts,mts,cts}',
       'apps/desktop/src/platform/**/*.{ts,mts,cts}',
       'apps/desktop/src/platform/electron/main/**/*.{ts,mts,cts}',
+      'apps/server/src/**/*.{ts,mts,cts}',
       'apps/desktop/src/platform/electron/preload/**/*.ts',
       '{scripts,packages/*/scripts,apps/*/scripts}/**/*.?(c|m)js',
       '{tests,packages/*/tests,packages/test-support/src,apps/*/tests}/**/*.ts',
@@ -500,6 +534,7 @@ export default tseslint.config(
   {
     files: [
       'apps/desktop/src/platform/electron/main/**/*.ts',
+      'apps/server/src/**/*.ts',
       'packages/core/src/**/*.ts',
       'packages/infrastructure/src/**/*.ts',
       'apps/desktop/src/platform/electron/preload/**/*.ts',
@@ -530,7 +565,12 @@ export default tseslint.config(
   {
     // Main must not reach back into the renderer (ADR 0023: the data plane has
     // no view dependency) nor into the bridge implementation.
-    files: ['apps/desktop/src/platform/**/*.ts', 'packages/core/src/**/*.ts', 'packages/infrastructure/src/**/*.ts'],
+    files: [
+      'apps/desktop/src/platform/**/*.ts',
+      'apps/server/src/**/*.ts',
+      'packages/core/src/**/*.ts',
+      'packages/infrastructure/src/**/*.ts',
+    ],
     rules: {
       'no-restricted-globals': [
         'error',
@@ -542,7 +582,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['packages/core/src/**/*.ts', 'packages/infrastructure/src/**/*.ts'],
+    files: ['packages/core/src/**/*.ts', 'packages/infrastructure/src/**/*.ts', 'apps/server/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

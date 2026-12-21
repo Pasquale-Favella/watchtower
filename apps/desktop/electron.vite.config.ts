@@ -1,31 +1,37 @@
-import { resolve } from 'path'
+import { execFile } from 'node:child_process'
+import { resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { reactCompilerBabelPlugin } from './react-compiler.config'
 
 const sourceAlias = { '@': resolve('src') }
 
+/** The Watchtower server (ADR 0060) is its own bundle: it ships beside the shell in out/server, which launches it. */
+function watchtowerServer(): Plugin {
+  return {
+    name: 'watchtower-server',
+    async closeBundle() {
+      await promisify(execFile)(process.execPath, [resolve('../server/scripts/build.mjs'), resolve('out/server')])
+    },
+  }
+}
+
 export default defineConfig({
   main: {
     resolve: { alias: sourceAlias },
     // Bundle the aligned Effect packages together. Loading their module graph
     // from node_modules delays renderer boot, especially while the worker starts.
-    plugins: [externalizeDepsPlugin({ exclude: ['effect', '@effect/platform-node', '@effect/sql-sqlite-node'] })],
+    plugins: [
+      externalizeDepsPlugin({ exclude: ['effect', '@effect/platform-node', '@effect/sql-sqlite-node'] }),
+      watchtowerServer()
+    ],
     build: {
       lib: {
-        // Stdio proxies run as plain Node (ELECTRON_RUN_AS_NODE=1).
-        // The DB worker owns the ledger, scan pipeline, and analytics queries (ADR 0023).
-        // The Workspace worker owns operational execution storage.
-        entry: {
-          index: resolve('src/platform/electron/main/index.ts'),
-          'ledger-mcp-proxy': resolve('src/platform/mcp/ledger-proxy-entry.ts'),
-          'browser-mcp-proxy': resolve('src/platform/mcp/browser-proxy-entry.ts'),
-          'orchestrator-mcp-proxy': resolve('src/platform/mcp/orchestrator-proxy-entry.ts'),
-          'db-worker': resolve('src/platform/electron/workers/entry.ts'),
-          'workspace-worker': resolve('src/platform/electron/workers/workspace/entry.ts'),
-          'checkout-worker': resolve('src/platform/electron/workers/checkout/entry.ts')
-        }
+        // The shell only: the ledger, the Workspace engine, their workers and the MCP bridges are the server's.
+        entry: { index: resolve('src/platform/electron/main/index.ts') }
       }
     }
   },

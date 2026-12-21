@@ -1,5 +1,5 @@
 import { RegistryContext } from '@effect/atom-react'
-import { NativeRpcError, NativeRpcGroup } from '@watchtower/shared/rpc/native'
+import { NativeRpcError, ServerNativeRpcGroup } from '@watchtower/shared/rpc/native'
 import {
   LEDGER_DAMAGED_MESSAGE,
   LEDGER_REBUILDING_MESSAGE,
@@ -21,18 +21,18 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-
 import {
   createNativeApplicationCapabilities,
   type NativeApplicationServices,
-} from '../src/platform/electron/main/application/native-capabilities.js'
-import { prewarmLedgerMcpAfterRecovery } from '../src/platform/electron/main/ledger-mcp-prewarm.js'
-import { type LedgerClient, LedgerWorker } from '../src/platform/electron/main/ledger-worker.js'
-import { nativeHandlers, type NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
-import { DbWorkerRequestError } from '../src/platform/electron/workers/db-worker.js'
-import type { LedgerMcpEndpoint } from '../src/platform/mcp/ledger-endpoint.js'
-import { LocalLedgerMcp } from '../src/platform/mcp/local-ledger-mcp.js'
-import type { LedgerMcpQueries } from '../src/platform/mcp/query-api.js'
+} from 'watchtower-server/application/native-capabilities'
+import { prewarmLedgerMcpAfterRecovery } from 'watchtower-server/ledger-mcp-prewarm'
+import { type LedgerClient, LedgerWorker } from 'watchtower-server/ledger-worker'
+import type { LedgerMcpEndpoint } from 'watchtower-server/mcp/ledger-endpoint'
+import { LocalLedgerMcp } from 'watchtower-server/mcp/local-ledger-mcp'
+import type { LedgerMcpQueries } from 'watchtower-server/mcp/query-api'
+import { nativeHandlers, type NativeRpcCapabilities } from 'watchtower-server/rpc/native-handlers'
+import { DbWorkerRequestError } from 'watchtower-server/workers/db-worker'
+
 import { TooltipProvider } from '../src/renderer/components/ui/tooltip.js'
 import { coachSkillDetectionSlot } from '../src/renderer/features/coach-skills/skill-detection-atoms.js'
 import { SuggestedSkillChips } from '../src/renderer/features/coach-skills/SuggestedSkillChips.js'
@@ -57,10 +57,6 @@ function capabilities(overrides: Partial<NativeRpcCapabilities>): NativeRpcCapab
   return {
     startScan: unexpected,
     isScanActive: unexpected,
-    getUpdateStatus: unexpected,
-    checkForUpdates: unexpected,
-    downloadUpdate: unexpected,
-    installUpdate: unexpected,
     exportData: unexpected,
     getLedgerMcpStatus: unexpected,
     setLedgerMcpStartupMode: unexpected,
@@ -94,7 +90,7 @@ describe('native RPCs while the ledger is unavailable', () => {
         logged.push(options.message)
       })
       const failures = yield* Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(NativeRpcGroup)
+        const client = yield* RpcTest.makeClient(ServerNativeRpcGroup)
         return {
           scan: yield* Effect.flip(client['scan:start']({})),
           active: yield* Effect.flip(client['scan:active']()),
@@ -152,7 +148,7 @@ describe('native RPCs while the ledger is unavailable', () => {
         exportDirectory: () => '/exports',
         showSaveDialog: async () => {
           dialogs += 1
-          return { canceled: true }
+          return null
         },
       })
       const failures = yield* Effect.forEach(['csv', 'json'] as const, format =>

@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import { createQuitCoordinator } from '@watchtower/infrastructure/runtime/quit-coordinator'
 import * as Effect from 'effect/Effect'
 import { describe, expect, it, vi } from 'vitest'
 
 import { acquireElectronUpdates, configureElectronUpdater } from '../src/platform/electron/main/electron-updates.js'
-import { createQuitCoordinator } from '../src/platform/electron/main/quit-coordinator.js'
 import { releasePageUrl } from '../src/renderer/features/updates/updates.js'
 
 const library = vi.hoisted(() => ({ updater: {} }))

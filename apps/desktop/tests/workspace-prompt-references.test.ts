@@ -13,14 +13,14 @@ import {
 import type { WorkspaceConversationPageItem } from '@watchtower/shared/schemas/workspace-store'
 import * as Effect from 'effect/Effect'
 import { afterEach, describe, expect, it } from 'vitest'
-
 import {
   createPromptReferenceFiles,
   createPromptReferenceIndex,
   type MentionModel,
   searchMentionModels,
   searchMentionTasks,
-} from '@/platform/electron/main/workspace/prompt-references.js'
+} from 'watchtower-server/workspace/prompt-references'
+
 import { collectPromptInlineTokens } from '@/renderer/features/workspace/prompt/prompt-tokens.js'
 
 const directories: string[] = []

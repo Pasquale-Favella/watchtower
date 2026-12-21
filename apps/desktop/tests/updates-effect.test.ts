@@ -6,9 +6,15 @@ import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import { describe, expect, it, vi } from 'vitest'
+import { harnessSettingsMemoryLayer } from 'watchtower-server/harness-settings-store'
 
-import { harnessSettingsMemoryLayer } from '../src/platform/electron/main/harness-settings-store.js'
-import { AppUpdates, type UpdateDriver, UpdateError, updatesLayer } from '../src/platform/electron/main/updates.js'
+import {
+  AppUpdates,
+  AutomaticUpdateChecks,
+  type UpdateDriver,
+  UpdateError,
+  updatesLayer,
+} from '../src/platform/electron/main/updates.js'
 
 function fixture(overrides: Partial<UpdateDriver> = {}) {
   const check = vi.fn(() => ({ version: '0.3.0', available: true }))
@@ -34,7 +40,14 @@ function fixture(overrides: Partial<UpdateDriver> = {}) {
       source: Effect.succeed({ driver, unavailableReason: null }),
       onChange: status => changed.push(status),
       requestInstall,
-    }).pipe(Layer.provide(Layer.merge(NodeFileSystem.layer, harnessSettingsMemoryLayer()))),
+    }).pipe(
+      Layer.provide(
+        Layer.merge(
+          NodeFileSystem.layer,
+          AutomaticUpdateChecks.fromHarnessSettings.pipe(Layer.provideMerge(harnessSettingsMemoryLayer())),
+        ),
+      ),
+    ),
   )
   return {
     runtime,
@@ -265,7 +278,14 @@ describe('scoped app updates', () => {
         source: Effect.succeed({ driver: null, unavailableReason: 'Use the release page.' }),
         onChange: vi.fn(),
         requestInstall,
-      }).pipe(Layer.provide(Layer.merge(NodeFileSystem.layer, harnessSettingsMemoryLayer()))),
+      }).pipe(
+        Layer.provide(
+          Layer.merge(
+            NodeFileSystem.layer,
+            AutomaticUpdateChecks.fromHarnessSettings.pipe(Layer.provideMerge(harnessSettingsMemoryLayer())),
+          ),
+        ),
+      ),
     )
     try {
       const values = await runtime.runPromise(

@@ -1,6 +1,9 @@
 # Watchtower architecture
 
-The main process owns the application control plane. The db-worker owns the
+The Watchtower server process (`apps/server`) owns the application control
+plane; the Electron main process is a shell that starts it, owns windows, the
+tray, previews and updates, and serves the native capabilities the server asks
+for ([ADR 0060](./adr/0060-standalone-server-process.md)). The db-worker owns the
 data pipeline: it discovers and parses tool session files, maintains the
 session cache, and writes per-file changes to the local SQLite ledger. Views
 derive their results from that ledger at query time.
@@ -115,7 +118,7 @@ flowchart TB
 
     preload["Preload contextBridge<br/>Versioned RPC port and immutable metadata"]
 
-    subgraph main["Electron main process · MainRuntime"]
+    subgraph main["Watchtower server process · MainRuntime"]
         ipc["RPC/IPC handlers and worker client"]
         shell["BackgroundShell<br/>Tray, orb, windows, subscriptions"]
         coach["Workspace execution<br/>Coach chat Runs"]
@@ -138,7 +141,7 @@ flowchart TB
     ledger[("ledger.db<br/>Transcript facts and persisted settings")]
 
     workflows -->|"AtomRpc queries and Effect workflows"| preload
-    preload -->|"Effect RPC over MessagePort"| ipc
+    preload -->|"Effect RPC over loopback WebSocket"| ipc
     ipc -->|"Results and events"| preload
     preload -->|"Incoming payloads"| decoder
     decoder -->|"Validated data or visible error state"| ui
@@ -170,7 +173,8 @@ flowchart TB
 The diagram shows the core scan, query, and Coach paths. HTTP pricing/FX
 clients, Config, Clock, and the Operational log support the owning runtime
 as described [below](#the-effect-first-backend). `BackgroundShell` owns native
-UI resources within main and uses the same IPC boundary for renderer data.
+UI resources in the Electron shell, which serves windows over a MessagePort and
+reaches the server as its host client.
 For each request arrow, the response returns to its caller; selected result
 and event paths are drawn explicitly.
 
@@ -360,11 +364,12 @@ describe the original backend and Schema adoption.
 
 ### Current ownership
 
-The main process owns windows, IPC, harness coordination, and the loopback
-ledger MCP endpoint lifecycle. Its `MainRuntime` composes those services with HTTP,
+The server process owns the window RPC endpoint, harness coordination, and the
+loopback ledger MCP endpoint lifecycle; the Electron shell owns windows, the
+tray, previews and updates (ADR 0060). Its `MainRuntime` composes those services with HTTP,
 configuration, logging, metrics, and tracing. The db-worker owns the scan
 pipeline, cadence supervisor, initialized Effect/SQL graph, and single-writer
-SQLite connection. It keeps database work off the Electron main thread.
+SQLite connection. It keeps database work off the server's main thread.
 Ledger MCP tools and resources use the worker's read-only query operations.
 
 The Electron root also composes `BackgroundShell` into that same runtime.

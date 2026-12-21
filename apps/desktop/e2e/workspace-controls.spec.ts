@@ -101,6 +101,8 @@ test('composer drives an isolated protocol peer, restores drafts and approval st
     await header.getByRole('button', { name: 'Terminal', exact: true }).click()
     const draftTerminal = window.locator('[data-terminal-owner="drawer"]')
     await expect(draftTerminal).toBeVisible()
+    // Input reaches the shell once the session runs, which its first output (the prompt) shows.
+    await expect(draftTerminal.locator('.xterm-rows')).toContainText(/\S/)
     const terminalInput = draftTerminal.locator('.xterm-helper-textarea').first()
     await terminalInput.pressSequentially('echo WT_TERMINAL_ADOPTION')
     await terminalInput.press('Enter')

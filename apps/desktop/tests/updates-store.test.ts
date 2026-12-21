@@ -5,7 +5,7 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
+import { type UpdateRpcCapabilities } from '../src/platform/electron/main/rpc/updates-handlers.js'
 import {
   createUpdatesAtoms,
   selectUpdateActivity,
@@ -33,9 +33,7 @@ function status(phase: UpdateStatus['phase'] = 'idle', revision = 0): UpdateStat
   }
 }
 
-type Overrides = Partial<
-  Pick<NativeRpcCapabilities, 'getUpdateStatus' | 'checkForUpdates' | 'downloadUpdate' | 'installUpdate'>
->
+type Overrides = Partial<UpdateRpcCapabilities>
 
 function makeHarness(overrides: Overrides = {}) {
   const runtime = Atom.context()

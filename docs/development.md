@@ -88,7 +88,8 @@ Run them from the repository root; the app's own scripts are reachable with
 | Command                                              | What it does                                                                                           |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `pnpm dev`                                           | Run the app in development (electron-vite)                                                             |
-| `pnpm build`                                         | Compile main, preload, and renderer bundles into `apps/desktop/out`                                    |
+| `pnpm build`                                         | Compile main, preload, renderer and server bundles into `apps/desktop/out`                             |
+| `pnpm server`                                        | Run a built server alone: `pnpm server -- --data-dir <dir>` (after `pnpm --filter watchtower-server build`) |
 | `pnpm preview`                                       | Preview a built app                                                                                    |
 | `pnpm typecheck`                                     | Type-check every TypeScript project of the workspace with TypeScript 7 (`scripts/typecheck.mjs`)       |
 | `pnpm lint:effect`                                   | Run Effect diagnostics for every package and app project, then check positive/negative fixtures        |

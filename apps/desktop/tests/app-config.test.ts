@@ -170,7 +170,10 @@ const PROCESS_ENV_READS: Readonly<Record<string, string>> = {
   'packages/infrastructure/src/process/executable.ts': 'PATH lookup for spawned executables',
   'packages/infrastructure/src/terminal/terminal-host.ts': 'environment of terminal shells',
   'packages/infrastructure/src/workspace/devices.ts': 'Android SDK lookup and the environment of adb/emulator',
-  'apps/desktop/src/platform/electron/main/main-runtime.ts': "the main isolate's one ConfigProvider",
+  'apps/server/src/main-runtime.ts': "the server's one ConfigProvider",
+  'apps/server/src/bin.ts': 'drops the run-as-node flag so no child process inherits it',
+  'apps/desktop/src/platform/electron/main/desktop-config.ts': "the shell's one ConfigProvider",
+  'apps/desktop/src/platform/electron/main/server/server-process.ts': 'base environment of the launched server',
 }
 
 function sourceFiles(directory: string): string[] {
@@ -203,11 +206,12 @@ function readsProcessEnv(path: string): boolean {
 describe('process.env inventory', () => {
   it('reads process.env only where the environment of a child process or the config plumbing needs it', () => {
     // The db and workspace worker entries under workers/ still build their own provider (see the AppConfig hand-off).
-    const workers = join('apps', 'desktop', 'src', 'platform', 'electron', 'workers')
+    const workers = join('apps', 'server', 'src', 'workers')
     const readers = [
       join('packages', 'core', 'src'),
       join('packages', 'infrastructure', 'src'),
       join('apps', 'desktop', 'src', 'platform'),
+      join('apps', 'server', 'src'),
     ]
       .flatMap(area => sourceFiles(join(workspaceRoot, area)))
       .map(path => relative(workspaceRoot, path))

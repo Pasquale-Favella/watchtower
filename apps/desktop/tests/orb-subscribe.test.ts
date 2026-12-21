@@ -1,3 +1,4 @@
+import { RpcInstrumentationLive } from '@watchtower/infrastructure/rpc/rpc-instrumentation'
 import { PanelRpcGroup } from '@watchtower/shared/rpc/application'
 import type { RpcBridge } from '@watchtower/shared/rpc/bridge'
 import type { BeaconLifecycleFrame, PanelLifecycleFrame } from '@watchtower/shared/rpc/lifecycle'
@@ -14,7 +15,6 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Stream from 'effect/Stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
 import { applyBeaconLifecycleFrame } from '../src/renderer/orb/beacon-wiring.js'
 import { subscribeToOrbBeacon } from '../src/renderer/orb/beacon-wiring.js'
 import {

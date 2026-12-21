@@ -171,9 +171,10 @@ test('workspace opens by default, persists project and task across reload, and c
     launched = undefined
     const closeMs = performance.now() - closeStarted
     expect(closeMs).toBeLessThan(15_000)
+    // The shell and the server each keep an operational log (ADR 0060); both are read.
     const shutdownRecords = readFileSync(shutdownLog, 'utf8')
-      .trim()
       .split('\n')
+      .filter(line => line.trim().length > 0)
       .map(line => JSON.parse(line) as Record<string, unknown>)
     expect(shutdownRecords.filter(record => record.event === 'workspace.close')).toEqual([
       expect.objectContaining({ level: 'info', outcome: 'success', code: 'cleanup-confirmed' }),

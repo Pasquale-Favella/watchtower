@@ -8,12 +8,13 @@ import * as Logger from 'effect/Logger'
 import * as References from 'effect/References'
 import * as TestClock from 'effect/testing/TestClock'
 import { describe, expect, it, vi } from 'vitest'
+import { harnessSettingsMemoryLayer } from 'watchtower-server/harness-settings-store'
 
-import { harnessSettingsMemoryLayer } from '../src/platform/electron/main/harness-settings-store.js'
 import {
   AppUpdates,
   AUTOMATIC_CHECK_INTERVAL,
   AUTOMATIC_CHECK_STARTUP_DELAY,
+  AutomaticUpdateChecks,
   type UpdateCheckResult,
   type UpdateDriver,
   UpdateError,
@@ -54,7 +55,14 @@ function harness(outcomes: CheckOutcome[], initial?: string) {
     source: Effect.succeed({ driver, unavailableReason: null }),
     onChange: status => changed.push(status),
     requestInstall: vi.fn(),
-  }).pipe(Layer.provideMerge(Layer.merge(NodeFileSystem.layer, harnessSettingsMemoryLayer(initial))))
+  }).pipe(
+    Layer.provideMerge(
+      Layer.merge(
+        NodeFileSystem.layer,
+        AutomaticUpdateChecks.fromHarnessSettings.pipe(Layer.provideMerge(harnessSettingsMemoryLayer(initial))),
+      ),
+    ),
+  )
   const run = <A>(program: Effect.Effect<A, never, AppUpdates | HarnessSettingsStore>, logging = Layer.empty) =>
     Effect.runPromise(program.pipe(Effect.provide(layer), Effect.provide(TestClock.layer()), Effect.provide(logging)))
   return { run, checks, changed, download }

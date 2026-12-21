@@ -1,7 +1,7 @@
 {
   "name": "watchtower",
   "private": true,
-  "description": "Watchtower monorepo: the desktop app in apps/desktop and its engine packages in packages/*.",
+  "description": "Watchtower monorepo: the desktop shell in apps/desktop, the Watchtower server in apps/server and the engine packages in packages/*.",
   "license": "MIT",
   "packageManager": "pnpm@12.30.1",
   "engines": {
@@ -10,12 +10,13 @@
   "scripts": {
     "dev": "pnpm --filter watchtower-desktop dev",
     "build": "pnpm --filter watchtower-desktop build",
+    "server": "pnpm --filter watchtower-server start",
     "preview": "pnpm --filter watchtower-desktop preview",
     "typecheck": "node scripts/typecheck.mjs",
     "test": "vitest",
     "test:e2e": "pnpm --filter watchtower-desktop test:e2e",
     "lint": "eslint . --concurrency 2 --cache --cache-location node_modules/.cache/eslint/ --cache-strategy content",
-    "lint:effect": "effect-tsgo diagnostics --project packages/shared/tsconfig.json --severity error --format text && effect-tsgo diagnostics --project packages/shared/tsconfig.test.json --severity error --format text && effect-tsgo diagnostics --project packages/core/tsconfig.json --severity error --format text && effect-tsgo diagnostics --project packages/core/tsconfig.test.json --severity error --format text && effect-tsgo diagnostics --project packages/infrastructure/tsconfig.json --severity error --format text && effect-tsgo diagnostics --project packages/infrastructure/tsconfig.test.json --severity error --format text && effect-tsgo diagnostics --project packages/test-support/tsconfig.json --severity error --format text && effect-tsgo diagnostics --project apps/desktop/tsconfig.node.json --severity error --format text && effect-tsgo diagnostics --project apps/desktop/tsconfig.web.json --severity error --format text && effect-tsgo diagnostics --project apps/desktop/tsconfig.test.json --severity error --format text && effect-tsgo diagnostics --project apps/desktop/tsconfig.e2e.json --severity error --format text && node scripts/lint/verify-effect-diagnostics.mjs",
+    "lint:effect": "effect-tsgo diagnostics --project packages/shared/tsconfig.json --severity error --format text && effect-tsgo diagnostics --project packages/shared/tsconfig.test.json --severity error --format text && effect-tsgo diagnostics --project packages/core/tsconfig.json --severity error --format text && effect-tsgo diagnostics --project packages/core/tsconfig.test.json --severity error --format text && effect-tsgo diagnostics --project packages/infrastructure/tsconfig.json --severity error --format text && effect-tsgo diagnostics --project packages/infrastructure/tsconfig.test.json --severity error --format text && effect-tsgo diagnostics --project packages/test-support/tsconfig.json --severity error --format text && effect-tsgo diagnostics --project apps/desktop/tsconfig.node.json --severity error --format text && effect-tsgo diagnostics --project apps/desktop/tsconfig.web.json --severity error --format text && effect-tsgo diagnostics --project apps/desktop/tsconfig.test.json --severity error --format text && effect-tsgo diagnostics --project apps/desktop/tsconfig.e2e.json --severity error --format text && effect-tsgo diagnostics --project apps/server/tsconfig.json --severity error --format text && effect-tsgo diagnostics --project apps/server/tsconfig.test.json --severity error --format text && node scripts/lint/verify-effect-diagnostics.mjs",
     "lint:fix": "eslint . --fix --concurrency 2 --cache --cache-location node_modules/.cache/eslint/ --cache-strategy content",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

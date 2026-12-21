@@ -4,8 +4,9 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { NativeRpcCapabilities } from 'watchtower-server/rpc/native-handlers'
+import type { FakeDbWorkerRequest } from 'watchtower-server/testing/db-worker-fake'
 
-import type { NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
 import {
   createSettingsCapabilityAtoms,
   MCP_STATUS_REQUEST,
@@ -19,7 +20,6 @@ import {
   applyLifecycleFrame,
   type LifecycleCursor,
 } from '../src/renderer/platform/atoms/rpc-lifecycle.js'
-import type { FakeDbWorkerRequest } from './db-worker-fake.js'
 import { makeSettingsRpcTestClient } from './settings-rpc-test-helper.js'
 
 const registries: AtomRegistry.AtomRegistry[] = []

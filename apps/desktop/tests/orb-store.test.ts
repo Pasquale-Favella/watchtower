@@ -1,3 +1,4 @@
+import { RpcInstrumentationLive } from '@watchtower/infrastructure/rpc/rpc-instrumentation'
 import { PanelRpcGroup } from '@watchtower/shared/rpc/application'
 import { AnalyticsRpcError } from '@watchtower/shared/rpc/errors'
 import { NativeRpcError } from '@watchtower/shared/rpc/native'
@@ -13,7 +14,6 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Stream from 'effect/Stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
 import type { PanelOverviewQuery } from '../src/renderer/orb/panel-atoms.js'
 import { createPanelAtoms, createPanelScanCommandAtoms, ORB_SCOPES } from '../src/renderer/orb/panel-atoms.js'
 import { applyPanelLifecycleFrame, panelEventsReadyAtom } from '../src/renderer/orb/panel-wiring.js'

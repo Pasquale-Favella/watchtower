@@ -1,3 +1,4 @@
+import { RpcInstrumentationLive } from '@watchtower/infrastructure/rpc/rpc-instrumentation'
 import { ApplicationRpcGroup } from '@watchtower/shared/rpc/application'
 import type { ModelReportRow, ModelsPayload } from '@watchtower/shared/schemas/models'
 import * as Effect from 'effect/Effect'
@@ -8,10 +9,11 @@ import * as AtomRpc from 'effect/reactivity/AtomRpc'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { analyticsHandlers, configHandlers } from 'watchtower-server/rpc/handlers'
+import { lifecycleHandlers, lifecycleLayer } from 'watchtower-server/rpc/lifecycle'
+import { fakeDbWorker, type FakeDbWorkerRequest } from 'watchtower-server/testing/db-worker-fake'
+import { unexpectedNativeHandlers } from 'watchtower-server/testing/fixtures/unexpected-native-rpc'
 
-import { analyticsHandlers, configHandlers } from '../src/platform/electron/main/rpc/handlers.js'
-import { lifecycleHandlers, lifecycleLayer } from '../src/platform/electron/main/rpc/lifecycle.js'
-import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
 import {
   createPricingAtoms,
   createPricingCommandFamily,
@@ -20,8 +22,7 @@ import {
 } from '../src/renderer/features/models/pricing-atoms.js'
 import { configInvalidationRevisionAtom } from '../src/renderer/platform/atoms/config-change-atoms.js'
 import { remoteOf } from '../src/renderer/platform/hooks/use-remote-query.js'
-import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
-import { unexpectedNativeHandlers } from './fixtures/unexpected-native-rpc.js'
+import { unexpectedUpdatesHandlers } from './fixtures/unexpected-updates-rpc.js'
 
 const registries: AtomRegistry.AtomRegistry[] = []
 afterEach(() => {
@@ -47,6 +48,7 @@ function setup(options: PricingSetupOptions) {
   })
   const handlers = Layer.mergeAll(
     unexpectedNativeHandlers,
+    unexpectedUpdatesHandlers,
     Layer.merge(analyticsHandlers(), configHandlers(Effect.sync(options.configRevision ?? (() => 0)))).pipe(
       Layer.provide(fakeDbWorker(options.request)),
     ),
