@@ -93,6 +93,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - name: Build installer artifacts
+        # A normal macOS universal build takes about 15 minutes; a stalled one fails here, with its log, instead of
+        # running into the job timeout.
+        timeout-minutes: 30
         run: pnpm package:${{ matrix.platform }}
         # Reproduce the release workflow's environment when signing secrets are absent.
         env:
