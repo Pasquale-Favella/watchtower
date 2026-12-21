@@ -1,13 +1,27 @@
 import type { HarnessSettingsMutation, HarnessSettingsView } from '@watchtower/shared/schemas/harness-settings'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast'
+
 export interface ActionOutcome {
   readonly ok: boolean
   readonly message?: string
 }
 
-/** Runs async commands and keeps their pending flag (true while any is in flight) and the latest inline error. */
-export function useAction(): {
+/** Where a failed action is reported: one toast slot (a repeated failure updates it in place) and its title. */
+export interface ActionFailureToast {
+  readonly id: string
+  readonly title: string
+}
+
+const FALLBACK_FAILURE = 'The change could not be saved.'
+
+/**
+ * Runs async commands and keeps their pending flag (true while any is in flight) and the latest error. Given a
+ * `failureToast`, a failure is also raised as an error toast, and a new attempt closes the previous one: use it for
+ * actions whose result is not tied to a field, so the message stays visible after a popover or a pane closes.
+ */
+export function useAction(failureToast?: ActionFailureToast): {
   readonly pending: boolean
   readonly error: string | null
   readonly run: (command: () => Promise<ActionOutcome>) => Promise<boolean>
@@ -16,22 +30,32 @@ export function useAction(): {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const inFlight = useRef(0)
-  const run = useCallback(async (command: () => Promise<ActionOutcome>) => {
-    inFlight.current += 1
-    setPending(true)
-    setError(null)
-    try {
-      const outcome = await command()
-      if (!outcome.ok) setError(outcome.message ?? 'The change could not be saved.')
-      return outcome.ok
-    } catch {
-      setError('The change could not be saved.')
-      return false
-    } finally {
-      inFlight.current -= 1
-      setPending(inFlight.current > 0)
-    }
-  }, [])
+  const toastId = failureToast?.id
+  const toastTitle = failureToast?.title
+  const run = useCallback(
+    async (command: () => Promise<ActionOutcome>) => {
+      const fail = (message: string) => {
+        setError(message)
+        if (toastId !== undefined && toastTitle !== undefined) showErrorToast(toastId, toastTitle, message)
+      }
+      inFlight.current += 1
+      setPending(true)
+      setError(null)
+      if (toastId !== undefined) dismissErrorToast(toastId)
+      try {
+        const outcome = await command()
+        if (!outcome.ok) fail(outcome.message ?? FALLBACK_FAILURE)
+        return outcome.ok
+      } catch {
+        fail(FALLBACK_FAILURE)
+        return false
+      } finally {
+        inFlight.current -= 1
+        setPending(inFlight.current > 0)
+      }
+    },
+    [toastId, toastTitle],
+  )
   const clear = useCallback(() => setError(null), [])
   return { pending, error, run, clear }
 }

@@ -26,6 +26,11 @@ export function showErrorToast(
   })
 }
 
+/** Closes the error toast raised under `id`, if it is still up (a retry that is under way supersedes it). */
+export function dismissErrorToast(id: string): void {
+  toast.dismiss(id)
+}
+
 /**
  * Mirrors an error held in component state into a toast: it appears when `error` becomes a message and is dismissed
  * when it clears. The action callback is read at click time, so a changing closure does not re-raise the toast.

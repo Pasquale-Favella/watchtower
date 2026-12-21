@@ -1,21 +1,22 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { toast } from 'sonner'
 
-import { workspaceProjectDialogNoticeAtom, workspaceProjectDialogOpenAtom } from './project-dialog-atoms.js'
+import { workspaceProjectDialogOpenAtom } from './project-dialog-atoms.js'
+
+/** One toast slot for the outcome of Add project, so adding twice in a row updates it in place. */
+const PROJECT_ADDED_TOAST_ID = 'workspace:project-added'
 
 export function useWorkspaceProjectDialog() {
   const isOpen = useAtomValue(workspaceProjectDialogOpenAtom)
-  const notice = useAtomValue(workspaceProjectDialogNoticeAtom)
   const setOpen = useAtomSet(workspaceProjectDialogOpenAtom)
-  const setNotice = useAtomSet(workspaceProjectDialogNoticeAtom)
 
   return {
     isOpen,
-    notice,
-    open: () => {
-      setNotice(null)
-      setOpen(true)
-    },
+    open: () => setOpen(true),
     close: () => setOpen(false),
-    showNotice: (value: string) => setNotice(value),
+    /** Confirms a finished Add project with a success toast (the sidebar keeps no notice line of its own). */
+    showNotice: (value: string) => {
+      toast.success(value, { id: PROJECT_ADDED_TOAST_ID })
+    },
   }
 }

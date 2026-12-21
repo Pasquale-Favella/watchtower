@@ -54,7 +54,7 @@ import { registryAgentToRelease } from './harness-add-dialog-logic'
 import { VersionAdvisoryButton } from './harness-advisory'
 import { HarnessDetail } from './harness-detail'
 import { type ActionOutcome, type SettingsWriteRequest, useAction, useSerialSettingsWrites } from './harness-pane-hooks'
-import { InlineError, InstanceIcon } from './harness-pane-parts'
+import { InstanceIcon } from './harness-pane-parts'
 import { ConfirmRemove } from './pane-parts'
 import { useAcpRegistryUninstallStore, useHarnessInstallStore, useHarnessInstancesStore } from './use-settings-store'
 
@@ -85,7 +85,10 @@ function ProviderListRow({
   readonly onSelect: () => void
   readonly onUpdate: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
 }) {
-  const enableAction = useAction()
+  const enableAction = useAction({
+    id: `harness-enable:${item.instanceId}`,
+    title: `Could not change ${item.displayName}`,
+  })
   const attention = item.tone === 'warning' || item.tone === 'error'
   const version = formatVersionLabel(item.version)
   const progress = isUpdateInFlight(item.updateState) ? describeUpdateState(item.updateState, item.displayName) : null
@@ -159,7 +162,6 @@ function ProviderListRow({
           />
         </span>
       </div>
-      <InlineError message={enableAction.error} />
     </li>
   )
 }
@@ -182,9 +184,9 @@ export function HarnessesPane(): React.JSX.Element {
   const [revealId, setRevealId] = useState<string | null>(null)
   const [removedId, setRemovedId] = useState<string | null>(null)
   const uninstallAgent = useAcpRegistryUninstallStore()
-  const refreshAction = useAction()
-  const checkAction = useAction()
-  const updateAllAction = useAction()
+  const refreshAction = useAction({ id: 'harness-refresh', title: 'Could not refresh providers' })
+  const checkAction = useAction({ id: 'harness-check', title: 'Could not check providers for updates' })
+  const updateAllAction = useAction({ id: 'harness-update-all', title: 'Could not update every provider' })
   const now = useTick(30_000)
   const focus = useCallback((kind: HarnessKind) => {
     setSelected(kind)
@@ -337,7 +339,6 @@ export function HarnessesPane(): React.JSX.Element {
             />
           </div>
         </div>
-        <InlineError message={refreshAction.error ?? checkAction.error ?? updateAllAction.error} />
         {view !== null && <RemoteNotice remote={instances.settings} />}
         {remoteErrorMessage(maintenance.rows) && (
           <p role="status" className="text-muted-foreground text-[11px]">

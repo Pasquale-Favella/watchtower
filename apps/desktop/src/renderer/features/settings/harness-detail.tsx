@@ -62,8 +62,14 @@ export interface HarnessDetailProps {
 export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCheck, onUpdate }: HarnessDetailProps) {
   const { instanceId, driver, settings } = item
   const idPrefix = `harness-${instanceId}`
-  const identityAction = useAction()
-  const removeAction = useAction()
+  const identityAction = useAction({
+    id: `harness-identity:${instanceId}`,
+    title: `Could not save the name or colour of ${item.displayName}`,
+  })
+  const removeAction = useAction({
+    id: `harness-remove:${instanceId}`,
+    title: `Could not reset or delete ${item.displayName}`,
+  })
   const [nameIssue, setNameIssue] = useState<string | null>(null)
   const discovered = useHarnessDiscoveredModelsStore(instanceId)
   const preferences = useMemo(() => {
@@ -175,7 +181,6 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
           )}
         </span>
       </header>
-      <InlineError message={removeAction.error} />
 
       <SettingsSection title="Status">
         <InfoRow label="Status">
@@ -242,7 +247,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
             />
           </SettingsRowControl>
         </SettingsRow>
-        <InlineError message={nameIssue ?? identityAction.error} />
+        <InlineError message={nameIssue} />
       </SettingsSection>
 
       <HarnessSetupSection instanceId={instanceId} driver={driver} />

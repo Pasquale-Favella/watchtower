@@ -8,12 +8,12 @@ import { describeUpdateState, isUpdateInFlight } from './harness-updates'
 export type HarnessPillTone = 'loading' | 'success' | 'warning' | 'error'
 
 export interface HarnessPillView {
-  /** Changes whenever the pill's content does, so timers and exit state can reset. */
+  /** Changes whenever the notice's content does, so the toast is raised again for a new result. */
   readonly key: string
   readonly tone: HarnessPillTone
   readonly title: string
   readonly description: string
-  /** The Harness Settings > Providers opens on when the pill is clicked. */
+  /** The Harness Settings > Providers opens on from the notice's Open Providers action. */
   readonly kind: HarnessKind
   readonly dismissible: boolean
   /** Dismiss keys recorded when the pill goes away; empty while an update is still running. */
@@ -60,7 +60,7 @@ function newestFirst(rows: readonly HarnessMaintenanceRow[]): HarnessMaintenance
 }
 
 /**
- * The transient pill above the footer: progress while a Harness update is queued or running, then the newest
+ * The Harness update notice, raised as a toast: progress while a Harness update is queued or running, then the newest
  * result that finished since the app launched (or the last dismissal) and has not been dismissed.
  */
 export function resolveHarnessPill(

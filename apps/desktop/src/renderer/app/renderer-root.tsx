@@ -78,7 +78,10 @@ export function RendererRoot({ children }: RendererRootProps) {
 
 function AppToaster() {
   const theme = useAtomValue(preferencesAtom).theme
-  return <Toaster theme={theme} position="bottom-right" closeButton />
+  // Three toasts at most stay in view (the rest wait); hovering the stack expands it. Alt+T focuses it.
+  return (
+    <Toaster theme={theme} position="bottom-right" closeButton visibleToasts={3} containerAriaLabel="Notifications" />
+  )
 }
 
 function AppearanceSync() {

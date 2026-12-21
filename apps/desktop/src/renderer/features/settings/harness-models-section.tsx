@@ -25,7 +25,6 @@ import {
   upsertCustomModel,
 } from './harness-model-list'
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InlineError } from './harness-pane-parts'
 import { SettingsSection } from './settings-row'
 import type { HarnessDiscoveredModels } from './use-settings-store'
 
@@ -73,7 +72,7 @@ export function HarnessModelsSection({
   onSaveCustomModels,
   allowCustomModels = true,
 }: Props) {
-  const action = useAction()
+  const action = useAction({ id: `harness-models:${kind}`, title: `Could not save ${harnessName} models` })
   const [filter, setFilter] = useState('')
   const [editor, setEditor] = useState<{ readonly editing: string | null } | null>(null)
 
@@ -211,7 +210,6 @@ export function HarnessModelsSection({
           />
         ))}
       </ul>
-      <InlineError message={action.error} />
     </SettingsSection>
   )
 }
