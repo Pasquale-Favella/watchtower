@@ -13,6 +13,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import type { SourceControlSettingsCommandResult } from './source-control-hooks'
@@ -40,11 +41,12 @@ export interface ForgeRowProps {
 export function ForgeRow(props: ForgeRowProps): React.JSX.Element {
   const { definition, discovery, settings } = props
   const [expanded, setExpanded] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const status = forgeStatus(definition, discovery, settings)
   const update = (mutation: SourceControlSettingsMutation) =>
     props.onUpdate(mutation).then(result => {
-      setError(result.ok ? null : result.message)
+      const toastId = `settings:source-control:${definition.kind}`
+      if (result.ok) dismissErrorToast(toastId)
+      else showErrorToast(toastId, `Couldn't save ${definition.label} settings`, result.message)
       return result.ok
     })
   const detailsId = `source-control-forge-${definition.kind}`
@@ -92,11 +94,6 @@ export function ForgeRow(props: ForgeRowProps): React.JSX.Element {
       </div>
       {expanded && (
         <div id={detailsId} className="flex flex-col gap-3 px-3 pb-3 pl-7">
-          {error && (
-            <p role="alert" className="text-destructive text-[11px]">
-              {error}
-            </p>
-          )}
           <ForgeHelp definition={definition} onOpenUrl={props.onOpenUrl} />
           {settings && (
             <>

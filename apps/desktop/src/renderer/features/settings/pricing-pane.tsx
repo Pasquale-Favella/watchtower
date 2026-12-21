@@ -34,7 +34,7 @@ export function PricingPane() {
     knownModels: knownModelsQuery,
     setOverride,
     removeOverride,
-    commandErrors,
+    saving,
     unpriced,
   } = useOverridePricingStore()
   const { currency } = useCurrencyFormatter()
@@ -46,7 +46,6 @@ export function PricingPane() {
   const [input, setInput] = useState('')
   const [output, setOutput] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
 
   // Picker candidates: existing overrides with their rates, every aliased
   // target, and the query-derived usage models not priced yet — deduped so
@@ -89,20 +88,15 @@ export function PricingPane() {
       return
     }
     setError(null)
-    setBusy(true)
-    try {
-      const result = await setOverride({
-        model: pricing.model,
-        inputPricePerMillion: pricing.inputPricePerMillion,
-        outputPricePerMillion: pricing.outputPricePerMillion,
-      })
-      if (result.ok) {
-        setModel('')
-        setInput('')
-        setOutput('')
-      }
-    } finally {
-      setBusy(false)
+    const saved = await setOverride({
+      model: pricing.model,
+      inputPricePerMillion: pricing.inputPricePerMillion,
+      outputPricePerMillion: pricing.outputPricePerMillion,
+    })
+    if (saved) {
+      setModel('')
+      setInput('')
+      setOutput('')
     }
   }
 
@@ -179,7 +173,7 @@ export function PricingPane() {
                 type="button"
                 size="sm"
                 className="shrink-0"
-                disabled={busy || !model.trim() || !input.trim() || !output.trim()}
+                disabled={saving || !model.trim() || !input.trim() || !output.trim()}
                 onClick={() => void add()}
               >
                 Add
@@ -189,16 +183,12 @@ export function PricingPane() {
           {(error ??
             remoteErrorMessage(overrideQuery) ??
             remoteErrorMessage(aliasQuery) ??
-            remoteErrorMessage(knownModelsQuery) ??
-            commandErrors.setOverride ??
-            commandErrors.removeOverride) && (
+            remoteErrorMessage(knownModelsQuery)) && (
             <p className="text-destructive mt-2 text-[11px]">
               {error ??
                 remoteErrorMessage(overrideQuery) ??
                 remoteErrorMessage(aliasQuery) ??
-                remoteErrorMessage(knownModelsQuery) ??
-                commandErrors.setOverride ??
-                commandErrors.removeOverride}
+                remoteErrorMessage(knownModelsQuery)}
             </p>
           )}
         </Card>

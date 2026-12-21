@@ -8,7 +8,7 @@ import { describeUpdateState, isUpdateInFlight, supportsMaintenance } from '@/re
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InfoRow, InlineError } from './harness-pane-parts'
+import { InfoRow } from './harness-pane-parts'
 import { SettingsSection } from './settings-row'
 
 const CLAUDE_SDK_HINT =
@@ -24,8 +24,15 @@ export function HarnessUpdatesSection({
   readonly onCheck: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
   readonly onUpdate: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
 }) {
-  const checkAction = useAction()
-  const updateAction = useAction()
+  const checkAction = useAction({
+    id: `harness-check:${item.instanceId}`,
+    title: `Could not check ${item.displayName} for updates`,
+  })
+  // Shares its toast slot with the version advisory popover: both run the same update.
+  const updateAction = useAction({
+    id: `harness-update:${item.instanceId}`,
+    title: `Could not update ${item.displayName}`,
+  })
   const advisory = item.advisory
   const checkable = supportsMaintenance(item)
   const inFlight = isUpdateInFlight(item.updateState)
@@ -115,7 +122,6 @@ export function HarnessUpdatesSection({
           )}
         </div>
       )}
-      <InlineError message={checkAction.error ?? updateAction.error} />
     </SettingsSection>
   )
 }

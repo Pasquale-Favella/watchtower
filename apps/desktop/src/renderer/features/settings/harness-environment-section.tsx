@@ -30,11 +30,13 @@ const ENCRYPTION_UNAVAILABLE =
 
 /** Environment variables passed to the Harness process. Sensitive values are stored encrypted and never shown again. */
 export function HarnessEnvironmentSection({
+  instanceId,
   harnessName,
   saved,
   encryptionAvailable,
   onSave,
 }: {
+  readonly instanceId: string
   readonly harnessName: string
   readonly saved: readonly HarnessEnvironmentVariableView[] | undefined
   readonly encryptionAvailable: boolean
@@ -44,7 +46,10 @@ export function HarnessEnvironmentSection({
   const [issue, setIssue] = useState<string | null>(null)
   const nextId = useRef(0)
   const idBase = useId()
-  const action = useAction()
+  const action = useAction({
+    id: `harness-environment:${instanceId}`,
+    title: `Could not save ${harnessName} variables`,
+  })
 
   // Follow the stored view when it changes (another window, or the result of our own save).
   const [seenSaved, setSeenSaved] = useState(saved)
@@ -158,7 +163,7 @@ export function HarnessEnvironmentSection({
         )
       })}
       {drafts.length === 0 && <p className="text-muted-foreground px-3 py-2.5 text-[11px]">No variables.</p>}
-      <InlineError message={issue ?? action.error} />
+      <InlineError message={issue} />
     </SettingsSection>
   )
 }

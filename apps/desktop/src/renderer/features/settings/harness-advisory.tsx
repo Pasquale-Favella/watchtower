@@ -15,7 +15,6 @@ import {
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { type ActionOutcome, useAction } from './harness-pane-hooks'
-import { InlineError } from './harness-pane-parts'
 
 type AdvisoryItem = Pick<
   HarnessInstanceItem,
@@ -35,7 +34,10 @@ export function VersionAdvisoryButton({
   readonly size: 'list' | 'detail'
   readonly onUpdate: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
 }) {
-  const action = useAction()
+  const action = useAction({
+    id: `harness-update:${item.instanceId}`,
+    title: `Could not update ${item.displayName}`,
+  })
   const advisory = advisoryPresentation(item)
   const inFlight = isUpdateInFlight(item.updateState)
   if (advisory === null && !inFlight) return null
@@ -96,7 +98,6 @@ export function VersionAdvisoryButton({
               <CopyCommandButton command={advisory.updateCommand} ariaLabel="Copy update command" />
             </div>
           )}
-          <InlineError message={action.error} />
         </div>
       </PopoverContent>
     </Popover>

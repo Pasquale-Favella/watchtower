@@ -27,14 +27,12 @@ const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
  * side lists the not-yet-mapped models, the priced side the already-priced
  * models. */
 export function AliasesPane() {
-  const { aliases, overrides, knownModels, addAlias, removeAlias, commandErrors, unpriced, priced } =
-    useAliasPricingStore()
+  const { aliases, overrides, knownModels, addAlias, removeAlias, adding, unpriced, priced } = useAliasPricingStore()
   const { currency } = useCurrencyFormatter()
   // The lifetime models split by price status are shared with the Models
   // quick-add picker.
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [busy, setBusy] = useState(false)
 
   const aliasRows = remoteData(aliases)
   const overrideRows = remoteData(overrides)
@@ -106,15 +104,9 @@ export function AliasesPane() {
     const model = from.trim()
     const aliasOf = to.trim()
     if (!model || !aliasOf) return
-    setBusy(true)
-    try {
-      const result = await addAlias({ model, aliasOf })
-      if (result.ok) {
-        setFrom('')
-        setTo('')
-      }
-    } finally {
-      setBusy(false)
+    if (await addAlias({ model, aliasOf })) {
+      setFrom('')
+      setTo('')
     }
   }
 
@@ -181,23 +173,15 @@ export function AliasesPane() {
               type="button"
               size="sm"
               className="self-end"
-              disabled={busy || !from.trim() || !to.trim()}
+              disabled={adding || !from.trim() || !to.trim()}
               onClick={() => void add()}
             >
               Add
             </Button>
           </div>
-          {(remoteErrorMessage(aliases) ??
-            remoteErrorMessage(overrides) ??
-            remoteErrorMessage(knownModels) ??
-            commandErrors.addAlias ??
-            commandErrors.removeAlias) && (
+          {(remoteErrorMessage(aliases) ?? remoteErrorMessage(overrides) ?? remoteErrorMessage(knownModels)) && (
             <p className="text-destructive mt-2 text-[11px]">
-              {remoteErrorMessage(aliases) ??
-                remoteErrorMessage(overrides) ??
-                remoteErrorMessage(knownModels) ??
-                commandErrors.addAlias ??
-                commandErrors.removeAlias}
+              {remoteErrorMessage(aliases) ?? remoteErrorMessage(overrides) ?? remoteErrorMessage(knownModels)}
             </p>
           )}
         </Card>

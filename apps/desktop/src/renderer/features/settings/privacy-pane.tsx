@@ -1,5 +1,5 @@
 import { Database, KeyRound, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
+import { toast } from 'sonner'
 
 import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Card } from '@/renderer/components/ui/card'
@@ -7,26 +7,26 @@ import { Separator } from '@/renderer/components/ui/separator'
 import { formatBytes } from '@/renderer/features/settings/lib'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
 import { useSettingsPrivacyStore } from '@/renderer/features/settings/use-settings-store'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { remoteData } from '@/renderer/platform/lib/remote'
+
+const CLEAR_TOAST_ID = 'settings:clear-data'
 
 /** Settings › Privacy & data: the local-only/no-API-keys claims, the SQLite
  * store's location and size, and a clear-data action. No telemetry toggle —
  * there is no telemetry. */
 export function PrivacyPane() {
-  const [clearing, setClearing] = useState(false)
-  const [clearError, setClearError] = useState<string | null>(null)
-  const { info: infoRemote, clearData } = useSettingsPrivacyStore()
+  const { info: infoRemote, clearData, clearing } = useSettingsPrivacyStore()
   const info = remoteData(infoRemote)
 
   const clear = async (): Promise<void> => {
-    setClearError(null)
-    setClearing(true)
-    try {
-      const result = await clearData(undefined)
-      if (!result.ok) setClearError(result.message)
-    } finally {
-      setClearing(false)
-    }
+    const result = await clearData(undefined).catch(() => ({ ok: false, message: 'The data could not be cleared.' }))
+    if (result.ok)
+      toast.success('Data cleared', {
+        id: CLEAR_TOAST_ID,
+        description: 'Scanned reports were removed. Your config is kept.',
+      })
+    else showErrorToast(CLEAR_TOAST_ID, "Couldn't clear data", result.message)
   }
 
   return (
@@ -85,7 +85,6 @@ export function PrivacyPane() {
             onConfirm={() => void clear()}
           />
           {clearing && <span className="text-muted-foreground text-[11px]">Clearing…</span>}
-          {clearError && <span className="text-destructive text-[11px]">{clearError}</span>}
         </div>
       </Card>
     </div>

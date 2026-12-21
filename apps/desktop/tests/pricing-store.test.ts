@@ -202,15 +202,9 @@ describe('pricing atoms', () => {
     }
   })
 
-  it('dispatches each native config mutation once and clears its command error', async () => {
+  it('dispatches each native config mutation once', async () => {
     const request = vi.fn(() => Promise.resolve({ ok: true }))
     const { atoms, registry } = setup({ request })
-    registry.set(atoms.commandErrorsAtom, {
-      addAlias: 'old',
-      removeAlias: 'old',
-      setOverride: 'old',
-      removeOverride: 'old',
-    })
 
     const writes = [
       dispatch(registry, atoms.addAliasAtom, { model: 'raw', aliasOf: 'target' }),
@@ -230,12 +224,6 @@ describe('pricing atoms', () => {
       ['models:setPrice', { model: 'raw', inputPricePerMillion: 1, outputPricePerMillion: 2 }],
       ['models:removePriceOverride', { model: 'raw' }],
     ])
-    expect(registry.get(atoms.commandErrorsAtom)).toEqual({
-      addAlias: null,
-      removeAlias: null,
-      setOverride: null,
-      removeOverride: null,
-    })
   })
 
   it('returns write failure without invalidating queries', async () => {
@@ -248,7 +236,6 @@ describe('pricing atoms', () => {
     const { atoms, registry } = setup({ request })
     const result = await dispatch(registry, atoms.addAliasAtom, { model: 'raw', aliasOf: 'target' })
     expect(result).toEqual({ ok: false, message: 'Configuration command failed' })
-    expect(registry.get(atoms.commandErrorsAtom).addAlias).toBe('Configuration command failed')
     expect(getAliases).not.toHaveBeenCalled()
   })
 

@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Switch } from '@/renderer/components/ui/switch'
+import { useAction } from '@/renderer/features/settings/harness-pane-hooks'
 import { useAutomaticUpdateChecksStore } from '@/renderer/features/settings/use-settings-store'
 import { releasePageUrl, REPO_URL } from '@/renderer/features/updates/public'
 import { useSettingsUpdatesStore } from '@/renderer/features/updates/public'
@@ -11,26 +12,19 @@ import { ReleaseNotesDialog } from '@/renderer/features/updates/public'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 
+const AUTOMATIC_CHECKS_FAILURE = {
+  id: 'settings:automatic-update-checks',
+  title: "Couldn't change automatic update checks",
+}
+
 const AUTOMATIC_CHECKS_HELP =
   'Checks at launch and every 4 hours. Downloads and installs always need your click; coding agent CLIs are checked with your own package managers.'
 
 /** Settings > About: the "Automatically check for updates" switch (ADR 0048). */
 function AutomaticChecksSwitch(): React.JSX.Element {
   const { enabled, loadError, setEnabled } = useAutomaticUpdateChecksStore()
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const change = async (next: boolean) => {
-    setPending(true)
-    setError(null)
-    try {
-      const result = await setEnabled(next)
-      if (!result.ok) setError(result.message)
-    } catch {
-      setError('The change could not be saved.')
-    }
-    setPending(false)
-  }
+  const { pending, run } = useAction(AUTOMATIC_CHECKS_FAILURE)
+  const change = (next: boolean) => void run(() => setEnabled(next))
 
   return (
     <div className="mt-3 flex items-start justify-between gap-3">
@@ -41,9 +35,9 @@ function AutomaticChecksSwitch(): React.JSX.Element {
         <p id="automatic-update-checks-help" className="text-muted-foreground mt-0.5 text-[11px] leading-snug">
           {AUTOMATIC_CHECKS_HELP}
         </p>
-        {(error ?? loadError) && (
+        {loadError && (
           <p role="alert" className="text-destructive mt-1 text-[11px]">
-            {error ?? loadError}
+            {loadError}
           </p>
         )}
       </div>
@@ -53,7 +47,7 @@ function AutomaticChecksSwitch(): React.JSX.Element {
         aria-describedby="automatic-update-checks-help"
         checked={enabled ?? true}
         disabled={enabled === null || pending}
-        onCheckedChange={next => void change(next)}
+        onCheckedChange={change}
       />
     </div>
   )

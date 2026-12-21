@@ -109,7 +109,7 @@ test('workspace opens by default, persists project and task across reload, and c
     await addProject.getByRole('option', { name: /^Local folder/ }).click()
     await addProject.getByRole('combobox', { name: 'Project folder', exact: true }).fill(repository)
     await addProject.getByRole('button', { name: /^Add \(/ }).click()
-    await expect(window.getByRole('status').filter({ hasText: 'Using the existing Project' })).toBeVisible()
+    await expect(window.locator('[data-sonner-toast]').filter({ hasText: 'Using the existing Project' })).toBeVisible()
     const sidebar = window.getByRole('region', { name: 'Chats', exact: true })
     const taskRow = sidebar.getByRole('button', { name: /^Verify workspace composition, Workspace fixture,/ })
     // `has` resolves inside each candidate section, so its locator cannot start from the sidebar.

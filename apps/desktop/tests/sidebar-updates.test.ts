@@ -10,7 +10,7 @@ import * as Schema from 'effect/Schema'
 import { describe, expect, it } from 'vitest'
 
 import { mergeHarnessEntries } from '@/renderer/features/harnesses/harness-state.js'
-import { resolveHarnessPill } from '@/renderer/features/updates/harness-update-pill.js'
+import { resolveHarnessUpdateNotice } from '@/renderer/features/updates/harness-update-notice.js'
 import { formatAppLastChecked, formatReleaseDate, releaseNotesView } from '@/renderer/features/updates/release-notes.js'
 import { resolveUpdateButton, type UpdateButtonInput } from '@/renderer/features/updates/update-button.js'
 import {
@@ -300,7 +300,7 @@ describe('update selection and run', () => {
   })
 })
 
-describe('resolveHarnessPill', () => {
+describe('resolveHarnessUpdateNotice', () => {
   const launch = Date.parse('2026-11-25T08:00:00.000Z')
   const options = { visibleAfter: launch, dismissedKeys: new Set<string>() }
   const state = (
@@ -310,12 +310,12 @@ describe('resolveHarnessPill', () => {
   ) => ({ status, startedAt: '2026-11-25T08:30:00.000Z', finishedAt, message, outputTail: null })
 
   it('shows progress while an update is queued or running', () => {
-    const view = resolveHarnessPill([maintenance('claude', {}, state('running'))], {}, options)
+    const view = resolveHarnessUpdateNotice([maintenance('claude', {}, state('running'))], {}, options)
     expect(view).toMatchObject({ tone: 'loading', title: 'Updating Claude Code', kind: 'claude', dismissible: false })
-    expect(resolveHarnessPill([maintenance('claude', {}, state('queued'))], {}, options)?.title).toBe(
+    expect(resolveHarnessUpdateNotice([maintenance('claude', {}, state('queued'))], {}, options)?.title).toBe(
       'Waiting to update Claude Code',
     )
-    const two = resolveHarnessPill(
+    const two = resolveHarnessUpdateNotice(
       [maintenance('claude', {}, state('running')), maintenance('codex', {}, state('queued'))],
       {},
       options,
@@ -329,7 +329,7 @@ describe('resolveHarnessPill', () => {
       { status: 'current', currentVersion: '2.0.0' },
       state('succeeded', '2026-11-25T09:00:00.000Z'),
     )
-    const view = resolveHarnessPill([row], { claude: 'Claude' }, options)
+    const view = resolveHarnessUpdateNotice([row], { claude: 'Claude' }, options)
     expect(view).toMatchObject({
       tone: 'success',
       title: 'Updated Claude to 2.0.0',
@@ -340,7 +340,7 @@ describe('resolveHarnessPill', () => {
 
   it('names a row after its instance when the row carries a display name', () => {
     const row = { ...maintenance('claude', {}, state('running')), displayName: 'Claude Work' }
-    expect(resolveHarnessPill([row], { claude: 'Claude Code' }, options)?.title).toBe('Updating Claude Work')
+    expect(resolveHarnessUpdateNotice([row], { claude: 'Claude Code' }, options)?.title).toBe('Updating Claude Work')
   })
 
   it('decodes maintenance rows with and without a display name', () => {
@@ -352,7 +352,7 @@ describe('resolveHarnessPill', () => {
 
   it('keeps failures until dismissed and opens that harness', () => {
     const row = maintenance('codex', {}, state('failed', '2026-11-25T09:00:00.000Z', 'npm exited with code 1'))
-    const view = resolveHarnessPill([row], {}, options)
+    const view = resolveHarnessUpdateNotice([row], {}, options)
     expect(view).toMatchObject({
       tone: 'error',
       title: 'Could not update Codex',
@@ -361,27 +361,27 @@ describe('resolveHarnessPill', () => {
       dismissible: true,
       dismissAfterMs: null,
     })
-    const dismissed = resolveHarnessPill([row], {}, { ...options, dismissedKeys: new Set(view?.dismissKeys) })
+    const dismissed = resolveHarnessUpdateNotice([row], {}, { ...options, dismissedKeys: new Set(view?.dismissKeys) })
     expect(dismissed).toBeNull()
   })
 
   it('hides results that finished before the app launched', () => {
     const stale = maintenance('claude', {}, state('failed', '2026-11-25T07:00:00.000Z', 'old failure'))
-    expect(resolveHarnessPill([stale], {}, options)).toBeNull()
-    expect(resolveHarnessPill(null, {}, options)).toBeNull()
+    expect(resolveHarnessUpdateNotice([stale], {}, options)).toBeNull()
+    expect(resolveHarnessUpdateNotice(null, {}, options)).toBeNull()
   })
 
   it('warns when an unchanged update still looks outdated and ignores a clean no-op', () => {
     const behind = maintenance('claude', {}, state('unchanged', '2026-11-25T09:00:00.000Z'))
-    expect(resolveHarnessPill([behind], {}, options)).toMatchObject({ tone: 'warning', dismissible: true })
+    expect(resolveHarnessUpdateNotice([behind], {}, options)).toMatchObject({ tone: 'warning', dismissible: true })
     const current = maintenance('claude', { status: 'current' }, state('unchanged', '2026-11-25T09:00:00.000Z'))
-    expect(resolveHarnessPill([current], {}, options)).toBeNull()
+    expect(resolveHarnessUpdateNotice([current], {}, options)).toBeNull()
   })
 
   it('prefers the newest finished result', () => {
     const ok = maintenance('claude', { status: 'current' }, state('succeeded', '2026-11-25T09:05:00.000Z'))
     const bad = maintenance('codex', {}, state('failed', '2026-11-25T09:00:00.000Z', 'failed'))
-    expect(resolveHarnessPill([bad, ok], {}, options)?.tone).toBe('success')
+    expect(resolveHarnessUpdateNotice([bad, ok], {}, options)?.tone).toBe('success')
   })
 })
 

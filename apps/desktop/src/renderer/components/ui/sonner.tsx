@@ -25,6 +25,12 @@ const Toaster = ({ theme = 'system', ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: 'cn-toast',
+          // The tone reads from the icon colour; the surface stays the popover's so a stack of toasts stays calm.
+          success: '[&_[data-icon]]:text-success',
+          info: '[&_[data-icon]]:text-primary',
+          warning: '[&_[data-icon]]:text-warning',
+          error: '[&_[data-icon]]:text-destructive',
+          description: 'text-muted-foreground!',
         },
       }}
       {...props}

@@ -8,8 +8,11 @@ import {
   useHarnessRowsStore,
   useHarnessSettingsStore,
 } from '@/renderer/features/harnesses/public'
-import { dismissHarnessPillAtom, harnessPillStateAtom } from '@/renderer/features/updates/harness-pill-atoms'
-import { resolveHarnessPill } from '@/renderer/features/updates/harness-update-pill'
+import { resolveHarnessUpdateNotice } from '@/renderer/features/updates/harness-update-notice'
+import {
+  dismissHarnessUpdateNoticeAtom,
+  harnessUpdateNoticeStateAtom,
+} from '@/renderer/features/updates/harness-update-notice-atoms'
 import { releaseNotesView } from '@/renderer/features/updates/release-notes'
 import { resolveUpdateButton } from '@/renderer/features/updates/update-button'
 import {
@@ -19,7 +22,6 @@ import {
   type UpdateSelection,
 } from '@/renderer/features/updates/update-everything'
 import {
-  clearUpdateRunAtom,
   postponeRestartAtom,
   restartNowAtom,
   startUpdateEverythingAtom,
@@ -51,7 +53,6 @@ export function useSidebarUpdatesStore() {
   const startEverything = useAtomSet(startUpdateEverythingAtom, { mode: 'promise' })
   const restartNow = useAtomSet(restartNowAtom, { mode: 'promise' })
   const postpone = useAtomSet(postponeRestartAtom)
-  const clearRun = useAtomSet(clearUpdateRunAtom)
   const [harnessChecking, setHarnessChecking] = useState(false)
 
   const settingsView = remoteData(harnessSettings.settings)
@@ -136,11 +137,10 @@ export function useSidebarUpdatesStore() {
     installApp,
     runEverything,
     postponeRestart: useCallback(() => postpone(undefined), [postpone]),
-    dismissRunNotice: useCallback(() => clearRun(undefined), [clearRun]),
   }
 }
 
-/** The countdown notice after "Update everything": restart now, postpone or dismiss. */
+/** The countdown after "Update everything": restart now or postpone. */
 export function useUpdateRestartStore() {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -149,21 +149,19 @@ export function useUpdateRestartStore() {
   const run = useAtomValue(updateEverythingRunAtom)
   const restartNow = useAtomSet(restartNowAtom, { mode: 'promise' })
   const postpone = useAtomSet(postponeRestartAtom)
-  const clearRun = useAtomSet(clearUpdateRunAtom)
   return {
     run,
     restartNow: useCallback(() => void restartNow(undefined), [restartNow]),
     postponeRestart: useCallback(() => postpone(undefined), [postpone]),
-    dismissRunNotice: useCallback(() => clearRun(undefined), [clearRun]),
   }
 }
 
-/** The transient Harness update pill: its resolved view plus dismiss and open-Providers commands. */
-export function useHarnessUpdatePillStore() {
+/** The transient Harness update notice (shown as a toast): its resolved view plus dismiss and open-Providers commands. */
+export function useHarnessUpdateNoticeStore() {
   const maintenance = useHarnessMaintenanceStore()
   const harnessSettings = useHarnessSettingsStore()
-  const state = useAtomValue(harnessPillStateAtom)
-  const dismiss = useAtomSet(dismissHarnessPillAtom)
+  const state = useAtomValue(harnessUpdateNoticeStateAtom)
+  const dismiss = useAtomSet(dismissHarnessUpdateNoticeAtom)
   const openProviders = useOpenProvidersSettings()
   const rows = remoteData(maintenance.rows)
   const settingsView = remoteData(harnessSettings.settings)
@@ -175,7 +173,8 @@ export function useHarnessUpdatePillStore() {
     return Object.fromEntries(entries) as Partial<Record<HarnessKind, string>>
   }, [settingsView])
   const view = useMemo(
-    () => resolveHarnessPill(rows, names, { visibleAfter: state.visibleAfter, dismissedKeys: state.dismissedKeys }),
+    () =>
+      resolveHarnessUpdateNotice(rows, names, { visibleAfter: state.visibleAfter, dismissedKeys: state.dismissedKeys }),
     [rows, names, state],
   )
   return { view, dismiss, openProviders, nameOf: (kind: HarnessKind) => nameOf(kind, names) }

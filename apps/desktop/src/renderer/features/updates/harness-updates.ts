@@ -3,7 +3,7 @@ import type { HarnessMaintenanceRow, HarnessUpdateState } from '@watchtower/shar
 
 import type { HarnessInstanceItem } from '@/renderer/features/harnesses/public'
 
-// Update-related views of a Harness Instance: what the sidebar pill, "Update all" and the Providers page say about a
+// Update-related views of a Harness Instance: what the Harness update toast, "Update all" and the Providers page say about a
 // version check or an update in flight.
 
 /** Only default instances of command-line drivers have version rows today (other ids answer "not detected"). */

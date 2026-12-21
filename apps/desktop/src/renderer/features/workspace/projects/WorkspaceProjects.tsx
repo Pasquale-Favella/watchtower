@@ -328,11 +328,6 @@ export function WorkspaceProjects({
         </Tooltip>
       </header>
 
-      {projectDialog.notice && (
-        <p role="status" className="text-sidebar-muted-foreground px-3 pb-2 text-xs">
-          {projectDialog.notice}
-        </p>
-      )}
       {searching && (
         <p role="status" className="text-sidebar-muted-foreground px-3 pb-2 text-[10px]">
           Search covers loaded chats and Project names only. Load more to search additional results.

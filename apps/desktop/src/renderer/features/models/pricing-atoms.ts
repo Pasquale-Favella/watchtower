@@ -18,23 +18,12 @@ type PricingClient = Pick<typeof ApplicationClient, 'runtime' | 'mutation' | 'qu
 export const PRICING_REQUEST = {}
 export const KNOWN_MODELS_REQUEST = { period: 'lifetime' as const }
 
-export type PricingCommand = 'addAlias' | 'removeAlias' | 'setOverride' | 'removeOverride'
-export type PricingCommandErrors = Readonly<Record<PricingCommand, string | null>>
-
-const initialErrors: PricingCommandErrors = {
-  addAlias: null,
-  removeAlias: null,
-  setOverride: null,
-  removeOverride: null,
-}
-
 const writeSemaphoreAtom = Atom.keepAlive(Atom.readable(() => Semaphore.makeUnsafe(1)))
 
 interface PricingCommandOptions {
   readonly aliasesSlot: QueryInvalidationTarget
   readonly overridesSlot: QueryInvalidationTarget
   readonly knownModelsSlot: QueryInvalidationTarget
-  readonly commandErrorsAtom: Atom.Writable<PricingCommandErrors, PricingCommandErrors>
 }
 
 interface QueryInvalidationTarget {
@@ -43,16 +32,6 @@ interface QueryInvalidationTarget {
 }
 
 type ConfigWriteReceipt = Schema.Schema.Type<typeof configWriteReceiptSchema>
-
-const setCommandError = (
-  get: Atom.FnContext,
-  errorsAtom: Atom.Writable<PricingCommandErrors, PricingCommandErrors>,
-  command: PricingCommand,
-  error: string | null,
-): void => {
-  const registry = get.registry
-  registry.set(errorsAtom, { ...registry.get(errorsAtom), [command]: error })
-}
 
 const refreshAfterWrite = Effect.fnUntraced(function* (
   get: Atom.FnContext,
@@ -80,7 +59,6 @@ const refreshAfterWrite = Effect.fnUntraced(function* (
 
 const createPricingCommandAtoms = (client: PricingClient, options: PricingCommandOptions) => {
   const command = <Input, MutationInput extends { readonly payload: unknown }, MutationError>(
-    name: PricingCommand,
     mutation: Atom.AtomResultFn<MutationInput, ConfigWriteReceipt, MutationError>,
     toMutationInput: (input: Input) => MutationInput,
   ) =>
@@ -91,11 +69,9 @@ const createPricingCommandAtoms = (client: PricingClient, options: PricingComman
             const result = yield* Effect.result(get.setResult(mutation, toMutationInput(input)))
             if (result._tag === 'Failure') {
               const message = result.failure instanceof Error ? result.failure.message : String(result.failure)
-              setCommandError(get, options.commandErrorsAtom, name, message)
               return { ok: false, message } as const
             }
 
-            setCommandError(get, options.commandErrorsAtom, name, null)
             yield* refreshAfterWrite(get, options, result.success.configRevision)
             return { ok: true } as const
           }),
@@ -104,14 +80,14 @@ const createPricingCommandAtoms = (client: PricingClient, options: PricingComman
     )
 
   return {
-    addAliasAtom: command('addAlias', client.mutation('models:addAlias'), (input: ModelAlias) => ({ payload: input })),
-    removeAliasAtom: command('removeAlias', client.mutation('models:removeAlias'), (model: string) => ({
+    addAliasAtom: command(client.mutation('models:addAlias'), (input: ModelAlias) => ({ payload: input })),
+    removeAliasAtom: command(client.mutation('models:removeAlias'), (model: string) => ({
       payload: { model },
     })),
-    setOverrideAtom: command('setOverride', client.mutation('models:setPrice'), (input: PriceOverride) => ({
+    setOverrideAtom: command(client.mutation('models:setPrice'), (input: PriceOverride) => ({
       payload: input,
     })),
-    removeOverrideAtom: command('removeOverride', client.mutation('models:removePriceOverride'), (model: string) => ({
+    removeOverrideAtom: command(client.mutation('models:removePriceOverride'), (model: string) => ({
       payload: { model },
     })),
   }
@@ -143,13 +119,7 @@ export function createPricingAtoms(client: PricingClient = ApplicationClient) {
         },
       ),
   })
-  const commandErrorsAtom = Atom.keepAlive(Atom.make<PricingCommandErrors>(initialErrors))
-  const commandAtoms = createPricingCommandAtoms(client, {
-    aliasesSlot,
-    overridesSlot,
-    knownModelsSlot,
-    commandErrorsAtom,
-  })
+  const commandAtoms = createPricingCommandAtoms(client, { aliasesSlot, overridesSlot, knownModelsSlot })
 
   const { addAliasAtom, removeAliasAtom, setOverrideAtom, removeOverrideAtom } = commandAtoms
   const knownModelsAtom = Atom.readable<ModelReportRow[] | null>(get => {
@@ -163,7 +133,6 @@ export function createPricingAtoms(client: PricingClient = ApplicationClient) {
     aliasesSlot,
     overridesSlot,
     knownModelsSlot,
-    commandErrorsAtom,
     addAliasAtom,
     removeAliasAtom,
     setOverrideAtom,
@@ -183,7 +152,6 @@ export function createPricingCommandFamily(
     aliasesSlot: defaultPricingAtoms.aliasesSlot,
     overridesSlot: defaultPricingAtoms.overridesSlot,
     knownModelsSlot: defaultPricingAtoms.knownModelsSlot,
-    commandErrorsAtom: defaultPricingAtoms.commandErrorsAtom,
   },
 ) {
   return createPricingCommandAtoms(client, options)
@@ -197,7 +165,6 @@ export const {
   aliasesSlot: pricingAliasesSlot,
   overridesSlot: pricingOverridesSlot,
   knownModelsSlot: pricingKnownModelsSlot,
-  commandErrorsAtom: pricingCommandErrorsAtom,
   addAliasAtom,
   removeAliasAtom,
   setOverrideAtom,

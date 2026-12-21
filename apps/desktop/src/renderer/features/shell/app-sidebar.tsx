@@ -29,8 +29,7 @@ import {
 } from '@/renderer/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
-import { HarnessUpdatePill, UpdateRestartNotice } from '@/renderer/features/updates/public'
-import { SidebarUpdateButton } from '@/renderer/features/updates/public'
+import { SidebarUpdateButton, UpdateToasts } from '@/renderer/features/updates/public'
 import { WorkspaceSidebar } from '@/renderer/features/workspace/public-ui'
 import { useAppVerticalStore } from '@/renderer/platform/hooks/use-app-vertical-store'
 import { useScopeStore } from '@/renderer/platform/hooks/use-scope-store'
@@ -184,9 +183,8 @@ export function AppSidebar(props: ComponentProps<typeof Sidebar>) {
       <SidebarContent>{vertical === 'workspace' ? <WorkspaceSidebar /> : <AnalyticsNavigation />}</SidebarContent>
       <SidebarFooter>
         {vertical === 'analytics' && <AnalyticsScopeCaption />}
-        <UpdateRestartNotice />
-        <HarnessUpdatePill />
         <SidebarUtilityRow />
+        <UpdateToasts />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
