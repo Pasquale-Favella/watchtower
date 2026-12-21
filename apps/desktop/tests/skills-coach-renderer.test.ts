@@ -49,6 +49,12 @@ vi.mock('@/renderer/components/ui/button.js', async importOriginal => {
   }
 })
 
+// Toasts are not under test here, and Sonner schedules its dismissals with requestAnimationFrame, which Node lacks.
+vi.mock('sonner', async importOriginal => {
+  const actual = await importOriginal<typeof import('sonner')>()
+  return { ...actual, toast: Object.assign(vi.fn(), actual.toast, { dismiss: vi.fn(), error: vi.fn() }) }
+})
+
 // The confirm dialog renders inline so server rendering sees its copy and captures its confirm handler.
 vi.mock('@/renderer/components/ui/alert-dialog.js', () => {
   const block = ({ children }: { children?: ReactNode }) => createElement('div', null, children)
