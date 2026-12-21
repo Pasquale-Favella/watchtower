@@ -1,19 +1,33 @@
 const { spawnSync } = require('node:child_process')
-const { readFileSync, readdirSync } = require('node:fs')
+const { existsSync, readFileSync, readdirSync } = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 
 // Intentional Windows process smoke coverage even without platform skip guards.
 // Platform-guarded suites are discovered automatically from tests/, not listed here.
 const BASELINE_SUITES = [
-  'tests/agents-process-tree.test.ts',
-  'tests/command-runner.test.ts',
-  'tests/command-runner-start.test.ts',
-  'tests/command-runner-fast-exit.test.ts',
+  'packages/infrastructure/tests/agents-process-tree.test.ts',
+  'packages/infrastructure/tests/command-runner.test.ts',
+  'packages/infrastructure/tests/command-runner-start.test.ts',
+  'packages/infrastructure/tests/command-runner-fast-exit.test.ts',
 ]
 
+function testDirectories(root) {
+  const directories = [path.join(root, 'tests')]
+  for (const group of ['apps', 'packages']) {
+    const groupDirectory = path.join(root, group)
+    if (!existsSync(groupDirectory)) continue
+    for (const entry of readdirSync(groupDirectory, { withFileTypes: true })) {
+      const tests = path.join(groupDirectory, entry.name, 'tests')
+      if (entry.isDirectory() && existsSync(tests)) directories.push(tests)
+    }
+  }
+  return directories.filter(directory => existsSync(directory))
+}
+
 function testFiles(root) {
-  // Keep this in sync with vitest.config.ts (test.include: tests/**/*.test.ts).
+  // Keep this in sync with the Vitest projects (vitest.config.ts): every workspace package and the root keep their
+  // suites under tests/ (test.include: tests/**/*.test.ts).
   const files = []
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -22,7 +36,7 @@ function testFiles(root) {
       else if (entry.isFile() && /\.test\.ts$/.test(entry.name)) files.push(file)
     }
   }
-  walk(path.join(root, 'tests'))
+  for (const directory of testDirectories(root)) walk(directory)
   return files.sort()
 }
 

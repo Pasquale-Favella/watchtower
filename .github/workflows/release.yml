@@ -42,7 +42,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - name: Package artifacts and update metadata
-        run: npm run package:${{ matrix.target }}
+        # A normal macOS universal build takes about 15 minutes; a stalled one fails here, with its log.
+        timeout-minutes: 30
+        run: pnpm package:${{ matrix.target }}
         env:
           CSC_LINK: ${{ matrix.target == 'mac' && secrets.MAC_CSC_LINK || matrix.target == 'win' && secrets.WIN_CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ matrix.target == 'mac' && secrets.MAC_CSC_KEY_PASSWORD || matrix.target == 'win' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
@@ -50,19 +52,20 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - name: Verify the release installer artifacts
+        working-directory: apps/desktop
         run: node scripts/verify-installer-artifacts.cjs --platform ${{ matrix.target }}
       - name: Upload installers
         uses: actions/upload-artifact@v7
         with:
           name: watchtower-${{ matrix.target }}
           path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.zip
-            dist/*.AppImage
-            dist/*.deb
-            dist/latest*.yml
-            dist/*.blockmap
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.zip
+            apps/desktop/dist/*.AppImage
+            apps/desktop/dist/*.deb
+            apps/desktop/dist/latest*.yml
+            apps/desktop/dist/*.blockmap
           if-no-files-found: error
           compression-level: 0
 
@@ -80,7 +83,7 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: Validate release artifacts and update metadata
-        run: node scripts/prepare-release-artifacts.cjs artifacts
+        run: node apps/desktop/scripts/prepare-release-artifacts.cjs artifacts
       - name: Attach installers to the release
         uses: softprops/action-gh-release@v3
         with:

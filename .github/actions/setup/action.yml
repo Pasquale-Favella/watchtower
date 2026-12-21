@@ -1,14 +1,26 @@
 name: Setup
-description: Node, cached npm and Electron downloads, then a clean install.
+description: pnpm (the version package.json pins), Node with the pnpm store cached, Electron downloads, then a frozen install.
 
 runs:
   using: composite
   steps:
+    # No version input: the action reads packageManager from package.json, so CI and local installs agree.
+    - uses: pnpm/action-setup@v6
     - uses: actions/setup-node@v7
       with:
         node-version: 22
-        cache: npm
-    # npm ci and electron-builder download the same Electron zips on every run.
+        cache: pnpm
+    # pnpm checks the lockfile against its supply-chain policy (minimumReleaseAge) on every install, which
+    # fetches registry metadata for each package. It accepts an earlier pass for the same lockfile and policy, so
+    # the record of that pass is cached under the files that decide it.
+    - name: Locate the pnpm metadata cache
+      shell: bash
+      run: echo "pnpm_config_cache_dir=$RUNNER_TEMP/pnpm-cache" >> "$GITHUB_ENV"
+    - uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/pnpm-cache/lockfile-verified.jsonl
+        key: pnpm-verified-v1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
+    # The install and electron-builder download the same Electron zips on every run.
     - uses: actions/cache@v6
       with:
         path: |
@@ -18,7 +30,8 @@ runs:
           ~/Library/Caches/electron-builder
           ~/AppData/Local/electron/Cache
           ~/AppData/Local/electron-builder/Cache
-        key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+        key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
         restore-keys: electron-${{ runner.os }}-
-    - run: npm ci
+    # CI installs are frozen: a lockfile that disagrees with a manifest fails here.
+    - run: pnpm install --frozen-lockfile
       shell: bash

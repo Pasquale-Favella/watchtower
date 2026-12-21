@@ -94,7 +94,7 @@ restrictions as relative imports.
 `components.json` directs shadcn to `@/renderer/components`, with UI components
 under `components/ui`, utilities under `@/renderer/shared/lib`, and hooks under
 `@/renderer/shared/hooks`. The Tailwind stylesheet remains
-`src/renderer/assets/main.css`.
+`apps/desktop/src/renderer/assets/main.css`.
 
 ## App map
 
@@ -303,7 +303,7 @@ Because scans port _deltas_ instead of rewriting snapshots:
 ## The extraction seam
 
 Every provider's parsed call record flows through one shared Effect Schema
-(`src/shared/schemas/providers.ts`) before it can become a cached call or a
+(`packages/shared/src/schemas/providers.ts`) before it can become a cached call or a
 ledger row. Effect Schema is the authority for provider, ledger, cache, and
 IPC contracts. The renderer decodes incoming payloads synchronously with
 Effect Schema and reports invalid payloads through its existing error state
@@ -404,7 +404,7 @@ the native API.
 
 ### Application workflows and repository boundaries
 
-`src/core/application/queries/` and `src/core/application/commands/` contain
+`packages/core/src/application/queries/` and `packages/core/src/application/commands/` contain
 query and command workflows. They compose
 focused capabilities such as `LedgerViewReads`, `LedgerSessionReads`,
 `LedgerExportReads`, `LedgerIngest`, and `LedgerConfig`. Repository

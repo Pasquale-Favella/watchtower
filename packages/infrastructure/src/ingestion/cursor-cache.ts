@@ -1,0 +1,115 @@
+import { catchUnlessScanAborted } from '@watchtower/core/ingestion/reconciliation/scan-control'
+import { type ParsedProviderCall, parsedProviderCallSchema } from '@watchtower/shared/schemas/providers'
+import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Result from 'effect/Result'
+import * as Schema from 'effect/Schema'
+import { stat } from 'fs/promises'
+import { homedir } from 'os'
+import { join } from 'path'
+
+import { writeFileAtomic } from '../filesystem/atomic-write.js'
+import { isRecoverableCacheFailure } from './cache-failure.js'
+
+// Bumped to 3 for the workspace-aware breakdown change: the cursor parser
+// now derives `sessionId` from the bubble row key (the real composer id)
+// rather than the empty `conversationId` JSON field, and the workspace
+// router relies on those composer ids to bucket calls per project.
+// Version 2 caches contain `sessionId: 'unknown'` for every call and would
+// route everything to the orphan project, so we invalidate them.
+// Version 5: parseAgentKv was removed (it double-counted against bubbles);
+// real context tokens from composerData.promptTokenBreakdown now drive
+// input, and agentKv is used only for the tools/bash breakdown. Cached v4
+// results contain stale agentKv calls and lack the real token figures.
+// Version 6: conversation input moved to composer-anchored records
+// (cursor:composer-input:<id>) with per-conversation source selection, the
+// agent stream regained tool/system context and stream-only sessions, and
+// tool names are canonicalized. v5 results mix crediting regimes.
+const CURSOR_CACHE_VERSION = 6
+const CACHE_FILE = 'cursor-results.json'
+
+const finiteNumber = Schema.Number.pipe(Schema.check(Schema.isFinite()))
+const resultCacheSchema = Schema.Struct({
+  version: Schema.Literal(CURSOR_CACHE_VERSION),
+  dbMtimeMs: finiteNumber,
+  dbSizeBytes: finiteNumber,
+  lookbackFloor: Schema.String,
+  calls: Schema.mutable(Schema.Array(parsedProviderCallSchema)),
+})
+const encodeResultCache = Schema.encodeUnknownEffect(resultCacheSchema)
+const resultCacheJsonSchema = Schema.fromJsonString(resultCacheSchema)
+const decodeResultCache = Schema.decodeUnknownResult(resultCacheJsonSchema)
+
+function getCacheDir(): string {
+  return join(homedir(), '.cache', 'watchtower')
+}
+
+function getCachePath(): string {
+  return join(getCacheDir(), CACHE_FILE)
+}
+
+function toError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause), { cause })
+}
+
+function getDbFingerprint(dbPath: string): Effect.Effect<{ mtimeMs: number; size: number } | null, Error> {
+  return Effect.uninterruptible(
+    Effect.tryPromise({
+      try: () => stat(dbPath).then(file => ({ mtimeMs: file.mtimeMs, size: file.size })),
+      catch: toError,
+    }),
+  ).pipe(catchUnlessScanAborted(() => Effect.succeed(null)))
+}
+
+export const readCachedResultsEffect = Effect.fn('readCachedResultsEffect')(function* (
+  dbPath: string,
+  requestedFloor: string,
+): Effect.fn.Return<ParsedProviderCall[] | null, Error, FileSystem.FileSystem> {
+  const fingerprint = yield* getDbFingerprint(dbPath)
+  if (!fingerprint) return null
+  const fs = yield* FileSystem.FileSystem
+  const raw = yield* Effect.uninterruptible(fs.readFileString(getCachePath(), 'utf-8')).pipe(
+    catchUnlessScanAborted(() => Effect.succeed(null)),
+  )
+  if (raw === null) return null
+  const decoded = decodeResultCache(raw)
+  if (Result.isFailure(decoded)) return null
+  const cache = decoded.success
+  if (
+    cache.dbMtimeMs !== fingerprint.mtimeMs ||
+    cache.dbSizeBytes !== fingerprint.size ||
+    cache.lookbackFloor > requestedFloor
+  ) {
+    return null
+  }
+  return cache.calls
+})
+
+export const writeCachedResultsEffect = Effect.fn('writeCachedResultsEffect')(function* (
+  dbPath: string,
+  calls: ParsedProviderCall[],
+  lookbackFloor: string,
+  suppressWrites: boolean,
+): Effect.fn.Return<void, Error, FileSystem.FileSystem> {
+  if (suppressWrites) return
+  const fs = yield* FileSystem.FileSystem
+  const fingerprint = yield* getDbFingerprint(dbPath)
+  if (!fingerprint) return
+
+  const dir = getCacheDir()
+  yield* Effect.uninterruptible(fs.makeDirectory(dir, { recursive: true })).pipe(
+    catchUnlessScanAborted(() => Effect.void),
+  )
+  const cache = {
+    version: CURSOR_CACHE_VERSION,
+    dbMtimeMs: fingerprint.mtimeMs,
+    dbSizeBytes: fingerprint.size,
+    lookbackFloor,
+    calls,
+  }
+  const encoded = yield* encodeResultCache(cache).pipe(Effect.catch(() => Effect.succeed(null)))
+  if (encoded === null) return
+  yield* writeFileAtomic(getCachePath(), JSON.stringify(encoded), { mode: 0o600 }).pipe(
+    Effect.catchCause(cause => (isRecoverableCacheFailure(cause) ? Effect.void : Effect.failCause(cause))),
+  )
+})

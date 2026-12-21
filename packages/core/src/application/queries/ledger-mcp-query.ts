@@ -1,0 +1,65 @@
+import { ledgerMcpCallsSchema, ledgerMcpScopeResultSchema } from '@watchtower/shared/schemas/ledger-mcp-results'
+import type { OverviewScope } from '@watchtower/shared/schemas/overview'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import type { SqlError } from 'effect/sql/SqlError'
+
+import { queryScopeFromSnapshotResult } from '../../analytics/projections/aggregate-calculation.js'
+import {
+  calculateLedgerMcpCalls,
+  calculateLedgerMcpScope,
+  type LedgerMcpCallsInput,
+} from '../../analytics/projections/ledger-mcp-calculation.js'
+import type { PricingCatalogue } from '../../domain/pricing/pricing-calculation.js'
+import { overviewQueryRanges } from '../../domain/sessions/overview-scope.js'
+import type { ProxyPathConfig } from '../../domain/sessions/proxy-paths.js'
+import { PricingDiagnostics } from '../../ports/pricing-diagnostics.js'
+import type { LedgerQueries } from '../../ports/repository.js'
+import { loadLedgerQuerySnapshotEffect } from './ledger-query-snapshot.js'
+
+const decodeLedgerMcpCalls = Schema.decodeUnknownEffect(ledgerMcpCallsSchema)
+
+const decodeLedgerMcpScopeResult = Schema.decodeUnknownEffect(ledgerMcpScopeResultSchema)
+
+export type LedgerMcpSnapshotInputs = {
+  readonly catalogue: PricingCatalogue
+  readonly proxyPaths: ProxyPathConfig
+}
+
+export type LedgerMcpScopeQueryInputs = LedgerMcpSnapshotInputs & { readonly scope: OverviewScope }
+export type LedgerMcpCallsQueryInputs = LedgerMcpSnapshotInputs & LedgerMcpCallsInput
+
+export const queryLedgerMcpScope = Effect.fn('queryLedgerMcpScope')(function* (
+  input: LedgerMcpScopeQueryInputs,
+): Effect.fn.Return<
+  Schema.Schema.Type<typeof ledgerMcpScopeResultSchema>,
+  SqlError | Schema.SchemaError,
+  LedgerQueries | PricingDiagnostics
+> {
+  const now = DateTime.toDateUtc(yield* DateTime.now)
+  const { range, readRange } = overviewQueryRanges(input.scope, now)
+  const snapshot = yield* loadLedgerQuerySnapshotEffect(input, readRange)
+  const scoped = queryScopeFromSnapshotResult(snapshot, { range, provider: input.scope.provider })
+  const result = calculateLedgerMcpScope(scoped.scope, input.scope, range)
+  const diagnostics = yield* PricingDiagnostics
+  yield* diagnostics.reportUnpricedModels(scoped.unpricedModels)
+  return yield* decodeLedgerMcpScopeResult(result)
+})
+
+export const queryLedgerMcpCalls = Effect.fn('queryLedgerMcpCalls')(function* (
+  input: LedgerMcpCallsQueryInputs,
+): Effect.fn.Return<
+  Schema.Schema.Type<typeof ledgerMcpCallsSchema>,
+  SqlError | Schema.SchemaError,
+  LedgerQueries | PricingDiagnostics
+> {
+  const now = DateTime.toDateUtc(yield* DateTime.now)
+  const { range, readRange } = overviewQueryRanges(input.scope, now)
+  const snapshot = yield* loadLedgerQuerySnapshotEffect(input, readRange)
+  const scoped = queryScopeFromSnapshotResult(snapshot, { range, provider: input.scope.provider })
+  const result = calculateLedgerMcpCalls(scoped.scope, input, range)
+  const diagnostics = yield* PricingDiagnostics
+  yield* diagnostics.reportUnpricedModels(scoped.unpricedModels)
+  return yield* decodeLedgerMcpCalls(result)
+})

@@ -1,0 +1,32 @@
+{
+  "name": "@watchtower/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Watchtower engine core: domain facts, ingestion policy, analytics, application queries and commands, and capability ports.",
+  "license": "MIT",
+  "exports": {
+    "./*.json": "./src/*.json",
+    "./testing/*": "./tests/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "node ../../scripts/typecheck.mjs .",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@watchtower/shared": "workspace:*",
+    "date-fns": "catalog:",
+    "effect": "catalog:",
+    "papaparse": "catalog:",
+    "picocolors": "catalog:",
+    "strip-ansi": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@types/papaparse": "catalog:",
+    "@watchtower/test-support": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

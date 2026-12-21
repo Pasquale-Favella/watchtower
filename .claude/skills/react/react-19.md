@@ -174,7 +174,7 @@ No `use(fetch(...))`, no `use(p.then(...))`, no async IIFE. A render that suspen
 Lint: none — runtime warning only.
 
 **Do not wrap `use` or child rendering in try/catch; use an Error Boundary.**
-`use` throws to suspend; a rejected promise goes to the nearest boundary. There is no Error Boundary component in `src/renderer` today; add one before adding the first suspending data read.
+`use` throws to suspend; a rejected promise goes to the nearest boundary. There is no Error Boundary component in `apps/desktop/src/renderer` today; add one before adding the first suspending data read.
 **Why:** "Suspense Exception: This is not a real error!", or a blank window.
 Lint: `react-hooks/error-boundaries` (error).
 
@@ -256,7 +256,7 @@ Only for a browser or third-party API that needs the DOM updated before it retur
 Lint: none — check by hand.
 
 **Portals move DOM, not React ancestry.**
-Context flows from the React parent and events bubble through the React tree, so an `onClick` or `onKeyDown` on an ancestor fires for clicks inside a portalled dialog. Use the shadcn/Radix primitives in `src/renderer/components/ui/` (dialog, popover, select, tooltip...) instead of raw `createPortal`; they handle focus per WAI-ARIA.
+Context flows from the React parent and events bubble through the React tree, so an `onClick` or `onKeyDown` on an ancestor fires for clicks inside a portalled dialog. Use the shadcn/Radix primitives in `apps/desktop/src/renderer/components/ui/` (dialog, popover, select, tooltip...) instead of raw `createPortal`; they handle focus per WAI-ARIA.
 **Why:** a keyboard shortcut handler on the conversation pane fires while typing in a dialog.
 Lint: none — check by hand.
 
@@ -317,7 +317,7 @@ Store hooks return immutable snapshots whose reference changes on update, plus c
 Lint: `react-hooks/incompatible-library` (warn) for known third-party offenders only.
 
 **Verify the compiler is active.**
-After `npx electron-vite build`, `out/renderer/assets/*.js` contains about 650 `react.memo_cache_sentinel` markers (none without the compiler); DevTools shows a "Memo" badge on compiled components.
+After `pnpm exec electron-vite build`, `out/renderer/assets/*.js` contains about 650 `react.memo_cache_sentinel` markers (none without the compiler); DevTools shows a "Memo" badge on compiled components.
 
 ## Sources
 
@@ -342,8 +342,8 @@ After `npx electron-vite build`, `out/renderer/assets/*.js` contains about 650 `
 - https://react.dev/blog/2025/10/01/react-19-2
 - docs/adr/0014-tanstack-router-navigation.md, docs/adr/0036-effect-renderer-composition.md
 - electron.vite.config.ts, eslint.config.mjs, package.json
-- src/renderer/features/workspace/right-panel/RightPanel.tsx, right-panel/right-panel-context.ts, right-panel/surface-registry.ts
-- src/renderer/features/workspace/prompt/attachment-preview.tsx, right-panel/FilePanel.tsx, right-panel/file-previews/ExtendedFilePreview.tsx
-- src/renderer/features/workspace/pull-requests/PullRequestDiscussion.tsx
-- src/renderer/platform/hooks/use-remote-query.ts, src/renderer/platform/atoms/rpc-query.ts, src/renderer/platform/lib/remote.ts
+- apps/desktop/src/renderer/features/workspace/right-panel/RightPanel.tsx, right-panel/right-panel-context.ts, right-panel/surface-registry.ts
+- apps/desktop/src/renderer/features/workspace/prompt/attachment-preview.tsx, right-panel/FilePanel.tsx, right-panel/file-previews/ExtendedFilePreview.tsx
+- apps/desktop/src/renderer/features/workspace/pull-requests/PullRequestDiscussion.tsx
+- apps/desktop/src/renderer/platform/hooks/use-remote-query.ts, apps/desktop/src/renderer/platform/atoms/rpc-query.ts, apps/desktop/src/renderer/platform/lib/remote.ts
 - node_modules/@effect/atom-react/dist/Hooks.d.ts (`useAtomSuspense`)

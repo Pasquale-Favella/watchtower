@@ -1,13 +1,9 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "paths": {
-      "@/*": ["./src/*"]
-    }
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"]
   },
-  "files": [],
-  "references": [
-    { "path": "./tsconfig.node.json" },
-    { "path": "./tsconfig.web.json" },
-    { "path": "./tsconfig.e2e.json" }
-  ]
+  "include": ["tests/**/*.ts", "vitest.config.ts", "vitest.shared.ts"],
+  "exclude": ["tests/lint/effect-fixtures/**/*.ts"]
 }
