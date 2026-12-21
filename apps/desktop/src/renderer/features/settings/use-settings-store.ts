@@ -14,6 +14,7 @@ import type { HarnessInstallCancelInput } from '@watchtower/shared/schemas/harne
 import type { HarnessInstanceConfig } from '@watchtower/shared/schemas/harness-settings'
 import * as Atom from 'effect/reactivity/Atom'
 import { useCallback, useContext, useEffect, useMemo } from 'react'
+import { toast } from 'sonner'
 
 import { HARNESS_SETTINGS_REQUEST, harnessSettingsSlot } from '@/renderer/features/harnesses/public'
 import { useHarnessSettingsStore } from '@/renderer/features/harnesses/public'
@@ -79,6 +80,7 @@ import {
   setCurrencyAtom,
 } from '@/renderer/platform/atoms/settings-atoms'
 import { pinWindowAtom, resultErrorMessage, useRemote } from '@/renderer/platform/hooks/use-remote-query'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { remoteData, remoteErrorMessage, remoteNonNull } from '@/renderer/platform/lib/remote'
 
 const fdaNeededAtom = Atom.make(get => get(scanStateAtom).fdaNeeded)
@@ -130,14 +132,25 @@ export function useSettingsSkillsStore() {
   }
 }
 
+const EXPORT_TOAST_ID = 'settings:export'
+
 export function useSettingsExportStore() {
+  const registry = useContext(RegistryContext)
   const machine = useAtomValue(exportMachineAtom)
+  const runExport = useAtomSet(exportNowAtom, { mode: 'promise' })
+  /** Runs the export, then raises its result (the file it wrote, or why it failed) as a toast. */
+  const exportNow = useCallback(async () => {
+    await runExport(undefined)
+    const result = selectExportMessage(registry.get(exportMachineAtom))
+    if (result === null) return
+    if (result.ok) toast.success('Export finished', { id: EXPORT_TOAST_ID, description: result.text })
+    else showErrorToast(EXPORT_TOAST_ID, "Couldn't export", result.text)
+  }, [registry, runExport])
   return {
     format: selectExportFormat(machine),
     exporting: selectExporting(machine),
-    result: selectExportMessage(machine),
     selectFormat: useAtomSet(selectExportFormatAtom),
-    exportNow: useAtomSet(exportNowAtom),
+    exportNow,
   }
 }
 

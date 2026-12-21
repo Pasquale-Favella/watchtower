@@ -17,6 +17,7 @@ import {
 import { useOverridePricingStore } from '@/renderer/features/models/public'
 import { validatePricing } from '@/renderer/features/settings/lib'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
+import { useErrorToast } from '@/renderer/platform/lib/error-toast'
 import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
@@ -47,6 +48,8 @@ export function PricingPane() {
   const [output, setOutput] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  useErrorToast('settings:pricing:set', "Couldn't save the price override", commandErrors.setOverride)
+  useErrorToast('settings:pricing:remove', "Couldn't remove the price override", commandErrors.removeOverride)
 
   // Picker candidates: existing overrides with their rates, every aliased
   // target, and the query-derived usage models not priced yet — deduped so
@@ -189,16 +192,12 @@ export function PricingPane() {
           {(error ??
             remoteErrorMessage(overrideQuery) ??
             remoteErrorMessage(aliasQuery) ??
-            remoteErrorMessage(knownModelsQuery) ??
-            commandErrors.setOverride ??
-            commandErrors.removeOverride) && (
+            remoteErrorMessage(knownModelsQuery)) && (
             <p className="text-destructive mt-2 text-[11px]">
               {error ??
                 remoteErrorMessage(overrideQuery) ??
                 remoteErrorMessage(aliasQuery) ??
-                remoteErrorMessage(knownModelsQuery) ??
-                commandErrors.setOverride ??
-                commandErrors.removeOverride}
+                remoteErrorMessage(knownModelsQuery)}
             </p>
           )}
         </Card>

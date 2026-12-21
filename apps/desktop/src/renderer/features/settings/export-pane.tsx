@@ -8,7 +8,7 @@ import { PaneHeader } from '@/renderer/features/settings/pane-parts'
 import { useSettingsExportStore } from '@/renderer/features/settings/use-settings-store'
 
 export function ExportPane() {
-  const { format, exporting, result, selectFormat, exportNow } = useSettingsExportStore()
+  const { format, exporting, selectFormat, exportNow } = useSettingsExportStore()
 
   return (
     <div className="flex max-w-md flex-col gap-3">
@@ -29,16 +29,11 @@ export function ExportPane() {
         <Separator className="my-3" />
         <div className="flex items-center justify-between gap-3">
           <span className="text-muted-foreground text-[11px]">Files are written in the selected display currency.</span>
-          <Button type="button" size="sm" disabled={exporting} onClick={() => exportNow(undefined)}>
+          <Button type="button" size="sm" disabled={exporting} onClick={() => void exportNow()}>
             <Download className="size-3.5" />
             {exporting ? 'Exporting…' : 'Export'}
           </Button>
         </div>
-        {result && (
-          <p className={result.ok ? 'text-success mt-2 text-[11px]' : 'text-destructive mt-2 text-[11px]'}>
-            {result.text}
-          </p>
-        )}
       </Card>
       <p className="text-muted-foreground text-[11px]">
         CSV packs one CSV per table (daily, activity, models, records, projects, sessions, tools, mcp, shell-commands —

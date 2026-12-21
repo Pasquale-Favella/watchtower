@@ -1,6 +1,7 @@
 import type { LedgerMcpStartupMode } from '@watchtower/shared/schemas/ledger-mcp'
 import { Check, Copy, KeyRound, RotateCcw, Server } from 'lucide-react'
 import { type JSX, useState } from 'react'
+import { toast } from 'sonner'
 
 import { DamagedLedgerPanel } from '@/renderer/components/blocks/DamagedLedgerPanel'
 import { Button } from '@/renderer/components/ui/button'
@@ -9,7 +10,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { PaneHeader } from '@/renderer/features/settings/pane-parts'
 import { useMcpCopyNotice } from '@/renderer/features/settings/use-mcp-copy-notice'
 import { useSettingsMcpStore } from '@/renderer/features/settings/use-settings-store'
+import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote'
+
+/** One toast slot for the pane's commands, so a repeated failure updates it in place. */
+const MCP_TOAST_ID = 'settings:mcp'
 
 const STARTUP_OPTIONS: Array<{ value: LedgerMcpStartupMode; label: string }> = [
   { value: 'on-demand', label: 'On demand' },
@@ -30,16 +35,15 @@ export function McpPane(): JSX.Element {
   const status = remoteData(statusQuery)
   const statusError = remoteErrorMessage(statusQuery)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const { copied, flash: flashCopied, clear: clearCopied } = useMcpCopyNotice(clearConnection)
 
   const setStartupMode = async (value: string): Promise<void> => {
     const mode = value as LedgerMcpStartupMode
     setBusy(true)
-    setError(null)
+    dismissErrorToast(MCP_TOAST_ID)
     try {
       const result = await setStartupModeCommand(mode)
-      if (!result.ok) setError(result.message)
+      if (!result.ok) showErrorToast(MCP_TOAST_ID, "Couldn't change when the MCP server starts", result.message)
     } finally {
       setBusy(false)
     }
@@ -48,7 +52,7 @@ export function McpPane(): JSX.Element {
   const copyConfig = async (): Promise<void> => {
     setBusy(true)
     clearCopied()
-    setError(null)
+    dismissErrorToast(MCP_TOAST_ID)
     try {
       const result = await getConnection(undefined)
       if (result.ok) {
@@ -56,10 +60,10 @@ export function McpPane(): JSX.Element {
           await navigator.clipboard.writeText(result.connection.config)
           flashCopied()
         } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
+          showErrorToast(MCP_TOAST_ID, "Couldn't copy the MCP config", err instanceof Error ? err.message : String(err))
         }
       } else {
-        setError(result.message)
+        showErrorToast(MCP_TOAST_ID, "Couldn't copy the MCP config", result.message)
       }
     } finally {
       clearConnection()
@@ -70,10 +74,15 @@ export function McpPane(): JSX.Element {
   const regenerateToken = async (): Promise<void> => {
     setBusy(true)
     clearCopied()
-    setError(null)
+    dismissErrorToast(MCP_TOAST_ID)
     try {
       const result = await regenerateTokenCommand(undefined)
-      if (!result.ok) setError(result.message)
+      if (result.ok)
+        toast.success('Token regenerated', {
+          id: MCP_TOAST_ID,
+          description: 'Existing MCP clients were disconnected. Copy the config again to reconnect them.',
+        })
+      else showErrorToast(MCP_TOAST_ID, "Couldn't regenerate the token", result.message)
     } finally {
       setBusy(false)
     }
@@ -154,7 +163,7 @@ export function McpPane(): JSX.Element {
             The copied config contains a local bearer token. Treat it like a password; regenerating it disconnects
             existing clients.
           </p>
-          {(error ?? statusError) && <p className="text-destructive text-[11px]">{error ?? statusError}</p>}
+          {statusError && <p className="text-destructive text-[11px]">{statusError}</p>}
         </Card>
       )}
     </div>

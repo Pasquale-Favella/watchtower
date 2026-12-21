@@ -1,6 +1,7 @@
 import type { SideChatBinding } from '@watchtower/shared/schemas/workspace-side-chats'
 import { MessagesSquare, Trash2, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { toast } from 'sonner'
 
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import {
@@ -161,7 +162,14 @@ function SideChatContent({
               aria-disabled={bringBackReason !== null}
               disabled={back.pending}
               onClick={() => {
-                if (bringBackReason === null) void back.bringBack()
+                if (bringBackReason !== null) return
+                void back.bringBack().then(receipt => {
+                  if (receipt)
+                    toast.success('Brought back', {
+                      id: `workspace:side-chat:${binding.id}:bring-back`,
+                      description: 'The main chat gets this side chat with your next message.',
+                    })
+                })
               }}
             >
               Bring back
@@ -181,11 +189,6 @@ function SideChatContent({
           <X />
         </Button>
       </header>
-      {back.receipt && !back.error && (
-        <p role="status" className="text-muted-foreground shrink-0 px-3 py-1.5 text-xs">
-          Brought back. The main chat gets this side chat with your next message.
-        </p>
-      )}
       {remoteErrorMessage(detail) && (
         <p role="alert" className="text-destructive p-3 text-sm">
           {remoteErrorMessage(detail)}

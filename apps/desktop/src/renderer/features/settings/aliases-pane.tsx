@@ -15,6 +15,7 @@ import {
 } from '@/renderer/features/models/public'
 import { useAliasPricingStore } from '@/renderer/features/models/public'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
+import { useErrorToast } from '@/renderer/platform/lib/error-toast'
 import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 
@@ -35,6 +36,8 @@ export function AliasesPane() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [busy, setBusy] = useState(false)
+  useErrorToast('settings:aliases:add', "Couldn't add the alias", commandErrors.addAlias)
+  useErrorToast('settings:aliases:remove', "Couldn't remove the alias", commandErrors.removeAlias)
 
   const aliasRows = remoteData(aliases)
   const overrideRows = remoteData(overrides)
@@ -187,17 +190,9 @@ export function AliasesPane() {
               Add
             </Button>
           </div>
-          {(remoteErrorMessage(aliases) ??
-            remoteErrorMessage(overrides) ??
-            remoteErrorMessage(knownModels) ??
-            commandErrors.addAlias ??
-            commandErrors.removeAlias) && (
+          {(remoteErrorMessage(aliases) ?? remoteErrorMessage(overrides) ?? remoteErrorMessage(knownModels)) && (
             <p className="text-destructive mt-2 text-[11px]">
-              {remoteErrorMessage(aliases) ??
-                remoteErrorMessage(overrides) ??
-                remoteErrorMessage(knownModels) ??
-                commandErrors.addAlias ??
-                commandErrors.removeAlias}
+              {remoteErrorMessage(aliases) ?? remoteErrorMessage(overrides) ?? remoteErrorMessage(knownModels)}
             </p>
           )}
         </Card>

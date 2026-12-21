@@ -7,7 +7,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
@@ -53,6 +53,11 @@ export function DelegationRow({
   const full = useDelegationRecord(expanded && delegation?.resultText ? delegation.id : null)
   const readRecord = useReadDelegation()
   const delegationId = delegation?.id
+  useErrorToast(
+    `workspace:delegation-row:${delegationId ?? tool.toolCallId}:stop`,
+    "Couldn't stop delegated task",
+    cancel.error,
+  )
   // Copy never takes the preview: when the whole result is not loaded yet, it is read now.
   const loadFullResult = async () => {
     if (!delegationId) throw new Error('The delegated task is not loaded.')
@@ -78,7 +83,6 @@ export function DelegationRow({
       loadFullResult={loadFullResult}
       onOpenChange={setExpanded}
       stopPending={delegation ? cancel.isPending(delegation.id) : false}
-      stopError={cancel.error}
       onOpen={openTask}
       onStop={item => {
         void cancel.stop(item)
@@ -97,7 +101,6 @@ export function DelegationRowView({
   loadFullResult,
   onOpenChange,
   stopPending,
-  stopError = null,
   onOpen,
   onStop,
 }: {
@@ -112,7 +115,6 @@ export function DelegationRowView({
   readonly loadFullResult?: (() => Promise<string>) | undefined
   readonly onOpenChange?: ((open: boolean) => void) | undefined
   readonly stopPending: boolean
-  readonly stopError?: string | null
   readonly onOpen: (taskId: TaskId) => void
   readonly onStop: (record: DelegationRecord) => void
 }): React.JSX.Element {
@@ -213,11 +215,6 @@ export function DelegationRowView({
           />
         </div>
       </div>
-      {stopError && (
-        <p role="alert" className="text-destructive px-2.5 pb-2">
-          {stopError}
-        </p>
-      )}
       <CollapsibleContent className="space-y-2 border-t px-2.5 py-2.5">
         {view.connection && <p className="text-muted-foreground">Connection: {view.connection}</p>}
         {view.accessMode && (

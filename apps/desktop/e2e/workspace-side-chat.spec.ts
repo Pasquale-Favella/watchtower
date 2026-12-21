@@ -84,7 +84,9 @@ test('side chats use the parent snapshot, share its checkout, and bring replies 
     await expect(bringBack).toHaveAttribute('aria-disabled', 'false')
     await bringBack.click()
     await expect(
-      side.getByText('Brought back. The main chat gets this side chat with your next message.'),
+      window
+        .locator('[data-sonner-toast]')
+        .filter({ hasText: 'The main chat gets this side chat with your next message.' }),
     ).toBeVisible()
     // Bring back is a pending transfer, so the main draft is left as it was.
     await expectPromptValue(parentPrompt, 'Keep the parent draft')

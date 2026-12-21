@@ -5,6 +5,7 @@ import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { useSettingsGeneralStore } from '@/renderer/features/settings/use-settings-store'
+import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toast'
 import { remoteData } from '@/renderer/platform/lib/remote'
 import { DEFAULT_PERIOD_OPTIONS } from '@/renderer/platform/lib/settings-constants'
 import { CADENCE_UI_OPTIONS } from '@/renderer/platform/lib/shell'
@@ -28,8 +29,9 @@ export function AnalyticsPane(): React.JSX.Element {
     settingsInfo: settingsInfoRemote,
   } = useSettingsGeneralStore()
   const [fdaDismissed, setFdaDismissed] = useState(false)
-  const [fdaError, setFdaError] = useState<string | null>(null)
   const settingsInfo = remoteData(settingsInfoRemote)
+  useErrorToast('settings:currency', "Couldn't change the display currency", currencyError)
+  useErrorToast('settings:cadence', "Couldn't change the scan cadence", cadenceError)
 
   function choosePeriod(value: string): void {
     setPreferences({ defaultPeriod: value as typeof preferences.defaultPeriod })
@@ -53,15 +55,17 @@ export function AnalyticsPane(): React.JSX.Element {
               type="button"
               className="text-brand-text mt-1.5 inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium"
               onClick={() => {
-                setFdaError(null)
                 void openSystemSettings(undefined).catch(error =>
-                  setFdaError(error instanceof Error ? error.message : String(error)),
+                  showErrorToast(
+                    'settings:open-system-settings',
+                    "Couldn't open System Settings",
+                    error instanceof Error ? error.message : String(error),
+                  ),
                 )
               }}
             >
               Open System Settings <ExternalLink className="size-3" />
             </button>
-            {fdaError && <p className="text-destructive mt-1 text-[10.5px]">{fdaError}</p>}
           </div>
           <button
             type="button"
@@ -117,11 +121,6 @@ export function AnalyticsPane(): React.JSX.Element {
               Reset to USD
             </Button>
           </div>
-          {currencyError && (
-            <p role="alert" className="text-destructive text-[11px]">
-              {currencyError}
-            </p>
-          )}
           {currency.code !== 'USD' && currency.updatedAt && (
             <p className="text-muted-foreground text-[10.5px]">
               Rate fetched{' '}
@@ -186,11 +185,6 @@ export function AnalyticsPane(): React.JSX.Element {
               ))}
             </SelectContent>
           </Select>
-          {cadenceError && (
-            <p role="alert" className="text-destructive text-[11px]">
-              {cadenceError}
-            </p>
-          )}
         </div>
       </div>
 
