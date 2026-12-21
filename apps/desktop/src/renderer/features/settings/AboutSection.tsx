@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Switch } from '@/renderer/components/ui/switch'
+import { useAction } from '@/renderer/features/settings/harness-pane-hooks'
 import { useAutomaticUpdateChecksStore } from '@/renderer/features/settings/use-settings-store'
 import { releasePageUrl, REPO_URL } from '@/renderer/features/updates/public'
 import { useSettingsUpdatesStore } from '@/renderer/features/updates/public'
@@ -10,9 +11,11 @@ import { formatAppLastChecked, releaseNotesView } from '@/renderer/features/upda
 import { ReleaseNotesDialog } from '@/renderer/features/updates/public'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
-import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast'
 
-const AUTOMATIC_CHECKS_TOAST_ID = 'settings:automatic-update-checks'
+const AUTOMATIC_CHECKS_FAILURE = {
+  id: 'settings:automatic-update-checks',
+  title: "Couldn't change automatic update checks",
+}
 
 const AUTOMATIC_CHECKS_HELP =
   'Checks at launch and every 4 hours. Downloads and installs always need your click; coding agent CLIs are checked with your own package managers.'
@@ -20,24 +23,8 @@ const AUTOMATIC_CHECKS_HELP =
 /** Settings > About: the "Automatically check for updates" switch (ADR 0048). */
 function AutomaticChecksSwitch(): React.JSX.Element {
   const { enabled, loadError, setEnabled } = useAutomaticUpdateChecksStore()
-  const [pending, setPending] = useState(false)
-
-  const change = async (next: boolean) => {
-    setPending(true)
-    dismissErrorToast(AUTOMATIC_CHECKS_TOAST_ID)
-    try {
-      const result = await setEnabled(next)
-      if (!result.ok)
-        showErrorToast(AUTOMATIC_CHECKS_TOAST_ID, "Couldn't change automatic update checks", result.message)
-    } catch {
-      showErrorToast(
-        AUTOMATIC_CHECKS_TOAST_ID,
-        "Couldn't change automatic update checks",
-        'The change could not be saved.',
-      )
-    }
-    setPending(false)
-  }
+  const { pending, run } = useAction(AUTOMATIC_CHECKS_FAILURE)
+  const change = (next: boolean) => void run(() => setEnabled(next))
 
   return (
     <div className="mt-3 flex items-start justify-between gap-3">
@@ -60,7 +47,7 @@ function AutomaticChecksSwitch(): React.JSX.Element {
         aria-describedby="automatic-update-checks-help"
         checked={enabled ?? true}
         disabled={enabled === null || pending}
-        onCheckedChange={next => void change(next)}
+        onCheckedChange={change}
       />
     </div>
   )

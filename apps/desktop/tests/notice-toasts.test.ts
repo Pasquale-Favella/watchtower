@@ -4,7 +4,7 @@ const sonner = vi.hoisted(() => ({ error: vi.fn(), dismiss: vi.fn() }))
 vi.mock('sonner', () => ({ toast: sonner }))
 
 import { harnessUpdateToastId } from '@/renderer/features/updates/use-update-toasts.js'
-import { reportCommandResult, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { reportCommand, reportCommandResult, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 beforeEach(() => {
   sonner.error.mockReset()
@@ -42,6 +42,26 @@ describe('reportCommandResult', () => {
     expect(reportCommandResult('settings:aliases:add', "Couldn't add the alias", { ok: true })).toBe(true)
     expect(sonner.dismiss).toHaveBeenCalledWith('settings:aliases:add')
     expect(sonner.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('reportCommand', () => {
+  it('reports an interrupted command as a failure instead of leaving the rejection unhandled', async () => {
+    await expect(
+      reportCommand(
+        'settings:pricing:set',
+        "Couldn't save the price override",
+        Promise.reject(new Error('interrupted')),
+      ),
+    ).resolves.toBe(false)
+    expect(sonner.error.mock.calls[0]?.[1]).toMatchObject({ id: 'settings:pricing:set' })
+  })
+
+  it('resolves the outcome of a finished command', async () => {
+    await expect(
+      reportCommand('settings:aliases:add', "Couldn't add the alias", Promise.resolve({ ok: true })),
+    ).resolves.toBe(true)
+    expect(sonner.dismiss).toHaveBeenCalledWith('settings:aliases:add')
   })
 })
 

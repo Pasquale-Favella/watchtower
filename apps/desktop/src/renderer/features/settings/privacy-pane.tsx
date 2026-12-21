@@ -1,5 +1,4 @@
 import { Database, KeyRound, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
 import { toast } from 'sonner'
 
 import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
@@ -17,23 +16,17 @@ const CLEAR_TOAST_ID = 'settings:clear-data'
  * store's location and size, and a clear-data action. No telemetry toggle —
  * there is no telemetry. */
 export function PrivacyPane() {
-  const [clearing, setClearing] = useState(false)
-  const { info: infoRemote, clearData } = useSettingsPrivacyStore()
+  const { info: infoRemote, clearData, clearing } = useSettingsPrivacyStore()
   const info = remoteData(infoRemote)
 
   const clear = async (): Promise<void> => {
-    setClearing(true)
-    try {
-      const result = await clearData(undefined)
-      if (result.ok)
-        toast.success('Data cleared', {
-          id: CLEAR_TOAST_ID,
-          description: 'Scanned reports were removed. Your config is kept.',
-        })
-      else showErrorToast(CLEAR_TOAST_ID, "Couldn't clear data", result.message)
-    } finally {
-      setClearing(false)
-    }
+    const result = await clearData(undefined).catch(() => ({ ok: false, message: 'The data could not be cleared.' }))
+    if (result.ok)
+      toast.success('Data cleared', {
+        id: CLEAR_TOAST_ID,
+        description: 'Scanned reports were removed. Your config is kept.',
+      })
+    else showErrorToast(CLEAR_TOAST_ID, "Couldn't clear data", result.message)
   }
 
   return (

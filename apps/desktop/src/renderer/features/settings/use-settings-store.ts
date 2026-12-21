@@ -162,6 +162,7 @@ export function useSettingsPrivacyStore() {
   return {
     info: useRemote(settingsInfoSlot, SETTINGS_INFO_REQUEST),
     clearData: useAtomSet(clearDataAtom, { mode: 'promise' }),
+    clearing: useAtomValue(clearDataAtom).waiting,
   }
 }
 
@@ -202,6 +203,9 @@ export function useSettingsMcpStore() {
     pinWindowAtom(registry, setMcpStartupModeAtom)
     pinWindowAtom(registry, regenerateMcpTokenAtom)
   }, [registry])
+  const startupChange = useAtomValue(setMcpStartupModeAtom)
+  const connectionRead = useAtomValue(getMcpConnectionAtom)
+  const tokenChange = useAtomValue(regenerateMcpTokenAtom)
   const resetConnection = useAtomSet(getMcpConnectionAtom)
   const clearConnection = useCallback(() => resetConnection(Atom.Reset), [resetConnection])
   return {
@@ -210,6 +214,7 @@ export function useSettingsMcpStore() {
     getConnection: useAtomSet(getMcpConnectionAtom, { mode: 'promise' }),
     clearConnection,
     regenerateToken: useAtomSet(regenerateMcpTokenAtom, { mode: 'promise' }),
+    busy: startupChange.waiting || connectionRead.waiting || tokenChange.waiting,
   }
 }
 

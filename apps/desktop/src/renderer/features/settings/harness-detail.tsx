@@ -262,6 +262,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
       />
 
       <HarnessEnvironmentSection
+        instanceId={instanceId}
         harnessName={item.displayName}
         saved={settings?.environment}
         encryptionAvailable={encryptionAvailable}

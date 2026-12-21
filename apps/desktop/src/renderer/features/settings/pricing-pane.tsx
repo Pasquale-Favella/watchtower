@@ -17,11 +17,8 @@ import {
 import { useOverridePricingStore } from '@/renderer/features/models/public'
 import { validatePricing } from '@/renderer/features/settings/lib'
 import { ConfirmRemove, PaneHeader } from '@/renderer/features/settings/pane-parts'
-import { reportCommandResult } from '@/renderer/platform/lib/error-toast'
 import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
-
-const SET_OVERRIDE_TOAST_ID = 'settings:pricing:set'
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
 
@@ -37,6 +34,7 @@ export function PricingPane() {
     knownModels: knownModelsQuery,
     setOverride,
     removeOverride,
+    saving,
     unpriced,
   } = useOverridePricingStore()
   const { currency } = useCurrencyFormatter()
@@ -48,7 +46,6 @@ export function PricingPane() {
   const [input, setInput] = useState('')
   const [output, setOutput] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
 
   // Picker candidates: existing overrides with their rates, every aliased
   // target, and the query-derived usage models not priced yet — deduped so
@@ -91,20 +88,15 @@ export function PricingPane() {
       return
     }
     setError(null)
-    setBusy(true)
-    try {
-      const result = await setOverride({
-        model: pricing.model,
-        inputPricePerMillion: pricing.inputPricePerMillion,
-        outputPricePerMillion: pricing.outputPricePerMillion,
-      })
-      if (reportCommandResult(SET_OVERRIDE_TOAST_ID, "Couldn't save the price override", result)) {
-        setModel('')
-        setInput('')
-        setOutput('')
-      }
-    } finally {
-      setBusy(false)
+    const saved = await setOverride({
+      model: pricing.model,
+      inputPricePerMillion: pricing.inputPricePerMillion,
+      outputPricePerMillion: pricing.outputPricePerMillion,
+    })
+    if (saved) {
+      setModel('')
+      setInput('')
+      setOutput('')
     }
   }
 
@@ -143,15 +135,7 @@ export function PricingPane() {
                   <ConfirmRemove
                     label="Remove"
                     prompt="Remove?"
-                    onConfirm={() =>
-                      void removeOverride(override.model).then(result =>
-                        reportCommandResult(
-                          `settings:pricing:remove:${override.model}`,
-                          "Couldn't remove the price override",
-                          result,
-                        ),
-                      )
-                    }
+                    onConfirm={() => void removeOverride(override.model)}
                   />
                 </li>
               ))}
@@ -189,7 +173,7 @@ export function PricingPane() {
                 type="button"
                 size="sm"
                 className="shrink-0"
-                disabled={busy || !model.trim() || !input.trim() || !output.trim()}
+                disabled={saving || !model.trim() || !input.trim() || !output.trim()}
                 onClick={() => void add()}
               >
                 Add

@@ -101,7 +101,7 @@ function AddProjectPalette() {
     try {
       const receipt = await operation()
       selectProject(receipt.project.id)
-      dialog.showNotice(
+      dialog.confirmAdded(
         receipt.reused ? `Using the existing Project "${receipt.project.name}".` : `Added "${receipt.project.name}".`,
       )
       dialog.close()

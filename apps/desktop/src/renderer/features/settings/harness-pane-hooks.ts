@@ -17,9 +17,10 @@ export interface ActionFailureToast {
 const FALLBACK_FAILURE = 'The change could not be saved.'
 
 /**
- * Runs async commands and keeps their pending flag (true while any is in flight) and the latest error. Given a
- * `failureToast`, a failure is also raised as an error toast, and a new attempt closes the previous one: use it for
- * actions whose result is not tied to a field, so the message stays visible after a popover or a pane closes.
+ * Runs async commands and keeps their pending flag (true while any is in flight). A failure goes to one place: the
+ * `error` field, for a form that shows it beside its fields, or, given a `failureToast`, an error toast (a new
+ * attempt closes the previous one) for actions whose result is not tied to a field, so it stays visible after a
+ * popover or a pane closes.
  */
 export function useAction(failureToast?: ActionFailureToast): {
   readonly pending: boolean
@@ -35,8 +36,8 @@ export function useAction(failureToast?: ActionFailureToast): {
   const run = useCallback(
     async (command: () => Promise<ActionOutcome>) => {
       const fail = (message: string) => {
-        setError(message)
         if (toastId !== undefined && toastTitle !== undefined) showErrorToast(toastId, toastTitle, message)
+        else setError(message)
       }
       inFlight.current += 1
       setPending(true)

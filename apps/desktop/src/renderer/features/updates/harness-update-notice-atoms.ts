@@ -2,23 +2,26 @@ import type { HarnessKind } from '@watchtower/shared/schemas/harness-settings'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
-export interface HarnessPillState {
+export interface HarnessUpdateNoticeState {
   /** Results that finished before this time (ms since epoch) are stale and stay hidden. */
   readonly visibleAfter: number
   readonly dismissedKeys: ReadonlySet<string>
 }
 
-/** Per-window pill state: starts at renderer launch so earlier results never reappear. */
-export const harnessPillStateAtom = Atom.keepAlive(
-  Atom.make<HarnessPillState>({ visibleAfter: Date.now(), dismissedKeys: new Set<string>() }),
+/** Per-window Harness update notice state: starts at renderer launch so earlier results never reappear. */
+export const harnessUpdateNoticeStateAtom = Atom.keepAlive(
+  Atom.make<HarnessUpdateNoticeState>({ visibleAfter: Date.now(), dismissedKeys: new Set<string>() }),
 )
 
-export const dismissHarnessPillAtom = Atom.writable(
-  get => get(harnessPillStateAtom),
+export const dismissHarnessUpdateNoticeAtom = Atom.writable(
+  get => get(harnessUpdateNoticeStateAtom),
   (context, keys: readonly string[]) => {
     if (keys.length === 0) return
-    const current = context.get(harnessPillStateAtom)
-    context.set(harnessPillStateAtom, { ...current, dismissedKeys: new Set([...current.dismissedKeys, ...keys]) })
+    const current = context.get(harnessUpdateNoticeStateAtom)
+    context.set(harnessUpdateNoticeStateAtom, {
+      ...current,
+      dismissedKeys: new Set([...current.dismissedKeys, ...keys]),
+    })
   },
 )
 

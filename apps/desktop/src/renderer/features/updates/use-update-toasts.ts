@@ -2,9 +2,9 @@ import type { HarnessKind } from '@watchtower/shared/schemas/harness-settings'
 import { useEffect, useEffectEvent, useRef } from 'react'
 import { type ExternalToast, toast } from 'sonner'
 
-import type { HarnessPillTone } from '@/renderer/features/updates/harness-update-pill'
+import type { HarnessUpdateNoticeTone } from '@/renderer/features/updates/harness-update-notice'
 import { restartNoticeText } from '@/renderer/features/updates/update-everything'
-import { useHarnessUpdatePillStore, useUpdateRestartStore } from '@/renderer/features/updates/use-updates-store'
+import { useHarnessUpdateNoticeStore, useUpdateRestartStore } from '@/renderer/features/updates/use-updates-store'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 
 /** The restart countdown's own toaster: one toast, never stacked behind other notices (see renderer-root). */
@@ -20,7 +20,7 @@ export function harnessUpdateToastId(generation: number): string {
   return `harness-update-status:${generation}`
 }
 
-const SHOW_BY_TONE: Record<HarnessPillTone, (title: string, options: ExternalToast) => string | number> = {
+const SHOW_BY_TONE: Record<HarnessUpdateNoticeTone, (title: string, options: ExternalToast) => string | number> = {
   loading: toast.loading,
   success: toast.success,
   warning: toast.warning,
@@ -33,7 +33,7 @@ const SHOW_BY_TONE: Record<HarnessPillTone, (title: string, options: ExternalToa
  * and only the toast still showing that view records it: a toast replaced or closed by the view itself does not.
  */
 export function useHarnessUpdateToast(): void {
-  const { view, dismiss, openProviders } = useHarnessUpdatePillStore()
+  const { view, dismiss, openProviders } = useHarnessUpdateNoticeStore()
   // Set by the unmount cleanup: the toast it closes there was not seen by the user, so it records nothing.
   const closingOnUnmount = useRef(false)
   // Bumped when a result is seen, so the next result does not reuse the id of a toast still leaving the screen.

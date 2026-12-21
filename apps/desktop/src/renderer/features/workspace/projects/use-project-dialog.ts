@@ -15,8 +15,8 @@ export function useWorkspaceProjectDialog() {
     open: () => setOpen(true),
     close: () => setOpen(false),
     /** Confirms a finished Add project with a success toast (the sidebar keeps no notice line of its own). */
-    showNotice: (value: string) => {
-      toast.success(value, { id: PROJECT_ADDED_TOAST_ID })
+    confirmAdded: (message: string) => {
+      toast.success(message, { id: PROJECT_ADDED_TOAST_ID })
     },
   }
 }

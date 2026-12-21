@@ -5,30 +5,30 @@ import { nameOf } from '@/renderer/features/updates/update-everything'
 
 import { describeUpdateState, isUpdateInFlight } from './harness-updates'
 
-export type HarnessPillTone = 'loading' | 'success' | 'warning' | 'error'
+export type HarnessUpdateNoticeTone = 'loading' | 'success' | 'warning' | 'error'
 
-export interface HarnessPillView {
+export interface HarnessUpdateNoticeView {
   /** Changes whenever the notice's content does, so the toast is raised again for a new result. */
   readonly key: string
-  readonly tone: HarnessPillTone
+  readonly tone: HarnessUpdateNoticeTone
   readonly title: string
   readonly description: string
   /** The Harness Settings > Providers opens on from the notice's Open Providers action. */
   readonly kind: HarnessKind
   readonly dismissible: boolean
-  /** Dismiss keys recorded when the pill goes away; empty while an update is still running. */
+  /** Dismiss keys recorded when the notice is seen; empty while an update is still running. */
   readonly dismissKeys: readonly string[]
   /** Success results leave on their own after this many milliseconds. */
   readonly dismissAfterMs: number | null
 }
 
-export interface HarnessPillOptions {
+export interface HarnessUpdateNoticeOptions {
   /** Only results that finished at or after this time (ms since epoch) are shown: hides stale results. */
   readonly visibleAfter: number
   readonly dismissedKeys: ReadonlySet<string>
 }
 
-export const PILL_SUCCESS_VISIBLE_MS = 6000
+export const NOTICE_SUCCESS_VISIBLE_MS = 6000
 
 type Names = Partial<Record<HarnessKind, string>>
 
@@ -40,7 +40,7 @@ const finishedMs = (row: HarnessMaintenanceRow): number => {
 /** Instance rows carry their own display name; older rows fall back to the driver's name. */
 const rowName = (row: HarnessMaintenanceRow, names: Names): string => row.displayName ?? nameOf(row.driver, names)
 
-export function pillDismissKey(row: HarnessMaintenanceRow): string {
+export function noticeDismissKey(row: HarnessMaintenanceRow): string {
   const state = row.updateState
   return `${state?.status}:${row.driver}:${state?.finishedAt ?? 'pending'}`
 }
@@ -63,11 +63,11 @@ function newestFirst(rows: readonly HarnessMaintenanceRow[]): HarnessMaintenance
  * The Harness update notice, raised as a toast: progress while a Harness update is queued or running, then the newest
  * result that finished since the app launched (or the last dismissal) and has not been dismissed.
  */
-export function resolveHarnessPill(
+export function resolveHarnessUpdateNotice(
   rows: readonly HarnessMaintenanceRow[] | null,
   names: Names,
-  options: HarnessPillOptions,
-): HarnessPillView | null {
+  options: HarnessUpdateNoticeOptions,
+): HarnessUpdateNoticeView | null {
   if (rows === null) return null
 
   const active = rows.filter(row => isUpdateInFlight(row.updateState))
@@ -101,7 +101,7 @@ export function resolveHarnessPill(
     if (state?.status !== 'failed' && state?.status !== 'succeeded' && state?.status !== 'unchanged') return false
     const finished = finishedMs(row)
     return (
-      !Number.isNaN(finished) && finished >= options.visibleAfter && !options.dismissedKeys.has(pillDismissKey(row))
+      !Number.isNaN(finished) && finished >= options.visibleAfter && !options.dismissedKeys.has(noticeDismissKey(row))
     )
   })
 
@@ -111,14 +111,14 @@ export function resolveHarnessPill(
   )
   const succeeded = newestFirst(recent.filter(row => row.updateState?.status === 'succeeded'))
 
-  const candidates: { view: HarnessPillView; newest: number }[] = []
+  const candidates: { view: HarnessUpdateNoticeView; newest: number }[] = []
   const failedFirst = failed[0]
   if (failedFirst) {
     const failedNames = failed.map(row => rowName(row, names))
     candidates.push({
       newest: finishedMs(failedFirst),
       view: {
-        key: `error:${failed.map(pillDismissKey).toSorted().join('|')}`,
+        key: `error:${failed.map(noticeDismissKey).toSorted().join('|')}`,
         tone: 'error',
         title:
           failed.length === 1
@@ -130,7 +130,7 @@ export function resolveHarnessPill(
             : `${nameList(failedNames)} failed to update. Open Providers for details.`,
         kind: failedFirst.driver,
         dismissible: true,
-        dismissKeys: failed.map(pillDismissKey),
+        dismissKeys: failed.map(noticeDismissKey),
         dismissAfterMs: null,
       },
     })
@@ -142,7 +142,7 @@ export function resolveHarnessPill(
     candidates.push({
       newest: finishedMs(staleFirst),
       view: {
-        key: `warning:${stale.map(pillDismissKey).toSorted().join('|')}`,
+        key: `warning:${stale.map(noticeDismissKey).toSorted().join('|')}`,
         tone: 'warning',
         title:
           stale.length === 1
@@ -151,7 +151,7 @@ export function resolveHarnessPill(
         description: `${nameList(staleNames)} still appears outdated. Open Providers for details.`,
         kind: staleFirst.driver,
         dismissible: true,
-        dismissKeys: stale.map(pillDismissKey),
+        dismissKeys: stale.map(noticeDismissKey),
         dismissAfterMs: null,
       },
     })
@@ -164,7 +164,7 @@ export function resolveHarnessPill(
     candidates.push({
       newest: finishedMs(succeededFirst),
       view: {
-        key: `success:${succeeded.map(pillDismissKey).toSorted().join('|')}`,
+        key: `success:${succeeded.map(noticeDismissKey).toSorted().join('|')}`,
         tone: 'success',
         title:
           succeeded.length === 1
@@ -176,8 +176,8 @@ export function resolveHarnessPill(
             : `${nameList(doneNames)} are up to date.`,
         kind: succeededFirst.driver,
         dismissible: false,
-        dismissKeys: succeeded.map(pillDismissKey),
-        dismissAfterMs: PILL_SUCCESS_VISIBLE_MS,
+        dismissKeys: succeeded.map(noticeDismissKey),
+        dismissAfterMs: NOTICE_SUCCESS_VISIBLE_MS,
       },
     })
   }

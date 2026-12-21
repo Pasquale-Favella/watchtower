@@ -30,6 +30,21 @@ export function showErrorToast(
  * failure an earlier attempt left there. Use it instead of mirroring a command's stored error, which would be raised
  * again by every view that mounts over it.
  */
+/** Runs a command and reports it with `reportCommandResult`; a rejection (the command was interrupted) is a failure. */
+export async function reportCommand(
+  id: string,
+  title: string,
+  command: Promise<{ readonly ok: boolean; readonly message?: string | undefined }>,
+): Promise<boolean> {
+  let result: { readonly ok: boolean; readonly message?: string | undefined }
+  try {
+    result = await command
+  } catch {
+    result = { ok: false, message: 'The change could not be saved.' }
+  }
+  return reportCommandResult(id, title, result)
+}
+
 export function reportCommandResult(
   id: string,
   title: string,

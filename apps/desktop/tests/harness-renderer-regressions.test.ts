@@ -24,7 +24,7 @@ import {
   WRITE_TARGET_MISSING_MESSAGE,
   WRITE_TIMEOUT_MESSAGE,
 } from '@/renderer/features/settings/harness-pane-hooks.js'
-import { consumeProvidersFocus, providersFocusAtom } from '@/renderer/features/updates/harness-pill-atoms.js'
+import { consumeProvidersFocus, providersFocusAtom } from '@/renderer/features/updates/harness-update-notice-atoms.js'
 import { summarizeHarnessUpdates } from '@/renderer/features/updates/update-everything.js'
 import { createFavoriteToggler } from '@/renderer/features/workspace/model-picker/harness-preferences-hooks.js'
 import { runIsolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'

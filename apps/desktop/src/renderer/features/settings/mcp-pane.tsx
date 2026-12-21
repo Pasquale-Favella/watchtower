@@ -1,6 +1,6 @@
 import type { LedgerMcpStartupMode } from '@watchtower/shared/schemas/ledger-mcp'
 import { Check, Copy, KeyRound, RotateCcw, Server } from 'lucide-react'
-import { type JSX, useState } from 'react'
+import type { JSX } from 'react'
 import { toast } from 'sonner'
 
 import { DamagedLedgerPanel } from '@/renderer/components/blocks/DamagedLedgerPanel'
@@ -15,6 +15,8 @@ import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/rende
 
 /** One toast slot for the pane's commands, so a repeated failure updates it in place. */
 const MCP_TOAST_ID = 'settings:mcp'
+/** A command that was interrupted before it answered. */
+const FAILED = { ok: false, message: 'The MCP server did not answer.' } as const
 
 const STARTUP_OPTIONS: Array<{ value: LedgerMcpStartupMode; label: string }> = [
   { value: 'on-demand', label: 'On demand' },
@@ -31,30 +33,24 @@ export function McpPane(): JSX.Element {
     getConnection,
     clearConnection,
     regenerateToken: regenerateTokenCommand,
+    busy,
   } = useSettingsMcpStore()
   const status = remoteData(statusQuery)
   const statusError = remoteErrorMessage(statusQuery)
-  const [busy, setBusy] = useState(false)
   const { copied, flash: flashCopied, clear: clearCopied } = useMcpCopyNotice(clearConnection)
 
   const setStartupMode = async (value: string): Promise<void> => {
     const mode = value as LedgerMcpStartupMode
-    setBusy(true)
     dismissErrorToast(MCP_TOAST_ID)
-    try {
-      const result = await setStartupModeCommand(mode)
-      if (!result.ok) showErrorToast(MCP_TOAST_ID, "Couldn't change when the MCP server starts", result.message)
-    } finally {
-      setBusy(false)
-    }
+    const result = await setStartupModeCommand(mode).catch(() => FAILED)
+    if (!result.ok) showErrorToast(MCP_TOAST_ID, "Couldn't change when the MCP server starts", result.message)
   }
 
   const copyConfig = async (): Promise<void> => {
-    setBusy(true)
     clearCopied()
     dismissErrorToast(MCP_TOAST_ID)
     try {
-      const result = await getConnection(undefined)
+      const result = await getConnection(undefined).catch(() => FAILED)
       if (result.ok) {
         try {
           await navigator.clipboard.writeText(result.connection.config)
@@ -67,25 +63,19 @@ export function McpPane(): JSX.Element {
       }
     } finally {
       clearConnection()
-      setBusy(false)
     }
   }
 
   const regenerateToken = async (): Promise<void> => {
-    setBusy(true)
     clearCopied()
     dismissErrorToast(MCP_TOAST_ID)
-    try {
-      const result = await regenerateTokenCommand(undefined)
-      if (result.ok)
-        toast.success('Token regenerated', {
-          id: MCP_TOAST_ID,
-          description: 'Existing MCP clients were disconnected. Copy the config again to reconnect them.',
-        })
-      else showErrorToast(MCP_TOAST_ID, "Couldn't regenerate the token", result.message)
-    } finally {
-      setBusy(false)
-    }
+    const result = await regenerateTokenCommand(undefined).catch(() => FAILED)
+    if (result.ok)
+      toast.success('Token regenerated', {
+        id: MCP_TOAST_ID,
+        description: 'Existing MCP clients were disconnected. Copy the config again to reconnect them.',
+      })
+    else showErrorToast(MCP_TOAST_ID, "Couldn't regenerate the token", result.message)
   }
 
   return (
