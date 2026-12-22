@@ -91,7 +91,7 @@ export const installProbeRpc = (
       Effect.runFork(Fiber.interrupt(fiber))
     }
   }
-  const dispose = registerElectronRpc({
+  const registration = registerElectronRpc({
     ipcMain,
     resolveRole: ({ webContents, frame, url }) => {
       roleResolutionAttempts += 1
@@ -101,10 +101,10 @@ export const installProbeRpc = (
       roleResolutionRejects += 1
       return undefined
     },
-    onConnection: (port, role, webContents) => serverLayer(role, port, webContents),
   })
+  registration.serve({ onConnection: (port, role, webContents) => serverLayer(role, port, webContents) })
   return {
-    dispose,
+    dispose: registration.dispose,
     diagnostics: () => ({
       acceptedConnections,
       activeConnections,

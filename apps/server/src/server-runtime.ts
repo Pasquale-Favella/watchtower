@@ -50,6 +50,7 @@ import { TerminalRpcError } from '@watchtower/shared/rpc/terminal'
 import { pullRequestRpcMessages, WorkspacePullRequestRpcError } from '@watchtower/shared/rpc/workspace-pull-requests'
 import type { WorkspaceCheckout } from '@watchtower/shared/schemas/workspace'
 import * as Context from 'effect/Context'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
@@ -110,6 +111,9 @@ import {
 } from './workspace/registered-checkouts.js'
 import { ensureScratchProject } from './workspace/scratch-project.js'
 import { WorktreeCheckouts } from './workspace/worktree-checkouts.js'
+
+/** Agent processes the app starts on its own wait this long, so they do not compete with the first window. */
+const AGENT_WARM_UP_DELAY = Duration.seconds(5)
 
 export interface ServerRuntimeOptions {
   readonly bootstrap: ServerBootstrap
@@ -283,7 +287,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
               Effect.mapError(error => new InvalidDriverStateError({ operation: 'submit', cause: error })),
             ),
           filename: join(dataDir, 'workspace.db'),
-          prewarmConnections: true,
+          prewarmDelay: AGENT_WARM_UP_DELAY,
           workerPath: join(__dirname, 'workspace-worker.js'),
           runtimeExecutable: process.execPath,
           // Leave headroom inside the shell's quit ceiling for the worker and ledger drain.
@@ -499,6 +503,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
       ).pipe(Layer.provide(secretCipherLayer)),
       acpRegistryUserDataDir: dataDir,
       harnessUserDataDir: dataDir,
+      firstHarnessProbeDelay: AGENT_WARM_UP_DELAY,
       harnessLaunchers: harnessLaunchersLayer({
         antigravity: makeAntigravityLauncher({ userData: dataDir }),
       }),

@@ -50,9 +50,26 @@ have to be invented, only moved off Electron IPC.
    a new port. Windows get no endpoint meanwhile and retry; the shell subscribes again to the update setting and
    publishes its update status again. A server that reported `Fatal`, or a replacement that does not start, ends the
    app with a message instead of being retried.
+9. **The window opens first.** The shell registers its RPC endpoint and creates the application window before it launches
+   the server, so the page loads while the server starts. A window's connect request is held, not refused, until the
+   first generation is attached; the preload's 10 s timeout bounds the wait, and only then does the window report a lost
+   connection and retry. After that first generation a request is answered at once, with or without an endpoint. The
+   tray, the orb and hide-on-close start with the first generation and take over a window that is already on screen.
+   Until then a second launch focuses the window (or opens it again), closing it leaves the app starting, and the app
+   then stays in the tray or quits as the user's preference says. A quit interrupts the start and stops the server. A
+   server that cannot start shows its message over the window and ends the app.
+10. **Agents warm up after the first screen.** The agent processes the server starts on its own, the connection
+    inspections and the first harness probes, wait 5 s. Whatever the user asks for in that time (a model picker, a Run,
+    a provider refresh) starts at once.
+11. **Libraries read at startup are bundled.** The MCP and ACP SDKs, `yaml`, `adm-zip` and `electron-updater` are part
+    of the bundles, because reading them as separate files delayed the first window. They stay in the manifests'
+    `dependencies`, so the packaged app still carries their packages and licences. Native modules, the Claude Agent
+    SDK and the ACP agents, which run as their own processes, stay external.
 
 ## Consequences
 
+- The window can be on screen while the server is not running. The splash covers that time.
+- The provider status in Settings reads as checking for the first seconds after a launch.
 - An engine crash no longer takes down windows: they reconnect to the restarted server. Work that was running in it
   (agent runs, terminals) ends with it.
 - The engine can run headless (`pnpm server`) and be reached by any client holding a token.

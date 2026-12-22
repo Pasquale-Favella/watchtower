@@ -121,7 +121,7 @@ vi.mock('../src/platform/electron/main/shell-preferences.js', async () => {
 })
 
 const runtimes: Array<ManagedRuntime.ManagedRuntime<BackgroundShell | TestClock.TestClock, never>> = []
-async function startShell() {
+async function startShell({ shownFirst = false }: { readonly shownFirst?: boolean } = {}) {
   const runtime = ManagedRuntime.make(
     backgroundShellLayer({
       preloadPath: '/preload.js',
@@ -135,8 +135,9 @@ async function startShell() {
   runtimes.push(runtime)
   const shell = await runtime.runPromise(BackgroundShell)
   const main = new BrowserWindow()
+  if (shownFirst) main.show()
   shell.attachMainWindow(main)
-  main.show()
+  if (!shownFirst) main.show()
   const advance = (milliseconds: number) => runtime.runPromise(TestClock.adjust(milliseconds))
   return { runtime, shell, main, advance }
 }
@@ -209,6 +210,14 @@ describe('main-scoped background shell', () => {
     expect(orb.listenerCount('ready-to-show')).toBe(0)
     expect(orb.isDestroyed()).toBe(true)
     expect(surfaces.windows[2].isDestroyed()).toBe(true)
+  })
+
+  it('floats the orb for a window that was on screen before the shell attached', async () => {
+    const { shell, main, advance } = await startShell({ shownFirst: true })
+    main.close()
+    await advance(150)
+    expect(shell.keepsRunning()).toBe(true)
+    expect(surfaces.windows[1]?.isVisible()).toBe(true)
   })
 
   it('retains a first-close explanation when data arrives after the main window returned', async () => {

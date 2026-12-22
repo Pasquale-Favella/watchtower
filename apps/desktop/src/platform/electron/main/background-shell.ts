@@ -98,7 +98,7 @@ export interface BackgroundShellOptions {
 }
 
 export interface BackgroundShellHandle {
-  /** Wires hide-on-close and orb visibility to a freshly created main window. */
+  /** Wires hide-on-close and orb visibility to a main window, new or already on screen. */
   attachMainWindow: (win: BrowserWindow) => void
   /** Brings the full app back (creating the window if needed), optionally on a section. */
   showMainWindow: (section?: Section) => void
@@ -727,6 +727,8 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
         win.removeListener('closed', onClosed)
         for (const change of ['hide', 'minimize', 'restore'] as const) win.removeListener(change as 'hide', onChange)
       })
+      // The app's first window opens before this shell exists and may have been on screen already.
+      if (win.isVisible() || win.isMinimized()) onShow()
     },
     showMainWindow,
     command,

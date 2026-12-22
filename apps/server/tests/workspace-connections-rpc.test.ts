@@ -19,6 +19,7 @@ import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Schema from 'effect/Schema'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
+import * as TestClock from 'effect/testing/TestClock'
 import { describe, expect, it } from 'vitest'
 
 import { workspaceHandlers } from '../src/rpc/workspace-handlers.js'
@@ -227,7 +228,7 @@ describe('workspace connection catalog RPC', () => {
     ).toThrow()
   })
 
-  it('shares one inspection per connection, inspects again on refresh, and prewarms when asked', async () => {
+  it('shares one inspection per connection, inspects again on refresh, and prewarms after its delay', async () => {
     const fixture = makeInspectionRegistry(() => Effect.void)
     const runtime = ManagedRuntime.make(
       Layer.mergeAll(
@@ -239,9 +240,10 @@ describe('workspace connection catalog RPC', () => {
           },
           loadConnectionCatalog: () => Effect.succeed({ connections: [harnessConnection], rows }),
           loadDrivers: () => Effect.succeed(fixture.registry),
-          prewarmConnections: true,
+          prewarmDelay: '5 seconds',
         }),
         NodeServices.layer,
+        TestClock.layer(),
       ),
     )
     try {
@@ -249,7 +251,12 @@ describe('workspace connection catalog RPC', () => {
         Effect.gen(function* () {
           const connections = yield* WorkspaceConnections
           yield* connections.prewarm
+          yield* TestClock.adjust('4 seconds')
+          expect(fixture.counts().connects).toBe(0)
+          // An inspection asked for inside the delay runs at once, and the prewarm then shares it.
           const warmed = yield* connections.inspect(rows[0]!.connectionId)
+          expect(fixture.counts().connects).toBe(1)
+          yield* TestClock.adjust('1 second')
           yield* connections.inspect(rows[0]!.connectionId)
           expect(warmed.connectionId).toBe(rows[0]!.connectionId)
           expect(fixture.counts().connects).toBe(1)

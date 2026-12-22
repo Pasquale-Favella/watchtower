@@ -56,7 +56,11 @@ import { trackLiveWorkers } from '@/platform/electron/main/exit-watchdog.js'
 import { NetworkCostLive } from '@/platform/electron/main/network-cost.js'
 import { acquireBrowserMcp, BrowserToolError } from '@/platform/electron/main/preview/browser-mcp.js'
 import { WorkspacePreviews, workspacePreviewWindow } from '@/platform/electron/main/preview/electron-preview.js'
-import { registerElectronRpc, type RpcWindowRole } from '@/platform/electron/main/rpc/electron.js'
+import {
+  type ElectronRpcRegistration,
+  registerElectronRpc,
+  type RpcWindowRole,
+} from '@/platform/electron/main/rpc/electron.js'
 import { shellHandlers } from '@/platform/electron/main/rpc/shell-handlers.js'
 import { updatesHandlers } from '@/platform/electron/main/rpc/updates-handlers.js'
 import { workspacePreviewHandlers } from '@/platform/electron/main/rpc/workspace-preview-handlers.js'
@@ -82,9 +86,11 @@ const liveWorkers = trackLiveWorkers()
 const rendererRoles = new WeakMap<Electron.WebContents, RpcWindowRole>()
 /** The shell's launch settings (dev renderer URL, AppImage path, server entry), read once. */
 const desktop = loadDesktopConfig()
-/** Tray + floating orb + hide-on-close (set once the app is ready). */
+/** Tray + floating orb + hide-on-close; null until the server serves, while the window is already open. */
 let backgroundShell: BackgroundShellHandle | null = null
-let disposeRendererRpc: (() => void) | undefined
+/** The latest application window. */
+let mainWindow: BrowserWindow | undefined
+let rendererRpc: ElectronRpcRegistration | undefined
 let quitting = false
 
 /** The server's graceful stop (drain, shutdown request, exit): its own close budget plus headroom, inside the quit
@@ -98,7 +104,9 @@ const RENDERER_RPC_DRAIN_MS = 1_500
 // never contend for this lock.
 const hasInstanceLock = app.requestSingleInstanceLock()
 if (!hasInstanceLock) app.quit()
-app.on('second-instance', () => backgroundShell?.showMainWindow())
+app.on('second-instance', showMainWindow)
+// macOS dock click: bring the (possibly hidden) window back.
+app.on('activate', showMainWindow)
 // Renderers never open their own windows; external links go through the http(s)-only shell RPC.
 app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -109,7 +117,7 @@ app.on('web-contents-created', (_event, contents) => {
 const devIcon = join(__dirname, '../../build/icon.png')
 
 function createWindow(): BrowserWindow {
-  const mainWindow = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1280,
     height: 820,
     show: false,
@@ -123,16 +131,28 @@ function createWindow(): BrowserWindow {
     },
   })
 
-  rendererRoles.set(mainWindow.webContents, 'app')
-  mainWindow.on('ready-to-show', () => mainWindow.show())
-  backgroundShell?.attachMainWindow(mainWindow)
+  mainWindow = window
+  rendererRoles.set(window.webContents, 'app')
+  window.on('ready-to-show', () => window.show())
+  backgroundShell?.attachMainWindow(window)
 
   if (desktop.rendererUrl) {
-    mainWindow.loadURL(desktop.rendererUrl)
+    window.loadURL(desktop.rendererUrl)
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    window.loadFile(join(__dirname, '../renderer/index.html'))
   }
-  return mainWindow
+  return window
+}
+
+/** Brings the application window back, also while the app still starts and has no background shell. */
+function showMainWindow(): void {
+  if (backgroundShell) backgroundShell.showMainWindow()
+  else if (mainWindow?.isDestroyed()) {
+    if (!quitting) createWindow()
+  } else if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+  }
 }
 
 const generateToken = (): string => randomBytes(32).toString('base64url')
@@ -359,6 +379,16 @@ app.whenReady().then(async () => {
   } catch {
     /* logging must never break boot */
   }
+  // The window opens first and loads while the server starts; its connect request is held until `serve` below.
+  rendererRpc = registerElectronRpc({
+    ipcMain,
+    resolveRole: ({ webContents, url }) => {
+      const role = rendererRoles.get(webContents)
+      if (!role) return undefined
+      return new URL(url).href === expectedRendererUrl(role) ? role : undefined
+    },
+  })
+  createWindow()
   const tokens = { app: generateToken(), panel: generateToken(), beacon: generateToken(), host: generateToken() }
   const runtime = makeDesktopRuntime({
     version: 1,
@@ -372,7 +402,11 @@ app.whenReady().then(async () => {
   })
   desktopRuntime = runtime
   // Building the runtime launches the server and attaches the shell to it.
-  const started = await runtime.runPromiseExit(Effect.all([ServerSupervisor, RendererRpcFibers, WorkspacePreviews]))
+  const started = await runtime.runPromiseExit(
+    Effect.all([ServerSupervisor, RendererRpcFibers, WorkspacePreviews, BackgroundShell]),
+  )
+  // A quit during startup closed the runtime.
+  if (quitting) return
   if (Exit.isFailure(started)) {
     safeLogOperationalEvent('error', 'boot.error', {
       code: logCodeFor(Cause.squash(started.cause), 'server-start-failed'),
@@ -380,17 +414,14 @@ app.whenReady().then(async () => {
     fatal('Watchtower', serverStartFailure(started.cause))
     return
   }
-  const [server, fibers, previewService] = started.value
+  const [server, fibers, previewService, shell] = started.value
+  backgroundShell = shell
+  if (mainWindow && !mainWindow.isDestroyed()) shell.attachMainWindow(mainWindow)
+  else allWindowsClosed()
   runtime.runFork(watchServer(server))
   const previews = previewService.manager
-  disposeRendererRpc = registerElectronRpc({
-    ipcMain,
-    resolveRole: ({ webContents, url }) => {
-      const role = rendererRoles.get(webContents)
-      if (!role) return undefined
-      return new URL(url).href === expectedRendererUrl(role) ? role : undefined
-    },
-    // Undefined while the server starts or restarts: the window retries, and reaches the new port.
+  rendererRpc.serve({
+    // Undefined while the server restarts: the window retries, and reaches the new port.
     serverEndpoint: role => {
       if (quitting) return undefined
       const serving = runtime.runSync(server.current)
@@ -427,20 +458,16 @@ app.whenReady().then(async () => {
       return () => fiber.interruptUnsafe()
     },
   })
-  backgroundShell = await runtime.runPromise(BackgroundShell)
   safeLogOperationalEvent('info', 'shell.ready', {})
-  createWindow()
-
-  // macOS dock click: bring the (possibly hidden) window back.
-  app.on('activate', () => backgroundShell?.showMainWindow())
 })
 
-app.on('window-all-closed', () => {
+function allWindowsClosed(): void {
   // Living in the tray: with no window left (the orb disabled) the app keeps running until the user quits from the
-  // tray.
-  if (backgroundShell?.keepsRunning()) return
+  // tray. Without a background shell the app still starts; it asks again once the user's preference is loaded.
+  if (!backgroundShell || backgroundShell.keepsRunning()) return
   if (process.platform !== 'darwin') app.quit()
-})
+}
+app.on('window-all-closed', allWindowsClosed)
 
 function showUpdateInstallError(): void {
   dialog.showErrorBox(
@@ -459,9 +486,10 @@ const quitCoordinator = createQuitCoordinator({
   },
   cleanup: async () => {
     quitting = true
-    disposeRendererRpc?.()
+    rendererRpc?.dispose()
     const runtime = desktopRuntime
-    if (runtime) {
+    // Before the background shell exists nothing is served yet, and running an Effect would wait for the whole start.
+    if (runtime && backgroundShell) {
       await runtime.runPromise(Effect.flatMap(WorkspacePreviews, previews => previews.dispose)).catch(() => {})
       await settleWithin(
         runtime.runPromise(Effect.flatMap(RendererRpcFibers, fibers => fibers.interruptAll)),

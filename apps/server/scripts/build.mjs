@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Bundles the Watchtower server (ADR 0060): the process entry, its worker threads and the stdio MCP
-// bridges. Workspace packages and Effect are bundled; the runtime dependencies the package lists stay external and
-// load from node_modules, as the shell's packaged app ships them.
+// bridges. Workspace packages, Effect and the libraries in `bundledLibraries` are bundled; the other runtime
+// dependencies the package lists stay external and load from node_modules, as the shell's packaged app ships them.
 import { readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,7 +10,10 @@ import { build } from 'esbuild'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const bundled = name => name === 'effect' || name.startsWith('@effect/')
+/** Pure JavaScript the server loads as it starts: reading it as many small files from node_modules delays the first
+ *  window. Native modules and the packages that start their own processes stay external. */
+const bundledLibraries = new Set(['@agentclientprotocol/sdk', '@modelcontextprotocol/sdk', 'adm-zip', 'yaml'])
+const bundled = name => name === 'effect' || name.startsWith('@effect/') || bundledLibraries.has(name)
 const external = [
   ...Object.keys(pkg.dependencies ?? {})
     .filter(name => !bundled(name))

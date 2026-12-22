@@ -8,6 +8,11 @@ data pipeline: it discovers and parses tool session files, maintains the
 session cache, and writes per-file changes to the local SQLite ledger. Views
 derive their results from that ledger at query time.
 
+At launch the shell opens the application window, then starts the server. The
+window's connection is held until the server is attached. The agent processes
+the server starts on its own (connection inspections, harness probes) wait 5
+more seconds; anything the user asks for starts at once.
+
 ## Engine and interface boundaries
 
 Watchtower uses the source structure defined in

@@ -62,6 +62,7 @@ import type { HarnessInstallState } from '@watchtower/shared/schemas/harness-ins
 import type { HarnessMaintenanceRows } from '@watchtower/shared/schemas/harness-maintenance'
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Context from 'effect/Context'
+import type * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import type * as HttpClient from 'effect/http/HttpClient'
@@ -125,6 +126,8 @@ export interface MainRuntimeOptions {
   /** Where the managed Antigravity runtime and sign-in state live (Electron userData). Production passes it;
    *  composition tests fall back to a folder under the OS temp directory. */
   readonly harnessUserDataDir?: string
+  /** Holds back the first automatic harness probes (`HarnessSnapshotOptions.firstProbeDelay`); not at all by default. */
+  readonly firstHarnessProbeDelay?: Duration.Input
   /** Observes Harness Maintenance rows, also published as `HarnessMaintenanceChanged` on {@link LifecycleEvents}. */
   readonly onHarnessMaintenanceChange?: (rows: HarnessMaintenanceRows) => void
   /** Observes Managed Runtime install states, also published as `HarnessInstallChanged` (ADR 0049). */
@@ -266,6 +269,7 @@ export function makeMainLive(
           lifecycle.publishUnsafe({ _tag: 'HarnessesChanged', rows })
           options.onHarnessChange?.(rows)
         },
+        ...(options.firstHarnessProbeDelay === undefined ? {} : { firstProbeDelay: options.firstHarnessProbeDelay }),
         ...(overrides.readPath || !overrides.configProvider
           ? { readPath: overrides.readPath ?? executablePathEnv }
           : {}),

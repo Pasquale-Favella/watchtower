@@ -34,6 +34,7 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as Deferred from 'effect/Deferred'
+import type * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
@@ -98,8 +99,9 @@ export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
   readonly closeDeadlineMs?: number
   readonly connectionInspectionDeadlineMs?: number
   readonly connectionCleanupDeadlineMs?: number
-  /** Inspect every detected connection once the app starts. Off by default so tests stay deterministic. */
-  readonly prewarmConnections?: boolean
+  /** Inspect every detected connection this long after the app asks for it. Never when absent, so tests stay
+   *  deterministic. */
+  readonly prewarmDelay?: Duration.Input
 }
 
 /** How long a successful connection inspection is reused before it is inspected again. */
@@ -170,8 +172,8 @@ export class WorkspaceConnections extends Context.Service<
       connectionId: string,
       request?: { readonly refresh?: boolean },
     ) => Effect.Effect<WorkspaceConnectionInspection, ConnectionFailure, ChildProcessSpawner.ChildProcessSpawner>
-    /** Starts inspecting every connection in the background, so model choices are ready when a picker opens. A no-op
-     *  unless the host was built with `prewarmConnections`. */
+    /** Inspects every connection in the background after `prewarmDelay`, so model choices are ready when a picker
+     *  opens; a picker opened earlier inspects its own connection at once. A no-op without `prewarmDelay`. */
     readonly prewarm: Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner>
   }
 >()('watchtower/server/WorkspaceConnections') {}
@@ -942,9 +944,15 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             reInspect: reInspectConnections,
             inspect: inspectConnection,
             observedInspections: Effect.sync(() => [...observedInspections.values()]),
-            prewarm: options.prewarmConnections
-              ? reInspectConnections.pipe(Effect.ignore, Effect.forkIn(appScope), Effect.asVoid)
-              : Effect.void,
+            prewarm:
+              options.prewarmDelay === undefined
+                ? Effect.void
+                : reInspectConnections.pipe(
+                    Effect.ignore,
+                    Effect.delay(options.prewarmDelay),
+                    Effect.forkIn(appScope),
+                    Effect.asVoid,
+                  ),
           }),
         ),
         Context.add(WorkspacePromptCatalogs, WorkspacePromptCatalogs.of({ discover: discoverPromptCatalog })),

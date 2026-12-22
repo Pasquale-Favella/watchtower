@@ -55,7 +55,8 @@ it('takes every external version from the workspace catalog and every internal p
 it('packages every runtime library the server bundle leaves external (ADR 0060)', () => {
   const manifestOf = (directory: string) => manifests.find(entry => entry.directory === directory)?.manifest ?? {}
   // apps/server/scripts/build.mjs bundles Effect and the workspace packages; electron-builder packages only the
-  // desktop manifest's dependencies, so every other server dependency must be one of them.
+  // desktop manifest's dependencies, so every other server dependency must be one of them. That includes the libraries
+  // the script bundles to start faster: the package carries their licence.
   const desktop = manifestOf('apps/desktop').dependencies ?? {}
   const missing = Object.keys(manifestOf('apps/server').dependencies ?? {}).filter(
     name => !(name === 'effect' || name.startsWith('@effect/') || name.startsWith('@watchtower/') || name in desktop),

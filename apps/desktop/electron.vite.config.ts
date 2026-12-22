@@ -22,10 +22,19 @@ function watchtowerServer(): Plugin {
 export default defineConfig({
   main: {
     resolve: { alias: sourceAlias },
-    // Bundle the aligned Effect packages together. Loading their module graph
-    // from node_modules delays renderer boot, especially while the worker starts.
+    // Bundle the aligned Effect packages together, and the pure JavaScript
+    // libraries the shell loads as it starts. Loading their module graphs from
+    // node_modules delays the first window.
     plugins: [
-      externalizeDepsPlugin({ exclude: ['effect', '@effect/platform-node', '@effect/sql-sqlite-node'] }),
+      externalizeDepsPlugin({
+        exclude: [
+          'effect',
+          '@effect/platform-node',
+          '@effect/sql-sqlite-node',
+          '@modelcontextprotocol/sdk',
+          'electron-updater'
+        ]
+      }),
       watchtowerServer()
     ],
     build: {

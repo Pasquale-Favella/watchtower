@@ -4,6 +4,7 @@ import * as Config from 'effect/Config'
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Context from 'effect/Context'
 import * as Deferred from 'effect/Deferred'
+import type * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as FiberHandle from 'effect/FiberHandle'
 import * as Layer from 'effect/Layer'
@@ -46,6 +47,8 @@ export interface HarnessSnapshotOptions {
   readonly onChange: (rows: CoachHarnessRow[]) => void
   readonly readPath?: () => string | undefined
   readonly concurrency?: number
+  /** Holds back the first probe batch, which starts agent processes, while the app starts. A refresh never waits. */
+  readonly firstProbeDelay?: Duration.Input
   readonly counters?: HarnessSnapshotCounters
 }
 
@@ -121,6 +124,7 @@ function makeHarnessSnapshot(options: HarnessSnapshotOptions) {
         )
     let detected = false
     let stopped = false
+    let probeDelay = options.firstProbeDelay
     let lastPath: string | undefined
     let flight: Deferred.Deferred<CoachHarnessRow[], unknown> | null = null
 
@@ -187,7 +191,10 @@ function makeHarnessSnapshot(options: HarnessSnapshotOptions) {
         const probes = infos
           .filter(info => !info.unavailable)
           .map(info => probe.probe(info).pipe(Effect.flatMap(result => settle(info, result))))
-        yield* FiberHandle.run(probeHandle, Effect.all(probes, { concurrency }).pipe(Effect.asVoid))
+        const batch = Effect.all(probes, { concurrency }).pipe(Effect.asVoid)
+        const delay = probeDelay
+        probeDelay = undefined
+        yield* FiberHandle.run(probeHandle, delay === undefined ? batch : Effect.delay(batch, delay))
         return rows()
       }).pipe(
         Effect.exit,
@@ -222,11 +229,13 @@ function makeHarnessSnapshot(options: HarnessSnapshotOptions) {
       current: () => Effect.sync(rows),
       list: () => requestDetection(false),
       refresh: options =>
-        Effect.suspend(() =>
-          options?.afterInFlight && flight
+        Effect.suspend(() => {
+          // Also for a refresh that joins the automatic detection in flight.
+          probeDelay = undefined
+          return options?.afterInFlight && flight
             ? Deferred.await(flight).pipe(Effect.ignore, Effect.andThen(requestDetection(true)))
-            : requestDetection(true),
-        ),
+            : requestDetection(true)
+        }),
       get: instanceId =>
         requestDetection(false).pipe(Effect.flatMap(() => Effect.sync(() => instances.get(instanceId)))),
       reportAuth: (instanceId, status) =>
