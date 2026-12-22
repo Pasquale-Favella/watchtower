@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { DeliveryEvidence } from '../src/renderer/features/optimize/DeliveryOutcomes.js'
+import { findingPrompt } from '../src/renderer/features/optimize/lib.js'
 import { FindingRow, OptimizeFindings } from '../src/renderer/features/optimize/OptimizeFindings.js'
 import { OptimizeSummary } from '../src/renderer/features/optimize/OptimizeSummary.js'
 
@@ -130,6 +131,15 @@ describe('Optimize evidence presentation', () => {
     expect(markup).toContain('Copy suggestion')
     expect(markup).toContain('Open supporting session sess-0')
     expect(markup).not.toMatch(/estimated avoidable cost|potential savings|tokens saved/i)
+    expect(markup).not.toContain('Open in new chat')
+
+    const setup = { ...finding, findingClass: 'setup' as const }
+    expect(renderToStaticMarkup(createElement(FindingRow, { finding: setup, defaultExpanded: true }))).toContain(
+      'Open in new chat',
+    )
+    expect(findingPrompt(setup)).toBe(
+      'Context-heavy review\n\nReview context needs.\n\nReview the relevant context first.',
+    )
   })
 
   it('summarises findings, spend, coverage and setup health at a glance', () => {

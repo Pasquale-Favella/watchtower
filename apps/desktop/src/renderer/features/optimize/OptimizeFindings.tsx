@@ -1,7 +1,8 @@
-import type { OptimizeFinding, WasteAction } from '@watchtower/shared/schemas/optimize'
+import type { OptimizeFinding } from '@watchtower/shared/schemas/optimize'
 import { useState } from 'react'
 
-import { impactDot, trendLabel } from '@/renderer/features/optimize/lib'
+import { findingPrompt, fixText, impactDot, trendLabel } from '@/renderer/features/optimize/lib'
+import { useNewChatHandoff } from '@/renderer/features/workspace/public'
 import { formatCompact } from '@/renderer/platform/lib/models'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 import { cn } from '@/renderer/platform/lib/utils'
@@ -16,10 +17,6 @@ const GROUPS = [
   { value: 'habit', label: 'Habits', description: 'Patterns to consider when starting or continuing work.' },
   { value: 'information', label: 'For review', description: 'These costs may be justified by the work.' },
 ] as const
-
-function fixText(fix: WasteAction): string {
-  return fix.type === 'file-content' ? fix.content : fix.text
-}
 
 function quantityLabel(finding: OptimizeFinding): string {
   const prefix = finding.basis === 'modeled' ? 'Modeled ' : 'Observed '
@@ -75,6 +72,7 @@ function FindingEvidence({ finding }: FindingProps): React.JSX.Element {
 
 function FixBlock({ finding }: FindingProps): React.JSX.Element {
   const [copied, setCopied] = useState(false)
+  const openInNewChat = useNewChatHandoff()
   const text = fixText(finding.fix)
 
   async function copyFix(): Promise<void> {
@@ -95,6 +93,15 @@ function FixBlock({ finding }: FindingProps): React.JSX.Element {
             <span className="text-muted-foreground font-mono text-[10px]">{finding.fix.path}</span>
           )}
         </div>
+        {finding.findingClass === 'setup' && (
+          <button
+            type="button"
+            onClick={() => openInNewChat(findingPrompt(finding))}
+            className="border-border bg-card text-muted-foreground hover:text-foreground shrink-0 rounded-md border px-2 py-[3px] text-[10.5px]"
+          >
+            Open in new chat
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void copyFix()}

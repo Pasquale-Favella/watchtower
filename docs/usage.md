@@ -192,7 +192,9 @@ Waste groups findings into setup recommendations, habits, and information
 for review. Each finding distinguishes observed counts from modeled quantities,
 states its assumptions, and links to supporting sessions where available.
 Expanding a finding also shows a copyable suggestion. Copying one does not
-mark it applied or effective, and Watchtower does not edit setup files.
+mark it applied or effective, and Watchtower does not edit setup files. A setup
+finding can also open in a new Workspace chat: its explanation and suggestion
+are added to the draft, and nothing is sent until you submit it.
 Associated spend shows those sessions' scoped cost. It does not establish
 recoverable savings, so unsupported savings totals stay unavailable.
 

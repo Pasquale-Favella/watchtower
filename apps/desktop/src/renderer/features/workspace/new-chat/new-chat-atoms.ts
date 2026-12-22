@@ -79,6 +79,15 @@ export const updateNewChatDraftAtom = Atom.writable(
   (context, text: string) => context.set(dispatchNewChatDraftAtom, { type: 'edit', text, now: Date.now() }),
 )
 
+export const appendNewChatDraftAtom = Atom.writable(
+  get => get(newChatDraftAtom),
+  (context, addition: string) => {
+    const draft = context.get(newChatDraftAtom)
+    if (draft.endsWith(addition)) return
+    context.set(updateNewChatDraftAtom, draft ? `${draft}\n\n${addition}` : addition)
+  },
+)
+
 export const clearConversationDraftIfUnchangedAtom = Atom.writable(
   get => get(workspaceDraftsAtom),
   (context, input: { readonly conversationId: ConversationId; readonly expectedText: string }) => {

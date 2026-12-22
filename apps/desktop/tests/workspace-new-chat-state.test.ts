@@ -3,6 +3,7 @@ import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { describe, expect, it } from 'vitest'
 
 import {
+  appendNewChatDraftAtom,
   clearNewChatDraftIfUnchangedAtom,
   newChatDraftAtom,
   updateNewChatDraftAtom,
@@ -35,6 +36,18 @@ describe('new chat state', () => {
       expect(registry.get(newChatDraftAtom)).toBe('A new objective')
       registry.set(clearNewChatDraftIfUnchangedAtom, 'A new objective')
       expect(registry.get(newChatDraftAtom)).toBe('')
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it('adds a handed-over prompt below unsent text, once', () => {
+    const registry = AtomRegistry.make()
+    try {
+      registry.set(updateNewChatDraftAtom, 'Unsent text')
+      registry.set(appendNewChatDraftAtom, 'Review the unused skills')
+      registry.set(appendNewChatDraftAtom, 'Review the unused skills')
+      expect(registry.get(newChatDraftAtom)).toBe('Unsent text\n\nReview the unused skills')
     } finally {
       registry.dispose()
     }
