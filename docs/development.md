@@ -85,24 +85,24 @@ Run them from the repository root; the app's own scripts are reachable with
 `pnpm --filter watchtower-desktop <script>`, and any package's with
 `pnpm --filter <name> <script>`.
 
-| Command                                              | What it does                                                                                           |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `pnpm dev`                                           | Run the app in development (electron-vite)                                                             |
-| `pnpm build`                                         | Compile main, preload, renderer and server bundles into `apps/desktop/out`                             |
+| Command                                              | What it does                                                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`                                           | Run the app in development (electron-vite)                                                                  |
+| `pnpm build`                                         | Compile main, preload, renderer and server bundles into `apps/desktop/out`                                  |
 | `pnpm server`                                        | Run a built server alone: `pnpm server -- --data-dir <dir>` (after `pnpm --filter watchtower-server build`) |
-| `pnpm preview`                                       | Preview a built app                                                                                    |
-| `pnpm typecheck`                                     | Type-check every TypeScript project of the workspace with TypeScript 7 (`scripts/typecheck.mjs`)       |
-| `pnpm lint:effect`                                   | Run Effect diagnostics for every package and app project, then check positive/negative fixtures        |
-| `pnpm test`                                          | Run Vitest over every workspace project (`packages/*`, `apps/*` and the root tooling tests)            |
-| `pnpm test:e2e`                                      | Build the bundles, then run the Playwright Electron smoke (`apps/desktop/e2e`)                         |
-| `pnpm lint`                                          | ESLint v9 flat gate (`eslint.config.mjs`) — blocking in CI (`test.yml`)                                |
-| `pnpm lint:fix`                                      | Autofix what ESLint can (import order), report the rest                                                |
-| `pnpm format`                                        | Rewrite everything with Prettier (`.prettierrc.json`)                                                  |
-| `pnpm format:check`                                  | Check formatting with Prettier; blocking in CI                                                         |
-| `pnpm package`                                       | Build + package for the platform you are on (NSIS on Windows, DMG/zip on macOS, AppImage/deb on Linux) |
-| `pnpm package:win` / `package:mac` / `package:linux` | Build + package a specific platform (macOS must be built on macOS)                                     |
-| `pnpm icons`                                         | Regenerate `apps/desktop/build/icon.png` from `assets/watchtower-logo.svg`                             |
-| `pnpm pricing:bundle`                                | Regenerate the bundled LiteLLM pricing snapshot of `@watchtower/infrastructure`                        |
+| `pnpm preview`                                       | Preview a built app                                                                                         |
+| `pnpm typecheck`                                     | Type-check every TypeScript project of the workspace with TypeScript 7 (`scripts/typecheck.mjs`)            |
+| `pnpm lint:effect`                                   | Run Effect diagnostics for every package and app project, then check positive/negative fixtures             |
+| `pnpm test`                                          | Run Vitest over every workspace project (`packages/*`, `apps/*` and the root tooling tests)                 |
+| `pnpm test:e2e`                                      | Build the bundles, then run the Playwright Electron smoke (`apps/desktop/e2e`)                              |
+| `pnpm lint`                                          | ESLint v9 flat gate (`eslint.config.mjs`) — blocking in CI (`test.yml`)                                     |
+| `pnpm lint:fix`                                      | Autofix what ESLint can (import order), report the rest                                                     |
+| `pnpm format`                                        | Rewrite everything with Prettier (`.prettierrc.json`)                                                       |
+| `pnpm format:check`                                  | Check formatting with Prettier; blocking in CI                                                              |
+| `pnpm package`                                       | Build + package for the platform you are on (NSIS on Windows, DMG/zip on macOS, AppImage/deb on Linux)      |
+| `pnpm package:win` / `package:mac` / `package:linux` | Build + package a specific platform (macOS must be built on macOS)                                          |
+| `pnpm icons`                                         | Regenerate `apps/desktop/build/icon.png` from `assets/watchtower-logo.svg`                                  |
+| `pnpm pricing:bundle`                                | Regenerate the bundled LiteLLM pricing snapshot of `@watchtower/infrastructure`                             |
 
 Vitest runs one project per workspace package; `pnpm test --project core` (or
 `infrastructure`, `shared`, `test-support`, `desktop`, `tooling`) narrows a run to one.

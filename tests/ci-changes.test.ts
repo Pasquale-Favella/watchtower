@@ -59,6 +59,8 @@ describe('CI change selection', () => {
     'apps/desktop/e2e/app.ts',
     'packages/shared/src/schemas/overview.ts',
     'packages/core/src/ports/process.ts',
+    'apps/server/src/server.ts',
+    'apps/server/scripts/build.mjs',
     'packages/infrastructure/src/pricing/data/pricing-fallback.json',
   ])('verifies the Linux application directory for runtime change %s without building installers', file => {
     expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'linux' })

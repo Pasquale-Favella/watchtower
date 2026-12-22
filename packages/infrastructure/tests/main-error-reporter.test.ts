@@ -1,7 +1,4 @@
-import {
-  operationalLogLoggerLayerWithSink,
-  type OperationalLogSink,
-} from '../src/logging/operational-log.js'
+import { operationalLogLoggerLayerWithSink, type OperationalLogSink } from '../src/logging/operational-log.js'
 import { named, RpcInstrumentation } from '@watchtower/shared/rpc/instrumentation'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'

@@ -51,7 +51,7 @@ function resolveExecutablePath(options) {
 function ledgerMcpProxyEntry(resourcesPath) {
   const archive = path.join(resourcesPath, 'app.asar')
   assert.ok(fs.statSync(archive).isFile(), `Packaged ASAR archive does not exist: ${archive}`)
-  return path.join(archive, 'out', 'main', 'ledger-mcp-proxy.js')
+  return path.join(archive, 'out', 'server', 'ledger-mcp-proxy.js')
 }
 
 async function checkMcp(executablePath, entryPath, url, token) {

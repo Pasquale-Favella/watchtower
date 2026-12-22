@@ -35,8 +35,8 @@ function classifyChanges(files) {
     installers ||
     dependencies ||
     files.some(file =>
-      // Engine packages ship inside the app; test-support and the packages' tests do not.
-      /^(?:packages\/(?:shared|core|infrastructure)\/src\/|apps\/desktop\/(?:src|e2e)\/|apps\/desktop\/(?:electron\.vite|playwright)\.config\.ts$)/.test(
+      // The server and the engine packages ship inside the app; test-support and the packages' tests do not.
+      /^(?:packages\/(?:shared|core|infrastructure)\/src\/|apps\/server\/(?:src|scripts)\/|apps\/desktop\/(?:src|e2e)\/|apps\/desktop\/(?:electron\.vite|playwright)\.config\.ts$)/.test(
         file,
       ),
     )
