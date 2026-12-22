@@ -22,6 +22,13 @@ const STATUS_SLOT_CLASS =
 /** Keeps the text clear of the visible actions, so it truncates instead of sliding underneath. */
 const ACTIONS_CLEARANCE_CLASS = 'group-hover/task:pr-14 group-has-[:focus-visible]/task:pr-14 pointer-coarse:pr-14'
 
+/** One line has little room: what waits for the user is named, running work is told by the mascot alone. */
+const SLIM_STATUS_LABELS: Partial<Record<SidebarTaskMood, string>> = {
+  approval: 'Approval',
+  question: 'Question',
+  alert: 'Check',
+}
+
 interface SidebarTaskRowContentProps {
   readonly slim: boolean
   readonly title: string
@@ -39,18 +46,21 @@ interface SidebarTaskRowContentProps {
 }
 
 function StatusSlot({
+  slim = false,
   mood,
   tone,
   statusLabel,
   elapsedTime,
-}: Pick<SidebarTaskRowContentProps, 'mood' | 'tone' | 'statusLabel' | 'elapsedTime'>) {
-  if (mood && tone && statusLabel)
+}: Pick<SidebarTaskRowContentProps, 'mood' | 'tone' | 'statusLabel' | 'elapsedTime'> & { readonly slim?: boolean }) {
+  if (mood && tone && statusLabel) {
+    const text = slim ? SLIM_STATUS_LABELS[mood] : statusLabel
     return (
       <span aria-hidden="true" className={cn(STATUS_SLOT_CLASS, 'max-w-[60%] font-medium', SIDEBAR_TONE_CLASSES[tone])}>
         <WatchtowerMascot mood={mood} className="size-4 shrink-0" />
-        <span className="truncate">{statusLabel}</span>
+        {text && <span className="truncate">{text}</span>}
       </span>
     )
+  }
   return (
     <span aria-hidden="true" className={cn(STATUS_SLOT_CLASS, 'text-sidebar-muted-foreground')}>
       {elapsedTime}
@@ -81,7 +91,7 @@ export function SidebarTaskRowContent({
           className="opacity-60 grayscale transition group-hover/task:opacity-100 group-hover/task:grayscale-0"
         />
         <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
-        <StatusSlot mood={null} tone={null} statusLabel={null} elapsedTime={elapsedTime} />
+        <StatusSlot slim mood={mood} tone={tone} statusLabel={statusLabel} elapsedTime={elapsedTime} />
       </span>
     )
 

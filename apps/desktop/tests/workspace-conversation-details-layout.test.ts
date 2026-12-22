@@ -4,8 +4,8 @@ import { resolveConversationDetailsLayout } from '../src/renderer/features/works
 
 describe('conversation details placement', () => {
   it('requires enough width for the card, chat clearance and a usable conversation', () => {
-    expect(resolveConversationDetailsLayout(995, 800)).toBe('popover')
-    expect(resolveConversationDetailsLayout(996, 800)).toBe('inline')
+    expect(resolveConversationDetailsLayout(975, 800)).toBe('popover')
+    expect(resolveConversationDetailsLayout(976, 800)).toBe('inline')
     expect(resolveConversationDetailsLayout(1600, 800)).toBe('inline')
   })
 

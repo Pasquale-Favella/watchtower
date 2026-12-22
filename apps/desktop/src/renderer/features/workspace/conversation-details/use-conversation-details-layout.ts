@@ -8,7 +8,7 @@ export const CONVERSATION_DETAILS_WIDTH = 280
 export const CONVERSATION_DETAILS_GAP = 12
 /** Between the card and the conversation content. */
 export const CONVERSATION_DETAILS_CLEARANCE = 32
-const MIN_CONVERSATION_WIDTH = 640
+const MIN_CONVERSATION_WIDTH = 620
 const CONVERSATION_PADDING = 32
 const MIN_CARD_HEIGHT = 160
 

@@ -10,6 +10,7 @@ import { Onboarding } from '@/renderer/features/shell/Onboarding'
 import { SidebarToggleShortcut } from '@/renderer/features/shell/SidebarToggleShortcut'
 import { Splash } from '@/renderer/features/shell/splash/Splash'
 import { useShellStore } from '@/renderer/features/shell/use-shell-store'
+import { useSidebarWidth } from '@/renderer/features/shell/use-sidebar-width'
 import { useSyncAppVerticalFromRoute } from '@/renderer/platform/hooks/use-app-vertical-store'
 
 export function AppRoot() {
@@ -18,6 +19,7 @@ export function AppRoot() {
   useSettingsHotkey()
 
   const { hydrated, onboardingVertical } = useShellStore()
+  const sidebarWidth = useSidebarWidth()
 
   if (!hydrated) {
     return (
@@ -34,10 +36,10 @@ export function AppRoot() {
     <>
       <TooltipProvider delay={0}>
         <SettingsDialog />
-        <SidebarProvider className="h-screen">
+        <SidebarProvider className="h-screen" resize={sidebarWidth}>
           <SidebarToggleShortcut />
           <AppSidebar />
-          <SidebarInset className="min-h-0">
+          <SidebarInset className="min-h-0 min-w-0">
             <ApplicationConnectionNotice />
             <Outlet />
           </SidebarInset>

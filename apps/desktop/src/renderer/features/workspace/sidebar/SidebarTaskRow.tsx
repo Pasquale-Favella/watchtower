@@ -2,7 +2,7 @@ import { CHAT_DRAG_TYPE, chatDragData, chatLinkToken } from '@watchtower/shared/
 import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import { differenceInMinutes } from 'date-fns'
 import { Archive, ArchiveRestore, Pencil } from 'lucide-react'
-import { useCallback, useRef, useState } from 'react'
+import { memo, useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/renderer/components/ui/button'
@@ -14,7 +14,7 @@ import { openContextMenuFromKeyboard } from '@/renderer/platform/lib/context-men
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import type { sidebarTaskPresentation } from '../delegation/sidebar-delegation.js'
+import { sidebarTaskPresentation } from '../delegation/sidebar-delegation.js'
 import { useRenameTask, useSetTaskArchived } from '../hooks.js'
 import { modelDisplayName } from '../model-picker/catalog.js'
 import { taskActivityAt } from '../projects/project-ui.js'
@@ -29,6 +29,7 @@ import {
   type SidebarTaskMenuAction,
 } from './sidebar-task-menu.js'
 import type { SidebarTask } from './sidebar-task-pages.js'
+import { READY_SECTION_ID } from './sidebar-task-sections.js'
 import { SidebarTaskMenuContent } from './SidebarTaskMenuContent.js'
 import { SidebarTaskRowContent } from './SidebarTaskRowContent.js'
 import type { useSidebarModels } from './use-sidebar-models.js'
@@ -65,13 +66,12 @@ function compactElapsedTime(value: string, nowMs: number): string {
   return `${Math.floor(minutes / 1440)}d`
 }
 
-export function SidebarTaskRow({
+export const SidebarTaskRow = memo(function SidebarTaskRow({
   task,
   projectLabel,
   scratch,
   selected,
   revealForTaskId,
-  presentation,
   sectionLabel,
   nowMs,
   connectionsById,
@@ -83,7 +83,6 @@ export function SidebarTaskRow({
   readonly scratch: boolean
   readonly selected: boolean
   readonly revealForTaskId: TaskId | null
-  readonly presentation: ReturnType<typeof sidebarTaskPresentation>
   readonly sectionLabel: string
   readonly nowMs: number
   readonly connectionsById: ReadonlyMap<string, { readonly label: string; readonly harnessKind: string }>
@@ -125,8 +124,8 @@ export function SidebarTaskRow({
   const cannotArchive = archiveBlock !== null
   // Choosing Rename in the menu mounts the rename input, so the closing menu must not move focus back to the row.
   const restoreFocusOnClose = useRef(true)
-  const { section, label, tone, mood } = presentation
-  const slim = section === 'completed' || section === 'archived'
+  const { section, label, tone, mood } = sidebarTaskPresentation(task)
+  const slim = section !== READY_SECTION_ID
   let tooltipState = `Task lifecycle · ${taskLifecycleLabel(task.status)}`
   if (label) tooltipState = sectionLabel === label ? label : `${sectionLabel} · ${label}`
 
@@ -377,4 +376,4 @@ export function SidebarTaskRow({
       </ContextMenu>
     </li>
   )
-}
+})

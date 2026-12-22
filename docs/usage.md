@@ -38,13 +38,19 @@ the panel open, it opens the full app.
 
 ## Workspace
 
-The sidebar lists the chats (Tasks) of every Project in one list, grouped by
-status: **Needs attention**, **Working**, **Ready**, **In progress**,
-**Blocked**, **In review**, **Completed** and **Archived**. Each row names its
-Project (**No project** for app-managed chats), and a small Watchtower mascot
-acts out what the chat is doing: thinking, working, waiting for an approval or
-an answer, delegating, or done. Search covers the loaded chats and Project names;
-**Load more chats** fetches the next page. Groups can be collapsed.
+The sidebar lists the chats (Tasks) of every Project. The chats ready for your
+next message come first, as full cards. The others take one line each and are
+grouped by status: **Needs attention**, above the ready chats when it has any,
+then **Working**, **In progress**, **Blocked**, **In review**, **Completed**
+and **Archived** below them. Each ready card names its Project (**No project**
+for app-managed chats), and a small Watchtower mascot acts out what the chat is
+doing: thinking, working, waiting for an approval or an answer, delegating, or
+done. Search covers the loaded chats and Project names;
+**Show more** at the end of a list reveals the next chats and loads older ones
+when needed. Groups can be collapsed, and Watchtower remembers your choice.
+
+Drag the sidebar's edge to resize it, or focus the edge and use the arrow keys.
+Double-click restores the default width; a click collapses the sidebar to icons.
 
 - **Add project** (`Mod+O`) registers any local folder, with or without Git.
   Browse to one, create a new repository or clone one. A plain folder can be
