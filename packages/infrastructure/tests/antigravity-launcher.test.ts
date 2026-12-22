@@ -1,9 +1,9 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { HarnessLauncherInput } from '@watchtower/core/ports/harness-launchers'
-import { CommandRunner } from '@watchtower/core/ports/process'
 import type { AntigravityAuthMethod } from '@watchtower/shared/schemas/harness-driver-config'
+import { it as itEffect } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -13,12 +13,14 @@ import {
   antigravityConfigIssue,
   type AntigravityOptions,
   makeAntigravityLauncher,
-  setupProcessEnvironment,
 } from '../src/agent-harnesses/antigravity/launcher.js'
+import { authError, setupProcessEnvironment } from '../src/agent-harnesses/harness-auth/setup-peer.js'
+import { NodePlatformLive } from '../src/platform/platform-live.js'
 
 let userData: string
 beforeEach(async () => {
   userData = await mkdtemp(join(process.cwd(), '.antigravity-launcher-'))
+  handshakes = []
 })
 afterEach(async () => {
   await rm(userData, { recursive: true, force: true })
@@ -26,17 +28,20 @@ afterEach(async () => {
 
 const name = process.platform === 'win32' ? 'agy.exe' : 'agy'
 
-const versionRunner = CommandRunner.of({
-  run: (command, args) =>
-    Effect.promise(async () => ({
-      stdout: await readFile([command, ...args].find(word => /[\\/]agy(?:\.exe)?$/.test(word)) ?? command, 'utf8'),
-      exitCode: 0,
-    })),
-  start: () => Effect.die('The launcher starts no process.'),
-})
+type Behaviour = 'serves-acp' | 'refuses-acp' | 'hangs'
+let handshakes: string[] = []
+
+const connect: NonNullable<AntigravityOptions['connect']> = launch =>
+  Effect.gen(function* () {
+    handshakes.push(launch.command)
+    const behaviour = yield* Effect.promise(() => readFile(launch.command, 'utf8'))
+    if (behaviour === 'hangs') return yield* Effect.never
+    if (behaviour !== 'serves-acp') return yield* authError('sign-in-failed')
+    return { rpc: { request: () => Effect.succeed({}) }, initialized: { protocolVersion: 1 } }
+  })
 
 const resolveLaunch = (options: Partial<AntigravityOptions>, input: Partial<HarnessLauncherInput>) =>
-  makeAntigravityLauncher({ userData, ...options }).pipe(
+  makeAntigravityLauncher({ userData, connect, handshakeTimeoutMs: 200, ...options }).pipe(
     Effect.flatMap(resolve =>
       resolve({
         instanceId: 'demo',
@@ -46,13 +51,32 @@ const resolveLaunch = (options: Partial<AntigravityOptions>, input: Partial<Harn
         ...input,
       }),
     ),
-    Effect.provideService(CommandRunner, versionRunner),
+    Effect.provide(NodePlatformLive),
   )
 
-async function createExecutable(file: string, version = '1.5.0'): Promise<string> {
-  await writeFile(file, version)
+async function createExecutable(file: string, content: Behaviour | (string & {}) = 'serves-acp'): Promise<string> {
+  await writeFile(file, content)
   await chmod(file, 0o700)
   return file
+}
+
+/** Records the arguments and profile it was started with in `seen`. */
+async function createAcpServer(seen: string): Promise<string> {
+  const server = join(userData, 'server.cjs')
+  await writeFile(
+    server,
+    `require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+      const { id } = JSON.parse(line)
+      const started = { args: process.argv.slice(2), home: process.env.GEMINI_HOME }
+      require('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(started))
+      console.log(JSON.stringify({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } }))
+    })`,
+  )
+  const windows = process.platform === 'win32'
+  return createExecutable(
+    join(userData, windows ? 'agy.cmd' : 'agy'),
+    windows ? `@"${process.execPath}" "${server}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${server}" "$@"\n`,
+  )
 }
 
 describe('Antigravity launch resolver', () => {
@@ -180,8 +204,8 @@ describe('Antigravity launch resolver', () => {
       const release = join(root, 'versions', releaseId)
       await mkdir(release, { recursive: true })
       await writeFile(join(root, 'active.json'), JSON.stringify({ releaseId }))
-      await writeFile(join(release, 'release.json'), JSON.stringify({ version: '1.5.2', bytes: 5 }))
-      return createExecutable(join(release, process.platform === 'win32' ? 'agy.exe' : 'antigravity'), '1.5.2')
+      await writeFile(join(release, 'release.json'), JSON.stringify({ version: '1.5.2', bytes: 'serves-acp'.length }))
+      return createExecutable(join(release, process.platform === 'win32' ? 'agy.exe' : 'antigravity'))
     }
 
     it('prefers the custom path, then PATH, then the copy downloaded by an earlier version', async () => {
@@ -205,11 +229,11 @@ describe('Antigravity launch resolver', () => {
       expect(await launch()).toMatchObject({ _tag: 'Failure', failure: { reason: 'not-installed' } })
     })
 
-    it('skips a CLI that is too old for ACP and says how to update it', async () => {
-      const old = await createExecutable(join(userData, name), '1.4.12')
+    it('skips a CLI that does not serve ACP and asks for an update', async () => {
+      const old = await createExecutable(join(userData, name), 'refuses-acp')
       const outdated = {
         _tag: 'Failure',
-        failure: { reason: 'invalid-config', message: expect.stringContaining('agy update') },
+        failure: { reason: 'invalid-config', message: expect.stringContaining('does not serve ACP') },
       }
       expect(await launch()).toMatchObject(outdated)
       expect(await launch(old)).toMatchObject(outdated)
@@ -217,10 +241,42 @@ describe('Antigravity launch resolver', () => {
       expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: downloaded } })
     })
 
-    it('leaves a CLI that does not report a version to the ACP handshake', async () => {
-      const unknown = await createExecutable(join(userData, name), 'development build')
-      expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: unknown } })
+    it('prefers a copy that is known to work over a CLI that did not answer in time', async () => {
+      const slow = await createExecutable(join(userData, name), 'hangs')
+      expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: slow } })
+      const downloaded = await createDownloadedCopy()
+      expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: downloaded } })
     })
+
+    itEffect.live('asks a CLI that serves ACP once, and again after its file changes', () =>
+      Effect.gen(function* () {
+        const command = yield* Effect.promise(() => createExecutable(join(userData, name)))
+        const input = { instanceId: 'demo', instance: { driver: 'antigravity' as const }, environment: {}, secrets: {} }
+        const resolve = yield* makeAntigravityLauncher({ userData, connect, environment: { PATH: userData } })
+        yield* resolve(input)
+        yield* resolve(input)
+        expect(handshakes).toEqual([command])
+        yield* Effect.promise(() => utimes(command, new Date(0), new Date(0)))
+        yield* resolve(input)
+        expect(handshakes).toEqual([command, command])
+      }).pipe(Effect.provide(NodePlatformLive)),
+    )
+
+    itEffect.live('performs the handshake with a real process in a profile that is removed afterwards', () =>
+      Effect.gen(function* () {
+        const seen = join(userData, 'seen.json')
+        const command = yield* Effect.promise(() => createAcpServer(seen))
+        const result = yield* resolveLaunch(
+          { environment: { PATH: userData }, connect: undefined, handshakeTimeoutMs: undefined },
+          {},
+        )
+        expect(result.command).toBe(command)
+        const { args, home } = JSON.parse(yield* Effect.promise(() => readFile(seen, 'utf8')))
+        expect(args).toEqual(['acp', '--gemini-dir', home, '--app-data-dir', 'antigravity-acp'])
+        expect(result.args).not.toContain(home)
+        yield* Effect.promise(() => expect(stat(home)).rejects.toMatchObject({ code: 'ENOENT' }))
+      }),
+    )
   })
 
   it('reports missing credentials for an API-key instance', async () => {

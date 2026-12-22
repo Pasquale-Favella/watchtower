@@ -1,3 +1,4 @@
+import { harnessDriverInfo } from '@watchtower/shared/schemas/harness-drivers'
 import type { ReactNode } from 'react'
 
 import { CopyCommandButton } from '@/renderer/components/blocks/CopyCommandButton'
@@ -8,10 +9,9 @@ import { useHarnessSettingsStore } from '@/renderer/features/harnesses/public'
 import { HarnessAuthSection } from './harness-auth-section'
 import { useAction } from './harness-pane-hooks'
 import { InlineError } from './harness-pane-parts'
-import { ANTIGRAVITY_UPDATE_COMMAND, antigravityInstallCommand } from './harness-setup-logic'
 import { SettingsSection } from './settings-row'
 
-const INSTALL_COMMAND = antigravityInstallCommand(navigator.userAgent.includes('Windows'))
+const platform = navigator.userAgent.includes('Windows') ? 'windows' : 'posix'
 
 /** The Antigravity CLI and its account, or the sign-in of an ACP agent. Renders nothing for other drivers. */
 export function HarnessSetupSection({ item }: { readonly item: HarnessInstanceItem }) {
@@ -64,6 +64,7 @@ function AntigravitySetup({ item }: { readonly item: HarnessInstanceItem }) {
   const { instanceId, enabled } = item
   const { update } = useHarnessSettingsStore()
   const action = useAction()
+  const { cliCommands } = harnessDriverInfo('antigravity')
   return (
     <SettingsSection title="Setup">
       <SetupRow
@@ -87,10 +88,14 @@ function AntigravitySetup({ item }: { readonly item: HarnessInstanceItem }) {
       />
       <SetupRow
         title="Antigravity CLI"
-        description="Watchtower runs Google's CLI from this computer, version 1.5.0 or later. Run a command in a terminal, then refresh providers."
+        description="Watchtower runs Google's CLI from this computer. Run a command in a terminal, then refresh providers."
       >
-        <CommandLine label="Install" command={INSTALL_COMMAND} />
-        <CommandLine label="Update" command={ANTIGRAVITY_UPDATE_COMMAND} />
+        {cliCommands ? (
+          <>
+            <CommandLine label="Install" command={cliCommands.install[platform]} />
+            <CommandLine label="Update" command={cliCommands.update} />
+          </>
+        ) : null}
       </SetupRow>
       <HarnessAuthSection
         instanceId={instanceId}

@@ -18,7 +18,10 @@ import {
   type HarnessAuthState,
   idleHarnessAuthState,
 } from '@watchtower/shared/schemas/harness-auth'
-import type { AntigravityAuthMethod } from '@watchtower/shared/schemas/harness-driver-config'
+import {
+  type AntigravityAuthMethod,
+  DEFAULT_ANTIGRAVITY_AUTH_METHOD,
+} from '@watchtower/shared/schemas/harness-driver-config'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Deferred from 'effect/Deferred'
@@ -86,6 +89,12 @@ const methods: Record<AntigravityAuthMethod, HarnessAuthMethod> = {
   'oauth-business': { id: 'oauth-business', label: 'Gemini Enterprise', description: null, interaction: 'browser' },
   'gemini-api-key': { id: 'gemini-api-key', label: 'Gemini API key', description: null, interaction: 'credentials' },
   'agent-platform': { id: 'agent-platform', label: 'Agent Platform', description: null, interaction: 'credentials' },
+}
+
+/** A CLI without its own Gemini Enterprise method serves those accounts through its Google sign-in. */
+function advertisedSignIn(configured: string, advertised: readonly RegistryAuthMethod[]): string | undefined {
+  if (!advertised.length) return configured
+  return [configured, DEFAULT_ANTIGRAVITY_AUTH_METHOD].find(id => advertised.some(method => method.id === id))
 }
 
 function registryGuidance(method: RegistryAuthMethod): string {
@@ -212,10 +221,8 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
             waitForAuthorization(flow, 'loopback'),
             options.browserExecutable,
           )
-          // Antigravity 1.5.29 merged Gemini Enterprise into its Google sign-in and stopped offering a method of its own.
-          const offered = registryAuthMethods(initialized).map(method => method.id)
-          const methodId =
-            !offered.includes(flow.methodId) && offered.includes('oauth-personal') ? 'oauth-personal' : flow.methodId
+          const methodId = advertisedSignIn(flow.methodId, registryAuthMethods(initialized))
+          if (!methodId) return yield* authError('not-supported')
           yield* rpc
             .request(initialized.info ? 'auth/login' : 'authenticate', { methodId })
             .pipe(Effect.mapError(() => authError('sign-in-failed')))

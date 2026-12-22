@@ -110,8 +110,8 @@ export interface MainRuntimeOptions {
   /** Defaults to an in-memory store without encryption. */
   readonly harnessSettings?: Layer.Layer<HarnessSettingsStore, never, LifecycleEvents>
   /** Launch resolvers for `acp-registry` and `antigravity` instances. Defaults to the ACP Registry launcher with
-   *  Antigravity unavailable; it may use the `AcpRegistryLauncher` and `CommandRunner` composed below. */
-  readonly harnessLaunchers?: Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher | CommandRunner>
+   *  Antigravity unavailable; it may use the `AcpRegistryLauncher` and `ChildProcessSpawner` composed below. */
+  readonly harnessLaunchers?: Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher | ChildProcessSpawner>
   /** Defaults to a folder under the OS temp directory, for composition tests. */
   readonly acpRegistryUserDataDir?: string
   /** Defaults to a folder under the OS temp directory, for composition tests. */
@@ -226,7 +226,7 @@ export function makeMainLive(
     userDataDir: options.acpRegistryUserDataDir ?? join(tmpdir(), 'watchtower-acp-registry'),
   }).pipe(Layer.provide(Layer.mergeAll(mainServices, probeAndRunner, harnessSettings, httpClient)))
   const harnessLaunchers = (options.harnessLaunchers ?? harnessLaunchersLayer()).pipe(
-    Layer.provide(Layer.merge(acpRegistryLauncherLayer.pipe(Layer.provide(acpRegistry)), commandRunner)),
+    Layer.provide(Layer.merge(acpRegistryLauncherLayer.pipe(Layer.provide(acpRegistry)), mainServices)),
   )
   const snapshot = Layer.unwrap(
     Effect.gen(function* () {

@@ -4,13 +4,6 @@ import type {
   HarnessAuthState,
 } from '@watchtower/shared/schemas/harness-auth'
 
-export const antigravityInstallCommand = (windows: boolean): string =>
-  windows
-    ? 'irm https://antigravity.google/cli/install.ps1 | iex'
-    : 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
-
-export const ANTIGRAVITY_UPDATE_COMMAND = 'agy update'
-
 const ACTIVE_AUTH_PHASES: ReadonlySet<HarnessAuthState['phase']> = new Set(['starting', 'waiting', 'verifying'])
 
 export const isAuthActive = (state: HarnessAuthState | null): boolean =>

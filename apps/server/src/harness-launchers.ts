@@ -1,17 +1,17 @@
 import { HarnessLaunchers } from '@watchtower/core/ports/harness-launchers'
-import type { CommandRunner } from '@watchtower/core/ports/process'
 import { AcpRegistryLauncher } from '@watchtower/infrastructure/agent-harnesses/acp-registry/index'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import type { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner'
 
 export interface HarnessLaunchersOptions {
   /** Without one, Antigravity instances report unavailable. */
-  readonly antigravity?: Effect.Effect<HarnessLaunchers['Service']['antigravity'], never, CommandRunner>
+  readonly antigravity?: Effect.Effect<HarnessLaunchers['Service']['antigravity'], never, ChildProcessSpawner>
 }
 
 export const harnessLaunchersLayer = (
   options: HarnessLaunchersOptions = {},
-): Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher | CommandRunner> =>
+): Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher | ChildProcessSpawner> =>
   Layer.effect(
     HarnessLaunchers,
     Effect.gen(function* () {

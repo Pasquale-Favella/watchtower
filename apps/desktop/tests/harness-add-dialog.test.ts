@@ -32,7 +32,6 @@ import {
 } from '@/renderer/features/settings/harness-add-dialog-logic.js'
 import { emptyEnvironmentDraft } from '@/renderer/features/settings/harness-environment-drafts.js'
 import {
-  antigravityInstallCommand,
   authAccountDescription,
   authStartLabel,
   interactionUrl,
@@ -491,13 +490,6 @@ describe('buildHarnessInstance', () => {
     ).toMatchObject({ ok: false, field: 'args' })
     // A standard driver's failure belongs to its own form, not to the Provider step.
     expect(buildHarnessInstance(buildInput({ config: { binaryPath: '/bin/a\0b' } }))).not.toHaveProperty('field')
-  })
-})
-
-describe('Antigravity CLI install', () => {
-  it("offers Google's installer for the platform", () => {
-    expect(antigravityInstallCommand(true)).toBe('irm https://antigravity.google/cli/install.ps1 | iex')
-    expect(antigravityInstallCommand(false)).toBe('curl -fsSL https://antigravity.google/cli/install.sh | bash')
   })
 })
 

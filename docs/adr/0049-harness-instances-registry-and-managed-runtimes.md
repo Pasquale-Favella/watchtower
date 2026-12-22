@@ -3,7 +3,7 @@
 Status: accepted
 
 > **Update, 2026-12-22: Antigravity runs the user's own CLI.** Watchtower no longer downloads, updates or removes an
-> Antigravity runtime. Since version 1.5.0 Google's CLI includes the ACP server (`agy acp`), and Google's installer
+> Antigravity runtime. Google's CLI now includes the ACP server (`agy acp`), and Google's installer
 > fetches the same releases from the same manifest Watchtower used. The sections below are edited to match.
 
 Amends [ADR 0048](0048-harness-settings-and-maintenance.md) (one entry per Harness kind becomes Harness Instances)
@@ -68,9 +68,11 @@ Each happens only on an explicit click:
 
 ### 4. The Antigravity CLI, its sign-in and its API key
 
-Watchtower launches `agy acp` from the instance's binary path, else from the first `agy` on PATH that is version 1.5.0
-or later. It checks `agy --version` first, because an older CLI would only fail the ACP handshake without a reason; a CLI
-that reports no version is left to the handshake. The Providers page shows Google's install command and `agy update`.
+Watchtower launches `agy acp` from the instance's binary path, else from the first `agy` on PATH that
+answers an ACP `initialize`. No version number decides: the CLI shows what it can do. The question is asked in a
+throwaway profile, once per app run and again when the file changes; only a yes is remembered. Gemini Enterprise signs
+in with its own method when the CLI advertises it, else with the Google one. The Providers page shows Google's
+install command and `agy update`, both from the driver catalog.
 Watchtower runs neither, and it turns off the CLI's self-update in the processes it starts.
 
 A runtime that an earlier version of Watchtower downloaded (`harnesses/antigravity-runtime` in Watchtower's profile) is

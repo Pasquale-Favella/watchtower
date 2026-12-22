@@ -1,25 +1,24 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { access, chmod, lstat, mkdir, realpath, rm, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { access, chmod, lstat, mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import {
-  type HarnessLaunch,
   type HarnessLauncherInput,
   type HarnessLaunchers,
   HarnessLaunchUnavailable,
 } from '@watchtower/core/ports/harness-launchers'
-import { CommandRunner } from '@watchtower/core/ports/process'
 import { DEFAULT_ANTIGRAVITY_AUTH_METHOD } from '@watchtower/shared/schemas/harness-driver-config'
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { ChildProcessSpawner } from 'effect/process'
 
 import { writeFileAtomic } from '../../filesystem/atomic-write.js'
 import { executablePathEnv, which } from '../../process/executable.js'
-import { liveMaintenanceHost } from '../maintenance/host.js'
-import { probeMaintenanceCommand } from '../maintenance/launcher.js'
-import { compareVersions, parseVersion } from '../maintenance/versions.js'
+import { setupPeer } from '../harness-auth/setup-peer.js'
+import { HARNESS_HANDSHAKE_TIMEOUT_MS } from '../harness-timeouts.js'
 import { readDownloadedAntigravity } from './downloaded-runtime.js'
 import { antigravityProfileDirectory } from './profiles.js'
 
@@ -48,10 +47,8 @@ export const antigravityScrubEnvironment = [
 ] as const
 const removed = new Set<string>(antigravityScrubEnvironment)
 const appData = 'antigravity-acp'
-/** The first release with a documented `agy acp`. */
-const MINIMUM_ANTIGRAVITY_VERSION = '1.5.0'
 const notInstalled = 'The Antigravity CLI was not found on PATH. Install it, then refresh providers.'
-const outdated = `This Antigravity CLI is too old. Run "agy update" to get version ${MINIMUM_ANTIGRAVITY_VERSION} or later.`
+const doesNotServeAcp = 'The Antigravity CLI on this computer does not serve ACP. Update it, then refresh providers.'
 const downloadedCopy =
   'Runs the copy Watchtower downloaded earlier, which gets no more updates. Install the Antigravity CLI to replace it.'
 const invalidOverride = 'The custom Antigravity executable is missing, is not executable, or is not the agy CLI.'
@@ -61,6 +58,8 @@ export interface AntigravityOptions {
   readonly userData: string
   readonly environment?: NodeJS.ProcessEnv
   readonly platform?: NodeJS.Platform
+  readonly connect?: typeof setupPeer
+  readonly handshakeTimeoutMs?: number
 }
 
 interface Binary {
@@ -73,13 +72,9 @@ function expandAntigravityPath(path: string): string {
   return /^~[\\/]/.test(path) ? resolve(homedir(), path.slice(2)) : resolve(path)
 }
 
-function resolveAntigravityOverride(
-  override: string,
-  environment: NodeJS.ProcessEnv,
-  platform = process.platform,
-): string | null {
+function resolveAntigravityOverride(override: string, searchPath: string, platform: NodeJS.Platform): string | null {
   if (isAbsolute(override) || /[\\/]/.test(override)) return expandAntigravityPath(override)
-  return which(override, executablePathEnv(environment, platform), platform)
+  return which(override, searchPath, platform)
 }
 
 async function externalCli(path: string, platform: NodeJS.Platform): Promise<boolean> {
@@ -95,42 +90,96 @@ async function externalCli(path: string, platform: NodeJS.Platform): Promise<boo
 const unavailable = (reason: HarnessLaunchUnavailable['reason'], message: string) =>
   new HarnessLaunchUnavailable({ reason, message })
 
-/** True when the CLI is new enough, or does not say: the ACP handshake then decides. */
-const supportsAcp = Effect.fn('AntigravityLauncher.supportsAcp')(function* (command: string) {
-  const result = yield* probeMaintenanceCommand(liveMaintenanceHost(), command, ['--version'], {
-    env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
-    timeoutMs: 10_000,
-  })
-  const version = result?.exitCode === 0 ? parseVersion(result.stdout) : null
-  return version === null || compareVersions(version, MINIMUM_ANTIGRAVITY_VERSION) >= 0
+const acpArguments = (profile: string) => ['acp', '--gemini-dir', profile, '--app-data-dir', appData]
+const acpEnvironment = (profile: string) => ({
+  GEMINI_HOME: profile,
+  AGY_ACP_FORCE_FILE_STORAGE: '1',
+  // A self-update would replace the binary under the sessions that are running it.
+  AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
 })
+
+type AcpSupport = 'served' | 'refused' | 'unanswered'
+
+/** Runs in a throwaway profile, so the answer depends on the CLI alone and not on an instance's sign-in. */
+const askForAcp = Effect.fn('AntigravityLauncher.askForAcp')(function* (
+  options: AntigravityOptions,
+  command: string,
+  platform: NodeJS.Platform,
+): Effect.fn.Return<AcpSupport, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const answer = Effect.gen(function* () {
+    const profile = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), 'watchtower-antigravity-'))),
+      path => Effect.promise(() => rm(path, { recursive: true, force: true }).catch(() => undefined)),
+    )
+    return yield* (options.connect ?? setupPeer)({
+      command,
+      args: acpArguments(profile),
+      scrubEnv: antigravityScrubEnvironment,
+      env: { ...acpEnvironment(profile), ...tempEnvironment(profile, platform) },
+    }).pipe(
+      Effect.map((): AcpSupport => 'served'),
+      Effect.catch(() => Effect.succeed<AcpSupport>('refused')),
+    )
+  })
+  return yield* answer.pipe(
+    Effect.scoped,
+    Effect.timeoutOption(options.handshakeTimeoutMs ?? HARNESS_HANDSHAKE_TIMEOUT_MS),
+    Effect.map(Option.getOrElse((): AcpSupport => 'unanswered')),
+  )
+})
+
+/** Changes when the CLI updates itself in place. */
+async function fileIdentity(command: string): Promise<string> {
+  const target = await realpath(command)
+  const { size, mtimeMs } = await stat(target)
+  return [target, size, mtimeMs].join('|')
+}
+
+type ProbeAcp = (command: string) => Effect.Effect<AcpSupport>
+
+/** Only a served handshake is remembered: a refusal can be transient. */
+function rememberServed(probe: ProbeAcp): ProbeAcp {
+  const served = new Set<string>()
+  return Effect.fn('AntigravityLauncher.rememberServed')(function* (command) {
+    const identity = yield* Effect.promise(() => fileIdentity(command).catch(() => command))
+    if (served.has(identity)) return 'served'
+    const support = yield* probe(command)
+    if (support === 'served') served.add(identity)
+    return support
+  })
+}
 
 const resolveBinary = Effect.fn('AntigravityLauncher.resolveBinary')(function* (
   options: AntigravityOptions,
   input: HarnessLauncherInput,
+  probeAcp: ProbeAcp,
 ) {
   const platform = options.platform ?? process.platform
-  const environment = { ...(options.environment ?? process.env), ...input.environment }
+  const searchPath = executablePathEnv(input.environment, platform) || executablePathEnv(options.environment, platform)
   const isCli = (path: string) => Effect.promise(() => externalCli(path, platform))
   const override = input.instance.config?.binaryPath
   if (override) {
-    const command = resolveAntigravityOverride(override, environment, platform)
+    const command = resolveAntigravityOverride(override, searchPath, platform)
     if (!command || !(yield* isCli(command))) return yield* unavailable('invalid-config', invalidOverride)
-    if (!(yield* supportsAcp(command))) return yield* unavailable('invalid-config', outdated)
+    if ((yield* probeAcp(command)) === 'refused') return yield* unavailable('invalid-config', doesNotServeAcp)
     return { command } satisfies Binary
   }
-  let foundOutdated = false
-  for (const directory of executablePathEnv(environment, platform).split(delimiter).filter(Boolean)) {
+  let refused = false
+  let unanswered: string | undefined
+  for (const directory of new Set(searchPath.split(delimiter).filter(Boolean))) {
     const command = which('agy', directory, platform)
     if (!command || !(yield* isCli(command))) continue
-    if (yield* supportsAcp(command)) return { command } satisfies Binary
-    foundOutdated = true
+    const support = yield* probeAcp(command)
+    if (support === 'served') return { command } satisfies Binary
+    if (support === 'refused') refused = true
+    else unanswered ??= command
   }
   const downloaded = yield* Effect.promise(() =>
     readDownloadedAntigravity(options.userData, platform).catch(() => undefined),
   )
   if (downloaded) return { ...downloaded, warning: downloadedCopy } satisfies Binary
-  return yield* foundOutdated ? unavailable('invalid-config', outdated) : unavailable('not-installed', notInstalled)
+  if (unanswered) return { command: unanswered } satisfies Binary
+  return yield* refused ? unavailable('invalid-config', doesNotServeAcp) : unavailable('not-installed', notInstalled)
 })
 
 export function antigravityAuthConfig(input: HarnessLauncherInput) {
@@ -154,18 +203,6 @@ export function antigravityConfigIssue(input: HarnessLauncherInput): string | un
     case 'agent-platform':
       return key || (project && location) ? undefined : 'Agent Platform needs an API key or a GCP project and location.'
   }
-}
-
-/** Names match case-insensitively in both the instance overrides and the inherited environment. */
-export function setupProcessEnvironment(
-  launch: HarnessLaunch,
-  base: NodeJS.ProcessEnv = process.env,
-): Record<string, string> {
-  const scrub = new Set(launch.scrubEnv?.map(key => key.toUpperCase()))
-  const safe = Object.entries(base).filter(
-    (entry): entry is [string, string] => typeof entry[1] === 'string' && !scrub.has(entry[0].toUpperCase()),
-  )
-  return { ...Object.fromEntries(safe), ...launch.env }
 }
 
 export async function privateDirectory(path: string, platform: NodeJS.Platform): Promise<void> {
@@ -199,10 +236,15 @@ export const acquireAntigravityRunTemp = Effect.fn('acquireAntigravityRunTemp')(
 })
 
 export const makeAntigravityLauncher = Effect.fn('makeAntigravityLauncher')(function* (options: AntigravityOptions) {
-  const runner = yield* CommandRunner
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const probeAcp = rememberServed(command =>
+    askForAcp(options, command, options.platform ?? process.platform).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    ),
+  )
   const resolveLaunch: HarnessLaunchers['Service']['antigravity'] = Effect.fn('AntigravityLauncher.resolve')(
     function* (input) {
-      const binary = yield* resolveBinary(options, input).pipe(Effect.provideService(CommandRunner, runner))
+      const binary = yield* resolveBinary(options, input, probeAcp)
       const issue = antigravityConfigIssue(input)
       if (issue) return yield* unavailable('invalid-config', issue)
       const auth = antigravityAuthConfig(input)
@@ -230,15 +272,12 @@ export const makeAntigravityLauncher = Effect.fn('makeAntigravityLauncher')(func
       ).pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(profileFailed))
       return {
         ...binary,
-        args: ['acp', '--gemini-dir', profile, '--app-data-dir', appData],
+        args: acpArguments(profile),
         scrubEnv: antigravityScrubEnvironment,
         prepareSession: acquireAntigravityRunTemp(options.userData, platform),
         env: {
           ...env,
-          GEMINI_HOME: profile,
-          AGY_ACP_FORCE_FILE_STORAGE: '1',
-          // Releases before 1.6.2 accept only the exact value "true".
-          AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+          ...acpEnvironment(profile),
           ...(auth.method === 'oauth-personal' ? { SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0' } : {}),
           ...(auth.method === 'gemini-api-key' && auth.key ? { GEMINI_API_KEY: auth.key } : {}),
           ...(auth.method === 'agent-platform' && auth.key ? { GOOGLE_API_KEY: auth.key } : {}),

@@ -232,14 +232,14 @@ describe('Harness sign-in service', () => {
     expect(result.signedIn).toBe(true)
   })
 
-  it('signs Gemini Enterprise in through Google when the CLI offers no method of its own', async () => {
-    const signInWith = async (...offered: string[]) => {
+  it('signs Gemini Enterprise in with a method the CLI advertises', async () => {
+    const signInWith = async (phase: HarnessAuthState['phase'], ...offered: string[]) => {
       const used: unknown[] = []
       await fixture(
         waitFor =>
           Effect.gen(function* () {
             yield* (yield* HarnessAuthService).start({ instanceId: 'antigravity' })
-            return yield* waitFor('succeeded')
+            return yield* waitFor(phase)
           }),
         {
           connect: () =>
@@ -258,8 +258,10 @@ describe('Harness sign-in service', () => {
       )
       return used
     }
-    expect(await signInWith('oauth-personal', 'oauth-business')).toEqual([{ methodId: 'oauth-business' }])
-    expect(await signInWith('oauth-personal', 'gemini-api-key')).toEqual([{ methodId: 'oauth-personal' }])
+    expect(await signInWith('succeeded', 'oauth-personal', 'oauth-business')).toEqual([{ methodId: 'oauth-business' }])
+    expect(await signInWith('succeeded', 'oauth-personal', 'gemini-api-key')).toEqual([{ methodId: 'oauth-personal' }])
+    expect(await signInWith('succeeded')).toEqual([{ methodId: 'oauth-business' }])
+    expect(await signInWith('failed', 'gemini-api-key')).toEqual([])
   })
 
   it('verifies Connect via initialization and stops the instance again before ACP logout', async () => {
