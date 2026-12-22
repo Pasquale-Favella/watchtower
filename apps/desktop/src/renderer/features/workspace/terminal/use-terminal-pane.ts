@@ -1,5 +1,9 @@
-import { terminalRpcMessages } from '@watchtower/shared/rpc/terminal'
-import type { TerminalId, TerminalOwner } from '@watchtower/shared/schemas/terminal'
+import {
+  TERMINAL_DEFAULT_COLS,
+  TERMINAL_DEFAULT_ROWS,
+  type TerminalId,
+  type TerminalOwner,
+} from '@watchtower/shared/schemas/terminal'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
@@ -7,6 +11,7 @@ import { type RefObject, useEffect, useEffectEvent, useRef, useState } from 'rea
 
 import { isMac } from '@/renderer/features/workspace/platform-labels'
 
+import { restartFailureMessage } from './terminal-atoms.js'
 import {
   isTerminalCloseShortcut,
   isTerminalDrawerShortcut,
@@ -16,15 +21,17 @@ import {
 import { bindTerminalOutput } from './terminal-output.js'
 import { acceptTerminalFrame, type TerminalPaneStatus, type TerminalSessionEvent } from './terminal-storage.js'
 import { isDarkDocument, readTerminalTheme } from './terminal-theme.js'
-import { type TerminalSessionController, useTerminalSession } from './use-terminal-session.js'
+import { useTerminalSession } from './use-terminal-session.js'
 
 export interface PaneView {
   readonly status: TerminalPaneStatus
   readonly exitCode: number | null
   readonly message: string | null
+  /** The pane has shown a snapshot, so its grid holds output worth keeping in view. */
+  readonly attached: boolean
 }
 
-const INITIAL_VIEW: PaneView = { status: 'connecting', exitCode: null, message: null }
+const INITIAL_VIEW: PaneView = { status: 'connecting', exitCode: null, message: null, attached: false }
 
 export interface TerminalPaneOptions {
   readonly owner: TerminalOwner
@@ -39,9 +46,10 @@ export interface TerminalPaneBinding {
   readonly hostRef: RefObject<HTMLDivElement | null>
   readonly termRef: RefObject<Terminal | null>
   readonly view: PaneView
-  readonly session: TerminalSessionController
-  /** Shows the pane as failed after a restart request was rejected. */
-  readonly reportRestartFailure: () => void
+  /** Starts a new shell in an exited session. */
+  readonly restart: () => void
+  /** Opens the session again after it failed. A first open that failed left no session to restart. */
+  readonly retry: () => void
 }
 
 function pasteClipboard(term: Terminal): void {
@@ -77,7 +85,9 @@ export function useTerminalPane({
     setView(next)
     onStatusChange(terminalId, next.status)
   }
-  const publishFromSession = useEffectEvent((next: PaneView) => publish(next))
+  const publishFromSession = useEffectEvent((next: Omit<PaneView, 'attached'>) =>
+    publish({ ...next, attached: lastSequenceRef.current !== null }),
+  )
   // A (re)bound session reports the status the pane shows now, as the owner may not have seen it for this terminal yet.
   const announceStatus = useEffectEvent(() => onStatusChange(terminalId, view.status))
   const openLink = useEffectEvent((uri: string) => {
@@ -224,9 +234,17 @@ export function useTerminalPane({
     focusTerminal(active)
   }, [active])
 
-  const reportRestartFailure = () => {
-    publish({ status: 'failed', exitCode: null, message: terminalRpcMessages.failed })
+  const restart = () => {
+    const term = termRef.current
+    session
+      .restart(term?.cols ?? TERMINAL_DEFAULT_COLS, term?.rows ?? TERMINAL_DEFAULT_ROWS)
+      // The session is still there and still exited, so the pane keeps offering Restart.
+      .catch((error: unknown) => publish({ ...view, status: 'exited', message: restartFailureMessage(error) }))
+  }
+  const retry = () => {
+    publish({ ...view, status: 'connecting', message: null })
+    session.reopen()
   }
 
-  return { hostRef, termRef, view, session, reportRestartFailure }
+  return { hostRef, termRef, view, restart, retry }
 }

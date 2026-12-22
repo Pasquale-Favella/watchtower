@@ -472,6 +472,30 @@ async function checkWorkspace(app, window, profile, repository) {
   console.log(
     'Packaged ASAR worker, project/task creation and reads, detail, command replay and event snapshot passed.',
   )
+  return result.created.taskId
+}
+
+/** Runs a command in a real shell: the packaged node-pty, its unpacked native files and the macOS spawn helper. */
+async function checkTerminal(window, taskId) {
+  const terminal = { taskId, terminalId: 'term-1' }
+  // The shell joins the two parts, so the marker appears in its output and not in the echoed command line.
+  const data = 'echo WT_PACKAGED_"TERMINAL"\r'
+  await window.evaluate(
+    async ({ terminal, data }) => {
+      await window.rpcProbe.call('terminal:open', terminal)
+      await window.rpcProbe.call('terminal:write', { ...terminal, data })
+    },
+    { terminal, data },
+  )
+  await expect
+    .poll(
+      async () =>
+        (await window.evaluate(terminal => window.rpcProbe.streamFirst('terminal:attach', terminal), terminal)).data,
+      { timeout: 60000 },
+    )
+    .toContain('WT_PACKAGED_TERMINAL')
+  await window.evaluate(terminal => window.rpcProbe.call('terminal:close', terminal), terminal)
+  console.log('Packaged terminal shell passed.')
 }
 
 async function closePackagedApp(app) {
@@ -1062,8 +1086,9 @@ async function main() {
         `Clear/reclaim and size measurement: ${cleared.clearElapsedMs}ms.`,
       )
 
-      await checkWorkspace(app, window, profile, repository)
+      const taskId = await checkWorkspace(app, window, profile, repository)
       workspaceChecked = true
+      await checkTerminal(window, taskId)
 
       // Exercise the packaged background shell with its actual windows. A
       // renderer `window.close()` would destroy the page; closing the native

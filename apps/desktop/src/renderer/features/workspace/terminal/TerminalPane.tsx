@@ -1,42 +1,16 @@
 import '@xterm/xterm/css/xterm.css'
 
-import {
-  TERMINAL_DEFAULT_COLS,
-  TERMINAL_DEFAULT_ROWS,
-  type TerminalId,
-  type TerminalOwner,
-} from '@watchtower/shared/schemas/terminal'
+import type { TerminalId, TerminalOwner } from '@watchtower/shared/schemas/terminal'
 import type { TaskId } from '@watchtower/shared/schemas/workspace'
 import { type CSSProperties, useState } from 'react'
 
-import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/renderer/components/ui/dropdown-menu'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import type { TerminalPaneStatus } from './terminal-storage.js'
-import { type PaneView, useTerminalPane } from './use-terminal-pane.js'
-
-const STATUS_LABEL: Record<Exclude<TerminalPaneStatus, 'running' | 'connecting'>, string> = {
-  exited: '[process exited]',
-  failed: 'Terminal unavailable.',
-  ended: 'Terminal closed.',
-}
-
-/** Footer text for a pane that is not streaming. Running and connecting panes show none. */
-function statusLabel(view: PaneView): string {
-  switch (view.status) {
-    case 'exited':
-      return view.exitCode === null ? STATUS_LABEL.exited : `${STATUS_LABEL.exited} code ${view.exitCode}`
-    case 'failed':
-      return view.message ?? STATUS_LABEL.failed
-    case 'ended':
-      return STATUS_LABEL.ended
-    case 'running':
-    case 'connecting':
-      return ''
-  }
-}
+import { TerminalPaneNotice } from './TerminalPaneNotice'
+import { useTerminalPane } from './use-terminal-pane.js'
 
 /** A selected range of terminal output, with 1-based buffer line numbers. */
 export interface TerminalExcerpt {
@@ -80,7 +54,7 @@ export function TerminalPane({
 }: TerminalPaneProps) {
   const owner = target ?? taskId
   if (!owner) throw new Error('A terminal owner is required')
-  const { hostRef, termRef, view, session, reportRestartFailure } = useTerminalPane({
+  const { hostRef, termRef, view, restart, retry } = useTerminalPane({
     owner,
     terminalId,
     onOpenLink,
@@ -89,13 +63,6 @@ export function TerminalPane({
     focused,
   })
   const [menuHasSelection, setMenuHasSelection] = useState(false)
-
-  const restart = () => {
-    const term = termRef.current
-    session
-      .restart(term?.cols ?? TERMINAL_DEFAULT_COLS, term?.rows ?? TERMINAL_DEFAULT_ROWS)
-      .catch(reportRestartFailure)
-  }
 
   const copySelection = () => {
     const text = termRef.current?.getSelection() ?? ''
@@ -123,9 +90,6 @@ export function TerminalPane({
     term.clearSelection()
     term.focus()
   }
-
-  const showFooter = view.status !== 'running' && view.status !== 'connecting'
-  const footer = statusLabel(view)
 
   return (
     <div
@@ -181,19 +145,7 @@ export function TerminalPane({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </ContextMenu>
-      {showFooter ? (
-        <div
-          role="status"
-          className="border-border bg-card text-muted-foreground flex h-8 shrink-0 items-center justify-between gap-2 border-t px-3 text-[11.5px]"
-        >
-          <span className="truncate font-mono">{footer}</span>
-          {view.status === 'exited' ? (
-            <Button type="button" variant="outline" size="xs" className="h-6 text-[11px]" onClick={restart}>
-              Restart
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <TerminalPaneNotice view={view} onRestart={restart} onRetry={retry} />
     </div>
   )
 }

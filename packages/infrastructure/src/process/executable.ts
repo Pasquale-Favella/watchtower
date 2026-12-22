@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { accessSync, constants, existsSync } from 'node:fs'
 import { delimiter as pathDelimiter, join } from 'node:path'
 
 /** Windows worker environments retain key casing and have case-sensitive property access. */
@@ -8,6 +8,16 @@ export function executablePathEnv(
 ): string {
   if (platform !== 'win32') return environment.PATH ?? ''
   return environment.PATH ?? Object.entries(environment).find(([key]) => key.toLowerCase() === 'path')?.[1] ?? ''
+}
+
+/** Whether this process may execute `file`. Windows has no execute bit, so there it only checks that the file exists. */
+export function isExecutable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Cross-platform PATH lookup: probe every dir with the platform's executable

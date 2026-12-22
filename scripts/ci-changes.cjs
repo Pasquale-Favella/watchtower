@@ -18,9 +18,18 @@ const dependencyInputs = new Set(['pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npm
 const isDependencyInput = file =>
   dependencyInputs.has(file) || /^(?:(?:apps|packages)\/[^/]+\/)?package\.json$/.test(file)
 
+// The Workspace terminal's native side: its code and tests, and every input that can change the installed node-pty.
+const isTerminalInput = file =>
+  /^packages\/infrastructure\/(?:src\/terminal\/|tests\/terminal-)/.test(file) ||
+  isDependencyInput(file) ||
+  file === '.github/workflows/test.yml' ||
+  file.startsWith('.github/actions/') ||
+  file === 'scripts/ci-changes.cjs'
+
 /**
- * `packaging` names the packaged-app check: `linux` for any app change, `dirs` adds the macOS universal
- * application directory, `installers` builds and verifies every installer, `none` skips it.
+ * `terminal` selects the macOS terminal check. `packaging` names the packaged-app check: `linux` for any app change,
+ * `dirs` adds the macOS universal application directory, `installers` builds and verifies every installer, `none`
+ * skips it.
  */
 function classifyChanges(files) {
   const installers = files.some(
@@ -45,7 +54,7 @@ function classifyChanges(files) {
   if (installers) packaging = 'installers'
   else if (dependencies) packaging = 'dirs'
   else if (runtime) packaging = 'linux'
-  return { checks, runtime, packaging }
+  return { checks, runtime, terminal: files.some(isTerminalInput), packaging }
 }
 
 if (require.main === module) {
@@ -56,7 +65,7 @@ if (require.main === module) {
           .split('\0')
           .filter(Boolean),
       )
-    : { checks: true, runtime: true, packaging: 'installers' }
+    : { checks: true, runtime: true, terminal: true, packaging: 'installers' }
   // A release packages and verifies its own installers after these checks.
   if (process.env.CI_SKIP_PACKAGING === 'true') changes.packaging = 'none'
   for (const [name, value] of Object.entries(changes)) {

@@ -30,6 +30,7 @@ jobs:
     outputs:
       checks: ${{ steps.changes.outputs.checks }}
       runtime: ${{ steps.changes.outputs.runtime }}
+      terminal: ${{ steps.changes.outputs.terminal }}
       packaging: ${{ steps.changes.outputs.packaging }}
     steps:
       - uses: actions/checkout@v7
@@ -82,6 +83,22 @@ jobs:
       # cases join this run automatically. Baseline process suites are preserved.
       - name: Discover, exercise and verify Windows-only test branches
         run: node scripts/ci-verify-win32-tests.cjs
+
+  # node-pty's published macOS spawn helper is not executable, and electron-builder can rebuild node-pty, which hides
+  # it. This job uses the package exactly as a fresh install leaves it, like `pnpm dev` on a Mac.
+  macos-terminal:
+    name: macOS terminal
+    needs: changes
+    if: needs.changes.outputs.terminal == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Show the installed spawn helpers
+        run: ls -l node_modules/node-pty/prebuilds/darwin-*/spawn-helper
+      - name: Run a shell in a real pseudo-terminal
+        run: pnpm test --run packages/infrastructure/tests/terminal-
 
   # Runs beside the static checks rather than after them: they rarely fail
   # alone, and waiting for them added their whole duration to every run.

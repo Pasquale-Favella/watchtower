@@ -9,7 +9,12 @@ import { describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
 const { classifyChanges } = require('../scripts/ci-changes.cjs') as {
-  classifyChanges: (files: string[]) => { checks: boolean; runtime: boolean; packaging: string }
+  classifyChanges: (files: string[]) => {
+    checks: boolean
+    runtime: boolean
+    terminal: boolean
+    packaging: string
+  }
 }
 
 describe('CI change selection', () => {
@@ -40,7 +45,7 @@ describe('CI change selection', () => {
         env: { ...process.env, CI_BASE_SHA: base, GITHUB_OUTPUT: output },
         windowsHide: true,
       })
-      expect(readFileSync(output, 'utf8')).toBe('checks=true\nruntime=true\npackaging=linux\n')
+      expect(readFileSync(output, 'utf8')).toBe('checks=true\nruntime=true\nterminal=false\npackaging=linux\n')
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -50,6 +55,7 @@ describe('CI change selection', () => {
     expect(classifyChanges(['README.md', 'docs/releases.md'])).toEqual({
       checks: false,
       runtime: false,
+      terminal: false,
       packaging: 'none',
     })
   })
@@ -63,7 +69,7 @@ describe('CI change selection', () => {
     'apps/server/scripts/build.mjs',
     'packages/infrastructure/src/pricing/data/pricing-fallback.json',
   ])('verifies the Linux application directory for runtime change %s without building installers', file => {
-    expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'linux' })
+    expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, terminal: false, packaging: 'linux' })
   })
 
   it.each([
@@ -74,7 +80,7 @@ describe('CI change selection', () => {
     'pnpm-workspace.yaml',
     '.npmrc',
   ])('adds the macOS application directory when %s changes', file => {
-    expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'dirs' })
+    expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, terminal: true, packaging: 'dirs' })
   })
 
   it.each([
@@ -86,7 +92,17 @@ describe('CI change selection', () => {
     'scripts/ci-changes.cjs',
     'apps/desktop/scripts/ensure-electron.cjs',
   ])('builds installers when packaging input %s changes', file => {
-    expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, packaging: 'installers' })
+    expect(classifyChanges([file])).toMatchObject({ checks: true, runtime: true, packaging: 'installers' })
+  })
+
+  it.each([
+    'packages/infrastructure/src/terminal/pty.ts',
+    'packages/infrastructure/tests/terminal-pty.test.ts',
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+    '.github/workflows/test.yml',
+  ])('checks the terminal on macOS when %s changes', file => {
+    expect(classifyChanges([file]).terminal).toBe(true)
   })
 
   it('keeps tests and unfamiliar files in the core checks', () => {
@@ -100,6 +116,7 @@ describe('CI change selection', () => {
     ).toEqual({
       checks: true,
       runtime: false,
+      terminal: false,
       packaging: 'none',
     })
   })

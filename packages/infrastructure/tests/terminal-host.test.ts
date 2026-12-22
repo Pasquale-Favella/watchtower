@@ -1,6 +1,7 @@
 import { TerminalHost, TerminalHostError, type TerminalSpawnRequest } from '@watchtower/core/ports/terminal-host'
 import type { DraftTerminalTarget, TerminalFrame, TerminalId } from '@watchtower/shared/schemas/terminal'
 import { type TaskId, taskIdSchema } from '@watchtower/shared/schemas/workspace'
+import { it as itEffect } from '@watchtower/test-support/effect'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -10,6 +11,7 @@ import type * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it } from 'vitest'
 
+import { operationalLogLoggerLayerWithSink } from '../src/logging/operational-log.js'
 import { terminalEnvironment } from '../src/terminal/environment.js'
 import type { PtyProcess, PtySpawner } from '../src/terminal/pty.js'
 import { TerminalScrollback } from '../src/terminal/scrollback.js'
@@ -109,7 +111,7 @@ function hostOptions(overrides: Partial<TerminalHostOptions> & { readonly spawne
   return {
     platform: 'win32',
     environment: () => windowsEnv,
-    shellExists: file => file === 'C:\\Tools\\pwsh.exe',
+    isExecutable: file => file === 'C:\\Tools\\pwsh.exe',
     directoryExists: () => Effect.succeed(true),
     killTree: () => Effect.succeed(undefined),
     killGraceMs: 25,
@@ -149,7 +151,9 @@ const attachPull = (host: TerminalHost['Service'], taskId: TaskId, terminalId: T
 describe('terminal shell resolution', () => {
   it('prefers pwsh on PATH, then Windows PowerShell, then ComSpec', () => {
     const env = { Path: 'C:\\Missing;C:\\Tools', SystemRoot: 'C:\\Windows', ComSpec: 'C:\\cmd.exe' }
-    expect(resolveTerminalShell({ platform: 'win32', env, exists: file => file === 'C:\\Tools\\pwsh.exe' })).toEqual({
+    expect(
+      resolveTerminalShell({ platform: 'win32', env, isExecutable: file => file === 'C:\\Tools\\pwsh.exe' }),
+    ).toEqual({
       file: 'C:\\Tools\\pwsh.exe',
       args: ['-NoLogo'],
     })
@@ -157,46 +161,72 @@ describe('terminal shell resolution', () => {
       resolveTerminalShell({
         platform: 'win32',
         env,
-        exists: file => file === 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+        isExecutable: file => file === 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
       }),
     ).toEqual({ file: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', args: ['-NoLogo'] })
-    expect(resolveTerminalShell({ platform: 'win32', env, exists: () => false })).toEqual({
+    expect(resolveTerminalShell({ platform: 'win32', env, isExecutable: () => false })).toEqual({
       file: 'C:\\cmd.exe',
       args: [],
     })
   })
 
-  it('starts the login shell from SHELL, then bash, then sh on POSIX', () => {
+  it('starts the login shell from SHELL, then zsh on macOS, bash and sh', () => {
     expect(
       resolveTerminalShell({
         platform: 'linux',
         env: { SHELL: '/usr/bin/zsh' },
-        exists: file => file === '/usr/bin/zsh',
+        isExecutable: file => file === '/usr/bin/zsh',
       }),
     ).toEqual({ file: '/usr/bin/zsh', args: ['-l'] })
     expect(
-      resolveTerminalShell({ platform: 'darwin', env: { SHELL: '/gone' }, exists: file => file === '/bin/bash' }),
+      resolveTerminalShell({ platform: 'darwin', env: { SHELL: '/gone' }, isExecutable: file => file === '/bin/bash' }),
     ).toEqual({
       file: '/bin/bash',
       args: ['-l'],
     })
-    expect(resolveTerminalShell({ platform: 'linux', env: {}, exists: () => false })).toEqual({
+    const fallback = (platform: NodeJS.Platform) =>
+      resolveTerminalShell({ platform, env: { SHELL: '/gone' }, isExecutable: file => file !== '/gone' }).file
+    expect(fallback('darwin')).toBe('/bin/zsh')
+    expect(fallback('linux')).toBe('/bin/bash')
+    expect(resolveTerminalShell({ platform: 'linux', env: {}, isExecutable: () => false })).toEqual({
       file: '/bin/sh',
       args: ['-l'],
     })
   })
 
   it('scrubs Electron, Vite and Watchtower state and sets the terminal identity', () => {
-    const env = terminalEnvironment({
+    const source = {
       PATH: '/usr/bin',
       ELECTRON_RUN_AS_NODE: '1',
       ELECTRON_RENDERER_PORT: '9',
       VITE_SECRET: 'x',
       WATCHTOWER_CACHE_DIR: '/cache',
       TERM: 'dumb',
+      TERM_PROGRAM: 'Apple_Terminal',
+      TERM_PROGRAM_VERSION: '455',
+      TERM_SESSION_ID: 'launching-terminal',
       EMPTY: undefined,
-    })
-    expect(env).toEqual({ PATH: '/usr/bin', TERM: 'xterm-256color', COLORTERM: 'truecolor' })
+    }
+    const expected = { PATH: '/usr/bin', TERM: 'xterm-256color', COLORTERM: 'truecolor' }
+    expect(terminalEnvironment(source, 'win32')).toEqual(expected)
+    expect(terminalEnvironment(source, 'linux')).toEqual({ ...expected, fish_features: 'no-query-term' })
+  })
+
+  it('adds the fish flag to the features the user chose and never overrides their own query-term choice', () => {
+    const features = (value: string) => terminalEnvironment({ fish_features: value }, 'darwin').fish_features
+    expect(features('qmark-noglob')).toBe('qmark-noglob,no-query-term')
+    expect(features('query-term')).toBe('query-term')
+    expect(features('no-query-term')).toBe('no-query-term')
+  })
+
+  it('sets a UTF-8 character type on macOS only when no locale is set', () => {
+    expect(terminalEnvironment({}, 'darwin').LC_CTYPE).toBe('en_US.UTF-8')
+    expect(terminalEnvironment({}, 'linux').LC_CTYPE).toBeUndefined()
+    for (const name of ['LANG', 'LC_ALL', 'LC_CTYPE']) {
+      const env = terminalEnvironment({ [name]: 'it_IT.UTF-8' }, 'darwin')
+      expect(env[name]).toBe('it_IT.UTF-8')
+      expect(Object.keys(env).filter(key => key === 'LANG' || key.startsWith('LC_'))).toEqual([name])
+    }
   })
 })
 
@@ -255,11 +285,29 @@ describe('TerminalHost', () => {
     expect(fake.calls).toHaveLength(0)
   })
 
-  it('reports a spawn failure without exposing the native message', async () => {
-    const fake = fakeSpawner({ throws: true })
-    const error = await run(hostOptions({ spawner: fake.spawner }), host => Effect.flip(host.open(request('term-1'))))
-    expect(error).toMatchObject({ reason: 'spawn-failed' })
-    expect(JSON.stringify(error)).not.toContain('private')
+  itEffect.effect('keeps the native cause of a spawn failure on the error and logs one record without it', () => {
+    const records: Array<{ readonly level: string; readonly event: string; readonly fields: Record<string, unknown> }> =
+      []
+    const logs = operationalLogLoggerLayerWithSink(
+      {
+        emit: (level, event, fields) => {
+          records.push({ level, event, fields })
+        },
+      },
+      'main',
+    )
+    return Effect.gen(function* () {
+      const host = yield* TerminalHost
+      const error = yield* Effect.flip(host.open(request('term-1')))
+      expect(error).toMatchObject({ reason: 'spawn-failed', cause: { message: 'C:\\private\\native-failure' } })
+      expect(error.message).not.toContain('private')
+      expect(records).toEqual([
+        { level: 'error', event: 'terminal.spawn.failed', fields: { op: 'open', code: 'spawn-failed' } },
+      ])
+    }).pipe(
+      Effect.provide(terminalHostLayer(hostOptions({ spawner: fakeSpawner({ throws: true }).spawner }))),
+      Effect.provide(logs),
+    )
   })
 
   it('bounds scrollback in the snapshot and keeps the newest output', async () => {

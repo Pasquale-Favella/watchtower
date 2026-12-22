@@ -21,7 +21,7 @@ const isTerminalRpcError = Schema.is(TerminalRpcError)
 
 const failure = (code: TerminalRpcError['code']) => TerminalRpcError.of(code)
 
-/** Maps host and resolver failures onto fixed messages; raw causes stay in the operational log, not the wire. */
+/** Maps host and resolver failures onto fixed messages. A failure's cause stays in the server; its log has a code only. */
 const boundary = {
   op: 'rpc.terminal',
   expected: (error: unknown) => {

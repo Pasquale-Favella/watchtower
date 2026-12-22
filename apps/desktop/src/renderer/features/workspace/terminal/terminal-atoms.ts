@@ -1,4 +1,4 @@
-import { TerminalRpcError } from '@watchtower/shared/rpc/terminal'
+import { TerminalRpcError, terminalRpcMessages } from '@watchtower/shared/rpc/terminal'
 import {
   type DraftTerminalTarget,
   type TerminalId,
@@ -74,6 +74,10 @@ export function sendTerminalCommand(taskId: TerminalOwner, terminalId: TerminalI
 }
 
 const failureMessage = (error: unknown): string => (isTerminalRpcError(error) ? error.message : CONNECTION_LOST)
+
+/** Why a restart command was rejected. Nothing retries it, so a lost connection is not reported as reconnecting. */
+export const restartFailureMessage = (error: unknown): string =>
+  isTerminalRpcError(error) ? error.message : terminalRpcMessages.failed
 
 /** Reconnect waits double from the minimum up to the maximum. */
 function reconnectDelayMs(attempt: number): number {
