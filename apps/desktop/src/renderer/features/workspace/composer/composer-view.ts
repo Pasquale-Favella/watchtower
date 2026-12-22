@@ -212,18 +212,24 @@ export type ComposerTarget = ReturnType<typeof composerTarget>
 
 export function composerInspection(
   inspection: WorkspaceConnectionInspection | null,
-  target: Pick<ComposerTarget, 'connectionId' | 'observedSession'>,
+  target: Pick<ComposerTarget, 'connectionId' | 'observedSession' | 'reportedModelId'>,
 ): WorkspaceConnectionInspection | null {
   const current = inspection?.connectionId === target.connectionId ? inspection : null
   const observed = target.observedSession?.capabilities
   if (!current || !observed) return current
+  const catalogModels = current.capabilities.models.items
+  const effortIsPerModel = catalogModels.some(model => model.modes !== undefined)
+  // A session reports effort levels only for the model it ran; the catalog has those of the others.
+  const models = observed.models.map(model =>
+    !effortIsPerModel || model.modes !== undefined || model.id === target.reportedModelId
+      ? model
+      : { ...model, modes: catalogModels.find(candidate => candidate.id === model.id)?.modes ?? [] },
+  )
   return {
     ...current,
     capabilities: {
       ...current.capabilities,
-      models: observed.models.length
-        ? { state: 'session-scoped' as const, items: observed.models }
-        : current.capabilities.models,
+      models: models.length ? { state: 'session-scoped' as const, items: models } : current.capabilities.models,
       modes: observed.modes.length
         ? { state: 'session-scoped' as const, items: observed.modes }
         : current.capabilities.modes,

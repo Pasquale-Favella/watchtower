@@ -341,6 +341,7 @@ describe('composerInspection', () => {
     }
     const inspected = composerInspection(inspection('agent-a'), {
       connectionId: 'agent-a',
+      reportedModelId: '',
       observedSession: fixture<WorkspaceNativeAgentSession>(observed),
     })
     expect(inspected?.capabilities.models).toEqual({ state: 'session-scoped', items: observed.capabilities.models })
@@ -349,8 +350,63 @@ describe('composerInspection', () => {
 
   it('drops an inspection of another connection', () => {
     expect(
-      composerInspection(inspection('agent-b'), { connectionId: 'agent-a', observedSession: undefined }),
+      composerInspection(inspection('agent-b'), {
+        connectionId: 'agent-a',
+        reportedModelId: '',
+        observedSession: undefined,
+      }),
     ).toBeNull()
+  })
+
+  it('offers a newly picked model its own effort levels, not those of the model the session ran', () => {
+    const level = (id: string) => ({ id, label: id })
+    const models = ['ran', 'picked', 'plain'].map(level)
+    const catalog = inspection('agent-a')
+    const withLevels = {
+      ...catalog,
+      capabilities: {
+        ...catalog.capabilities,
+        models: {
+          state: 'connection-scoped' as const,
+          items: models.map(model =>
+            model.id === 'picked' ? { ...model, modes: ['none', 'high'].map(level) } : model,
+          ),
+        },
+      },
+    }
+    const observedSession = fixture<WorkspaceNativeAgentSession>({
+      ...session('agent-a'),
+      capabilities: {
+        models,
+        modes: [],
+        commands: [],
+        configOptions: [
+          {
+            id: 'effort',
+            label: 'Effort',
+            category: 'thought_level',
+            currentValue: 'max',
+            options: ['high', 'max', 'default'].map(level),
+          },
+        ],
+      },
+    })
+    const submitted = (modelId: string, effort: string) => {
+      const target = {
+        ...composerTarget(
+          targetInput({ preferences: { modelId, modeId: '', configValues: { effort }, updatedAt: 1 } }),
+        ),
+        observedSession,
+        reportedModelId: 'ran',
+      }
+      const inspected = composerInspection(withLevels, target)
+      return controlsFor(target, { inspected, agentChoice: { modelId, modeId: '' } }).submittedConfigValues
+    }
+    expect(submitted('picked', 'high')).toEqual({ effort: 'high' })
+    expect(submitted('picked', 'none')).toEqual({ effort: 'none' })
+    expect(submitted('picked', 'max')).toEqual({})
+    expect(submitted('plain', 'max')).toEqual({})
+    expect(submitted('ran', 'max')).toEqual({ effort: 'max' })
   })
 })
 
