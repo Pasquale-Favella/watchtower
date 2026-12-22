@@ -20,7 +20,7 @@ import {
   selectedAuthMethod,
 } from './harness-setup-logic'
 import { ConfirmRemove } from './pane-parts'
-import { useHarnessAuthStore } from './use-settings-store'
+import { useAccountRecheckOnOpen, useHarnessAccountStore, useHarnessAuthStore } from './use-settings-store'
 
 const COPIED_MS = 1500
 
@@ -49,6 +49,9 @@ export function HarnessAuthSection({
   // Returns to the idle label after a moment, whether the copy worked or not.
   const { state: copy, show: showCopy } = useCopyResultNotice(COPIED_MS)
 
+  const { account, connectionId, recheck } = useHarnessAccountStore(instanceId)
+  useAccountRecheckOnOpen(connectionId, recheck)
+
   const auth = remoteData(store.state)
   const loadError = remoteErrorMessage(store.state)
   const interaction = auth?.interaction ?? null
@@ -58,8 +61,8 @@ export function HarnessAuthSection({
   const url = interactionUrl(interaction)
   const flowId = auth?.flowId ?? null
   const driverLabel = harnessDriverInfo(driver).label
-  const disabled = action.pending || auth === null || loadError !== null
-  const blocked = disabledReason !== undefined && !active && auth?.signedIn !== true
+  const disabled = action.pending || auth === null || auth.accountPending || loadError !== null
+  const blocked = disabledReason !== undefined && !active && account.status !== 'signed-in'
 
   const draftKey = `${flowId ?? ''}:${interaction?.id ?? ''}`
   const values = draft.key === draftKey ? draft.values : {}
@@ -109,7 +112,7 @@ export function HarnessAuthSection({
       })
   }
 
-  const startLabel = auth === null ? null : authStartLabel(auth, method)
+  const startLabel = auth === null ? null : authStartLabel(auth, method, account)
   const failure = auth?.phase === 'failed' ? auth.message : null
   const showCallbackForm = interaction?.type === 'browser' && interaction.acceptsCallback
   const idPrefix = `harness-auth-${instanceId}`
@@ -127,7 +130,7 @@ export function HarnessAuthSection({
                 'Sign-in status is unavailable.'
               )
             ) : (
-              <MaskedEmailText text={authAccountDescription(auth, method)} />
+              <MaskedEmailText text={authAccountDescription(auth, method, account)} />
             )}
           </span>
           {blocked && <span className="text-muted-foreground text-[11px]">{disabledReason}</span>}
@@ -187,7 +190,7 @@ export function HarnessAuthSection({
               </Button>
             )
           )}
-          {!active && auth?.signedIn === true && (
+          {!active && !blocked && (account.status === 'signed-in' || account.status === 'unknown') && (
             <ConfirmRemove
               label="Sign out"
               prompt={`Sign out of ${driverLabel}?`}

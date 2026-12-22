@@ -354,7 +354,8 @@ picker and Harness Connections work as they do in Workspace.
   - **Setup** (Antigravity only): runs Google's Antigravity CLI from this
     computer. It must be recent enough to serve ACP. The page gives Google's
     install command and `agy update` to copy into a terminal, and signs the agent in with an account
-    separate from the one in your terminal. A copy that an earlier version of
+    separate from the one in your terminal. The account shown is what the agent
+    answers. After a sign-out elsewhere, **Refresh** asks it again. A copy that an earlier version of
     Watchtower downloaded keeps working until you install the CLI. After that you
     can delete `harnesses/antigravity-runtime` in Watchtower's data folder.
   - **Reset to defaults** clears the name, colour, binary path, arguments,

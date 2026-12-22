@@ -33,6 +33,7 @@ import {
 } from './harness-pane-parts'
 import { commitConfigField, hasCustomSettings, withInstanceConfig } from './harness-runtime-config'
 import { HarnessRuntimeForm } from './harness-runtime-form'
+import { authenticationLabel } from './harness-setup-logic'
 import { HarnessSetupSection } from './harness-setup-section'
 import { HarnessUpdatesSection } from './harness-updates-section'
 import {
@@ -45,7 +46,7 @@ import {
   SettingsRowReset,
   SettingsSection,
 } from './settings-row'
-import { useHarnessDiscoveredModelsStore } from './use-settings-store'
+import { useHarnessAccountStore, useHarnessDiscoveredModelsStore } from './use-settings-store'
 
 export interface HarnessDetailProps {
   readonly item: HarnessInstanceItem
@@ -71,6 +72,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
   })
   const [nameIssue, setNameIssue] = useState<string | null>(null)
   const discovered = useHarnessDiscoveredModelsStore(instanceId)
+  const { account } = useHarnessAccountStore(instanceId)
   const preferences = useMemo(() => {
     const saved = preferencesFromSettings(settings)
     // Antigravity takes no custom slugs, so ones from a hand-edited file are not offered.
@@ -188,7 +190,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
         </InfoRow>
         {item.auth && (
           <InfoRow label="Authentication">
-            <MaskedEmailText text={item.auth.label} className="justify-end" />
+            <MaskedEmailText text={authenticationLabel(item.auth, account)} className="justify-end" />
             {item.auth.signedIn === false && item.auth.loginCommand && (
               <span className="block">
                 Sign in with <code className="bg-muted rounded px-1 py-0.5">{item.auth.loginCommand}</code>, then

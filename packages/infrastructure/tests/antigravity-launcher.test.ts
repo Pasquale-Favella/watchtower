@@ -14,6 +14,7 @@ import {
   type AntigravityOptions,
   makeAntigravityLauncher,
 } from '../src/agent-harnesses/antigravity/launcher.js'
+import { JsonRpcFailure } from '../src/agent-harnesses/drivers/json-rpc.js'
 import { authError, setupProcessEnvironment } from '../src/agent-harnesses/harness-auth/setup-peer.js'
 import { NodePlatformLive } from '../src/platform/platform-live.js'
 
@@ -28,7 +29,7 @@ afterEach(async () => {
 
 const name = process.platform === 'win32' ? 'agy.exe' : 'agy'
 
-type Behaviour = 'serves-acp' | 'refuses-acp' | 'hangs'
+type Behaviour = 'serves-acp' | 'needs-account' | 'refuses-acp' | 'hangs'
 let handshakes: string[] = []
 
 const connect: NonNullable<AntigravityOptions['connect']> = launch =>
@@ -36,8 +37,12 @@ const connect: NonNullable<AntigravityOptions['connect']> = launch =>
     handshakes.push(launch.command)
     const behaviour = yield* Effect.promise(() => readFile(launch.command, 'utf8'))
     if (behaviour === 'hangs') return yield* Effect.never
-    if (behaviour !== 'serves-acp') return yield* authError('sign-in-failed')
-    return { rpc: { request: () => Effect.succeed({}) }, initialized: { protocolVersion: 1 } }
+    if (behaviour !== 'serves-acp' && behaviour !== 'needs-account') return yield* authError('sign-in-failed')
+    const request = () =>
+      behaviour === 'needs-account' && launch.env.SSH_CONNECTION
+        ? Effect.fail(new JsonRpcFailure({ reason: 'request-failed', code: -32000 }))
+        : Effect.succeed({})
+    return { rpc: { request }, initialized: { protocolVersion: 1 } }
   })
 
 const resolveLaunch = (options: Partial<AntigravityOptions>, input: Partial<HarnessLauncherInput>) =>
@@ -246,6 +251,13 @@ describe('Antigravity launch resolver', () => {
       expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: slow } })
       const downloaded = await createDownloadedCopy()
       expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: downloaded } })
+    })
+
+    it('learns from a profile with no account whether the CLI needs one', async () => {
+      await createExecutable(join(userData, name), 'needs-account')
+      expect(await launch()).toMatchObject({ _tag: 'Success', success: { sessionNeedsAccount: true } })
+      await createExecutable(join(userData, name), 'serves-acp')
+      expect(await launch()).not.toHaveProperty('success.sessionNeedsAccount')
     })
 
     itEffect.live('asks a CLI that serves ACP once, and again after its file changes', () =>

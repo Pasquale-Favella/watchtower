@@ -6,6 +6,7 @@ import {
   ndJsonStream,
   type PermissionOption,
   PROTOCOL_VERSION,
+  RequestError,
   type SessionModelState,
   type SessionUpdate,
 } from '@agentclientprotocol/sdk'
@@ -20,6 +21,7 @@ import {
   taskIdSchema,
   workspaceCheckoutIdSchema,
 } from '@watchtower/shared/schemas/workspace'
+import { it as itEffect } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
@@ -59,6 +61,7 @@ interface FakeAcpState {
   modelDependentEffort?: boolean
   omitModeConfigOption?: boolean
   initializeMetadata?: unknown
+  sessionError?: RequestError
   sessionModels?: SessionModelState
   catalogUpdates?: readonly SessionUpdate[]
   readonly configCalls: Array<{ readonly configId: string; readonly value: unknown }>
@@ -140,6 +143,7 @@ function makeFakeAcp(mode: PromptMode = 'events', allowLoad = false): FakeAcpSta
       ...(state.initializeMetadata !== undefined ? { _meta: state.initializeMetadata as never } : {}),
     }),
     newSession: async params => {
+      if (state.sessionError) throw state.sessionError
       state.newSessionCalls.push(state.newSessionCalls.length + 1)
       state.sessionMcpServers.push(params.mcpServers)
       if (params.cwd !== 'C:/workspace/project' && params.cwd !== tmpdir()) throw new Error('wrong workspace path')
@@ -593,6 +597,30 @@ describe('generic ACP driver', () => {
     expect(result.probed.models).toEqual(result.discovered.models)
     expect(result.probed.modes).toEqual(result.discovered.modes)
   })
+
+  itEffect.live('reports a sign-in only as far as the agent proves it', () =>
+    Effect.gen(function* () {
+      const signIn = (sessionNeedsAccount: boolean, sessionError?: RequestError) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const fake = makeFakeAcp()
+            if (sessionError) fake.sessionError = sessionError
+            const connection = yield* fake.driver.connect({
+              connectionId: 'acp-sign-in',
+              runtime: { args: [], scrubEnv: [], environment: {}, sessionNeedsAccount },
+            })
+            const probed = yield* Effect.result(connection.probeCatalog!())
+            yield* connection.close(1000)
+            return probed._tag === 'Success' ? probed.success.signIn?.status : probed._tag
+          }),
+        )
+      expect(yield* signIn(true)).toBe('authenticated')
+      expect(yield* signIn(false)).toBeUndefined()
+      expect(yield* signIn(true, RequestError.authRequired())).toBe('unauthenticated')
+      expect(yield* signIn(false, RequestError.authRequired())).toBe('unauthenticated')
+      expect(yield* signIn(true, RequestError.internalError())).toBe('Failure')
+    }),
+  )
 
   it('discovers available ACP commands from a disposable workspace session', async () => {
     const fake = makeFakeAcp()

@@ -17,6 +17,7 @@ import { ChildProcessSpawner } from 'effect/process'
 
 import { writeFileAtomic } from '../../filesystem/atomic-write.js'
 import { executablePathEnv, which } from '../../process/executable.js'
+import { ACP_AUTHENTICATION_REQUIRED } from '../drivers/json-rpc.js'
 import { setupPeer } from '../harness-auth/setup-peer.js'
 import { HARNESS_HANDSHAKE_TIMEOUT_MS } from '../harness-timeouts.js'
 import { readDownloadedAntigravity } from './downloaded-runtime.js'
@@ -66,6 +67,7 @@ interface Binary {
   readonly command: string
   readonly version?: string
   readonly warning?: string
+  readonly sessionNeedsAccount?: boolean
 }
 
 function expandAntigravityPath(path: string): string {
@@ -98,34 +100,47 @@ const acpEnvironment = (profile: string) => ({
   AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
 })
 
-type AcpSupport = 'served' | 'refused' | 'unanswered'
+/** Without it the CLI also uses an account kept outside the profile, such as the terminal's. */
+const profileAccountOnly = { SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0' }
+
+interface AcpAnswer {
+  readonly support: 'served' | 'refused' | 'unanswered'
+  readonly sessionNeedsAccount?: boolean
+}
 
 /** Runs in a throwaway profile, so the answer depends on the CLI alone and not on an instance's sign-in. */
 const askForAcp = Effect.fn('AntigravityLauncher.askForAcp')(function* (
   options: AntigravityOptions,
   command: string,
   platform: NodeJS.Platform,
-): Effect.fn.Return<AcpSupport, never, ChildProcessSpawner.ChildProcessSpawner> {
-  const answer = Effect.gen(function* () {
+): Effect.fn.Return<AcpAnswer, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const timeout = options.handshakeTimeoutMs ?? HARNESS_HANDSHAKE_TIMEOUT_MS
+  return yield* Effect.gen(function* () {
     const profile = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), 'watchtower-antigravity-'))),
       path => Effect.promise(() => rm(path, { recursive: true, force: true }).catch(() => undefined)),
     )
-    return yield* (options.connect ?? setupPeer)({
+    const peer = yield* (options.connect ?? setupPeer)({
       command,
       args: acpArguments(profile),
       scrubEnv: antigravityScrubEnvironment,
-      env: { ...acpEnvironment(profile), ...tempEnvironment(profile, platform) },
+      env: { ...acpEnvironment(profile), ...profileAccountOnly, ...tempEnvironment(profile, platform) },
     }).pipe(
-      Effect.map((): AcpSupport => 'served'),
-      Effect.catch(() => Effect.succeed<AcpSupport>('refused')),
+      Effect.map(({ rpc }) => rpc),
+      Effect.catch(() => Effect.succeed('refused' as const)),
+      Effect.timeoutOption(timeout),
+      Effect.map(Option.getOrElse(() => 'unanswered' as const)),
     )
-  })
-  return yield* answer.pipe(
-    Effect.scoped,
-    Effect.timeoutOption(options.handshakeTimeoutMs ?? HARNESS_HANDSHAKE_TIMEOUT_MS),
-    Effect.map(Option.getOrElse((): AcpSupport => 'unanswered')),
-  )
+    if (typeof peer === 'string') return { support: peer }
+    // This profile has no account, so the refusal is the CLI's own rule and not an instance's sign-in.
+    const sessionNeedsAccount = yield* peer.request('session/new', { cwd: profile, mcpServers: [] }).pipe(
+      Effect.as(false),
+      Effect.catch(error => Effect.succeed(error.code === ACP_AUTHENTICATION_REQUIRED)),
+      Effect.timeoutOption(timeout),
+      Effect.map(Option.getOrElse(() => false)),
+    )
+    return { support: 'served' as const, sessionNeedsAccount }
+  }).pipe(Effect.scoped)
 })
 
 /** Changes when the CLI updates itself in place. */
@@ -135,17 +150,18 @@ async function fileIdentity(command: string): Promise<string> {
   return [target, size, mtimeMs].join('|')
 }
 
-type ProbeAcp = (command: string) => Effect.Effect<AcpSupport>
+type ProbeAcp = (command: string) => Effect.Effect<AcpAnswer>
 
 /** Only a served handshake is remembered: a refusal can be transient. */
 function rememberServed(probe: ProbeAcp): ProbeAcp {
-  const served = new Set<string>()
+  const served = new Map<string, AcpAnswer>()
   return Effect.fn('AntigravityLauncher.rememberServed')(function* (command) {
     const identity = yield* Effect.promise(() => fileIdentity(command).catch(() => command))
-    if (served.has(identity)) return 'served'
-    const support = yield* probe(command)
-    if (support === 'served') served.add(identity)
-    return support
+    const known = served.get(identity)
+    if (known) return known
+    const answer = yield* probe(command)
+    if (answer.support === 'served') served.set(identity, answer)
+    return answer
   })
 }
 
@@ -161,23 +177,32 @@ const resolveBinary = Effect.fn('AntigravityLauncher.resolveBinary')(function* (
   if (override) {
     const command = resolveAntigravityOverride(override, searchPath, platform)
     if (!command || !(yield* isCli(command))) return yield* unavailable('invalid-config', invalidOverride)
-    if ((yield* probeAcp(command)) === 'refused') return yield* unavailable('invalid-config', doesNotServeAcp)
-    return { command } satisfies Binary
+    const { support, sessionNeedsAccount } = yield* probeAcp(command)
+    if (support === 'refused') return yield* unavailable('invalid-config', doesNotServeAcp)
+    return { command, ...(sessionNeedsAccount ? { sessionNeedsAccount } : {}) } satisfies Binary
   }
   let refused = false
   let unanswered: string | undefined
   for (const directory of new Set(searchPath.split(delimiter).filter(Boolean))) {
     const command = which('agy', directory, platform)
     if (!command || !(yield* isCli(command))) continue
-    const support = yield* probeAcp(command)
-    if (support === 'served') return { command } satisfies Binary
+    const { support, sessionNeedsAccount } = yield* probeAcp(command)
+    if (support === 'served')
+      return { command, ...(sessionNeedsAccount ? { sessionNeedsAccount } : {}) } satisfies Binary
     if (support === 'refused') refused = true
     else unanswered ??= command
   }
   const downloaded = yield* Effect.promise(() =>
     readDownloadedAntigravity(options.userData, platform).catch(() => undefined),
   )
-  if (downloaded) return { ...downloaded, warning: downloadedCopy } satisfies Binary
+  if (downloaded) {
+    const { sessionNeedsAccount } = yield* probeAcp(downloaded.command)
+    return {
+      ...downloaded,
+      warning: downloadedCopy,
+      ...(sessionNeedsAccount ? { sessionNeedsAccount } : {}),
+    } satisfies Binary
+  }
   if (unanswered) return { command: unanswered } satisfies Binary
   return yield* refused ? unavailable('invalid-config', doesNotServeAcp) : unavailable('not-installed', notInstalled)
 })
@@ -278,7 +303,7 @@ export const makeAntigravityLauncher = Effect.fn('makeAntigravityLauncher')(func
         env: {
           ...env,
           ...acpEnvironment(profile),
-          ...(auth.method === 'oauth-personal' ? { SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0' } : {}),
+          ...(auth.method === 'oauth-personal' ? profileAccountOnly : {}),
           ...(auth.method === 'gemini-api-key' && auth.key ? { GEMINI_API_KEY: auth.key } : {}),
           ...(auth.method === 'agent-platform' && auth.key ? { GOOGLE_API_KEY: auth.key } : {}),
           ...(auth.method === 'agent-platform' && !auth.key && auth.project && auth.location

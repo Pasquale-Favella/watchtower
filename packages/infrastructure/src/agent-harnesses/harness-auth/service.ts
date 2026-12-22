@@ -161,11 +161,21 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
         yield* events.publishAuth(state)
         return state
       })
+      const accountPending = options.onChanged !== undefined
+      const changes = new Map<string, symbol>()
       const notifyChanged = (id: string) =>
-        Effect.suspend(() => options.onChanged?.(id) ?? Effect.void).pipe(
-          Effect.interruptible,
-          Effect.forkIn(scope, { startImmediately: true }),
-        )
+        Effect.suspend(() => {
+          if (!options.onChanged) return Effect.void
+          const change = Symbol()
+          changes.set(id, change)
+          return options.onChanged(id).pipe(
+            Effect.interruptible,
+            // A later change interrupts this inspection, and its own answer is still to come.
+            Effect.ensuring(
+              Effect.suspend(() => (changes.get(id) === change ? publish(id, { accountPending: false }) : Effect.void)),
+            ),
+          )
+        }).pipe(Effect.forkIn(scope, { startImmediately: true }))
       const instance = Effect.fn('HarnessAuth.instance')(function* (instanceId: string) {
         const entries = yield* store.instances
         const entry = entries.find(item => item.instanceId === instanceId)
@@ -279,11 +289,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
               environment: {},
               secrets: {},
             }).method
-            return {
-              ...existing,
-              methods: [methods[method]],
-              signedIn: existing.methodId === method && existing.signedIn,
-            }
+            return { ...existing, methods: [methods[method]] }
           }
           if (configured.driver !== 'acp-registry') return existing
           // A state read never starts the agent: its methods are known only after a sign-in has started it.
@@ -319,15 +325,12 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
             const method = methodId
             const flow: Flow = { id: randomUUID(), instanceId, methodId: method, code: yield* Deferred.make<string>() }
             flows.set(instanceId, flow)
-            const prior = snapshot(instanceId)
             const initial = yield* publish(instanceId, {
               phase: 'starting',
               flowId: flow.id,
               methodId: method ?? null,
               methods: choices,
               interaction: null,
-              account: null,
-              signedIn: prior.methodId === method && prior.signedIn,
               message: 'Starting sign-in.',
             })
             flow.fiber = yield* withInstanceStopped(instanceId, strategies[driver](flow, configured)).pipe(
@@ -344,7 +347,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
                   if (exit._tag === 'Success') {
                     yield* publish(instanceId, {
                       phase: 'succeeded',
-                      signedIn: true,
+                      accountPending,
                       message: 'Signed in.',
                       interaction: null,
                     })
@@ -459,8 +462,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
                   phase: 'idle',
                   flowId: null,
                   interaction: null,
-                  signedIn: false,
-                  account: null,
+                  accountPending,
                   message: 'Signed out.',
                 }),
               ),

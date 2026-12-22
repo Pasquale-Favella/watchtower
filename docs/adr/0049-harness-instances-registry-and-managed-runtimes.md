@@ -70,7 +70,10 @@ Each happens only on an explicit click:
 
 Watchtower launches `agy acp` from the instance's binary path, else from the first `agy` on PATH that
 answers an ACP `initialize`. No version number decides: the CLI shows what it can do. The question is asked in a
-throwaway profile, once per app run and again when the file changes; only a yes is remembered. Gemini Enterprise signs
+throwaway profile, once per app run and again when the file changes; only a yes is remembered. The same profile is
+asked for a session: a CLI that refuses it needs an account, so a session that opens for an instance proves a sign-in.
+Whether an instance is signed in comes only from that connection inspection, which the picker reads too. Watchtower
+never stores it. It stays unknown for an agent that opens sessions without an account. Gemini Enterprise signs
 in with its own method when the CLI advertises it, else with the Google one. The Providers page shows Google's
 install command and `agy update`, both from the driver catalog.
 Watchtower runs neither, and it turns off the CLI's self-update in the processes it starts.

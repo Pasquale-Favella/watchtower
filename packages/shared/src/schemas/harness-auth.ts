@@ -86,10 +86,11 @@ export const harnessAuthStateSchema = Schema.Struct({
   methods: Schema.Array(harnessAuthMethodSchema).check(Schema.isMaxLength(16)),
   methodId: Schema.NullOr(flowIdSchema),
   interaction: Schema.NullOr(harnessAuthInteractionSchema),
-  /** As last observed. */
-  signedIn: Schema.Boolean,
-  /** A display label such as an email, never a token. */
-  account: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
+  /**
+   * The account may have changed and the agent was not asked again yet. Whether it is signed in comes only from the
+   * connection inspection, the source the picker reads too.
+   */
+  accountPending: Schema.Boolean,
   /** Fixed user-facing text. */
   message: Schema.NullOr(Schema.String.check(Schema.isMaxLength(512))),
 })
@@ -133,7 +134,6 @@ export const idleHarnessAuthState = (instanceId: string): HarnessAuthState => ({
   methods: [],
   methodId: null,
   interaction: null,
-  signedIn: false,
-  account: null,
+  accountPending: false,
   message: null,
 })

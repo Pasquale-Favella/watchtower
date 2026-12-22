@@ -14,7 +14,7 @@ import type { HarnessInstanceConfig } from '@watchtower/shared/schemas/harness-s
 import type * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
-import { useCallback, useContext, useEffect, useMemo } from 'react'
+import { useCallback, useContext, useEffect, useEffectEvent, useMemo } from 'react'
 import { toast } from 'sonner'
 
 import { HARNESS_SETTINGS_REQUEST, harnessSettingsSlot } from '@/renderer/features/harnesses/public'
@@ -62,6 +62,7 @@ import {
   selectHarnessInstances,
   upsertHarnessInstance,
 } from '@/renderer/features/settings/harness-instances-atoms'
+import { harnessAccount } from '@/renderer/features/settings/harness-setup-logic'
 import { useWorkspaceConnectionCatalog, useWorkspaceConnections } from '@/renderer/features/workspace/public'
 import { connectionForInstance } from '@/renderer/features/workspace/public'
 import { preferencesAtom, setPreferencesAtom } from '@/renderer/platform/atoms/preferences-atoms'
@@ -227,6 +228,31 @@ export function useHarnessDiscoveredModelsStore(instanceId: string): HarnessDisc
     return { state: catalog.inspection._tag === 'Failed' ? 'unavailable' : 'loading', models: [], retry }
   if (items.state === 'connection-scoped') return { state: 'listed', models: items.items, retry }
   return { state: 'session', models: items.items, retry }
+}
+
+/** One source for Settings, the Add provider dialog and the picker. */
+export function useHarnessAccountStore(instanceId: string) {
+  const auth = remoteData(
+    useRemote(
+      harnessAuthStateSlot,
+      useMemo(() => ({ instanceId }), [instanceId]),
+      undefined,
+      harnessAuthKey,
+    ),
+  )
+  const connections = useWorkspaceConnections()
+  const connectionId = connectionForInstance(remoteData(connections)?.items ?? null, instanceId)?.connectionId ?? null
+  const catalog = useWorkspaceConnectionCatalog(connectionId ?? '')
+  const unlisted = connectionId === null && connections._tag !== 'Loading'
+  return { account: harnessAccount(auth, unlisted ? null : catalog.inspection), connectionId, recheck: catalog.retry }
+}
+
+/** An account can expire or be signed out elsewhere while the last answer is still on screen. */
+export function useAccountRecheckOnOpen(connectionId: string | null, recheck: () => void): void {
+  const run = useEffectEvent(recheck)
+  useEffect(() => {
+    run()
+  }, [connectionId])
 }
 
 export function useAutomaticUpdateChecksStore() {

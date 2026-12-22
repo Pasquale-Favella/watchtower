@@ -11,6 +11,7 @@ export {
   formatVersionLabel,
   HARNESS_DEFAULT_NAMES,
   HARNESS_TONE_LABELS,
+  type HarnessAuthSummary,
   type HarnessEntry,
   type HarnessInstanceItem,
   type HarnessModelPreferences,

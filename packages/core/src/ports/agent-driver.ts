@@ -345,6 +345,8 @@ export interface AgentDriverConnectOptions {
     readonly scrubEnv: readonly string[]
     readonly environment: Readonly<Record<string, string>>
     readonly customModelIds?: readonly string[]
+    /** See `HarnessLaunch.sessionNeedsAccount`. */
+    readonly sessionNeedsAccount?: boolean
     /**
      * Runs in the connection's Scope before the process starts; its variables override
      * `environment`.
