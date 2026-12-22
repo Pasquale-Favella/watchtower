@@ -34,7 +34,8 @@ export const delegationToolTargetSchema = Schema.Struct({
   ),
   effort: Schema.optionalKey(
     Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(256)).annotate({
-      description: 'Effort id from the model efforts in delegation_capabilities. Omit for the default.',
+      description:
+        'Effort id from the model efforts in delegation_capabilities; a model listed without efforts did not report them. Omit for the default.',
     }),
   ),
 })

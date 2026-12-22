@@ -57,6 +57,7 @@ import {
   runChannelEvents,
   type RunChannelLimits,
 } from '../run-channel.js'
+import { effortLabel } from '../effort-label.js'
 import { recordedTransport, type TranscriptFiles } from '../transcript-recording.js'
 import {
   type CodexGoalNotification,
@@ -87,8 +88,8 @@ const ModelList = Schema.Struct({
       model: Schema.String,
       displayName: Schema.String,
       isDefault: Schema.optional(Schema.Boolean),
-      supportedReasoningEfforts: Schema.Array(
-        Schema.Struct({ reasoningEffort: Schema.String, description: Schema.String }),
+      supportedReasoningEfforts: Schema.optional(
+        Schema.NullOr(Schema.Array(Schema.Struct({ reasoningEffort: Schema.String }))),
       ),
     }),
   ),
@@ -121,15 +122,6 @@ const CodexSkillsList = Schema.Struct({
 })
 const decodeCodexSkillsList = Schema.decodeUnknownEffect(CodexSkillsList)
 
-const EFFORT_LABELS: Readonly<Record<string, string>> = {
-  none: 'None',
-  minimal: 'Minimal',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra high',
-}
-
 const discoverModels = Effect.fnUntraced(function* (client: JsonRpcClient): Effect.fn.Return<AgentCapabilities> {
   const models: AgentCapabilities['models'][number][] = []
   let cursor: string | undefined
@@ -142,12 +134,12 @@ const discoverModels = Effect.fnUntraced(function* (client: JsonRpcClient): Effe
     )
     if (result._tag === 'None') break
     for (const model of result.value.data) {
-      const modes = model.supportedReasoningEfforts.map(effort => ({
-        id: effort.reasoningEffort,
-        label: EFFORT_LABELS[effort.reasoningEffort] ?? effort.reasoningEffort,
+      const modes = model.supportedReasoningEfforts?.map(({ reasoningEffort }) => ({
+        id: reasoningEffort,
+        label: effortLabel(reasoningEffort),
       }))
-      models.push({ id: model.model, label: model.displayName, modes })
-      if (model.isDefault) defaultModes = modes
+      models.push({ id: model.model, label: model.displayName, ...(modes ? { modes } : {}) })
+      if (model.isDefault && modes) defaultModes = modes
     }
     if (!result.value.nextCursor) break
     cursor = result.value.nextCursor

@@ -32,7 +32,8 @@ const connections: ReadonlyArray<OpenTargetConnection> = [
           { id: 'high', label: 'High' },
         ],
       },
-      { id: 'model-b', label: 'Model B' },
+      { id: 'model-b', label: 'Model B', modes: [] },
+      { id: 'model-c', label: 'Model C' },
     ],
   },
   { id: 'connection-2', label: 'Claude', driverId: 'claude-agent-sdk' },
@@ -132,6 +133,12 @@ describe('the connection, model and effort of an opened chat', () => {
     ).toMatchObject({ connectionId: 'connection-2', modelId: 'x', modeId: 'y' })
   })
 
+  it('passes on an effort for a model whose levels the agent did not report', () => {
+    expect(
+      resolveOpenTargetRun({ connections, opener, requested: { model: 'model-c', effort: 'ultra' } }),
+    ).toMatchObject({ outcome: 'resolved', modelId: 'model-c', modeId: 'ultra' })
+  })
+
   it('refuses an unknown connection, model or effort and lists the valid values', () => {
     expect(resolveOpenTargetRun({ connections, opener, requested: { connection: 'gpt' } })).toEqual({
       outcome: 'refused',
@@ -141,7 +148,7 @@ describe('the connection, model and effort of an opened chat', () => {
     expect(resolveOpenTargetRun({ connections, opener, requested: { model: 'model-z' } })).toMatchObject({
       outcome: 'refused',
       code: 'model-unavailable',
-      message: expect.stringContaining('Valid models: model-a, model-b.'),
+      message: expect.stringContaining('Valid models: model-a, model-b, model-c.'),
     })
     expect(resolveOpenTargetRun({ connections, opener, requested: { effort: 'max' } })).toEqual({
       outcome: 'refused',

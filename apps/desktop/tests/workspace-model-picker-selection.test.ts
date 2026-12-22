@@ -23,7 +23,7 @@ const models: readonly ModelChoice[] = [
       { id: 'high', label: 'High' },
     ],
   },
-  { id: 'plain', label: 'Plain' },
+  { id: 'plain', label: 'Plain', modes: [] },
 ]
 
 it('uses the catalog label for a selected model and falls back to its ID', () => {
@@ -221,6 +221,8 @@ describe('effortFor', () => {
   it('is unknown for an unknown model or an unknown catalog', () => {
     expect(effortFor({ models, connectionEffort: null, modelId: 'retired' })).toBeNull()
     expect(effortFor({ models: null, connectionEffort: null, modelId: 'fast' })).toBeNull()
+    const connectionEffort = [{ id: 'max', label: 'Max' }]
+    expect(effortFor({ models: [{ id: 'silent', label: 'Silent' }], connectionEffort, modelId: 'silent' })).toBeNull()
   })
 })
 

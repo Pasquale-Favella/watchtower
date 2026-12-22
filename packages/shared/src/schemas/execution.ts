@@ -96,6 +96,7 @@ export const agentModelChoiceSchema = Schema.Struct({
   id: text,
   label: Schema.String,
   description: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+  /** The model's effort levels: empty when it has none, absent when the agent did not say. */
   modes: Schema.optional(Schema.Array(Schema.Struct({ id: text, label: Schema.String }))),
   /** Present only when the agent reports it. */
   contextWindowTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),

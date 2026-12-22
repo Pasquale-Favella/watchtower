@@ -1,3 +1,4 @@
+import { refusesEffort } from '@watchtower/shared/agent-efforts'
 import { taskTitleFromPrompt } from '@watchtower/shared/lib/task-title'
 import {
   DELEGATION_MAX_DEPTH,
@@ -385,13 +386,8 @@ export class DelegationService extends Context.Service<
               code: 'connection-unavailable',
               message: 'That connection is not available.',
             })
-          // An unlisted model is passed through without checking its effort.
           const listedModel = choice.models?.find(model => model.id === request.target?.modelId)
-          if (
-            listedModel &&
-            request.target?.modeId !== undefined &&
-            !(listedModel.modes ?? []).some(mode => mode.id === request.target?.modeId)
-          )
+          if (request.target?.modeId !== undefined && refusesEffort(listedModel, request.target.modeId))
             return yield* new DelegationError({
               code: 'invalid-request',
               message: 'That model does not offer the requested effort.',

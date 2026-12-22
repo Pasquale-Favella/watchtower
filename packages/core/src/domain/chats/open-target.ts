@@ -1,3 +1,5 @@
+import { effortLevelsOf } from '@watchtower/shared/agent-efforts'
+
 /**
  * Resolves where a chat opened by an agent runs. A refusal lists the valid values so the agent can
  * correct its call (ADR 0057).
@@ -139,7 +141,7 @@ const findById = <T extends { readonly id: string; readonly label: string }>(
 
 /**
  * An omitted model is the opener's only on the opener's connection, and an omitted effort (with the config values) only
- * with the opener's model. A connection with an unknown catalog accepts any named model and effort.
+ * with the opener's model. An unknown catalog accepts any named model, and a model with unknown levels any effort.
  */
 export function resolveOpenTargetRun(input: {
   readonly connections: ReadonlyArray<OpenTargetConnection>
@@ -193,11 +195,11 @@ export function resolveOpenTargetRun(input: {
   let modeId: string | null
   let configValues: OpenerRunTarget['configValues']
   if (requested.effort !== undefined) {
-    const modes = listed?.modes ?? []
-    if (listed && modes.length === 0)
+    const modes = effortLevelsOf(listed)
+    if (listed && modes?.length === 0)
       return refuse('effort-unavailable', `${listed.label} offers no effort levels. Omit effort.`)
-    const mode = listed ? findById(modes, requested.effort) : undefined
-    if (listed && !mode)
+    const mode = findById(modes ?? [], requested.effort)
+    if (listed && modes && !mode)
       return refuse(
         'effort-unavailable',
         `${listed.label} has no effort "${requested.effort}". Valid efforts: ${listValues(modes.map(item => item.id))}.`,

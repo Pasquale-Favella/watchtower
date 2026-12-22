@@ -17,16 +17,12 @@ import {
   connectionEffort,
   effortFor,
   effortTitleFor,
+  isEffortConfigOption,
   type ModelChoice,
   modelDisplayName,
 } from '../model-picker/catalog.js'
 import { composerControlClass } from '../model-picker/composer-control.js'
-import {
-  configValueForOption,
-  configValuesForOptions,
-  isModelSpecificConfigOption,
-  shownConfigOptions,
-} from '../model-picker/config-values.js'
+import { configOptionsForModel, configValueForOption, configValuesForOptions } from '../model-picker/config-values.js'
 import { connectionIdentity } from '../model-picker/connection-identity.js'
 import { useHarnessSettingsView } from '../model-picker/harness-preferences-hooks.js'
 import { ModelPickerPanel } from '../model-picker/model-picker-panel.js'
@@ -131,7 +127,7 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
 
   const harnessSettings = useHarnessSettingsView()
   const effortOptions = effortFor({ models, connectionEffort: connectionEffort(inspection), modelId: resolved.modelId })
-  const configOptions = shownConfigOptions({
+  const configOptions = configOptionsForModel({
     options: inspection?.capabilities.configOptions ?? [],
     models,
     modelId: resolved.modelId,
@@ -187,11 +183,11 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
 
   const listed = view.kind === 'listed' || view.kind === 'session' ? view.models : []
   const modelName = modelDisplayName(resolved.modelId, listed)
-  const effortTitle = effortTitleFor(effortOptions)
+  const effortTitle = effortTitleFor(resolved.modelId, configOptions)
   const effortLabel = resolved.modeId
     ? (effortOptions?.find(option => option.id === resolved.modeId)?.label ?? resolved.modeId)
     : null
-  const effortConfig = configOptions.find(option => isModelSpecificConfigOption(option.id, configOptions))
+  const effortConfig = configOptions.find(isEffortConfigOption)
   const effortValue = effortConfig ? configValueForOption(effortConfig, configValues) : null
   let triggerEffort = effortTitle === 'Effort' ? effortLabel : null
   if (effortConfig) {

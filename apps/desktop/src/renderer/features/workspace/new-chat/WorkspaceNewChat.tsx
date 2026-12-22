@@ -133,10 +133,11 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
     inspection: inspected,
   })
   const capabilities = inspected?.capabilities
-  const configOptions = configOptionsForModel(
-    capabilities?.configOptions ?? [],
-    capabilities?.models.items.find(model => model.id === agentChoice.modelId),
-  )
+  const configOptions = configOptionsForModel({
+    options: capabilities?.configOptions ?? [],
+    models: capabilities?.models.items ?? null,
+    modelId: agentChoice.modelId,
+  })
   const canSubmit = Boolean(
     selectedConnection &&
     inspected &&

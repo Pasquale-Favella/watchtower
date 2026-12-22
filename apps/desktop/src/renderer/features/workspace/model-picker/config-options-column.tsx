@@ -13,13 +13,9 @@ import {
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import type { EffortChoice } from './catalog.js'
-import {
-  configValueForOption,
-  configValuesForOptions,
-  isModelSpecificConfigOption,
-  orderedConfigOptions,
-} from './config-values.js'
+import { type EffortChoice, isEffortConfigOption } from './catalog.js'
+import { UNKNOWN_EFFORT } from './effort-column.js'
+import { configValueForOption, configValuesForOptions, orderedConfigOptions } from './config-values.js'
 
 const ROW =
   'text-foreground hover:bg-foreground/10 focus-visible:bg-foreground/10 flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-[12px] outline-none'
@@ -39,6 +35,7 @@ export function ConfigOptionsColumn({
   options,
   values,
   effort,
+  effortUnknown,
   onPick,
   onLeave,
 }: {
@@ -51,6 +48,7 @@ export function ConfigOptionsColumn({
     readonly value: string
     readonly onPick: (value: string) => void
   }
+  readonly effortUnknown: boolean
   readonly onPick: (id: string, value: string) => void
   readonly onLeave: () => void
 }): React.JSX.Element {
@@ -77,12 +75,13 @@ export function ConfigOptionsColumn({
         onKeyDownCapture={moveBetweenRows}
       >
         {effort?.title === 'Effort' && <EffortRows effort={effort} />}
+        {effortUnknown && <p className="text-muted-foreground px-2 text-[12px]">{UNKNOWN_EFFORT}</p>}
         {orderedConfigOptions(options).map(option => {
           const value = configValueForOption(option, validValues)
           const selected = option.options.find(choice => choice.id === value)
           return (
             <section key={option.id} className="min-w-0">
-              {isEffortOption(option) ? (
+              {isEffortConfigOption(option) ? (
                 <>
                   <div className="px-2 pb-1">
                     <TextTooltip
@@ -249,8 +248,4 @@ function ConfigOptionPicker({
       </DropdownMenuContent>
     </DropdownMenu>
   )
-}
-
-function isEffortOption(option: AgentConfigOption): boolean {
-  return isModelSpecificConfigOption(option.id, [option])
 }

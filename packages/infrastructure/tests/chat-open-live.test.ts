@@ -75,7 +75,7 @@ const connections = [
           { id: 'high', label: 'High' },
         ],
       },
-      { id: 'model-b', label: 'Model B' },
+      { id: 'model-b', label: 'Model B', modes: [] },
     ],
   },
   // Never inspected: any named model is taken as given.

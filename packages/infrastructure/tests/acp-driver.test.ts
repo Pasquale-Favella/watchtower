@@ -1040,8 +1040,16 @@ describe('generic ACP driver', () => {
       { configId: 'mode', value: 'plan' },
       { configId: 'agent', value: 'subagent' },
     ])
+    // This fixture answers without options, so its session still describes the first model.
     expect(capabilities.models).toEqual([
-      { id: 'anthropic/sonnet', label: 'Anthropic/Sonnet' },
+      {
+        id: 'anthropic/sonnet',
+        label: 'Anthropic/Sonnet',
+        modes: [
+          { id: 'low', label: 'Low' },
+          { id: 'high', label: 'High' },
+        ],
+      },
       { id: 'openai/gpt', label: 'OpenAI/GPT' },
     ])
     expect(capabilities.modes).toEqual([
@@ -1081,7 +1089,7 @@ describe('generic ACP driver', () => {
       { id: 'low', label: 'Low' },
       { id: 'high', label: 'High' },
     ])
-    expect(fake.configCalls).toEqual([
+    expect(fake.configCalls.slice(-2)).toEqual([
       { configId: 'model', value: 'openai/gpt' },
       { configId: 'effort', value: 'high' },
     ])
@@ -2073,7 +2081,7 @@ describe('generic ACP driver', () => {
 
     // Copilot repeats its "auto" alias and uses an empty value for the default persona.
     expect(catalog.models).toEqual([
-      { id: 'auto', label: 'Auto' },
+      { id: 'auto', label: 'Auto', modes: [] },
       { id: 'claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
     ])
     const options = catalog.configOptions ?? []
@@ -2148,7 +2156,7 @@ describe('generic ACP driver', () => {
           { id: 'high', label: 'High' },
         ],
       },
-      { id: 'plain/model', label: 'Plain/Model' },
+      { id: 'plain/model', label: 'Plain/Model', modes: [] },
     ])
     expect(catalog.modes).toEqual([
       { id: 'build', label: 'Build' },
@@ -2158,7 +2166,7 @@ describe('generic ACP driver', () => {
       { configId: 'model', value: 'openai/gpt' },
       { configId: 'model', value: 'plain/model' },
     ])
-    expect(fake.newSessionCalls.length).toBeGreaterThan(1)
+    expect(fake.newSessionCalls).toHaveLength(1)
   })
 
   it('closes an opened native session when the requested mode is absent from the catalog', async () => {

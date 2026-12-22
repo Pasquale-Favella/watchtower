@@ -18,6 +18,7 @@ import { visibleQueuedFollowUps } from '../delegation/delegation-status.js'
 import type { WorkspaceComposerPreference } from '../drafts/draft-machine.js'
 import type { WorkspaceCommandInput, WorkspaceRequest, WorkspaceResult } from '../lib.js'
 import { resolveAccessMode } from '../model-picker/access-mode.js'
+import { isEffortConfigOption } from '../model-picker/catalog.js'
 import { configOptionsForModel, configValuesForOptions, configValuesWithMode } from '../model-picker/config-values.js'
 import type { PendingStartRecord } from '../pending-start/pending-start-machine.js'
 import { activeGoalControl, parseWorkspacePromptCommand } from '../prompt/prompt-command.js'
@@ -212,19 +213,24 @@ export type ComposerTarget = ReturnType<typeof composerTarget>
 
 export function composerInspection(
   inspection: WorkspaceConnectionInspection | null,
-  target: Pick<ComposerTarget, 'connectionId' | 'observedSession' | 'reportedModelId'>,
+  target: Pick<ComposerTarget, 'connectionId' | 'observedSession'>,
 ): WorkspaceConnectionInspection | null {
   const current = inspection?.connectionId === target.connectionId ? inspection : null
   const observed = target.observedSession?.capabilities
   if (!current || !observed) return current
   const catalogModels = current.capabilities.models.items
-  const effortIsPerModel = catalogModels.some(model => model.modes !== undefined)
-  // A session reports effort levels only for the model it ran; the catalog has those of the others.
-  const models = observed.models.map(model =>
-    !effortIsPerModel || model.modes !== undefined || model.id === target.reportedModelId
-      ? model
-      : { ...model, modes: catalogModels.find(candidate => candidate.id === model.id)?.modes ?? [] },
-  )
+  // A session reports the effort of the model it ran only; the catalog has the levels and the option of the others.
+  const models = observed.models.map(model => {
+    const modes = model.modes ?? catalogModels.find(candidate => candidate.id === model.id)?.modes
+    return modes ? { ...model, modes } : model
+  })
+  const catalogOptions = current.capabilities.configOptions ?? []
+  const configOptions = observed.configOptions?.some(isEffortConfigOption)
+    ? observed.configOptions
+    : [
+        ...(observed.configOptions ?? []),
+        ...catalogOptions.filter(isEffortConfigOption).map(option => ({ ...option, currentValue: '', options: [] })),
+      ]
   return {
     ...current,
     capabilities: {
@@ -233,7 +239,7 @@ export function composerInspection(
       modes: observed.modes.length
         ? { state: 'session-scoped' as const, items: observed.modes }
         : current.capabilities.modes,
-      configOptions: observed.configOptions ?? current.capabilities.configOptions,
+      configOptions: observed.configOptions ? configOptions : current.capabilities.configOptions,
     },
   }
 }
@@ -302,10 +308,12 @@ export function composerControls(input: ComposerControlsInput) {
   const capabilities = inspected?.capabilities
   const { modelId } = input.agentChoice
   const declaredConfigOptions = capabilities?.configOptions ?? []
-  const configOptions = configOptionsForModel(
-    declaredConfigOptions,
-    capabilities?.models.items.find(model => model.id === modelId),
-  )
+  const configOptions = configOptionsForModel({
+    options: declaredConfigOptions,
+    models: capabilities?.models.items ?? null,
+    modelId,
+    reportedModelId: target.reportedModelId,
+  })
   // An agent that keeps effort as a config option lists no efforts, so the resolved choice has none for it.
   const modeId = input.agentChoice.modeId || (modelId === target.chosenModelId ? target.chosenModeId : '')
   const configValues = configValuesWithMode(configOptions, target.chosenConfigValues, modeId)

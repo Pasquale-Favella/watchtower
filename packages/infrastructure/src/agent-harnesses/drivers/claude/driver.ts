@@ -32,6 +32,7 @@ import {
   OutcomeUncertainError,
   ProtocolError,
 } from '@watchtower/core/ports/agent-driver'
+import { refusesEffort } from '@watchtower/shared/agent-efforts'
 import type {
   AgentAccessMode,
   AgentCapabilities,
@@ -77,7 +78,7 @@ import {
 } from '../run-channel.js'
 import { claudeSignIn } from './account.js'
 import { resolveInstalledClaudeExecutable } from './executable.js'
-import { type ClaudeEffortLevel, claudeModelChoices, isClaudeEffort } from './models.js'
+import { claudeModelChoices } from './models.js'
 import {
   askUserQuestionSchema,
   boundedText,
@@ -417,7 +418,10 @@ const modeOptions = (
   return {
     cwd: context.workspacePath,
     ...(context.modelId !== undefined ? { model: context.modelId } : {}),
-    ...(context.modeId !== undefined && isClaudeEffort(context.modeId) ? { effort: context.modeId } : {}),
+    // The SDK types only the levels it knew at its release; the CLI takes any level its catalog lists.
+    ...(context.modeId !== undefined && context.modeId !== LEGACY_DEFAULT_MODE
+      ? { effort: context.modeId as NonNullable<Options['effort']> }
+      : {}),
     ...launch,
     ...claudePermissionOptions(context.accessMode ?? DEFAULT_AGENT_ACCESS_MODE),
     // Delegation never widens a child's access and ledger tools only read, so neither needs a prompt here.
@@ -451,21 +455,17 @@ const makeSession = (
   sdk: ClaudeAgentSdk,
   id: () => string,
   launch: ClaudeLaunchOptions,
-  catalogEfforts?: ReadonlyMap<string, ReadonlySet<ClaudeEffortLevel>>,
+  catalogModels: AgentCapabilities['models'] = [],
 ): Effect.Effect<AgentDriverSession, AgentDriverFailure> =>
   Effect.gen(function* () {
     const operation: AgentDriverOperation = native ? 'loadSession' : 'openSession'
     const nativeSessionId = native?.nativeSessionId ?? freshNativeSessionId ?? id()
     const apiKey = launch.env?.ANTHROPIC_API_KEY || undefined
-    if (context.modeId !== undefined && context.modeId !== LEGACY_DEFAULT_MODE && !isClaudeEffort(context.modeId)) {
-      return yield* driverFailure(InvalidDriverStateError, operation)
-    }
-    const supportedEfforts = context.modelId ? catalogEfforts?.get(context.modelId) : undefined
+    const catalogModel = catalogModels.find(model => model.id === context.modelId)
     if (
       context.modeId !== undefined &&
       context.modeId !== LEGACY_DEFAULT_MODE &&
-      supportedEfforts !== undefined &&
-      !supportedEfforts.has(context.modeId)
+      refusesEffort(catalogModel, context.modeId)
     ) {
       return yield* driverFailure(InvalidDriverStateError, operation)
     }
@@ -904,7 +904,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
           }
           const childScope = yield* Scope.make()
           let connectionClosed = false
-          let catalogEfforts: ReadonlyMap<string, ReadonlySet<ClaudeEffortLevel>> | undefined
+          let catalogModels: AgentCapabilities['models'] = []
 
           const connection: AgentDriverConnection = {
             identity: {
@@ -928,12 +928,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
               probeClaudeCatalog(sdk, launch).pipe(
                 Effect.tap(catalog =>
                   Effect.sync(() => {
-                    catalogEfforts = new Map(
-                      catalog.models.map(model => [
-                        model.id,
-                        new Set((model.modes ?? []).map(mode => mode.id).filter(isClaudeEffort)),
-                      ]),
-                    )
+                    catalogModels = catalog.models
                   }),
                 ),
               ),
@@ -951,7 +946,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
                   sdk,
                   id,
                   launch,
-                  catalogEfforts,
+                  catalogModels,
                 )
               }),
             loadSession: (context, native) =>
@@ -969,7 +964,7 @@ export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {
                   sdk,
                   id,
                   launch,
-                  catalogEfforts,
+                  catalogModels,
                 )
               }),
             close: deadlineMs =>

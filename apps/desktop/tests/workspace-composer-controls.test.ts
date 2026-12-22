@@ -6,19 +6,11 @@ import { effortTitleFor } from '@/renderer/features/workspace/model-picker/catal
 
 describe('effortTitleFor', () => {
   it('names reasoning levels effort and agent session modes mode', () => {
-    expect(
-      effortTitleFor([
-        { id: 'low', label: 'Low' },
-        { id: 'xhigh', label: 'Extra high' },
-      ]),
-    ).toBe('Effort')
-    expect(
-      effortTitleFor([
-        { id: 'code', label: 'Code' },
-        { id: 'plan', label: 'Plan' },
-      ]),
-    ).toBe('Mode')
-    expect(effortTitleFor(null)).toBe('Effort')
+    const option = (category: string) => ({ id: category, label: category, category, currentValue: '', options: [] })
+    expect(effortTitleFor('', [option('mode')])).toBe('Mode')
+    expect(effortTitleFor('', [option('mode'), option('thought_level')])).toBe('Effort')
+    expect(effortTitleFor('model-a', [option('mode')])).toBe('Effort')
+    expect(effortTitleFor('', [])).toBe('Effort')
   })
 })
 

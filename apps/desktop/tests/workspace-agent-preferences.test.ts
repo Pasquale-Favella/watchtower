@@ -8,11 +8,11 @@ import {
 } from '@/renderer/features/workspace/model-picker/agent-preferences.js'
 import {
   configValueForOption,
+  configOptionsForModel,
   configValuesForOptions,
   configValuesWithMode,
   needsNativeChoiceControl,
   orderedConfigOptions,
-  shownConfigOptions,
   withoutModelSpecificConfigValues,
 } from '@/renderer/features/workspace/model-picker/config-values.js'
 
@@ -121,13 +121,25 @@ describe('config values', () => {
     expect(configValuesWithMode(options, {}, '')).toEqual({})
   })
 
-  it('shows the reported effort only for the model it was reported for', () => {
-    const effortShown = (modelId: string, reportedModelId?: string) =>
-      shownConfigOptions({ options, models: [], modelId, reportedModelId })[0]?.currentValue
-    expect(effortShown('')).toBe('medium')
-    expect(effortShown('model-a', 'model-a')).toBe('medium')
-    expect(effortShown('model-b', 'model-a')).toBe('')
-    expect(shownConfigOptions({ options, models: [], modelId: 'model-b' })[1]?.currentValue).toBe('build')
+  it('offers each model its own effort, and none while its levels are unknown', () => {
+    const models = [
+      { id: 'silent', label: 'Silent' },
+      { id: 'plain', label: 'Plain', modes: [] },
+      { id: 'own', label: 'Own', modes: [{ id: 'medium', label: 'Medium' }] },
+    ]
+    const offered = (modelId: string, reportedModelId?: string) =>
+      configOptionsForModel({ options, models, modelId, reportedModelId }).map(option => [
+        option.id,
+        option.currentValue,
+        option.options.length,
+      ])
+    const agent = ['agent', 'build', 2]
+    expect(offered('')).toEqual([['thought_level', 'medium', 3], agent])
+    expect(offered('silent', 'silent')).toEqual([['thought_level', 'medium', 3], agent])
+    expect(offered('own', 'own')).toEqual([['thought_level', 'medium', 1], agent])
+    expect(offered('own', 'silent')).toEqual([['thought_level', '', 1], agent])
+    expect(offered('plain')).toEqual([agent])
+    expect(offered('silent')).toEqual([agent])
   })
 
   it('orders effort before agent options and mode last', () => {

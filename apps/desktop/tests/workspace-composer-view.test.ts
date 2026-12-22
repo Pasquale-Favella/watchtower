@@ -302,22 +302,18 @@ describe('the agent choice of a chat', () => {
   it('shows and sends an effort an agent chose as the mode of a Run', () => {
     const target = ranWith({ modelId: 'model-a', modeId: 'high' })
     const inspected = inspection('agent-a')
+    const levels = [
+      { id: 'medium', label: 'Medium' },
+      { id: 'high', label: 'High' },
+    ]
     const controls = controlsFor(target, {
       inspected: {
         ...inspected,
         capabilities: {
           ...inspected.capabilities,
+          models: { state: 'connection-scoped', items: [{ id: 'model-a', label: 'Model A', modes: levels }] },
           configOptions: [
-            {
-              id: 'effort',
-              label: 'Effort',
-              category: 'thought_level',
-              currentValue: 'medium',
-              options: [
-                { id: 'medium', label: 'Medium' },
-                { id: 'high', label: 'High' },
-              ],
-            },
+            { id: 'effort', label: 'Effort', category: 'thought_level', currentValue: 'medium', options: levels },
           ],
         },
       },
@@ -341,7 +337,6 @@ describe('composerInspection', () => {
     }
     const inspected = composerInspection(inspection('agent-a'), {
       connectionId: 'agent-a',
-      reportedModelId: '',
       observedSession: fixture<WorkspaceNativeAgentSession>(observed),
     })
     expect(inspected?.capabilities.models).toEqual({ state: 'session-scoped', items: observed.capabilities.models })
@@ -352,7 +347,6 @@ describe('composerInspection', () => {
     expect(
       composerInspection(inspection('agent-b'), {
         connectionId: 'agent-a',
-        reportedModelId: '',
         observedSession: undefined,
       }),
     ).toBeNull()

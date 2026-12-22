@@ -27,7 +27,7 @@ const claudeModels: readonly ModelChoice[] = [
   { id: 'haiku', label: 'Haiku' },
 ]
 const codexModels: readonly ModelChoice[] = [
-  { id: 'gpt', label: 'GPT' },
+  { id: 'gpt', label: 'GPT', modes: [{ id: 'low', label: 'Low' }] },
   { id: 'mini', label: 'Mini' },
 ]
 
@@ -190,7 +190,7 @@ describe('favoriteCommitMode', () => {
     readingOf: id =>
       id === 'c1'
         ? listed(claudeModels)
-        : { view: { kind: 'listed', models: codexModels }, connectionEffort: [{ id: 'low', label: 'Low' }] },
+        : { view: { kind: 'listed', models: codexModels }, connectionEffort: [{ id: 'max', label: 'Max' }] },
   })
   if (!opus || !gpt) throw new Error('fixture')
 

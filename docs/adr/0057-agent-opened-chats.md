@@ -24,7 +24,8 @@ interrupted or ended uncertain was held by the pump (ADR 0044's hold rule), whil
 2. **Every choice defaults to the opener's.** The Project is named by id or by name (case-insensitive; the chat
    without a Project as "No project"); the Coach is never a target and an archived Project is refused. The connection
    is named by id, label or harness; the model and effort are checked against the connection's cached catalog, and a
-   connection not yet inspected takes them as given, as the composer does. An omitted model is the opener's only on the
+   connection not yet inspected takes them as given, as the composer does; so does a model whose effort levels the
+   agent did not report, which is not the same as one that reports none. An omitted model is the opener's only on the
    opener's connection, an omitted effort only on the opener's model. A refusal is a typed error
    (`project-unavailable`, `connection-unavailable`, `model-unavailable`, `effort-unavailable`) whose message lists
    the valid values, at most 20. The pure rules live in `core/domain/chats/open-target.ts`.

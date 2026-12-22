@@ -625,6 +625,8 @@ export function makeDispatch(
       return yield* Effect.fail(safeError('membership-conflict', 'Agent Session changed during native session binding'))
     if (binding.capabilities)
       yield* sql`UPDATE workspace_agent_session SET capabilities = ${encode(binding.capabilities)} WHERE id = ${sessionId}`
+    if (binding.configValues)
+      yield* sql`UPDATE workspace_dispatch_intent SET config_values = ${encode(binding.configValues)} WHERE run_id = ${runId}`
     if (!run.sessionId) {
       const associatedRun = { ...run, sessionId: sessionId as AgentRun['sessionId'] }
       yield* sql`UPDATE workspace_agent_run SET session_id = ${sessionId}, payload = ${encode(associatedRun)} WHERE id = ${runId}`

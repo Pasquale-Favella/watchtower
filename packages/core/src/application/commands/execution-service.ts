@@ -552,6 +552,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
             generation: state.claim.generation,
             recordedAt: yield* timestamp,
             capabilities: session.capabilities,
+            ...(session.appliedConfigValues ? { configValues: session.appliedConfigValues } : {}),
           })
           const requestedAccess = state.claim.accessMode ?? DEFAULT_AGENT_ACCESS_MODE
           const accessReport = session.accessReport ?? { status: 'unconfirmed' as const }

@@ -5,6 +5,8 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 import type { EffortChoice } from './catalog.js'
 
+export const UNKNOWN_EFFORT = 'Effort levels unknown'
+
 const ROW =
   'text-foreground hover:bg-foreground/10 focus-visible:bg-foreground/10 flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-[12px] outline-none'
 
@@ -64,7 +66,7 @@ export function EffortColumn({
       >
         {rows.length === 0 ? (
           <div className="text-muted-foreground flex h-8 items-center px-2 text-[12px]">
-            {options === null ? 'Choose a model' : `No ${title.toLowerCase()} levels`}
+            {options === null ? UNKNOWN_EFFORT : `No ${title.toLowerCase()} levels`}
           </div>
         ) : (
           rows.map((row, index) => {

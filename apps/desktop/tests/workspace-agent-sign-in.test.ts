@@ -39,6 +39,9 @@ describe('claudeModelChoices', () => {
       ['sonnet', 'Sonnet 5', 'Most efficient for everyday tasks', 0],
       ['haiku', 'Haiku 4.5', 'Fastest for quick answers', 0],
     ])
+    // A CLI that reports no effort fields at all says nothing about effort.
+    const silent = claudeModelChoices([{ value: 'opus', displayName: 'Opus 5', description: '' }], 240)
+    expect(silent[0]).not.toHaveProperty('modes')
     expect(choices[0]?.modes?.[3]).toEqual({ id: 'xhigh', label: 'Extra high' })
   })
 })

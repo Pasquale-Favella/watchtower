@@ -392,6 +392,8 @@ export const nativeSessionBindingSchema = Schema.Struct({
   generation: beginRunCommandSchema.fields.generation,
   recordedAt: timestamp,
   capabilities: Schema.optional(agentCapabilitiesSchema),
+  /** The values the agent applied, which replace the requested ones on the Run. */
+  configValues: Schema.optional(agentConfigValuesSchema),
 })
 export type NativeSessionBinding = Schema.Schema.Type<typeof nativeSessionBindingSchema>
 
