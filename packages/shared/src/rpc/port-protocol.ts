@@ -14,7 +14,14 @@ import * as Scope from 'effect/Scope'
  */
 export interface RpcMessagePort {
   readonly send: (frame: string) => Effect.Effect<void, RpcPortError>
-  readonly subscribe: (receive: (frame: unknown) => void) => Effect.Effect<() => void>
+  /**
+   * A full inbox closes the connection on `receive`. A transport that can pause its peer awaits `offer`
+   * instead, which finishes once the frame has room.
+   */
+  readonly subscribe: (
+    receive: (frame: unknown) => void,
+    offer: (frame: unknown) => Effect.Effect<void>,
+  ) => Effect.Effect<() => void>
   readonly subscribeClose: (onClose: () => void) => Effect.Effect<() => void>
   readonly close: () => Effect.Effect<void>
 }
@@ -120,6 +127,11 @@ const logRefusal = (code: ConnectionRefusal): Effect.Effect<void> =>
 const closeQuietly = (port: RpcMessagePort): Effect.Effect<void> =>
   Effect.ignoreCause(port.close().pipe(Effect.catchDefect(() => Effect.void)))
 
+const offerTo =
+  (inbox: Queue.Queue<unknown, RpcPortError>) =>
+  (frame: unknown): Effect.Effect<void> =>
+    Effect.asVoid(Queue.offer(inbox, frame))
+
 const sanitizeServerResponse = (response: RpcMessage.FromServerEncoded): RpcMessage.FromServerEncoded => {
   if (response._tag === 'Defect') return { ...response, defect: 'RPC server failure' }
   if (response._tag !== 'Exit' || response.exit._tag !== 'Failure') return response
@@ -160,7 +172,7 @@ export const clientProtocolLayer = (port: RpcMessagePort): Layer.Layer<RpcClient
           Queue.failCauseUnsafe(inbox, Cause.fail(new RpcPortError({ code: 'closed' })))
         }
         yield* Scope.addFinalizer(scope, closeQuietly(port))
-        yield* Effect.acquireRelease(port.subscribe(onFrame), unsubscribe => Effect.sync(unsubscribe))
+        yield* Effect.acquireRelease(port.subscribe(onFrame, offerTo(inbox)), unsubscribe => Effect.sync(unsubscribe))
         yield* Effect.acquireRelease(port.subscribeClose(onClose), unsubscribe => Effect.sync(unsubscribe))
         yield* Effect.forkScoped(
           Effect.gen(function* () {
@@ -261,7 +273,7 @@ export const serverProtocolLayer = (
         }
         const onClose = disconnect
         yield* Scope.addFinalizer(scope, closeConnection)
-        yield* Effect.acquireRelease(port.subscribe(onFrame), unsubscribe => Effect.sync(unsubscribe))
+        yield* Effect.acquireRelease(port.subscribe(onFrame, offerTo(inbox)), unsubscribe => Effect.sync(unsubscribe))
         yield* Effect.acquireRelease(port.subscribeClose(onClose), unsubscribe => Effect.sync(unsubscribe))
         yield* Effect.forkScoped(
           Effect.gen(function* () {
