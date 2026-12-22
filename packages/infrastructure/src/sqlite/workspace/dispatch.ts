@@ -66,10 +66,7 @@ const beginMembershipRow = Schema.Struct({
   archived: Schema.Number,
   conversationTask: Schema.String,
   checkoutProject: Schema.String,
-  checkoutOwner: Schema.NullOr(Schema.String),
-  sideChatCheckout: Schema.NullOr(Schema.String),
-  delegatedCheckout: Schema.NullOr(Schema.String),
-  openerCheckout: Schema.NullOr(Schema.String),
+  mayUseFolder: Schema.BooleanFromBit,
 })
 const sessionContextRow = Schema.Struct({
   taskId: Schema.String,
@@ -180,17 +177,32 @@ export function makeDispatch(
     execute: ({ taskId, conversationId, checkoutId }) => sql`
         SELECT t.project_id AS "taskProject", t.archived, c.task_id AS "conversationTask",
           w.project_id AS "checkoutProject",
-          json_extract(w.payload, '$.scratchConversationId') AS "checkoutOwner",
-          CASE WHEN t.side_chat = 1 THEN json_extract(c.payload, '$.inheritedCheckoutId') END AS "sideChatCheckout",
-          (SELECT r.checkout_id FROM workspace_delegation d
-            JOIN workspace_agent_run r ON r.id = d.parent_run_id
-            WHERE d.child_conversation_id = c.id AND d.child_task_id = t.id
-              AND json_extract(d.payload, '$.isolation') = 'shared'
-              AND json_extract(d.payload, '$.checkoutId') = r.checkout_id) AS "delegatedCheckout",
-          (SELECT r.checkout_id FROM workspace_chat_opening o
-            JOIN workspace_agent_run r ON r.id = o.opener_run_id
-            WHERE o.opened_task_id = t.id AND o.opened_conversation_id = c.id
-              AND json_extract(c.payload, '$.inheritedCheckoutId') = r.checkout_id) AS "openerCheckout"
+          CASE
+            WHEN json_extract(w.payload, '$.scratchConversationId') IS NULL THEN 1
+            WHEN json_extract(w.payload, '$.scratchConversationId') = c.id THEN 1
+            WHEN json_extract(c.payload, '$.inheritedCheckoutId') = w.id AND (
+              t.side_chat = 1
+              OR EXISTS (
+                SELECT 1 FROM workspace_chat_opening o
+                JOIN workspace_agent_run r ON r.id = o.opener_run_id
+                WHERE o.opened_task_id = t.id AND o.opened_conversation_id = c.id AND r.checkout_id = w.id
+              )
+              OR EXISTS (
+                SELECT 1 FROM workspace_conversation_fork f
+                JOIN workspace_dispatch_intent i
+                  ON i.run_id = f.source_run_id AND i.conversation_id = f.source_conversation_id
+                WHERE f.task_id = t.id AND f.conversation_id = c.id AND i.checkout_id = w.id
+              )
+            ) THEN 1
+            WHEN EXISTS (
+              SELECT 1 FROM workspace_delegation d
+              JOIN workspace_agent_run r ON r.id = d.parent_run_id
+              WHERE d.child_task_id = t.id AND d.child_conversation_id = c.id AND r.checkout_id = w.id
+                AND json_extract(d.payload, '$.isolation') = 'shared'
+                AND json_extract(d.payload, '$.checkoutId') = w.id
+            ) THEN 1
+            ELSE 0
+          END AS "mayUseFolder"
         FROM workspace_task t
         JOIN workspace_conversation c ON c.id = ${conversationId}
         JOIN workspace_checkout w ON w.id = ${checkoutId}
@@ -376,13 +388,7 @@ export function makeDispatch(
               )
             }
 
-            if (
-              membership.checkoutOwner !== null &&
-              membership.checkoutOwner !== command.conversationId &&
-              membership.sideChatCheckout !== command.checkoutId &&
-              membership.delegatedCheckout !== command.checkoutId &&
-              membership.openerCheckout !== command.checkoutId
-            )
+            if (!membership.mayUseFolder)
               return yield* safeError('membership-conflict', 'Chat folder belongs to another Conversation')
 
             if (command.nativeSessionId) {

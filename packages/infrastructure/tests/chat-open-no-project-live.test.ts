@@ -5,6 +5,10 @@ import { dirname, join } from 'node:path'
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as NodePath from '@effect/platform-node/NodePath'
 import { ChatMessageService } from '@watchtower/core/application/commands/chat-message-service'
+import {
+  WorkspaceConversationForks,
+  WorkspaceConversationForksLive,
+} from '@watchtower/core/application/commands/conversation-forks'
 import type { DelegationCallerScope } from '@watchtower/core/application/commands/delegation-service'
 import { ExecutionService, ExecutionServiceError } from '@watchtower/core/application/commands/execution-service'
 import { SCRATCH_PROJECT_ID, SCRATCH_ROOT_CHECKOUT_ID } from '@watchtower/core/application/commands/scratch-checkouts'
@@ -175,9 +179,10 @@ const makeFixture = Effect.gen(function* () {
     ),
   ).pipe(Layer.provideMerge(execution))
   const context = yield* Layer.build(
-    ChatMessageService.layer({ ownerEpoch: 7, loadConnections: () => Effect.succeed(connections) }).pipe(
-      Layer.provideMerge(refusable),
-    ),
+    Layer.merge(
+      ChatMessageService.layer({ ownerEpoch: 7, loadConnections: () => Effect.succeed(connections) }),
+      WorkspaceConversationForksLive,
+    ).pipe(Layer.provideMerge(refusable)),
   )
   const store = Context.get(context, WorkspaceStore)
   const service = Context.get(context, ExecutionService)
@@ -201,6 +206,7 @@ const makeFixture = Effect.gen(function* () {
     store,
     service,
     chats: Context.get(context, ChatMessageService),
+    forks: Context.get(context, WorkspaceConversationForks),
     openerFolder,
     refusing,
     logs,
@@ -297,6 +303,65 @@ describe('chats opened by an agent in No project', () => {
           const sent = yield* chats.send(opener, { chat, message: 'Start.', mode: 'auto' })
           expect(sent.delivery).toBe('started')
           expect(yield* nextFinished).toMatchObject({ taskId: chat, workspacePath: openerFolder })
+        }),
+      ),
+    30_000,
+  )
+})
+
+describe('forks of chats in No project', () => {
+  it.live(
+    'runs a fork, and a fork of it, in the folder of the source chat',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { store, chats, forks, service, nextFinished, openerFolder } = yield* makeFixture
+          const userTurn = (taskId: string, conversationId: string) =>
+            service
+              .start({
+                ...openerCommand,
+                commandId: `cmd-${taskId}`,
+                runId: `run-${taskId}` as never,
+                provisionalAgentSessionId: `session-${taskId}`,
+                taskId: taskId as never,
+                conversationId: conversationId as never,
+              })
+              .pipe(Effect.andThen(nextFinished))
+          const forkOf = (turn: DispatchClaim) =>
+            forks.create({
+              commandId: `fork-${turn.runId}`,
+              sourceTaskId: turn.taskId,
+              sourceConversationId: turn.conversationId,
+              throughRunId: turn.runId,
+            })
+
+          yield* store.createTask({
+            task: { id: 't-own' as never, projectId: SCRATCH_PROJECT_ID, title: 'Own', description: '', createdAt: ts },
+            conversation: { id: 'c-own' as never, title: 'Own', createdAt: ts },
+          })
+          const own = yield* userTurn('t-own', 'c-own')
+          expect(own.workspacePath).not.toBe(openerFolder)
+          const fork = yield* forkOf(own)
+          yield* store.setTaskArchived({
+            commandId: 'archive-own',
+            taskId: own.taskId,
+            archived: true,
+            updatedAt: ts,
+          })
+          const forked = yield* userTurn(fork.taskId, fork.conversationId)
+          expect(forked).toMatchObject({ taskId: fork.taskId, workspacePath: own.workspacePath })
+          const nested = yield* forkOf(forked)
+          expect(yield* userTurn(nested.taskId, nested.conversationId)).toMatchObject({
+            taskId: nested.taskId,
+            workspacePath: own.workspacePath,
+          })
+
+          yield* chats.open(opener, { message: 'Compare the two drafts.' })
+          const ofOpened = yield* forkOf(yield* nextFinished)
+          expect(yield* userTurn(ofOpened.taskId, ofOpened.conversationId)).toMatchObject({
+            taskId: ofOpened.taskId,
+            workspacePath: openerFolder,
+          })
         }),
       ),
     30_000,

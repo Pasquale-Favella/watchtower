@@ -73,6 +73,26 @@ const makeFixture = Effect.gen(function* () {
           }
         : {}),
     })
+  const forkChat = (taskId: string, source: readonly [taskId: string, runId: string], folder: string) =>
+    store.createConversationFork({
+      commandId: `fork:${taskId}`,
+      context: 'User: Work',
+      fork: {
+        id: `fork:${taskId}`,
+        sourceTaskId: source[0] as never,
+        sourceConversationId: conversationOf(source[0]),
+        sourceRunId: source[1] as never,
+        sourceHighWatermark: 1,
+        sourceTitle: source[0],
+        taskId: taskId as never,
+        conversationId: conversationOf(taskId),
+        projectId: SCRATCH_PROJECT_ID,
+        title: taskId,
+        agent: { checkoutId: folderOf(folder), driverId: 'codex-app-server', connectionId: 'codex-1' },
+        contextTruncated: false,
+        createdAt: ts,
+      },
+    })
   const claimFolder = (taskId: string) => {
     const path = join(root, taskId)
     mkdirSync(path)
@@ -121,7 +141,7 @@ const makeFixture = Effect.gen(function* () {
   yield* start(runCommand('opener', 'run-opener', folderOf('opener')))
   yield* createChat('other')
   yield* claimFolder('other')
-  return { store, createChat, start, settle, refusal }
+  return { store, createChat, forkChat, start, settle, refusal }
 })
 
 const FOLDER_REFUSED = 'Chat folder belongs to another Conversation'
@@ -187,6 +207,22 @@ describe('admission to a No project chat folder', () => {
 
       yield* createChat('never-opened', { folder: 'opener' })
       expect(yield* refusal(runCommand('never-opened', 'run-d', folderOf('opener')))).toBe(FOLDER_REFUSED)
+    }).pipe(Effect.provide(WorkspaceStoreLive({ filename: ':memory:' }))),
+  )
+
+  it.effect('admits a fork only in the folder its source turn ran in', () =>
+    Effect.gen(function* () {
+      const { store, forkChat, start, refusal } = yield* makeFixture
+      yield* start(runCommand('other', 'run-other', folderOf('other')))
+      yield* forkChat('fork', ['opener', 'run-opener'], 'opener')
+      expect(yield* refusal(runCommand('fork', 'run-a', folderOf('other')))).toBe(FOLDER_REFUSED)
+      expect(yield* store.beginRun(runCommand('fork', 'run-b', folderOf('opener')))).toMatchObject({ replayed: false })
+
+      yield* forkChat('folder-of-a-third-chat', ['opener', 'run-opener'], 'other')
+      expect(yield* refusal(runCommand('folder-of-a-third-chat', 'run-c', folderOf('other')))).toBe(FOLDER_REFUSED)
+
+      yield* forkChat('turn-of-a-third-chat', ['opener', 'run-other'], 'other')
+      expect(yield* refusal(runCommand('turn-of-a-third-chat', 'run-d', folderOf('other')))).toBe(FOLDER_REFUSED)
     }).pipe(Effect.provide(WorkspaceStoreLive({ filename: ':memory:' }))),
   )
 })
