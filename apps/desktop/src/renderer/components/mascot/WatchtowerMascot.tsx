@@ -1,6 +1,7 @@
+import { Fragment } from 'react'
 import type { IconBaseProps } from 'react-icons'
 
-import { motionEnabled } from '@/renderer/platform/lib/motion'
+import { useMotionEnabled } from '@/renderer/platform/lib/motion'
 
 import { mascotArt, mascotViewBox, staticMascotArt } from './mascot-art.js'
 import { useMascotMotion } from './use-mascot-motion.js'
@@ -29,18 +30,18 @@ function MoodMark({ mood }: { mood: MascotMood }): React.JSX.Element | null {
   switch (mood) {
     case 'thinking':
       return (
-        <g data-mascot-mark="">
-          <circle cx="929" cy="280" r="28" />
-          <circle cx="1000" cy="208" r="36" />
-          <circle cx="1080" cy="116" r="47" />
-        </g>
+        <>
+          <circle data-mascot-mark="" cx="950" cy="268" r="28" />
+          <circle data-mascot-mark="" cx="1020" cy="196" r="36" />
+          <circle data-mascot-mark="" cx="1095" cy="108" r="47" />
+        </>
       )
     case 'working':
-      return <path data-mascot-mark="" d="m1030 490 25 83 79 29 -79 26 -25 83 -26 -83 -79 -26 79 -29z" />
+      return <path data-mascot-mark="" d="m1085 430 25 83 79 29 -79 26 -25 83 -26 -83 -79 -26 79 -29z" />
     case 'question':
     case 'alert':
       return (
-        <text data-mascot-mark="" x="917" y="282" fontSize="350" fontFamily="system-ui, sans-serif" fontWeight="800">
+        <text data-mascot-mark="" x="955" y="238" fontSize="350" fontFamily="system-ui, sans-serif" fontWeight="800">
           {mood === 'question' ? '?' : '!'}
         </text>
       )
@@ -57,7 +58,8 @@ function MoodMark({ mood }: { mood: MascotMood }): React.JSX.Element | null {
 }
 
 export function WatchtowerMascot({ mood, title, size = '1em', ...props }: WatchtowerMascotProps): React.JSX.Element {
-  const root = useMascotMotion(mood)
+  const animated = useMotionEnabled()
+  const root = useMascotMotion<SVGSVGElement>(mood, animated)
   return (
     <svg
       ref={root}
@@ -65,14 +67,18 @@ export function WatchtowerMascot({ mood, title, size = '1em', ...props }: Watcht
       width={size}
       height={size}
       fill="currentColor"
+      overflow="visible"
       {...props}
       data-mascot-mood={mood}
       role={title ? 'img' : undefined}
       aria-label={title}
       aria-hidden={title ? undefined : true}
     >
-      {motionEnabled() ? mascotArt : staticMascotArt[mood]}
-      <MoodMark mood={mood} />
+      {/* GSAP writes to these nodes, so switching motion on or off needs fresh ones. */}
+      <Fragment key={animated ? 'animated' : 'still'}>
+        {animated ? mascotArt : staticMascotArt[mood]}
+        <MoodMark key={mood} mood={mood} />
+      </Fragment>
     </svg>
   )
 }

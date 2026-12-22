@@ -1,6 +1,6 @@
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
-import type { RefObject } from 'react'
+import { type RefObject, useSyncExternalStore } from 'react'
 
 /** Animations stay off under vitest so tests see the settled DOM. */
 function underTest(): boolean {
@@ -22,6 +22,22 @@ export function motionEnabled(): boolean {
   if (underTest()) return false
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
   return !reducedMotion()
+}
+
+function subscribeToMotionPreference(onChange: () => void): () => void {
+  const system = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const inApp = new MutationObserver(onChange)
+  system.addEventListener('change', onChange)
+  inApp.observe(document.documentElement, { attributeFilter: ['data-reduce-motion'] })
+  return () => {
+    system.removeEventListener('change', onChange)
+    inApp.disconnect()
+  }
+}
+
+/** `motionEnabled` for components that must stop or resume when the preference changes while they are mounted. */
+export function useMotionEnabled(): boolean {
+  return useSyncExternalStore(subscribeToMotionPreference, motionEnabled, motionEnabled)
 }
 
 export function motionClass(base: string, animated: string): string {
