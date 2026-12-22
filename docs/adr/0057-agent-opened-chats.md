@@ -30,7 +30,8 @@ interrupted or ended uncertain was held by the pump (ADR 0044's hold rule), whil
    the valid values, at most 20. The pure rules live in `core/domain/chats/open-target.ts`.
 3. **Where it runs.** In the opener's Project the chat shares the opener's checkout, as a side chat does; in another
    Project it starts where a new chat there would: its main checkout, or a folder of its own for a chat without a
-   Project. Its access mode never exceeds the opener's, stepped down to what the target harness supports.
+   Project. A "No project" folder admits its owner Conversation only, so the store admits an opened chat there when its
+   opening names an opener Run that ran in the checkout the chat inherited. Its access mode never exceeds the opener's, stepped down to what the target harness supports.
 4. **The link is durable and shown both ways.** `workspace_chat_opening` (migration 21) records the opened Task and
    Conversation, the opener's Task, Conversation and Run, and the depth, written in the same transaction that creates
    the Task. Task detail returns `openedFrom` and the newest `openedChats` (at most 20); the chat column shows "Opened
@@ -46,7 +47,8 @@ interrupted or ended uncertain was held by the pump (ADR 0044's hold rule), whil
    on its own and the user follows it. No completion wake or reply tracking is added.
 7. **Retries are idempotent.** Ids derive from `<runId>:open:<clientRequestId>`; the Task is created with command
    `chat-open:<key>` and its Run with `chat-open-run:<key>`, so a retry with the same id answers `existing`. If the
-   Task was created but its Run could not start, the error says so and a retry with the same id starts it.
+   Task was created but its Run could not start, the error gives the reason in fixed text and says whether to retry; a
+   retry with the same id starts it. The refusal is logged as `chat.first-run.refused` with its code.
 8. **Chat messages close their two gaps.** `chat_send` to a chat that has never run starts its first Run (command
    `chat-message-start:<key>`, Run `chat-message-run:<key>`) on the sender's connection, model and effort, and
    answers `started`. A message to a chat whose last Run did not complete answers `held`, read from the same rule the

@@ -49,6 +49,7 @@ import { WorkspaceStore } from '../../ports/workspace-store.js'
 import { queuedHeadDisposition } from '../execution/queued-follow-up.js'
 import { type DelegationCallerScope, matchesModelSearch } from './delegation-service.js'
 import { ExecutionService } from './execution-service.js'
+import { firstMessageRefusal, logFirstRunRefusal, openedChatRefusal } from './first-run-refusal.js'
 
 const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
 const decodeSteerSender = Schema.decodeUnknownOption(
@@ -671,8 +672,8 @@ export class ChatMessageService extends Context.Service<
               Effect.catch(error =>
                 error instanceof WorkspaceStoreError && error.code === 'admission-conflict'
                   ? Effect.succeed(false)
-                  : Effect.fail(
-                      new ChatMessageError({ code: 'unavailable', message: 'The message could not be delivered.' }),
+                  : logFirstRunRefusal('chat_send', error).pipe(
+                      Effect.andThen(Effect.fail(firstMessageRefusal(error))),
                     ),
               ),
             )
@@ -1254,15 +1255,8 @@ export class ChatMessageService extends Context.Service<
               chatSender: sender,
             })
             .pipe(
-              Effect.mapError(
-                () =>
-                  new ChatMessageError({
-                    code: 'unavailable',
-                    message: request.clientRequestId
-                      ? `The chat ${link} was opened, but its first run could not start. Call chat_open again with the same clientRequestId to retry.`
-                      : `The chat ${link} was opened, but its first run could not start. The user can send its first message from that chat.`,
-                  }),
-              ),
+              Effect.tapError(error => logFirstRunRefusal('chat_open', error)),
+              Effect.mapError(error => openedChatRefusal(error, link, request.clientRequestId !== undefined)),
             )
           const after = yield* store.readTaskSnapshot(taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           return {

@@ -69,6 +69,7 @@ const beginMembershipRow = Schema.Struct({
   checkoutOwner: Schema.NullOr(Schema.String),
   sideChatCheckout: Schema.NullOr(Schema.String),
   delegatedCheckout: Schema.NullOr(Schema.String),
+  openerCheckout: Schema.NullOr(Schema.String),
 })
 const sessionContextRow = Schema.Struct({
   taskId: Schema.String,
@@ -185,7 +186,11 @@ export function makeDispatch(
             JOIN workspace_agent_run r ON r.id = d.parent_run_id
             WHERE d.child_conversation_id = c.id AND d.child_task_id = t.id
               AND json_extract(d.payload, '$.isolation') = 'shared'
-              AND json_extract(d.payload, '$.checkoutId') = r.checkout_id) AS "delegatedCheckout"
+              AND json_extract(d.payload, '$.checkoutId') = r.checkout_id) AS "delegatedCheckout",
+          (SELECT r.checkout_id FROM workspace_chat_opening o
+            JOIN workspace_agent_run r ON r.id = o.opener_run_id
+            WHERE o.opened_task_id = t.id AND o.opened_conversation_id = c.id
+              AND json_extract(c.payload, '$.inheritedCheckoutId') = r.checkout_id) AS "openerCheckout"
         FROM workspace_task t
         JOIN workspace_conversation c ON c.id = ${conversationId}
         JOIN workspace_checkout w ON w.id = ${checkoutId}
@@ -375,7 +380,8 @@ export function makeDispatch(
               membership.checkoutOwner !== null &&
               membership.checkoutOwner !== command.conversationId &&
               membership.sideChatCheckout !== command.checkoutId &&
-              membership.delegatedCheckout !== command.checkoutId
+              membership.delegatedCheckout !== command.checkoutId &&
+              membership.openerCheckout !== command.checkoutId
             )
               return yield* safeError('membership-conflict', 'Chat folder belongs to another Conversation')
 
