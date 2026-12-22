@@ -1,8 +1,6 @@
 import { useScanning, useUnparsedTotal } from '@/renderer/platform/hooks/use-scan-store'
 import { displayShortcutForAction, sectionsRangeLabel, shortcutForAction } from '@/renderer/platform/shortcuts'
 
-/** The footer — reads scanning/unparsed from the scan store and the shortcut
- * hints from the registry (ADR 0011). */
 export function StatusBar() {
   const scanning = useScanning()
   const unparsedTotal = useUnparsedTotal()

@@ -70,7 +70,6 @@ function SettingSwitch({
   )
 }
 
-/** Settings › Workspace › Source control: Git, every forge's hosts and credentials, and pull request preferences. */
 export function SourceControlPane(): React.JSX.Element {
   const discovery = useSourceControlDiscovery()
   const settings = useSourceControlSettings()

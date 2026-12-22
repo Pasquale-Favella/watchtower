@@ -34,9 +34,7 @@ function winnerClass(winner: CompareWinner, side: 'a' | 'b'): string {
   return winner === side ? 'text-success' : 'text-muted-foreground'
 }
 
-/** Shared Metric | A | B row grid used by the metrics and working-style cards
- * (ADR 0008): the model names in the header, then one row per metric with
- * each side's formatted value, green when it wins (metrics card only). */
+/** Green marks the winning side (metrics card only). */
 function CompareRows({
   rows,
   modelA,
@@ -233,8 +231,7 @@ export function CompareView(): React.JSX.Element {
 
   const providerOptions = providerOptionsFromDetected(detectedProviders)
 
-  // Keep the two pickers distinct: picking a model already held by the other
-  // side nudges that side to the next available model.
+  // Picking a model the other side holds nudges that side to the next available one.
   const pick = (side: 'a' | 'b', next: string): void => {
     const other = side === 'a' ? pair?.modelB : pair?.modelA
     const nudge = other !== next ? other : (payload?.models.find(model => model.model !== next)?.model ?? null)

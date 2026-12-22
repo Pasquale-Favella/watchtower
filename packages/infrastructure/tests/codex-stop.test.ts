@@ -194,7 +194,6 @@ function observedFileSystem(fs: FileSystem.FileSystem): FileSystem.FileSystem {
   }
 }
 
-/** This case's cache dir, handed to the Codex cache as `AppConfig.paths.cacheDir`. */
 function cacheDir(): string {
   return join(root, 'cache')
 }
@@ -307,7 +306,6 @@ function flush(): Promise<void> {
   return runWithCacheFileSystem(Effect.scoped(flushCodexCacheEffect()))
 }
 
-/** Forks `effect`, interrupts it once `started` settles, then runs `release` so a held native leaf can settle. */
 function interruptOnceStarted<A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | AppConfig>,
   started: Promise<void>,
@@ -482,8 +480,7 @@ describe('Codex scan cancellation', () => {
     for await (const call of parse(path)) calls.push(call)
 
     expect(calls).toHaveLength(1)
-    // One stat is owned by the session-line reader; the cache lookup supplies
-    // the parser fingerprint without its former second stat.
+    // One stat from the session-line reader and one from the cache lookup.
     expect(hooks.statCalls).toBe(2)
   })
 

@@ -4,10 +4,7 @@ import type * as Fiber from 'effect/Fiber'
 import * as FiberSet from 'effect/FiberSet'
 import * as Layer from 'effect/Layer'
 
-/**
- * Owns the RPC server fiber of every connected renderer window. A disconnect interrupts its own fiber; quit interrupts
- * them all and waits; closing the runtime interrupts any left.
- */
+/** A disconnect interrupts only its own fiber; quit interrupts all of them and waits. */
 export class RendererRpcFibers extends Context.Service<
   RendererRpcFibers,
   {

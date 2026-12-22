@@ -18,12 +18,8 @@ import { captureScanPricing } from '../pricing/models.js'
 import { isProviderDatabaseError, makeProviderSqlite, toError } from './provider-sqlite.js'
 import type { ParsedProviderCall, Provider, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-/// Crush stores per-project SQLite databases discovered through a JSON registry.
-/// We only read both. Schema source: charmbracelet/crush
-/// internal/db/migrations/20250424200609_initial.sql, verified against v0.66.1.
-/// The schema comments claim millisecond timestamps, but inserts in
-/// internal/db/sql/{sessions,messages}.sql use strftime('%s', 'now'), which
-/// returns Unix seconds. We treat values as seconds.
+// Schema: charmbracelet/crush internal/db/migrations/20250424200609_initial.sql, checked against v0.66.1.
+// Its comments claim milliseconds, but the inserts use strftime('%s'), so timestamps are Unix seconds.
 
 const registryEntrySchema = Schema.Struct({ path: Schema.String, data_dir: Schema.String })
 const registryArraySchema = Schema.Array(Schema.Unknown)
@@ -57,8 +53,6 @@ export function getRegistryPath(paths: AppPaths): string {
   const explicit = overrideFor(paths, 'CRUSH_GLOBAL_DATA')
   if (explicit) return join(explicit, 'projects.json')
 
-  // `platform` is the OS module's, not the snapshot's. AppPaths carries
-  // platform roots, never an OS name.
   if (platform() === 'win32') {
     const localAppData = platformFor(paths).localAppData ?? join(homedir(), 'AppData', 'Local')
     return join(localAppData, 'crush', 'projects.json')
@@ -91,8 +85,7 @@ const loadRegistry = Effect.fnUntraced(function* (path: string): Effect.fn.Retur
 })
 
 function resolveDbPath(entry: ProjectEntry): string {
-  // data_dir defaults to ".crush" relative to the project path. Absolute
-  // paths are honored if the user has changed the layout.
+  // data_dir is relative to the project by default, but may be absolute.
   return join(resolve(entry.path, entry.data_dir), 'crush.db')
 }
 
@@ -207,8 +200,6 @@ const discoverSessionsEffect = Effect.fn('discoverCrushSessions')(function* (
 })
 
 function createParser(source: SessionSource, seenKeys: Set<string>, context?: ProviderScanContext): SessionParser {
-  // Remove the factory fallback when every direct Crush parser caller supplies
-  // the scan-owned pricing snapshot.
   const pricing = context?.pricing ?? captureScanPricing()
   const split = splitSourcePath(source.path)
 

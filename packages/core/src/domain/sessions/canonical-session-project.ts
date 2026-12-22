@@ -17,7 +17,6 @@ export type CanonicalSessionProject = {
   projectPath?: string
 }
 
-/** Use stored canonical paths without reconstructing paths from legacy labels. */
 export function canonicalSessionProject(session: SessionProjectFields, provider: string): CanonicalSessionProject {
   const storedPath = session.projectPath?.trim()
   const pathCandidate = storedPath && isAbsoluteProjectPath(storedPath) ? storedPath : undefined

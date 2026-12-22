@@ -36,7 +36,6 @@ function deliveryOutcome(command: SettleDeliveryCommand): WorkspaceDeliveryOutco
   }
 }
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 const stateRow = Schema.Struct({ state: Schema.String })
 const pageCountsRow = Schema.Struct({ total: Schema.Number, remaining: Schema.Number })
 const requestResponseRow = Schema.Struct({
@@ -203,7 +202,7 @@ export function makeRuntimeIntents(
             yield* sql`INSERT INTO workspace_steer_intent (command_id, run_id, state, payload) VALUES (${command.commandId}, ${command.runId}, 'pending', ${encode({ ...command, state: 'pending' })})`
             yield* appendEvent(run, 'steerRecorded', command.issuedAt, {
               commandId: command.commandId,
-              // A chat message delivered mid-turn keeps its sender and text, so the timeline shows it where it arrived.
+              // Kept so the timeline shows the message where it arrived.
               ...(command.chatSender ? { chatSender: command.chatSender, message: command.message } : {}),
             })
             return yield* saveReceipt('recordSteer', command)

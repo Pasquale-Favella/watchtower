@@ -21,7 +21,6 @@ const changeKinds = {
   update: { label: 'Modified', Icon: FilePenLineIcon, className: 'text-muted-foreground' },
 } as const
 
-/** File changes are rendered only when the agent supplied their paths, kinds and optional patches. */
 export function FileChangesBlock({ changes }: { readonly changes: readonly ToolFileChange[] }): React.JSX.Element {
   const routes = useTimelineRoutes()
   return (

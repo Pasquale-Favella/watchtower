@@ -40,10 +40,7 @@ export interface DamagedLedgerStateProps {
   readonly className?: string | undefined
 }
 
-/**
- * What a ledger-backed view shows while the usage ledger is damaged or being rebuilt: what happened, the file, and the
- * two ways out (rebuild from the session files, or open the folder to restore a backup). The rest of the app works.
- */
+/** The rest of the app keeps working. */
 export function DamagedLedgerState({
   status,
   rebuildPending,
@@ -123,7 +120,6 @@ export function DamagedLedgerState({
   )
 }
 
-/** The damaged-ledger state wired to the ledger status and its recovery commands. */
 export function DamagedLedgerPanel({ className }: { readonly className?: string }) {
   const recovery = useLedgerRecovery()
   return (

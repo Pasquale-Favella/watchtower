@@ -13,38 +13,23 @@ import { harnessSpecs } from './harnesses/index.js'
 import type { HarnessSpec } from './harnesses/types.js'
 import type { ValidatedNativeHarnessExecutable } from './native-executables.js'
 
-/**
- * The Harness registry (ADR 0016 / ticket 20): auto-detects installed
- * coding-agent CLIs on the host, in parallel to — never merged with — the
- * read-only Provider registry. A provider is a data source; a harness is an
- * executable the app can drive. A tool that is both (claude, opencode) appears
- * in both registries keyed by the same tool name. Detection is pure over an
- * injectable command lookup, so the registry logic is unit-testable without
- * any CLI installed.
- *
- * The registry is driven by spec files under agents/harnesses/ — a new
- * harness is a new spec file, never an edit to this core module.
- */
-
 export type HarnessAuthStatus = 'configured' | 'unauthenticated' | 'unknown'
 
 export interface HarnessInfo {
-  /** Stable managed-instance key; omitted only by legacy test fixtures. */
   instanceId?: string
-  /** The CLI command name — also the Provider-registry key when both exist. */
+  /** The CLI command name, which is also the Provider-registry key when both exist. */
   name: string
-  /** Canonical tool name — the registry key (claude, opencode, gemini, …). */
   kind: string
   displayName: string
-  /** Resolved executable path on this host (Windows adds .exe/.cmd/.bat). */
   bin: string
-  /** Absolute JS entry of a BUNDLED ACP server (resolved from the app's own
-   *  node_modules, no global install) — present only when detection fell back
-   *  to the spec's `bundled` package. The runtime spawns it with Node. */
+  /**
+   * Absolute JS entry of an ACP server bundled in the app's node_modules; set only when the PATH lookup found
+   * nothing.
+   */
   bundledEntry?: string
-  /** Env vars scrubbed before spawn so the CLI falls back to its own login. */
+  /** Scrubbed before spawn so the CLI falls back to its own login. */
   scrubEnv: readonly string[]
-  /** Legacy detection-only auth result. IPC probes do not populate it. */
+  /** IPC probes do not populate this. */
   authStatus?: HarnessAuthStatus
   unavailable?: { readonly status: 'disabled' | 'error'; readonly message: string }
   binaryOverride?: string
@@ -59,17 +44,11 @@ export interface HarnessInfo {
 }
 
 export interface DetectOptions {
-  /** Injectable command lookup — defaults to the real PATH probe. */
   commandExists?: (cmd: string) => string | null
-  /** Optional auth probe per harness; default reports 'unknown'. */
   authProbe?: (kind: string) => Promise<HarnessAuthStatus>
-  /** Bundled-harness resolver — app-specific (`app.getAppPath()`), so the
-   *  wiring layer injects it (ipc.ts); default is none, keeping detection
-   *  PATH-pure and the core module electron-free. */
+  /** Injected because it depends on `app.getAppPath()` and this module must stay electron-free. */
   resolveBundled?: (spec: HarnessSpec) => string | null
-  /** Override spec list for tests (defaults to harnessSpecs). */
   specs?: readonly HarnessSpec[]
-  /** Stored Harness Instances; each spec detects its default and any configured extra instances. */
   settings?: StoredHarnessSettings['instances']
   resolveOverride?: (path: string) => string | undefined
   resolveNativeCodex?: () => string | null
@@ -109,8 +88,8 @@ export async function detectHarnesses(options: DetectOptions = {}): Promise<Harn
 }
 
 /**
- * Where a disabled instance would run from, or '' when its harness is not on this machine. Disabled instances are never
- * probed or launched; the path only lets the Providers list tell a harness the user turned off from one that is absent.
+ * Disabled instances are never probed or launched; the path only lets the Providers list tell a harness the user
+ * turned off from one that is absent. '' means absent.
  */
 function locateDisabledBinary(
   spec: HarnessSpec,
@@ -169,10 +148,7 @@ async function detectInstance(
       break
     }
   }
-  // PATH wins; the spec's bundled package is the fallback so a harness
-  // whose ACP server ships inside the app is drivable without a global
-  // install (codex: @agentclientprotocol/codex-acp; claude: the Claude
-  // Agent SDK; pi: the pi-acp adapter).
+  // PATH wins; the bundled package makes a harness drivable without a global install.
   if (!bin) {
     const entry = options.resolveBundled?.(spec)
     if (entry) {
@@ -182,10 +158,7 @@ async function detectInstance(
   }
   const nativeOnly = !bin && spec.kind === 'codex'
   if (nativeOnly) bin = options.resolveNativeCodex?.() ?? null
-  // Companion gate: an ACP server that shells out to another CLI (pi-acp
-  // spawns the base `pi` binary) is only drivable when that companion is
-  // ALSO on PATH — otherwise the first run would fail at spawn. Applies to
-  // both the PATH probe and the bundled fallback.
+  // An ACP server that shells out to another CLI (pi-acp spawns `pi`) would fail at spawn without it.
   if (!bin || spec.requires?.some(cmd => !commandExists(cmd))) return undefined
   return {
     ...info,

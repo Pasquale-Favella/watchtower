@@ -11,7 +11,6 @@ import { collectPromptInlineTokens } from '../prompt/prompt-tokens.js'
 import { useDebouncedFileTrigger } from '../prompt/use-debounced-file-trigger.js'
 import type { NativePromptCommand, SideChatCommands } from './composer-types.js'
 
-/** What the composer's `@`, `/`, `$` and `#` menus search: the Project, checkout and agent it writes to. */
 export interface PromptMenuScope {
   readonly projectId: ProjectId | null
   readonly taskId?: TaskId | undefined
@@ -81,10 +80,7 @@ interface PromptMenuInput {
   readonly canOpenModelPicker: boolean
 }
 
-/**
- * The composer's suggestion menu: the trigger under the caret, the debounced query it searches, the ranked rows and
- * the highlighted one. A menu dismissed with Escape stays closed for that trigger until the caret leaves it.
- */
+/** A menu dismissed with Escape stays closed for that trigger until the caret leaves it. */
 export function usePromptMenu({
   value,
   attachmentItems,
@@ -140,7 +136,7 @@ export function usePromptMenu({
         query: query.query,
       }
     }
-    // Load the cached catalog as soon as the composer opens, before the first menu trigger.
+    // Load the catalog as soon as the composer opens, before the first menu trigger.
     return connectionId || hasSkillReference ? { ...shared, kind: 'command' as const, query: '' } : null
   }, [query, projectId, checkoutId, connectionId, taskId, conversationId, hasSkillReference])
   const search = usePromptContextSearch(request)
@@ -307,9 +303,9 @@ export function usePromptMenu({
     setQuery(settled)
     setActive(0)
   })
-  /** True once the shown rows answer the current trigger, so arrows, Enter and Tab act on them. */
+  /** The rows answer the current trigger, so arrows, Enter and Tab may act on them. */
   const suggestionsReady = trigger !== null && query === trigger && search._tag !== 'Loading' && items.length > 0
-  /** True while the trigger's search has not answered yet; a send waits for it. */
+  /** The trigger's search has not answered yet; a send waits for it. */
   const searching = trigger !== null && (query !== trigger || search._tag === 'Loading')
 
   function closeMenu(): void {

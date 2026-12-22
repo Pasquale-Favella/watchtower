@@ -12,7 +12,7 @@ test('sandboxed preload carries RPC frames and replaces the connection after rel
     )
     const security = await app.evaluate(({ BrowserWindow }) => {
       const main = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/index.html'))
-      // Electron exposes this runtime introspection method without a public declaration.
+      // Electron does not declare this method publicly.
       const contents = main?.webContents as
         (Electron.WebContents & { getLastWebPreferences(): Electron.WebPreferences }) | undefined
       const preferences = contents?.getLastWebPreferences()
@@ -105,9 +105,6 @@ test('Overview native RPC refreshes pricing after reconnect without reload', asy
     expect(pausedListenerCount).toBeGreaterThan(0)
 
     try {
-      // A test-owned connection replaces the renderer's (ADR 0060): the shell hands it the window's Watchtower server
-      // address and token, and the write crosses the authenticated production server and its worker while renderer
-      // reconnection remains paused.
       await app.evaluate(async ({ BrowserWindow }) => {
         const sender = BrowserWindow.getAllWindows().find(win =>
           win.webContents.getURL().endsWith('/index.html'),

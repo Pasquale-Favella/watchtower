@@ -21,7 +21,6 @@ export interface ModelRow {
   readonly isHidden?: boolean | undefined
 }
 
-/** The heading above row `index` when favourites are listed first: "Favorites", then "All models". */
 function sectionHeading(rows: readonly ModelRow[], index: number, hasFavorites: boolean): string | null {
   if (!hasFavorites) return null
   const row = rows[index]
@@ -31,10 +30,9 @@ function sectionHeading(rows: readonly ModelRow[], index: number, hasFavorites: 
   return previous && previous.id !== '' && previous.isFavorite !== true ? null : 'All models'
 }
 
-/** The agent default. Its id is blank, so picking it clears the choice. */
+/** The agent default. Its blank id clears the choice. */
 const DEFAULT_MODEL_ROW: ModelRow = { id: '', label: 'Default', description: 'Let the agent choose' }
 
-/** Search field and the model rows for the previewed agent. Keyboard: arrows move, Enter picks, Escape closes. */
 export function ModelList({
   inputRef,
   view,
@@ -60,11 +58,11 @@ export function ModelList({
   readonly onHighlight: (modelId: string) => void
   readonly onPick: (modelId: string) => void
   readonly onRetry: () => void
-  /** Stars or un-stars a model. Without it the list shows favourites but offers no star. */
+  /** Without it the list shows favourites but offers no star. */
   readonly onToggleFavorite?: ((modelId: string) => void) | undefined
   /** A favourites write is in flight: the stars wait, so quick clicks cannot overwrite each other. */
   readonly favoritePending?: boolean | undefined
-  /** The previewed agent's sign-in: its account when ready, otherwise what to do. */
+  /** Its account when signed in, otherwise what to do. */
   readonly notice?: { readonly tone: 'info' | 'attention'; readonly text: string | null } | null
   readonly onClose: () => void
   /** ArrowLeft on an empty search moves focus to the rail. */
@@ -72,7 +70,7 @@ export function ModelList({
 }) {
   const listId = useId()
   const models = view.kind === 'listed' || view.kind === 'session' ? view.models : []
-  // One row per ID: a repeated ID would show two checked rows and collide as a React key.
+  // A repeated ID would show two checked rows and collide as a React key.
   const seen = new Set<string>()
   const unique = [DEFAULT_MODEL_ROW, ...models].filter(row => !seen.has(row.id) && Boolean(seen.add(row.id)))
   const blankQuery = query.trim() === ''

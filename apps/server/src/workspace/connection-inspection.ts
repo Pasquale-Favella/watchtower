@@ -50,7 +50,6 @@ const timed = Effect.fnUntraced(function* <A, E, R>(
   )
 })
 
-/** Inspect one selected immutable catalog entry in a short-lived Scope. */
 export const inspectWorkspaceConnection = Effect.fn('inspectWorkspaceConnection')(function* (
   catalog: ReadonlyArray<HarnessConnection>,
   drivers: AgentDriverRegistry['Service'],
@@ -100,8 +99,8 @@ export const inspectWorkspaceConnection = Effect.fn('inspectWorkspaceConnection'
       const discovered = yield* Effect.exit(
         timed(connection.discover(), initializeDeadlineMs, 'Connection inspection timed out.'),
       )
-      // The picker lists choices before the first message, so probe catalogs the passive discover left empty.
-      // A failed or slow probe keeps the passive result and says so.
+      // The picker lists choices before the first message, so probe catalogs the passive discover
+      // left empty. A failed or slow probe keeps the passive result and says so.
       const probing =
         discovered._tag === 'Success' &&
         connection.probeCatalog !== undefined &&
@@ -132,7 +131,8 @@ export const inspectWorkspaceConnection = Effect.fn('inspectWorkspaceConnection'
           MAX_AGENT_CATALOG_CHOICES,
         ),
       }
-      // The Claude SDK only starts its CLI in a probe, so a probe that answered is the protocol evidence.
+      // The Claude SDK starts its CLI only in a probe, so an answered probe is the protocol
+      // evidence.
       const protocolState: 'initialized' | 'not-established' =
         selected.driverId === 'claude-agent-sdk' && probed === undefined ? 'not-established' : 'initialized'
       const choices: 'unknown' | 'session-scoped' = selected.driverId === 'acp' ? 'session-scoped' : 'unknown'
@@ -178,7 +178,6 @@ export const inspectWorkspaceConnection = Effect.fn('inspectWorkspaceConnection'
   )
 })
 
-/** Discover the selected provider's workspace-scoped skills and slash commands in a disposable connection. */
 export const discoverWorkspacePromptCatalog = Effect.fn('discoverWorkspacePromptCatalog')(function* (
   catalog: ReadonlyArray<HarnessConnection>,
   drivers: AgentDriverRegistry['Service'],
@@ -226,7 +225,6 @@ export const discoverWorkspacePromptCatalog = Effect.fn('discoverWorkspacePrompt
       }
       if (!connection.discoverPromptCatalog) {
         yield* closeConnection()
-        // The selected agent does not expose a workspace prompt catalog.
         return yield* new ProtocolError({ operation: 'discoverPromptCatalog', driver: selected.driverId })
       }
       const promptCatalog = yield* timed(

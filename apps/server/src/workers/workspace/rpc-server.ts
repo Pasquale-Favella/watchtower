@@ -58,17 +58,16 @@ function sanitizeError(error: unknown): WorkspaceStoreError {
 }
 
 /**
- * The JSON codec the worker protocol encodes each response with, built once per RPC. A value can pass the decode
- * check and still fail this encode (a key set to undefined inside an unknown record, say), and RpcServer would then
- * answer with a defect that reads as a dead worker on the client.
+ * A value can pass the decode check and still fail this encode, such as an undefined key in an
+ * unknown record; RpcServer would then answer with a defect that reads as a dead worker.
  */
 type ResponseEncoder = (value: unknown) => Result.Result<unknown, Schema.SchemaError>
 const responseEncoders = new Map<string, ResponseEncoder>()
 const responseEncoder = (rpc: { readonly _tag: string; readonly successSchema: Schema.Top }): ResponseEncoder => {
   let encoder = responseEncoders.get(rpc._tag)
   if (!encoder) {
-    // Worker responses need no services to encode: every success schema is plain data. The group's schemas are typed
-    // as `Schema.Top`, whose services are unknown, so the codec is narrowed the way RpcServer narrows its own.
+    // Success schemas are plain data and need no services, but the group types them as
+    // `Schema.Top`, so narrow as RpcServer does.
     const codec = Schema.toCodecJson(rpc.successSchema) as unknown as Schema.Codec<unknown, unknown>
     encoder = Schema.encodeUnknownResult(codec)
     responseEncoders.set(rpc._tag, encoder)
@@ -76,7 +75,6 @@ const responseEncoder = (rpc: { readonly _tag: string; readonly successSchema: S
   return encoder
 }
 
-/** The underlying cause the store attached to a fixed error, if any. */
 const attachedCause = (error: WorkspaceStoreError): unknown => (error as { readonly cause?: unknown }).cause
 
 const byteLength = (value: unknown): number => {
@@ -90,11 +88,11 @@ const byteLength = (value: unknown): number => {
 export interface WorkspaceWorkerRpcServerOptions {
   readonly store: WorkspaceStore['Service']
   readonly onShutdown: Effect.Effect<void, unknown>
-  /** Fails every request, the ready handshake included, with this code instead of reaching the store. */
+  /** Fails every request, the ready handshake included, before it reaches the store. */
   readonly refuseWith?: 'database-damaged'
   /**
-   * Receives the cause of a request that fails with a generic error, once per request, so it can be logged. The wire
-   * error stays the fixed one.
+   * Called once per request that fails with a generic error, with the cause the wire error leaves
+   * out.
    */
   readonly onFailure?: (failure: WorkspaceWorkerFailure) => void
 }
@@ -128,7 +126,7 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
           /* a diagnostic must never fail the request it describes */
         }
       }
-      /** Reports an operation failure that the wire turns into a generic error. Domain outcomes are not failures. */
+      /** Domain outcomes are not failures. */
       const reportOperationFailure = (op: string, error: unknown): void => {
         if (!(error instanceof WorkspaceStoreError)) {
           report({ op, kind: 'store-error', ...describeWorkspaceFailureCause(error) })
@@ -178,8 +176,8 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
           const result = Effect.suspend(operation).pipe(
             Effect.tapError(error => Effect.sync(() => reportOperationFailure(tag, error))),
             Effect.flatMap(value => {
-              // The response is checked with the codec the protocol sends it with, so a response that cannot cross
-              // fails this request alone, with a typed error, instead of a protocol defect.
+              // Checked with the codec that sends it, so a response that cannot cross fails this
+              // request alone.
               const encoded = responseEncoder(rpc)(value)
               if (encoded._tag === 'Failure') {
                 report({ op: tag, kind: 'response-encode', ...describeWorkspaceFailureCause(encoded.failure) })
@@ -581,14 +579,14 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
   return handlers.pipe(Layer.provide(stateLayer))
 }
 
-/** No store opened behind this one: every operation fails as damaged. `refuseWith` stops requests before they get here. */
+/** `refuseWith` stops requests before they get here. */
 const damagedStore = new Proxy({} as WorkspaceStore['Service'], {
   get: () => () => Effect.fail(safeError('database-damaged')),
 })
 
 /**
- * The server a worker runs when its store file is damaged. It stays up only to answer the ready handshake with a typed
- * `database-damaged` error, so the main process can tell the user instead of seeing a worker that exited.
+ * Stays up only to answer the handshake with `database-damaged`, so main can tell the user instead
+ * of seeing a dead worker.
  */
 export const damagedWorkspaceWorkerRpcServerLayer = (onShutdown: Effect.Effect<void, unknown>) =>
   workspaceWorkerRpcServerLayer({ store: damagedStore, onShutdown, refuseWith: 'database-damaged' })

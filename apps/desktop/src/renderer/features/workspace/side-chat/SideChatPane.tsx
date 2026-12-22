@@ -47,15 +47,14 @@ export interface SideChatPaneProps {
   readonly id: string
   readonly visible?: boolean | undefined
   readonly parentTitle: string
-  /** The main chat has an active or queued Run, so a bring-back must wait. Read from the parent view's snapshot. */
+  /** The main chat has an active or queued Run, so a bring-back must wait. */
   readonly parentBusy?: boolean | undefined
   readonly onClose: () => void
   readonly onDeleted: () => void
-  /** File references open in the main chat's file panel, since a side chat shares its checkout. */
+  /** Opens in the main chat's file panel, since a side chat shares its checkout. */
   readonly onOpenFile?: ((path: string) => void) | undefined
-  /** Tool diffs open the main chat's diff panel, since a side chat shares its checkout. */
+  /** Opens the main chat's diff panel, since a side chat shares its checkout. */
   readonly onOpenDiff?: (() => void) | undefined
-  /** Command rows run in the main chat's terminal drawer. */
   readonly onRunShellCommand?: ((command: string) => void) | undefined
 }
 export function SideChatPane(props: SideChatPaneProps): React.JSX.Element {
@@ -139,7 +138,7 @@ function SideChatContent({
     [onOpenDiff, onRunShellCommand],
   )
   const tabState = sideChatTabState({ runs: snapshotData?.runs ?? [], pendingRequestKind })
-  // The pane publishes its tab title and state, so the tab strip and the main chat read them without a query of their own.
+  // Published so the tab strip and the main chat read them without a query of their own.
   usePublishSideChatTab(binding.id, title, tabState)
   useSideChatTitleRefresh(binding.parentTaskId, title)
   useSideChatPreferences(binding.parentConversationId, binding.conversationId, binding.checkoutId)

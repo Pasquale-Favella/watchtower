@@ -114,7 +114,6 @@ describe('production db-worker over official typed RPC', () => {
       await expect(client.call({ tag: 'models:getPriceOverrides', payload: undefined })).resolves.toEqual([
         { model: 'controlled-model', inputPricePerMillion: 0, outputPricePerMillion: 0 },
       ])
-      // A payload its schema refuses is rejected by the typed client before it crosses to the worker.
       await expect(
         client.call({ tag: 'store:session', payload: { sessionId: 'missing', sourceId: 0 } }),
       ).rejects.toBeDefined()

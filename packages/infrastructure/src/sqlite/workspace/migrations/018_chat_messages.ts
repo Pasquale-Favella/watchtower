@@ -3,8 +3,8 @@ import { executeSqliteScript, type SqliteMigration } from '../../sqlite-migratio
 export const migration: SqliteMigration = {
   version: 18,
   name: 'chat_messages',
-  // SQLite cannot widen a CHECK constraint in place, so the message table is rebuilt with the `chat` origin and the
-  // sender column. No table references workspace_message and it has no indexes of its own.
+  // SQLite cannot widen a CHECK constraint in place, so the table is rebuilt. No table references workspace_message
+  // and it has no indexes.
   up: executeSqliteScript(`
       CREATE TABLE workspace_message_next (
         id TEXT PRIMARY KEY,

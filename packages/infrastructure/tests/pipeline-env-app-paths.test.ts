@@ -10,22 +10,10 @@ import { renderTable, type SessionRow } from '../src/ingestion/sessions-report.j
 import { calculateCost } from '../src/pricing/models.js'
 import { ambientAppPaths } from './support/app-config.js'
 
-// Pipeline-level `process.env` reads (Wave 9 rollout, step 2). ZERO
-// `process.env` mutation in this file: every record is built by spread and
-// passed as the trailing `paths` argument, and the ambient-record cases read
-// the ambient value in the assertion instead of writing to it.
-//
-// Every var these seams read is a `ProviderEnvKey` — `WATCHTOWER_VERBOSE`
-// (models.ts, fs-utils.ts), `WATCHTOWER_PROGRESS` (parser.ts) and `COLUMNS`
-// (sessions-report.ts) — so each seam reads it through `overrideFor` and honors
-// the threaded value. What stays per-seam, and is what the parity cases below
-// pin, is each reader's OWN normalization on top of the snapshot: the `=== '1'`
-// flags, the `?? ''` cache-key fingerprint, and the parseInt/NaN width chain.
 function pathsWith(overrides: ProviderOverrides): AppPaths {
   return { ...ambientAppPaths(), overrides }
 }
 
-// ── parser.ts: WATCHTOWER_PROGRESS ──
 const tickEvent: ScanProgressEvent = { kind: 'tick', provider: 'codex', done: 1, total: 2 }
 const progressIsOn = process.env['WATCHTOWER_PROGRESS'] === '1'
 
@@ -48,7 +36,7 @@ describe('emitScanProgress (WATCHTOWER_PROGRESS seam)', () => {
 
   it('a threaded value other than "1" stays off (the comparison is strict)', () => {
     const { spy, lines } = captureStderr()
-    // 'true' and '' never enabled it before either: `!== '1'`, not truthiness.
+    // Only '1' enables it, not truthiness.
     emitScanProgress(tickEvent, pathsWith({ WATCHTOWER_PROGRESS: 'true' }))
     emitScanProgress(tickEvent, pathsWith({ WATCHTOWER_PROGRESS: '' }))
     expect(lines()).toEqual([])
@@ -72,7 +60,6 @@ describe('emitScanProgress (WATCHTOWER_PROGRESS seam)', () => {
   })
 })
 
-// ── models.ts: WATCHTOWER_VERBOSE ──
 function unpriced(model: string): string[] {
   return takeQueuedLogRecords()
     .filter(record => record.logEvent === 'pricing.unpriced')
@@ -85,7 +72,7 @@ describe('calculateCost (WATCHTOWER_VERBOSE seam, unknown-model warning)', () =>
 
   it('the ambient record keeps the ambient gate: the warning is opt-in', () => {
     takeQueuedLogRecords()
-    // A name that is neither priced nor "local" (no ':' tag, no quant suffix).
+    // Neither priced nor local (no ':' tag, no quant suffix).
     expect(calculateCost('zzz-unpriced-ambient', 1_000, 1_000, 0, 0, 0, 'standard', 0, ambientAppPaths())).toBe(0)
     expect(unpriced('zzz-unpriced-ambient').length).toBe(verboseIsOn ? 1 : 0)
   })
@@ -97,11 +84,8 @@ describe('calculateCost (WATCHTOWER_VERBOSE seam, unknown-model warning)', () =>
   })
 
   it('a threaded flag queues the unpriced record the warning is built from', () => {
-    // Every model name in this block is unique: `models.ts` memoizes each name
-    // it has warned about in a module-global set the test cannot reset, so a
-    // repeated name could never queue twice — which would make these cases pass
-    // or fail depending on whether the developer's machine has
-    // `WATCHTOWER_VERBOSE` set. Same reason each case drains the queue first.
+    // Model names must be unique per case: `models.ts` memoizes each name it has warned about in a module-global
+    // set, so a repeated name never queues twice.
     takeQueuedLogRecords()
     const cost = calculateCost('zzz-unpriced-threaded', 1_000, 1_000, 0, 0, 0, 'standard', 0, {
       ...ambientAppPaths(),
@@ -109,11 +93,6 @@ describe('calculateCost (WATCHTOWER_VERBOSE seam, unknown-model warning)', () =>
     expect(cost).toBe(0)
     takeQueuedLogRecords()
 
-    // A FRESH model name, always: `models.ts` memoizes every name it has warned
-    // about in a module-global set the test cannot reset, so a second call on
-    // the same name can never queue again — which would make this case pass or
-    // fail depending on whether the developer's machine has
-    // WATCHTOWER_VERBOSE set.
     const flagged = 'zzz-unpriced-threaded-flagged'
     expect(calculateCost(flagged, 1_000, 1_000, 0, 0, 0, 'standard', 0, pathsWith({ WATCHTOWER_VERBOSE: '1' }))).toBe(0)
     expect(unpriced(flagged)).toHaveLength(1)
@@ -129,19 +108,15 @@ describe('calculateCost (WATCHTOWER_VERBOSE seam, unknown-model warning)', () =>
   })
 
   it('a record without the key is quiet even when the ambient env has it set', () => {
-    // A threaded record REPLACES the overrides map rather than merging with
-    // `process.env` (the documented `overrideFor` semantics), so an empty record
-    // resolves the flag to `undefined` even on a machine that exports
-    // `WATCHTOWER_VERBOSE=1`. That is the behavior worth pinning: the seam reads
-    // the record, not the ambient env, once one is threaded.
+    // A threaded record replaces the overrides map, so the flag is `undefined` even on a machine that exports
+    // `WATCHTOWER_VERBOSE=1`.
     takeQueuedLogRecords()
     calculateCost('zzz-unpriced-inert', 1_000, 1_000, 0, 0, 0, 'standard', 0, pathsWith({}))
     expect(unpriced('zzz-unpriced-inert')).toHaveLength(0)
   })
 
   it('a priced model is unaffected: the flag only gates a warning', () => {
-    // `gpt-4o-mini` ships in the bundled LiteLLM snapshot, so the verbose gate
-    // is never reached and the threaded record cannot move the number.
+    // `gpt-4o-mini` ships in the bundled snapshot, so the verbose gate is never reached.
     const priced = calculateCost(
       'gpt-4o-mini',
       1_000_000,
@@ -158,9 +133,7 @@ describe('calculateCost (WATCHTOWER_VERBOSE seam, unknown-model warning)', () =>
   })
 })
 
-// ── fs-utils.ts: WATCHTOWER_VERBOSE ──
-/** A path that cannot exist: the point is the `statSync` failure, which is what
- *  routes `warn()` (the only `verbose()` consumer) through the gate. */
+/** A path that cannot exist: the `statSync` failure is what routes through `verbose()`. */
 function missingSessionPath(): string {
   return join(process.env['TEMP'] ?? process.env['TMPDIR'] ?? '.', 'tr-fs-utils-absent', 'missing.jsonl')
 }
@@ -173,15 +146,11 @@ describe('readSessionFileSync (WATCHTOWER_VERBOSE gate on the warn path)', () =>
   it('a missing file warns nothing unless the ambient flag is exactly "1"', () => {
     const { spy, lines } = captureStderr()
     expect(readSessionFileSync(missingSessionPath(), ambientAppPaths())).toBeNull()
-    // Under the ambient record the gate is the ambient comparison: no write for
-    // any value but '1' — 'true' included, which is why this is not a
-    // truthiness check.
     expect(lines().length).toBe(process.env['WATCHTOWER_VERBOSE'] === '1' ? 1 : 0)
     spy.mockRestore()
   })
 })
 
-// ── sessions-report.ts: COLUMNS ──
 function sessionRows(): SessionRow[] {
   return [
     {
@@ -223,9 +192,7 @@ function sessionRows(): SessionRow[] {
   ]
 }
 
-/** The COLUMNS branch is only reachable when the stream reports no width, so
- *  the descriptor is stubbed for the duration of one synchronous call (a TTY
- *  `process.stdout.columns` would otherwise short-circuit the seam). */
+/** COLUMNS is read only when the stream reports no width, so a TTY width must be stubbed away. */
 function withoutStdoutColumns<T>(fn: () => T): T {
   const descriptor = Object.getOwnPropertyDescriptor(process.stdout, 'columns')
   Object.defineProperty(process.stdout, 'columns', { value: undefined, configurable: true, writable: true })
@@ -245,7 +212,6 @@ describe('renderTable (COLUMNS seam, defaultTerminalWidth)', () => {
     const wide = withoutStdoutColumns(() => renderTable(rows, {}, pathsWith({ COLUMNS: '200' })))
     expect(narrow).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 62 }, ambientAppPaths())))
     expect(wide).toBe(withoutStdoutColumns(() => renderTable(rows, { terminalWidth: 200 }, ambientAppPaths())))
-    // Non-vacuous: the two threaded widths really do lay out differently.
     expect(narrow).not.toBe(wide)
   })
 
@@ -268,9 +234,7 @@ describe('renderTable (COLUMNS seam, defaultTerminalWidth)', () => {
   })
 
   it('the ambient record resolves exactly what the ambient COLUMNS read resolved', () => {
-    // `process.stdout.columns` short-circuits first when the stream reports a
-    // width, so the expectation mirrors that precedence instead of assuming
-    // the env branch is live.
+    // `process.stdout.columns` wins when the stream reports a width.
     const cols = process.stdout.columns
     const expectedWidth =
       typeof cols === 'number' && cols > 0
@@ -283,7 +247,7 @@ describe('renderTable (COLUMNS seam, defaultTerminalWidth)', () => {
     const expected = withoutStdoutColumns(() => renderTable(rows, { terminalWidth: expectedWidth }, ambientAppPaths()))
     const ambientWidth = process.stdout.columns
     if (typeof ambientWidth === 'number' && ambientWidth > 0) {
-      // The stub cannot override a real stream width: compare against it.
+      // The stub cannot override a real stream width, so compare against it.
       expect(withoutStdoutColumns(() => renderTable(rows, {}, ambientAppPaths()))).toBe(
         renderTable(rows, {}, ambientAppPaths()),
       )

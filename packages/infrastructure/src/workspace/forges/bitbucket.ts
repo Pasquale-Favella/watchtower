@@ -164,7 +164,7 @@ const LIST_STATES = {
   all: ['OPEN', 'MERGED', 'DECLINED', 'SUPERSEDED'],
 } as const
 
-/** A BBQL string literal: the backslash is escaped first so an escaped quote cannot reopen the string. */
+/** The backslash is escaped first so an escaped quote cannot reopen the BBQL string. */
 const literal = (value: string) => '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"'
 
 const MERGE_STRATEGIES = {
@@ -205,9 +205,9 @@ function trustedNext(next: string | null | undefined): string | null {
 }
 
 /**
- * Bitbucket Cloud over its REST API 2.0. A token saved in Settings wins: with the account email it is an Atlassian API
- * token sent as Basic credentials, without one a repository, project or workspace access token sent as Bearer.
- * BITBUCKET_TOKEN is the fallback. Without either, reads go out anonymously, which reaches public repositories.
+ * A token saved in Settings wins over BITBUCKET_TOKEN: with the account email it is an Atlassian API token sent as
+ * Basic, without one a repository, project or workspace token sent as Bearer. Without any token, reads go out
+ * anonymously.
  */
 export const makeBitbucketAdapter = Effect.gen(function* () {
   const context = yield* Effect.context<ForgeServices>()
@@ -325,7 +325,7 @@ export const makeBitbucketAdapter = Effect.gen(function* () {
 
   const visible = (comment: BitbucketComment) => comment.deleted !== true && comment.pending !== true
 
-  /** A thread is named by its root inline comment; replies and other pull requests' comments are refused. */
+  /** Threads are named by their root inline comment; replies and other pull requests' comments are refused. */
   const verifyThread = Effect.fnUntraced(function* (
     target: ForgeTarget,
     number: number,
@@ -475,8 +475,7 @@ export const makeBitbucketAdapter = Effect.gen(function* () {
       }
     }),
     diff: Effect.fn('BitbucketPullRequests.diff')(function* (target, number, path) {
-      // Bitbucket redirects to the diff of the resolved commit range on the same API origin, so the
-      // credential survives the redirect.
+      // Bitbucket redirects to the resolved commit range on the same API origin, so the credential survives.
       const response = yield* forgeHttp({
         url: (yield* pullRequestUrl(target, number)) + '/diff',
         authorization: yield* authorization(target),

@@ -124,7 +124,7 @@ export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, 
 
 const defaultCapabilities = createSettingsCapabilityAtoms(ApplicationClient, {})
 
-/** Keeps admitted settings workflows alive across pane navigation until window disposal. */
+/** Admitted settings workflows survive pane navigation until window disposal. */
 export function mountSettingsCapabilityWorkflow(
   registry: AtomRegistry.AtomRegistry,
   capabilities: typeof defaultCapabilities = defaultCapabilities,

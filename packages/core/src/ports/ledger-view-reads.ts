@@ -7,10 +7,8 @@ import type { OverviewReadData } from '../analytics/projections/overview-read-pr
 import type { LedgerViewData } from '../analytics/projections/view-read-projections.js'
 import type { DateRange } from '../domain/observations/types.js'
 
-/** Narrow facts shared by dashboard and analytics reads. */
 export interface LedgerViewReadsPort {
   getViewData(): Effect.Effect<LedgerViewData, SqlError | Schema.SchemaError>
-  /** Minimal, request-fresh facts for the Overview Section. */
   getOverviewData(range?: DateRange): Effect.Effect<OverviewReadData, SqlError | Schema.SchemaError>
 }
 

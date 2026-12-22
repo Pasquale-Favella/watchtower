@@ -72,7 +72,7 @@ export const markdownUrlTransform: UrlTransform = (value, key) => {
   if (key === 'src' && isEmbeddedMarkdownImage(value)) return value
   if (key === 'src' && isLocalImageReference(value)) return value
   if (key === 'href' && /^#[\w-]+$/.test(value)) return value
-  // A chat link renders as a chip that opens the chat; the workspace supplies the chip.
+  // The workspace supplies the chip for a chat link.
   if (key === 'href' && parseChatLinkHref(value)) return value
   if (key === 'href' && isFileReference(value)) return value
   return undefined

@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Bundles the Watchtower server (ADR 0060): the process entry, its worker threads and the stdio MCP
-// bridges. Workspace packages, Effect and the libraries in `bundledLibraries` are bundled; the other runtime
-// dependencies the package lists stay external and load from node_modules, as the shell's packaged app ships them.
+// Dependencies left external load from node_modules, as the shell's packaged app ships them (ADR 0060).
 import { readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,8 +8,10 @@ import { build } from 'esbuild'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-/** Pure JavaScript the server loads as it starts: reading it as many small files from node_modules delays the first
- *  window. Native modules and the packages that start their own processes stay external. */
+/**
+ * Reading these as many small files from node_modules delays the first window. Native modules and packages that start
+ * their own processes must stay external.
+ */
 const bundledLibraries = new Set(['@agentclientprotocol/sdk', '@modelcontextprotocol/sdk', 'adm-zip', 'yaml'])
 const bundled = name => name === 'effect' || name.startsWith('@effect/') || bundledLibraries.has(name)
 const external = [
@@ -23,7 +23,7 @@ const external = [
   'utf-8-validate',
 ]
 
-// The desktop build passes its own `out/server`; alone, the server builds into dist/.
+// The desktop build passes its own `out/server`.
 const outdir = process.argv[2] ? resolve(process.argv[2]) : join(root, 'dist')
 rmSync(outdir, { recursive: true, force: true })
 await build({

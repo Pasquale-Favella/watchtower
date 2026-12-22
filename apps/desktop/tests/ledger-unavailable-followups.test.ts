@@ -47,7 +47,7 @@ import { makeSettingsRpcTestClient } from './settings-rpc-test-helper.js'
 const filename = '/data/ledger.db'
 const damaged: LedgerStatus = { _tag: 'damaged', filename, reason: 'corrupt' }
 
-/** What the ledger owner's client fails a refused worker request with. */
+/** The failure the ledger owner's client gets for a refused worker request. */
 const refusedByWorker = (tag: 'scan:start' | 'export:json') =>
   DbWorkerRequestError.fromCause(tag, LedgerUnavailable.of('damaged'))
 
@@ -69,7 +69,6 @@ function capabilities(overrides: Partial<NativeRpcCapabilities>): NativeRpcCapab
   }
 }
 
-/** Sets a command atom and waits for its settled result. */
 const dispatch = <Arg, A, E>(registry: AtomRegistry.AtomRegistry, atom: Atom.AtomResultFn<Arg, A, E>, arg: Arg) =>
   Effect.callback<AsyncResult.AsyncResult<A, E>>(resume => {
     let unsubscribe: () => void = () => undefined

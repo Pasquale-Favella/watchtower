@@ -19,7 +19,6 @@ function saveSkillError(error: AtomicWriteError): SaveSkillError {
   return new SaveSkillError({ message })
 }
 
-/** Create a skill's parent directory, then atomically write the dialog-approved file. */
 export const saveSkill = Effect.fn('saveSkill')(function* (
   targetPath: string,
   content: string,

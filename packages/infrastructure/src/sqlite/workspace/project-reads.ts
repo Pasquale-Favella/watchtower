@@ -50,17 +50,14 @@ const decodeCheckoutPageOptions = decodeInput(
   'Checkout cursor or page limit is invalid',
 )
 const decodeTaskPageOptions = decodeInput(workspaceTaskPageOptionsSchema, 'Workspace task cursor or limit is invalid')
-// Snapshot run contexts are assembled from nullable intent columns and validated as a whole, as before.
 const decodeRunContext = decodeInput(workspaceRunContextSchema, 'Stored Run context failed validation')
 
-// An assembled page is checked against its port schema before it leaves the store. Its runtime fields come from
-// mirror columns typed only as text, so the page is validated as untyped data, failing with a fixed message.
+// Runtime fields come from mirror columns typed only as text, so an assembled page is validated as untyped data.
 const decodeProjectReadPage = decodeInput(workspaceProjectReadPageSchema, 'Stored project page failed validation')
 const decodeProjectDetail = decodeInput(workspaceProjectDetailSchema, 'Stored project detail failed validation')
 const decodeTaskReadPage = decodeInput(workspaceTaskReadPageSchema, 'Stored task page failed validation')
 const decodeTaskDetail = decodeInput(workspaceTaskDetailSchema, 'Stored Task detail failed validation')
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 const totalRow = Schema.Struct({ total: Schema.Number })
 const projectRuntimeRow = Schema.Struct({
   projectId: Schema.String,
@@ -73,11 +70,11 @@ const checkoutRow = Schema.Struct({
   projectId: Schema.String,
   payload: Schema.fromJsonString(workspaceCheckoutSchema),
 })
-// Main checkout candidates keep their payload as text: the count is checked before the one survivor is decoded.
+// The payload stays text: the count is checked before the one survivor is decoded.
 const mainCheckoutCandidateRow = Schema.Struct({ id: Schema.String, projectId: Schema.String, payload: Schema.String })
 const cursorActivityRow = Schema.Struct({ activityAt: Schema.NullOr(Schema.String) })
-// One page row per Task. `json_extract` yields whatever the event holds, so the pending request kind is any scalar;
-// the latest-Run metadata stays text and is decoded only for the rows the page keeps.
+// `json_extract` yields whatever the event holds, so the pending request kind is any scalar. The latest-Run metadata
+// stays text and is decoded only for the rows the page keeps.
 const taskPageRow = Schema.Struct({
   id: Schema.String,
   activityAt: Schema.String,
@@ -127,7 +124,7 @@ const snapshotTaskRow = Schema.Struct({
   sideChat: Schema.BooleanFromBit,
 })
 const highWatermarkRow = Schema.Struct({ high: Schema.Number })
-// Run payloads stay text: the snapshot stops at its byte budget, and rows past it are never decoded.
+// Payloads stay text: the snapshot stops at its byte budget, and rows past it are never decoded.
 const snapshotRunRow = Schema.Struct({
   payload: Schema.String,
   intentRunId: Schema.NullOr(Schema.String),
@@ -261,7 +258,7 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
     includeArchived: Schema.BooleanFromBit,
     includeDelegated: Schema.BooleanFromBit,
   })
-  // Requests are encoded before `execute`, so the include flags arrive as the 0/1 the filters compare against.
+  // Requests are encoded before `execute`, so the include flags arrive as 0/1.
   const delegatedFilter = (includeDelegated: number) => sql`(${includeDelegated} = 1 OR NOT EXISTS (
     SELECT 1 FROM workspace_delegation d
     JOIN workspace_task parent ON parent.id = d.parent_task_id

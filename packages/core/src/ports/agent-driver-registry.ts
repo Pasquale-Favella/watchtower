@@ -15,7 +15,7 @@ export class AgentDriverRegistry extends Context.Service<
     readonly resolve: (driverId: string) => Effect.Effect<AgentDriver['Service'], AgentDriverFailure>
   }
 >()('watchtower/core/AgentDriverRegistry') {
-  /** Pure construction; duplicate ids throw InvalidDriverStateError. */
+  /** Throws InvalidDriverStateError on duplicate ids. */
   static readonly fromDrivers = (drivers: ReadonlyArray<AgentDriver['Service']>): AgentDriverRegistry['Service'] => {
     const byId = new Map<string, AgentDriver['Service']>()
     for (const driver of drivers) {

@@ -44,7 +44,7 @@ import * as Stream from 'effect/Stream'
 
 const decodeStoredHarnessSettings = Schema.decodeUnknownEffect(storedHarnessSettingsSchema)
 
-/** Raw document IO, so tests can run the store in memory. `read` yields undefined when no file exists. */
+/** `read` yields undefined when no file exists. */
 export interface HarnessSettingsPersistence {
   readonly read: Effect.Effect<string | undefined, HarnessSettingsError>
   readonly write: (json: string) => Effect.Effect<void, HarnessSettingsError>
@@ -52,7 +52,7 @@ export interface HarnessSettingsPersistence {
 
 const persistFailed = () => new HarnessSettingsError({ code: 'persist-failed' })
 
-/** `<userData>/harness-settings.json`, written via a temp file and rename so a crash never leaves half a file. */
+/** Written through a temporary file and a rename, so a crash never leaves half a file. */
 export function harnessSettingsFilePersistence(file: string): HarnessSettingsPersistence {
   return {
     read: Effect.flatMap(FileSystem.FileSystem, fs => fs.readFileString(file)).pipe(
@@ -84,14 +84,13 @@ export function harnessSettingsMemoryPersistence(initial?: string): HarnessSetti
 
 export interface HarnessSettingsStoreOptions {
   readonly persistence: HarnessSettingsPersistence
-  /** Called after each applied change, e.g. to publish the lifecycle `HarnessSettingsChanged` event. */
   readonly onChange?: (view: HarnessSettingsView) => void
 }
 
 const cleared = (value: unknown) =>
   value === null || value === undefined || (Array.isArray(value) && value.length === 0)
 
-/** Merges `fields` into `entry`; `null`, `undefined` and empty lists remove a key. */
+/** `null`, `undefined` and empty lists remove a key. */
 function withFields<T extends object>(entry: T, fields: Partial<{ [K in keyof T]: T[K] | null }>): T {
   const merged: Record<string, unknown> = { ...entry, ...fields }
   return Object.fromEntries(Object.entries(merged).filter(([, value]) => !cleared(value))) as T
@@ -127,7 +126,7 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
   const gate = yield* Semaphore.make(1)
   const pubsub = yield* Effect.acquireRelease(PubSub.unbounded<HarnessSettingsView>(), PubSub.shutdown)
   const removals = yield* Effect.acquireRelease(PubSub.unbounded<HarnessInstanceRemoval>(), PubSub.shutdown)
-  /** Entries of drivers this build does not know, kept verbatim on every save until removed. */
+  /** Entries of drivers this build does not know, kept verbatim on every save. */
   let unknownInstances: Readonly<Record<string, unknown>> = decoded.unknownInstances
 
   const currentView = Effect.gen(function* () {
@@ -168,7 +167,7 @@ const makeHarnessSettingsStore = Effect.fnUntraced(function* (options: HarnessSe
     return stored
   })
 
-  /** Keeps the driver's keys, encrypts new secrets and resolves redaction markers against `previous`. */
+  /** Resolves redaction markers against `previous`. */
   const encryptConfig = Effect.fnUntraced(function* (
     driver: StoredHarnessInstance['driver'],
     previous: StoredHarnessInstanceConfig | undefined,
@@ -351,7 +350,7 @@ export const harnessSettingsStoreLayer = (
 ): Layer.Layer<HarnessSettingsStore, never, SecretCipher> =>
   Layer.effect(HarnessSettingsStore, makeHarnessSettingsStore(options))
 
-/** In-memory store with no encryption; the default when the composition supplies none. */
+/** No encryption: secrets are refused. */
 export const harnessSettingsMemoryLayer = (initial?: string): Layer.Layer<HarnessSettingsStore> =>
   harnessSettingsStoreLayer({ persistence: harnessSettingsMemoryPersistence(initial) }).pipe(
     Layer.provide(SecretCipher.unavailable),

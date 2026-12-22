@@ -1,4 +1,4 @@
-/** A removed file can share its path with a directory in the new tree. Pierre needs distinct model paths. */
+/** A removed file can share its path with a directory in the new tree, and Pierre needs distinct model paths. */
 export function diffTreePresentation(paths: readonly string[]) {
   const directories = new Set<string>()
   for (const path of paths) {

@@ -16,8 +16,7 @@ export function usePaletteStore() {
   const setSearchText = useAtomSet(searchTextAtom)
   const resetSearch = useAtomSet(resetSearchAtom)
 
-  // The splash shows a scan error, but the shell (where the palette and the shortcut live) does not: a scan the
-  // damaged or rebuilding ledger refused is raised as a toast.
+  // The shell shows no scan error outside the splash, so a refused scan is raised as a toast.
   const refreshScan = (value: undefined): void => {
     startScan(value).then(
       refusal => {

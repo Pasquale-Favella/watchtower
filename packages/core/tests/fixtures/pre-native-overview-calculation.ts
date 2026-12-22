@@ -40,10 +40,8 @@ import {
   sessionFirstDateKey,
 } from '../../src/domain/sessions/overview-scope.js'
 
-// Independent oracle copied from frozen baseline 30a87fc.
-// Keep shared pure-helper copies here separate from the production direct-facts implementation.
+// Independent oracle for the production calculation: keep these copies separate from it.
 
-// User-side correction mirror.
 const USER_CORRECTION_PATTERNS: RegExp[] = [
   /\bthat'?s (?:not|n'?t) (?:what|right|correct|it)\b/i,
   /\bthat'?s (?:wrong|incorrect)\b/i,
@@ -254,7 +252,6 @@ const RETRY_TAX_LIMIT = 5
 const ROUTING_WASTE_LIMIT = 5
 const TOP_RANK_LIMIT = 10
 
-/** Diagnostics returned alongside a payload calculated from a ledger snapshot. */
 export type OverviewSnapshotCalculationResult = { value: OverviewPayload; unpricedModels: readonly string[] }
 
 export type OverviewCalculationInput = {
@@ -307,8 +304,8 @@ function dataStartFromSnapshot(snapshot: LedgerQuerySnapshot, now: Date): string
   let earliest: string | null = null
   for (const turns of turnsBySession.values()) {
     turns.sort((a, b) => a.firstCallMillis - b.firstCallMillis || a.timestamp.localeCompare(b.timestamp))
-    // Whole-turn admission and session timestamp selection are separate rules.
-    // Preserve assembleSession's lexical comparison and empty-value fallback.
+    // Turn admission and session timestamps follow different rules: keep the lexical comparison and
+    // empty-value fallback of assembleSession.
     let firstTimestamp = ''
     for (const turn of turns) {
       for (const call of turn.calls) {
@@ -323,7 +320,6 @@ function dataStartFromSnapshot(snapshot: LedgerQuerySnapshot, now: Date): string
   return earliest
 }
 
-/** Pure Overview calculation over explicit summaries and captured pricing. */
 export function calculateOverviewPayload(input: OverviewCalculationInput): OverviewPayload {
   const { scope, now, dataStart, catalogue, localSavings } = input
   const getDisplayModelName = (model: string): string =>
@@ -492,7 +488,6 @@ export function calculateOverviewPayload(input: OverviewCalculationInput): Overv
     }
   }
 
-  // Aggregate one-shot rate and cache-hit percent across the whole window.
   let edits = 0
   let oneShots = 0
   for (const acc of categoryTotals.values()) {
@@ -502,10 +497,8 @@ export function calculateOverviewPayload(input: OverviewCalculationInput): Overv
   kpis.oneShotRate = edits > 0 ? oneShots / edits : null
   kpis.cacheHitPercent = cacheHitPercent(kpis.inputTokens, kpis.cacheReadTokens)
 
-  // Daily chart: contiguous zero-filled calendar window. A custom range spans
-  // [since..until]; otherwise the trend covers at least the last 30 days,
-  // extended back to the earliest active day already in the period window
-  // (the chart always spans the full window).
+  // A custom range spans its own days; otherwise the chart covers at least 30 days, extended back
+  // to the earliest active day.
   const todayKey = localDateKey(now)
   const daily: OverviewDailyEntry[] = []
   if (scope.range) {
@@ -570,7 +563,6 @@ export function calculateOverviewPayload(input: OverviewCalculationInput): Overv
     .map(([name, d]) => ({ name, calls: d.calls, cost: d.cost }))
     .slice(0, TOP_RANK_LIMIT)
 
-  // Efficiency signals.
   const effMap = aggregateModelEfficiency(sessions, catalogue)
 
   const retryTaxByModel = [...effMap.values()]
@@ -680,7 +672,6 @@ export function calculateOverviewPayload(input: OverviewCalculationInput): Overv
   }
 }
 
-/** Calculate the scoped payload and lifetime facts from one already-loaded snapshot. */
 export function calculateOverviewFromSnapshot(
   snapshot: LedgerQuerySnapshot,
   scope: OverviewScope,
@@ -692,9 +683,7 @@ export function calculateOverviewFromSnapshot(
     range: overviewDateRange(scope, now),
     provider: scope.provider,
   })
-  // queryScope prices raw facts before summary assembly and intentionally does
-  // not apply the date range. Reuse the scoped names when every source is in
-  // scope; otherwise scan the all-source facts without assembling sessions.
+  // With a provider filter the scoped names miss other sources, so scan the facts of every source.
   const unpricedModels = scope.provider
     ? queryScopeFromSnapshotResult(snapshot, { range: lifetimeRange }).unpricedModels
     : scoped.unpricedModels

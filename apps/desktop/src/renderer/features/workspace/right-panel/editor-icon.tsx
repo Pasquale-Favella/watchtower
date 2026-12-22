@@ -25,7 +25,7 @@ import { VscVscode, VscVscodeInsiders } from 'react-icons/vsc'
 
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** Brand marks in `currentColor` (Simple Icons and the VS Code codicons via react-icons, as the harness icons). */
+/** From Simple Icons and the VS Code codicons. */
 const EDITOR_GLYPHS: Record<ExternalEditorIcon, ComponentType<IconBaseProps>> = {
   vscode: VscVscode,
   'vscode-insiders': VscVscodeInsiders,
@@ -48,7 +48,6 @@ const EDITOR_GLYPHS: Record<ExternalEditorIcon, ComponentType<IconBaseProps>> = 
   'notepad-plus-plus': SiNotepadplusplus,
 }
 
-/** The mark of a code editor, or a generic app window for the system default app. */
 export function EditorIcon({
   icon,
   className,

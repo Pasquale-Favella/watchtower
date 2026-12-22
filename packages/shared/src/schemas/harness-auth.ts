@@ -3,14 +3,13 @@ import * as Schema from 'effect/Schema'
 import { harnessInstanceIdSchema } from './harness-drivers.js'
 
 /**
- * Sign-in per Harness Instance (ADR 0049). Main runs the flow; the renderer shows the current interaction and
- * answers it. The renderer never receives a secret back: credentials it sends are stored encrypted in main,
- * tokens stay with the Harness. Changes are pushed as `HarnessAuthChanged`.
+ * The renderer never receives a secret back: credentials are encrypted in main and tokens stay with
+ * the Harness (ADR 0049).
  */
 
 const flowIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
 const label = (max: number) => Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(max))
-/** Opened by the renderer, so only https sign-in pages are allowed. */
+/** The renderer opens it, so only https is allowed. */
 export const harnessSignInUrlSchema = Schema.String.check(
   Schema.isMaxLength(16_384),
   Schema.makeFilter((value: string) => /^https:\/\//i.test(value) || 'Must be an https URL.'),
@@ -31,7 +30,6 @@ export const harnessAuthMethodSchema = Schema.Struct({
   id: flowIdSchema,
   label: label(128),
   description: Schema.NullOr(Schema.String.check(Schema.isMaxLength(512))),
-  /** The interaction the method leads to. */
   interaction: Schema.Literals(['browser', 'credentials', 'deviceCode']),
 })
 export type HarnessAuthMethod = typeof harnessAuthMethodSchema.Type
@@ -39,7 +37,7 @@ export type HarnessAuthMethod = typeof harnessAuthMethodSchema.Type
 export const harnessAuthCredentialFieldSchema = Schema.Struct({
   name: flowIdSchema,
   label: label(128),
-  /** Rendered as a password input; the value is stored encrypted and never shown back. */
+  /** Stored encrypted and never shown back. */
   secret: Schema.Boolean,
   placeholder: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
 })
@@ -52,7 +50,7 @@ export const harnessAuthInteractionSchema = Schema.Union([
     url: harnessSignInUrlSchema,
     /** The user must accept before the page opens. */
     requiresConsent: Schema.Boolean,
-    /** The user may paste the final redirect URL (`harnessAuth:complete`) when the callback cannot reach main. */
+    /** The user may paste the final redirect URL when the callback cannot reach main. */
     acceptsCallback: Schema.Boolean,
   }),
   Schema.Struct({
@@ -83,17 +81,16 @@ export type HarnessAuthResponse = typeof harnessAuthResponseSchema.Type
 export const harnessAuthStateSchema = Schema.Struct({
   instanceId: harnessInstanceIdSchema,
   phase: harnessAuthPhaseSchema,
-  /** The running or last flow, null when none ran in this app session. */
+  /** Null when no flow ran in this app session. */
   flowId: Schema.NullOr(flowIdSchema),
   methods: Schema.Array(harnessAuthMethodSchema).check(Schema.isMaxLength(16)),
-  /** The method of the running or last flow. */
   methodId: Schema.NullOr(flowIdSchema),
   interaction: Schema.NullOr(harnessAuthInteractionSchema),
-  /** Whether the instance has a usable sign-in, as last observed. */
+  /** As last observed. */
   signedIn: Schema.Boolean,
-  /** A display label for the signed-in account (e.g. an email), never a token. */
+  /** A display label such as an email, never a token. */
   account: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
-  /** Fixed user-facing text for the current phase or failure. */
+  /** Fixed user-facing text. */
   message: Schema.NullOr(Schema.String.check(Schema.isMaxLength(512))),
 })
 export type HarnessAuthState = typeof harnessAuthStateSchema.Type
@@ -103,7 +100,7 @@ export type HarnessAuthInstanceInput = typeof harnessAuthInstanceInputSchema.Typ
 
 export const harnessAuthStartInputSchema = Schema.Struct({
   instanceId: harnessInstanceIdSchema,
-  /** Omitted: the instance's configured method, else the first listed. */
+  /** Omitted means the instance's configured method, else the first listed. */
   methodId: Schema.optionalKey(flowIdSchema),
 })
 export type HarnessAuthStartInput = typeof harnessAuthStartInputSchema.Type
@@ -129,7 +126,6 @@ export const harnessAuthCancelInputSchema = Schema.Struct({
 })
 export type HarnessAuthCancelInput = typeof harnessAuthCancelInputSchema.Type
 
-/** The state an instance without a sign-in flow reports. */
 export const idleHarnessAuthState = (instanceId: string): HarnessAuthState => ({
   instanceId,
   phase: 'idle',

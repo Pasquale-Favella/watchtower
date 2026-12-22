@@ -12,7 +12,6 @@ import { CHILD_RELEASE_TIMEOUT_MS, closeScopeWithin, withBoundedRelease } from '
 
 const handle = {} as ChildProcessSpawner.ChildProcessHandle
 
-/** A spawner whose release never returns, as Effect's Node spawner does when `taskkill` hangs. */
 const stuckSpawner = (releasing: Deferred.Deferred<undefined>) =>
   ChildProcessSpawner.make(() =>
     Effect.acquireRelease(Effect.succeed(handle), () =>

@@ -4,10 +4,8 @@ import { FORGE_KINDS, forgeDefinition, forgeHostSchema, type ForgeKind, forgeKin
 import { harnessEncryptedValueSchema } from './harness-driver-config.js'
 
 /**
- * Source control settings (ADR 0050): per forge, the hosts the user configured and the credentials Watchtower uses for
- * them. Owned by main and persisted in `<userData>/source-control-settings.json`. A token travels in plaintext only on
- * the `sourceControl:updateSettings` request; main encrypts it with Electron safeStorage and every view reports only
- * whether one is saved.
+ * A token crosses in plaintext only on `sourceControl:updateSettings`; main encrypts it and views
+ * report only whether one is saved (ADR 0050).
  */
 export const SOURCE_CONTROL_SETTINGS_FILE_VERSION = 1
 export const SOURCE_CONTROL_SETTINGS_LIMITS = { hosts: 32, account: 256, email: 320, token: 4096 } as const
@@ -31,7 +29,7 @@ export const forgeTokenSchema = Schema.String.check(
 
 export const storedForgeHostSchema = Schema.Struct({
   enabled: Schema.Boolean,
-  /** The CLI account used on this host when no token is saved. */
+  /** The CLI account used when no token is saved. */
   account: Schema.optionalKey(forgeAccountSchema),
 })
 export type StoredForgeHost = typeof storedForgeHostSchema.Type
@@ -52,7 +50,7 @@ export const forgeHostViewSchema = Schema.Struct({
   enabled: Schema.Boolean,
   account: Schema.NullOr(forgeAccountSchema),
   hasToken: Schema.Boolean,
-  /** The forge's public host: always listed, never removable. */
+  /** The public host: always listed, never removable. */
   builtIn: Schema.Boolean,
 })
 export type ForgeHostView = typeof forgeHostViewSchema.Type
@@ -99,7 +97,7 @@ const isEmail = Schema.is(forgeEmailSchema)
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 
-/** Drops an invalid host, token or field on its own, so one bad entry never loses the rest. */
+/** Drops only the invalid host, token or field, so one bad entry never loses the rest. */
 function decodeForgeEntry(raw: unknown): StoredForgeSettings {
   const whole = decodeForge(raw)
   if (whole._tag === 'Some') return whole.value
@@ -123,7 +121,7 @@ function decodeForgeEntry(raw: unknown): StoredForgeSettings {
   }
 }
 
-/** Forward compatible: forges this build does not know are returned separately and written back verbatim. */
+/** Forges this build does not know are returned separately and written back verbatim. */
 export function decodeSourceControlSettingsFile(raw: unknown): {
   readonly settings: StoredSourceControlSettings
   readonly unknownForges: Readonly<Record<string, unknown>>
@@ -169,7 +167,6 @@ export function toSourceControlSettingsView(
   }
 }
 
-/** Every host the user added, mapped to its forge, so routing reaches self-hosted instances. */
 export function configuredForgeHosts(settings: StoredSourceControlSettings): Readonly<Record<string, ForgeKind>> {
   const hosts: Record<string, ForgeKind> = {}
   for (const kind of FORGE_KINDS) {

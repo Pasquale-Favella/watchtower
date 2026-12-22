@@ -11,13 +11,12 @@ export interface ResolvedAgentChoice {
 }
 
 export interface AgentChoiceInput {
-  /** The Conversation's own choice. A blank pair means no choice was made. */
+  /** A blank pair means no choice was made. */
   readonly conversation: AgentChoice
-  /** The choice remembered for the connection. */
   readonly remembered: AgentChoice | undefined
-  /** Models of the connection, or null while its catalog is unknown. */
+  /** Null while its catalog is unknown. */
   readonly models: readonly ModelChoice[] | null
-  /** Connection-level effort choices, or null while unknown. */
+  /** Null while unknown. */
   readonly connectionEffort: readonly EffortChoice[] | null
 }
 
@@ -26,9 +25,8 @@ function hasChoice(choice: AgentChoice): boolean {
 }
 
 /**
- * Precedence: the Conversation's own choice, then the remembered choice for the connection, then the agent
- * default. A model missing from a known catalog falls back to the default. An effort the model does not offer
- * is dropped. Unknown catalogs keep the chosen values unchanged.
+ * The Conversation's choice, then the remembered one, then the agent default. A model missing from a known catalog
+ * falls back to the default and an effort it does not offer is dropped; unknown catalogs change nothing.
  */
 export function resolveAgentChoice(input: AgentChoiceInput): ResolvedAgentChoice {
   if (hasChoice(input.conversation)) return validated(input, 'conversation', input.conversation)
@@ -36,7 +34,7 @@ export function resolveAgentChoice(input: AgentChoiceInput): ResolvedAgentChoice
   return { choice: AGENT_DEFAULT, source: 'default' }
 }
 
-/** Keeps an inactive preview's effort when the chosen model offers it, while active model changes reset effort. */
+/** An inactive preview keeps its effort when the chosen model offers it; a change of the active model resets it. */
 export function modeForModelCommit(input: {
   readonly previewIsActive: boolean
   readonly modelId: string

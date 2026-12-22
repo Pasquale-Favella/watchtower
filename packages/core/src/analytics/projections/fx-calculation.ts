@@ -51,7 +51,6 @@ export function listCurrencies(): CurrencyOption[] {
     .sort((a, b) => a.code.localeCompare(b.code))
 }
 
-/** Cached rates remain usable when stale; a missing rate uses the existing rate-one fallback. */
 export function activeFromCachedRate(code: string, cached: CurrencyRate | null | undefined): ActiveCurrency {
   return {
     code,

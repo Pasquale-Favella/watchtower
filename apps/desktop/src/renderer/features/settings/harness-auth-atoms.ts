@@ -17,7 +17,6 @@ import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 export const harnessAuthKey = (request: HarnessAuthInstanceInput) => `harness-auth:${request.instanceId}`
 
 export function createHarnessAuthAtoms(client: typeof ApplicationClient = ApplicationClient) {
-  /** The sign-in state of one Harness Instance. */
   const stateSlot = createRpcQuerySlot({
     key: harnessAuthKey,
     query: (request: HarnessAuthInstanceInput, selectionId) =>
@@ -33,7 +32,7 @@ export function createHarnessAuthAtoms(client: typeof ApplicationClient = Applic
       payload => Effect.flatMap(client, rpc => rpc('harnessAuth:start', payload)),
       refresh,
     )
-  /** Answers the current interaction. Credentials travel only on this request and are never returned. */
+  /** Credentials travel only on this request and are never returned. */
   const respondHarnessAuth = (registry: AtomRegistry.AtomRegistry, request: HarnessAuthRespondInput) =>
     runHarnessCommand(
       registry,
@@ -67,7 +66,7 @@ export function createHarnessAuthAtoms(client: typeof ApplicationClient = Applic
       refresh,
     )
 
-  /** Written by the app lifecycle on `HarnessAuthChanged`; re-reads the state query. */
+  /** Written by the app lifecycle on `HarnessAuthChanged`. */
   const harnessAuthChangedAtom = Atom.writable(
     get => get(stateSlot.resultAtom),
     (context, _state: HarnessAuthState) => context.set(stateSlot.refreshAtom, undefined),

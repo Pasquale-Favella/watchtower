@@ -10,7 +10,6 @@ import type { useReviewComments } from '../review/use-review-comments.js'
 import { errorMessage } from './composer-errors.js'
 import type { PromptAttachments } from './composer-types.js'
 
-/** One message the composer sends: a new Run, a queued follow-up, or steering of the active Run. */
 export type ComposerIntent =
   | {
       readonly kind: 'start'
@@ -41,8 +40,8 @@ interface ConversationSubmissionInput {
 }
 
 /**
- * Sends the composer's intents. The intent in flight is kept (`intent`) until it is confirmed, so a failed queue or
- * steer can be retried with the same command id; a start is saved as a pending start first and owned by it after.
+ * The intent is kept until confirmed, so a failed queue or steer retries with the same command id. A start is saved as
+ * a pending start first, which then owns it.
  */
 export function useConversationSubmission({
   conversationId,
@@ -97,7 +96,6 @@ export function useConversationSubmission({
       })
   }
 
-  /** Resends the failed intent with its original command id. */
   function retry(): void {
     if (intent) void send(intent)
   }

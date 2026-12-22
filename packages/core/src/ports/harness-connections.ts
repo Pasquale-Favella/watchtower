@@ -139,7 +139,6 @@ export class HarnessConnectionResolver extends Context.Service<
   HarnessConnectionResolver,
   HarnessConnectionResolverService
 >()('watchtower/core/HarnessConnectionResolver') {
-  /** Construct from the volatile application catalog. Definitions are validated and copied. */
   static readonly layer = (
     definitions: ReadonlyArray<HarnessConnection>,
     options: HarnessConnectionResolverOptions = {},

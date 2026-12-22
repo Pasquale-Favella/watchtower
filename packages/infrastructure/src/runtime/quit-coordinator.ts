@@ -10,27 +10,25 @@ export interface QuitCoordinatorOptions {
   readonly cleanup: () => Promise<void>
   readonly quit: () => void
   readonly installFailed: () => void
-  /** Called once the cleanup settled, right before the quit (or the install) is handed back to Electron. */
+  /** Runs after the cleanup settled, right before the quit or install is handed back to Electron. */
   readonly released?: () => void
 }
 
 export interface MainResourceClosures {
-  /** The app-owned ledger MCP endpoint (Coach's attachment). */
   readonly stopLedgerMcp: () => Promise<unknown>
-  /** The harness snapshot's stop, started by {@link startHarnessSnapshotStop} when the quit began. */
   readonly harnessSnapshot: Promise<MainResourcePhaseReport>
   readonly stopWorker: () => Promise<unknown>
   readonly disposeRuntime: () => Promise<unknown>
 }
 
 export interface MainResourceBudgets {
-  /** Producers (ledger MCP, data worker) run in parallel; each may take up to this long to stop. */
+  /** Per producer; producers stop in parallel. */
   readonly producersMs: number
-  /** The runtime disposes its layers in sequence, so it gets one budget for the whole chain. */
+  /** One budget for the whole chain, because the runtime disposes its layers in sequence. */
   readonly runtimeMs: number
 }
 
-/** Resolves once the work settles or the deadline passes, whichever comes first. Never rejects. */
+/** Never rejects. */
 export function settleWithin(work: Promise<unknown>, deadlineMs: number): Promise<void> {
   return new Promise(resolve => {
     const timer = setTimeout(resolve, deadlineMs)
@@ -42,35 +40,26 @@ export function settleWithin(work: Promise<unknown>, deadlineMs: number): Promis
   })
 }
 
-/** The owned resources the quit sequence closes, as the operational log names them. */
 export type MainResourcePhase = 'ledger-mcp' | 'harness-snapshot' | 'worker' | 'runtime'
 
-/**
- * How one phase ended: `confirmed` once its close settled, `deadline` when the budget ran out first (the close keeps
- * running unobserved), `failed` when the close failed inside the budget.
- */
+/** After `deadline` the close keeps running unobserved. */
 export interface MainResourcePhaseReport {
   readonly phase: MainResourcePhase
   readonly outcome: 'confirmed' | 'deadline' | 'failed'
-  /** Milliseconds from the phase's start until it settled or its deadline passed. */
   readonly durationMs: number
-  /** The failure of a `failed` phase. */
   readonly error?: unknown
 }
 
-/** Rejection of {@link closeMainResources}: at least one phase did not confirm, and every phase's report. */
 export class MainResourcesUnconfirmed extends Error {
   constructor(readonly phases: ReadonlyArray<MainResourcePhaseReport>) {
     super('Shutdown failed')
   }
 
-  /** The phases that did not confirm, in quit order. */
   get unconfirmed(): ReadonlyArray<MainResourcePhaseReport> {
     return this.phases.filter(report => report.outcome !== 'confirmed')
   }
 }
 
-/** Runs one phase's close under its budget on the Effect Clock and reports how it ended. Never fails. */
 export const closePhase = Effect.fnUntraced(function* (
   phase: MainResourcePhase,
   close: Effect.Effect<unknown, unknown>,
@@ -88,15 +77,15 @@ export const MAIN_RESOURCE_BUDGETS: MainResourceBudgets = { producersMs: 4_000, 
 
 export interface MainResourceStops {
   readonly ledgerMcp: Effect.Effect<unknown, unknown>
-  /** Settles to the report of a stop that is already running (see {@link startHarnessSnapshotStop}). */
+  /** Settles to the report of a stop that is already running. */
   readonly harnessSnapshot: Effect.Effect<MainResourcePhaseReport>
   readonly worker: Effect.Effect<unknown, unknown>
   readonly runtime: Effect.Effect<unknown, unknown>
 }
 
 /**
- * Producers may publish their final events until they have drained, so the runtime closes only after every producer
- * settled or ran out of budget. Returns every phase's report; a phase that overran its budget is `deadline`.
+ * Producers may publish final events until they have drained, so the runtime closes only after each has settled or
+ * run out of budget.
  */
 export const closeMainResourcesEffect = Effect.fnUntraced(function* (
   stops: MainResourceStops,
@@ -118,10 +107,8 @@ const fromPromise = (close: () => Promise<unknown>): Effect.Effect<unknown, unkn
   Effect.tryPromise({ try: () => close(), catch: error => error })
 
 /**
- * Starts stopping the harness snapshot when the quit begins, beside the renderer drain, rather than in the producers
- * phase. An interrupted probe tears down its ACP child and its auth-status child side by side, each kill bounded (on
- * Windows each `taskkill` takes one to three seconds), so the stop can still outlast a producer budget; the steps before
- * the producers phase give it that time without lengthening the quit's worst case.
+ * Starts when the quit begins, not in the producers phase: on Windows each `taskkill` takes one to three seconds,
+ * so the stop can outlast a producer budget.
  */
 export function startHarnessSnapshotStop(
   stop: () => Promise<unknown>,
@@ -130,7 +117,6 @@ export function startHarnessSnapshotStop(
   return Effect.runPromise(closePhase('harness-snapshot', fromPromise(stop), budgetMs))
 }
 
-/** Resolves with every phase's report; rejects with {@link MainResourcesUnconfirmed} when any phase did not confirm. */
 export async function closeMainResources(
   closures: MainResourceClosures,
   budgets: MainResourceBudgets = MAIN_RESOURCE_BUDGETS,
@@ -150,7 +136,6 @@ export async function closeMainResources(
   return phases
 }
 
-/** One operational record per phase: an unconfirmed phase is an error naming its budget overrun or failure code. */
 export function shutdownPhaseRecord(
   report: MainResourcePhaseReport,
   codeFor: (error: unknown) => string,
@@ -190,7 +175,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions): {
         try {
           options.released?.()
         } catch {
-          /* diagnostics must never hold the quit */
+          /* Diagnostics must never hold the quit. */
         }
       }
       void options.cleanup().then(

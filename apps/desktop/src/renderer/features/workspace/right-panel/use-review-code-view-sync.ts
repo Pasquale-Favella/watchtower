@@ -7,7 +7,7 @@ import { useReviewCommentReveal } from './use-review-comment-reveal.js'
 
 type ReviewViewer = RefObject<CodeViewHandle<ReviewAnnotationGroup, undefined> | null>
 
-/** Scrolls the viewer to `line` of item `id` on the frame after either changes. */
+/** On the frame after either changes. */
 export function useRevealLine(viewer: ReviewViewer, id: string, line: number | null | undefined): void {
   useEffect(() => {
     if (line == null) return
@@ -18,7 +18,6 @@ export function useRevealLine(viewer: ReviewViewer, id: string, line: number | n
   }, [viewer, id, line])
 }
 
-/** Scrolls to a review comment when its owner asks to reveal one in this file. */
 export function useRevealReviewComment(viewer: ReviewViewer, id: string, ownerKey: string, path: string): void {
   useReviewCommentReveal(ownerKey, request => {
     if (request.path !== path) return
@@ -28,7 +27,7 @@ export function useRevealReviewComment(viewer: ReviewViewer, id: string, ownerKe
   })
 }
 
-/** Calls `onOutside` for every pointer press outside `root` while `enabled`. */
+/** Listens for presses outside `root`. */
 export function useOutsidePointerDown(
   root: RefObject<HTMLElement | null>,
   enabled: boolean,
@@ -46,7 +45,6 @@ export function useOutsidePointerDown(
   }, [root, enabled])
 }
 
-/** Focuses `target` on the frame after each new non-zero `request`. */
 export function useFocusOnRequest(target: RefObject<HTMLElement | null>, request: number): void {
   useEffect(() => {
     if (!request) return
@@ -55,7 +53,6 @@ export function useFocusOnRequest(target: RefObject<HTMLElement | null>, request
   }, [target, request])
 }
 
-/** Unfolds the file of the current search match, then scrolls to and selects its line. */
 export function useRevealSearchMatch(
   viewer: ReviewViewer,
   match: CodeSearchMatch | undefined,
@@ -81,7 +78,7 @@ export function useRevealSearchMatch(
   }, [viewer, match, onUnfoldFile])
 }
 
-/** The nearest ancestor that scrolls vertically; a root margin only extends past what that container clips. */
+/** A root margin only extends past what the scroll container itself clips, so observe against that container. */
 function scrollContainerOf(element: Element): Element | null {
   for (let node = element.parentElement; node; node = node.parentElement) {
     const { overflowY } = getComputedStyle(node)
@@ -90,10 +87,7 @@ function scrollContainerOf(element: Element): Element | null {
   return null
 }
 
-/**
- * Calls `onVisible` each time `element` comes within `margin` of its scroll container's view, until the returned
- * cleanup disconnects.
- */
+/** Runs until the returned cleanup disconnects. */
 function observeVisibility(element: Element, onVisible: () => void, margin: string): () => void {
   const observer = new IntersectionObserver(
     entries => {
@@ -106,10 +100,9 @@ function observeVisibility(element: Element, onVisible: () => void, margin: stri
 }
 
 /**
- * A callback ref that calls `onLoad` while its element is in or near the view (`margin`) and files remain. It
- * re-arms after `remaining` changes, so a sentinel that stays in range keeps loading batch after batch. A fresh
- * observer redelivers the current intersection, so `onLoad` must keep its identity across renders (a stable
- * command); otherwise every render would ask for another batch.
+ * Re-arms after `remaining` changes, so a sentinel that stays in range keeps loading batch after batch. A fresh
+ * observer redelivers the current intersection, so `onLoad` must keep its identity across renders or every render asks
+ * for another batch.
  */
 export function useLoadWhenVisible(onLoad: () => void, remaining: number, margin = '0px'): RefCallback<HTMLElement> {
   return useCallback(
@@ -119,11 +112,7 @@ export function useLoadWhenVisible(onLoad: () => void, remaining: number, margin
   )
 }
 
-/**
- * A callback ref that requests the patch at `path` as soon as its element is rendered while `needed`, and again
- * whenever `path`, `needed` or `onRequest` change (the request deduplicates reads in flight). `onRequest` should
- * be a stable command, so the request is made once per change rather than on every render.
- */
+/** `onRequest` must be a stable command, so the request is made once per change rather than on every render. */
 export function useRequestWhileNeeded(
   path: string,
   needed: boolean,

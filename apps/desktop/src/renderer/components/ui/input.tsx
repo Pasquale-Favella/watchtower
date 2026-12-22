@@ -17,7 +17,7 @@ const inputVariants = cva(
   },
 )
 
-/** `size` is the control's height and type scale; it replaces the HTML `size` attribute (a character width). */
+/** `size` replaces the HTML attribute of the same name (a character width). */
 function Input({
   className,
   type,

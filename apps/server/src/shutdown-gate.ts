@@ -5,21 +5,16 @@ import * as Layer from 'effect/Layer'
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner'
 
 /**
- * The main isolate's quit, as a service of the main runtime. Once {@link ShutdownGate} `begin` runs, the work it guards
- * is interrupted and new guarded work does not start. Interruption is the typed outcome: the caller sees an
- * interrupt-only cause, which the RPC boundary propagates and the operational log does not report as a failure.
- *
- * Guard the work that starts agent or CLI processes (connection inspections, harness probes, the spawner itself), so a
- * quit does not spend its runtime budget waiting for processes it started after it began.
+ * After `begin`, guarded work is interrupted and cannot start; callers see an interrupt-only cause,
+ * not a failure. Guard whatever starts agent or CLI processes, so a quit never waits for them.
  */
 export class ShutdownGate extends Context.Service<
   ShutdownGate,
   {
-    /** Begins the quit: interrupts guarded work in flight. Idempotent; it does not wait for that work to unwind. */
+    /** Idempotent; does not wait for the guarded work to unwind. */
     readonly begin: Effect.Effect<void>
-    /** Whether the quit has begun. */
     readonly begun: Effect.Effect<boolean>
-    /** Runs `effect` until it ends or the quit begins, whichever comes first; once the quit has begun it never starts. */
+    /** Never starts once the quit has begun. */
     readonly guard: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   }
 >()('watchtower/main/ShutdownGate') {
@@ -40,7 +35,6 @@ export class ShutdownGate extends Context.Service<
   )
 }
 
-/** The spawner with every spawn refused (interrupted) once the quit has begun. */
 export function guardSpawner(
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   gate: ShutdownGate['Service'],

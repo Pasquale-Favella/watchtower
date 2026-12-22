@@ -28,7 +28,6 @@ function sessionWindow(session: SessionSummary): SessionWindow | null {
   return { start, end, key: detailKey(session) }
 }
 
-/** Award each commit to the tightest containing session window. */
 export function attributeYieldCommits(
   sessions: readonly SessionSummary[],
   commits: readonly CommitInfo[],
@@ -104,7 +103,6 @@ function emptyBucket(): YieldBucket {
   return { costUSD: 0, sessions: 0, costPercent: 0, sessionPercent: 0 }
 }
 
-/** Bucket the selected spending once; attribution describes evidence, not economic loss. */
 export function calculateYieldPayload(
   groups: Iterable<YieldRepoGroup>,
   range: { readonly start: Date; readonly end: Date },

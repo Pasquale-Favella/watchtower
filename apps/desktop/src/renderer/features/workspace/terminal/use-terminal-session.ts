@@ -20,19 +20,14 @@ import {
 import { terminalInputChunks, type TerminalSessionEvent } from './terminal-storage.js'
 
 export interface TerminalSessionController {
-  /** Sends keystrokes or pasted text, split into server-sized writes. */
   readonly input: (data: string) => void
   readonly resize: (cols: number, rows: number) => void
   readonly restart: (cols: number, rows: number) => Promise<unknown>
-  /** Opens or attaches the session again, for a pane whose session failed. */
   readonly reopen: () => void
   readonly openLink: (url: string) => void
 }
 
-/**
- * Attaches one pane to its Task-scoped session. Mounting opens or reattaches the session; unmounting
- * detaches it while the process keeps running. Input and resize are ordered per session.
- */
+/** Unmounting detaches the session while the process keeps running. Input and resize are ordered per session. */
 export function useTerminalSession(
   taskId: TerminalOwner,
   terminalId: TerminalId,
@@ -43,8 +38,8 @@ export function useTerminalSession(
   if (identity.key !== ownerKey) setIdentity({ key: ownerKey, owner: taskId })
   const owner = identity.key === ownerKey ? identity.owner : taskId
   const listenerRef = useRef(onEvent)
-  // Setters from useAtomSet change identity on every render. They are read through refs so the
-  // controller, and the pane's xterm built on it, stays stable for the life of the session.
+  // Setters from useAtomSet change identity on every render. Reading them through refs keeps the controller, and the
+  // pane's xterm built on it, stable for the life of the session.
   const restartTerminal = useAtomSet(restartTerminalAtom, { mode: 'promise' })
   const openExternal = useAtomSet(openExternalAtom)
   const restartRef = useRef(restartTerminal)

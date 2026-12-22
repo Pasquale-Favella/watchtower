@@ -9,11 +9,8 @@ import type { SessionSource } from '../src/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
 /**
- * The Copilot CLI writes a per-model input/cache rollup on `session.shutdown`,
- * and that rollup is the ONLY place a CLI session records input and cache
- * tokens - its per-turn `assistant.message` events carry output only.
- *
- * Two things used to stop that reaching the ledger, both covered here.
+ * The `session.shutdown` rollup is the only place a CLI session records input and cache tokens; its per-turn
+ * `assistant.message` events carry output only.
  */
 function cliSession(events: unknown[]): { root: string; source: SessionSource } {
   const root = mkdtempSync(join(tmpdir(), 'copilot-cli-rollup-'))
@@ -64,12 +61,8 @@ afterEach(() => {
 
 describe('copilot CLI shutdown rollup', () => {
   it('reads the rollup for a CLI session even though it carries the transcript producer', async () => {
-    // The CLI and a VS Code transcript both write
-    // `session.start.producer === 'copilot-agent'`. Deciding "is this a
-    // transcript?" from that field read every CLI session as a transcript, and a
-    // transcript is exactly the shape whose rollup is not trusted - so every
-    // CLI session contributed its per-turn output and NOTHING else, and all of
-    // its input and cache tokens went unrecorded.
+    // The CLI and a VS Code transcript both write `session.start.producer === 'copilot-agent'`, so that field cannot
+    // tell them apart.
     const { source } = cliSession([
       start({ producer: 'copilot-agent' }),
       { type: 'assistant.message', data: { messageId: 'm1', model: 'claude-sonnet-4-6', outputTokens: 500 } },
@@ -79,27 +72,24 @@ describe('copilot CLI shutdown rollup', () => {
     const calls = await collect(source)
     const rollup = calls.find(c => String(c['deduplicationKey']).includes(':shutdown:'))
     expect(rollup).toBeDefined()
-    // input_tokens is cache-INCLUSIVE, so uncached input is 1,000,000 - 900,000.
+    // input_tokens is cache-inclusive, so uncached input is 1,000,000 - 900,000.
     expect(rollup!['inputTokens']).toBe(100_000)
     expect(rollup!['cacheReadInputTokens']).toBe(900_000)
-    // Output is deliberately excluded: the per-turn message owns it.
+    // Output is excluded: the per-turn message owns it.
     expect(rollup!['outputTokens']).toBe(0)
     expect(rollup!['costIsEstimated']).toBe(false)
-    // And the per-turn output call is still there, unduplicated.
     expect(calls.filter(c => !String(c['deduplicationKey']).includes(':shutdown:'))).toHaveLength(1)
   })
 
   it('serves one delta per resumed leg, each under its own key', async () => {
-    // A resumed session writes one rollup PER LEG, each reporting CUMULATIVE
-    // counters, so serving a leg whole would bill the earlier requests again on
-    // every resume. Each leg keeps its own key: the cache is append-only by
-    // dedup key, so a later resume appends a row instead of rewriting one.
+    // A resumed session writes one rollup per leg with cumulative counters, so serving a leg whole would bill
+    // earlier requests again.
     const { source } = cliSession([
       start(),
       shutdown(100_000, 20_000),
       shutdown(160_000, 30_000),
-      // Below its predecessor: a fresh accounting epoch (the CLI resets at an
-      // in-session compaction), taken at face value, never clamped away.
+      // Below its predecessor: the CLI resets its counters at an in-session compaction, so this leg is taken at face
+      // value.
       shutdown(90_000, 10_000),
     ])
 
@@ -118,9 +108,8 @@ describe('copilot CLI shutdown rollup', () => {
   })
 
   it('prices a leg from GitHub’s own bill when the rollup carries totalNanoAiu', async () => {
-    // CLI 1.0.8x and the VS Code agent host write no per-turn output, so the leg
-    // carries it — and `totalNanoAiu` makes the credits for that leg exact (the
-    // figure is a running bill; only its delta belongs to this leg).
+    // CLI 1.0.8x and the VS Code agent host write no per-turn output, so the leg carries it. `totalNanoAiu` is a
+    // running bill; only its delta belongs to this leg.
     const { source } = cliSession([
       start(),
       {
@@ -145,9 +134,7 @@ describe('copilot CLI shutdown rollup', () => {
   })
 
   it('still refuses the rollup for a real VS Code transcript', async () => {
-    // The classification is now by file location, so a transcript found under a
-    // `transcripts/` directory is still a transcript and its rollup is still
-    // untrusted. Without a model to infer it returns nothing at all.
+    // A file under a `transcripts/` directory is a transcript and its rollup is untrusted.
     const root = mkdtempSync(join(tmpdir(), 'copilot-transcript-'))
     const dir = join(root, 'transcripts')
     mkdirSync(dir, { recursive: true })

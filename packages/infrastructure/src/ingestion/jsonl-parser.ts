@@ -202,10 +202,7 @@ function readJsonNumberField(
   return Number.isFinite(value) ? value : undefined
 }
 
-// The large-line parsers avoid JSON.parse on the whole (multi-KB) line, but the
-// usage object itself is tiny; parse just that slice to recover advisor
-// (/advisor) iterations, which the byte-scanner cannot cheaply extract. Without
-// this, an advisor escalation on a large assistant turn would be dropped.
+// The byte scanner cannot extract advisor iterations, so only the small usage object goes through JSON.parse.
 function extractAdvisorIterations(usageObjectJson: string): ApiUsageIteration[] | undefined {
   let parsed: unknown
   try {
@@ -393,10 +390,7 @@ function extractLargeAddedNames(source: JsonSource, attachmentBounds: JsonValueB
   return names
 }
 
-// Does the raw key bytes/chars at [keyStart, keyEnd) equal one of `fields`? This
-// compares the RAW key (escapes and all), exactly as findObjectFieldValue did, so
-// a key like "type" still does not match "type". Returns the matched field
-// name so the caller can bucket the value.
+// Compares the raw key, escapes included: an escaped spelling of `type` does not match.
 function matchCapturedField(
   source: JsonSource,
   fieldBuffers: Buffer[] | null,
@@ -417,14 +411,9 @@ function matchCapturedField(
   return null
 }
 
-// Single pass over one JSON object, capturing the bounds of several top-level
-// fields at once. This is the multi-field generalization of findObjectFieldValue:
-// it reproduces that walk exactly — same whitespace/comma handling, same
-// first-match-wins on duplicate keys, and the same "stop on a truncated key or an
-// unparseable value" behavior that findObjectFieldValue expressed as `return null`
-// — but visits each byte once instead of re-walking the object per field. On large
-// Claude lines a multi-KB tool blob often precedes these keys, so a per-field walk
-// re-scanned that blob once for every field it trailed.
+// One pass for all fields: a multi-KB tool blob often precedes these keys, and a walk per field would rescan it
+// each time.
+// The first occurrence of a duplicate key wins; a truncated key or unparseable value ends the walk.
 function extractObjectFields(
   source: JsonSource,
   objectStart: number,
@@ -445,23 +434,22 @@ function extractObjectFields(
       i++
       continue
     }
-    // Any non-'"' byte here is stray content between members; step over it and
-    // resync on the next quote, exactly as the per-field walk did.
+    // Stray content between members: resync on the next quote.
     if (ch !== 0x22) {
       i++
       continue
     }
     const keyEnd = findJsonStringEnd(source, i, objectEnd)
-    if (keyEnd === -1) break // truncated key: findObjectFieldValue returned null here
+    if (keyEnd === -1) break // truncated key
     const keyStart = i + 1
     i = skipJsonWhitespace(source, keyEnd + 1, objectEnd)
-    if (jsonCharCodeAt(source, i) !== 0x3a) continue // missing ':' — resync on the next member
+    if (jsonCharCodeAt(source, i) !== 0x3a) continue // missing ':': resync on the next member
     const value = findJsonValueBounds(source, i + 1, objectEnd)
-    if (!value) break // unparseable value: findObjectFieldValue returned null here
+    if (!value) break // unparseable value
     const matched = matchCapturedField(source, fieldBuffers, keyStart, keyEnd, fields)
     if (matched !== null && captured[matched] === null) {
-      captured[matched] = value // keep the first occurrence, like findObjectFieldValue
-      remaining-- // once every field is found the rest of the object is dead weight
+      captured[matched] = value
+      remaining--
     }
     i = value.end
   }

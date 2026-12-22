@@ -22,12 +22,8 @@ import {
 import type { ParsedProviderCall, SessionParser } from '../src/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
-// OpenCode 2.x wrote sessions to `session_v2` and messages to `session_message`,
-// and FROZE the 1.x `session` / `message` / `part` tables at the upgrade. So a
-// session created after the upgrade has rows in `session_message` and none in
-// `message`, and a session id that never migrated still has all of its rows in
-// the legacy tables and none in the v2 ones. Both halves are covered here: the
-// v2 read, and the per-session fallback that keeps frozen history alive.
+// OpenCode 2.x writes `session_v2` and `session_message` and froze the 1.x `session`, `message` and `part` tables at
+// the upgrade. A session that never migrated has rows only in the legacy tables.
 
 const DIR = 'C:\\work\\watchtower'
 const tempDirs: string[] = []
@@ -48,15 +44,10 @@ type Fixture = {
   config: SqliteProviderConfig
 }
 
-/// A writable handle for BUILDING a fixture. The parser itself only ever opens
-/// through the repo's read-only `openDatabase`, never this.
 function writable(dbPath: string): DatabaseSync {
   return new DatabaseSync(dbPath)
 }
 
-/// OpenCode's own declaration: both generations, 2.x preferred. Every case in
-/// this file that resolves a generation is exercising OpenCode's policy, so the
-/// list is stated once here rather than inline per fixture.
 const OPENCODE_GENERATIONS: readonly SqliteGeneration[] = [OPENCODE_FAMILY_2X, OPENCODE_FAMILY_1X]
 
 const CONFIG = (dbDir: string, providerName = 'opencode'): SqliteProviderConfig => ({
@@ -67,7 +58,6 @@ const CONFIG = (dbDir: string, providerName = 'opencode'): SqliteProviderConfig 
   generations: OPENCODE_GENERATIONS,
 })
 
-/** The 1.x schema, exactly as the legacy path expects it. */
 function createLegacySchema(db: DatabaseSync, opts: { directory?: boolean } = {}): void {
   const dirCol = opts.directory === false ? '' : 'directory TEXT, '
   db.exec(`CREATE TABLE session (id TEXT, ${dirCol}title TEXT, time_created REAL, time_archived REAL, parent_id TEXT)`)
@@ -75,7 +65,6 @@ function createLegacySchema(db: DatabaseSync, opts: { directory?: boolean } = {}
   db.exec('CREATE TABLE part (session_id TEXT, message_id TEXT, id TEXT, data BLOB)')
 }
 
-/// The 2.x schema: no `part` table, content inline in the message blob.
 function createV2Schema(db: DatabaseSync): void {
   db.exec(
     'CREATE TABLE session_v2 (id TEXT, directory TEXT, title TEXT, time_created REAL, time_archived REAL, parent_id TEXT)',
@@ -212,8 +201,8 @@ describe('detectGeneration', () => {
   })
 
   it('returns 1.x — not 2.x — when only ONE of the two 2.x tables exists', () => {
-    // Half a migration is not a readable 2.x generation. Reading through the
-    // 2.x path would find no messages at all and silently zero out the session.
+    // Half a migration is not a readable 2.x generation: the 2.x path would find no messages and silently zero out
+    // the session.
     for (const partial of [
       'CREATE TABLE session_v2 (id TEXT, directory TEXT, title TEXT, time_created REAL, time_archived REAL, parent_id TEXT)',
       'CREATE TABLE session_message (session_id TEXT, id TEXT, type TEXT, seq INTEGER, time_created REAL, data BLOB)',
@@ -363,8 +352,7 @@ describe('v2RowsToLegacyShape', () => {
   })
 
   it('keeps a compaction row — it carries the compaction request cost', () => {
-    // 1.x counted a compaction as an assistant message. Dropping it here would
-    // undercount every compacted 2.x session.
+    // 1.x counted a compaction as an assistant message; dropping it would undercount every compacted 2.x session.
     const { messages } = v2RowsToLegacyShape([
       row({
         id: 'msg-c',
@@ -455,8 +443,6 @@ describe('v2 parser end-to-end', () => {
         ],
       },
     })
-    // The same message id in the 1.x table would be a v2→legacy migration this
-    // parser must NOT be reading.
     db.close()
 
     const fixture: Fixture = { dbDir, dbPath, config: CONFIG(dbDir) }
@@ -474,7 +460,7 @@ describe('v2 parser end-to-end', () => {
     expect(call.cacheCreationInputTokens).toBe(15)
     expect(call.model).toBe('openai/gpt-5')
     expect(call.tools).toEqual(['Bash'])
-    // The shared bash extractor reports the command's basename, not the line.
+    // The shared extractor reports the command's basename.
     expect(call.bashCommands).toEqual(['npm'])
     expect(call.userMessage).toBe('please run the tests')
     expect(call.workingDirectory).toBe(DIR)
@@ -482,8 +468,6 @@ describe('v2 parser end-to-end', () => {
 
     const read = openDatabase(dbPath)
     try {
-      // A `message` table is not even present, which is exactly the point: this
-      // id has no counterpart anywhere the 1.x path would look.
       expect(() => read.query('SELECT COUNT(*) as c FROM message')).toThrow()
     } finally {
       read.close()
@@ -577,8 +561,6 @@ describe('v2 parser end-to-end', () => {
 })
 
 describe('union on an upgraded DB', () => {
-  /// `session` + `message` + `part` AND `session_v2` + `session_message`, with
-  /// one session present in both and one that only ever existed in 1.x.
   function upgradedFixture(): { dbDir: string; dbPath: string; config: SqliteProviderConfig } {
     const dbDir = tempDir('oc-upgraded-')
     const dbPath = join(dbDir, 'opencode-test.db')
@@ -586,7 +568,7 @@ describe('union on an upgraded DB', () => {
     createLegacySchema(db)
     createV2Schema(db)
 
-    // Migrated: in BOTH tables. The v2 row is authoritative and richer.
+    // In both tables: the v2 row is authoritative.
     insertLegacySession(db, 'ses-both', { title: 'both' })
     insertLegacyAssistant(db, 'ses-both', 'msg-legacy', [{ type: 'text', text: 'legacy text' }], 1)
     insertV2Session(db, 'ses-both', { title: 'both', timeCreated: 1 })
@@ -603,8 +585,7 @@ describe('union on an upgraded DB', () => {
       },
     })
 
-    // Frozen: legacy ONLY. Reading it from session_message would find nothing
-    // and drop its history — the regression this union prevents.
+    // Legacy only: reading it from session_message would find nothing and drop its history.
     insertLegacySession(db, 'ses-legacy-only', { title: 'legacy only', timeCreated: 2 })
     insertLegacyAssistant(db, 'ses-legacy-only', 'msg-l1', [{ type: 'text', text: 'one' }], 2)
     insertLegacyAssistant(db, 'ses-legacy-only', 'msg-l2', [{ type: 'text', text: 'two' }], 3)
@@ -656,8 +637,6 @@ describe('union on an upgraded DB', () => {
 })
 
 describe('legacy parity', () => {
-  /// A 1.x fixture whose expected numbers are pinned. Nothing about the v2 work
-  /// may move them: same call count, same tokens, same cost, same dedup keys.
   async function parseLegacyFixture(
     providerName: string,
   ): Promise<{ count: number; input: number; output: number; cost: number; keys: string[] }> {
@@ -705,8 +684,6 @@ describe('legacy parity', () => {
   })
 
   it('parses a kilo-code DB through the same shared parser identically', async () => {
-    // kilo-code shares this file, so the legacy numbers must be provider-agnostic
-    // apart from the dedup-key namespace.
     const result = await parseLegacyFixture('kilo-code')
     expect(result.count).toBe(2)
     expect(result.input).toBe(20)
@@ -745,7 +722,6 @@ describe('unreadable databases', () => {
 
     await expect(Effect.runPromise(discoverSqliteSessionsEffect(config))).resolves.toEqual([])
 
-    // And the parser for that path yields nothing rather than throwing.
     const parser = createSqliteSessionParser(
       { path: `${join(dbDir, 'opencode-broken.db')}:ses-1`, project: 'p', provider: 'opencode' },
       new Set(),
@@ -762,9 +738,8 @@ describe('unreadable databases', () => {
   })
 
   it('re-throws a busy error out of detectGeneration rather than reporting an empty schema', async () => {
-    // A locked DB is not an empty one. Swallowing busy here would mark a
-    // live-but-contended schema as absent, so the scan would record an empty
-    // (fully scanned) period and skip the file until it changed on disk.
+    // A locked DB is not an empty one: swallowing busy would record an empty, fully scanned period and skip the file
+    // until it changes.
     const db = {
       query: () => {
         const err = Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' })

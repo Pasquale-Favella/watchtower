@@ -37,8 +37,6 @@ const baseInput = {
 
 const FULL_RANGE = defaultRange(new Date('2026-08-01T00:00:00.000Z'), 60)
 
-// The OLD path's reference assembly for the same classified facts, mirroring the
-// parser's post-assembly attachments (title, prLinks, workingDirectory).
 function oldPathSummaries(cachedFile: ReturnType<typeof buildFixtureCachedFile>): SessionSummary[] {
   const project = cachedFile.canonicalProjectName ?? 'demo-project'
   let carriedBranch: string | undefined
@@ -47,8 +45,7 @@ function oldPathSummaries(cachedFile: ReturnType<typeof buildFixtureCachedFile>)
     return cachedTurnToClassified(turn, carriedBranch, captureScanPricing())
   })
   const summary = buildSessionSummary('sess-0', project, turns, cachedFile.mcpInventory)
-  // Canonical identity (#102): the fixture carries canonicalCwd
-  // '/workspace/demo-project', so the seam derives this key, path and display.
+  // The fixture's canonicalCwd is '/workspace/demo-project'.
   summary.projectKey = '/workspace/demo-project'
   summary.projectPath = '/workspace/demo-project'
   summary.sourceId = 1
@@ -140,8 +137,8 @@ describe('aggregation seam (T2): flat rows → byte-compatible session aggregate
   it('slices by date range: only in-range turns contribute, carrying PR state across the boundary', () => {
     const { runtime } = openLedgerFixture()
     const file = buildFixtureCachedFile()
-    // Turn 0 lands BEFORE the range with a PR reference; turn 1 is in-range and
-    // ref-less, so the range-start seeding must carry pull/6 into it.
+    // Turn 0 is before the range with a PR reference; turn 1 is in range without one, so range-start seeding must
+    // carry pull/6 into it.
     file.turns[0]!.calls[0]!.timestamp = '2026-06-28T09:00:00.000Z'
     file.turns[0]!.timestamp = '2026-06-28T09:00:00.000Z'
     file.turns[0]!.prRefs = ['https://github.com/acme/demo-project/pull/6']
@@ -188,7 +185,6 @@ describe('aggregation seam (T2): flat rows → byte-compatible session aggregate
     expect(opencode).toHaveLength(1)
     expect(codex).toHaveLength(1)
     expect(all).toHaveLength(2)
-    // Same session_id across providers stays distinct (keyed by source + id).
     expect(opencode[0]!.sessionId).toBe(codex[0]!.sessionId)
   })
 
@@ -202,14 +198,13 @@ describe('aggregation seam (T2): flat rows → byte-compatible session aggregate
       ),
     )
 
-    // Session summaries carry the display (repriced) cost, mirroring the
-    // Models lens (override on the effective model; input+output only).
+    // Session summaries carry the display cost: 0.0003 input + 0.00075 output.
     const scope = buildSessionSummariesFromSnapshot(loadSnapshot(runtime), { range: FULL_RANGE })
     expect(scope[0]!.totalCostUSD).toBeCloseTo(0.00105, 9)
 
     const calls = queryScopeFromSnapshot(loadSnapshot(runtime), { range: FULL_RANGE }).calls
     expect(calls).toHaveLength(1)
-    // Models-lens override: input 100 @ $3/M + output 50 @ $15/M = 0.0003 + 0.00075
+    // Input 100 at $3/M + output 50 at $15/M.
     expect(calls[0]!.displayCostUSD).toBeCloseTo(0.00105, 9)
     expect(calls[0]!.baseCostUSD).toBeCloseTo(0.42, 6)
   })
@@ -232,18 +227,15 @@ describe('aggregation seam (T2): flat rows → byte-compatible session aggregate
     const summaries = buildSessionSummariesFromSnapshot(loadSnapshot(runtime), { range: FULL_RANGE })
     expect(summaries).toHaveLength(1)
     const summary = summaries[0]!
-    // Identity merges into the target everywhere except Compare/audit.
     expect(summary.turns[0]!.assistantCalls[0]!.model).toBe('claude-sonnet-4-6')
     expect(summary.turns[0]!.assistantCalls[0]!.rawModel).toBe('demo-model')
-    // Cost reprices through the target's rate card (the scan priced the raw
-    // name at its stored base); the stored row is untouched.
+    // Repriced through the target's rate card; the stored row is untouched.
     expect(summary.totalCostUSD).not.toBeCloseTo(0.42, 6)
     expect(summary.totalCostUSD).toBeGreaterThan(0)
     expect(summary.totalCostUSD).toBeCloseTo(
       queryScopeFromSnapshot(loadSnapshot(runtime), { range: FULL_RANGE }).calls[0]!.displayCostUSD,
       9,
     )
-    // Provenance survives on the merged breakdown row.
     const keys = Object.keys(summary.modelBreakdown)
     expect(keys).toHaveLength(1)
     expect(summary.modelBreakdown[keys[0]!]!.sourceModels).toEqual(['demo-model'])
@@ -263,7 +255,7 @@ describe('aggregation seam (T2): flat rows → byte-compatible session aggregate
       ),
     )
 
-    // Fixture usage: input 100, output 50 → 0.0003 + 0.00075.
+    // Input 100, output 50: 0.0003 + 0.00075.
     const summaries = buildSessionSummariesFromSnapshot(loadSnapshot(runtime), { range: FULL_RANGE })
     expect(summaries[0]!.totalCostUSD).toBeCloseTo(0.00105, 9)
     expect(queryScopeFromSnapshot(loadSnapshot(runtime), { range: FULL_RANGE }).calls[0]!.displayCostUSD).toBeCloseTo(
@@ -287,7 +279,7 @@ describe('aggregation seam (T2): flat rows → byte-compatible session aggregate
     })
     runtime.runSync(Effect.flatMap(LedgerConfig, config => config.setModelAlias('demo-model', 'claude-sonnet-4-6')))
 
-    // Fixture usage: input 100, output 50, cache-read 20, repriced at the target's rates.
+    // Input 100, output 50, cache-read 20.
     const expected = calculateCost('claude-sonnet-4-6', 100, 50, 0, 20, 0, 'standard')
     expect(expected).toBeGreaterThan(0)
     const summaries = buildSessionSummariesFromSnapshot(loadSnapshot(runtime), { range: FULL_RANGE })
@@ -310,7 +302,7 @@ describe('aggregation seam (T2): flat rows → byte-compatible session aggregate
       ),
     )
 
-    // Fixture usage: input 100, output 50 → 0.0003 + 0.00075 (input+output only).
+    // Input 100, output 50: 0.0003 + 0.00075.
     const summaries = buildSessionSummariesFromSnapshot(loadSnapshot(runtime), { range: FULL_RANGE })
     expect(summaries[0]!.totalCostUSD).toBeCloseTo(0.00105, 9)
   })
@@ -373,8 +365,6 @@ describe('aggregation seam (T2): flat rows → byte-compatible session aggregate
     portIn(runtime, { ...baseInput, verdict: 'new', cachedFile: file })
 
     const actual = buildSessionRowsFromSnapshot(loadSnapshot(runtime), { range: FULL_RANGE })
-    // The report-shaped reference: the old view path projects the old-path
-    // summaries (already proven byte-equal to the seam) into SessionRow[].
     const expected = aggregateSessions([
       {
         project: 'demo-project',

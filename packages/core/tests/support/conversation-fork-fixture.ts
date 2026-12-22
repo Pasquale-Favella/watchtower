@@ -4,8 +4,6 @@ import * as Effect from 'effect/Effect'
 
 import type { WorkspaceStore } from '../../src/ports/workspace-store.js'
 
-// A source chat for fork tests: one Project, one chat and two answered turns.
-
 export const at = (second: number) => `2026-10-29T10:00:${String(second).padStart(2, '0')}Z`
 export const project = {
   id: 'project-fork' as never,
@@ -47,7 +45,6 @@ export const begin = (runId: typeof firstRun, prompt: string, second: number): B
 
 type Store = WorkspaceStore['Service']
 
-/** One answered turn: the Run starts, streams its answer and completes. */
 const answer = Effect.fnUntraced(function* (
   store: Store,
   runId: typeof firstRun,
@@ -79,7 +76,6 @@ const answer = Effect.fnUntraced(function* (
   })
 })
 
-/** A chat with two answered turns: the fork point and a later turn the fork must leave out. */
 export const seedSourceChat = Effect.fnUntraced(function* (store: Store) {
   yield* store.registerProject({ project, mainCheckout: checkout })
   yield* store.createTask({ task, conversation })

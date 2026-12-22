@@ -1,5 +1,9 @@
 # Agent instructions
 
+## Comments
+
+Code is the first documentation: make names, types and structure say what it does. Write a comment only for what the code cannot say, in one or two lines: a non-obvious reason, an invariant or required order, an external constraint, a security or concurrency concern, a unit or format. Do not restate code, narrate steps, add section banners or record history; decisions belong in `docs/adr/`.
+
 ## Agent skills
 
 ### Issue tracker

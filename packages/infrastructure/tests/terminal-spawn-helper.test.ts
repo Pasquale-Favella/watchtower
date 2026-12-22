@@ -4,7 +4,7 @@ import { makeSpawnHelperRepair, type SpawnHelperSource } from '../src/terminal/s
 
 const root = '/repo/node_modules/node-pty'
 
-/** An installed package as file modes by path; `chmod` changes them and records each call. */
+/** File modes by path; `chmod` changes them and records each call. */
 function installation(modes: Record<string, number>, overrides: Partial<SpawnHelperSource> = {}) {
   const changed: string[] = []
   const repair = makeSpawnHelperRepair({

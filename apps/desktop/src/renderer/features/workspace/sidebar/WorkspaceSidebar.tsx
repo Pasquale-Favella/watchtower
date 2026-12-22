@@ -13,7 +13,6 @@ import {
 import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 import { WorkspaceProjects } from '../projects/WorkspaceProjects.js'
 
-/** Chat navigation across Projects for the workspace vertical's shared app sidebar. */
 export function WorkspaceSidebar({ onNewChat }: { readonly onNewChat?: (projectId: ProjectId | null) => void }) {
   const { navigation, selectProject, selectTask } = useWorkspaceNavigation()
   const { setOpen, setOpenMobile } = useSidebar()

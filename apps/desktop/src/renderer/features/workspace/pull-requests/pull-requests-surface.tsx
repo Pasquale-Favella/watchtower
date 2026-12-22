@@ -6,7 +6,6 @@ import type { RightPanelSurfaceDefinition } from '../right-panel/surface-registr
 import type { RightPanelControls } from '../right-panel/use-right-panel.js'
 import { WorkspacePullRequestsPanel } from './WorkspacePullRequestsPanel.js'
 
-/** The repository's pull request list and one tab per opened pull request. Both need a project. */
 export function usePullRequestsSurface({
   projectId,
   checkoutId,

@@ -4,7 +4,7 @@ import * as Schema from 'effect/Schema'
 import { checkoutFilePathSchema, checkoutScopeSchema } from '../schemas/checkout-inspection.js'
 import { editorPositionSchema, EXTERNAL_EDITOR_IDS } from '../schemas/external-editors.js'
 
-/** A detected code editor, or `system` for the operating system's default app for the file type. */
+/** `system` is the operating system's default app for the file type. */
 export const checkoutEditorSchema = Schema.Literals([...EXTERNAL_EDITOR_IDS, 'system'])
 export type CheckoutEditor = Schema.Schema.Type<typeof checkoutEditorSchema>
 export const checkoutNavigationPathSchema = Schema.Struct({

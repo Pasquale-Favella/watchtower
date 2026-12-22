@@ -17,11 +17,6 @@ import type { LedgerMcpQueries } from './query-api.js'
 import { buildLedgerResources } from './resources.js'
 import { buildLedgerTools, LedgerToolInputError } from './tools.js'
 
-/** The `watchtower-ledger` MCP server (ADR 0020). The advanced SDK Server API
- *  owns protocol negotiation, request validation, framing, protocol errors,
- *  and transport shutdown. One handler per MCP primitive keeps handler
- *  ownership here while Effect Schemas validate application arguments and
- *  generate the advertised tool metadata. */
 export function createLedgerMcpServer(queries: LedgerMcpQueries, signal?: AbortSignal): Server {
   const server = new Server(
     { name: 'watchtower-ledger', version: '0.1.0' },
@@ -39,8 +34,7 @@ export function createLedgerMcpServer(queries: LedgerMcpQueries, signal?: AbortS
       return {
         name: tool.name,
         description: tool.description,
-        // Every tool input is an Effect Struct. Add its known object marker to
-        // the generated projection required by the MCP Tool protocol type.
+        // The MCP Tool type requires the object marker, and every input is a Struct.
         inputSchema: { ...inputSchema, type: 'object' },
       }
     }),
@@ -74,7 +68,7 @@ export function createLedgerMcpServer(queries: LedgerMcpQueries, signal?: AbortS
 
   server.setRequestHandler(ReadResourceRequestSchema, async request => {
     const resource = resources.find(definition => definition.uri === request.params.uri)
-    // Throw the SDK's protocol error so this remains JSON-RPC InvalidParams.
+    // The SDK's error type keeps this a JSON-RPC InvalidParams.
     if (!resource) throw new McpError(ErrorCode.InvalidParams, `Resource ${request.params.uri} not found`)
     try {
       return {
@@ -82,7 +76,7 @@ export function createLedgerMcpServer(queries: LedgerMcpQueries, signal?: AbortS
       }
     } catch (error) {
       const unavailable = ledgerUnavailableOf(error)
-      // Keep database and filesystem details inside the process boundary.
+      // Database and filesystem details must not reach the client.
       throw new McpError(
         ErrorCode.InternalError,
         unavailable ? ledgerUnavailableToolMessage(unavailable) : 'Ledger resource query failed',
@@ -96,7 +90,7 @@ export function createLedgerMcpServer(queries: LedgerMcpQueries, signal?: AbortS
 
   server.setRequestHandler(GetPromptRequestSchema, request => {
     const prompt = prompts.find(definition => definition.name === request.params.name)
-    // Throw the SDK's protocol error so this remains JSON-RPC InvalidParams.
+    // The SDK's error type keeps this a JSON-RPC InvalidParams.
     if (!prompt) throw new McpError(ErrorCode.InvalidParams, `Prompt ${request.params.name} not found`)
     return {
       messages: [{ role: 'user', content: { type: 'text', text: prompt.render() } }],
@@ -107,8 +101,8 @@ export function createLedgerMcpServer(queries: LedgerMcpQueries, signal?: AbortS
 }
 
 /**
- * The ledger refused the read because it is damaged or being rebuilt: the stable ledger client rejects with
- * `LedgerUnavailable` itself, a worker request failure carries it as its cause.
+ * The ledger client rejects with `LedgerUnavailable` itself; a worker request failure carries it as
+ * its cause.
  */
 function ledgerUnavailableOf(error: unknown): LedgerUnavailable | undefined {
   if (error instanceof LedgerUnavailable) return error
@@ -116,7 +110,6 @@ function ledgerUnavailableOf(error: unknown): LedgerUnavailable | undefined {
   return undefined
 }
 
-/** What an MCP client reads while the ledger is unavailable. The next call reads the ledger again. */
 export function ledgerUnavailableToolMessage(error: LedgerUnavailable): string {
   return error.state === 'damaged'
     ? `${error.message} Open Watchtower to rebuild it.`

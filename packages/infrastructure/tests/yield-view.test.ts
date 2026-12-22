@@ -28,7 +28,6 @@ function initRepo(dir: string): void {
   git(dir, ['config', 'user.name', 'Test'])
 }
 
-/** Writes a file then commits it on main with an explicit UTC timestamp. */
 function commitAt(dir: string, file: string, content: string, message: string, iso: string): void {
   writeFileSync(join(dir, file), content)
   git(dir, ['add', '.'])
@@ -38,7 +37,6 @@ function commitAt(dir: string, file: string, content: string, message: string, i
   })
 }
 
-/** Commits a revert whose body carries the standard "This reverts commit <sha>" line. */
 function revertAt(dir: string, file: string, content: string, revertedSha: string, iso: string): void {
   writeFileSync(join(dir, file), content)
   git(dir, ['add', '.'])
@@ -298,8 +296,6 @@ describe('queryYieldView (ADR 0008)', () => {
     }
   })
 })
-
-// ── Application Yield query ───────────────────────────────────────────────
 
 describe('Yield evidence boundaries', () => {
   it('reports unavailable Git evidence as unknown without exposing filesystem errors', async () => {

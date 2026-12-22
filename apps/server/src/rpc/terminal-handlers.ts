@@ -21,7 +21,7 @@ const isTerminalRpcError = Schema.is(TerminalRpcError)
 
 const failure = (code: TerminalRpcError['code']) => TerminalRpcError.of(code)
 
-/** Maps host and resolver failures onto fixed messages. A failure's cause stays in the server; its log has a code only. */
+/** A failure's cause stays in the server; its log has a code only. */
 const boundary = {
   op: 'rpc.terminal',
   expected: (error: unknown) => {
@@ -36,7 +36,7 @@ const safe = rpcBoundary({ ...boundary, interrupted: () => failure('failed') }).
 const safeStream = rpcBoundary(boundary).stream
 
 export interface TerminalHandlerOptions<R = never> {
-  /** Resolves the Task's checkout on the server. The renderer never supplies a working directory. */
+  /** The renderer never supplies a working directory. */
   readonly resolveDraftCwd?: ((target: DraftTerminalTarget) => Effect.Effect<string, TerminalRpcError, R>) | undefined
   readonly resolveTaskCwd: (
     taskId: TaskId,
@@ -44,7 +44,7 @@ export interface TerminalHandlerOptions<R = never> {
   ) => Effect.Effect<string, TerminalRpcError, R>
 }
 
-/** Built per authenticated app connection; the TerminalHost behind it is application-lifetime. */
+/** Built per connection; the TerminalHost behind it lives as long as the application. */
 export function terminalHandlers<R = never>(options: TerminalHandlerOptions<R>) {
   return Layer.unwrap(
     Effect.gen(function* () {

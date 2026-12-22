@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect'
 
 import { executablePathEnv } from '../process/executable.js'
 
-// Electron adds resourcesPath to process; this package compiles without Electron's types.
+// Electron adds resourcesPath; this package compiles without Electron's types.
 type ElectronProcess = NodeJS.Process & { readonly resourcesPath: string }
 
 const PATH_MARKER = 'WATCHTOWER_HARNESS_PATH='
@@ -20,7 +20,7 @@ interface HarnessPathOptions {
   readonly platform?: NodeJS.Platform
   readonly environment?: NodeJS.ProcessEnv
   readonly appDirectories?: readonly string[]
-  /** Supplies the expanded Machine and User PATH, in that order. */
+  /** Expanded Machine and User PATH, in that order. */
   readonly readWindowsPath?: Effect.Effect<string | undefined>
 }
 
@@ -69,7 +69,7 @@ export const refreshHarnessPath = Effect.fn('refreshHarnessPath')(function* (opt
   }
   const appDirectories =
     options.appDirectories ??
-    // Use the app's executable and resources directories as the only inherited PATH roots.
+    // Only the app's own executable and resources directories are kept from the inherited PATH.
     (process.versions.electron ? [win32.dirname(process.execPath), (process as ElectronProcess).resourcesPath] : [])
   const keyFor = (entry: string) => win32.normalize(entry).replace(/\\$/, '').toLowerCase()
   const seen = new Set(freshPath.split(';').map(keyFor))

@@ -108,32 +108,28 @@ describe('the suggested-skill chip chat-starter', () => {
 
   it('craftSkillPrompt is evidence-first: real pattern material + ledger grounding, no shape template', () => {
     const prompt = craftSkillPrompt(candidate)
-    // Names the pattern with its normalized evidence.
     expect(prompt).toContain('Craft a SKILL.md for the skill `data-fetch`')
     expect(prompt).toContain('6 occurrences across 2 sessions / 1 project')
     expect(prompt).toContain('3.50 USD across 4 turns')
-    // Rides the RAW sample AND the concrete evidence sessions so the agent
-    // starts from real occurrences, not guesses.
+    // Real occurrences, so the agent does not guess.
     expect(prompt).toContain('- Sample: `data-fetch`')
     expect(prompt).toContain('`demo` · 2026-07-13 · 3 turns · 2.00 USD')
-    // Points the harness at the ledger tools for the verbatim invocations.
     expect(prompt).toContain('`ledger_skills`')
     expect(prompt).toContain('`ledger_calls`')
     expect(prompt).toContain('quote the real invocations')
     expect(prompt).toContain('Never invent')
-    // The SHAPE is the harness's call — no section template in the prompt.
+    // The shape is the harness's call: no section template in the prompt.
     expect(prompt).toContain('format your own harness reads')
     expect(prompt).not.toContain('## Description')
     expect(prompt).not.toContain('## When to use')
     expect(prompt).not.toContain('## Example')
     expect(prompt).not.toContain('under 40 lines')
-    // A plain coach run — no build-skill mode, no draft-card plumbing.
+    // A plain coach run, not a build-skill mode.
     expect(prompt).not.toContain('build-skill')
   })
 
   it('craftSkillPrompt keeps a messy raw sample to a single clean line', () => {
-    // A bash sample with command substitution + a trailing line must not
-    // break the markdown bullet — backticks stripped, newline dropped.
+    // Backticks and a trailing line must not break the markdown bullet.
     const messy = {
       ...candidate,
       source: 'bash' as const,
@@ -141,9 +137,7 @@ describe('the suggested-skill chip chat-starter', () => {
     }
     const prompt = craftSkillPrompt(messy)
     const lines = prompt.split('\n').filter(l => l.startsWith('- Sample:'))
-    // Exactly ONE Sample line, wrapped in a single pair of code backticks with
-    // no backticks inside the sample itself — the raw command's substitution
-    // backticks are stripped, and the trailing newline is dropped.
+    // Exactly one Sample line, with no backticks inside the sample.
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatch(/^- Sample: `[^`]+`$/)
     expect(lines[0]).toContain('git log --format="%h git branch --show-current"')

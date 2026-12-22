@@ -30,7 +30,6 @@ export interface ApplicationRpcTestOverrides {
   readonly workerRequest?: FakeDbWorkerRequest
 }
 
-/** Uses the generated application group and real RPC handlers for renderer tests. */
 export function makeApplicationRpcTestClient(
   runtime: Atom.RegistryRuntimeFactory,
   overrides: ApplicationRpcTestOverrides = {},

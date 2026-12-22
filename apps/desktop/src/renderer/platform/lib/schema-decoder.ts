@@ -9,7 +9,7 @@ const unexpectedDecoderFailure: DecodeResult<never> = {
   message: 'could not be validated',
 }
 
-/** Synchronously decodes a schema and reports only its first location and safe message. */
+/** Reports only the first location and a safe message. */
 export function decodeSchema<S extends Schema.ConstraintDecoder<unknown>>(
   schema: S,
   input: unknown,

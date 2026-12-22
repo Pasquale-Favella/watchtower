@@ -65,7 +65,6 @@ export function hydrateNewChatDraft(registry: AtomRegistry.AtomRegistry, storage
   registry.set(newChatDraftAtom, readNewChatDraft(storage))
 }
 
-/** Applies a new-chat draft event and performs the storage writes it returns. */
 export const dispatchNewChatDraftAtom = Atom.writable(
   get => get(newChatDraftAtom),
   (context, event: NewChatDraftEvent) =>

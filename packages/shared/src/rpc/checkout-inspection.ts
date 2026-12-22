@@ -3,7 +3,7 @@ import * as Schema from 'effect/Schema'
 
 import * as Inspection from '../schemas/checkout-inspection.js'
 
-/** The fixed message for each failure code. Git stderr and filesystem paths never cross this boundary. */
+/** Git stderr and filesystem paths must never cross this boundary. */
 export const checkoutInspectionRpcMessages = {
   unavailable: 'Checkout inspection is unavailable.',
   'not-found': 'Checkout record was not found.',
@@ -16,7 +16,6 @@ export const checkoutInspectionRpcMessages = {
   failed: 'Checkout inspection failed.',
 } as const
 
-/** Fixed-message failures for checkout review RPCs. Git stderr and filesystem paths never cross this boundary. */
 export class CheckoutInspectionRpcError extends Schema.TaggedError<CheckoutInspectionRpcError>()(
   'CheckoutInspectionRpcError',
   {
@@ -34,7 +33,6 @@ export class CheckoutInspectionRpcError extends Schema.TaggedError<CheckoutInspe
     message: Schema.Literals(Object.values(checkoutInspectionRpcMessages)),
   },
 ) {
-  /** The error for a code, with its fixed message. */
   static of(code: CheckoutInspectionRpcError['code']): CheckoutInspectionRpcError {
     return new CheckoutInspectionRpcError({ code, message: checkoutInspectionRpcMessages[code] })
   }
@@ -42,7 +40,7 @@ export class CheckoutInspectionRpcError extends Schema.TaggedError<CheckoutInspe
 
 const error = CheckoutInspectionRpcError
 
-/** Every request names its Project and optionally a checkout; the server resolves the filesystem path. */
+/** A request names its Project and checkout; the server resolves the filesystem path. */
 export const CheckoutInspectionRpcGroup = RpcGroup.make(
   Rpc.make('checkout:diffPreview', {
     payload: Inspection.diffPreviewRequestSchema,

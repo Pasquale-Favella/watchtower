@@ -14,22 +14,17 @@ import type { ClaudeAgentSdk } from './claude/driver.js'
 import type { JsonRpcTransport } from './json-rpc.js'
 
 /**
- * Opt-in recording of driver traffic as replay transcripts (`tests/support/replay/README.md`). Development only: it
- * runs when `WATCHTOWER_DRIVER_TRANSCRIPTS_DIR` names a directory (read once through `AppConfig.features`), and
- * records nothing otherwise. Each wrapper sits at the seam the replay peers plug into, writes one NDJSON file per
- * connection (JSON-RPC) or per `query()` (Claude SDK), and scrubs secrets before a frame reaches the disk. Recording
- * is best effort: a write that fails never affects the driver.
+ * Development only, off unless `WATCHTOWER_DRIVER_TRANSCRIPTS_DIR` is set (`tests/support/replay/README.md`).
+ * Secrets are scrubbed before a frame reaches the disk, and a failed write never affects the driver.
  */
 
 export type TranscriptDirection = 'in' | 'out'
 
-/** One open transcript file. */
 export interface TranscriptRecorder {
   readonly record: (dir: TranscriptDirection, frame: unknown, channel?: string) => void
   readonly close: () => void
 }
 
-/** Opens transcript files in one directory. */
 export interface TranscriptFiles {
   readonly open: (driver: string) => TranscriptRecorder
 }
@@ -46,8 +41,8 @@ const SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
- * Removes secrets from a frame before it is written: string values under credential-like keys, bearer tokens, API key
- * and JWT shapes, the given known secret values, and the home directory (written as `~`). Pure; returns a copy.
+ * Covers string values under credential-like keys, bearer tokens, API key and JWT shapes, the given known secrets,
+ * and the home directory (written as `~`).
  */
 export function scrubTranscriptFrame(
   frame: unknown,
@@ -72,13 +67,11 @@ export function scrubTranscriptFrame(
   return walk(frame, undefined)
 }
 
-/** Where a recorder writes its NDJSON lines. */
 export interface TranscriptSink {
   readonly write: (line: string) => void
   readonly end: () => void
 }
 
-/** A recorder over one sink: scrubs each frame and stamps the gap since the previous one from `now`. */
 export function makeTranscriptRecorder(
   sink: TranscriptSink,
   now: () => number,
@@ -109,7 +102,7 @@ export function makeTranscriptRecorder(
 
 const discardingSink: TranscriptSink = { write: () => undefined, end: () => undefined }
 
-/** A file sink that never throws: a file that cannot be created or written records nothing. */
+/** Never throws: a file that cannot be created or written records nothing. */
 function fileSink(path: string): TranscriptSink {
   try {
     let stream: ReturnType<typeof createWriteStream> | undefined = createWriteStream(path, { flags: 'wx', mode: 0o600 })
@@ -122,7 +115,6 @@ function fileSink(path: string): TranscriptSink {
   }
 }
 
-/** Transcript files in `directory`, timed by the Clock; `secrets` are scrubbed from every frame. */
 export const makeTranscriptFiles: (
   directory: string,
   secrets?: ReadonlyArray<string>,
@@ -148,14 +140,13 @@ export const makeTranscriptFiles: (
   }
 })
 
-/** The transcript files `AppConfig` asks for, or `undefined` (the default) when recording is off or no config. */
 export const transcriptFilesFromConfig: Effect.Effect<TranscriptFiles | undefined> = Effect.gen(function* () {
   const config = yield* Effect.serviceOption(AppConfig)
   const directory = config._tag === 'Some' ? config.value.features.driverTranscriptsDir : undefined
   return directory ? yield* makeTranscriptFiles(directory) : undefined
 })
 
-/** Splits NDJSON text into frames; a line that is not JSON (stray process output) is not a frame and is skipped. */
+/** A line that is not JSON is stray process output and is skipped. */
 function lineRecorder(record: (frame: unknown) => void) {
   const decoder = new TextDecoder()
   let buffered = ''
@@ -174,7 +165,6 @@ function lineRecorder(record: (frame: unknown) => void) {
   }
 }
 
-/** Records a JSON-RPC transport (ACP, Codex): lines read as `in`, lines written as `out`, the end of input as `eof`. */
 export function recordJsonRpcTransport(transport: JsonRpcTransport, recorder: TranscriptRecorder): JsonRpcTransport {
   const inbound = lineRecorder(frame => recorder.record('in', frame))
   const outbound = lineRecorder(frame => recorder.record('out', frame))
@@ -188,7 +178,6 @@ export function recordJsonRpcTransport(transport: JsonRpcTransport, recorder: Tr
   }
 }
 
-/** Wraps a transport in a recording that lives as long as the caller's Scope (the connection). */
 export const recordedTransport = (
   transport: JsonRpcTransport,
   files: TranscriptFiles,
@@ -199,10 +188,6 @@ export const recordedTransport = (
     recorder => Effect.sync(recorder.close),
   ).pipe(Effect.map(recorder => recordJsonRpcTransport(transport, recorder)))
 
-/**
- * Records the Claude SDK seam, one file per `query()`: yielded messages as `in`, prompt messages as `out`,
- * `canUseTool` calls and results, `interrupt`/`setPermissionMode` as `control`, and the end of the stream as `end`.
- */
 export function recordClaudeSdk(sdk: ClaudeAgentSdk, files: TranscriptFiles): ClaudeAgentSdk {
   return {
     query: params => {

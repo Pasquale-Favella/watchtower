@@ -36,7 +36,6 @@ export class WorkspaceProjects extends Context.Service<
   }
 >()('watchtower/core/application/WorkspaceProjects') {}
 
-/** Registration keeps filesystem resolution separate from project persistence. */
 export const WorkspaceProjectsLive = Layer.effect(
   WorkspaceProjects,
   Effect.gen(function* () {

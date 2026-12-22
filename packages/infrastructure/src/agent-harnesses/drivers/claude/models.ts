@@ -16,9 +16,8 @@ export const isClaudeEffort = (value: string): value is ClaudeEffortLevel => Obj
 const hasVersion = (text: string) => /\d/.test(text)
 
 /**
- * A model row named with its version ("Opus 5", "Haiku 4.5"). The CLI sometimes reports bare
- * names ("Sonnet") with the version only in the description ("Sonnet 5 · Efficient for routine tasks"), so the
- * versioned name is taken from there; the rest of the description becomes the row's detail.
+ * The CLI sometimes reports a bare name ("Sonnet") with the version only in the description ("Sonnet 5 · Efficient
+ * for routine tasks").
  */
 export function claudeModelChoice(model: ModelInfo): ModelChoice {
   const [head = '', ...rest] = model.description.split(' · ')
@@ -41,11 +40,7 @@ export function claudeModelChoice(model: ModelInfo): ModelChoice {
   }
 }
 
-/**
- * The CLI's models as picker rows, one per ID: a repeated ID keeps the row that names its version. The
- * CLI's `default` row is its pointer at its own default model, not a model, and the picker already
- * offers a blank "Default" choice that sends no model.
- */
+/** The CLI's `default` row points at its own default model; the picker already offers a blank "Default" choice. */
 export function claudeModelChoices(models: readonly ModelInfo[], limit: number): ModelChoice[] {
   const byId = new Map<string, ModelChoice>()
   for (const model of models) {

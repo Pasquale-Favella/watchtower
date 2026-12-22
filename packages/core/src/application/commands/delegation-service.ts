@@ -43,12 +43,11 @@ import { ExecutionService } from './execution-service.js'
 
 const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
 
-/** The Run that makes a call. Built by the platform layer from the endpoint, never from tool arguments. */
+/** Built by the platform layer from the endpoint, never from tool arguments. */
 export interface DelegationCallerScope extends DelegationCaller {
   readonly accessMode: AgentAccessMode
 }
 
-/** Normalized start request. The tool layer maps its arguments onto this shape. */
 export interface StartDelegationRequest {
   readonly task: string
   readonly title?: string | undefined
@@ -67,20 +66,19 @@ export interface StartDelegationRequest {
   readonly clientRequestId?: string | undefined
 }
 
-/** A connection a Delegated Task may run on. Every connection is a valid target, including ACP connections. */
 export interface DelegationConnectionRef {
   readonly id: string
   readonly label: string
   readonly driverId: string
-  /** The models its cached catalog lists. Absent until the connection has been inspected. */
+  /** Absent until the connection has been inspected. */
   readonly models?: ReadonlyArray<DelegationModelChoice> | undefined
 }
 
 export interface DelegationServiceOptions {
   readonly loadConnections: () => Effect.Effect<ReadonlyArray<DelegationConnectionRef>>
-  /** The execution owner epoch, needed to steer or answer a live child. Absent means only settled children resume. */
+  /** Needed to steer or answer a live child; absent means only settled children resume. */
   readonly ownerEpoch?: number | undefined
-  /** Creates an isolated checkout for `isolation: 'worktree'`. Absent means worktrees are unavailable. */
+  /** Absent means worktrees are unavailable. */
   readonly createWorktree?:
     | ((request: {
         readonly commandId: string
@@ -92,7 +90,6 @@ export interface DelegationServiceOptions {
     | undefined
 }
 
-/** A bounded view of a Delegated Task's Conversation, newest messages last. */
 export interface DelegationTranscript {
   readonly summary: DelegationSummary
   readonly messages: ReadonlyArray<{
@@ -132,9 +129,8 @@ const TITLE_MAX = 80
 const NEXT_LIVE = 'Completion wakes this run. Do not poll; continue other work or end your turn.'
 const READ_MESSAGE_MAX = 4_000
 const READ_PAGE = 200
-/** The UI list carries a result preview; a reader that needs the whole result loads the record. */
 const LIST_RESULT_PREVIEW_CHARS = 1_000
-/** Current Delegations listed for the UI at most, so one response stays well inside the RPC frame. */
+/** Keeps one response well inside the RPC frame limit. */
 const LIST_CURRENT_MAX = 1_000
 
 const listedRecord = (record: DelegationRecord): DelegationRecord =>
@@ -142,7 +138,6 @@ const listedRecord = (record: DelegationRecord): DelegationRecord =>
     ? { ...record, resultText: record.resultText.slice(0, LIST_RESULT_PREVIEW_CHARS) }
     : record
 
-/** The task as the child receives it. A role other than `general` frames it. */
 const framedTask = (task: string, role: DelegationRole | undefined) =>
   role === undefined || role === 'general' ? task : `Act as the ${role} agent for this delegated task.\n\n${task}`
 
@@ -158,8 +153,8 @@ const sendFailure = (error: unknown) =>
       })
 
 /**
- * Whether a model matches every word of a search. A word may also name the connection, so "opencode flint free" finds
- * OpenCode's `opencode/flint-40b-free`. Punctuation is ignored, so "flint free" matches "flint-40b-free".
+ * Every word must match, in the model or the connection name; punctuation is ignored, so "opencode
+ * flint free" finds `opencode/flint-40b-free`.
  */
 export function matchesModelSearch(
   model: { readonly id: string; readonly label: string },
@@ -175,7 +170,6 @@ export function matchesModelSearch(
 
 const storeFailure = () => new DelegationError({ code: 'unavailable', message: 'Delegation storage is unavailable.' })
 
-/** Maps a store refusal of a write onto the stable delegation error codes. */
 const writeFailure = (error: WorkspaceStoreError): DelegationError => {
   switch (error.code) {
     case 'invalid-transition':
@@ -195,7 +189,7 @@ const writeFailure = (error: WorkspaceStoreError): DelegationError => {
 
 const notFound = () => new DelegationError({ code: 'not-found', message: 'Delegation was not found.' })
 
-/** A Delegation is visible only to the Task that started it, so a grandparent or a sibling sees not-found. */
+/** A grandparent or a sibling must see not-found, not a refusal. */
 const ownedBy = (
   record: DelegationRecord | null,
   caller: DelegationCallerScope,
@@ -205,7 +199,10 @@ const ownedBy = (
 export class DelegationService extends Context.Service<
   DelegationService,
   {
-    /** `search` filters each connection's whole catalog, so a model past the listing cap can still be found. */
+    /**
+     * `search` filters each connection's whole catalog, so a model past the listing cap can still
+     * be found.
+     */
     readonly capabilities: (
       caller: DelegationCallerScope,
       search?: string,
@@ -228,22 +225,18 @@ export class DelegationService extends Context.Service<
       delegationId: DelegationId,
       limit: number,
     ) => Effect.Effect<DelegationTranscript, DelegationError>
-    /** Answers an open question, steers a running child, or resumes a settled one with a follow-up Run. */
     readonly send: (
       caller: DelegationCallerScope,
       delegationId: DelegationId,
       request: SendDelegationRequest,
     ) => Effect.Effect<DelegationSummary, DelegationError>
-    /**
-     * Read current records (newest first, bounded) and limited settled history for one Task, optionally scoped to one
-     * parent Run. Each result is a preview; the full result is read per Delegation.
-     */
+    /** Results are previews; the full result is read per Delegation. */
     readonly listForTask: (query: {
       readonly taskId: TaskId
       readonly runId?: AgentRunId | undefined
       readonly limit: number
     }) => Effect.Effect<DelegationList, DelegationError>
-    /** Stop from the Workspace UI. The user, not an Agent Run, is the caller. */
+    /** The user is the caller, not an Agent Run. */
     readonly cancelFromUser: (delegationId: DelegationId) => Effect.Effect<DelegationRecord, DelegationError>
   }
 >()('watchtower/core/application/DelegationService') {
@@ -266,7 +259,6 @@ export class DelegationService extends Context.Service<
             Effect.catch(() => Effect.succeed([DEFAULT_AGENT_ACCESS_MODE])),
           )
 
-        /** The parent's view of a child. A settled Delegation keeps its stored status; a live one reads its Run. */
         const liveStatus = Effect.fn('DelegationService.liveStatus')(function* (record: DelegationRecord) {
           if (record.settledAt !== null) return record.status
           const snapshot = yield* store.readTaskSnapshot(record.childTaskId, 20).pipe(Effect.option)
@@ -298,7 +290,8 @@ export class DelegationService extends Context.Service<
             accessMode: record.accessMode,
             accessModeSteppedDownFrom: record.accessModeSteppedDownFrom,
             isolation: record.isolation,
-            // The Run can have ended after the record was read; a settled child has no open request.
+            // The Run can have ended after the record was read; a settled child has no open
+            // request.
             pendingRequest: settled ? null : record.pendingRequest,
             resultText: record.resultText,
             resultTruncated: record.resultTruncated,
@@ -307,7 +300,6 @@ export class DelegationService extends Context.Service<
           } satisfies DelegationSummary
         })
 
-        /** The parent Run must be live. A stop request or a finished Run cannot start or resume children. */
         const liveParent = Effect.fn('DelegationService.liveParent')(function* (caller: DelegationCallerScope) {
           const snapshot = yield* store.readTaskSnapshot(caller.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           const parentRun = snapshot.runs.find(run => run.id === caller.runId)
@@ -347,7 +339,7 @@ export class DelegationService extends Context.Service<
               accessModes: yield* accessModesOf(connection.driverId),
               models: matching.slice(0, 64),
               modelCount: matching.length,
-              // A connection that lists no models is treated as unknown, so the caller may name a model freely.
+              // A connection that lists no models is unknown, so the caller may name any model.
               modelsKnown: catalog.length > 0,
             })
           }
@@ -364,8 +356,8 @@ export class DelegationService extends Context.Service<
           caller: DelegationCallerScope,
           request: StartDelegationRequest,
         ) {
-          // Identifiers derive from the parent Run and the client request id, so a retry addresses the same Delegation.
-          // The retry is answered before any limit or liveness check, which would otherwise refuse a replay.
+          // Ids derive from the parent Run and client request id. A retry must be answered before
+          // any limit or liveness check, which would refuse the replay.
           const clientKey =
             request.clientRequestId === undefined
               ? undefined
@@ -393,7 +385,7 @@ export class DelegationService extends Context.Service<
               code: 'connection-unavailable',
               message: 'That connection is not available.',
             })
-          // A named model that the catalog lists must offer the requested effort. An unlisted model is passed through.
+          // An unlisted model is passed through without checking its effort.
           const listedModel = choice.models?.find(model => model.id === request.target?.modelId)
           if (
             listedModel &&
@@ -457,7 +449,7 @@ export class DelegationService extends Context.Service<
             checkoutId = created.id
           }
 
-          // A title shows references by their labels, so cutting it to length never leaves half a link.
+          // References become labels before the cut, so it never leaves half a link.
           const title = taskTitleFromPrompt(request.title ?? request.task).slice(0, TITLE_MAX)
           const record: DelegationRecord = {
             id,
@@ -512,7 +504,6 @@ export class DelegationService extends Context.Service<
             .pipe(Effect.mapError(writeFailure))
 
           if (receipt.replayed) {
-            // A retry returns the stored Delegation and does not launch a second child.
             const existing = yield* store.getDelegation(receipt.delegationId).pipe(Effect.mapError(storeFailure))
             return yield* summaryOf(yield* ownedBy(existing, caller), false)
           }
@@ -555,7 +546,8 @@ export class DelegationService extends Context.Service<
               false,
             )
           }
-          // The waiter is registered before launch, so a child that settles during launch still reaches this caller.
+          // Registered before launch, so a child that settles during launch still reaches this
+          // caller.
           const watch = yield* coordinator
             .watch(id)
             .pipe(Effect.mapError(error => (error instanceof DelegationError ? error : storeFailure())))
@@ -578,7 +570,6 @@ export class DelegationService extends Context.Service<
             yield* store.getDelegation(delegationId).pipe(Effect.mapError(storeFailure)),
             caller,
           )
-          // Reading a settled result marks it read; the wake is the first delivery, this is the explicit one.
           const current =
             record.settledAt !== null && record.resultReadAt === null
               ? yield* store.markDelegationRead(record.id, yield* now).pipe(Effect.mapError(storeFailure))
@@ -658,7 +649,8 @@ export class DelegationService extends Context.Service<
             summary: yield* summaryOf(current, false),
             messages: kept.map(message => {
               const truncated = message.text.length > READ_MESSAGE_MAX
-              // An agent's answer ends its message, so a long one keeps its end; a task keeps its start.
+              // An agent's answer ends its message, so a long one keeps its end; a task keeps its
+              // start.
               const text = !truncated
                 ? message.text
                 : message.role === 'agent'
@@ -679,8 +671,6 @@ export class DelegationService extends Context.Service<
         ) {
           const pending = record.pendingRequest
           if (!pending) {
-            // Steered into the running turn when the child's session can take it, otherwise queued for the
-            // Delegation's next child Run; either way the delegate sees the parent as the sender (ADR 0054).
             yield* chats.sendToDelegate(caller, record, { message: request.message, key }).pipe(
               Effect.mapError(
                 error =>
@@ -746,7 +736,7 @@ export class DelegationService extends Context.Service<
           const context = snapshot.runContexts?.find(item => item.runId === record.childRunId)
           const driverId = context?.driverId ?? record.driverId
           const connectionId = context?.connectionId ?? record.connectionId
-          // The follow-up never runs broader than the Run that asks for it, nor broader than the child ran before.
+          // Never broader than the Run that asks for it, nor than the child ran before.
           const narrowing = narrowChildAccessMode({
             parent: caller.accessMode,
             requested:
@@ -766,7 +756,8 @@ export class DelegationService extends Context.Service<
                 item.conversationId === record.childConversationId &&
                 item.connectionId === connectionId &&
                 (item.status === 'active' || item.status === 'suspended') &&
-                // A session the driver cannot load again would fail the resume, so the follow-up starts fresh.
+                // Resuming a session the driver cannot load would fail, so the follow-up starts
+                // fresh.
                 item.capabilities?.loadSession.support !== 'unsupported',
             )
             .sort((left, right) => right.generation - left.generation)[0]

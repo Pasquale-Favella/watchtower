@@ -14,24 +14,19 @@ export function gitSummary(git: { readonly available: boolean } | null): string 
   return git.available ? 'Available' : 'Not available: install Git and rescan.'
 }
 
-/** The account is shown only while the one the user asked to see is still the signed-in one; a different account re-hides. */
+/** A different account hides again. */
 export function isAccountRevealed(revealedAccount: string | null, account: string | null): boolean {
   return account !== null && revealedAccount === account
 }
 
-/** A merge starts from the configured default; `chosen` is only a selection made inside the open dialog. */
-
 export interface ForgeStatus {
   readonly tone: SourceControlTone
   readonly summary: string
-  /** A short badge for a state that needs attention; null when all is well. */
+  /** Null when nothing needs attention. */
   readonly badge: string | null
 }
 
-/**
- * How a forge is reached right now: a saved token, the CLI login, or not at all. `discovery` and `settings` are null
- * while they load.
- */
+/** `discovery` and `settings` are null while they load. */
 export function forgeStatus(
   definition: ForgeDefinition,
   discovery: ForgeDiscovery | null,

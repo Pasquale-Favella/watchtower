@@ -9,13 +9,12 @@ export function AgentSetupWelcome({
   onClose,
 }: {
   readonly state: AgentSetupState
-  /** Closes the picker when Settings opens. */
   readonly onClose?: () => void
 }): React.JSX.Element {
   const copy = agentSetupCopy(state)
   const openProvidersSettings = useOpenProvidersSettings()
   function openProviders(): void {
-    // When every agent is off, open on the first one that was turned off: that is the one to turn back on.
+    // With every agent off, open on the first one turned off: that is the one to turn back on.
     openProvidersSettings(state.kind === 'all-disabled' ? state.disabled[0] : undefined)
     onClose?.()
   }

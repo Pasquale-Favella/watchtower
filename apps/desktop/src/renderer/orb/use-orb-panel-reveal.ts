@@ -1,13 +1,10 @@
 import { useEffect, useRef } from 'react'
 
 /**
- * Open, the panel root takes DOM focus, so Escape folds a panel the user opened (a click, the summon shortcut: the
- * window is focused). A peek is shown without focus, so the OS sends it no keys until it is clicked; it folds on its
- * own (the main process's timer) or on a click elsewhere. Focusing an element never activates the window, so a peek
- * still steals nothing.
- *
- * Once a fresh frame is on screen (two animation frames), the page tells the main process (`panelPainted`), which
- * reveals the window it showed transparent.
+ * The open root takes DOM focus so Escape folds it. Focusing an element never activates the window, so a peek steals
+ * nothing.
+ * Main shows the window transparent and reveals it on `panelPainted`, sent two animation frames later, once a fresh
+ * frame is on screen.
  */
 export function useOrbPanelReveal(expanded: boolean, panelPainted: () => void): React.RefObject<HTMLDivElement | null> {
   const rootRef = useRef<HTMLDivElement>(null)

@@ -163,12 +163,10 @@ describe('Operational log main sink (JSON-lines writer, slice 1)', () => {
   it('files closed-vocabulary counter dimensions and drops non-members (prompts, paths, facts)', async () => {
     const logDir = tempLogDir()
     await initOperationalLog({ logDir, isPackaged: true })
-    // The three counter dimensions as their call sites actually emit them.
     logOperationalEvent('info', SCAN_DURATION_COUNTER, { op: 'scan', outcome: 'success', count: 12 })
     logOperationalEvent('info', PROBE_OUTCOME_COUNTER, { kind: 'claude', status: 'warning', count: 1 })
     logOperationalEvent('info', FETCH_TIMEOUT_COUNTER, { reason: 'timeout', count: 1 })
-    // Same keys, values outside the vocabulary: each dimension is dropped
-    // whole — a closed vocabulary is not a wider door, it is a shorter list.
+    // Same keys, values outside the vocabulary: the field is dropped, never trimmed into a match.
     logOperationalEvent('info', SCAN_DURATION_COUNTER, { op: 'scan', outcome: 'skipped, user pressed stop', count: 1 })
     logOperationalEvent('info', PROBE_OUTCOME_COUNTER, { kind: 'claude', status: 'ready — total spend $456.78' })
     logOperationalEvent('info', FETCH_TIMEOUT_COUNTER, {
@@ -194,10 +192,7 @@ describe('Operational log main sink (JSON-lines writer, slice 1)', () => {
 
   it('keeps interleaved forwarder records parseable across a forced rotation (#131)', async () => {
     const logDir = tempLogDir()
-    // The writer's size grammar treats a bare number as megabytes, so test
-    // sizes need a unit. Rotation is synchronous now (append → check → shift →
-    // reopen), and the settle wait is kept so a rotation mid-burst has the same
-    // chance to land as it did under the previous asynchronous roll.
+    // The writer's size grammar reads a bare number as megabytes, so test sizes need a unit.
     await initOperationalLog({ logDir, isPackaged: true, size: '2k', count: 2 })
     const contexts = ['worker', 'sidecar', 'renderer', 'main'] as const
     for (let i = 0; i < 120; i += 1) {
@@ -208,7 +203,6 @@ describe('Operational log main sink (JSON-lines writer, slice 1)', () => {
     await new Promise(resolve => setTimeout(resolve, 500))
     closeOperationalLog()
     const files = readdirSync(logDir).filter(f => f.startsWith('operational'))
-    // Rotation fired (more than the active file) but the quota holds.
     expect(files.length).toBeGreaterThan(1)
     expect(files.length).toBeLessThanOrEqual(3)
     const lines = readLines(logDir)
@@ -222,8 +216,7 @@ describe('Operational log main sink (JSON-lines writer, slice 1)', () => {
       expect(typeof parsed['time']).toBe('string')
       events.add(String(parsed['event']))
     }
-    // No truncation: every surviving line is complete JSON — and rotation
-    // kept the newest generations (early events rotated out, late ones kept).
+    // Every surviving line is complete JSON, and rotation kept the newest events.
     expect(events.has('event.119')).toBe(true)
   })
 })
@@ -251,14 +244,13 @@ describe('sanitizeOperationalRecord closed-vocabulary dimensions (#148 Wave 9 Sl
   })
 
   it('drops a value outside the set, including near-misses and wrong-set members', () => {
-    // No trim, no case-fold, no cap-then-keep: `' success '` is as foreign as
-    // a prompt, because the set is the entire allowlist.
+    // No trim and no case-fold: `' success '` is as foreign as a prompt.
     for (const value of ['SUCCESS', ' success ', 'success ', 'succeeded', '', ' pending ', 'timeout ']) {
       expect(clean({ outcome: value })).not.toHaveProperty('outcome')
     }
     // `pending` is a `ProbeStatus` but never a settled `ProbeResult['status']`.
     expect(clean({ status: 'pending' })).not.toHaveProperty('status')
-    // A member of one set is not a member of another: the sets are per field.
+    // The sets are per field.
     expect(clean({ outcome: 'timeout' })).not.toHaveProperty('outcome')
     expect(clean({ status: 'success' })).not.toHaveProperty('status')
     expect(clean({ reason: 'abort' })).not.toHaveProperty('reason')
@@ -268,7 +260,6 @@ describe('sanitizeOperationalRecord closed-vocabulary dimensions (#148 Wave 9 Sl
   it('drops non-string dimension values without coercing them', () => {
     const hostile: unknown[] = [1, 0, -1, Number.NaN, true, false, null, undefined, {}, [], ['ready'], new Date(0)]
     for (const value of hostile) {
-      // Not `String(value)`-ed, not counted: only context + event survive.
       expect(clean({ outcome: value, status: value, reason: value })).toEqual({
         context: 'main',
         event: 'scan.duration',
@@ -303,9 +294,8 @@ describe('sanitizeOperationalRecord closed-vocabulary dimensions (#148 Wave 9 Sl
   })
 
   it('keeps hex span ids only, and drops anything that is not one (A7 span record)', () => {
-    // Effect mints these with `Encoding.randomHex`: 32 / 16 lower-case hex chars.
-    // Deliberately NOT the free-form string rules — trim + cap would accept a
-    // prompt under `traceId`, so the pattern is the whole allowlist.
+    // Effect mints 32 and 16 lower-case hex chars. The free-form string rules would accept a prompt
+    // here, so the pattern is the whole allowlist.
     expect(clean({ traceId: 'a'.repeat(32), spanId: '0f'.repeat(8), parentSpanId: 'deadbeef' })).toEqual({
       context: 'main',
       event: 'scan.duration',
@@ -313,8 +303,7 @@ describe('sanitizeOperationalRecord closed-vocabulary dimensions (#148 Wave 9 Sl
       spanId: '0f'.repeat(8),
       parentSpanId: 'deadbeef',
     })
-    // Short hex is KEPT (an external span's opaque id need not be 8-char
-    // granular); anything that is not lower-case hex of at most 64 chars is not.
+    // Short hex is kept: an external span's id can be shorter.
     expect(clean({ traceId: 'abc' })).toMatchObject({ traceId: 'abc' })
     for (const value of [
       'A'.repeat(32),
@@ -331,9 +320,7 @@ describe('sanitizeOperationalRecord closed-vocabulary dimensions (#148 Wave 9 Sl
   })
 
   it('leaves `kind` a free-form allowlisted string (capped, not enumerated)', () => {
-    // Deliberate: `kind` is allowlisted by name today, so it keeps the string
-    // rules (trim + 200-char cap, no basename rewrite) instead of joining the
-    // closed vocabulary. Pinned here so the decision cannot drift silently.
+    // `kind` keeps the free-form string rules on purpose instead of joining the closed vocabulary.
     expect(clean({ kind: 'claude' })).toMatchObject({ kind: 'claude' })
     expect(clean({ kind: '  opencode  ' })).toMatchObject({ kind: 'opencode' })
     expect(String(clean({ kind: 'y'.repeat(500) })['kind'])).toHaveLength(200)

@@ -1,6 +1,6 @@
 type ShortcutEvent = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>
 
-/** Mod+J toggles the drawer; the terminal itself never receives it, so it cannot send a line feed to the shell. */
+/** The terminal must never receive Mod+J, which would send a line feed to the shell. */
 export function isTerminalDrawerShortcut(event: ShortcutEvent, isMac: boolean): boolean {
   const modifier = isMac ? event.metaKey : event.ctrlKey
   return modifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j'
@@ -8,11 +8,7 @@ export function isTerminalDrawerShortcut(event: ShortcutEvent, isMac: boolean): 
 
 export type TerminalAction = 'split' | 'splitVertical' | 'new'
 
-/**
- * Drawer actions while a terminal has focus. macOS uses ⌘D, ⌘⇧D and ⌘N. Elsewhere Ctrl+D and Ctrl+N
- * belong to the shell (end of input, next history entry), so the bindings add Shift: Ctrl+Shift+D,
- * Ctrl+Shift+E and Ctrl+Shift+N.
- */
+/** Off macOS, Ctrl+D and Ctrl+N belong to the shell (end of input, next history entry), so the bindings add Shift. */
 export function terminalActionShortcut(event: ShortcutEvent, isMac: boolean): TerminalAction | null {
   if (event.altKey) return null
   const key = event.key.toLowerCase()
@@ -41,14 +37,14 @@ export function terminalShortcutLabel(action: TerminalAction | 'toggle', isMac: 
   return isMac ? labels.mac : labels.other
 }
 
-/** True when the event target sits inside a terminal surface, where the shell owns plain shortcuts. */
+/** Inside a terminal the shell owns plain shortcuts. */
 export function isTerminalFocusTarget(target: unknown): boolean {
   if (!target || typeof target !== 'object' || !('closest' in target)) return false
   const element = target as { readonly closest?: (selector: string) => unknown }
   return typeof element.closest === 'function' && Boolean(element.closest('[data-terminal-owner]'))
 }
 
-/** True when focus is in a text field that is not the terminal, so the shortcut must not steal it. */
+/** The shortcut must not steal keys from other text fields. */
 export function isTextEntryOutsideTerminal(target: unknown): boolean {
   if (!target || typeof target !== 'object' || !('tagName' in target)) return false
   const element = target as Partial<HTMLElement> & { readonly tagName: string }

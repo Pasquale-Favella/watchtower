@@ -4,14 +4,10 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
 export interface HarnessLaunchersOptions {
-  /** Resolver for `antigravity` instances. Without one they report that Antigravity is unavailable. */
+  /** Without one, Antigravity instances report unavailable. */
   readonly antigravity?: HarnessLaunchers['Service']['antigravity']
 }
 
-/**
- * The main process's launch resolvers (ADR 0049): `acp-registry` instances launch through the ACP Registry
- * (their prepare receipt, or the local command); `antigravity` is supplied by the caller.
- */
 export const harnessLaunchersLayer = (
   options: HarnessLaunchersOptions = {},
 ): Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher> =>

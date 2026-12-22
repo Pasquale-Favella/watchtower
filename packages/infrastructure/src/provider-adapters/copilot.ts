@@ -1,102 +1,8 @@
-// =============================================================================
-// copilot.ts — Copilot provider (multi-source)
-// =============================================================================
-//
-// WHAT CHANGED:
-//   The base provider only reads Copilot's JSONL session-state files from
-//   ~/.copilot/session-state/, which only log output tokens. Input tokens,
-//   cache-read tokens, and cache-creation tokens are never written there, so
-//   Copilot costs were underreported by 60-80%.
-//
-//   This modified version adds VS Code sources that can carry fuller token
-//   data: the OTel SQLite store (agent-traces.db), VS Code core chatSessions
-//   journals, and legacy extension transcripts. OTel and chatSessions contain
-//   input/output token breakdowns for Copilot Chat users; legacy JSONL remains
-//   a fallback when richer sources are absent.
-//
-//   It also adds the Copilot CLI's OWN store, session-store.db, whose
-//   `assistant_usage_events` table records one row per API REQUEST. That is the
-//   only place a CLI session's per-request input / cache-read / cache-write
-//   split exists; the `session.shutdown` rollup in events.jsonl reports the
-//   same tokens lumped per model.
-//
-// HOW TO ENABLE THE OTEL SQLITE STORE:
-//   TWO settings must both be enabled in VS Code settings.json:
-//
-//     {
-//       "github.copilot.chat.otel.enabled": true,
-//       "github.copilot.chat.otel.dbSpanExporter.enabled": true
-//     }
-//
-//   The first enables the OTel pipeline; the second (defaults to false) enables
-//   the SQLite span exporter that actually writes agent-traces.db.
-//   After changing these settings, restart VS Code — the extension watches for
-//   these changes and requires a reload to take effect.
-//
-//   Or set the environment variable before launching VS Code:
-//
-//     export COPILOT_OTEL_ENABLED=true
-//
-//   The DB file is created in VS Code's global storage directory:
-//     ~/Library/Application Support/Code/User/globalStorage/github.copilot-chat/agent-traces.db
-//
-// ENVIRONMENT VARIABLES:
-//   WATCHTOWER_COPILOT_OTEL_DB    — Override the agent-traces.db path
-//   WATCHTOWER_COPILOT_DISABLE_OTEL=1 — Skip OTel entirely, use only JSONL
-//   WATCHTOWER_COPILOT_WS_STORAGE_DIR — Override VS Code workspaceStorage
-//   WATCHTOWER_COPILOT_GLOBAL_STORAGE_DIR — Override VS Code globalStorage
-//   WATCHTOWER_COPILOT_JETBRAINS_DIR — Override the JetBrains github-copilot root
-//   WATCHTOWER_COPILOT_SESSION_STORE_DB — Override the CLI session-store.db path
-//
-// ARCHITECTURE:
-//   discoverSessionsEffect() returns the CLI session-store source FIRST, then OTel
-//   sessions and legacy JSONL sessions. Order is load-bearing: the scan parses
-//   a provider's sources in the order discovery returned them (parser.ts
-//   `for (const source of sources)` → `changedSources` → the parse loop), and
-//   the store must be parsed before any `events.jsonl` source so it can record
-//   which (session, model) pairs it covers — and how many tokens it covers —
-//   before the shutdown rollup subtracts them. Discovery also finishes before the
-//   first parser is created, so the set of sessions that HAVE a local
-//   `events.jsonl` is already complete when the store parser runs; that set
-//   decides which rows may own their output (see the OUTPUT OWNERSHIP block in
-//   createSessionStoreParser). When OTel is present, VS Code core chatSessions
-//   are skipped because they mirror the same Copilot turns under different IDs.
-//   A core chat session saved by VS Code before 1.109 is read as ONE flat JSON
-//   document beside the newer delta journals, and a chat session whose id the
-//   store already bills (the agent host writes both) is left out.
-//
-// LIMITATIONS (session-store):
-//   - The rollup is RECONCILED per leg interval, never suppressed whole. Rows
-//     are authoritative per request, and what a leg claims BEYOND the rows of
-//     its own interval is served once as a residual at the leg's own instant.
-//     That interval starts at the leg's last successful in-session compaction
-//     rather than at the previous leg: the CLI resets its counters at a
-//     compaction, so the leg never claimed the pre-compaction conversation and
-//     subtracting it would cancel usage the rollup does not describe. The only
-//     direction left is under-reporting, when a store snapshot sits behind its
-//     journal with no local signal — never invented spend.
-//   - A resumed session writes one rollup per leg, each carrying CUMULATIVE
-//     counters, so each leg serves as `cumulative - previous cumulative` under
-//     its own key (`:1`, `:2`, …). A total below its predecessor is a fresh
-//     accounting epoch (an older per-leg CLI, or the reset a compaction causes)
-//     and is taken at face value instead of being clamped away.
-//   - A row of a session that DOES have a local `events.jsonl` yields no output:
-//     the per-turn `assistant.message` owns it. When the journal records no
-//     per-turn output at all (CLI 1.0.8x / the VS Code agent host, or an ACP host
-//     killed before it can shut down), that hand-off has nobody to take it, so
-//     each such row serves its output as its own call
-//     (`copilot:<session>:store-output:<row>`) and the rollup subtracts it as
-//     covered. Rows of sessions with NO local journal keep `output_tokens` on
-//     the row itself — nothing else on this machine can ever report them.
-//
-// LIMITATIONS:
-//   - The OTel DB only contains Copilot Chat and Agent mode spans. Inline
-//     completions (ghost text) and Agent Host spans are NOT yet written to
-//     this DB (see https://github.com/microsoft/vscode/issues/315901).
-//   - The DB schema is inferred from the official OTel GenAI semantic
-//     conventions and the Copilot Budget extension's approach. If VS Code
-//     changes the schema, this parser will need updating.
-// =============================================================================
+// The store and the CLI journal (events.jsonl) describe the same requests, so usage is reconciled between them and
+// any error must under-report, never invent spend.
+// VS Code writes agent-traces.db only with `github.copilot.chat.otel.enabled` and
+// `github.copilot.chat.otel.dbSpanExporter.enabled`. It holds chat and agent spans, no inline completions:
+// https://github.com/microsoft/vscode/issues/315901
 
 import type { DateRange } from '@watchtower/core/domain/observations/types'
 import type { ScanPricing } from '@watchtower/core/domain/pricing/scan-pricing'
@@ -141,27 +47,16 @@ function copilotParser(parseStream: NonNullable<SessionParser['parseStream']>): 
 
 const estimateTokens = (text: string) => estimateTokensFromChars(text.length)
 
-// ---------------------------------------------------------------------------
-// Copilot AI credits
-// ---------------------------------------------------------------------------
-//
-// GitHub bills Copilot usage in AI credits: 1e9 nano-AIU = 1 credit = $0.01
-// ("Usage-based billing for individuals"). This is the same conversion the
-// reference implementation uses, and it is the only way a request whose tokens
-// are not all recorded locally can still be priced exactly: the bill covers the
-// whole request, subagents included.
+// GitHub bills in AI credits: 1e9 nano-AIU = 1 credit = $0.01. The bill covers the whole request, subagents
+// included.
 
 const NANO_AIU_PER_CREDIT = 1e9
 const AI_CREDIT_USD = 0.01
 
-/** USD for a nano-AIU figure GitHub reported for one request. */
 function nanoAiuToUsd(nanoAiu: number): number {
   return (nanoAiu / NANO_AIU_PER_CREDIT) * AI_CREDIT_USD
 }
 
-// ---------------------------------------------------------------------------
-// Model display names (unchanged from original)
-// ---------------------------------------------------------------------------
 const modelDisplayNames: Record<string, string> = {
   'gpt-4.1-nano': 'GPT-4.1 Nano',
   'gpt-4.1-mini': 'GPT-4.1 Mini',
@@ -176,11 +71,8 @@ const modelDisplayNames: Record<string, string> = {
   'copilot-anthropic-auto': 'Copilot (Anthropic auto)',
 }
 
-// ---------------------------------------------------------------------------
-// Tool name normalisation (unchanged from original, plus OTel tool names)
-// ---------------------------------------------------------------------------
 const toolNameMap: Record<string, string> = {
-  // JSONL session-state tool names
+  // JSONL session-state
   bash: 'Bash',
   skill: 'Skill',
   read_file: 'Read',
@@ -190,7 +82,7 @@ const toolNameMap: Record<string, string> = {
   github_repo: 'GitHub',
   web_search: 'WebSearch',
   run_in_terminal: 'Shell',
-  // JetBrains Copilot agent tool names (snake_case)
+  // JetBrains agent
   insert_edit_into_file: 'Edit',
   create_file: 'Edit',
   get_errors: 'Diagnostics',
@@ -199,7 +91,7 @@ const toolNameMap: Record<string, string> = {
   semantic_search: 'Search',
   list_dir: 'Search',
   fetch_webpage: 'Web',
-  // OTel execute_tool span names from Copilot Chat:
+  // OTel execute_tool spans
   readFile: 'Read',
   writeFile: 'Edit',
   editFile: 'Edit',
@@ -216,18 +108,10 @@ const toolNameMap: Record<string, string> = {
   fetchWebpage: 'Web',
 }
 
-/**
- * Normalise a raw tool name to its display form.
- * - Known tools are mapped via toolNameMap.
- * - MCP tools (containing both '-' and '_') are formatted as
- *   mcp__server_name__tool_name.
- * - Everything else is returned unchanged.
- */
 function normalizeTool(rawTool: string): string {
   const mapped = toolNameMap[rawTool]
   if (mapped) return mapped
-  // MCP tool names follow the pattern: server-name-tool_operand
-  // e.g. github-mcp-server-list_issues → mcp__github_mcp_server__list_issues
+  // github-mcp-server-list_issues -> mcp__github_mcp_server__list_issues
   const dashIdx = rawTool.lastIndexOf('-')
   if (dashIdx > 0 && rawTool.includes('_')) {
     const server = rawTool.slice(0, dashIdx).replace(/-/g, '_')
@@ -239,8 +123,6 @@ function normalizeTool(rawTool: string): string {
 
 const modelDisplayEntries = Object.entries(modelDisplayNames).sort((a, b) => b[0].length - a[0].length)
 
-// Tool names that represent shell/bash execution. When the AI calls one of
-// these, we extract the `arguments.command` string into bashCommands[].
 const BASH_TOOL_NAMES = new Set(['bash', 'run_in_terminal', 'runInTerminal', 'runCommand'])
 
 type CopilotJsonlEvent = {
@@ -270,16 +152,8 @@ const decodeCopilotRecord = Schema.decodeUnknownResult(copilotRecordSchema)
 const decodeCopilotArray = Schema.decodeUnknownResult(copilotArraySchema)
 const decodeCopilotFinite = Schema.decodeUnknownResult(copilotFiniteSchema)
 
-// ---------------------------------------------------------------------------
-// Types for OTel span rows from agent-traces.db
-// ---------------------------------------------------------------------------
+// Attributes are stored either as a JSON blob or as separate columns.
 
-// The OTel SQLite store schema uses a spans table where attributes are stored
-// either as a JSON blob or as individual columns. We handle both patterns.
-// The Copilot Budget extension reads from this same DB and uses per-span
-// token counts, confirming this schema is stable enough to depend on.
-
-// Parsed attribute bag from a span
 interface SpanAttributes {
   'gen_ai.operation.name'?: string
   'gen_ai.response.model'?: string
@@ -340,19 +214,8 @@ const decodeOtelTraceSpanRow = Schema.decodeUnknownResult(otelTraceSpanRowSchema
 const decodeSpanAttributeRow = Schema.decodeUnknownResult(spanAttributeRowSchema)
 const decodeOtelCallUsage = Schema.decodeUnknownResult(otelCallUsageSchema)
 
-// ---------------------------------------------------------------------------
-// Types for session-store.db rows (Copilot CLI)
-// ---------------------------------------------------------------------------
-//
-// One `assistant_usage_events` row is one API REQUEST. `input_tokens` is
-// cache-INCLUSIVE (uncached input + cache_read + cache_write), the same
-// convention the `session.shutdown` rollup in events.jsonl uses — see the
-// ShutdownModelUsage doc and the subtraction in the store parser.
-//
-// Only the columns this parser prices are listed; the store carries many more
-// (durations, TTFT, finish_reason, token_details_json) that have no field in
-// ParsedProviderCall. Every column is nullable in the file, so every field here
-// is read defensively and NULL is treated as 0.
+// One row is one API request. `input_tokens` includes cache reads and writes. Every column is nullable; NULL counts
+// as 0.
 
 const sessionStoreUsageRowSchema = Schema.Struct({
   id: Schema.Finite,
@@ -373,22 +236,11 @@ const sessionStoreUsageRowSchema = Schema.Struct({
   cwd_type: Schema.optional(textOrNullTypeSchema),
   repository: nullableSqliteTextBlobSchema,
   repository_type: Schema.optional(textOrNullTypeSchema),
-  // Billing metadata. Only newer CLIs write it, so the SELECT ladder in
-  // querySessionStoreRows drops the column for a store that predates it and the
-  // row then prices from its tokens, exactly as before.
+  // Only newer CLIs write it; without it the row is priced from its tokens.
   total_nano_aiu: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 type SessionStoreUsageRow = Schema.Schema.Type<typeof sessionStoreUsageRowSchema>
 const decodeSessionStoreUsageRow = Schema.decodeUnknownResult(sessionStoreUsageRowSchema)
-
-// ---------------------------------------------------------------------------
-// Paths
-// ---------------------------------------------------------------------------
-//
-// Every seam below takes the AppPaths snapshot as ONE optional trailing
-// `paths` argument (`env.ts` seam convention). The snapshot REPORTS: each
-// reader keeps its own `??` / truthy / `isAbsolute` chain, so a `null` from
-// the snapshot produces exactly what `process.env[...] === undefined` did.
 
 export function getCopilotSessionStateDir(override: string | undefined, paths: AppPaths): string {
   return (
@@ -398,36 +250,7 @@ export function getCopilotSessionStateDir(override: string | undefined, paths: A
   )
 }
 
-/**
- * Locate the Copilot CLI's `session-store.db`.
- *
- * The CLI writes one `assistant_usage_events` row per API request here. It is
- * the ONLY place a CLI session's per-request input / cache-read / cache-write
- * split exists — `events.jsonl` reports the same tokens lumped per model in its
- * `session.shutdown` rollup, and one store spans every project, so its
- * `sessions.cwd` / `sessions.repository` are what attribute a row to a project.
- *
- * The store sits BESIDE `session-state/`, so the path is derived from the
- * already-registered `WATCHTOWER_COPILOT_SESSION_STATE_DIR` seam rather than
- * from a second, independent `homedir()` read: one override then moves the
- * whole CLI root, which is what a test or an embedder pointing the app at a
- * copied `~/.copilot` actually means. With nothing overridden the default is
- * still `~/.copilot/session-store.db`.
- *
- * `WATCHTOWER_COPILOT_SESSION_STORE_DB` is the eventual dedicated override, to
- * match `WATCHTOWER_COPILOT_OTEL_DB`. It is NOT yet registered in
- * `PROVIDER_ENV_KEYS` (src/infrastructure/config/environment.ts) — the single place a provider env var
- * is registered and the only thing `overrideFor` is typed against — so this
- * reader cannot resolve it yet. Registering the key there (alphabetically,
- * after `WATCHTOWER_COPILOT_SESSION_STATE_DIR`) and prepending
- * `overrideFor(paths, 'WATCHTOWER_COPILOT_SESSION_STORE_DB')` is the follow-up;
- * the exported helper's existsSync gate is unchanged either way. Discovery
- * checks this candidate with Effect-native stat.
- *
- * Returns null when the file is absent — the case on every machine that has
- * never run the Copilot CLI, and the case that must leave every other Copilot
- * source byte-for-byte unchanged.
- */
+/** The only per-request input and cache split for CLI sessions. Null on machines that never ran the Copilot CLI. */
 export function getCopilotSessionStoreDbPath(sessionStateDir: string | undefined, paths: AppPaths): string | null {
   const candidate = getCopilotSessionStoreDbCandidate(sessionStateDir, paths)
   return existsSync(candidate) ? candidate : null
@@ -435,29 +258,18 @@ export function getCopilotSessionStoreDbPath(sessionStateDir: string | undefined
 
 function getCopilotSessionStoreDbCandidate(sessionStateDir: string | undefined, paths: AppPaths): string {
   const override = overrideFor(paths, 'WATCHTOWER_COPILOT_SESSION_STORE_DB')
-  // The store sits beside `session-state/` in the CLI home, so the registered
-  // session-state override doubles as a way to move the whole CLI root. The
-  // dedicated override wins when set, for pointing at a relocated store alone.
+  // The store sits beside `session-state/`, so that override moves both.
   const candidate = override
     ? join(override, 'session-store.db')
     : join(dirname(getCopilotSessionStateDir(sessionStateDir, paths)), 'session-store.db')
   return candidate
 }
 
-/**
- * Locate the agent-traces.db file.
- *
- * Priority:
- *   1. WATCHTOWER_COPILOT_OTEL_DB env var
- *   2. Platform-specific default VS Code global storage path
- *   3. VSCodium variant paths
- */
 export function getAgentTracesDbPath(paths: AppPaths): string | null {
   return getAgentTracesDbCandidates(paths).find(candidate => existsSync(candidate)) ?? null
 }
 
 function getAgentTracesDbCandidates(paths: AppPaths): string[] {
-  // Allow explicit override
   const envOverride = overrideFor(paths, 'WATCHTOWER_COPILOT_OTEL_DB')
   if (envOverride) {
     return [envOverride]
@@ -468,7 +280,6 @@ function getAgentTracesDbCandidates(paths: AppPaths): string[] {
 
   const p = platform()
   if (p === 'darwin') {
-    // macOS: VS Code, VS Code Insiders, VSCodium
     candidates.push(
       join(
         home,
@@ -502,14 +313,12 @@ function getAgentTracesDbCandidates(paths: AppPaths): string[] {
       ),
     )
   } else if (p === 'linux') {
-    // Linux: VS Code, VS Code Insiders, VSCodium
     candidates.push(
       join(home, '.config', 'Code', 'User', 'globalStorage', 'github.copilot-chat', 'agent-traces.db'),
       join(home, '.config', 'Code - Insiders', 'User', 'globalStorage', 'github.copilot-chat', 'agent-traces.db'),
       join(home, '.config', 'VSCodium', 'User', 'globalStorage', 'github.copilot-chat', 'agent-traces.db'),
     )
   } else if (p === 'win32') {
-    // Windows
     const appdata = platformFor(paths).appData ?? join(home, 'AppData', 'Roaming')
     candidates.push(
       join(appdata, 'Code', 'User', 'globalStorage', 'github.copilot-chat', 'agent-traces.db'),
@@ -522,31 +331,15 @@ function getAgentTracesDbCandidates(paths: AppPaths): string[] {
 }
 
 /**
- * Locate the GitHub Copilot config root used by the JetBrains IDE plugin
- * (IntelliJ IDEA, PyCharm, RubyMine, …). The JetBrains Copilot agent persists
- * chat/agent sessions here — a location none of the VS Code or CLI sources
- * touch, so this is the only way JetBrains-driven Copilot usage becomes
- * visible to the app.
- *
- * The path mirrors the plugin's own `getXdgConfigPath` logic (observed in the
- * bundled copilot-agent language server):
- *   - $XDG_CONFIG_HOME/github-copilot (when set to an absolute path)
- *   - macOS / Linux: ~/.config/github-copilot
- *   - Windows:       %USERPROFILE%\AppData\Local\github-copilot
- *
- * Under this root, each IDE has its own subdir (e.g. `iu` for IntelliJ IDEA
- * Ultimate, `intellij` for the community edition) containing
- * chat-agent-sessions/, chat-sessions/, and chat-edit-sessions/.
+ * Same rules as the plugin's own `getXdgConfigPath`: an absolute $XDG_CONFIG_HOME, else ~/.config, or AppData\Local
+ * on Windows. Each IDE has its own folder below.
  */
 export function getJetBrainsCopilotRoot(override: string | undefined, paths: AppPaths): string {
   const envOverride = override ?? overrideFor(paths, 'WATCHTOWER_COPILOT_JETBRAINS_DIR')
   if (envOverride) return envOverride
 
   const { xdgConfigHome: xdg, localAppData } = platformFor(paths)
-  // Reader-side asymmetry the snapshot must not resolve: an EMPTY or RELATIVE
-  // XDG_CONFIG_HOME is rejected here (`if (xdg && isAbsolute(xdg))`) and falls
-  // through to the platform default, while the plain `??` readers would join
-  // into a relative path. `null` ("unset") and `''` both fail this test.
+  // An empty or relative XDG_CONFIG_HOME falls through to the platform default.
   if (xdg && (posix.isAbsolute(xdg) || win32.isAbsolute(xdg))) {
     return join(xdg, 'github-copilot')
   }
@@ -559,26 +352,16 @@ export function getJetBrainsCopilotRoot(override: string | undefined, paths: App
   return join(homedir(), '.config', 'github-copilot')
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function parseCwd(yaml: string): string | null {
   const match = yaml.match(/^cwd:\s*(.+)$/m)
   if (!match?.[1]) return null
   let raw = match[1].trim()
-  // Strip inline YAML comments (# preceded by optional whitespace)
   raw = raw.replace(/\s*#.*$/, '')
-  // Strip surrounding single/double quotes
   raw = raw.replace(/^['"]|['"]$/g, '').trim()
   return raw || null
 }
 
-/**
- * Load span attributes from the span_attributes table (key-value pairs).
- * This handles the modern VS Code Copilot Chat schema where attributes
- * are stored as separate key-value rows rather than a JSON blob.
- */
+/** Current VS Code stores attributes as key-value rows, not as a JSON blob. */
 const loadSpanAttributesFromTable = Effect.fnUntraced(function* (
   db: SqliteDatabase,
   spanId: string,
@@ -621,15 +404,10 @@ const loadSpanAttributesFromTable = Effect.fnUntraced(function* (
   return attrs
 })
 
-/**
- * Convert nanosecond or millisecond epoch to ISO timestamp.
- * The OTel spec uses nanoseconds, but some implementations use milliseconds.
- */
+/** OTel specifies nanoseconds, but some implementations write milliseconds. */
 function epochToISO(epoch: number): string {
-  // Guard malformed rows: new Date(NaN).toISOString() throws. Fall back to the
-  // epoch (1970) so a bad timestamp is excluded from period totals, not crashing.
+  // new Date(NaN).toISOString() throws; the 1970 fallback keeps a bad row out of period totals.
   if (!Number.isFinite(epoch) || epoch <= 0) return new Date(0).toISOString()
-  // If the value looks like nanoseconds (> 1e15), convert to ms
   const ms = epoch > 1e15 ? Math.floor(epoch / 1e6) : epoch > 1e12 ? epoch : epoch * 1000
   return new Date(ms).toISOString()
 }
@@ -778,11 +556,8 @@ function readString(raw: unknown): string {
 }
 
 /**
- * Sum one agent-mode request's `modelTotals` into its token breakdown.
- *
- * `inputTokens` includes the cached part when the figure comes from the Copilot
- * engine and excludes it when it comes from the Claude SDK; an input below the
- * cached count can only be the latter, so it is kept as-is.
+ * `inputTokens` includes cached tokens from the Copilot engine but not from the Claude SDK. An input below the
+ * cached count can only be the latter.
  */
 function chatSessionModelTotals(
   raw: unknown,
@@ -805,7 +580,7 @@ function chatSessionModelTotals(
   return { inputTokens: input >= cached ? input - cached : input, cacheReadTokens: cached, outputTokens: output }
 }
 
-/** `copilotCredits` (credits) as nano-AIU, the unit the pricing helper takes. */
+/** `copilotCredits` as nano-AIU, the unit the pricing helper takes. */
 function chatSessionNanoAiu(raw: unknown): number | undefined {
   return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.round(raw * NANO_AIU_PER_CREDIT) : undefined
 }
@@ -916,12 +691,6 @@ function modelFromChatSessionRequest(
   return 'unknown'
 }
 
-/**
- * Extract the user prompt text from a VS Code chatSession request record.
- * The prompt lives in `request.message.text` (fallback: concatenation of
- * `request.message.parts[].text`). Returns an empty string when neither
- * field is present, so callers can rely on the shape.
- */
 function extractChatSessionUserMessage(rawReq: Record<string, unknown>): string {
   const message = rawReq['message']
   const decodedMessage = decodeCopilotRecord(message)
@@ -983,13 +752,6 @@ function extractChatSessionTools(metadata: Record<string, unknown>): string[] {
   return [...names]
 }
 
-/**
- * Extract a shell command string from an OTel execute_tool span's
- * `gen_ai.tool.call.arguments` attribute. The attribute is a JSON-encoded
- * argument object (e.g. `{"command":"ls -la"}`); we pull out the `command`
- * field. Returns null when the attribute is absent or doesn't carry a command,
- * so callers can skip shell-command extraction cleanly.
- */
 function parseToolCommand(raw: unknown): string | null {
   if (typeof raw !== 'string' || !raw.trim()) return null
   try {
@@ -1001,8 +763,7 @@ function parseToolCommand(raw: unknown): string | null {
   }
 }
 
-// Shell control-flow keywords. These lead a statement but are not commands, so
-// they must never be reported as bash commands.
+// They lead a statement but are not commands.
 const OTEL_SHELL_KEYWORDS = new Set([
   'if',
   'then',
@@ -1024,27 +785,13 @@ const OTEL_SHELL_KEYWORDS = new Set([
 ])
 
 /**
- * Normalise an OTEL shell command before command-name extraction.
- *
- * Unlike the Copilot CLI / VS Code JSONL logs — which record a single command
- * per tool call (e.g. `cd x && python3 y`) — the OTEL store records the FULL
- * multi-line script the agent ran (heredocs, for/if blocks, newline-separated
- * statements). The shared extractBashCommands helper only splits on `;`/`&&`/`|`
- * and has no concept of shell keywords, so those scripts leak control-flow words
- * (`for`, `do`, `if`, `then`, …) and collapse newline-separated statements.
- *
- * Normalising here — rather than in the shared helper — keeps every other
- * provider's behaviour unchanged. We (1) turn newlines into `;` so each
- * statement is its own segment, then (2) drop shell control-flow keywords.
+ * OTel records the whole script, while the shared helper expects one command line. Newlines become `;` and
+ * control-flow keywords are dropped here, so other providers are not affected.
  */
 function extractOtelBashCommands(command: string): string[] {
   const normalized = command.replace(/\r?\n/g, '; ')
   return extractBashCommands(normalized).filter(c => !OTEL_SHELL_KEYWORDS.has(c))
 }
-
-// ---------------------------------------------------------------------------
-// Helpers for JSONL / transcript parsing
-// ---------------------------------------------------------------------------
 
 function decodeCopilotJsonlEvent(line: string): CopilotJsonlEvent | undefined {
   const decodedJson = decodeCopilotJson(line)
@@ -1127,35 +874,18 @@ function extractCopilotJsonlToolFacts(rawRequests: unknown): CopilotJsonlToolFac
   return facts
 }
 
-/**
- * Infer the model bucket for a VS Code transcript file by counting the
- * toolCallId prefixes across all assistant messages:
- *   call_*           → OpenAI
- *   tooluse_* / toolu_*  → Anthropic
- * The dominant prefix determines the model for the whole session.
- * Returns '' if no toolCallIds are present.
- */
+/** Tool call ids reveal the vendor: `call_*` is OpenAI, `tooluse_*` and `toolu_*` are Anthropic. */
 function inferTranscriptModel(openaiCount: number, anthropicCount: number): string {
   if (openaiCount === 0 && anthropicCount === 0) return ''
   return openaiCount >= anthropicCount ? 'copilot-openai-auto' : 'copilot-anthropic-auto'
 }
 
-// ---------------------------------------------------------------------------
-// JSONL parser (handles both regular session-state events and VS Code
-// transcript format via session.start { producer: 'copilot-agent' })
-// ---------------------------------------------------------------------------
-
 /**
- * @param storeRows what the session-store parser has already described, one
- * record per row, per `${sessionId}\n${model}`. The `session.shutdown` handler
- * subtracts the rows of its own interval from each leg (see the residual), and
- * hands a withheld row's output its own call when the journal recorded none.
- * OTel / chatSessions / JetBrains / transcript sources never consult it: they
- * describe different tools' sessions, which the store does not record.
- * @param localSessionIds sessions that have a local `events.jsonl`; only their
- * rows sit with output withheld, so only they can have output to hand over.
- * @param agentHostUsageSessions sessions this pass has seen billed usage for; the
- * chat-session parser leaves such a session out rather than counting it twice.
+ * @param storeRows rows already described by the session store, keyed `${sessionId}\n${model}`, to subtract from
+ * the shutdown rollups.
+ * @param localSessionIds sessions with a local `events.jsonl`; only their store rows have output withheld.
+ * @param agentHostUsageSessions filled with sessions that have billed usage, so the chat-session parser leaves them
+ * out.
  */
 function createJsonlParser(
   source: SessionSource,
@@ -1170,13 +900,11 @@ function createJsonlParser(
   const workingDirectory = source.workingDirectory
   const shutdownKey = (model: string, legIndex: number) =>
     'copilot:' + sessionId + ':shutdown:' + model + ':' + String(legIndex)
-  // Keyed by the leg's own INSTANT, never its position: a journal discovered
-  // later can contribute a leg that sorts before existing ones, and an index
-  // that shifts would rename a key the cache (and any receiver) already holds.
+  // Keyed by instant, not position: a journal found later can add an earlier leg, and a shifted index would rename
+  // a cached key.
   const residualKey = (model: string, leg: ShutdownLeg) =>
     'copilot:' + sessionId + ':shutdown-residual:' + model + ':' + (leg.timestamp || String(leg.legIndex))
 
-  /** One reconciled rollup leg: what this session should serve for that leg. */
   type RollupCall = {
     model: string
     inputTokens: number
@@ -1184,14 +912,11 @@ function createJsonlParser(
     cacheReadTokens: number
     cacheWriteTokens: number
     reasoningTokens: number
-    // GitHub's own figure for the WHOLE leg, when the rollup carried it. Only a
-    // leg served whole can use it: a residual is a subset of the leg, and no
-    // local source says which share of the bill it is.
+    // GitHub's bill for the whole leg. A residual cannot use it: nothing says which share it represents.
     nanoAiu: number | undefined
     timestamp: string
     deduplicationKey: string
   }
-  /** A rollup leg as the journal wrote it, already reduced to its own delta. */
   type ShutdownLeg = {
     model: string
     legIndex: number
@@ -1203,9 +928,8 @@ function createJsonlParser(
     nanoAiu: number | undefined
     timestamp: string
     timestampMs: number
-    // Stamp of the last SUCCESSFUL in-session compaction before this leg, or
-    // -Infinity. Carried onto the leg because the CLI resets its rollup counters
-    // there, so the leg describes only requests after it.
+    // The CLI resets its rollup counters at a successful compaction, so the leg covers only later requests.
+    // -Infinity when there was none.
     compactedAtMs: number
   }
   type CumulativeUsage = {
@@ -1216,7 +940,7 @@ function createJsonlParser(
     reasoningTokens: number
     nanoAiu: number
   }
-  /** A withheld store row's output, served once the journal recorded none. */
+  /** Output of a store row, served because the journal recorded none. */
   type StoreOutputCandidate = {
     kind: 'store-output'
     deduplicationKey: string
@@ -1260,20 +984,15 @@ function createJsonlParser(
     openaiToolIds: number
     anthropicToolIds: number
     candidates: Candidate[]
-    // One entry per `session.shutdown` leg, in file order. The CLI writes
-    // CUMULATIVE counters per leg, so a leg can only be served as a delta, and
-    // every delta keeps its own key: a resumed session appends legs instead of
-    // rewriting the row already cached under an earlier key.
+    // In file order. Counters are cumulative, so each leg is served as a delta under its own key.
     legs: ShutdownLeg[]
     legCounts: Map<string, number>
     prevShutdown: Map<string, CumulativeUsage>
-    // A model whose counters were unusable in any leg. That leg is reported as
-    // unparsed and no later leg for the model is served: a partial sum of a
-    // cumulative series is not a smaller truth, it is a wrong one.
+    // Models with an unusable counter: no later leg is served either, because a delta of a broken cumulative series
+    // is wrong.
     invalidRollups: Set<string>
     modelOrder: string[]
-    // Whether the CURRENT leg's `assistant.message` events carried output.
-    // Reset at every shutdown, because that is the scope a rollup covers.
+    // Reset at every shutdown: a rollup covers one leg.
     legHasPerTurnOutput: boolean
     lastCompactionMs: number
   }
@@ -1413,9 +1132,7 @@ function createJsonlParser(
               }
 
               const rollup = candidate.value
-              // Nothing left to serve (a complete store, or a leg that only
-              // repeated its predecessor) — no empty $0 call, exactly as a row
-              // with no billable token is skipped.
+              // A complete store or a repeated leg leaves nothing to serve.
               if (
                 rollup.inputTokens === 0 &&
                 rollup.outputTokens === 0 &&
@@ -1426,10 +1143,7 @@ function createJsonlParser(
               )
                 return Result.fail(undefined)
 
-              // GitHub's own figure for the leg prices it exactly (1e9 nano-AIU =
-              // 1 credit = $0.01), subagents included. Absent on a CLI build that
-              // does not bill the rollup, which then prices from its tokens as
-              // before — measured counts either way, never a char estimate.
+              // GitHub's figure is exact. Older CLIs omit it, and the leg is priced from its measured tokens.
               const costUSD =
                 rollup.nanoAiu !== undefined
                   ? nanoAiuToUsd(rollup.nanoAiu)
@@ -1476,15 +1190,10 @@ function createJsonlParser(
     )
 
   /**
-   * Turn the folded legs into the calls this session serves.
-   *
-   * A leg is served WHOLE when the store has no rows for its (session, model):
-   * nothing else describes those tokens. When rows exist they are authoritative
-   * per request, so only what the leg claims BEYOND the rows of its own interval
-   * is served, once, as a residual at the leg's own instant. The interval starts
-   * at the leg's last successful compaction: the CLI reset its counters there,
-   * so that leg never claimed the pre-compaction conversation and subtracting
-   * it would cancel usage the rollup does not describe.
+   * Without store rows a leg is served whole. With rows, only what it claims beyond the rows of its own interval is
+   * served, as one residual.
+   * The interval starts at the last successful compaction, where the CLI reset its counters: subtracting earlier
+   * rows would cancel usage the leg never claimed.
    */
   function appendRollupCandidates(state: FoldState): void {
     for (const model of state.modelOrder) {
@@ -1505,9 +1214,8 @@ function createJsonlParser(
         continue
       }
 
-      // Legs sharing one instant have no interval between them: the strict
-      // (previous, this] rule would hand every row to the first and mint a full
-      // delta for the second, billing the same tokens twice. Coalesce them.
+      // Legs at the same instant have no interval between them: kept apart, the second would bill the same tokens
+      // again.
       const coalesced: ShutdownLeg[] = []
       for (const leg of modelLegs) {
         const last = coalesced[coalesced.length - 1]
@@ -1536,17 +1244,12 @@ function createJsonlParser(
         while (rowIndex < orderedRows.length) {
           const row = orderedRows[rowIndex]
           if (!row || row.timestampMs > leg.timestampMs) break
-          // A labelled compaction row is the summarization request itself. It
-          // commits just BEFORE the compaction stamp, so the anchor would push
-          // it outside the interval while the post-reset rollup still counts it,
-          // serving it twice; the label lets it be subtracted exactly.
+          // A compaction row commits just before the compaction stamp but the rollup still counts it, so it must be
+          // subtracted too.
           if (row.timestampMs > intervalStart || (row.isCompaction && row.timestampMs > previousLegMs)) {
             coveredInput += row.inputTokens
-            // A row whose output was handed to its own call has that output
-            // served already, so it cancels the leg's copy; a row that kept
-            // output on itself cancels with what it served. A row that served 0
-            // and handed over nothing never reported it — the leg's copy is the
-            // only one, so it must not be cancelled.
+            // Subtract only output the row served itself or handed to its own call. If it served none, the leg
+            // holds the only copy.
             coveredOutput += row.outputServedByAlias ? row.rawOutputTokens : row.outputTokens
             coveredCacheRead += row.cacheReadTokens
             coveredCacheWrite += row.cacheWriteTokens
@@ -1578,8 +1281,7 @@ function createJsonlParser(
             cacheReadTokens,
             cacheWriteTokens,
             reasoningTokens,
-            // A residual is a SUBSET of a leg; only a leg served whole keeps
-            // GitHub's exact figure.
+            // GitHub's figure covers the whole leg, not a residual.
             nanoAiu: undefined,
             timestamp: leg.timestamp,
             deduplicationKey: residualKey(model, leg),
@@ -1604,19 +1306,9 @@ function createJsonlParser(
   }
 
   /**
-   * Give a withheld store row's output the only owner it can still have.
-   *
-   * A row of a session that HAS a local `events.jsonl` is emitted with output 0,
-   * because the per-turn call is the better owner: it carries the request's
-   * tools, skills and prompt too, so the ledger can attribute that cost to them.
-   * A CLI build that writes per-turn output nowhere (CLI 1.0.8x / the VS Code
-   * agent host, whose every `assistant.message` is a request with no tokens)
-   * leaves that hand-off with nobody to take it — and so does an ACP host, whose
-   * process is killed on IDE exit, so no `session.shutdown` ever carries it
-   * either. Those rows serve the output as their own call instead: stable key
-   * (`copilot:<session>:store-output:<row>`), the row's input and cache stay on
-   * the row, and the rollup subtracts it as covered, so a session that DOES shut
-   * down is never billed twice for it.
+   * A row with a local journal has output 0, because the per-turn call owns it. Some builds (CLI 1.0.8x, the VS
+   * Code agent host, a killed ACP host) never write that output, so it is served here as its own call and the
+   * rollup subtracts it.
    */
   function appendStoreOutputCandidates(state: FoldState): void {
     if (!localSessionIds.has(sessionId)) return
@@ -1674,14 +1366,7 @@ function createJsonlParser(
       state.userMessageVersion++
       return
     }
-    // An in-session compaction RESETS the CLI's rollup counters, so a leg that
-    // contains one describes only its post-compaction requests. Recognized here,
-    // stamped onto the leg, and used to start that leg's store-row interval at
-    // the compaction instead of at the previous leg — the difference between
-    // subtracting the requests the rollup covers and subtracting the whole
-    // pre-compaction conversation from it.
-    // `compaction_start` is recognized and carries nothing we need: only a
-    // COMPLETE with `success: true` reset anything.
+    // Only a successful compaction resets the rollup counters.
     if (event.type === 'session.compaction_complete') {
       const ms = Date.parse(timestamp)
       if (data['success'] === true && Number.isFinite(ms)) state.lastCompactionMs = ms
@@ -1714,7 +1399,7 @@ function createJsonlParser(
     const rawOutput = data['outputTokens']
     const hasOutputTokenCount = rawOutput !== undefined
     const outputResult = rawOutput === undefined ? Result.succeed(0) : decodeCopilotFinite(rawOutput)
-    // Missing counters still identify model activity; explicit zero does not.
+    // Missing counters still count as model activity; an explicit zero does not.
     if (
       !isTranscript &&
       !modelInvalid &&
@@ -1760,27 +1445,17 @@ function createJsonlParser(
   }
 
   /**
-   * Fold one `session.shutdown` leg into the DELTA it contributes.
-   *
-   * A resumed session appends one rollup per leg, each carrying CUMULATIVE
-   * counters: leg 3 repeats legs 1 and 2. Serving a leg whole would need the
-   * cache to update a call in place, and the cache is append-only by dedup key,
-   * so each leg serves as `cumulative - previous cumulative` under its own key.
-   * A total BELOW its predecessor is a fresh accounting epoch — an older
-   * per-leg CLI, or the counter reset an in-session compaction causes — and is
-   * taken at face value instead of being clamped to nothing, so that usage is
-   * never dropped. `inputTokens` is the monotonic sentinel: it is
-   * cache-inclusive, so any usage at all grows it.
+   * Counters are cumulative and the cache is append-only by key, so each leg serves the difference from the
+   * previous one.
+   * A total below its predecessor means the counters restarted, and is taken at face value. `inputTokens` detects
+   * this because it includes cache, so any usage grows it.
    */
   function foldShutdown(data: Record<string, unknown>, timestamp: string, state: FoldState): void {
     const metrics = decodeCopilotRecord(data['modelMetrics'])
     if (Result.isFailure(metrics)) return
     const shutdownTimestamp = timestamp || timestampToISO(data['sessionStartTime']) || state.lastEventTimestamp
     const shutdownMs = Date.parse(shutdownTimestamp)
-    // A stamp nobody can parse is placed at +Infinity on purpose: every leg
-    // then coalesces into ONE residual that subtracts every row of the pair,
-    // which can only under-report. Problems with no local fix must not invent
-    // spend.
+    // An unreadable stamp becomes +Infinity: the legs merge and subtract every row, which can only under-report.
     const timestampMs = Number.isFinite(shutdownMs) ? shutdownMs : Number.POSITIVE_INFINITY
     for (const [model, rawMetrics] of Object.entries(metrics.success)) {
       if (!model) continue
@@ -1836,13 +1511,10 @@ function createJsonlParser(
       const cacheWriteTokens = delta('cacheWriteTokens')
       const reasoningTokens = delta('reasoningTokens')
       const inputTokens = Math.max(0, delta('inputTokens') - cacheReadTokens - cacheWriteTokens)
-      // Output is only the rollup's to report when NO per-turn event in this leg
-      // carried it (CLI 1.0.8x / the VS Code agent host).
+      // The rollup owns output only when no per-turn event in this leg reported it.
       const outputTokens = state.legHasPerTurnOutput ? 0 : delta('outputTokens')
-      // The bill is a running total too, and it does NOT reset at compaction, so
-      // its delta is taken against the raw predecessor even when the token
-      // counters reset. A figure that went backwards is a restarted bill, and 0
-      // then simply reports nothing for this leg.
+      // The bill does not reset at compaction, so its delta uses the raw predecessor. A lower figure is a restarted
+      // bill.
       const nanoAiu =
         bill === undefined ? undefined : Math.max(0, bill - (prevRaw && bill >= prevRaw.nanoAiu ? prevRaw.nanoAiu : 0))
 
@@ -1886,10 +1558,8 @@ function createChatSessionParser(
     Stream.unwrap(
       Effect.gen(function* () {
         let root: unknown = createReplayObject()
-        // VS Code before 1.109 saved a chat session as ONE flat JSON document;
-        // newer versions save the same session as a delta journal. VS Code keeps
-        // the flat file when it migrates, so both shapes are read and dedupe on the
-        // same `copilot-chatsession:` key.
+        // VS Code before 1.109 saved one flat JSON file and keeps it when it migrates. Both shapes share the same
+        // dedup key.
         if (source.path.endsWith('.json')) {
           const flattened = yield* Effect.result(readTextEffect(source.path, 'utf8'))
           if (Result.isFailure(flattened) || flattened.success === null) return Stream.empty
@@ -1915,10 +1585,7 @@ function createChatSessionParser(
         if (Result.isFailure(decodedRoot)) return Stream.empty
         const session = decodedRoot.success
         const sessionId = readString(session['sessionId']) || basename(source.path).replace(/\.jsonl?$/, '')
-        // The agent host records one session under this same id on its own side
-        // too — a `session-state` journal call with tokens, or `session-store.db`
-        // rows. That side is the billed record, so this journal is left out. A
-        // journal of a session with no usage yet keeps serving.
+        // The agent host records the same session under the same id, and that record carries the bill.
         if (storeSessionIds.has(sessionId) || agentHostUsageSessions.has(sessionId)) return Stream.empty
         const sessionCreatedAt = timestampToISO(session['creationDate'])
         const decodedRequests = decodeCopilotArray(session['requests'])
@@ -1963,15 +1630,10 @@ function createChatSessionParser(
                 return Result.fail(undefined)
               }
 
-              // An agent-mode request makes one model call per tool round, and
-              // `result.metadata.promptTokens`/`outputTokens` describe only the LAST
-              // of them. `modelTotals` sums every round per model (Copilot Chat 0.69
-              // on), and its `inputTokens` already counts the cached part, so it is
-              // read first and the remainder served as uncached input.
+              // `metadata.promptTokens` and `outputTokens` describe only the last model call of a request.
+              // `modelTotals` (Copilot Chat 0.69 on) sums them all, with cached tokens inside `inputTokens`.
               const totals = chatSessionModelTotals(request['modelTotals'])
-              // `copilotCredits` is GitHub's billed `total_nano_aiu / 1e9` for the
-              // WHOLE request, subagents included — the only exact price a saved
-              // request carries.
+              // GitHub's billed credits for the whole request, subagents included: the only exact price it carries.
               const nanoAiu = chatSessionNanoAiu(request['copilotCredits'])
 
               const decodedUsage = Result.isSuccess(decodedResult)
@@ -1980,10 +1642,8 @@ function createChatSessionParser(
               const usage = Result.isSuccess(decodedUsage) ? decodedUsage.success : undefined
               const resultRecord = Result.isSuccess(decodedResult) ? decodedResult.success : undefined
 
-              // First defined counter wins; a malformed one is rejected and tallied
-              // rather than silently priced as 0, the rule every other field here
-              // follows. A zero falls through to the next candidate, so an explicit
-              // 0 in metadata still lets the request's own total apply.
+              // A zero falls through, so the request's own total still applies; a malformed counter rejects the
+              // request instead of pricing it as 0.
               const counterFrom = (candidates: readonly unknown[]): { value: number; invalid: boolean } => {
                 for (const candidate of candidates) {
                   if (candidate === undefined || candidate === null) continue
@@ -2047,9 +1707,7 @@ function createChatSessionParser(
               )
                 return Result.fail(undefined)
 
-              // The billed figure, when the request carries one, is the cost: the
-              // last round's prompt cannot price a multi-round request. Otherwise
-              // the recorded tokens are priced as before.
+              // The recorded tokens may describe only the last round, so the billed figure wins.
               const costUSD =
                 nanoAiu !== undefined
                   ? nanoAiuToUsd(nanoAiu)
@@ -2095,49 +1753,13 @@ function createChatSessionParser(
   return copilotParser(parseStream)
 }
 
-// ---------------------------------------------------------------------------
-// session-store.db parser — the Copilot CLI's per-request usage ledger
-// ---------------------------------------------------------------------------
-//
-// The CLI writes one `assistant_usage_events` row per API REQUEST. Between the
-// store and events.jsonl the three sources divide the work like this:
-//
-//   input / cache-read / cache-write   store rows are authoritative (per
-//                                     request); the events.jsonl
-//                                     `session.shutdown` rollup reports the
-//                                     same tokens lumped per model.
-//   output                             events.jsonl `assistant.message`
-//                                     owns it, per turn — except where the
-//                                     session has no local journal at all (the
-//                                     row keeps it) or the journal's messages
-//                                     carry no `outputTokens` (the
-//                                     `session.shutdown` rollup carries the
-//                                     store's per-request output instead).
-//   compaction output                  the store row is the ONLY copy — a
-//                                     compaction request produces no
-//                                     assistant message to own it.
-//
-// What the rollup reports BEYOND the rows is served as one residual call at the
-// rollup's own (stable) dedup key, so a session whose rows are pruned or whose
-// crash skipped the store write never loses the tokens the CLI did record.
-//
-// The dedup key namespace `copilot-store:` is distinct from every other key
-// this file mints (`copilot:<session>:shutdown:<model>`,
-// `copilot:<session>:<messageId>`, `copilot-chatsession:…`, `copilot:jb:…`,
-// `copilot-otel:<spanId>`), so a store row can never be mistaken for one of
-// them by the shared `seenKeys` set.
+// Input and cache tokens come from store rows; the shutdown rollup only adds what the rows miss. Output belongs to
+// the journal's `assistant.message` when it records any.
+// A compaction request has no message, so its row holds the only copy of its output.
 
 /**
- * The content discriminator folded into a store row's dedup key.
- *
- * `id` alone is NOT a safe identity: it is AUTOINCREMENT, so it is stable
- * within one database lifetime but a recreated database at the same path
- * restarts the sequence. A bare `copilot-store:<session>:<id>` key would then
- * let the durable cache treat a genuinely different request as already cached
- * and silently swallow it forever. Hashing the row's own model and token
- * counts makes a re-created database produce a DIFFERENT key for a different
- * row, while a byte-identical re-insert (a backup restore, `VACUUM INTO`)
- * still collapses to the same key — which is the point: that IS the same row.
+ * `id` alone is unsafe: a recreated database restarts its sequence, and the durable cache would take a new request
+ * for a cached one. The hash separates them, while a restored backup still gives the same key.
  */
 function sessionStoreContentHash(row: {
   model: string
@@ -2161,28 +1783,12 @@ function sessionStoreContentHash(row: {
 }
 
 /**
- * Resolve a store row's project label.
- *
- * One database spans every project, so attribution has to come from the
- * `sessions` row: `repository` is the plugin's own `owner/name` (the analogue
- * of the OTel source's `github.copilot.git.repository`), and `cwd` is the
- * checkout it ran in. Precedence mirrors the JetBrains parser's: the store's
- * own recorded label wins, then the workspace basename, then one honest bucket
- * — never a chat-thread title, which would pollute By-Project.
+ * The store's own `repository` first, then the cwd's folder. Never a chat title, which would pollute the project
+ * list.
  */
 /**
- * The last segment of a project path, whichever separator style it uses.
- *
- * A Copilot store is written by whichever machine ran the CLI, so a `cwd` or
- * `repository` can arrive carrying the other platform's separators — a
- * Windows path read on a POSIX host, or a synced database read on Windows.
- * The platform's own `basename` is correct only for its own style and returns
- * the whole string for the other, which files a session under a project
- * literally named `C:\work\no-repo`.
- *
- * Pure string handling on purpose: it calls no `path` helper, so the result
- * cannot depend on the host platform. The `.git` suffix is stripped by the
- * caller before the segment is taken, as before.
+ * No `path` helper: a synced store can carry the other platform's separators, which the host's `basename` would not
+ * split.
  */
 function lastPathSegment(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, '')
@@ -2207,29 +1813,12 @@ function resolveStoreProject(cwd: string | null, repository: string | null): str
 }
 
 /**
- * Parse `session-store.db` into one `ParsedProviderCall` per API request.
- *
- * `storeRows` is the provider-lifetime record of what this store has described,
- * one entry per row per `${sessionId}\n${model}`, and `storeSessionIds` the
- * sessions it bills. The `session.shutdown` handler subtracts the rows of its
- * interval from each leg (see the residual in createJsonlParser) and serves a
- * withheld row's output when the journal recorded none; the chat-session parser
- * drops a journal whose session already has billed usage. The store source is
- * discovered FIRST so both are complete before any other source is parsed.
- *
- * A missing / empty / corrupt / locked database yields nothing and throws
- * nothing: the CLI writes this file live (with `-wal` / `-shm` siblings), so a
- * transient lock is routine and must never abort a scan. Failures are reported
- * through the provider's existing problem-reporting path and the parse returns
- * empty, exactly as a table-less database does.
+ * Must be parsed before any other source: it fills `storeRows` and `storeSessionIds`.
+ * The CLI writes this file live, so a lock is routine: any database failure yields nothing and never aborts the
+ * scan.
  */
 
-/**
- * The columns every store schema this parser must accept can serve.
- *
- * Text is projected `CAST(... AS BLOB)` + a `typeof(...)` companion so the
- * decoder can tell a NULL from text and never has to guess a driver's encoding.
- */
+/** Text is read as BLOB plus its type, so NULL and text stay distinct. */
 const SESSION_STORE_USAGE_COLUMNS = `u.id,
   CASE WHEN typeof(u.session_id) = 'text' THEN CAST(u.session_id AS BLOB) ELSE NULL END AS session_id,
   typeof(u.session_id) AS session_id_type,
@@ -2250,13 +1839,7 @@ const SESSION_STORE_USAGE_FROM = `
   LEFT JOIN sessions s ON s.id = u.session_id
   ORDER BY u.id ASC`
 
-/**
- * Read the store richest-first, so a CLI whose schema predates the billing
- * columns (`total_nano_aiu`, which only newer builds write) still parses — its
- * rows simply price from their own tokens, exactly as before this column was
- * read at all. Absence is reported through `no such column`, which is the one
- * failure this ladder retries; anything else is the caller's to report.
- */
+/** Richest first: older schemas lack `total_nano_aiu`. Only a `no such column` failure moves on to the next query. */
 const SESSION_STORE_USAGE_SELECTS = [
   `SELECT ${SESSION_STORE_USAGE_COLUMNS}, u.total_nano_aiu${SESSION_STORE_USAGE_FROM}`,
   `SELECT ${SESSION_STORE_USAGE_COLUMNS}${SESSION_STORE_USAGE_FROM}`,
@@ -2318,10 +1901,8 @@ function createSessionStoreParser(
                 const sessionId = blobToText(row.session_id)
                 if (!sessionId) return Result.fail(undefined)
 
-                // A hand-built store can carry an empty model. Never drop a billable
-                // row for an unnameable model: 'unknown' prices at $0 and surfaces
-                // through the existing unpriced-model signal, which is the honest
-                // outcome — silently discarding the row would hide real spend.
+                // An empty model becomes 'unknown', which shows as unpriced; dropping the row would hide real
+                // spend.
                 const model = blobToText(row.model).trim() || 'unknown'
                 const initiator = blobToText(row.initiator).trim()
 
@@ -2331,71 +1912,24 @@ function createSessionStoreParser(
                 const rawInputTokens = numberOrZero(row.input_tokens)
                 const rawOutputTokens = numberOrZero(row.output_tokens)
 
-                // `input_tokens` is cache-INCLUSIVE (uncached input + cache_read +
-                // cache_write) — the same convention the events.jsonl
-                // `session.shutdown` rollup uses. calculateCost wants the uncached
-                // input alone with the cache components billed separately, so
-                // subtract them. Clamped at 0 for the same reason as there: a future
-                // schema must not make a negative uncached input.
+                // `input_tokens` includes cache reads and writes, which are billed separately.
                 const inputTokens = Math.max(0, rawInputTokens - cacheReadTokens - cacheWriteTokens)
 
-                // Nothing billable in this row (a failed / filtered request the CLI
-                // still logged). Skipping avoids an empty $0 row in every view.
+                // Failed or filtered requests the CLI still logs.
                 if (inputTokens === 0 && cacheReadTokens === 0 && cacheWriteTokens === 0 && rawOutputTokens === 0)
                   return Result.fail(undefined)
 
-                // This (session, model) is now described by the store, so the
-                // events.jsonl rollup for it must stand down. See createJsonlParser
-                // for what that costs.
                 const coveredKey = `${sessionId}\n${model}`
 
-                // OUTPUT OWNERSHIP — the one place this source could double-count.
-                //
-                // A request's output has two possible owners: the per-turn
-                // `assistant.message` event in events.jsonl (parsed from a DIFFERENT
-                // source later in the same pass) and this row. `seenKeys` cannot
-                // arbitrate (the two carry different dedup keys, and claiming a
-                // shared one would drop the per-turn row together with its tools /
-                // bashCommands / userMessage — strictly worse than a counted token),
-                // and this architecture has no serve-time cross-source pass.
-                //
-                // So ownership follows whether a LOCAL per-turn journal exists for
-                // the session at all — `localSessionIds`, filled by discovery, which
-                // completes before the first parser runs:
-                //
-                //   - `session-state/<id>/events.jsonl` present: its per-turn events
-                //     own output and every non-compaction row yields 0. That is what
-                //     stops a normal CLI session from billing its output twice.
-                //   - No local journal: nothing will ever report that output. These
-                //     are the sessions that are not local to this machine — an ACP
-                //     host (JetBrains AI Chat, `copilot --acp`), the GitHub desktop
-                //     app, rows synced from another checkout, or a session-state dir
-                //     already pruned — and their row keeps `output_tokens`, the only
-                //     copy that exists anywhere.
-                //
-                // A compaction row always keeps its output: it produces no
-                // `assistant.message` of its own, local journal or not.
-                //
-                // COST OF THIS CHOICE: a LOCAL session's rows yield no output, so a
-                // journal whose per-turn events carry no `outputTokens` at all (the
-                // CLI 1.0.8x / VS Code agent-host shape) hands nothing over. The
-                // journal parser closes that: when there is no per-turn output for
-                // the model it serves each such row's output as its own call (see
-                // appendStoreOutputCandidates). A session with neither a shutdown nor
-                // a journal parser that ever reads the file keeps its input/cache
-                // from the rows and loses only the output.
+                // Output has one owner, or it counts twice. With a local journal its per-turn events own it, so
+                // this row yields 0; without one (an ACP host, the desktop app, a pruned session) this row holds
+                // the only copy.
+                // A compaction row always keeps its output, because it produces no `assistant.message`. See
+                // appendStoreOutputCandidates for journals that record no output.
                 const hasLocalJournal = localSessionIds.has(sessionId)
                 const outputTokens = initiator === 'compaction' || !hasLocalJournal ? rawOutputTokens : 0
 
-                // `copilot` is in OUTPUT_INCLUSIVE_REASONING_PROVIDERS, so
-                // reasoning is already inside the store's `output_tokens` and must
-                // NOT be added again. billableOutputTokens is the single place that
-                // answers that question; the arithmetic is never reimplemented here.
-                // GitHub's own figure for this request, when the schema carries
-                // it: an exact bill beats any token arithmetic, because
-                // `total_nano_aiu` already covers subagent requests the store
-                // never wrote rows for. Absent on older CLIs, which price from
-                // their tokens exactly as before.
+                // GitHub's figure is exact and includes subagent requests the store has no rows for.
                 const nanoAiu =
                   typeof row.total_nano_aiu === 'number' &&
                   Number.isFinite(row.total_nano_aiu) &&
@@ -2431,17 +1965,12 @@ function createSessionStoreParser(
                 const dedupKey = `copilot-store:${sessionId}:${rowId}:${contentHash}`
 
                 const cwd = blobToText(row.cwd).trim() || null
-                // The row's own `created_at`, normalized through the same helper the
-                // JSONL / chatSessions paths use, so a row can never be dropped by
-                // the period filter on a formatting difference. A row with no usable
-                // timestamp falls back to the session-state file's mtime (the same
-                // fallback the JetBrains parser uses) rather than being dropped.
+                // The file's mtime keeps a row without a usable timestamp inside date ranges.
                 const timestamp = timestampToISO(blobToText(row.created_at)) || source.mtime
                 const timestampMs = Date.parse(timestamp)
 
-                // Record what the row describes BEFORE the dedupe return: a row the
-                // pipeline already holds still describes its tokens, and the journal
-                // subtracts these records from its rollup legs either way.
+                // Must run before the dedup return: a row already cached still has to be subtracted from the
+                // journal's rollups.
                 const rowList = sourceRows.get(coveredKey) ?? []
                 rowList.push({
                   rowId,
@@ -2475,8 +2004,7 @@ function createSessionStoreParser(
                   reasoningTokens,
                   webSearchRequests: 0,
                   costUSD,
-                  // These are real counts the CLI wrote per request, not estimates
-                  // from characters — the same contract the shutdown rollup sets.
+                  // Real per-request counts, not estimates.
                   costIsEstimated: false,
                   tools: [],
                   bashCommands: [],
@@ -2503,21 +2031,10 @@ function createSessionStoreParser(
   return copilotParser(parseStream)
 }
 
-// ---------------------------------------------------------------------------
-// JetBrains parser (Nitrite .db from ~/.config/github-copilot)
-// ---------------------------------------------------------------------------
-//
-// The JetBrains Copilot plugin stores each chat/agent session in a Nitrite
-// (H2 MVStore) .db of Java-serialized documents. There is NO token accounting
-// anywhere in the store, so we estimate output tokens from the assistant reply
-// text (the same char-count approach the pipeline already uses for Cursor and
-// legacy Copilot JSONL). Cost is therefore marked costIsEstimated.
-//
-// The model (e.g. "claude-opus-4.5", "gpt-4.1") is not always tagged on each
-// turn, so we recover it by scanning the raw buffer for a known model token.
+// The JetBrains plugin keeps each session in a Nitrite (H2 MVStore) .db of Java-serialized documents without token
+// counts, so output is estimated from the reply text.
 
-// Known JetBrains Copilot model tokens, longest-first so we match the most
-// specific name (e.g. "gpt-4.1-mini" before "gpt-4.1").
+// Longest first, so "gpt-4.1-mini" matches before "gpt-4.1".
 const JETBRAINS_MODEL_TOKENS = [
   'claude-opus-4.5',
   'claude-opus-4.1',
@@ -2542,11 +2059,7 @@ const JETBRAINS_MODEL_TOKENS = [
   'o3',
 ]
 
-/**
- * Normalise a raw JetBrains model token to the canonical model id.
- * Claude names use dots on disk (claude-opus-4.5) but dashes in the pricing
- * tables (claude-opus-4-5); GPT/Gemini names are kept verbatim.
- */
+/** Claude names use dots on disk (claude-opus-4.5) but dashes in the pricing tables. */
 function normalizeJetBrainsModelName(raw: string): string {
   const t = raw.trim()
   if (!t) return ''
@@ -2554,11 +2067,10 @@ function normalizeJetBrainsModelName(raw: string): string {
   return t
 }
 
-/** Match a known model token at an alnum boundary anywhere in a string. */
 function findJetBrainsModelToken(s: string): string {
   for (const token of JETBRAINS_MODEL_TOKENS) {
     const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    // "o3" etc. must not match inside words like "iso3166".
+    // "o3" must not match inside words like "iso3166".
     if (new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`).test(s)) {
       return normalizeJetBrainsModelName(token)
     }
@@ -2566,37 +2078,25 @@ function findJetBrainsModelToken(s: string): string {
   return ''
 }
 
-/** Recover a model from a raw buffer by scanning for a known token. */
 function inferJetBrainsModel(raw: string): string {
   return findJetBrainsModelToken(raw)
 }
 
 /**
- * Infer the project (repository name) from the file:// URIs a chat referenced.
- *
- * The JetBrains store has no workspace/cwd record, and there is no reliable
- * marker inside a path for where the repo root sits (users nest repos under
- * arbitrary container dirs). So for each referenced file we walk UP the real
- * filesystem to the nearest ancestor containing a `.git` entry and use that
- * directory's basename — the true repo root. This is the one approach that
- * yields a clean, consistent name (e.g. `my-service`) instead of a deep subdir
- * or an inconsistent prose-scraped guess.
- *
- * Returns undefined when the chat referenced no files or none resolve to a repo
- * that still exists on disk (caller then falls back to a generic bucket).
+ * The store records no workspace, so each referenced file is followed up to the nearest folder with a `.git` entry.
+ * Undefined when none still exists on disk.
  */
 function inferJetBrainsProject(raw: string): string | undefined {
-  // Capture referenced absolute paths (original case — we hit the real FS).
+  // Case is preserved because the paths are looked up on disk.
   const re = /file:\/\/(\/[^"\\]+?)(?:\\|")/g
   const seen = new Set<string>()
   let m: RegExpExecArray | null
   while ((m = re.exec(raw))) {
-    // Decode %20 etc. and strip a trailing .rej/.orig suffix noise; keep the dir.
     let p = m[1]
     try {
       p = decodeURIComponent(p)
     } catch {
-      /* leave as-is */
+      /* leave as is */
     }
     const dir = p.slice(0, p.lastIndexOf('/'))
     if (dir.startsWith('/')) seen.add(dir)
@@ -2610,10 +2110,9 @@ function inferJetBrainsProject(raw: string): string | undefined {
   return undefined
 }
 
-/** Walk up from `dir` to the nearest ancestor containing `.git`; return its basename. */
 function findGitRepoRoot(dir: string): string | undefined {
   let cur = dir
-  // Bound the walk to avoid pathological loops; repos are never this deep.
+  // Bounds the walk on odd paths.
   for (let i = 0; i < 40 && cur && cur !== '/'; i++) {
     if (existsSync(join(cur, '.git'))) {
       const name = basename(cur)
@@ -2627,38 +2126,18 @@ function findGitRepoRoot(dir: string): string | undefined {
 }
 
 /**
- * Recover the plugin-recorded project label from a Nitrite .db.
- *
- * JetBrains Copilot 1.12+ serialises a `projectName` field on the session doc
- * (e.g. `my-service`, `watchtower`). It is the plugin's OWN authoritative
- * label — the JetBrains analogue of the OTel source's
- * `github.copilot.git.repository` — so it is preferred over the file-path
- * git-walk heuristic when present.
- *
- * The field is a Java-serialized string: the key bytes `projectName` are
- * followed immediately by TC_STRING framing `0x74 <u16 big-endian length>
- * <UTF-8 bytes>`. We read exactly `length` bytes (so an embedded newline or
- * quote can't truncate it) and accept the first occurrence whose value is a
- * plausible short, printable repo name. Older plugins that don't write the
- * field simply yield undefined (callers fall back to the git-walk).
- *
- * Note: the field lives on the session doc, which the plugin writes into the
- * `chat-sessions` / `chat-edit-sessions` stores — often NOT the
- * `chat-agent-sessions` store where the billable turns live. Discovery joins
- * the two by store id; see resolveJetBrainsProjectNames.
+ * JetBrains Copilot 1.12+ writes a `projectName` string: the key bytes, then 0x74, a big-endian u16 length and the
+ * UTF-8 bytes. Reading exactly `length` bytes keeps newlines and quotes from truncating it.
  */
 function extractJetBrainsProjectName(raw: string): string | undefined {
   const re = /projectName\x74([\x00-\xff])([\x00-\xff])/g
   let m: RegExpExecArray | null
   while ((m = re.exec(raw))) {
     const len = (m[1]!.charCodeAt(0) << 8) | m[2]!.charCodeAt(0)
-    // Repo names are short; a huge length means we matched a schema/key
-    // occurrence rather than a value-bearing one — skip it.
+    // A huge length means this is a schema key, not a value.
     if (len < 1 || len > 128) continue
     const start = m.index + m[0].length
-    // The .db is read as latin1, so re-interpret the length-delimited bytes as
-    // UTF-8 (repo names can contain non-ASCII). Reject only if the decoded value
-    // holds control chars — a sign we matched a non-value occurrence, not a name.
+    // The file is read as latin1, but the value is UTF-8. Control characters mean this is not a name.
     const val = Buffer.from(raw.slice(start, start + len), 'latin1').toString('utf8')
     // eslint-disable-next-line no-control-regex -- the control-character test is the purpose here: it rejects decoded values that hold control bytes, meaning a non-value match.
     if (val.length > 0 && !/[\x00-\x1f]/.test(val)) return val
@@ -2666,49 +2145,25 @@ function extractJetBrainsProjectName(raw: string): string | undefined {
   return undefined
 }
 
-// ---------------------------------------------------------------------------
-// Nitrite .db (H2 MVStore) extraction
-// ---------------------------------------------------------------------------
-//
-// JetBrains Copilot sessions store their conversation in the Nitrite .db
-// (copilot-*-nitrite.db). One .db holds many conversations. Assistant replies
-// are stored as a distinct blob shape:
-//
-//   {"__first__":{"type":"Subgraph","value":"..."}, ...}
-//
-// which is more deeply escaped than the user-message value-maps. The reply text
-// is recovered by progressive unescaping and collecting "text":"..." fields.
-// Failed turns ("Sorry, an error occurred …") carry an error status and no reply
-// text — they are detected and billed as $0.
+// One .db holds many conversations. A reply is a `{"__first__":{"type":"Subgraph","value":"..."}}` blob, escaped
+// several levels deep. Failed turns carry an error status and no reply, and cost $0.
 
-// One assistant turn recovered from a .db.
 type JBDbTurn = {
   replyText: string
   model: string
   errored: boolean
-  // The owning conversation (chat tab): its internal GUID and title. One .db
-  // holds many conversations; turns are grouped back to their tab by this id.
+  // The chat tab that owns the turn.
   conversationId: string
   conversationTitle: string
-  // The file path this conversation referenced (home-relative common dir), or
-  // '' if the chat touched no files. Used as the project label.
+  // Project label, or '' when the chat touched no files.
   conversationProject: string
 }
 
-// A conversation (chat tab) recovered from a .db: internal GUID → title.
 type JBConversation = { id: string; title: string }
 
-/**
- * Recover the conversation (chat-tab) records from a raw .db buffer. Each is
- * stored as `$<GUID> … name … value <title> … source copilot`. Returns the
- * GUID→title map so turns can be grouped back to the tab the user sees.
- */
+/** Record shape: `$<GUID> … name … value <title> … source copilot`. */
 function extractJetBrainsConversations(raw: string): JBConversation[] {
-  // A conversation's title EVOLVES as the user chats: it starts as "New Agent
-  // Session", may pass through an auto-generated name, and ends at the final
-  // title shown in the UI. The same `$<GUID> … name … value <title> … source`
-  // record is rewritten each time, so we collect every occurrence per GUID and
-  // keep the LAST meaningful (non-default) one.
+  // The record is rewritten each time the title changes, so the last non-default title is the one shown in the IDE.
   const DEFAULT_TITLES = new Set(['New Agent Session', 'New Session', 'New Chat'])
   const byId = new Map<string, string>()
   const re = /\$([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[\s\S]{0,8}name/g
@@ -2716,15 +2171,13 @@ function extractJetBrainsConversations(raw: string): JBConversation[] {
   while ((m = re.exec(raw))) {
     const id = m[1]
     const window = raw.slice(m.index, m.index + 400)
-    // The title is the Java-UTF string between the `value` marker and `source`.
+    // The title is the Java string between the `value` marker and `source`.
     const tm = window.match(/value.{1,6}?([\x20-\x7e]{3,80}?)t\x00\x06source/)
     if (!tm) continue
     const title = Buffer.from(tm[1].replace(/^[^A-Za-z0-9]*/, ''), 'latin1')
       .toString('utf8')
       .trim()
     if (!title) continue
-    // Keep the latest non-default title; only fall back to a default if no
-    // meaningful title has been seen for this conversation yet.
     const existing = byId.get(id)
     if (existing && !DEFAULT_TITLES.has(existing) && DEFAULT_TITLES.has(title)) continue
     byId.set(id, title)
@@ -2732,7 +2185,6 @@ function extractJetBrainsConversations(raw: string): JBConversation[] {
   return [...byId.entries()].map(([id, title]) => ({ id, title }))
 }
 
-/** Brace-match a JSON object starting at `start`, tolerating escaped quotes. */
 function matchJsonObject(raw: string, start: number): { chunk: string; end: number } {
   let depth = 0
   let inStr = false
@@ -2766,52 +2218,23 @@ function matchJsonObject(raw: string, start: number): { chunk: string; end: numb
 }
 
 /**
- * Recover the assistant reply text from a `__first__`/Subgraph response blob.
- *
- * JetBrains Copilot has two turn shapes, both handled here:
- *
- *  - **Ask mode:** the reply is a `Markdown` record whose `data` is an escaped
- *    JSON document `{"text":"…","annotations":…}`.
- *  - **Agent mode** (e.g. PyCharm agent sessions): the reply is the `reply`
- *    field of an `AgentRound` record `{"roundId":N,"reply":"…","toolCalls":[…]}`.
- *    In agent mode the `Markdown` records hold the USER's prompts, not the
- *    reply, so we must NOT read them — the assistant output is the AgentRound
- *    reply.
- *
- * Both are read STRUCTURALLY rather than by fully unescaping the blob (which
- * would strip the reply's own quotes and make regex extraction ambiguous): we
- * locate each `data`/`reply` value, read it as a properly-delimited JSON-string
- * literal (honouring escaping), unescape one level, and `JSON.parse` to reach
- * the text. We unescape the blob one level at a time and extract at the first
- * depth that yields text, never accumulating across depths (which would union a
- * quote-truncated half-unescaped capture with the full one and garble the
- * reply, inflating the token/cost estimate).
- *
- * Steps/error/progress-only blobs (no Markdown text and no AgentRound reply)
- * yield '' and are billed as $0 upstream.
+ * Ask mode keeps the reply in the `data` of a `Markdown` record; agent mode in the `reply` of an `AgentRound`
+ * record.
+ * The blob is unescaped one level at a time and read at the first depth that yields text: combining depths would
+ * add truncated copies and inflate the estimate.
  */
 function extractResponseText(blob: string): string {
   let s = blob
   for (let depth = 0; depth < 8; depth++) {
-    // Decide the mode by the PRESENCE of an AgentRound record, not by whether it
-    // yielded a reply. In agent mode the Markdown record holds the USER prompt,
-    // so an agent blob whose reply is empty (a failed turn, or a pure tool-call
-    // round) must NOT fall back to Markdown — that would bill the user's prompt
-    // as the assistant's output. Ask-mode blobs have no AgentRound record and
-    // use Markdown. (Verified across every observed store: the two reply shapes
-    // never coexist in one blob, so this mode split is unambiguous.)
+    // Decided by the presence of AgentRound, not by its reply: in agent mode the Markdown record is the user's
+    // prompt, which must never be billed as output.
     const isAgentMode = /"type":"AgentRound"/.test(s)
     if (isAgentMode || /"type":"Markdown"/.test(s)) {
       const decoded = isAgentMode ? extractAgentRoundReplies(s) : extractMarkdownTexts(s)
-      // The .db is read as latin1 (byte-stable), so multibyte UTF-8 characters
-      // are split into separate code units. Re-interpret as UTF-8 so the char
-      // count (→ token estimate) reflects real content length, not byte count.
-      // decoded may be empty (failed/tool-only agent turn) → '' (billed $0).
+      // The file is read as latin1, so decode as UTF-8 or multi-byte characters inflate the count.
       return Buffer.from(decoded.join('\n').trim(), 'latin1').toString('utf8')
     }
-    // Not yet at the depth where record markers appear bare — unescape one level
-    // in a single left-to-right pass so `\\` and `\"` resolve together (a
-    // two-pass replace would turn `\\"` into `\"` not `\\` + `"`).
+    // A single pass, so that `\\` and `\"` resolve together.
     const next = s.replace(/\\([\\"])/g, '$1')
     if (next === s) break
     s = next
@@ -2819,36 +2242,19 @@ function extractResponseText(blob: string): string {
   return ''
 }
 
-/**
- * Collect the `text` of every `Markdown` record in `s`, treating each record's
- * `data` value as a one-level-escaped JSON string parsed structurally (so the
- * reply's own quotes never truncate it). Returns [] if `s` is not yet at the
- * right unescape depth (no bare `"type":"Markdown"` with a parseable `data`).
- * Scoping to Markdown skips `Error` (`message`) and `Steps` records — not
- * billable output. Revisions repeat a reply, so identical texts are de-duped.
- */
+/** Returns [] until `s` is unescaped to the right depth. `Error` and `Steps` records are not billable output. */
 function extractMarkdownTexts(s: string): string[] {
   return extractRecordStrings(s, '"type":"Markdown"', '"data":"', 'text')
 }
 
-/**
- * Collect the non-empty `reply` of every `AgentRound` record (agent mode). A
- * single blob can hold several rounds (a multi-turn agent session); each round's
- * `reply` is the assistant's text for that step (empty on pure tool-call rounds).
- * Deduped in order.
- */
+/** Empty on rounds with only tool calls. */
 function extractAgentRoundReplies(s: string): string[] {
   return extractRecordStrings(s, '"type":"AgentRound"', '"data":"', 'reply')
 }
 
 /**
- * Shared structural reader: for every `<marker>` in `s`, find the following
- * `<dataKey>` string literal (a one-level-escaped JSON document), parse it, and
- * collect `doc[field]` when it is a non-empty string. Reading the value as a
- * delimited literal — not a greedy regex — means the payload's own quotes never
- * truncate it. Returns [] when `s` is not yet at the depth where the marker
- * appears bare with a parseable payload. De-dupes in order (the store keeps
- * byte-copies/revisions of each reply).
+ * Reads each value as a delimited string literal, so quotes in the text never truncate it. Repeated texts are
+ * dropped: the store keeps copies of each reply.
  */
 function extractRecordStrings(s: string, marker: string, dataKey: string, field: string): string[] {
   const texts: string[] = []
@@ -2858,8 +2264,7 @@ function extractRecordStrings(s: string, marker: string, dataKey: string, field:
   while ((m = re.exec(s))) {
     const dk = s.indexOf(dataKey, m.index)
     if (dk === -1 || dk - m.index > 200) continue
-    // The value runs from after `<dataKey>` to the first UNescaped quote (an odd
-    // run of preceding backslashes escapes it).
+    // Ends at the first unescaped quote.
     const start = dk + dataKey.length
     let i = start
     for (; i < s.length; i++) {
@@ -2870,8 +2275,7 @@ function extractRecordStrings(s: string, marker: string, dataKey: string, field:
     }
     const literal = s.slice(start, i)
     try {
-      // Wrapping in quotes + parsing unescapes exactly one level → the inner
-      // JSON document as a string; parsing THAT reaches { <field>, … }.
+      // The first parse removes one escape level, the second reads the document.
       const doc = JSON.parse(JSON.parse('"' + literal + '"') as string) as Record<string, unknown>
       const text = typeof doc[field] === 'string' ? (doc[field] as string) : ''
       if (text && !seen.has(text)) {
@@ -2879,35 +2283,28 @@ function extractRecordStrings(s: string, marker: string, dataKey: string, field:
         texts.push(text)
       }
     } catch {
-      // Not the right depth (or not a matching record) — skip.
+      // wrong depth or not a matching record
     }
   }
   return texts
 }
 
 /**
- * Extract assistant turns from a raw (latin1) Nitrite .db buffer. Each turn is
- * one `{"__first__":{"type":"Subgraph"…}` blob; the per-turn model is recovered
- * from inside the blob when present, else the whole-store default. Each turn is
- * grouped back to its owning conversation (chat tab) by the nearest preceding
- * conversation GUID. Duplicate byte-copies of the same reply (the store keeps
- * several) are de-duplicated by content, per conversation.
+ * The store keeps several copies of each reply, so they are deduplicated per conversation. A turn belongs to the
+ * nearest conversation GUID before it.
  */
 function extractJetBrainsDbTurns(raw: string): JBDbTurn[] {
   const conversations = extractJetBrainsConversations(raw)
-  // Precompute the byte offset of each conversation GUID's full form so a turn
-  // can be attributed to the conversation whose id most recently precedes it.
   const convById = new Map(conversations.map(c => [c.id, c]))
 
   const turns: JBDbTurn[] = []
-  const seenReplies = new Set<string>() // keyed by `${conversationId}::${reply}`
+  const seenReplies = new Set<string>() // `${conversationId}::${reply}`
   const re = /\{"__first__":\{"type":"Subgraph"/g
   let m: RegExpExecArray | null
   while ((m = re.exec(raw))) {
     const { chunk, end } = matchJsonObject(raw, m.index)
     re.lastIndex = end
 
-    // Attribute this turn to the conversation whose GUID last appears before it.
     let conversationId = ''
     let conversationTitle = ''
     let bestPos = -1
@@ -2921,58 +2318,36 @@ function extractJetBrainsDbTurns(raw: string): JBDbTurn[] {
     }
 
     const replyText = extractResponseText(chunk)
-    // The files this turn referenced (home-relative common dir) → project label.
     const conversationProject = inferJetBrainsProject(chunk) ?? ''
-    // A per-turn model token sometimes appears inside the blob.
     const model = findJetBrainsModelToken(chunk)
-    // A failed turn carries an error status / phrase AND produces no reply text.
-    // Requiring empty text avoids misclassifying a genuine reply that merely
-    // *discusses* an error (e.g. explaining a stack trace) as a failed turn.
+    // Requires an empty reply: a real answer may discuss an error.
     const hasErrorMarker = /error occurred|"isError":true|\\+"status\\+":\\+"(?:error|failed)\\+"/i.test(chunk)
     if (hasErrorMarker && !replyText) {
       turns.push({ replyText: '', model, errored: true, conversationId, conversationTitle, conversationProject })
       continue
     }
-    if (!replyText) continue // Steps/progress-only blob — no billable output
+    if (!replyText) continue // steps or progress only
     const dedupeKey = `${conversationId}::${replyText}`
     if (seenReplies.has(dedupeKey)) continue
     seenReplies.add(dedupeKey)
     turns.push({ replyText, model, errored: false, conversationId, conversationTitle, conversationProject })
   }
 
-  // ---------------------------------------------------------------------------
-  // Fallback: old JetBrains Copilot plugin format (≤1.5.x, e.g. 1.5.59-243)
-  // ---------------------------------------------------------------------------
-  // In this format ALL session turns are stored inside ONE large outer Nitrite
-  // document — a binary-framed JSON object with UUID-keyed Value entries — rather
-  // than the per-turn {"__first__":{"type":"Subgraph",...}} blobs used by newer
-  // plugins (≥1.12.x). The AgentRound entries sit one escaping level deeper
-  // inside the outer document's string values, so `extractResponseText`'s
-  // depth-unescape loop handles extraction correctly once we feed it the right
-  // chunk. MVStore keeps two identical copies of the collection; `seenReplies`
-  // deduplicates them automatically.
-  //
-  // Detection heuristic: the __first__/Subgraph path produced no turns AND the
-  // raw file contains bare 'AgentRound' text (meaning old-format data is present).
+  // Plugins up to 1.5.x keep all turns in one outer document instead of a blob per turn, with AgentRound records
+  // one escape level deeper.
   if (turns.length === 0 && raw.includes('AgentRound')) {
-    // The outer Nitrite document is preceded by a single binary framing byte
-    // (0x81 in practice, but any non-printable/non-ASCII byte in MVStore).
-    // It starts with a UUID-keyed Value entry: {"<uuid>":{"type":"Value",...}}.
-    // Hex is matched case-insensitively — an uppercase UUID must not cause the
-    // whole session to fall through to $0 (the exact bug this path fixes).
+    // The document follows one binary framing byte (0x81 in practice). Hex must match in either case, or an
+    // uppercase UUID prices the whole session at $0.
     const outerDocRe =
       /[\x00-\x1f\x7f-\xff]\{"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}":\{"type":"Value"/g
     let dm: RegExpExecArray | null
     while ((dm = outerDocRe.exec(raw))) {
-      // Skip the leading binary byte; matchJsonObject starts at the '{'.
       const docStart = dm.index + 1
       const { chunk, end } = matchJsonObject(raw, docStart)
       outerDocRe.lastIndex = end
 
-      // Skip documents that contain no AgentRound data (e.g. empty sessions).
       if (!chunk.includes('AgentRound')) continue
 
-      // Attribute to the conversation whose GUID most recently precedes this doc.
       let conversationId = ''
       let conversationTitle = ''
       let bestPos = -1
@@ -2985,19 +2360,13 @@ function extractJetBrainsDbTurns(raw: string): JBDbTurn[] {
         }
       }
 
-      // extractResponseText handles the depth-1 unescape needed to surface the
-      // AgentRound records, then calls extractAgentRoundReplies for each turn.
-      // Because the outer document holds ALL turns in one blob we get back a
-      // single joined string; split it on the '\n' join to yield per-turn texts.
       const allReplies = extractResponseText(chunk)
       if (!allReplies) continue
 
       const conversationProject = inferJetBrainsProject(chunk) ?? ''
       const storeModel = findJetBrainsModelToken(chunk)
 
-      // extractResponseText joins multiple replies with '\n'. Since individual
-      // replies can themselves span multiple lines we cannot cleanly split here —
-      // instead we emit one ParsedProviderCall per outer document (one session).
+      // Replies can span lines, so the joined text cannot be split into turns: one call per document.
       const dedupeKey = `${conversationId}::${allReplies}`
       if (seenReplies.has(dedupeKey)) continue
       seenReplies.add(dedupeKey)
@@ -3013,8 +2382,8 @@ function extractJetBrainsDbTurns(raw: string): JBDbTurn[] {
     }
   }
 
-  // A project derived from ANY turn of a conversation applies to all its turns
-  // (the files are usually referenced in the first substantive turn only).
+  // Files are usually referenced only in the first turns, so a project found in any turn applies to the whole
+  // conversation.
   const projByConv = new Map<string, string>()
   for (const t of turns) {
     if (t.conversationProject && !projByConv.has(t.conversationId)) {
@@ -3027,10 +2396,6 @@ function extractJetBrainsDbTurns(raw: string): JBDbTurn[] {
 
   return turns
 }
-
-// ---------------------------------------------------------------------------
-// JetBrains parser: one ParsedProviderCall per assistant turn in the .db
-// ---------------------------------------------------------------------------
 
 function createJetBrainsParser(
   source: JetBrainsSessionSource,
@@ -3099,10 +2464,6 @@ function createJetBrainsParser(
 
   return copilotParser(parseStream)
 }
-
-// ---------------------------------------------------------------------------
-// OTel SQLite parser — reads agent-traces.db for FULL token data
-// ---------------------------------------------------------------------------
 
 function createOtelParser(source: SessionSource, seenKeys: Set<string>, context: CopilotParserContext): SessionParser {
   const malformed = (onUnparsedCall?: Effect.Effect<void>) => onUnparsedCall ?? Effect.void
@@ -3266,10 +2627,8 @@ function createOtelParser(source: SessionSource, seenKeys: Set<string>, context:
                       seenKeys.add(dedupKey)
                       const turnId = attrs['github.copilot.chat.turn.id'] as string | undefined
                       if (turnId) seenKeys.add(`copilot:${conversationId}:${turnId}`)
-                      // An absent or blank model keeps the established `unknown`
-                      // pricing fallback. A selected attribute with a non-string
-                      // value is malformed: retain seen admission, tally it, then
-                      // omit it before pricing instead of charging it as unknown.
+                      // A missing or blank model is priced as `unknown`; a non-string one is malformed, so the row
+                      // is counted and omitted.
                       if (typeof rawModel !== 'string') {
                         if (onUnparsedCall) yield* onUnparsedCall
                         return Result.fail(undefined)
@@ -3340,10 +2699,6 @@ function createOtelParser(source: SessionSource, seenKeys: Set<string>, context:
   return copilotParser(parseStream)
 }
 
-// ---------------------------------------------------------------------------
-// Extended SessionSource for OTel sessions
-// ---------------------------------------------------------------------------
-
 interface OTelSessionSource extends SessionSource {
   conversationId?: string
   sourceType: 'otel'
@@ -3351,16 +2706,8 @@ interface OTelSessionSource extends SessionSource {
 
 interface JsonlSessionSource extends SessionSource {
   sourceType: 'jsonl'
-  // Which of the two on-disk JSONL layouts this is, decided at DISCOVERY from
-  // where the file was found - never from its contents. The Copilot CLI writes
-  // `session-state/<sessionId>/events.jsonl`; a VS Code transcript is
-  // `.../transcripts/<sessionId>.jsonl`. Both carry the SAME
-  // `session.start.producer` of `copilot-agent`, so sniffing the producer
-  // calls every CLI session a transcript - and a transcript is exactly the
-  // shape that must NOT be trusted for the `session.shutdown` input/cache
-  // rollup. The consequence is silent and total: a CLI session contributes its
-  // per-turn output and nothing else, so all of its input and cache tokens go
-  // unrecorded.
+  // Decided by where the file was found, never by its contents: both layouts carry the producer `copilot-agent`. A
+  // CLI session taken for a transcript would lose all its input and cache tokens.
   sessionKind: 'cli' | 'transcript'
 }
 
@@ -3370,50 +2717,30 @@ interface ChatSessionSource extends SessionSource {
 
 interface JetBrainsSessionSource extends SessionSource {
   sourceType: 'jetbrains'
-  // Fallback conversation id for turns whose own GUID can't be recovered (the
-  // on-disk store dir name). Normally each turn is grouped by its own tab GUID.
+  // Only for turns whose own GUID cannot be recovered.
   sessionId: string
-  // On-disk store directory name — the join key for the projectName lookup
-  // across sibling kind dirs (chat-sessions / chat-edit-sessions).
+  // Folder name, shared by the sibling kind folders: joins their projectName.
   storeId: string
-  // Nitrite .db (copilot-*-nitrite.db) — the store's session content.
   dbPath: string
-  // File mtime (ISO). The store has no reliable per-turn timestamp, so this
-  // places every turn on a day — without it, calls fall outside date ranges.
+  // The store has no reliable timestamp per turn, so the file's mtime places them on a day.
   mtime: string
-  // Plugin-recorded project label (JetBrains Copilot 1.12+), resolved across
-  // all kind dirs by store id. The billable turns live in chat-agent-sessions,
-  // but the projectName field is usually written only into the sibling
-  // chat-sessions / chat-edit-sessions store, so discovery joins them by id.
-  // Undefined for older plugins that don't record it.
+  // Usually written only in the chat-sessions or chat-edit-sessions store, while the billable turns live in
+  // chat-agent-sessions.
   projectName?: string
 }
 
-/**
- * What the store has described for one `${sessionId}\n${model}` pair, summed
- * over its rows. The rollup parser subtracts this from a `session.shutdown`
- * rollup, which is how a residual (rows pruned, or a crash that skipped the
- * write) reaches the ledger without ever counting a token twice.
- *
- * `inputTokens` is the UNCACHED remainder the rows were emitted with, and
- * `outputTokens` the RAW per-request output the CLI wrote — the value a rollup
- * carries on years when the journal's own messages record none.
- */
 type StoreRowUsage = {
-  // The row's own id and content hash, so the journal can mint a stable key for
-  // the output it hands over instead of inventing a position.
+  // Together they make a stable key for output the journal hands over.
   rowId: string
   contentHash: string
   timestamp: string
-  // +Infinity when the row has no usable stamp: an interval subtraction then
-  // treats it as covering everything, which can only under-report.
+  // +Infinity without a usable stamp: the subtraction then covers everything, which can only under-report.
   timestampMs: number
-  // The UNCACHED remainder the row was emitted with.
+  // Uncached input only.
   inputTokens: number
-  // What the row actually SERVED — 0 for a session with a local journal, whose
-  // per-turn call owns it.
+  // What the row served: 0 when a local journal owns the output.
   outputTokens: number
-  // What the CLI wrote, kept so the journal can serve it when nothing else does.
+  // What the CLI wrote, served by the journal parser when nothing else reports it.
   rawOutputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
@@ -3424,9 +2751,7 @@ type StoreRowUsage = {
 
 interface SessionStoreSource extends SessionSource {
   sourceType: 'sessionstore'
-  // File mtime (ISO). A row whose `created_at` is missing or unparseable falls
-  // back to this so the row still lands inside a date range instead of being
-  // silently filtered out (the same fallback the JetBrains parser uses).
+  // Fallback for rows without a usable `created_at`.
   mtime: string
 }
 
@@ -3445,10 +2770,6 @@ function isJetBrainsSource(source: SessionSource): source is JetBrainsSessionSou
 function isSessionStoreSource(source: SessionSource): source is SessionStoreSource {
   return (source as SessionStoreSource).sourceType === 'sessionstore'
 }
-
-// ---------------------------------------------------------------------------
-// Session discovery: JSONL (original)
-// ---------------------------------------------------------------------------
 
 class ProviderOperationError extends Schema.TaggedError<ProviderOperationError>()('ProviderOperationError', {
   provider: Schema.Literal('copilot'),
@@ -3511,8 +2832,7 @@ const discoverJsonlSessions = Effect.fnUntraced(function* (
     const eventsPath = join(sessionStateDir, sessionId, 'events.jsonl')
     const fileInfo = yield* optionalDiscovery(statEffect(eventsPath), null)
     if (!fileInfo?.isFile()) continue
-    // A local per-turn journal exists, so its `assistant.message` events own the
-    // session's output — see the OUTPUT OWNERSHIP block in the store parser.
+    // Its `assistant.message` events own the session's output.
     localSessionIds.add(sessionId)
 
     let project = sessionId
@@ -3535,37 +2855,18 @@ const discoverJsonlSessions = Effect.fnUntraced(function* (
   return sources
 })
 
-// ---------------------------------------------------------------------------
-// Session discovery: OTel SQLite
-// ---------------------------------------------------------------------------
-
 const discoverOtelSessions = Effect.fnUntraced(function* (
   dbPath: string,
 ): Effect.fn.Return<OTelSessionSource[], Error> {
-  // Verify the DB file exists. Return one source per DB file; the parser
-  // opens the DB once and iterates all conversations in a single DB open,
-  // which is far more efficient than one source (and one DB open) per conversation.
+  // One source per file, so the database is opened once instead of once per conversation.
   const dbInfo = yield* optionalDiscovery(statEffect(dbPath), null)
   if (!dbInfo?.isFile()) return []
   return [{ path: dbPath, project: 'copilot-chat', provider: 'copilot', sourceType: 'otel' }]
 })
 
-// ---------------------------------------------------------------------------
-// Session discovery: Copilot CLI session-store.db
-// ---------------------------------------------------------------------------
-
 /**
- * Discover the CLI's `session-store.db` as ONE source.
- *
- * One file spans every project and every session, so a source per session (as
- * the OTel path could afford, since it queries per conversation) would mean N
- * opens of the same database for no gain. One source, one open, one pass over
- * `assistant_usage_events`.
- *
- * The project label here is a PLACEHOLDER — real attribution comes from each
- * row's `sessions.cwd` / `sessions.repository`, which is the only place the
- * store records it. The placeholder only applies to a row whose session has
- * neither.
+ * One source for the whole file, which spans every project. The project here is a placeholder: each row takes its
+ * own from the `sessions` table.
  */
 const discoverSessionStoreSessions = Effect.fnUntraced(function* (
   dbPath: string,
@@ -3583,22 +2884,14 @@ const discoverSessionStoreSessions = Effect.fnUntraced(function* (
   ]
 })
 
-// ---------------------------------------------------------------------------
-// Session discovery: JetBrains (IntelliJ IDEA, PyCharm, …)
-// ---------------------------------------------------------------------------
-
-// The three JetBrains Copilot session kinds (agent / ask / edit mode). Each
-// store directory holds a Nitrite .db with that kind's session content.
 const JETBRAINS_SESSION_KINDS = ['chat-agent-sessions', 'chat-sessions', 'chat-edit-sessions']
 
-// Candidate Nitrite .db filenames per kind, plus a generic fallback.
 const JETBRAINS_DB_NAMES: Record<string, string> = {
   'chat-agent-sessions': 'copilot-agent-sessions-nitrite.db',
   'chat-sessions': 'copilot-chat-nitrite.db',
   'chat-edit-sessions': 'copilot-edit-sessions-nitrite.db',
 }
 
-/** Locate the Nitrite .db in a store dir (known name, else any *-nitrite.db). */
 const findNitriteDbPath = Effect.fnUntraced(function* (
   storeDir: string,
   kind: string,
@@ -3614,17 +2907,6 @@ const findNitriteDbPath = Effect.fnUntraced(function* (
   return db ? join(storeDir, db) : null
 })
 
-/**
- * Discover JetBrains Copilot sessions under the github-copilot config root.
- *
- * Layout: <root>/<ide>/<kind>/<storeId>/copilot-*-nitrite.db
- *   <ide>  — per-IDE dir (iu, intellij, PyCharm2025.2, …)
- *   <kind> — one of JETBRAINS_SESSION_KINDS
- *
- * Emits one source per store directory that has a Nitrite .db. The store
- * records no token counts, so the parser estimates output tokens from the
- * assistant reply text (see createJetBrainsParser).
- */
 const discoverJetBrainsSessions = Effect.fnUntraced(function* (
   root: string,
 ): Effect.fn.Return<JetBrainsSessionSource[], Error> {
@@ -3658,28 +2940,18 @@ const discoverJetBrainsSessions = Effect.fnUntraced(function* (
     }
   }
 
-  // Join projectName across kinds by store id. The plugin records the label on
-  // the session doc, which usually lands in the chat-sessions/chat-edit-sessions
-  // store — NOT the chat-agent-sessions store where the billable turns live.
-  // Without this join, every current agent session falls to the generic bucket
-  // even though its repo name is sitting one store dir over.
+  // The label usually sits in a sibling kind's store, not in the one with the billable turns.
   yield* resolveJetBrainsProjectNames(sources)
 
   return sources
 })
 
-/**
- * Populate each source's `projectName` from whichever store dir (of the same
- * store id) actually recorded it. Reads each source's .db once; a store whose
- * own .db lacks the field inherits it from a sibling-kind store with the same
- * id. Best-effort — read/parse failures leave projectName undefined.
- */
+/** Best effort: a failed read leaves projectName undefined. */
 const resolveJetBrainsProjectNames = Effect.fnUntraced(function* (
   sources: JetBrainsSessionSource[],
 ): Effect.fn.Return<void, Error> {
   const byStore = new Map<string, string>()
   for (const src of sources) {
-    // Already found this store's name via a sibling-kind source — skip the read.
     if (!src.dbPath || byStore.has(src.storeId)) continue
     const raw = yield* readTextEffect(src.dbPath, 'latin1')
     if (!raw) continue
@@ -3692,18 +2964,6 @@ const resolveJetBrainsProjectNames = Effect.fnUntraced(function* (
   }
 })
 
-// ---------------------------------------------------------------------------
-// Provider factory
-// ---------------------------------------------------------------------------
-
-/**
- * Returns the VS Code workspaceStorage directories for all VS Code variants
- * (Code, Code Insiders, VSCodium) on the given platform. Used to discover
- * transcript sessions written by the Copilot Chat extension.
- *
- * Accepts explicit `home` and `os` arguments so callers (and tests) can pass
- * custom values without relying on process-level globals.
- */
 export function getVSCodeWorkspaceStorageDirs(home: string, os: string): string[] {
   const j = os === 'win32' ? win32.join : posix.join
   if (os === 'darwin') {
@@ -3720,7 +2980,6 @@ export function getVSCodeWorkspaceStorageDirs(home: string, os: string): string[
       j(home, '.config', 'VSCodium', 'User', 'workspaceStorage'),
     ]
   }
-  // win32
   return [
     j(home, 'AppData', 'Roaming', 'Code', 'User', 'workspaceStorage'),
     j(home, 'AppData', 'Roaming', 'Code - Insiders', 'User', 'workspaceStorage'),
@@ -3751,21 +3010,16 @@ export function getVSCodeGlobalStorageDirs(home: string, os: string): string[] {
   ]
 }
 
-/// Decode a VS Code workspace folder URI to a host-local checkout path.
-/// Only `file://` URIs map to a real directory; remote flavours
-/// (vscode-remote, ssh, wsl) have no host-local path and yield undefined so
-/// those sessions keep flowing to the orphan bucket instead of inventing an
-/// identity. Mirrors cursor.ts `workspaceFsPath` (kept local to avoid a
-/// cross-provider import).
+// Remote URIs (vscode-remote, ssh, wsl) have no local path: they yield undefined rather than an invented identity.
 function copilotWorkspaceFsPath(uri: string): string | undefined {
   if (!uri.startsWith('file://')) return undefined
   let path = uri.slice('file://'.length)
   try {
     path = decodeURIComponent(path)
   } catch {
-    // Malformed percent encoding — keep the raw remainder rather than throw.
+    // malformed percent encoding: keep as is
   }
-  // file:///C:/work → C:/work (drop the URI-root slash before a drive letter).
+  // file:///C:/work -> C:/work
   return path.replace(/^\/([a-zA-Z]:\/)/, '$1')
 }
 
@@ -3779,7 +3033,6 @@ const resolveWorkspaceProject = Effect.fnUntraced(function* (
   if (wsJson) {
     const decoded = decodeWorkspaceJson(wsJson)
     if (Result.isSuccess(decoded) && decoded.success.folder !== undefined) {
-      // folder is a URI like 'file:///home/user/myapp' or 'file:///C:/Users/...'
       const fsPath = copilotWorkspaceFsPath(decoded.success.folder)
       if (fsPath) {
         const clean = fsPath.replace(/\/+$/, '')
@@ -3787,7 +3040,7 @@ const resolveWorkspaceProject = Effect.fnUntraced(function* (
         if (name) project = name
         if (clean) workingDirectory = clean
       } else {
-        // Remote URI (vscode-remote, wsl): keep a useful grouping label.
+        // A remote URI still gives a useful label.
         const name = basename(decoded.success.folder.replace(/\/+$/, ''))
         if (name) project = name
       }
@@ -3796,10 +3049,7 @@ const resolveWorkspaceProject = Effect.fnUntraced(function* (
   return workingDirectory ? { project, workingDirectory } : { project }
 })
 
-/**
- * A VS Code core chat session on disk: the current delta journal (`.jsonl`) or
- * the pre-1.109 flat document (`.json`).
- */
+/** `.jsonl` is the current delta journal, `.json` the flat document from before VS Code 1.109. */
 function isChatSessionFile(file: string): boolean {
   return file.endsWith('.jsonl') || file.endsWith('.json')
 }
@@ -3814,10 +3064,6 @@ const hasChatSessionFiles = Effect.fnUntraced(function* (chatSessionsDir: string
   }
   return false
 })
-
-// ---------------------------------------------------------------------------
-// Session discovery: VS Code core chatSessions
-// ---------------------------------------------------------------------------
 
 const discoverWorkspaceChatSessions = Effect.fnUntraced(function* (
   workspaceStorageDirs: string[],
@@ -3877,15 +3123,6 @@ const discoverEmptyWindowChatSessions = Effect.fnUntraced(function* (
   return sources
 })
 
-// ---------------------------------------------------------------------------
-// Session discovery: VS Code workspace transcripts
-// ---------------------------------------------------------------------------
-
-/**
- * Discover Copilot Chat transcript sessions stored in VS Code workspaceStorage.
- * Structure: {wsDir}/{hash}/GitHub.copilot-chat/transcripts/{session}.jsonl
- * Project is read from {wsDir}/{hash}/workspace.json (folder URI).
- */
 const discoverTranscriptSessions = Effect.fnUntraced(function* (
   workspaceStorageDirs: string[],
 ): Effect.fn.Return<JsonlSessionSource[], Error> {
@@ -3928,73 +3165,27 @@ export function createCopilotProvider(
   jetbrainsDir?: string,
   paths?: AppPaths,
 ): Provider {
-  // jsonlDir is resolved lazily inside discoverSessions so that env-var
-  // overrides set after module load (e.g. in tests) are respected.
-
   /**
-   * The provider-lifetime record of what the session-store has described, keyed
-   * by `${sessionId}\n${model}` and holding that pair's rows.
-   *
-   * It lives in the provider closure because the architecture gives a provider
-   * no per-scan object: `createSessionParser` is called once per source and
-   * nothing threads state between them. The store source is discovered FIRST
-   * (see discoverSessions) and the scan parses sources in discovery order, so
-   * by the time any events.jsonl source asks, this map already holds every row
-   * the store covered in this pass.
-   *
-   * Rows rather than totals because reconciliation is per leg interval: a leg
-   * claims only what happened between its predecessor, its own last compaction
-   * and itself, and only the rows inside that window may cancel it.
+   * Keyed `${sessionId}\n${model}`. Shared between parsers, so the store must be discovered first. Holds rows, not
+   * totals, because each rollup leg subtracts only those in its own interval.
    */
   const storeRows = new Map<string, StoreRowUsage[]>()
 
   /**
-   * Session ids this pass has seen billed usage for — a journal call carrying
-   * tokens or an exact credit figure, or a store row.
-   *
-   * A VS Code core chat-session journal of the same session is a second record
-   * of the same requests (the agent host writes both, under one id), so the
-   * journal parser leaves such a session out rather than counting it twice. A
-   * session-state file with no usage yet keeps the chat journal.
+   * Sessions with billed usage. A VS Code chat journal with the same id describes the same requests and is left
+   * out.
    */
   const agentHostUsageSessions = new Set<string>()
 
-  /**
-   * Session ids the store has billed usage for.
-   *
-   * A VS Code core chat-session journal of the same session is a second record of
-   * the same requests (the agent host writes both, under one id), so the journal
-   * parser leaves such a session out rather than counting it twice. A session-state
-   * file with no usage yet keeps the journal.
-   */
+  /** Sessions the store has billed; their VS Code chat journals are left out too. */
   const storeSessionIds = new Set<string>()
 
   /**
-   * The set of session ids that have a LOCAL per-turn journal
-   * (`session-state/<id>/events.jsonl`), filled by JSONL discovery.
-   *
-   * The store parser reads it to decide which rows may own their output (see the
-   * OUTPUT OWNERSHIP block there): a row whose session has no local journal is
-   * the ONLY record of that request's output anywhere, so zeroing it the way a
-   * local session's row is zeroed loses the tokens outright.
-   *
-   * Monotonic over the provider's lifetime, like `storeUsage` and for the same
-   * reason: never cleared, so an id added once keeps the `assistant.message`
-   * owner. Clearing it per pass would be tighter on paper, but a discovery pass
-   * that fails or is aborted mid-walk would then hand every session's output back
-   * to the store rows as well — double-counting, the one direction this provider
-   * must never take. Stale ids can only under-report, which the durable cache
-   * already covers by serving the per-turn output it recorded once.
+   * Sessions with a local `events.jsonl`, whose store rows yield no output. Never cleared: after an aborted
+   * discovery an empty set would double-count output, while a stale id can only under-report.
    */
   const localSessionIds = new Set<string>()
 
-  /**
-   * Returns the workspaceStorage directories to scan for transcript sessions.
-   * When workspaceStorageDir is explicitly provided (e.g. in tests), that single
-   * directory is used. The WATCHTOWER_COPILOT_WS_STORAGE_DIR env var provides a
-   * single-dir override (useful for tests). Otherwise all platform-default VS
-   * Code variant paths are returned.
-   */
   function getWsDirs(resolved: AppPaths): string[] {
     if (workspaceStorageDir !== undefined) return [workspaceStorageDir]
     const envDir = overrideFor(resolved, 'WATCHTOWER_COPILOT_WS_STORAGE_DIR')
@@ -4009,13 +3200,6 @@ export function createCopilotProvider(
     return getVSCodeGlobalStorageDirs(homedir(), platform())
   }
 
-  /**
-   * Resolve the CLI store candidate; Effect-native stat checks it during discovery.
-   *
-   * Resolved lazily inside native discovery (like the session-state dir) so an
-   * override set after module load is respected, and derived from the CLI home
-   * so the one session-state seam redirects both roots.
-   */
   function getSessionStorePath(resolved: AppPaths): string {
     return getCopilotSessionStoreDbCandidate(sessionStateDir, resolved)
   }
@@ -4028,10 +3212,10 @@ export function createCopilotProvider(
     const sources: SessionSource[] = []
     const resolved = yield* resolveAppPaths(paths)
 
-    // Store first: its parser populates covered session/model keys before events.jsonl rollups.
+    // Must come first: its parser fills the rows that events.jsonl rollups subtract.
     sources.push(...(yield* discoverSessionStoreSessions(getSessionStorePath(resolved))))
 
-    // OTel carries richer token data and takes precedence over chat journals.
+    // Takes precedence over the chat journals, which describe the same turns under other ids.
     const disableOtel = overrideFor(resolved, 'WATCHTOWER_COPILOT_DISABLE_OTEL') === '1'
     let discoveredOtel = false
     if (!disableOtel) {
@@ -4085,10 +3269,7 @@ export function createCopilotProvider(
         ...context,
         pricing: context?.pricing ?? captureScanPricing(),
       }
-      // Route to the correct parser based on source type.
-      // The dedup key set (seenKeys) is shared across both parsers,
-      // so if OTel already yielded a span, the JSONL parser will skip
-      // the matching assistant.message (and vice versa).
+      // `seenKeys` is shared, so a call already served by one source is skipped by the others.
       if (isSessionStoreSource(source)) {
         return createSessionStoreParser(source, seenKeys, storeRows, storeSessionIds, localSessionIds, parserContext)
       }
@@ -4106,5 +3287,4 @@ export function createCopilotProvider(
   }
 }
 
-// Default export for the provider registry
 export const copilot = createCopilotProvider()

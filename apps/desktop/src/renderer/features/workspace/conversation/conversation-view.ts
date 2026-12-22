@@ -35,14 +35,14 @@ const decodeAgentToolMetadata = Schema.decodeUnknownSync(agentToolMetadataSchema
 
 const decodeConversationHandoffData = Schema.decodeUnknownOption(conversationHandoffDataSchema)
 
-/** One side of a handoff: the connection's display name and the model it ran, when known. */
+/** The model it ran, when known. */
 export interface HandoffEndpoint {
   readonly connectionId: string
   readonly connection: string
   readonly model: string | undefined
 }
 
-/** Source and target of a handoff notice. An unavailable source is `null` so its stale connection never shows. */
+/** An unavailable source is `null`, so its stale connection never shows. */
 export function handoffEndpoints(
   handoff: ConversationHandoffData,
   connectionLabels: ReadonlyMap<string, string>,
@@ -61,7 +61,7 @@ export function handoffEndpoints(
   }
 }
 
-/** Merge durable pages by event sequence, keeping the earliest user-message association. */
+/** Merges by event sequence and keeps the earliest user-message association. */
 export function mergeConversationItems(
   current: readonly WorkspaceConversationPageItem[],
   incoming: readonly WorkspaceConversationPageItem[],
@@ -142,7 +142,7 @@ function requestOutcome(decision: AgentRequestDecision): ConversationRequestOutc
   }
 }
 
-/** The data of a steer that delivered another chat's message. Other steers carry only their command id. */
+/** Only a steer that delivered another chat's message matches; other steers carry just their command id. */
 const chatSteerDataSchema = Schema.Struct({
   commandId: Schema.String,
   chatSender: chatMessageSenderSchema,
@@ -164,9 +164,9 @@ export interface ConversationAssistantTurn {
   readonly generation: number
   readonly nativeTurnId: string | null
   readonly sequence: number
-  /** Occurrence of the turn's first durable record, shown as its timestamp. */
+  /** From the turn's first durable record. */
   readonly occurredAt: string
-  /** Run facts as of the last loaded record for this Run and generation. */
+  /** As of the last loaded record for this Run and generation. */
   readonly run: ConversationRun
   readonly blocks: readonly ConversationTurnBlock[]
   readonly audit: readonly WorkspaceExecutionEvent[]
@@ -178,7 +178,7 @@ export interface ConversationStatusNotice {
   readonly handoff?: ConversationHandoffData | undefined
   readonly fromConnectionId?: string | undefined
   readonly toConnectionId?: string | undefined
-  /** The settled Delegated Task a `delegationWake` notice reports. */
+  /** Set on a `delegationWake` notice. */
   readonly delegation?: DelegationWakeMessage | undefined
   readonly id: string
   readonly sequence: number
@@ -203,22 +203,22 @@ export interface ConversationRun {
   readonly runId: WorkspaceExecutionEvent['runId']
   readonly generation: number
   readonly status: ConversationRunStatus
-  /** Occurrence of runStarted (or dispatchClaimed); null when that record is not loaded. */
+  /** From runStarted or dispatchClaimed; null when that record is not loaded. */
   readonly startedAt: string | null
-  /** Occurrence of the first loaded record for the Run, the fallback clock for live elapsed time. */
+  /** First loaded record of the Run, the fallback clock for live elapsed time. */
   readonly observedAt: string | null
-  /** Occurrence of the record that settled the Run, when loaded. */
+  /** Null when the settling record is not loaded. */
   readonly settledAt: string | null
   readonly pendingRequestKind: 'approval' | 'question' | null
   readonly lastOutput: 'reasoning' | 'text' | 'tool' | null
 }
 
-/** The live state of the most recent Run, when it has not settled. */
+/** The most recent Run, when it has not settled. */
 export interface ConversationActivity {
   readonly runId: WorkspaceExecutionEvent['runId']
   readonly generation: number
   readonly label: 'working' | 'thinking' | 'awaitingAnswer' | 'awaitingApproval'
-  /** Start used for the elapsed ticker. */
+  /** Start of the elapsed ticker. */
   readonly since: string | null
 }
 
@@ -270,7 +270,7 @@ function transitionRun(run: MutableRun, status: ConversationRunStatus, occurredA
   run.settledAt = terminalRunStatuses.has(status) ? occurredAt : null
 }
 
-/** Folds one durable record into its Run's lifecycle. Terminal states hold until a new native turn starts. */
+/** Terminal states hold until a new native turn starts. */
 function observeRun(
   runs: Map<string, MutableRun>,
   event: WorkspaceExecutionEvent,
@@ -408,7 +408,7 @@ function activityFor(runs: ReadonlyMap<string, MutableRun>): ConversationActivit
   }
 }
 
-/** Project ordered durable records into user messages, assistant turns and the live Run activity. */
+/** Expects items in event order. */
 export function projectConversationView(
   items: readonly WorkspaceConversationPageItem[],
   hydratedEvents: ReadonlyMap<number, WorkspaceExecutionEvent> = new Map(),
@@ -473,7 +473,7 @@ export function projectConversationView(
       if (context?.connectionId) previousConnectionId = context.connectionId
     }
     if (event.kind === 'steerRecorded') {
-      // A chat message steered into a running turn shows where the agent received it, as that chat's message.
+      // A chat message steered into a running turn shows where the agent received it.
       const steered = decodeChatSteerData(event.data)
       const id = Option.isSome(steered) ? `steer:${steered.value.commandId}` : undefined
       if (Option.isSome(steered) && id && !users.has(id)) {
@@ -647,7 +647,6 @@ export function projectConversationView(
   return { entries: projected, activity: activityFor(runs) }
 }
 
-/** Entries only, for callers that do not render the live activity. */
 export function projectConversation(
   items: readonly WorkspaceConversationPageItem[],
   hydratedEvents: ReadonlyMap<number, WorkspaceExecutionEvent> = new Map(),
@@ -800,7 +799,7 @@ function appendTurnBlock(
   }
 }
 
-/** Start live tail catch-up independently of whether older history remains. */
+/** Independent of whether older history remains. */
 export function conversationCatchupRequest(
   conversationId: ConversationId,
   historyWatermark: number,

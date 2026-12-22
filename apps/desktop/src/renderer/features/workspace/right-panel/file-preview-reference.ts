@@ -3,7 +3,7 @@ import * as Schema from 'effect/Schema'
 
 const isCheckoutFilePath = Schema.is(checkoutFilePathSchema)
 
-/** Resolve document-relative references without allowing a checkout escape or native URL scheme. */
+/** Must not allow a checkout escape or a native URL scheme. */
 export function resolvePreviewReference(documentPath: string, reference: string): string | undefined {
   let decoded: string
   try {

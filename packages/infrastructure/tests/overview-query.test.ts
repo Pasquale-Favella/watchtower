@@ -384,7 +384,7 @@ describe('Overview application query', () => {
   })
 
   it('keeps lifetime data start and diagnostics across finite dates and composite sessions', async () => {
-    // The frozen oracle can omit this empty final day after historical midnight DST.
+    // The frozen oracle can omit this empty final day after a historical midnight DST change.
     function legacyWithFinalDay(
       ...args: Parameters<typeof calculateOverviewFromSnapshot>
     ): ReturnType<typeof calculateOverviewFromSnapshot> {
@@ -628,8 +628,7 @@ describe('Overview application query', () => {
       ...reversedExpected,
       unpricedModels: [...reversedExpected.unpricedModels].sort(),
     })
-    // The first call admits the turn; every call then participates in the
-    // session's timestamp. The previous summary path reports this literal day.
+    // The first call admits the turn, but every call contributes to the session's timestamp.
     expect(
       legacyWithFinalDay(reversedCalls, { period: 'lifetime' }, new Date(2026, 6, 10, 12), {}).value.dataStart,
     ).toBe('1969-12-31')

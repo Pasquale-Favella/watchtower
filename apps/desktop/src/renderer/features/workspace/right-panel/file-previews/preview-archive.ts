@@ -19,7 +19,7 @@ function checkedPath(name: string): string {
   return name.replaceAll('\\', '/')
 }
 
-/** Check declared ZIP sizes before a decompressor allocates untrusted entries. */
+/** Checks declared ZIP sizes before a decompressor allocates untrusted entries. */
 export function zipPreviewEntries(bytes: ArrayBuffer): readonly PreviewEntry[] {
   if (bytes.byteLength < 22) throw new Error('Invalid ZIP directory.')
   const view = new DataView(bytes)
@@ -140,7 +140,7 @@ export async function openPreviewArchive(bytes: ArrayBuffer, path: string): Prom
       const entry = zip.file(checkedPath(name))
       if (!entry) throw new Error('Archive entry is unavailable.')
       return new Promise<Uint8Array>((resolve, reject) => {
-        // The dependency implements its documented streaming API but omits it from JSZipObject's declaration.
+        // Documented streaming API that JSZipObject's declaration omits.
         const stream = (
           entry as typeof entry & { internalStream: (format: 'uint8array') => ZipOutputStream }
         ).internalStream('uint8array')

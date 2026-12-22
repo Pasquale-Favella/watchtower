@@ -15,13 +15,6 @@ import type { Provider } from '../src/provider-adapters/types.js'
 import { discoverProviderSessions } from './fixtures/provider-effects.js'
 import { ambientAppConfig, ambientAppPaths } from './support/app-config.js'
 
-// Provider-home seams (Wave 9 rollout, step 2): `OPENCODE_DATA_DIR` /
-// `XDG_DATA_HOME` / `OPENCODE_DB_PREFIX` and `CRUSH_GLOBAL_DATA` /
-// `LOCALAPPDATA` / `XDG_DATA_HOME`. Every case threads an `AppPaths` record
-// built by spread — ZERO `process.env` mutation — and the unthreaded cases read
-// the ambient value in the assertion. The pure resolvers behind the snapshot
-// are pinned in `tests/env.test.ts`; what is covered here is the seam
-// composition: the seam keeps its OWN normalization on top of the snapshot.
 const NO_PLATFORM: PlatformPaths = {
   appData: null,
   localAppData: null,
@@ -29,8 +22,6 @@ const NO_PLATFORM: PlatformPaths = {
   xdgDataHome: null,
 }
 
-/** The record the seams receive as their trailing `paths` argument: the ambient
- * snapshot with ONLY the two fields a provider reads replaced. */
 function pathsWith(overrides: ProviderOverrides, platform: PlatformPaths): AppPaths {
   return { ...ambientAppPaths(), overrides, platform }
 }
@@ -39,9 +30,7 @@ const isWindows = process.platform === 'win32'
 const posixShare = () => join(homedir(), '.local', 'share')
 const windowsLocal = () => join(homedir(), 'AppData', 'Local')
 
-/** The platform branch of `getRegistryPath` — the side that must win once
- *  `CRUSH_GLOBAL_DATA` is absent or falsy. Mirrored here on purpose: the point
- *  of those cases is that the override did NOT take the branch. */
+/** Mirrored on purpose, to show the override did not take this branch. */
 function platformBranch(localAppData: string | null, xdgDataHome: string | null): string {
   const base = isWindows ? (localAppData ?? windowsLocal()) : (xdgDataHome ?? posixShare())
   return join(base, 'crush', 'projects.json')
@@ -54,8 +43,6 @@ async function probeRootPath(provider: Provider<AppConfig>): Promise<string> {
   return roots[0]!.path
 }
 
-/** What the two ambient `process.env` reads resolve to — the unthreaded seam's
- *  own chain, stated once so both unthreaded cases assert the same value. */
 function ambientOpenCodeDataDir(): string {
   const override = process.env['OPENCODE_DATA_DIR']
   return override ? override : join(process.env['XDG_DATA_HOME'] ?? posixShare(), 'opencode')
@@ -64,7 +51,7 @@ function ambientOpenCodeDataDir(): string {
 describe('createOpenCodeProvider (OPENCODE_DATA_DIR / XDG_DATA_HOME seam)', () => {
   it('threaded override wins over the threaded XDG root (the fork case, issue #617)', async () => {
     const paths = pathsWith({ OPENCODE_DATA_DIR: '/fork/mimocode' }, { ...NO_PLATFORM, xdgDataHome: '/xdg/data' })
-    // The override is the EXACT dir: no 'opencode' suffix, unlike the XDG branch.
+    // The override is the exact dir: no 'opencode' suffix, unlike the XDG branch.
     await expect(probeRootPath(createOpenCodeProvider(undefined, paths))).resolves.toBe('/fork/mimocode')
   })
 
@@ -74,15 +61,12 @@ describe('createOpenCodeProvider (OPENCODE_DATA_DIR / XDG_DATA_HOME seam)', () =
   })
 
   it('a null platform root falls back to the homedir default (null parity with an unset env var)', async () => {
-    // `resolvePlatformPaths` reports unset as `null`, never `''`: the seam's `??`
-    // must skip it exactly as it skipped `process.env[...] === undefined`.
     const paths = pathsWith({}, NO_PLATFORM)
     await expect(probeRootPath(createOpenCodeProvider(undefined, paths))).resolves.toBe(join(posixShare(), 'opencode'))
   })
 
   it('a defined-empty override is falsy and falls through to the XDG root (truthy check kept)', async () => {
-    // The snapshot records `''` VERBATIM (a defined value, not "unset"): the
-    // seam's own `if (override)` is what turns it back into the fallback.
+    // The snapshot keeps `''` verbatim; the reader's own falsy check turns it into the fallback.
     const paths = pathsWith({ OPENCODE_DATA_DIR: '' }, { ...NO_PLATFORM, xdgDataHome: '/xdg/data' })
     await expect(probeRootPath(createOpenCodeProvider(undefined, paths))).resolves.toBe(join('/xdg/data', 'opencode'))
   })
@@ -104,20 +88,13 @@ describe('createOpenCodeProvider (OPENCODE_DATA_DIR / XDG_DATA_HOME seam)', () =
   })
 
   it('the module singleton still resolves with no argument at all', async () => {
-    // Registry wiring requirement: `export const opencode = createOpenCodeProvider()`
-    // must keep working untouched, since the trailing `paths` defaults to the
-    // ambient snapshot.
     expect(opencode.name).toBe('opencode')
     await expect(probeRootPath(opencode)).resolves.toBe(ambientOpenCodeDataDir())
   })
 })
 
-// ── OPENCODE_DB_PREFIX ──
-// `dbFilePrefix` is not visible through `probeRootsEffect`, so these cases plant two
-// real SQLite DBs and read the prefix back out of what discovery selects. That
-// is the only way to observe the `|| 'opencode'` default: with `??`, an empty
-// prefix would match every `*.db` and sweep the fork's DB into the ledger
-// (issue #617), which is exactly what the empty-parity case below pins.
+// `dbFilePrefix` is not visible through `probeRootsEffect`, so these cases plant two real databases and read the
+// prefix back out of what discovery selects.
 const SESSION_BY_DB: Readonly<Record<string, string>> = {
   'opencode.db': 'ses-opencode',
   'mimocode.db': 'ses-mimocode',
@@ -143,9 +120,7 @@ function makeFixtureDb(dbPath: string, sessionId: string): void {
   }
 }
 
-/** A data dir holding one DB per known fork name, each with one session row.
- *  `createOpenCodeProvider(base)` appends the 'opencode' subdirectory to its
- *  explicit base (the fixture-preserving test seam), so the DBs live there. */
+/** `createOpenCodeProvider(base)` appends the 'opencode' subdirectory, so the databases live there. */
 function makeFixtureDataDir(): string {
   const base = mkdtempSync(join(tmpdir(), 'tr-opencode-paths-'))
   tempDirs.push(base)
@@ -155,14 +130,12 @@ function makeFixtureDataDir(): string {
   return base
 }
 
-/** Session ids out of `<dbPath>:<sessionId>` — split from the right, because a
- *  Windows `dbPath` carries a drive colon. */
+/** Split from the right, because a Windows path carries a drive colon. */
 async function discoveredSessions(provider: Provider<AppConfig>): Promise<string[]> {
   const sources = await discoverProviderSessions(provider)
   return sources.map(source => source.path.slice(source.path.lastIndexOf(':') + 1)).sort()
 }
 
-/** The ids a given prefix selects, derived from the fixture names only. */
 function expectedForPrefix(prefix: string): string[] {
   return Object.entries(SESSION_BY_DB)
     .filter(([file]) => file.startsWith(prefix) && file.endsWith('.db'))
@@ -231,8 +204,7 @@ describe('createOpenCodeProvider (OPENCODE_DB_PREFIX seam, || default)', () => {
   })
 
   it('a defined-empty prefix falls back to opencode instead of sweeping every *.db', async () => {
-    // The `||` (not `??`) the reader depends on: `''` must NOT become the
-    // prefix, or `startsWith('')` would match both DBs.
+    // `''` must not become the prefix, or `startsWith('')` would match both databases.
     const dir = makeFixtureDataDir()
     const provider = createOpenCodeProvider(dir, pathsWith({ OPENCODE_DB_PREFIX: '' }, NO_PLATFORM))
     await expect(discoveredSessions(provider)).resolves.toEqual(['ses-opencode'])

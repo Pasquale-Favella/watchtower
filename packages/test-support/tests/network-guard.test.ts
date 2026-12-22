@@ -57,7 +57,7 @@ describe('network guard', () => {
   })
 
   it('restores the original connect when stopped', () => {
-    // Also when a global setup file already started the guard.
+    // A global setup file may already have started the guard.
     stopNetworkGuard()
     const original = net.Socket.prototype.connect
     startNetworkGuard()

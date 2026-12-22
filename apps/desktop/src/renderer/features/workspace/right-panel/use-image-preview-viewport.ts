@@ -1,6 +1,5 @@
 import { type RefObject, useEffect, useState } from 'react'
 
-/** The client size of `root`, kept current with a ResizeObserver; zero until the first measurement. */
 export function useImagePreviewViewport(root: RefObject<HTMLElement | null>): {
   readonly width: number
   readonly height: number

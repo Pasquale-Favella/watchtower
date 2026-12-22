@@ -44,12 +44,10 @@ const decodeConvertDirectoryProject = decodeInput(
 )
 const decodeRegisterProject = decodeInput(registerProjectCommandSchema, 'Project registration data is invalid')
 const decodeRegisterCheckout = decodeInput(registerCheckoutCommandSchema, 'Checkout registration data is invalid')
-// Normalize a validated command's project and checkout; a failure stays unmapped (database-unavailable), as before.
 const decodeProject = Schema.decodeEffect(projectSchema)
 const decodeCheckout = Schema.decodeEffect(workspaceCheckoutSchema)
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
-// Main checkout candidates keep their payload as text: the count is checked before the one survivor is decoded.
+// The payload stays text: the count is checked before the one survivor is decoded.
 const checkoutPayloadTextRow = Schema.Struct({ payload: Schema.String })
 const conversationProjectRow = Schema.Struct({ projectId: Schema.String })
 
@@ -281,8 +279,8 @@ export function makeProjects(
               managed ? { scratch, coach, projectId: requestedProject.id } : undefined,
             )
 
-            // Both decode failures and query failures end as database-unavailable, so decoding the command's own
-            // values before the lookup keeps every outcome of the lookup's eager row decode unchanged.
+            // Decoded before the lookup so an invalid command fails first; both failures end as
+            // database-unavailable.
             let project = yield* decodeProject(command.project)
             let mainCheckout = yield* decodeCheckout({
               ...command.mainCheckout,

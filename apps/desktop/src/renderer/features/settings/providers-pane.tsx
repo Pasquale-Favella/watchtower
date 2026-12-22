@@ -10,8 +10,6 @@ import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-forma
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3'] as const
 
-/** Settings › Providers: a read-only list of the providers detected on this
- * machine (auto-detected from local session files — no setup needed). */
 export function ProvidersPane() {
   const providersRemote = useSettingsProvidersStore()
   const { formatUsd } = useCurrencyFormatter()

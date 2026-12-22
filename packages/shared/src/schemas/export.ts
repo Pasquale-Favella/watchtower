@@ -2,9 +2,10 @@ import * as Schema from 'effect/Schema'
 
 const writable = Schema.mutableKey
 
-/** A settled export request. The success variant REQUIRES the written path
- * (union, not optional fields) so a pathless `{ ok: true }` fails validation
- * loudly instead of rendering as `Exported to undefined.` in the pane. */
+/**
+ * A union, so a success without a path fails validation instead of showing as `Exported to
+ * undefined.`
+ */
 const exportSuccess = Schema.Struct({
   ok: writable(Schema.Literal(true)),
   path: writable(Schema.String),

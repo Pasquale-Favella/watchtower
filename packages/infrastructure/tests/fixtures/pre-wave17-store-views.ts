@@ -1,9 +1,6 @@
 /**
- * Frozen legacy store-list/search/detail builders copied from
- * `git show 05d56de:src/platform/electron/main/views.ts` (issue #148 wave17 baseline).
- * This test-only reference remains until the new application query paths have
- * shipped. Keep the bodies and their legacy dependencies aligned with that
- * baseline; production code must not import this module.
+ * Frozen test oracle copied from `git show 05d56de:src/platform/electron/main/views.ts`. Keep the bodies aligned
+ * with that baseline; production code must not import this module.
  */
 import {
   buildSessionRowsFromSnapshot,
@@ -28,7 +25,6 @@ import { sessionRowFromSummary } from '../../src/ingestion/sessions-report.js'
 import type { LegacyLedgerReader } from './pre-wave17-query-snapshot.js'
 import { type LedgerQuerySnapshot, loadLedgerQuerySnapshot } from './pre-wave17-query-snapshot.js'
 
-/** All-time window used by the baseline builders. */
 const ALL_TIME_RANGE = { start: new Date(-8640000000000000), end: new Date(8640000000000000) } as const
 
 export function legacySearchSessionsFromLedger(store: LegacyLedgerReader, query: string): SearchHit[] {

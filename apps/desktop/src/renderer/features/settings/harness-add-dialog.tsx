@@ -64,10 +64,7 @@ const FEATURED_DRIVERS = wizardFeaturedDrivers()
 const MORE_DRIVERS = wizardMoreDrivers()
 const INITIAL_DRIVER: HarnessDriver = FEATURED_DRIVERS[0]?.driver ?? 'claude'
 
-/**
- * Add provider: pick a driver (or an ACP Registry agent, or a local ACP command), name the instance, then fill in
- * the driver's settings. A registry agent is created on the identity step and the dialog stays open on its sign-in.
- */
+/** A registry agent is created on the identity step, and the dialog stays open on its sign-in. */
 export function AddHarnessDialog({
   open,
   onOpenChange,
@@ -77,10 +74,10 @@ export function AddHarnessDialog({
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly onCreated: (instanceId: string) => void
-  /** Ids of the instances the Providers list shows; a default instance that is not among them is free to take. */
+  /** A default instance missing from this set is free to take. */
   readonly shownInstanceIds: ReadonlySet<string>
 }) {
-  // The wizard reports what keeps it busy as it starts and ends it, so a close can wait for a download or a save.
+  // Reported by the wizard, so a close can wait for a download or a save.
   const [saving, setSaving] = useState(false)
   const [preparing, setPreparing] = useState(false)
   const busy = saving || preparing
@@ -88,7 +85,7 @@ export function AddHarnessDialog({
     <Dialog
       open={open}
       onOpenChange={next => {
-        // A download or a save in flight finishes first; closing now would hide its outcome.
+        // Closing now would hide the outcome of the download or save.
         if (!next && busy) return
         onOpenChange(next)
       }}
@@ -155,10 +152,9 @@ function AddHarnessWizard({
 }: {
   readonly onClose: () => void
   readonly onCreated: (instanceId: string) => void
-  /** A registry agent is being downloaded; owned by the dialog, which holds its close while it is. */
+  /** Owned by the dialog, which holds its close while a registry agent downloads. */
   readonly preparing: boolean
   readonly onPreparingChange: (preparing: boolean) => void
-  /** The new instance is being saved; the dialog holds its close while it is. */
   readonly onSavingChange: (saving: boolean) => void
   readonly shownInstanceIds: ReadonlySet<string>
 }) {
@@ -183,10 +179,10 @@ function AddHarnessWizard({
   const [localIssue, setLocalIssue] = useState<{ readonly field: LocalCommandField; readonly message: string } | null>(
     null,
   )
-  // The id of the control that should take focus once the next step or flow swap has rendered.
+  // Takes focus once the next step or flow swap has rendered.
   const focusTarget = useRef<string | null>(null)
 
-  // A registry agent that ends up unused (the wizard closes, or another choice replaces it) has its files removed.
+  // Removes the files of a registry agent that ends up unused.
   const releaseAgent = useReleaseUnusedAcpAgent(uninstallAgent, instances, agent, createdId)
 
   const busy = saving.pending || preparing
@@ -257,7 +253,6 @@ function AddHarnessWizard({
     })
     if (!built.ok) {
       if (flow === 'local' && built.field !== undefined) {
-        // The command, its arguments and its variables are all entered on the Provider step: go back to the one at fault.
         if (built.field === 'environment') setIssue(built.message)
         else setLocalIssue({ field: built.field, message: built.message })
         focusTarget.current = built.field === 'commandPath' ? LOCAL_COMMAND_INPUT_ID : LOCAL_ARGS_INPUT_ID
@@ -268,7 +263,7 @@ function AddHarnessWizard({
       setIssue(built.message)
       return
     }
-    // A default instance that is not listed yet is synthesized, so `create` would refuse it: set it up in place.
+    // An unlisted default instance is synthesized, so `create` would refuse it.
     const save = isDriverDefaultInstance(driver, instanceId) ? upsert : create
     onSavingChange(true)
     let created: boolean
@@ -348,8 +343,8 @@ function AddHarnessWizard({
   const argsError = localIssue?.field === 'args' ? localIssue.message : null
   const error = issue ?? saving.error
 
-  // A step or flow swap moves focus (see focusAfterWizardSwap). The ref callback changes identity with the swap, so React
-  // calls it again on the same panel once the swap has rendered; the first render is not a swap.
+  // The ref callback changes identity with the swap, so React calls it again on the same panel after the swap renders.
+  // The first render is not a swap.
   const swapKey = `${step}:${flow}:${createdId ?? ''}`
   const shownSwap = useRef(swapKey)
   const panelRef = useCallback(

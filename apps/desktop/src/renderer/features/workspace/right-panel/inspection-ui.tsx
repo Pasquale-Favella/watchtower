@@ -4,7 +4,6 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 import { formatCompactCount } from './unified-diff.js'
 
-/** Empty, loading and failure states share one muted line of text. Failures use the alert role. */
 export function InspectionNotice({ tone = 'muted', children }: { tone?: 'muted' | 'error'; children: ReactNode }) {
   return (
     <p
@@ -19,7 +18,6 @@ export function InspectionNotice({ tone = 'muted', children }: { tone?: 'muted' 
   )
 }
 
-/** `+N −M` in compact form; the accessible name keeps the exact counts. */
 export function ChangeStats({ additions, deletions }: { additions: number; deletions: number }) {
   return (
     <span

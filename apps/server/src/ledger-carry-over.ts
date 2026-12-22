@@ -12,8 +12,8 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 /**
- * The ledger-only data still readable in a damaged ledger file. `undefined` means the file could not be read for that
- * data; an empty list or `null` means nothing was stored.
+ * `undefined` means the file could not be read for that data; an empty list or `null` means nothing
+ * was stored.
  */
 export interface LedgerCarryOver {
   readonly modelAliases: ReadonlyArray<ModelAlias> | undefined
@@ -38,7 +38,10 @@ const valueRow = Schema.Struct({ value: Schema.String })
 const startupRow = Schema.Struct({ startup_mode: ledgerMcpStartupModeSchema })
 const dismissalRow = Schema.Struct({ source: skillsSourceSchema, name: Schema.String, reason: Schema.String })
 
-/** The rows of one query that decode; `undefined` when the query itself fails (a damaged page, a missing table). */
+/**
+ * Rows that do not decode are skipped; `undefined` when the query itself fails, as on a damaged
+ * page.
+ */
 function readRows<S extends Schema.ConstraintDecoder<unknown>>(
   db: SqliteDatabase,
   sql: string,
@@ -96,11 +99,7 @@ function readAll(db: SqliteDatabase): LedgerCarryOver {
   }
 }
 
-/**
- * Reads the ledger-only data (settings that session files cannot rebuild) from a damaged ledger file, opened
- * read-only. Each table is read on its own, so a damaged page loses only what it holds. Never fails: what cannot be
- * read is reported as unreadable.
- */
+/** Each table is read on its own, so a damaged page loses only what it holds. Never fails. */
 export const readLedgerCarryOver = (filename: string): Effect.Effect<LedgerCarryOver> =>
   Effect.acquireUseRelease(
     Effect.try({ try: () => openDatabase(filename), catch: () => undefined }),

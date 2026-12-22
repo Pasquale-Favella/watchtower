@@ -15,7 +15,7 @@ describe('workspace hotkeys', () => {
   })
 
   it('keeps workspace entries out of the app hotkeys, which register only unscoped actions', () => {
-    // use-app-hotkeys registers entries whose scope is undefined; workspace entries must carry a scope to be skipped.
+    // use-app-hotkeys registers entries without a scope, so workspace entries must carry one to be skipped.
     for (const def of WORKSPACE_SHORTCUTS) {
       expect(def.scope).toBe('workspace')
       expect(shortcutForAction(def.action)).toBe(def)

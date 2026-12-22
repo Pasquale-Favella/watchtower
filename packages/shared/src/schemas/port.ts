@@ -9,13 +9,10 @@ const stringArray = Schema.mutable(Schema.Array(Schema.String))
 const toolSequence = Schema.mutable(Schema.Array(Schema.mutable(Schema.Array(toolCallSchema))))
 const stringRecord = Schema.Record(Schema.String, writable(Schema.String))
 
-/** The verdict a scan delta assigns a session-cache file. */
 export const fileVerdictSchema = Schema.Literals(['new', 'appended', 'modified', 'unchanged'])
 export type FileVerdict = Schema.Schema.Type<typeof fileVerdictSchema>
 
-/** The port-in request: one session-cache file's delta plus the discovery-time
- * metadata that the cached file itself cannot carry. `cachedFile` is the
- * cache's own validated blob. */
+/** `cachedFile` plus the discovery metadata the cached file cannot carry. */
 export const portInputSchema = Schema.Struct({
   provider: writable(Schema.String),
   envFingerprint: writable(Schema.String),
@@ -38,8 +35,7 @@ export const mappedSourceSchema = Schema.Struct({
 })
 export type MappedSource = Schema.Schema.Type<typeof mappedSourceSchema>
 
-/** The port-in source fingerprint is the cache's numeric `FileFingerprint`.
- * (The ledger read-back fingerprint is a distinct string-flavoured shape.) */
+/** Numeric; the fingerprint read back from the ledger is a different, string-based shape. */
 export type MappedFingerprint = FileFingerprint
 
 export const mappedSessionSchema = Schema.Struct({

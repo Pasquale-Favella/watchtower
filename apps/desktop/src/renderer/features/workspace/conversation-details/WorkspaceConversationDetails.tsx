@@ -32,7 +32,6 @@ import type { ConversationDetailsMode } from './use-conversation-details-layout.
 interface Props extends ConversationDetailsTarget {
   readonly open: boolean
   readonly mode: ConversationDetailsMode
-  /** The Task's conversations, listed under the actions. */
   readonly children?: ReactNode
 }
 
@@ -81,7 +80,7 @@ export function WorkspaceConversationDetails({
     ],
   )
   const items = useConversationDetailsItems()
-  // The popover opens where the inline card sits, at the conversation's top-right, rather than under the header toggle.
+  // Opens where the inline card sits, at the conversation's top-right, rather than under the header toggle.
   const popoverAnchor = useRef<HTMLDivElement>(null)
   const snapshot = useWorkspaceTaskSnapshot(taskId ? { taskId, runLimit: 100 } : null)
   const snapshotData = remoteData(snapshot)
@@ -111,7 +110,7 @@ export function WorkspaceConversationDetails({
   const card = (
     <ContextMenu>
       <ContextMenuTrigger
-        // The card's text stays selectable: the trigger's default select-none is for menu-only areas.
+        // Keeps the card's text selectable: the trigger defaults to select-none.
         className="select-auto"
         render={
           <div

@@ -15,7 +15,7 @@ import type { WorkspaceImageContext } from './WorkspaceImageAnnotation.js'
 interface Props {
   readonly projectId?: ProjectId | undefined
   readonly checkoutId?: WorkspaceCheckoutId | undefined
-  /** False hides the Diff entry points, for a checkout with no Git history. Defaults to true. */
+  /** False for a checkout with no Git history. Defaults to true. */
   readonly diffAvailable?: boolean | undefined
   readonly panel: RightPanelControls
   readonly resources: ReturnType<typeof useWorkspacePanelResources>
@@ -34,7 +34,7 @@ interface Props {
   readonly onReferenceText?: ((text: string) => void) | undefined
 }
 
-/** The right panel of a chat, with the surfaces its features register, in launcher order. */
+/** Surfaces are listed in launcher order. */
 export function WorkspacePanelHost(props: Props): React.JSX.Element {
   const { panel, resources, ownerKey } = props
   const surfaces = [

@@ -12,23 +12,10 @@ import type { ParsedProviderCall, Provider, SessionSource } from '../src/provide
 import { discoverProviderSessions, providerParserIterator } from './fixtures/provider-effects.js'
 import { ambientAppPaths } from './support/app-config.js'
 
-// The Copilot CLI session-store.db source: per-request token rows from
-// ~/.copilot/session-store.db, read with the same node:sqlite fixture approach
-// tests/provider-working-directory.test.ts uses.
-//
-// Two things are under test beyond "the row is read":
-//   1. TOKEN SEMANTICS. `input_tokens` is cache-INCLUSIVE and `copilot` is
-//      output-INCLUSIVE for reasoning — both are subtractions the store's
-//      numbers must not be re-derived by hand.
-//   2. THE SHUTDOWN RECONCILIATION. The store and the events.jsonl
-//      `session.shutdown` rollup describe the same input/cache tokens, so
-//      exactly one of them may survive for a given (session, model).
+// `input_tokens` is cache-inclusive and copilot output already includes reasoning. The store and the events.jsonl
+// `session.shutdown` rollup describe the same input and cache tokens, so only one may survive per session and model.
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** The real schema, minus every column this parser does not price. */
+/** The real schema, minus the columns this parser does not price. */
 const STORE_SCHEMA = `
 CREATE TABLE sessions (
   id TEXT PRIMARY KEY,
@@ -85,11 +72,9 @@ type StoreRow = {
   nanoAiu?: number | null
 }
 
-/** Build a real `session-store.db` in a temp dir; one usage row per input. */
 function makeStore(prefix: string, rows: StoreRow[] = []): { dbPath: string; sessionState: string } {
   const cliHome = mkdtempSync(join(tmpdir(), prefix))
-  // The store sits BESIDE session-state/, and the provider derives it from the
-  // session-state seam — so the fixture mirrors the real ~/.copilot layout.
+  // The provider looks for the store beside session-state/, as in the real ~/.copilot.
   const sessionState = join(cliHome, 'session-state')
   mkdirSync(sessionState, { recursive: true })
   const dbPath = join(cliHome, 'session-store.db')
@@ -104,8 +89,7 @@ function makeStore(prefix: string, rows: StoreRow[] = []): { dbPath: string; ses
   )
   for (const row of rows) {
     insertSession.run(row.sessionId, row.cwd ?? 'C:\\work\\demo', row.repository ?? null)
-    // `model` is TEXT NOT NULL in practice; a hand-built store may hold '', and
-    // the parser must survive that rather than the fixture hiding it.
+    // `model` is TEXT NOT NULL, but '' is legal and the parser must survive it.
     insertUsage.run(
       row.sessionId,
       row.model === null ? '' : (row.model ?? 'claude-sonnet-4-5'),
@@ -125,7 +109,6 @@ function makeStore(prefix: string, rows: StoreRow[] = []): { dbPath: string; ses
 
 type Overrides = { sessionState: string; ws: string; global: string; jetbrains: string }
 
-/** Empty override roots so discovery never reaches the real machine. */
 function isolatedDirs(prefix: string): Overrides {
   const root = mkdtempSync(join(tmpdir(), prefix))
   const dirs = {
@@ -142,7 +125,7 @@ function providerFor(dirs: Overrides): Provider {
   return createCopilotProvider(dirs.sessionState, dirs.ws, dirs.global, dirs.jetbrains)
 }
 
-/** Parse every discovered source IN DISCOVERY ORDER, as the scan does. */
+/** In discovery order, as the scan does. */
 async function collect(provider: Provider, sources: SessionSource[]): Promise<ParsedProviderCall[]> {
   const seen = new Set<string>()
   const calls: ParsedProviderCall[] = []
@@ -157,10 +140,6 @@ async function parseAll(dirs: Overrides): Promise<ParsedProviderCall[]> {
   return collect(provider, await discoverProviderSessions(provider))
 }
 
-/**
- * A `session-state` dir with a store beside it — the shape the provider's
- * derived lookup expects — plus isolated ws/global/jetbrains roots.
- */
 function storeDirs(prefix: string, rows: StoreRow[] = []): Overrides {
   const { sessionState } = makeStore(prefix, rows)
   const root = dirname(sessionState)
@@ -181,12 +160,10 @@ type RollupUsage = {
   cacheWriteTokens: number
 }
 
-/** The CLI rollup for one model: 50_000 cache-inclusive input, 500 output. */
 const ROLLUP_ONE_MODEL: Record<string, RollupUsage> = {
   'claude-sonnet-4-5': { inputTokens: 50_000, outputTokens: 500, cacheReadTokens: 40_000, cacheWriteTokens: 8_000 },
 }
 
-/** Write an events.jsonl CLI session carrying a `session.shutdown` rollup. */
 function writeShutdownSession(
   sessionState: string,
   sessionId: string,
@@ -228,13 +205,9 @@ function writeShutdownSession(
   writeFileSync(join(dir, 'events.jsonl'), lines.join('\n') + '\n')
 }
 
-// ---------------------------------------------------------------------------
-// Reading and pricing a row
-// ---------------------------------------------------------------------------
-
 describe('session-store.db: reading and pricing a request row', () => {
   it('subtracts the cache components out of the cache-INCLUSIVE input_tokens', async () => {
-    // input_tokens 50_000 = 2_000 uncached + 40_000 cache_read + 8_000 cache_write.
+    // 50_000 = 2_000 uncached + 40_000 cache read + 8_000 cache write.
     const dirs = storeDirs('tr-store-subtract-', [
       { sessionId: 'sess-1', input: 50_000, output: 500, cacheRead: 40_000, cacheWrite: 8_000 },
     ])
@@ -246,19 +219,16 @@ describe('session-store.db: reading and pricing a request row', () => {
     expect(call.cacheReadInputTokens).toBe(40_000)
     expect(call.cacheCreationInputTokens).toBe(8_000)
     expect(call.provider).toBe('copilot')
-    // Real counts the CLI wrote, not char estimates.
     expect(call.costIsEstimated).toBe(false)
     expect(call.tools).toEqual([])
     expect(call.bashCommands).toEqual([])
     expect(call.speed).toBe('standard')
     expect(call.sessionId).toBe('sess-1')
-    // The row's own created_at, ISO-normalised like every other source here.
     expect(call.timestamp).toBe('2026-03-01T10:00:00.000Z')
   })
 
   it('prices the row at the exact cost the shared helpers produce', async () => {
-    // A compaction row, so the output tokens are actually billed here and the
-    // exact figure covers all four priced operands.
+    // A compaction row, so its output tokens are billed here too.
     const dirs = storeDirs('tr-store-price-', [
       {
         sessionId: 'sess-1',
@@ -271,18 +241,16 @@ describe('session-store.db: reading and pricing a request row', () => {
     ])
     const [call] = await parseAll(dirs)
 
-    // Written out longhand, not mirrored from the parser: uncached input 2_000,
-    // output 500, cache-write 8_000, cache-read 40_000.
+    // Uncached input 2_000, output 500, cache write 8_000, cache read 40_000.
     const expected = calculateCost('claude-sonnet-4-5', 2_000, 500, 8_000, 40_000, 0)
     expect(expected).toBeGreaterThan(0)
     expect(call!.costUSD).toBe(expected)
-    // A row that treated cache-INCLUSIVE input as uncached would cost strictly
-    // more, so this pins the subtraction as well as the total.
+    // Treating cache-inclusive input as uncached would cost more.
     expect(call!.costUSD).toBeLessThan(calculateCost('claude-sonnet-4-5', 50_000, 500, 8_000, 40_000, 0))
   })
 
   it('prices a non-compaction row of a LOCAL session on its input/cache alone', async () => {
-    // The per-turn event below owns the output, so the row prices without it.
+    // The per-turn event owns the output, so the row prices without it.
     const dirs = storeDirs('tr-store-price-noncompaction-', [
       { sessionId: 'sess-1', input: 50_000, output: 500, cacheRead: 40_000, cacheWrite: 8_000, initiator: 'agent' },
     ])
@@ -293,8 +261,7 @@ describe('session-store.db: reading and pricing a request row', () => {
   })
 
   it('clamps a negative uncached input at 0 rather than billing a credit', async () => {
-    // A schema that ever reported input_tokens non-inclusively (i.e. below its
-    // own cache components) must not produce a negative uncached input.
+    // input_tokens below its own cache components must not give a negative uncached input.
     const dirs = storeDirs('tr-store-clamp-', [
       { sessionId: 'sess-1', input: 10, output: 100, cacheRead: 90, cacheWrite: 50, initiator: 'compaction' },
     ])
@@ -323,8 +290,7 @@ describe('session-store.db: reading and pricing a request row', () => {
   })
 
   it('emits a row with an empty model as `unknown` rather than dropping it', async () => {
-    // `model` is TEXT NOT NULL in the real store, but an empty string is a legal
-    // value for it — and silently discarding the row would hide real spend.
+    // Discarding a row with an empty model would hide real spend.
     const dirs = storeDirs('tr-store-unknown-model-', [{ sessionId: 'sess-1', model: '', input: 9_000, output: 700 }])
     const calls = await parseAll(dirs)
 
@@ -342,7 +308,6 @@ describe('session-store.db: reading and pricing a request row', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]!.model).toBe('totally-unreleased-model-x')
     expect(calls[0]!.costUSD).toBe(0)
-    // The row survives to the ledger's unpriced view; it is not filtered out.
     expect(calls[0]!.inputTokens).toBe(9_000)
   })
 
@@ -354,14 +319,9 @@ describe('session-store.db: reading and pricing a request row', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Token semantics that are easy to get wrong
-// ---------------------------------------------------------------------------
-
 describe('session-store.db: reasoning is NOT folded on top of output', () => {
   it('prices output alone for a copilot row, however large the reasoning count', async () => {
-    // 10_000 reasoning against 1_000 output: a fold would be an 11x output bill.
-    // A compaction row so the output is actually billed and the fold visible.
+    // A compaction row, so the output is billed and a reasoning fold (11x) would show.
     const dirs = storeDirs('tr-store-reasoning-', [
       {
         sessionId: 'sess-1',
@@ -377,7 +337,6 @@ describe('session-store.db: reasoning is NOT folded on top of output', () => {
 
     expect(call!.reasoningTokens).toBe(10_000)
     expect(call!.outputTokens).toBe(1_000)
-    // The contract itself, asserted here so the fixture cannot drift from it.
     expect(billableOutputTokens('copilot', 1_000, 10_000)).toBe(1_000)
 
     const exact = calculateCost('claude-sonnet-4-5', 5_000, 1_000, 0, 0, 0)
@@ -404,8 +363,6 @@ describe('session-store.db: output ownership (compaction rows)', () => {
   })
 
   it('gives a NON-compaction row no output — the per-turn assistant.message owns it', async () => {
-    // The events.jsonl session below carries the matching per-turn event, and
-    // the two together must total the output exactly once.
     const dirs = storeDirs('tr-store-noncompaction-', [
       { sessionId: 'sess-1', input: 50_000, output: 500, cacheRead: 40_000, cacheWrite: 8_000, initiator: 'agent' },
     ])
@@ -416,7 +373,6 @@ describe('session-store.db: output ownership (compaction rows)', () => {
     const perTurn = calls.find(c => c.deduplicationKey === 'copilot:sess-1:msg-1')!
 
     expect(storeRow.outputTokens).toBe(0)
-    // Exactly one owner of those 500 output tokens across the whole scan.
     expect(calls.reduce((sum, c) => sum + c.outputTokens, 0)).toBe(500)
     expect(perTurn.outputTokens).toBe(500)
   })
@@ -424,8 +380,7 @@ describe('session-store.db: output ownership (compaction rows)', () => {
 
 describe('session-store.db: output ownership (sessions with no local journal)', () => {
   it('keeps a store-only session’s output — no per-turn event will ever own it', async () => {
-    // No `session-state/sess-1/events.jsonl`: an ACP host, the desktop app or a
-    // store synced from another checkout. The row is the only record of it.
+    // No events.jsonl for this session (an ACP host, the desktop app, a synced store): the row is the only record.
     const dirs = storeDirs('tr-store-nonlocal-output-', [
       { sessionId: 'sess-1', input: 50_000, output: 500, cacheRead: 40_000, cacheWrite: 8_000, initiator: 'agent' },
     ])
@@ -444,7 +399,6 @@ describe('session-store.db: output ownership (sessions with no local journal)', 
     const calls = await parseAll(dirs)
 
     expect(calls.map(c => c.outputTokens)).toEqual([100, 200, 300])
-    // The whole session's output is accounted exactly once across the scan.
     expect(calls.reduce((sum, c) => sum + c.outputTokens, 0)).toBe(600)
   })
 
@@ -469,15 +423,13 @@ describe('session-store.db: GitHub’s billed figure', () => {
     const [call] = await parseAll(dirs)
 
     expect(call!.costUSD).toBeCloseTo(0.025, 10)
-    // A real bill, not a token estimate.
     expect(call!.costIsEstimated).toBe(false)
-    // The tokens are still recorded as the CLI wrote them.
     expect(call!.inputTokens).toBe(10_000)
   })
 
   it('falls back to token pricing for a store that predates the billing column', async () => {
     const dirs = storeDirs('tr-store-nobill-', [{ sessionId: 'sess-1', input: 50_000, output: 500 }])
-    // Drop the column to model an older CLI, then re-parse.
+    // Models an older CLI without the column.
     const db = new DatabaseSync(join(dirname(dirs.sessionState), 'session-store.db'))
     db.exec('ALTER TABLE assistant_usage_events DROP COLUMN total_nano_aiu')
     db.close()
@@ -487,15 +439,10 @@ describe('session-store.db: GitHub’s billed figure', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The shutdown rollup reconciliation
-// ---------------------------------------------------------------------------
-
 describe('session-store.db: the session.shutdown residual', () => {
   it('serves what the rollup claims beyond the store rows, once', async () => {
-    // Rollup: 50_000 cache-inclusive (2_000 uncached) + 40_000 read + 8_000 write.
-    // Rows only describe 20_000 cache-inclusive (5_000 uncached) + 15_000 read, so
-    // 25_000 read and 8_000 write were never rowed — a pruned row or a crash.
+    // Rollup: 2_000 uncached + 40_000 read + 8_000 write. Rows: 5_000 uncached + 15_000 read, so 25_000 read and
+    // 8_000 write were never rowed.
     const dirs = storeDirs('tr-store-residual-', [
       { sessionId: 'sess-1', input: 20_000, cacheRead: 15_000, initiator: 'compaction' },
     ])
@@ -504,23 +451,19 @@ describe('session-store.db: the session.shutdown residual', () => {
     const calls = await parseAll(dirs)
     const residual = calls.find(c => c.deduplicationKey.includes(':shutdown-residual:'))!
     expect(residual).toBeDefined()
-    // Keyed by the leg's own instant, never by its position, so a journal
-    // discovered later cannot rename a key the cache already holds.
+    // Keyed by the leg's own instant, not its position, so a journal discovered later cannot rename a cached key.
     expect(residual.deduplicationKey).toMatch(/^copilot:sess-1:shutdown-residual:claude-sonnet-4-5:/)
     expect(residual.inputTokens).toBe(0)
     expect(residual.cacheReadInputTokens).toBe(25_000)
     expect(residual.cacheCreationInputTokens).toBe(8_000)
 
-    // And the rollup's own figure is still counted exactly once across the scan.
     expect(calls.reduce((sum, c) => sum + c.cacheReadInputTokens, 0)).toBe(40_000)
     expect(calls.reduce((sum, c) => sum + c.cacheCreationInputTokens, 0)).toBe(8_000)
   })
 
   it('gives a withheld row its own output call when the journal has no per-turn output', async () => {
-    // The CLI 1.0.8x / VS Code agent-host shape: `assistant.message` carries no
-    // `outputTokens`, so no per-turn event can own the output — and an ACP host is
-    // killed before it ever writes a shutdown. The 500 tokens live only in the
-    // store row, which serves them as its own call.
+    // In CLI 1.0.8x and the VS Code agent host `assistant.message` carries no `outputTokens`, and an ACP host is
+    // killed before it writes a shutdown, so the output lives only in the store row.
     const dirs = storeDirs('tr-store-agent-host-output-', [
       { sessionId: 'sess-1', input: 50_000, output: 500, cacheRead: 40_000, cacheWrite: 8_000 },
     ])
@@ -531,12 +474,9 @@ describe('session-store.db: the session.shutdown residual', () => {
     expect(owner).toBeDefined()
     expect(owner.outputTokens).toBe(500)
     expect(owner.inputTokens).toBe(0)
-    // The store row keeps its input and cache and hands only the output over.
     const row = calls.find(c => c.deduplicationKey.startsWith('copilot-store:'))!
     expect(row.outputTokens).toBe(0)
     expect(row.inputTokens).toBe(2_000)
-    // The leg is covered row by row, so it serves nothing — and the output is
-    // billed exactly once.
     expect(calls.some(c => c.deduplicationKey.startsWith('copilot:sess-1:shutdown'))).toBe(false)
     expect(calls.reduce((sum, c) => sum + c.outputTokens, 0)).toBe(500)
   })
@@ -552,7 +492,6 @@ describe('session-store.db: the session.shutdown rollup', () => {
     const calls = await parseAll(dirs)
     expect(calls.some(c => c.deduplicationKey === 'copilot:sess-1:shutdown:claude-sonnet-4-5:1')).toBe(false)
 
-    // And the input/cache tokens are still counted exactly once, via the store.
     const storeRow = calls.find(c => c.deduplicationKey.startsWith('copilot-store:'))!
     expect(storeRow.inputTokens).toBe(2_000)
     expect(storeRow.cacheReadInputTokens).toBe(40_000)
@@ -563,8 +502,7 @@ describe('session-store.db: the session.shutdown rollup', () => {
   })
 
   it('still emits the rollup for a (session, model) the store does NOT cover', async () => {
-    // The store describes sess-1 only; sess-2 has no store rows, so its rollup
-    // remains the fallback — the behaviour a machine with no store must keep.
+    // sess-2 has no store rows, so its rollup remains the fallback.
     const dirs = storeDirs('tr-store-fallback-', [
       { sessionId: 'sess-1', input: 50_000, output: 500, cacheRead: 40_000, cacheWrite: 8_000 },
     ])
@@ -572,10 +510,7 @@ describe('session-store.db: the session.shutdown rollup', () => {
     writeShutdownSession(dirs.sessionState, 'sess-2', ROLLUP_ONE_MODEL)
 
     const calls = await parseAll(dirs)
-    // sess-1 is covered by the store: nothing its leg reports may re-serve the
-    // input or cache the rows already served.
     expect(calls.some(c => c.deduplicationKey.startsWith('copilot:sess-1:shutdown') && c.inputTokens > 0)).toBe(false)
-    // sess-2 has no rows at all, so its leg serves whole, keyed by its own leg.
     const uncovered = calls.find(c => c.deduplicationKey === 'copilot:sess-2:shutdown:claude-sonnet-4-5:1')
     expect(uncovered).toBeDefined()
     expect(uncovered!.inputTokens).toBe(2_000)
@@ -605,8 +540,6 @@ describe('session-store.db: the session.shutdown rollup', () => {
     })
 
     const calls = await parseAll(dirs)
-    // Only the covered model is reconciled; the other model keeps its leg whole,
-    // which is what makes the decision per (session, model).
     expect(
       calls.some(
         c =>
@@ -622,12 +555,7 @@ describe('session-store.db: the session.shutdown rollup', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Degradation
-// ---------------------------------------------------------------------------
-
 describe('session-store.db: a missing, empty, corrupt or locked store', () => {
-  /** A session-state dir whose SIBLING session-store.db has the given content. */
   function storeDirsWithFile(prefix: string, content: string | null): Overrides {
     const dirs = isolatedDirs(`${prefix}-dirs-`)
     if (content !== null) writeFileSync(join(dirname(dirs.sessionState), 'session-store.db'), content)
@@ -651,7 +579,7 @@ describe('session-store.db: a missing, empty, corrupt or locked store', () => {
 
   it('yields zero calls and does not throw for a LOCKED store', async () => {
     const dirs = storeDirs('tr-store-locked-', [{ sessionId: 'sess-1', input: 1_000, output: 100 }])
-    // Hold an EXCLUSIVE lock so a read-only open cannot take a shared lock.
+    // An exclusive lock stops a read-only open from taking a shared lock.
     const holder = new DatabaseSync(join(dirname(dirs.sessionState), 'session-store.db'))
     holder.exec('BEGIN EXCLUSIVE')
     try {
@@ -682,8 +610,6 @@ describe('session-store.db: a missing, empty, corrupt or locked store', () => {
     ).run('sess-1', 'claude-sonnet-4-5')
     db.close()
 
-    // Every count is NULL => nothing billable => skipped rather than emitted
-    // with NaN. What matters is that nothing throws and no NaN escapes.
     expect(await parseAll(dirs)).toEqual([])
   })
 
@@ -693,10 +619,6 @@ describe('session-store.db: a missing, empty, corrupt or locked store', () => {
     expect(Number.isNaN(Date.parse(call!.timestamp))).toBe(false)
   })
 })
-
-// ---------------------------------------------------------------------------
-// Dedup key
-// ---------------------------------------------------------------------------
 
 describe('session-store.db: the dedup key', () => {
   it('is stable across two parses of the same database', async () => {
@@ -718,9 +640,8 @@ describe('session-store.db: the dedup key', () => {
   })
 
   it('gives a re-created database whose id sequence restarts a DIFFERENT key for a different row', async () => {
-    // Both databases hand out id 1, but the second row is a different request.
-    // A bare `copilot-store:<session>:<id>` key would collide and the durable
-    // cache would swallow the second request forever.
+    // Both databases hand out id 1 for different requests; a key of session and id alone would collide and the
+    // durable cache would swallow the second one.
     const a = await parseAll(
       storeDirs('tr-store-key-restart-a-', [
         { sessionId: 'sess-1', input: 50_000, output: 500, cacheRead: 40_000, cacheWrite: 8_000 },
@@ -745,8 +666,7 @@ describe('session-store.db: the dedup key', () => {
 
     const storeKeys = calls.filter(c => c.deduplicationKey.startsWith('copilot-store:'))
     expect(storeKeys).toHaveLength(1)
-    // The namespaces this provider uses, none of which may be reachable from a
-    // store key: the rollup, the per-turn event, chatSessions, JetBrains, OTel.
+    // The provider's other key namespaces: rollup, per-turn event, chatSessions, JetBrains, OTel.
     for (const foreign of [
       'copilot:sess-1:shutdown:claude-sonnet-4-5:1',
       'copilot:sess-1:shutdown-residual:claude-sonnet-4-5:2026-01-01T00:00:00.000Z',
@@ -759,7 +679,6 @@ describe('session-store.db: the dedup key', () => {
       expect(storeKeys[0]!.deduplicationKey).not.toBe(foreign)
       expect(storeKeys[0]!.deduplicationKey.startsWith(foreign)).toBe(false)
     }
-    // And the per-turn event keeps its own key — the store never claims it.
     expect(calls.some(c => c.deduplicationKey === 'copilot:sess-1:msg-1')).toBe(true)
   })
 
@@ -773,10 +692,6 @@ describe('session-store.db: the dedup key', () => {
     expect(calls[0]!.deduplicationKey).not.toBe(calls[1]!.deduplicationKey)
   })
 })
-
-// ---------------------------------------------------------------------------
-// Discovery + path resolution
-// ---------------------------------------------------------------------------
 
 describe('session-store.db: discovery', () => {
   it('is returned FIRST, ahead of every events.jsonl source', async () => {
@@ -802,10 +717,7 @@ describe('session-store.db: discovery', () => {
 
   it('getCopilotSessionStoreDbPath derives the store from the CLI home and gates on existence', () => {
     const { dbPath, sessionState } = makeStore('tr-store-path-', [{ sessionId: 'sess-1', input: 1_000, output: 100 }])
-    // The session-state override argument wins, so the store is looked for
-    // BESIDE it — one seam moves the whole ~/.copilot root.
     expect(getCopilotSessionStoreDbPath(sessionState, ambientAppPaths())).toBe(dbPath)
-    // A CLI root with no store beside it yields null, never a bogus source.
     expect(getCopilotSessionStoreDbPath(isolatedDirs('tr-store-path-none-').sessionState, ambientAppPaths())).toBeNull()
   })
 })

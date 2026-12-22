@@ -30,9 +30,7 @@ function okResponse(body: unknown = {}): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 }
 
-/** Every `operational*` file in `logDir`, parsed into records AND kept as raw
- *  text: a record assertion reads `records`, a leak assertion has to read the
- *  bytes the sink actually wrote. */
+/** Raw text too: a leak assertion has to read the bytes the sink actually wrote. */
 function readOperationalLog(logDir: string): { records: Array<Record<string, unknown>>; text: string } {
   const texts = readdirSync(logDir)
     .filter(f => f.startsWith('operational'))
@@ -55,11 +53,8 @@ function fetchError(fetchImpl: typeof fetch, url = 'https://example.test/x'): Pr
   )
 }
 
-// Live-layer runner: HttpFetch.layer over FetchHttpClient with an explicit
-// Fetch transport, mirroring the production composition root.
-// `OperationalLogLoggerLayer` is the reference production installs in
-// `MainLive` / `WorkerLive`; without it the live counter's `Effect.log*` would
-// reach Effect's default logger instead of the Operational log.
+// Without `OperationalLogLoggerLayer` the counter would reach Effect's default logger instead of the Operational
+// log.
 function provideLiveFetch<A, E>(effect: Effect.Effect<A, E, HttpFetch>, fetchImpl: typeof fetch): Effect.Effect<A, E> {
   return effect.pipe(
     Effect.provide(OperationalLogLoggerLayer),
@@ -326,7 +321,7 @@ describe('HttpFetch timeout counter (Wave 5, issue #148)', () => {
     expect(error.reason).toBe('timeout')
     expect(error.message).toBe('fetch timed out after 100ms')
     expect(error.url).toBe('https://example.test/slow')
-    // Reason-only at the seam — never the URL (untrusted input for the allowlist).
+    // Never the URL: it is untrusted input for the log.
     expect(filed).toEqual([{ name: FETCH_TIMEOUT_COUNTER, amount: 1, fields: { reason: 'timeout' } }])
   })
 
@@ -366,9 +361,6 @@ describe('HttpFetch timeout counter (Wave 5, issue #148)', () => {
   })
 
   it('defaults to live-singleton delegation preserving the legacy timeout error with zero edits', async () => {
-    // Single-arg `layerWithFetch(fake)` — the pre-slice call shape every
-    // forbidden consumer keeps using. The singleton is closed here so the
-    // default is a provable no-op that never throws.
     closeOperationalLog()
     const error = await runTimeoutWithClock(
       slowFetchProgram().pipe(Effect.provide(HttpFetch.layerWithFetch(hangingFetch()))),
@@ -401,11 +393,7 @@ describe('HttpFetch timeout counter (Wave 5, issue #148)', () => {
         const { records, text } = readOperationalLog(logDir)
         const counter = records.filter(record => record['event'] === FETCH_TIMEOUT_COUNTER)
         expect(counter).toHaveLength(1)
-        // The `reason` dimension now survives into the file record: one
-        // closed-vocabulary member, never free text (Wave 9 Slice E — the
-        // allowlist is widened by VALUE, `ALLOWED_ENUM_FIELDS.reason`).
         expect(counter[0]).toMatchObject({ count: 1, reason: 'timeout' })
-        // Allowlist enforcement, unchanged: the URL is not on any list.
         expect(counter[0]).not.toHaveProperty('url')
         expect(counter[0]).not.toHaveProperty('message')
         expect(text).not.toContain('example.test')
@@ -426,7 +414,7 @@ describe('HttpFetch timeout counter (Wave 5, issue #148)', () => {
     const logDir = join(base, 'logs')
     try {
       await initOperationalLog({ logDir, isPackaged: true })
-      // Same seam, hostile reason: the sanitizer is the enforcement point.
+      // A hostile reason: the sanitizer must drop it.
       safeLogOperationalEvent('info', FETCH_TIMEOUT_COUNTER, {
         reason: 'timeout reading C:\\Users\\alice\\.claude\\token.json',
         count: 1,

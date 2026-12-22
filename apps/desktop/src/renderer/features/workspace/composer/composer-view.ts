@@ -45,16 +45,9 @@ import {
 import { type InitialCheckoutChoice, initialWorktreeError } from './initial-checkout-machine.js'
 
 /**
- * The composer's view model: everything WorkspaceComposer shows and submits, computed from what its hooks read. It is
- * pure and staged, because three reads depend on what the earlier stages decide:
- *
- * 1. `composerTarget`: which checkout, session and agent the next message goes to (feeds the branch read and the
- *    connection inspection);
- * 2. `composerInspection`: the selected agent's inspection, narrowed by what its native session reported (feeds the
- *    agent choice);
- * 3. `composerControls`: what can be sent, stopped, steered or switched, and the notices that say why not.
- *
- * `resolveComposerSubmit` turns a submit into one action, and the command builders shape what the actions send.
+ * Pure and staged, because reads depend on earlier stages: `composerTarget` feeds the branch read and the connection
+ * inspection, `composerInspection` feeds the agent choice, and `composerControls` says what can be sent, stopped or
+ * switched.
  */
 
 type ProjectRead = WorkspaceResult<'workspace:getProject'>
@@ -66,8 +59,6 @@ type PendingRequestsRead = WorkspaceResult<'workspace:listPendingRuntimeRequests
 type PromptAttachments = Parameters<typeof promptWithAttachments>[1]
 type ReviewComments = Parameters<typeof promptWithReviewComments>[1]
 
-// ── Stage 1: target ──────────────────────────────────────────────────────────
-
 export interface ComposerTargetInput {
   readonly projectId: ProjectId
   readonly conversationId: ConversationId
@@ -78,9 +69,9 @@ export interface ComposerTargetInput {
   readonly sessions: SessionsRead | null
   readonly connections: readonly WorkspaceConnection[] | null
   readonly preferences: WorkspaceComposerPreference | null
-  /** The worktree this composer created for the chat's first message. */
+  /** Created by this composer for the chat's first message. */
   readonly createdCheckout: WorkspaceCheckout | null
-  /** What the user picked in this composer; blank or null when nothing was picked. */
+  /** Blank or null when nothing was picked. */
   readonly picked: {
     readonly connectionId: string
     readonly modelId: string | null
@@ -97,8 +88,8 @@ export function composerTarget(input: ComposerTargetInput) {
     : []
   if (project && createdCheckout && !checkoutChoices.some(checkout => checkout.id === createdCheckout.id))
     checkoutChoices.push(createdCheckout)
-  // A "No project" chat starts from the scratch root but runs in a folder of its own that the server picked,
-  // so its newest Run, not the saved preference or the Project's checkout list, names where it works.
+  // A "No project" chat runs in a folder the server picked, so its newest Run names where it works, not the saved
+  // preference.
   const boundScratchCheckoutId = project?.project.isScratch
     ? latestConversationCheckoutId(allRuns, runContexts, conversationId)
     : undefined
@@ -120,8 +111,8 @@ export function composerTarget(input: ComposerTargetInput) {
     detectedConnectionIds,
   )
   const handoffTarget = connectionHandoffTarget(continuation, preferredConnectionId)
-  // A fresh session asked for while `resumeSessionId` was current is spent once a newer session runs in this
-  // Conversation. Until the snapshot arrives that is unknown, so the request is not announced yet.
+  // The request is spent once a newer session runs in this Conversation. Until the snapshot arrives that is unknown, so
+  // do not announce it yet.
   const freshFromSessionId = preferences?.resumeSessionId
   const runConversationIds = new Map(runContexts.map(context => [context.runId, context.conversationId] as const))
   const latestSessionId = allRuns
@@ -132,7 +123,6 @@ export function composerTarget(input: ComposerTargetInput) {
   )
   const freshSessionRequested =
     (preferences?.resumeNativeContext === false && !freshRequestSpent) || handoffTarget !== null
-  // A started chat continues its agent session and stays with that agent.
   const resumeMode = continuation !== null && !freshSessionRequested
   const selectedSession = resumeMode ? continuation : null
   const checkoutId: WorkspaceCheckoutId | '' =
@@ -182,7 +172,7 @@ export function composerTarget(input: ComposerTargetInput) {
     activeCheckout,
     branchRequest,
     connectionId,
-    /** The connection the user asked for, before falling back to the session's own. */
+    /** Before falling back to the session's own connection. */
     requestedConnectionId: resumeMode && selectedSession ? selectedSession.connectionId : requestedConnectionId,
     selectedConnection,
     chosenModelId: input.picked.modelId ?? preferences?.modelId ?? lastChoice.modelId,
@@ -201,9 +191,6 @@ export function composerTarget(input: ComposerTargetInput) {
 
 export type ComposerTarget = ReturnType<typeof composerTarget>
 
-// ── Stage 2: inspection ──────────────────────────────────────────────────────
-
-/** The selected agent's inspection, with the models, modes and options its native session reported in their place. */
 export function composerInspection(
   inspection: WorkspaceConnectionInspection | null,
   target: Pick<ComposerTarget, 'connectionId' | 'observedSession'>,
@@ -226,9 +213,7 @@ export function composerInspection(
   }
 }
 
-// ── Stage 3: controls ────────────────────────────────────────────────────────
-
-/** A read the composer waits for before it enables anything. */
+/** The composer enables nothing until these reads settle. */
 export type ComposerRead = Remote<unknown>
 
 export interface ComposerControlsInput {
@@ -263,7 +248,7 @@ export interface ComposerControlsInput {
     readonly baseBranch: string | null
     readonly preparing: boolean
   }
-  /** The snapshot, project, connections, sessions and follow-up reads, in the order their errors are shown. */
+  /** In the order their errors are shown. */
   readonly reads: readonly ComposerRead[]
 }
 
@@ -402,7 +387,7 @@ export function composerControls(input: ComposerControlsInput) {
   const prompt = promptWithReviewComments(promptWithAttachments(input.draft, input.attachments), input.reviewComments)
   const hasContent = Boolean(prompt)
   const canStop = Boolean(activeRun && stopSupported)
-  // A plain folder has no branches or worktrees to choose; a chat without a folder has no checkout strip at all.
+  // A plain folder has no branches or worktrees; a chat without a folder has no checkout strip at all.
   const showCheckoutStrip = Boolean(
     !input.coach &&
     !input.embedded &&
@@ -436,7 +421,7 @@ export function composerControls(input: ComposerControlsInput) {
     queueExhaustive,
     access,
     submitAvailable,
-    /** The selected agent can open a new session, which a side chat needs. */
+    /** A side chat needs a new session. */
     canOpenSession: capabilities?.openSession.support === 'supported' && capabilities.submit.support === 'supported',
     attachmentBlocked,
     busy,
@@ -465,8 +450,6 @@ export function composerControls(input: ComposerControlsInput) {
 
 export type ComposerControls = ReturnType<typeof composerControls>
 
-// ── Submit ───────────────────────────────────────────────────────────────────
-
 export type ComposerSubmitAction =
   | { readonly kind: 'none' }
   | { readonly kind: 'error'; readonly message: string }
@@ -492,14 +475,13 @@ export interface ComposerSubmitInput {
   readonly submissionPending: boolean
   readonly followUpsError: string | null
   readonly queuedCount: number
-  /** A worktree for the first message is being created right now. */
+  /** A worktree for the first message is being created. */
   readonly preparingCheckout: boolean
 }
 
 const none: ComposerSubmitAction = { kind: 'none' }
 const failure = (message: string): ComposerSubmitAction => ({ kind: 'error', message })
 
-/** What pressing Enter (or Send) does with the current draft. */
 export function resolveComposerSubmit(input: ComposerSubmitInput): ComposerSubmitAction {
   const { target, controls } = input
   const promptCommand = parseWorkspacePromptCommand(input.draft, controls.promptCommands)
@@ -571,8 +553,6 @@ export function resolveComposerSubmit(input: ComposerSubmitInput): ComposerSubmi
   return { kind: 'start', checkoutId: target.checkoutId, prompt }
 }
 
-// ── Commands ─────────────────────────────────────────────────────────────────
-
 export interface ComposerCommandScope {
   readonly taskId: TaskId
   readonly conversationId: ConversationId
@@ -587,7 +567,7 @@ function agentFields(controls: ComposerControls, agentChoice: { readonly modelId
   }
 }
 
-/** The first message of a session, or the next one in the session the chat continues. */
+/** Starts a session or continues the one the chat has. */
 export function startRunCommand(input: {
   readonly scope: ComposerCommandScope
   readonly commandId: string
@@ -615,7 +595,6 @@ export function startRunCommand(input: {
   }
 }
 
-/** A follow-up queued behind the active Run. */
 export function enqueueFollowUpCommand(input: {
   readonly scope: ComposerCommandScope
   readonly commandId: string
@@ -642,7 +621,7 @@ export function enqueueFollowUpCommand(input: {
   }
 }
 
-/** A message into the running turn: a steer carries the draft's attachments, a goal control none. */
+/** A steer carries the draft's attachments, a goal control none. */
 export function steerCommand(input: {
   readonly commandId: string
   readonly run: Pick<AgentRun, 'id' | 'generation' | 'nativeTurnId'>
@@ -664,7 +643,7 @@ interface QueuedDispatchContext {
   readonly target: ComposerTarget
 }
 
-/** The resume selection a queued follow-up runs with, or null when it cannot run now. */
+/** Null when it cannot run now. */
 export function queuedDispatchTarget(item: QueuedFollowUp, { scope, target }: QueuedDispatchContext) {
   const checkoutId = item.checkoutId ?? (target.checkoutId ? target.checkoutId : null)
   const driverId = item.driverId ?? target.selectedSession?.driverId ?? target.selectedConnection?.driverId
@@ -689,7 +668,7 @@ export function queuedDispatchTarget(item: QueuedFollowUp, { scope, target }: Qu
   return { checkoutId, driverId, connectionId, session }
 }
 
-/** Sends a held queued follow-up now, in the session it was queued for or the one the chat continues. */
+/** Runs in the session it was queued for, or the one the chat continues. */
 export function promoteQueuedCommand(
   item: QueuedFollowUp,
   context: QueuedDispatchContext & { readonly commandId: string; readonly controls: ComposerControls },

@@ -22,10 +22,6 @@ import { WorkspaceStore } from '../../ports/workspace-store.js'
 import { captureConversationContext } from '../execution/conversation-context.js'
 import { SCRATCH_PROJECT_ID, SCRATCH_ROOT_CHECKOUT_ID } from './scratch-checkouts.js'
 
-/**
- * Forks a chat at one assistant turn (ADR 0056): a new, normal chat in the same Project whose first fresh Agent Session
- * starts from the source history through that turn, linked to the source both ways.
- */
 export class WorkspaceConversationForks extends Context.Service<
   WorkspaceConversationForks,
   {
@@ -34,10 +30,9 @@ export class WorkspaceConversationForks extends Context.Service<
   }
 >()('watchtower/core/WorkspaceConversationForks') {}
 
-/** The suffix a forked chat's title gets, and the longest source title kept in front of it. */
 const FORK_TITLE_SUFFIX = ' (fork)'
 const FORK_TITLE_SOURCE_MAX = 200
-/** Pages read backward to find where the chosen turn ends; each page holds up to 100 events. */
+/** Each page holds up to 100 events. */
 const TURN_SEARCH_PAGE_BUDGET = 40
 const SIDE_TASK_PREFIX = 'side-task:'
 const ACTIVE_RUN_STATUSES = new Set<AgentRun['status']>([
@@ -59,7 +54,6 @@ const fromStore = (error: WorkspaceStoreError) =>
       ? new ConversationForkError({ code: 'conflict', message: 'This fork command has different input.' })
       : unavailable()
 
-/** The forked chat's title: the source title with a fork suffix, or a plain name for an untitled source. */
 export function forkTitle(sourceTitle: string): string {
   const characters = Array.from(sourceTitle.replace(/\s+/g, ' ').trim())
   if (characters.length === 0) return 'Chat fork'
@@ -73,10 +67,7 @@ export function forkTitle(sourceTitle: string): string {
   return `${kept}${FORK_TITLE_SUFFIX}`
 }
 
-/**
- * The prompt a forked chat's Run receives when it starts a fresh Agent Session: the source history through the fork
- * point as prior context, then the request. A Run that resumes a native session already holds that history.
- */
+/** Only for a fresh Agent Session: a resumed native session already holds the history. */
 export function forkedConversationPrompt(fork: ConversationFork, context: string, prompt: string): string {
   return [
     prompt,
@@ -86,7 +77,6 @@ export function forkedConversationPrompt(fork: ConversationFork, context: string
   ].join('\n')
 }
 
-/** Prepends a forked chat's history to a Run that starts a fresh Agent Session. Other Runs keep their prompt. */
 export const enrichForkedPrompt = Effect.fnUntraced(function* (
   store: WorkspaceStore['Service'],
   conversationId: ConversationId,
@@ -98,7 +88,6 @@ export const enrichForkedPrompt = Effect.fnUntraced(function* (
   return forked ? forkedConversationPrompt(forked.fork, forked.context, prompt) : prompt
 })
 
-/** The sequence of the chosen turn's last event in its Conversation, or null when the turn has no events there. */
 const lastEventOfRun = Effect.fnUntraced(function* (
   store: WorkspaceStore['Service'],
   conversationId: ConversationId,
@@ -144,7 +133,6 @@ export const WorkspaceConversationForksLive = Layer.effect(
           message: 'Wait for the response to finish before forking it.',
         })
 
-      // The fork works where the chosen turn worked. A scratch chat's own folder is found the way a side chat finds it.
       const scratch = detail.task.projectId === SCRATCH_PROJECT_ID
       const inheritedCheckoutId =
         scratch && sourceConversation.inheritedCheckoutId

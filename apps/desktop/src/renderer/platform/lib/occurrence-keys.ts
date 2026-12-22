@@ -1,15 +1,13 @@
-/** A list item paired with a render key that is stable across reorders, inserts and deletes. */
 export interface KeyedItem<T> {
   readonly key: string
   readonly item: T
-  /** Position in the input list, for display only: never use it as the key. */
+  /** For display only: never use it as the key. */
   readonly index: number
 }
 
 /**
- * Keys for list items that carry no unique id: the caller's natural identity (`keyOf`),
- * disambiguated by how many earlier items share it, so the key never depends on the position
- * of unrelated items.
+ * For items without a unique id: `keyOf` plus how many earlier items share it, so the key never depends on unrelated
+ * items.
  */
 export function withOccurrenceKeys<T>(items: readonly T[], keyOf: (item: T) => string): KeyedItem<T>[] {
   const seen = new Map<string, number>()
@@ -21,7 +19,7 @@ export function withOccurrenceKeys<T>(items: readonly T[], keyOf: (item: T) => s
   })
 }
 
-/** Keys for `count` interchangeable placeholder slots (skeleton rows), stable per slot. */
+/** For interchangeable placeholders such as skeleton rows. */
 export function slotKeys(prefix: string, count: number): string[] {
   return Array.from({ length: count }, (_, slot) => `${prefix}-${slot}`)
 }

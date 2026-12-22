@@ -13,7 +13,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type * as Stream from 'effect/Stream'
 
-/** Reasons a terminal operation can fail. Adapters map platform errors onto these; the RPC boundary sanitizes them. */
+/** The RPC boundary sanitizes these. */
 export class TerminalHostError extends Schema.TaggedError<TerminalHostError>()('TerminalHostError', {
   reason: Schema.Literals([
     'invalid-request',
@@ -26,30 +26,27 @@ export class TerminalHostError extends Schema.TaggedError<TerminalHostError>()('
     'stream-overflow',
     'failed',
   ]),
-  /** The platform error behind the reason, for the server only. */
+  /** The platform error, for the server only. */
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
 export interface TerminalSpawnRequest extends TerminalOwnerRequest {
   readonly terminalId: TerminalId
-  /** Resolved by the caller from the Task's checkout. The host verifies it exists before spawning. */
+  /** The host verifies it exists before spawning. */
   readonly cwd: string
   readonly cols: number
   readonly rows: number
 }
 
-/**
- * Owns the Task-scoped shell sessions for the whole application lifetime. Sessions are keyed by
- * (taskId, terminalId); a session keeps running while no client is attached.
- */
+/** A session keeps running while no client is attached. */
 export class TerminalHost extends Context.Service<
   TerminalHost,
   {
-    /** Returns the existing session's snapshot, or spawns a new shell in `cwd`. */
+    /** Returns the existing session's snapshot when there is one. */
     readonly open: (request: TerminalSpawnRequest) => Effect.Effect<TerminalSnapshot, TerminalHostError>
-    /** Re-spawns an exited session under the same id and clears its scrollback. */
+    /** Keeps the id and clears the scrollback. */
     readonly restart: (request: TerminalSpawnRequest) => Effect.Effect<TerminalSnapshot, TerminalHostError>
-    /** Snapshot first, then live frames in sequence order. The stream ends when the session closes. */
+    /** Snapshot first, then live frames in sequence order. Ends when the session closes. */
     readonly attach: (taskId: TerminalOwner, terminalId: TerminalId) => Stream.Stream<TerminalFrame, TerminalHostError>
     readonly write: (
       taskId: TerminalOwner,
@@ -62,7 +59,7 @@ export class TerminalHost extends Context.Service<
       cols: number,
       rows: number,
     ) => Effect.Effect<void, TerminalHostError>
-    /** Terminates the process tree and removes the session. */
+    /** Terminates the whole process tree. */
     readonly close: (taskId: TerminalOwner, terminalId: TerminalId) => Effect.Effect<void, TerminalHostError>
     readonly adoptDraft: (
       draft: DraftTerminalTarget,

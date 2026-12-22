@@ -8,7 +8,6 @@ export interface ActionOutcome {
   readonly message?: string
 }
 
-/** Where a failed action is reported: one toast slot (a repeated failure updates it in place) and its title. */
 export interface ActionFailureToast {
   readonly id: string
   readonly title: string
@@ -17,10 +16,8 @@ export interface ActionFailureToast {
 const FALLBACK_FAILURE = 'The change could not be saved.'
 
 /**
- * Runs async commands and keeps their pending flag (true while any is in flight). A failure goes to one place: the
- * `error` field, for a form that shows it beside its fields, or, given a `failureToast`, an error toast (a new
- * attempt closes the previous one) for actions whose result is not tied to a field, so it stays visible after a
- * popover or a pane closes.
+ * Pending while any action is in flight. Pass a `failureToast` when no field shows the `error`, so a failure stays
+ * visible after a popover or pane closes.
  */
 export function useAction(failureToast?: ActionFailureToast): {
   readonly pending: boolean
@@ -61,7 +58,7 @@ export function useAction(failureToast?: ActionFailureToast): {
   return { pending, error, run, clear }
 }
 
-/** A local draft of `value` that follows the saved value whenever it changes. */
+/** Follows the saved value whenever it changes. */
 export function useDraft(value: string): readonly [string, (draft: string) => void] {
   const [saved, setSaved] = useState(value)
   const [draft, setDraft] = useState(value)
@@ -75,30 +72,27 @@ export function useDraft(value: string): readonly [string, (draft: string) => vo
 export type SettingsWriteResult =
   { readonly ok: true; readonly settings: HarnessSettingsView } | { readonly ok: false; readonly message: string }
 
-/** A mutation, or a function that builds one from the freshest saved settings (null skips the write). */
+/** A builder gets the freshest saved settings (null skips the write). */
 export type SettingsWriteRequest =
   HarnessSettingsMutation | ((settings: HarnessSettingsView | null) => HarnessSettingsMutation | null)
 
-/** How long one settings write may take before the queue gives up on it and moves on. */
+/** After this the queue gives up on a write and moves on. */
 export const SETTINGS_WRITE_TIMEOUT_MS = 30_000
 
-/** Why a builder that declined to write ends in a failure: the instance it meant to change is gone. */
+/** Shown when a builder declines to write: its instance is gone. */
 export const WRITE_TARGET_MISSING_MESSAGE = 'This provider no longer exists. Close this and refresh the list.'
 export const WRITE_TIMEOUT_MESSAGE = 'Saving took too long. Check the connection and try again.'
 
 export interface SerialSettingsWriter {
   readonly write: (request: SettingsWriteRequest) => Promise<SettingsWriteResult>
-  /** Hands the saved view over; it only takes effect while no write is pending. */
+  /** Only takes effect while no write is pending. */
   readonly sync: (saved: HarnessSettingsView | null) => void
 }
 
 /**
- * Runs settings writes one after another. An instance edit can replace the whole instance (a generated form
- * field), so it must start from what the previous write left, not from the view that still lags behind it;
- * otherwise a name saved a moment earlier would be written back as it was. Each write resolves with its own result,
- * and a builder receives the settings the previous write returned (the saved view while nothing is pending).
- * A builder that returns null found nothing to change (its instance was deleted elsewhere), which is a failure of
- * that write. A write that does not settle within `timeoutMs` fails too, so one lost reply cannot block the queue.
+ * An instance edit can replace the whole instance, so it must start from what the previous write returned; the lagging
+ * saved view would undo a name saved a moment earlier. A builder that returns null fails that write. A write that
+ * misses `timeoutMs` fails too, so one lost reply cannot block the queue.
  */
 export function createSerialSettingsWriter(
   update: (mutation: HarnessSettingsMutation) => Promise<SettingsWriteResult>,
@@ -141,10 +135,7 @@ export function createSerialSettingsWriter(
   }
 }
 
-/**
- * The page's serial settings writer (see `createSerialSettingsWriter`), following the saved view. `update` must be
- * stable for the life of the component: the store's command is.
- */
+/** `update` must be stable for the life of the component. */
 export function useSerialSettingsWrites(
   saved: HarnessSettingsView | null,
   update: (mutation: HarnessSettingsMutation) => Promise<SettingsWriteResult>,

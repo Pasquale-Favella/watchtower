@@ -157,7 +157,6 @@ export const validateCommandBytes = (command: unknown) =>
     ? Effect.void
     : Effect.fail(safeError('invalid-data', 'Workspace command exceeds the byte limit'))
 
-// A stored receipt as the command modules read it back.
 const receiptRow = Schema.Struct({
   commandId: Schema.String,
   fingerprint: Schema.String,

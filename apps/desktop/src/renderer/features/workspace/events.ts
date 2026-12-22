@@ -28,7 +28,7 @@ export interface WorkspaceRunProjection {
 }
 export interface WorkspaceTaskProjection {
   readonly runs: Readonly<Record<string, WorkspaceRunProjection>>
-  /** Raw ordered deltas, including payloadRef on incomplete records; never interpreted as complete text. */
+  /** Raw ordered deltas; incomplete records carry a payloadRef and must never be read as complete text. */
   readonly transcript: readonly WorkspaceExecutionEvent[]
   readonly truncatedBeforeSequence: number | null
   readonly attention: WorkspaceAttention

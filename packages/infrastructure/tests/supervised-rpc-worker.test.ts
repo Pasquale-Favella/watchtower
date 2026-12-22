@@ -17,7 +17,7 @@ import {
   type SupervisedRpcWorkerState,
 } from '../src/runtime/supervised-rpc-worker.js'
 
-/** An Exit's failure reasons without their annotations: `make` is an Effect.fn, so its causes carry a stack frame. */
+/** Without annotations: `make` is an Effect.fn, so its causes carry a stack frame. */
 function reasonsOf(exit: Exit.Exit<unknown, unknown>): ReadonlyArray<readonly [string, unknown?]> {
   if (Exit.isSuccess(exit)) return []
   return exit.cause.reasons.map(reason =>
@@ -35,7 +35,6 @@ interface FakeGeneration {
   readonly emit: (event: string) => Effect.Effect<void>
 }
 
-/** A fake worker: each generation's client answers with its number; tests kill it through `fail`. */
 const makeFake = Effect.gen(function* () {
   const generations: Array<FakeGeneration> = []
   const log: Array<string> = []
@@ -168,7 +167,6 @@ describe('SupervisedRpcWorker', () => {
         expect(yield* Effect.flip(Fiber.join(inFlight))).toEqual(new Refused('unavailable'))
 
         yield* sleeps.awaitSleep('1 second')
-        // A call during the backoff is refused rather than parked behind the replacement.
         expect(yield* Effect.flip(worker.use(client => Effect.succeed(client.number)))).toEqual(
           new Refused('unavailable'),
         )
@@ -384,13 +382,11 @@ describe('SupervisedRpcWorker.replace', () => {
 
       yield* Deferred.succeed(retired, undefined)
       yield* Fiber.join(replacement)
-      // The retired generation's in-flight call fails; nothing is replayed.
       expect(yield* Effect.flip(Fiber.join(inFlight))).toEqual(new Refused('unavailable'))
       expect(yield* Fiber.join(parked)).toBe(2)
       expect(fake.log).toContain('scope-closed:1')
       expect(yield* Ref.get(replaced)).toBe(1)
       expect(SubscriptionRef.getUnsafe(worker.status)).toEqual({ state: 'ready', generation: 2 })
-      // The monitor follows the replacement: its crash starts a respawn.
       yield* Deferred.succeed(fake.generation(1).fail, undefined)
       expect(Option.isSome(yield* awaitState(worker.status, 'respawning'))).toBe(true)
     }),
@@ -422,7 +418,6 @@ describe('SupervisedRpcWorker.replace', () => {
       expect(yield* Effect.flip(worker.use(client => Effect.succeed(client.number)))).toEqual(
         new Refused('unavailable'),
       )
-      // A replacement of a generation that is no longer live does nothing.
       yield* worker.replace({ target, retire: () => Effect.void, deadline: '1 second', timedOut: () => 'late' })
       expect(fake.generations).toHaveLength(1)
     }),
@@ -505,7 +500,6 @@ describe('SupervisedRpcWorker whileRespawning', () => {
           { startImmediately: true },
         )
         yield* Deferred.succeed(fake.generation(0).fail, undefined)
-        // The crashed generation's in-flight call still fails; it is never replayed.
         expect(yield* Effect.flip(Fiber.join(inFlight))).toEqual(new Refused('unavailable'))
         const queued = yield* Effect.forkChild(
           worker.use(client => Effect.succeed(client.number)),
@@ -513,7 +507,6 @@ describe('SupervisedRpcWorker whileRespawning', () => {
         )
         yield* sleeps.awaitSleep('1 second')
         expect(queued.pollUnsafe()).toBeUndefined()
-        // A per-call override still refuses during the backoff.
         expect(
           yield* Effect.flip(worker.use(client => Effect.succeed(client.number), { whileRespawning: 'refuse' })),
         ).toEqual(new Refused('unavailable'))

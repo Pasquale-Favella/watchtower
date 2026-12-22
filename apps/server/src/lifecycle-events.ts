@@ -6,22 +6,18 @@ import * as Stream from 'effect/Stream'
 
 import { LifecycleHub, type LifecyclePublishEvent } from './rpc/lifecycle.js'
 
-/** A lifecycle event, or the data worker's replacement (which makes every window snapshot again). */
+/** `WorkerReplaced` makes every window snapshot again. */
 export type LifecycleTopicEvent = LifecyclePublishEvent | { readonly _tag: 'WorkerReplaced' }
 
-/** Events published before the hub subscribes (harness detection, settings and the updater report during boot) are
- *  replayed to it, up to this many. */
+/** Events published during boot, before the hub subscribes, are replayed up to this many. */
 const EARLY_EVENT_REPLAY = 256
 
-/**
- * The main isolate's lifecycle topic. Stores and adapters publish into it as a dependency; the lifecycle hub is its
- * subscriber and projects each event to the windows. Publishing never waits: the topic is unbounded.
- */
+/** Unbounded, so publishing never waits. */
 export class LifecycleEvents extends Context.Service<
   LifecycleEvents,
   {
     readonly publish: (event: LifecycleTopicEvent) => Effect.Effect<void>
-    /** For sources outside Effect (the worker port, the Electron updater). */
+    /** For sources outside Effect. */
     readonly publishUnsafe: (event: LifecycleTopicEvent) => void
     readonly events: Stream.Stream<LifecycleTopicEvent>
   }
@@ -44,7 +40,7 @@ export class LifecycleEvents extends Context.Service<
   )
 }
 
-/** Feeds the topic into the lifecycle hub, in publication order, for the lifetime of the layer. */
+/** Keeps publication order. */
 export const LifecycleRelayLive: Layer.Layer<never, never, LifecycleEvents | LifecycleHub> = Layer.effectDiscard(
   Effect.gen(function* () {
     const topic = yield* LifecycleEvents

@@ -16,7 +16,6 @@ export interface WorkGroup {
 
 type NonToolBlock = Exclude<ConversationTurnBlock, { kind: 'tool' }>
 
-/** One rendered unit of an assistant turn, in chronological order. */
 export type TurnSegment =
   | { readonly kind: 'block'; readonly key: string; readonly block: NonToolBlock }
   | ({ readonly kind: 'work' } & WorkGroup)
@@ -35,10 +34,7 @@ type RawSegment =
   | { readonly kind: 'tools'; readonly tools: ToolBlock[]; readonly failed: boolean }
   | { readonly kind: 'delegate'; readonly tool: ToolBlock }
 
-/**
- * Consecutive tool calls form one group. A failed call stands alone so its error stays visible,
- * and any non-tool block (text, reasoning, approval, question, notice) breaks the group.
- */
+/** A failed call stands alone so its error stays visible, and any non-tool block breaks the group. */
 function rawSegments(blocks: readonly ConversationTurnBlock[]): RawSegment[] {
   const segments: RawSegment[] = []
   for (const block of blocks) {
@@ -82,17 +78,13 @@ function delegateSegment(tool: ToolBlock): TurnSegment {
   return { kind: 'delegate', key: `delegate:${tool.sequence}:${tool.toolCallId}`, tool }
 }
 
-/** Tool calls that did not fail: the routine activity a settled Run folds into one row. */
 function routineTools(blocks: readonly ConversationTurnBlock[]): ToolBlock[] {
   return blocks.filter(
     (block): block is ToolBlock => block.kind === 'tool' && block.status !== 'failed' && !isDelegateTool(block),
   )
 }
 
-/**
- * Only settled Runs fold. A completed Run folds once its routine calls have finished; interrupted Runs
- * use the stop label.
- */
+/** Only settled Runs fold, and a completed Run only once its routine calls have finished. */
 export function foldLabelFor(run: ConversationRun, blocks: readonly ConversationTurnBlock[]): string | null {
   const routine = routineTools(blocks)
   if (routine.length === 0 || routine.some(tool => tool.status === 'running')) return null
@@ -103,7 +95,6 @@ export function foldLabelFor(run: ConversationRun, blocks: readonly Conversation
   return null
 }
 
-/** Chronological segments for one turn, with routine tool activity folded into one row when its Run settled. */
 export function buildTurnSegments(
   turn: Pick<ConversationAssistantTurn, 'id' | 'run' | 'blocks'>,
   preserveWorkLayout = false,
@@ -120,8 +111,7 @@ export function buildTurnSegments(
     )
   }
 
-  // Routine groups move into the fold row, which takes the place of the first of them.
-  // Failed calls keep their position.
+  // The fold row takes the place of the first routine group. Failed calls keep their position.
   const groups: WorkGroup[] = []
   const delegationIds = new Set<string>()
   const segments: Array<TurnSegment | null> = []
@@ -158,7 +148,6 @@ export function buildTurnSegments(
   return segments.filter((segment): segment is TurnSegment => segment !== null)
 }
 
-/** Turn text that the message actions copy: non-empty text and plan blocks, in order. */
 export function turnCopyText(turn: Pick<ConversationAssistantTurn, 'blocks'>): string {
   return turn.blocks
     .flatMap(block => {
@@ -170,7 +159,6 @@ export function turnCopyText(turn: Pick<ConversationAssistantTurn, 'blocks'>): s
     .join('\n\n')
 }
 
-/** A settled turn with no visible output: no text, no tool activity, no request or notice. */
 export function isEmptySettledTurn(turn: Pick<ConversationAssistantTurn, 'blocks' | 'run'>): boolean {
   if (turn.run.status !== 'completed' && turn.run.status !== 'interrupted' && turn.run.status !== 'failed') return false
   return turn.blocks.every(block => block.kind === 'thinking' || (block.kind === 'text' && block.text.trim() === ''))

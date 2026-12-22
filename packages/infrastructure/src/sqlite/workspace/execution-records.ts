@@ -22,12 +22,7 @@ export const decodeRun = decodeJson(agentRunSchema)
 
 export const decodeWorkerEpoch = decodeInput(workerEpochSchema, 'Worker epoch must be a positive integer')
 
-/**
- * A `workspace_execution_event` row, read with the columns aliased to camelCase:
- * `SELECT sequence, schema_version AS "schemaVersion", kind, run_id AS "runId", task_id AS "taskId", generation,
- * occurred_at AS "occurredAt", payload`. The payload stays JSON text: its schema depends on `kind`
- * ({@link decodeEventRow}). A row that fails this schema maps to {@link storedEventError}.
- */
+/** The payload stays JSON text because its schema depends on `kind` ({@link decodeEventRow}). */
 export const executionEventRow = Schema.Struct({
   sequence: Schema.Number,
   schemaVersion: Schema.Number,
@@ -44,7 +39,7 @@ export const storedEventError = 'Stored workspace event failed validation'
 
 const sequenceRow = Schema.Struct({ sequence: Schema.Number })
 
-// Untraced: runs once per execution event, as granular as the per-statement SQL spans the operational log drops.
+// Untraced: runs once per execution event, too granular for the operational log.
 export const appendEvent = Effect.fnUntraced(function* (
   run: AgentRun,
   kind: WorkspaceExecutionEvent['kind'],
@@ -65,7 +60,7 @@ export const appendEvent = Effect.fnUntraced(function* (
   return sequence
 })
 
-// Untraced for the same reason as appendEvent: it runs on every Run transition.
+// Untraced: runs on every Run transition.
 export const persistRun = Effect.fnUntraced(function* (run: AgentRun) {
   const sql = yield* SqlClient.SqlClient
   yield* sql`UPDATE workspace_agent_run SET status = ${run.status}, payload = ${encode(run)} WHERE id = ${run.id}`
@@ -92,7 +87,6 @@ export const decodeEventData = (kind: unknown, payload: string) =>
 
 const decodeExecutionEvent = decodeInput(workspaceExecutionEventSchema, storedEventError)
 
-/** Builds the stored event of a row read through {@link executionEventRow}. */
 export const decodeEventRow = Effect.fnUntraced(function* ({ payload, ...columns }: ExecutionEventRow) {
   const data = yield* decodeEventData(columns.kind, payload)
   return yield* decodeExecutionEvent({ ...columns, data })

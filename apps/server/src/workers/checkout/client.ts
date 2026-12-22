@@ -15,7 +15,6 @@ import { CheckoutWorkerRpc } from './protocol.js'
 
 const isCheckoutInspectionError = Schema.is(CheckoutInspectionError)
 
-/** Lazily starts one scoped inspection worker; Git, encoding and filesystem work leave Electron main responsive. */
 export function checkoutInspectionWorkerLayer(
   workerPath: string | URL,
   workerFactory: () => Worker = () => new Worker(workerPath, { execArgv: [] }),
@@ -26,9 +25,7 @@ export function checkoutInspectionWorkerLayer(
       const lifetime = yield* Effect.scope
       const gate = yield* Semaphore.make(4)
       let pending = 0
-      // Keep the successful worker for the app lifetime, but allow a later checkout
-      // request to retry if startup failed transiently. Checkout inspection is
-      // optional and must not turn one worker spawn failure into a permanent outage.
+      // Keeps a started worker for the app lifetime, but lets a later request retry a failed start.
       const acquire = yield* Effect.cachedWithTTL(
         Effect.gen(function* () {
           const workerScope = yield* Scope.fork(lifetime)

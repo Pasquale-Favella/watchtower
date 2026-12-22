@@ -2,12 +2,8 @@ import * as Schema from 'effect/Schema'
 
 import { harnessInstanceIdSchema, harnessKindSchema } from './harness-drivers.js'
 
-/**
- * Harness Maintenance (ADR 0048): version advisory, installation ownership and the explicit Harness update.
- * Renderer-safe: commands are display strings, output is capped and sanitized in main.
- */
+/** Renderer-safe: commands are display strings, output is capped and sanitized in main. */
 
-/** Who installed the Harness CLI, which decides whether a one-click update is possible. */
 export const harnessInstallationOwnershipSchema = Schema.Literals([
   'npm',
   'pnpm',
@@ -37,11 +33,10 @@ export const harnessVersionAdvisorySchema = Schema.Struct({
   ownership: harnessInstallationOwnershipSchema,
   currentVersion: Schema.NullOr(shortText),
   latestVersion: Schema.NullOr(shortText),
-  /** Display-only command (e.g. `npm install -g @openai/codex@latest`) for "copy manual command". */
+  /** Display-only. */
   updateCommand: Schema.NullOr(shortText),
-  /** True only when Watchtower can run the update itself (its owner is known and can be driven). */
+  /** True only when Watchtower can run the update itself. */
   canUpdate: Schema.Boolean,
-  /** Why no one-click update is offered (manual install, bundled server, unknown ownership). */
   manualReason: Schema.optionalKey(shortText),
 })
 export type HarnessVersionAdvisory = typeof harnessVersionAdvisorySchema.Type
@@ -60,12 +55,11 @@ export const harnessUpdateStateSchema = Schema.Struct({
 })
 export type HarnessUpdateState = typeof harnessUpdateStateSchema.Type
 
-/** One row per Harness Instance whose CLI Watchtower can inspect (ADR 0049). Today only the default instance of
- *  each spec-backed kind has a row, so `instanceId` equals `driver`. */
+/** Only the default instance of each spec-backed kind has a row, so `instanceId` equals `driver` (ADR 0049). */
 export const harnessMaintenanceRowSchema = Schema.Struct({
   instanceId: harnessInstanceIdSchema,
   driver: harnessKindSchema,
-  /** The instance's display name, so a row can be labelled without the settings. Older rows omit it. */
+  /** Lets a row be labelled without the settings. Older rows omit it. */
   displayName: Schema.optionalKey(shortText),
   advisory: harnessVersionAdvisorySchema,
   /** Null until an update has been requested in this app session. */

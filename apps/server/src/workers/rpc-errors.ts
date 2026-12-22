@@ -13,7 +13,6 @@ export type WorkerRpcFallbackCode = Extract<
   'query-failed' | 'command-failed' | 'initialization-failed' | 'unavailable'
 >
 
-/** A request reached a db-worker context that has already started closing. */
 export class DbWorkerShuttingDownError extends Schema.TaggedError<DbWorkerShuttingDownError>()(
   'DbWorkerShuttingDownError',
   { message: Schema.Literal('db-worker is shutting down') },
@@ -49,7 +48,7 @@ function classifyFailure(error: unknown): WorkerRpcError['code'] | undefined {
   return undefined
 }
 
-/** Validation messages main classified by text; the typed validation errors carry the same text. */
+/** Must match the text of the typed validation errors. */
 const safeValidationMessages = new Set([
   'model and alias target must be non-empty strings',
   'model must be a non-empty string',
@@ -58,10 +57,8 @@ const safeValidationMessages = new Set([
 ])
 
 /**
- * The untyped fallback: a path that still fails with a plain interruption or
- * one of these fixed messages reports a cancel, a shutdown or an invalid request,
- * never a generic failure.
- * Typed classification always runs first.
+ * Fallback after the typed classification, so a plain interruption or fixed message is not reported
+ * as a generic failure.
  */
 function classifyUntypedFailure(error: unknown): WorkerRpcError['code'] | undefined {
   if (!(error instanceof Error)) return undefined
@@ -87,11 +84,7 @@ function classifyCause(cause: Cause.Cause<unknown>): WorkerRpcError | WorkerRpcE
   return undefined
 }
 
-/**
- * Convert a worker failure into the deliberately small, safe RPC error
- * vocabulary. Error text, causes, SQL, paths and request values never cross
- * the worker boundary.
- */
+/** Error text, causes, SQL, paths and request values must never cross the worker boundary. */
 export function workerRpcError(error: unknown, fallbackCode: WorkerRpcFallbackCode): WorkerRpcError {
   if (error instanceof WorkerRpcError) return error
   const classified = Cause.isCause(error)

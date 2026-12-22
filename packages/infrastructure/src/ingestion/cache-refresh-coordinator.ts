@@ -21,7 +21,6 @@ type CacheRefreshCoordinatorOptions = {
   readonly isRefreshFallbackError: (error: Error) => boolean
 }
 
-/** Own the warm-cache lock, authoritative reload, fallback parse, and release. */
 export const coordinateCacheRefreshEffect = Effect.fnUntraced(function* (
   options: CacheRefreshCoordinatorOptions,
 ): Effect.fn.Return<ProjectSummary[], Error, AppConfig | FileSystem.FileSystem> {
@@ -39,8 +38,7 @@ export const coordinateCacheRefreshEffect = Effect.fnUntraced(function* (
               return yield* parse(latest, { readOnly: true })
             }
 
-            // Reload only after ownership is canonical. This closes the lost-update
-            // window between the pre-gate read and the holder's completed publication.
+            // Reload only once the lock is held: another process may have published since the earlier read.
             const latest = yield* loadLatest()
             return yield* parse(latest, { refreshLock: owned.handle }).pipe(
               Effect.catch(error => {

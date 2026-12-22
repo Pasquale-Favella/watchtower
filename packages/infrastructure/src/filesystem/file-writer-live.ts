@@ -5,7 +5,6 @@ import * as Layer from 'effect/Layer'
 
 import { writeFileAtomic } from './atomic-write.js'
 
-/** {@link FileWriter} over the platform FileSystem, with `writeFileAtomic`'s temp-file, sync and rename. */
 export const FileWriterLive: Layer.Layer<FileWriter, never, FileSystem.FileSystem> = Layer.effect(
   FileWriter,
   Effect.gen(function* () {

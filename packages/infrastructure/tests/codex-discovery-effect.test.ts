@@ -48,7 +48,6 @@ async function writeSession(path: string, cwd: string, originator = 'Codex CLI')
   )
 }
 
-/** Native discovery with this case's temp cache dir and, when given, a late-configured codex home. */
 function nativeDiscovery(provider: Provider<FileSystem.FileSystem | AppConfig>, codexHome?: string) {
   if (!provider.discoverSessionsEffect) throw new Error('Codex Effect discovery is unavailable')
   const fields =
@@ -91,7 +90,7 @@ describe('Codex Effect discovery', () => {
     const codexHome = join(root, 'late-codex-home')
     const session = join(codexHome, 'sessions', '2026', '10', '08', 'rollout-late.jsonl')
     await writeSession(session, '/late/project')
-    // No pinned record: the provider reads the codex home off the `AppConfig` its discovery runs under.
+    // No pinned record: the codex home comes from the `AppConfig` discovery runs under.
     const provider = createCodexProvider()
 
     await expect(

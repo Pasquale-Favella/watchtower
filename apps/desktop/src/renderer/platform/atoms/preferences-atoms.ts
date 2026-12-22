@@ -33,7 +33,6 @@ export const preferencesAtom = Atom.keepAlive(
 
 const preferenceStorageAtom = Atom.keepAlive(Atom.make<PreferenceStorage | undefined>(undefined))
 
-/** Applies a validated preference patch and persists it through this registry's hydrated storage port. */
 export const setPreferencesAtom = Atom.writable(
   get => get(preferencesAtom),
   (context, update: Partial<Preferences>) => {
@@ -47,7 +46,7 @@ export const setPreferencesAtom = Atom.writable(
   },
 )
 
-/** Reads storage once, then applies valid cross-window changes to this registry. */
+/** Also applies valid changes made in other windows. */
 export function hydratePreferences(registry: AtomRegistry.AtomRegistry, storage: PreferenceStorage): () => void {
   registry.set(preferenceStorageAtom, storage)
   registry.set(preferencesAtom, readPreferences(storage))
@@ -69,7 +68,6 @@ export function hydratePreferences(registry: AtomRegistry.AtomRegistry, storage:
   }
 }
 
-/** Updates and persists the preferences while preserving other window state. */
 export function updatePreferences(
   registry: AtomRegistry.AtomRegistry,
   storage: PreferenceStorage,

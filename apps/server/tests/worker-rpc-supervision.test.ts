@@ -111,8 +111,7 @@ const makeIncarnation = async (
         setTimeout(() => reject(new Error('worker RPC scope startup timed out')), 3_000),
       ),
     ])
-    // Layer construction precedes the worker's application handshake. Keep cold
-    // module loading outside the deadline that checks RPC response delivery.
+    // Keep cold module loading outside the deadline that checks RPC response delivery.
     if (!failInitialization) await waitForCounter(counters, 1, 1, 5_000)
   } catch (error) {
     resolveStop()

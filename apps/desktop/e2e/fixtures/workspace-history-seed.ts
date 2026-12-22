@@ -11,7 +11,7 @@ import {
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as Schema from 'effect/Schema'
 
-/** Test-owned writer closes before Electron starts its production worker. */
+/** This writer must close before Electron starts its production worker. */
 export async function seedWorkspaceHistory(profile: string, checkoutPath: string) {
   const runtime = ManagedRuntime.make(WorkspaceStoreLive({ filename: join(profile, 'workspace.db') }))
   const at = '2026-10-30T12:00:00Z'

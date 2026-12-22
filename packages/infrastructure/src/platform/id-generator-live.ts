@@ -4,7 +4,6 @@ import { IdGenerator } from '@watchtower/core/ports/id-generator'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
-/** Node's cryptographic random source and SHA-256. */
 export const IdGeneratorLive: Layer.Layer<IdGenerator> = Layer.succeed(
   IdGenerator,
   IdGenerator.of({

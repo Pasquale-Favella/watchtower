@@ -73,8 +73,7 @@ export class WorkspaceHostError extends Schema.TaggedError<WorkspaceHostError>()
 export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
   readonly enrichPrompt?: import('@watchtower/core/application/commands/execution-service').ExecutionServiceOptions['enrichPrompt']
   readonly prepareSession?: import('@watchtower/core/application/commands/execution-service').ExecutionServiceOptions['prepareSession']
-  /** Registers the live connection of a Harness Instance with setup activity (sign-in, sign-out, runtime removal).
-   *  Called for Antigravity and ACP registry instances only. */
+  /** Called for Antigravity and ACP registry instances only. */
   readonly trackInstanceSession?: (
     instanceId: string,
     driver: HarnessDriver,
@@ -82,32 +81,30 @@ export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
   ) => Effect.Effect<void, AgentDriverFailure, Scope.Scope>
   readonly resolveAttachments?: import('@watchtower/core/application/commands/execution-service').ExecutionServiceOptions['resolveAttachments']
   readonly loadConnections?: () => Effect.Effect<ReadonlyArray<HarnessConnection>, unknown>
-  /** Loads the immutable execution definitions and their renderer-safe catalog rows together. */
+  /** Loads the execution definitions and their renderer-safe catalog rows together. */
   readonly loadConnectionCatalog?: () => Effect.Effect<HarnessConnectionCatalog, unknown>
   readonly loadDrivers?: () => Effect.Effect<AgentDriverRegistry['Service'], unknown>
   readonly loadCheckoutResolver?: () => Effect.Effect<CheckoutResolver['Service'], unknown>
   readonly runtimeExecutable?: string
-  /** Builds the stdio launch for the orchestrator endpoint, for harnesses that accept only stdio servers. */
   readonly orchestratorStdio?: (endpoint: {
     readonly url: string
     readonly token: string
   }) => NonNullable<AgentMcpEndpoint['stdio']>
-  /** Creates an isolated checkout for `isolation: 'worktree'` delegations. Absent means worktrees are unavailable. */
+  /** Absent means worktrees are unavailable. */
   readonly createWorktree?: DelegationServiceOptions['createWorktree']
-  /** Runs orchestration tool Effects on the composition root's runtime. Absent means no orchestrator endpoint is attached. */
+  /** Absent means no orchestrator endpoint is attached. */
   readonly runOrchestration?: OrchestrationRunner
   readonly closeDeadlineMs?: number
   readonly connectionInspectionDeadlineMs?: number
   readonly connectionCleanupDeadlineMs?: number
-  /** Inspect every detected connection this long after the app asks for it. Never when absent, so tests stay
-   *  deterministic. */
+  /** Never prewarms when absent, so tests stay deterministic. */
   readonly prewarmDelay?: Duration.Input
 }
 
-/** How long a successful connection inspection is reused before it is inspected again. */
+/** How long a successful connection inspection is reused. */
 const INSPECTION_TTL = '10 minutes'
 const PROMPT_CATALOG_TTL = '5 minutes'
-/** Prompt catalogs kept at once, one per connection and workspace folder. */
+/** One per connection and workspace folder. */
 const PROMPT_CATALOG_CAPACITY = 64
 
 type SupervisorContext = Context.Context<WorkspaceWorkerSupervisor>
@@ -143,10 +140,12 @@ export class WorkspaceHost extends Context.Service<
       R | ChildProcessSpawner.ChildProcessSpawner
     >
     readonly eventHighWatermark: SubscriptionRef.SubscriptionRef<number>
-    /** Counts Runs whose worker ended (settled, released or failed) in this host. A wait for a Run to stop reads it
-     *  before checking the store and waits for it to move, so no end is missed. */
+    /**
+     * Counts Runs whose worker ended (settled, released or failed). A wait for a Run to stop reads it before checking
+     * the store and waits for it to move, so no end is missed.
+     */
     readonly finishedRuns: SubscriptionRef.SubscriptionRef<number>
-    /** Outbox entries given up (settled `dead`) since this host started; each one is also an Operational log record. */
+    /** Outbox entries settled `dead`; each new one is also an Operational log record. */
     readonly deadOutboxEntries: SubscriptionRef.SubscriptionRef<number>
     readonly status: SubscriptionRef.SubscriptionRef<WorkspaceHostStatus>
   }
@@ -155,15 +154,11 @@ export class WorkspaceHost extends Context.Service<
 type ConnectionFailure =
   WorkspaceHostError | ConnectionInspectionError | HarnessConnectionResolutionError | AgentDriverFailure
 
-/**
- * The harness connection catalog and its inspections. Lazy: reading it opens neither the workspace worker nor
- * ExecutionService.
- */
+/** Lazy: reading it opens neither the workspace worker nor ExecutionService. */
 export class WorkspaceConnections extends Context.Service<
   WorkspaceConnections,
   {
     readonly list: Effect.Effect<ReadonlyArray<WorkspaceConnection>, WorkspaceHostError>
-    /** Drops the catalog, the inspections and the prompt catalogs; the next read loads them again. */
     readonly invalidate: Effect.Effect<void>
     readonly reInspect: Effect.Effect<void, WorkspaceHostError, ChildProcessSpawner.ChildProcessSpawner>
     /** Already observed facts, read without starting a native catalog probe. */
@@ -172,13 +167,14 @@ export class WorkspaceConnections extends Context.Service<
       connectionId: string,
       request?: { readonly refresh?: boolean },
     ) => Effect.Effect<WorkspaceConnectionInspection, ConnectionFailure, ChildProcessSpawner.ChildProcessSpawner>
-    /** Inspects every connection in the background after `prewarmDelay`, so model choices are ready when a picker
-     *  opens; a picker opened earlier inspects its own connection at once. A no-op without `prewarmDelay`. */
+    /**
+     * Runs in the background so model choices are ready when a picker opens; a picker opened earlier inspects its own
+     * connection at once. A no-op without `prewarmDelay`.
+     */
     readonly prewarm: Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner>
   }
 >()('watchtower/server/WorkspaceConnections') {}
 
-/** The provider prompt catalog (skills, commands) of one connection in one workspace folder, cached per pair. */
 export class WorkspacePromptCatalogs extends Context.Service<
   WorkspacePromptCatalogs,
   {
@@ -192,7 +188,7 @@ export class WorkspacePromptCatalogs extends Context.Service<
 export interface WorkspaceHostStatus {
   readonly state: 'not-started' | 'opening' | 'ready' | 'replacing' | 'unavailable' | 'stopped'
   readonly ownerEpoch: number | undefined
-  /** The store file could not be opened because it is damaged; the user moves it aside or restores a backup. */
+  /** The store file is damaged; the user moves it aside or restores a backup. */
   readonly damaged?: DamagedDatabaseInfo
 }
 
@@ -204,7 +200,7 @@ const closedExecution = () =>
   new ExecutionServiceError({ reason: 'service-stopped', message: UNAVAILABLE, nativeCleanup: 'unconfirmed' })
 
 /**
- * A Delegation still active, or an outbox entry still owed (a wake, a follow-up pump), means the last app session ended
+ * An active Delegation, or an outbox entry still owed (a wake, a follow-up pump), means the last app session ended
  * before its recovery ran.
  */
 const delegationRecoveryDue = (store: WorkspaceStore['Service']) =>
@@ -213,7 +209,7 @@ const delegationRecoveryDue = (store: WorkspaceStore['Service']) =>
     Effect.catch(() => Effect.succeed(true)),
   )
 
-/** The services themselves are inert at acquisition. The host's child application scope is opened on demand. */
+/** Inert at acquisition: the host's child application scope is opened on demand. */
 export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -222,8 +218,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const path = yield* Path.Path
       const installationGate = yield* Effect.serviceOption(HarnessInstallationGate)
       const shutdownGate = yield* Effect.serviceOption(ShutdownGate)
-      // Inspections start agent processes. The quit interrupts one in flight and refuses new ones (prewarm, refresh,
-      // a picker), so no agent starts while the app quits.
+      // Inspections start agent processes: the quit interrupts one in flight and refuses new ones.
       const untilQuit = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
         Option.isSome(shutdownGate) ? shutdownGate.value.guard(effect) : effect
       const closeDeadlineMs = options.closeDeadlineMs ?? 10_000
@@ -255,7 +250,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       let opening: Deferred.Deferred<SupervisorContext, WorkspaceStoreError> | undefined
       let queuedRecoveryEpoch: number | undefined
       let stopped = false
-      /** The current execution owner's outbox; store writes made through the host signal it after they commit. */
+      /** Store writes made through the host signal it after they commit. */
       let outboxDispatcher: OutboxDispatcher | undefined
       const signalOutbox = Effect.suspend(() => outboxDispatcher?.wake ?? Effect.void)
       const adaptStore = (store: WorkspaceStore['Service']) =>
@@ -315,7 +310,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             : unavailableStore()
         }
         // Coach chats are ephemeral: any left by the last app session go before the context is published. A failed
-        // sweep keeps the leftover chat (Coach & Skills still shows it and can discard it) instead of failing Workspace.
+        // sweep keeps the leftover chat instead of failing Workspace.
         yield* sweepCoachChats(current.store).pipe(
           Effect.catch(error =>
             Effect.sync(() =>
@@ -325,7 +320,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         )
         supervisor = current
         // Recovery completes before the context is published, so no caller reads a Delegation that is still queued
-        // after its Run ended. Callers wait on the open until then.
+        // after its Run ended.
         if (yield* delegationRecoveryDue(current.store))
           yield* executionGate.withPermit(executionFor(context).pipe(Effect.catch(() => Effect.void)))
         supervisorContext = context
@@ -353,7 +348,6 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const getSupervisor = Effect.fn('WorkspaceHost.getSupervisor')(function* () {
         if (stopped) return yield* unavailableStore('Workspace host is stopped.')
         if (supervisorContext) return supervisorContext
-        // Opening failures are sticky: only a new application host may retry acquisition.
         if (openFailure) return yield* Effect.fail(openFailure)
         const pending = yield* gate.withPermit(
           Effect.gen(function* () {
@@ -456,8 +450,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           untilQuit,
         )
       type CachedInspection = readonly [get: ReturnType<typeof inspectOnce>, invalidate: Effect.Effect<void>]
-      // One shared inspection per connection: a picker opened after startup reads
-      // the warm result instead of spawning the agent again. Failures are never kept, so a retry inspects anew.
+      // Shared per connection, so a picker reads the warm result instead of spawning the agent again. Failures are
+      // never kept, so a retry inspects anew.
       const inspections = new Map<string, CachedInspection>()
       const observedInspections = new Map<string, WorkspaceConnectionInspection>()
       const inspectConnection = (connectionId: string, request: { readonly refresh?: boolean } = {}) =>
@@ -498,7 +492,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           ),
           untilQuit,
         )
-      // One shared discovery per connection and folder; failures are never kept, so a retry discovers anew.
+      // Failures are never kept, so a retry discovers anew.
       const promptCatalogs = yield* Cache.makeWith(
         (key: readonly [connectionId: string, workspacePath: string]) => discoverPromptCatalogOnce(key[0], key[1]),
         {

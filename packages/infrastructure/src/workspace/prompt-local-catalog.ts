@@ -94,7 +94,7 @@ async function walkDirectories(root: string, start: string): Promise<string[]> {
   return directories
 }
 
-/** Finds project-local skills and prompt files without following symlinks out of the checkout. */
+/** Never follows symlinks out of the checkout. */
 export async function discoverLocalPromptCatalog(root: string): Promise<LocalPromptCatalogEntry[]> {
   let canonicalRoot: string
   try {

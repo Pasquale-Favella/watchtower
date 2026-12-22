@@ -1,6 +1,5 @@
 import * as Schema from 'effect/Schema'
 
-/** Safe failures from the fixed preload RPC capability. */
 export class RpcBridgeError extends Schema.TaggedError<RpcBridgeError>()('RpcBridgeError', {
   code: Schema.Literals(['unavailable', 'closed', 'send-failed', 'protocol'] as const),
 }) {}
@@ -17,7 +16,7 @@ export const RpcConnectionResponseSchema = Schema.Union([
     version: Schema.Literal(1),
     requestId: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
     generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-    /** The window's role and its Watchtower server connection (ADR 0060); absent while the server is not listening. */
+    /** Absent while the server is not listening. */
     role: Schema.optional(Schema.Literals(['app', 'panel', 'beacon'] as const)),
     server: Schema.optional(Schema.Struct({ url: Schema.String, token: Schema.String })),
   }),
@@ -33,7 +32,7 @@ export type RpcConnectionResult =
   | { readonly _tag: 'Connected'; readonly generation: number }
   | { readonly _tag: 'Failed'; readonly code: 'unavailable' | 'closed' | 'protocol' }
 
-/** The only RPC capability exposed to the isolated renderer world. */
+/** The only RPC capability exposed to the isolated renderer. */
 export interface RpcBridge {
   readonly connect: () => Promise<RpcConnectionResult>
   readonly send: (frame: string, generation: number) => Promise<void>

@@ -27,7 +27,6 @@ import {
 
 const noop = () => undefined
 
-/** createElement for parts whose props require children: the children are passed inside the props. */
 function withChildren<P extends { readonly children: ReactNode }>(
   type: ComponentType<P>,
   props: Omit<P, 'children'>,

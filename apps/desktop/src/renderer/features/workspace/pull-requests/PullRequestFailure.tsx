@@ -38,10 +38,9 @@ const ICONS: Record<PullRequestFailureCode, ReactNode> = {
   failed: <CircleAlert />,
 }
 
-/** A read that failed and left the tab with nothing to show: what went wrong and the ways out. */
 export function PullRequestFailure(props: {
   readonly message: string
-  /** The forge's wording for the subject, e.g. "pull request". */
+  /** The forge's wording, e.g. "pull request". */
   readonly subject: string
   readonly onRetry: () => void
   /** An extra way out, such as going back to the list. */

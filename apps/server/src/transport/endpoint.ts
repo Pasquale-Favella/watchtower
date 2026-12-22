@@ -16,27 +16,25 @@ import type * as Scope from 'effect/Scope'
 import { socketMessagePort } from './socket-port.js'
 import { roleForToken, type ServerConnectionRole, type ServerTokens } from './tokens.js'
 
-/** Frames are bounded at 16 MiB by the RPC protocol; the socket allows the JSON envelope around one. */
+/** The RPC protocol bounds a frame at 16 MiB; this leaves room for the JSON envelope. */
 const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
 
 export interface ServerEndpointOptions<R> {
   readonly tokens: ServerTokens
   /** 0 picks a free port. */
   readonly port: number
-  /** Serves one client connection until its port closes. */
   readonly serve: (port: RpcMessagePort, role: ServerConnectionRole) => Effect.Effect<void, never, R>
-  /** Holds the shell's capability connection until its port closes. */
   readonly attachHost: (port: RpcMessagePort) => Effect.Effect<void, never, R>
 }
 
-/** The offered subprotocols: the fixed protocol name, then the connection's token. */
+/** The fixed protocol name, then the connection's token. */
 const offeredProtocols = (header: string | undefined): readonly string[] =>
   (header ?? '')
     .split(',')
     .map(value => value.trim())
     .filter(value => value.length > 0)
 
-/** Logs a failed request or connection with its cause; the client only sees the status or the close. */
+/** The client only sees the status or the close. */
 const logFailure =
   (op: 'connection' | 'request') =>
   (cause: Cause.Cause<unknown>): Effect.Effect<void> =>
@@ -48,9 +46,8 @@ const logFailure =
         )
 
 /**
- * The server's one loopback endpoint (ADR 0060): WebSocket connections on `/rpc` (windows and the shell as a client)
- * and `/capabilities` (the shell serving its native capabilities), each authenticated by the token it offers as
- * its second subprotocol. Listens on 127.0.0.1 only and resolves the bound port.
+ * Listens on 127.0.0.1 only. Each connection authenticates with the token it offers as its second
+ * subprotocol. Returns the bound port.
  */
 export const serveEndpoint = Effect.fnUntraced(function* <R>(
   options: ServerEndpointOptions<R>,
@@ -58,13 +55,11 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
   const server = yield* NodeHttpServer.make(() => createServer(), {
     host: '127.0.0.1',
     port: options.port,
-    // Every connection is a long-lived RPC socket that never ends by itself, and its own scope closes it. Closing the
-    // endpoint therefore interrupts them at once (close code 1001): the WebSocket server does not track clients (its
-    // close would wait for every client, which only closes after it) and the HTTP server does not wait for a drain.
+    // Connections never end by themselves, so waiting for clients or a drain would deadlock the
+    // close; the endpoint interrupts them instead (close code 1001).
     websocket: { maxPayload: MAX_PAYLOAD_BYTES, clientTracking: false },
     disablePreemptiveShutdown: true,
   })
-  /** The open connections, once the endpoint serves. */
   const serving = yield* Deferred.make<FiberSet.FiberSet>()
   const app = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
@@ -79,7 +74,7 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
       return HttpServerResponse.empty({ status: 401 })
     const connections = yield* Deferred.await(serving)
     const socket = yield* request.upgrade
-    // The connection runs in the endpoint's set, so closing the endpoint interrupts it first (see below).
+    // In the endpoint's set, so closing the endpoint interrupts it first.
     const connection = yield* FiberSet.run(
       connections,
       Effect.scoped(
@@ -95,8 +90,8 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
     Effect.catchCause(() => Effect.succeed(HttpServerResponse.empty({ status: 500 }))),
   )
   yield* server.serve(app)
-  // Made after serving, so its finalizer runs before the server's own: the open connections are interrupted
-  // before the HTTP server, which otherwise waits for its request fibers, closes.
+  // Made after serving, so its finalizer runs before the server's own, which waits for the open
+  // request fibers.
   yield* Deferred.succeed(serving, yield* FiberSet.make())
   const address = server.address
   return address._tag === 'UnixPathAddress' ? options.port : address.port

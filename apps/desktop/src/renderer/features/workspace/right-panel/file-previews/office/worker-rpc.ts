@@ -30,7 +30,7 @@ export class WorkerRpcError extends Schema.TaggedError<WorkerRpcError>()('Worker
 const isWorkerRpcError = Schema.is(WorkerRpcError)
 
 const transfers = Transferable.schema(Schema.Array(Schema.Any), items => items as readonly globalThis.Transferable[])
-// Worker payloads use structured clone, which includes buffers outside JSON's value set.
+// Worker payloads use structured clone, so they can hold buffers and other values JSON cannot.
 const clonedValue = Transferable.schema(Schema.Any, () => [])
 const resultSchema = Schema.Struct({ value: clonedValue, transfers })
 export const PreviewWorkerRpc = RpcGroup.make(
@@ -96,7 +96,7 @@ function aborted(signal: AbortSignal): Effect.Effect<never, WorkerRpcError> {
   })
 }
 
-/** The caller's Scope owns the official worker transport, pending requests and native worker. */
+/** The caller's Scope owns the transport, the pending requests and the native worker. */
 export const makeWorkerClient: <M extends Methods>(
   worker: Worker,
   contracts: MethodContracts<M>,
@@ -232,7 +232,7 @@ type Handlers<M extends Methods> = {
   ) => M[K]['output'] | Transfer<M[K]['output']> | Promise<M[K]['output'] | Transfer<M[K]['output']>>
 }
 
-/** Run only at a worker entry point. RPC interruption supplies each native operation's AbortSignal. */
+/** Run only at a worker entry point. RPC interruption supplies each operation's AbortSignal. */
 export function serveWorker<M extends Methods>(
   contracts: MethodContracts<M>,
   handlers: Handlers<M>,

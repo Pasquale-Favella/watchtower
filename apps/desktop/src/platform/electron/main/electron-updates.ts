@@ -26,7 +26,7 @@ export interface ElectronUpdatesOptions {
   readonly onInstallError: () => void
 }
 
-/** Keep the public provider unauthenticated and suppress its staging identifier. */
+/** Keeps the public provider unauthenticated and suppresses its staging identifier. */
 export function configureElectronUpdater(updater: AppUpdater): void {
   updater.autoDownload = false
   updater.autoInstallOnAppQuit = false

@@ -7,9 +7,10 @@ import { RpcClientDefect, RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 
-/** A transport-neutral endpoint for a single bidirectional RPC connection.
- * `send` transfers one JSON-encoded frame. Closing the remote endpoint calls
- * `subscribeClose` without requiring polling. */
+/**
+ * `send` transfers one JSON-encoded frame. `subscribeClose` must report a remote close without
+ * polling.
+ */
 export interface RpcMessagePort {
   readonly send: (frame: string) => Effect.Effect<void, RpcPortError>
   readonly subscribe: (receive: (frame: unknown) => void) => Effect.Effect<() => void>
@@ -125,7 +126,6 @@ const sanitizeServerResponse = (response: RpcMessage.FromServerEncoded): RpcMess
   }
 }
 
-/** Creates the client-side Effect RPC protocol for one injected port. */
 export const clientProtocolLayer = (port: RpcMessagePort): Layer.Layer<RpcClient.Protocol> => {
   const protocol: Effect.Effect<RpcClient.Protocol['Service'], never, Scope.Scope> = RpcClient.Protocol.make(
     (writeResponse, clientIds) =>
@@ -214,7 +214,6 @@ export const clientProtocolLayer = (port: RpcMessagePort): Layer.Layer<RpcClient
   return Layer.effect(RpcClient.Protocol, protocol)
 }
 
-/** Creates the server-side Effect RPC protocol for one injected port. */
 export const serverProtocolLayer = (
   port: RpcMessagePort,
   maxActiveRequests = MAX_ACTIVE_REQUESTS_PER_PORT,

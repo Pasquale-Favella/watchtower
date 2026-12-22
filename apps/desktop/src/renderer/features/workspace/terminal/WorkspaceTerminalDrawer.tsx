@@ -59,11 +59,11 @@ export interface WorkspaceTerminalDrawerProps {
   readonly onOpenLink?: ((url: string) => void) | undefined
   readonly onNewTerminal?: (() => void) | undefined
   readonly open: boolean
-  /** Adds a selected excerpt to the chat draft. Omitted when the Task has no Conversation yet. */
+  /** Omitted when the Task has no Conversation yet. */
   readonly onAddToChat?: ((excerpt: TerminalExcerpt & { readonly label: string }) => void) | undefined
 }
 
-/** Bottom drawer of the chat column. Closing it detaches the panes; the shells keep running. */
+/** Closing the drawer detaches the panes; the shells keep running. */
 export function WorkspaceTerminalDrawer(props: WorkspaceTerminalDrawerProps) {
   const [mounted, setMounted] = useState(props.open)
   if (props.open && !mounted) setMounted(true)
@@ -104,7 +104,7 @@ function groupDescription(group: TerminalGroup): { readonly icon: ReactNode; rea
     : { icon: <SquareSplitHorizontal className="size-3" />, label: 'Side by side' }
 }
 
-/** Grid track and divider for each pane of the shown group, so panes never move between parents. */
+/** Lays panes out by grid track, so they never move between parents and remount. */
 function paneLayout(
   group: TerminalGroup | undefined,
   id: TerminalId,
@@ -151,7 +151,7 @@ function TerminalDrawer({
   const showSidebar = tabs.terminals.length > 1
   const showGroupHeaders = tabs.groups.length > 1 || tabs.groups.some(group => group.terminals.length > 1)
 
-  /** A running shell asks first, because closing stops its process and clears its history. */
+  /** Closing stops the process and clears its history, so a running shell asks first. */
   const requestClose = (id: TerminalId) => {
     if (tabs.statuses[id] === 'running') setPendingClose(id)
     else void tabs.close(id)

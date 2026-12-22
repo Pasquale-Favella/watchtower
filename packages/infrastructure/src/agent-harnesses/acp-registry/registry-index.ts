@@ -8,7 +8,6 @@ import { acpRegistryAgentIdSchema } from '@watchtower/shared/schemas/harness-dri
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
-/** Registry platform keys Watchtower can run. */
 export const ACP_PLATFORM_TARGETS = [
   'darwin-aarch64',
   'darwin-x86_64',
@@ -26,7 +25,7 @@ export function acpPlatformTarget(platform: NodeJS.Platform, arch: string): AcpP
   return os && cpu ? `${os}-${cpu}` : undefined
 }
 
-/** Targets tried in order. Windows on Arm runs x86_64 builds under emulation when no native build exists. */
+/** Windows on Arm runs x86_64 builds under emulation when no native build exists. */
 export function acpPlatformTargetCandidates(target: AcpPlatformTarget | undefined): readonly AcpPlatformTarget[] {
   if (target === undefined) return []
   return target === 'windows-aarch64' ? ['windows-aarch64', 'windows-x86_64'] : [target]
@@ -101,7 +100,7 @@ const decodeUvx = Schema.decodeUnknownOption(uvxSchema)
 export type AcpBinaryTarget = typeof binaryTargetSchema.Type
 export type AcpPackageDistribution = typeof npxSchema.Type
 
-/** One decoded registry agent. Links that are not https are null; distributions that fail validation are absent. */
+/** Links that are not https are null; distributions that fail validation are absent. */
 export interface AcpRegistryIndexAgent {
   readonly id: string
   readonly name: string
@@ -119,7 +118,6 @@ export interface AcpRegistryIndexAgent {
 
 export interface AcpRegistryIndex {
   readonly agents: readonly AcpRegistryIndexAgent[]
-  /** Entries that failed validation and were skipped. */
   readonly discarded: number
 }
 
@@ -150,8 +148,7 @@ function normalizeAgent(candidate: unknown): AcpRegistryIndexAgent | undefined {
   }
 }
 
-/** Lenient decode: the envelope must be valid JSON with an `agents` array; each agent is decoded on its own and
- *  invalid ones are skipped. Only the first `ACP_REGISTRY_LIMITS.maxAgents` entries are read. */
+/** Lenient: an invalid agent is skipped, so one bad entry cannot hide the whole registry. */
 export function decodeAcpRegistryIndex(text: string): AcpRegistryIndex | undefined {
   const envelope = Option.getOrUndefined(decodeEnvelope(text))
   if (!envelope) return undefined
@@ -171,15 +168,11 @@ export interface AcpSelectedDistribution {
   readonly kind: AcpRegistryDistribution
   readonly args: readonly string[]
   readonly env: Readonly<Record<string, string>>
-  /** Binary only: the registry target key that matched and its entry. */
   readonly binary?: { readonly target: AcpPlatformTarget; readonly entry: AcpBinaryTarget }
-  /** npx and uvx only: the exact package spec. */
   readonly packageSpec?: string
 }
 
-/** Picks the distribution to install. `auto` tries binary, then npx, then uvx, skipping a package distribution
- *  whose runner is not available. An explicit preference is returned even when its runner is missing, so the
- *  caller can say why it cannot run. */
+/** An explicit preference is returned even when its runner is missing, so the caller can say why it cannot run. */
 export function selectAcpDistribution(
   agent: AcpRegistryIndexAgent,
   preference: AcpDistributionPreference,
@@ -244,7 +237,6 @@ export function toAcpRegistryAgent(
   }
 }
 
-/** Ranks the agents that can run here, best match first, then by name and id. */
 export function searchAcpRegistry(
   index: AcpRegistryIndex,
   query: string,
@@ -269,7 +261,6 @@ export function searchAcpRegistry(
   return ranked.slice(0, limit).map(({ agent, distribution }) => toAcpRegistryAgent(agent, distribution))
 }
 
-/** Splits an archive command into safe relative segments: no absolute path, drive letter, `.` or `..`. */
 export function safeRelativeSegments(value: string): readonly string[] | undefined {
   const normalized = value.trim().replaceAll('\\', '/').replace(/^\.\//, '')
   const segments = normalized.split('/').filter(segment => segment.length > 0)
@@ -283,7 +274,6 @@ export function safeRelativeSegments(value: string): readonly string[] | undefin
   return segments
 }
 
-/** True when every entry of an archive listing is a safe relative path. */
 export function isSafeArchiveListing(listing: string): boolean {
   return listing
     .split(/\r?\n/)
@@ -295,9 +285,8 @@ export function isSafeArchiveListing(listing: string): boolean {
 const ZIPINFO_ENTRY = /^(\S+)\s+\d+\.\d+\s+\S+\s+\d+\s/
 
 /**
- * True when a verbose archive listing (`tar -tv`, or `unzip -Z` for zipinfo) has exactly `entries` entries and
- * every one is a regular file or a directory. Symbolic links (`l`), hard links (`h`) and special files are refused,
- * as is a listing whose entry count differs from the plain listing.
+ * `verbose` is `tar -tv` or `unzip -Z` output. Refuses symbolic links (`l`), hard links (`h`) and special files,
+ * and a listing whose entry count differs from the plain one.
  */
 export function isRegularArchiveListing(verbose: string, format: 'tar' | 'zipinfo', entries: number): boolean {
   const lines = verbose.split(/\r?\n/).filter(line => line.trim().length > 0)
@@ -321,7 +310,7 @@ export function acpArchiveKind(url: string): AcpArchiveKind {
   return 'raw'
 }
 
-/** Name and exact version of an npx spec (`name@1.2.3`, `@scope/name@1.2.3`) or a uvx spec (`name==1.2.3`). */
+/** npx specs are `name@1.2.3` or `@scope/name@1.2.3`; uvx specs are `name==1.2.3`. */
 export function parsePackageSpec(
   spec: string,
   kind: 'npx' | 'uvx',

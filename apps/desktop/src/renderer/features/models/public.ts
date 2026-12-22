@@ -1,5 +1,3 @@
-// Public surface of the models feature: other features import it only through this file.
-
 export {
   dedupeGroups,
   ModelPickerCombobox,

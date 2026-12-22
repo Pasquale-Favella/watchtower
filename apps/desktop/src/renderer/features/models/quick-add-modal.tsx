@@ -23,9 +23,7 @@ export type QuickAddTarget = {
   provider: string
   model: string
   modelDisplayName: string
-  /** Prefill for managing existing pricing from a Models row: alias retarget
-   * opens in alias mode with the current target, override edit opens in price
-   * mode with the current rates. Absent = fresh quick-add. */
+  /** Prefill for editing existing pricing; absent for a fresh quick-add. */
   initialMode?: 'alias' | 'price'
   initialAliasTarget?: string
   initialInputPrice?: string
@@ -43,10 +41,7 @@ export function QuickAddModal({
   onClose: () => void
   onSaved: () => void
 }) {
-  // Pricing is the point of this dialog (it customizes rates, it doesn't
-  // rename models) — open on the Price override tab unless the caller
-  // prefills an Alias retarget; the model search only appears once the user
-  // opts into the alias tab.
+  // Opens on the Price override tab: this dialog sets rates, it does not rename models.
   const [mode, setMode] = useState<'alias' | 'price'>(target.initialMode ?? 'price')
   const [aliasTarget, setAliasTarget] = useState(target.initialAliasTarget ?? '')
   const [inputPrice, setInputPrice] = useState(target.initialInputPrice ?? '')
@@ -57,13 +52,8 @@ export function QuickAddModal({
   const { aliases: aliasesRemote, overrides: overridesRemote, addAlias, setOverride } = useQuickAddPricingStore()
   const aliases = remoteData(aliasesRemote)
 
-  // Existing aliases and overrides come from shared query slots. Config
-  // changes invalidate them through the window's authoritative event path.
-
-  // Recognized models the unrecognized one can be mapped to — the quick-add
-  // row itself excluded, so a model is never aliased to itself. Memoized so
-  // the picker groups below keep stable references for Base UI's selection
-  // comparison.
+  // Excludes the target, so a model is never aliased to itself. Memoized: Base UI's selection comparison needs stable
+  // references.
   const candidates = useMemo(
     () => models.filter(m => m.model !== target.model && m.modelDisplayName !== target.modelDisplayName),
     [models, target.model, target.modelDisplayName],

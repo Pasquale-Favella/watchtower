@@ -9,8 +9,7 @@ import * as Schema from 'effect/Schema'
 import { fileErrorCode } from '../ingestion/file-errors.js'
 import { hasBearerAuthorization } from './auth.js'
 
-/** Tool args are tiny scope objects — 1MB is a generous ceiling that still
- *  bounds a neighbour process stuffing the request pipe. */
+/** Tool args are tiny scope objects; this bounds what a neighbour process can send. */
 const MAX_BODY_BYTES = 1_000_000
 const JSON_BODY = Schema.fromJsonString(Schema.Unknown)
 const decodeJsonBody = Schema.decodeUnknownEffect(JSON_BODY)
@@ -141,7 +140,6 @@ function asError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause))
 }
 
-/** Shared SDK transport boundary for authenticated local MCP capabilities. */
 export function handleMcpHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,

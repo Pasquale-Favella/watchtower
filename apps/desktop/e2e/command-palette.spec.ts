@@ -3,13 +3,6 @@ import { expect, test } from '@playwright/test'
 import { dismissOnboarding, withApp } from './app'
 import { switchVertical } from './verticals'
 
-/**
- * Command palette v1 (ADR 0028, tracks #133): Mod+K opens the launcher over
- * Sections + Actions, typing filters the rows, and Enter runs the
- * highlighted row — here navigating to the Models section. Declarative
- * checks live in `tests/command-palette.test.ts`; this spec proves the real
- * window wiring (hotkey → dialog → navigation).
- */
 test('palette opens, filters, and navigates to Models', async () => {
   await withApp(async ({ window }) => {
     await test.step('dismiss first-run onboarding', () => dismissOnboarding(window))
@@ -27,8 +20,6 @@ test('palette opens, filters, and navigates to Models', async () => {
       await expect(row).toBeVisible()
     })
 
-    // The dialog closes and the Models view renders its (always-mounted)
-    // lens tabs.
     await test.step('navigate to Models', async () => {
       await input.press('Enter')
       await expect(window.getByRole('dialog')).toBeHidden()

@@ -2,23 +2,17 @@ import type { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-s
 import * as Effect from 'effect/Effect'
 import * as Schedule from 'effect/Schedule'
 
-/** Attempts after the first one. With the backoff below they span under a second. */
+/** Attempts after the first; with the backoff they span under a second. */
 const TRANSIENT_RETRIES = 4
 
-/**
- * A store failure the next attempt may not meet: the database, or the worker in front of it, could not serve this one
- * request. Every other code is the store's answer and would repeat.
- */
+/** Any other code is the store's final answer and would repeat. */
 export const isTransientStoreError = (error: WorkspaceStoreError): boolean =>
   error.code === 'database-unavailable' || error.code === 'worker-overloaded'
 
 /**
- * Retries an idempotent store write that failed transiently, then lets the last failure through. Only a write keyed by
- * its own command id may go through here: an attempt whose answer was lost has already committed, and the retry reads
- * that commit back instead of writing twice.
- *
- * `stopping` is read before each retry. Once the owner is stopping (the store is being replaced, or the app quits),
- * the failure goes through at once, so shutdown never waits on a write that cannot land.
+ * Only for writes keyed by their own command id: an attempt whose answer was lost has already
+ * committed, and the retry must not write twice. Once `stopping`, the failure goes through at once
+ * so shutdown never waits.
  */
 export const retryTransientStoreWrite = <A, R>(
   write: Effect.Effect<A, WorkspaceStoreError, R>,

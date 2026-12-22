@@ -33,7 +33,7 @@ describe('SegTabs', () => {
       { label: 'CSV', selected: false },
       { label: 'JSON', selected: true },
     ])
-    // Base UI's composite list owns roving focus: the active tab is the composite item arrow keys start from.
+    // Base UI's composite list owns roving focus: arrow keys start from the active tab.
     expect(markup).toMatch(/aria-selected="true"[^>]*data-composite-item-active=""/)
   })
 })

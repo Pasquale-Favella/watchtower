@@ -24,8 +24,7 @@ import {
 
 const isTimestamp = Schema.is(timestampSchema)
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
-// Run payloads stay text and go through `decodeRun`, so a corrupt Run keeps failing as it always did.
+// Run payloads stay text and go through `decodeRun`, which reports a corrupt Run.
 const delegationIdRow = Schema.Struct({ delegationId: Schema.String })
 const orphanDispatchRow = Schema.Struct({ runId: Schema.String, payload: Schema.String })
 const pendingResponseRow = Schema.Struct({
@@ -78,7 +77,6 @@ export function makeWorkerRecovery(
     releaseRetiredOutboxClaims,
   } = deps
 
-  // Queries are built once per store, over its connection.
   const findLostWakeDelegationIds = SqlSchema.findAll({
     Request: Schema.String,
     Result: delegationIdRow,
@@ -150,9 +148,9 @@ export function makeWorkerRecovery(
     `,
   })
 
-  // Promotion removes a wake from the follow-up queue, so a promoted wake Run that never launched leaves its wake owed but
-  // no longer queued. The wake stays `pending`; counting the lost delivery gives recovery a new command id, so its
-  // re-enqueue is not swallowed by the stored receipt of the first one. The re-delivery is owed through the outbox.
+  // Promotion removes a wake from the queue, so a promoted Run that never launched leaves its wake owed but not
+  // queued. Counting the lost delivery gives recovery a new command id, so the stored receipt of the first one does
+  // not swallow the re-enqueue.
   const recordLostWakeDelivery = Effect.fnUntraced(function* (
     runId: string,
     parentTaskId: string,
@@ -167,9 +165,8 @@ export function makeWorkerRecovery(
     }
   })
 
-  // A Run begun but never claimed has no owner left to launch it once a new owner takes over, and it would fence its
-  // Conversation forever. It never reached a driver, so it fails as a launch failure, as a never-claimed Delegated Task
-  // does. Only owner acquisition runs this, before the new owner can begin a Run of its own.
+  // A Run begun but never claimed has no owner left to launch it and would fence its Conversation forever. Runs only
+  // in owner acquisition, before the new owner can begin a Run.
   const failUnclaimedDispatches = Effect.fnUntraced(function* (replacedEpoch: number, recoveredAt: string) {
     for (const { runId, payload } of yield* findOrphanDispatches(undefined)) {
       const failedRun = yield* transition(yield* decodeRun(payload), 'failed', recoveredAt, {

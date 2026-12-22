@@ -53,7 +53,6 @@ const recordingProbe = () => {
   return { probe, record, records }
 }
 
-/** Timers that keep the event loop alive right now. */
 const refTimers = (): number => process.getActiveResourcesInfo().filter(type => type === 'Timeout').length
 
 describe('exit watchdog', () => {
@@ -90,7 +89,7 @@ describe('exit watchdog', () => {
       Effect.gen(function* () {
         const { probe, record } = recordingProbe()
         const before = refTimers()
-        // The live clock's sleep holds a ref'd timer: the measurement can see one.
+        // A ref'd sleep proves the measurement can see a timer.
         const refSleep = yield* Effect.forkChild(Effect.sleep(Duration.minutes(1)), { startImmediately: true })
         expect(refTimers()).toBe(before + 1)
         yield* Fiber.interrupt(refSleep)

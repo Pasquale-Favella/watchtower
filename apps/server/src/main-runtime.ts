@@ -79,7 +79,6 @@ import { LifecycleEvents } from './lifecycle-events.js'
 import { LocalLedgerMcp, localLedgerMcpLayer } from './mcp/local-ledger-mcp.js'
 import { guardSpawner, ShutdownGate } from './shutdown-gate.js'
 
-/** Stable services available through the Electron main isolate's one runtime. */
 export type MainServices =
   | NodePlatformServices
   | ShutdownGate
@@ -107,49 +106,43 @@ export type MainRuntime<Additional = never> = ManagedRuntime.ManagedRuntime<Main
 
 export interface MainRuntimeOptions {
   readonly clientVersion: string
-  /** Where bundled harness packages are installed: `<appPath>/node_modules` holds them (see `dependencyRoot`). */
+  /** `<appPath>/node_modules` holds the bundled harness packages (see `dependencyRoot`). */
   readonly appPath: string
-  /** The cache directory unless `WATCHTOWER_CACHE_DIR` overrides it (`AppConfig.paths.cacheDir`). Production passes
-   *  `<userData>/cache`; the default is `~/.cache/watchtower`. */
+  /** `WATCHTOWER_CACHE_DIR` overrides it. Defaults to `~/.cache/watchtower`. */
   readonly cacheDir?: string
-  /** Observes harness detection rows. They are published as `HarnessesChanged` on {@link LifecycleEvents} either way. */
+  /** Rows are published as `HarnessesChanged` on {@link LifecycleEvents} either way. */
   readonly onHarnessChange?: (rows: CoachHarnessRow[]) => void
-  /** Main-owned Harness Settings (ADR 0048). Production passes the userData file store with safeStorage, publishing
-   *  its changes on {@link LifecycleEvents}; the default is an in-memory store without encryption. */
+  /** Defaults to an in-memory store without encryption. */
   readonly harnessSettings?: Layer.Layer<HarnessSettingsStore, never, LifecycleEvents>
   /** Launch resolvers for `acp-registry` and `antigravity` instances. Defaults to the ACP Registry launcher with
    *  Antigravity unavailable; it may use the `AcpRegistryLauncher` composed below. */
   readonly harnessLaunchers?: Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher>
-  /** Where the ACP Registry keeps its index cache and prepared agents (Electron userData). Production passes it;
-   *  composition tests fall back to a folder under the OS temp directory. */
+  /** Defaults to a folder under the OS temp directory, for composition tests. */
   readonly acpRegistryUserDataDir?: string
-  /** Where the managed Antigravity runtime and sign-in state live (Electron userData). Production passes it;
-   *  composition tests fall back to a folder under the OS temp directory. */
+  /** Defaults to a folder under the OS temp directory, for composition tests. */
   readonly harnessUserDataDir?: string
-  /** Holds back the first automatic harness probes (`HarnessSnapshotOptions.firstProbeDelay`); not at all by default. */
+  /** Not held back by default (see `HarnessSnapshotOptions.firstProbeDelay`). */
   readonly firstHarnessProbeDelay?: Duration.Input
-  /** Observes Harness Maintenance rows, also published as `HarnessMaintenanceChanged` on {@link LifecycleEvents}. */
+  /** Rows are published as `HarnessMaintenanceChanged` on {@link LifecycleEvents} either way. */
   readonly onHarnessMaintenanceChange?: (rows: HarnessMaintenanceRows) => void
-  /** Observes Managed Runtime install states, also published as `HarnessInstallChanged` (ADR 0049). */
+  /** States are published as `HarnessInstallChanged` either way. */
   readonly onHarnessInstallChange?: (state: HarnessInstallState) => void
-  /** Observes Harness Instance sign-in states, also published as `HarnessAuthChanged` (ADR 0049). */
+  /** States are published as `HarnessAuthChanged` either way. */
   readonly onHarnessAuthChange?: (state: HarnessAuthState) => void
 }
 
-/** Focused overrides for composition tests. Production uses the live detector and probe. */
 export interface MainRuntimeOverrides {
   readonly detect?: (pathEnv: string | undefined) => Promise<HarnessInfo[]>
   readonly probe?: (info: HarnessInfo, clientVersion: string) => Effect.Effect<ProbeResult>
   readonly readPath?: () => string | undefined
   readonly configProvider?: ConfigProvider.ConfigProvider
   readonly platform?: Layer.Layer<NodePlatformServices>
-  /** HTTP client of the ACP Registry and of the Harness release channels. Defaults to fetch. */
+  /** Used by the ACP Registry and the Harness release channels. Defaults to fetch. */
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>
 }
 
 type MainBaseServices = NodePlatformServices | FileWriter | HttpFetch | AppConfig | OperationalLog | ShutdownGate
 
-/** Shared main-process dependencies with no Electron or harness state. */
 function mainLive(
   configProvider: ConfigProvider.ConfigProvider,
   platform: Layer.Layer<NodePlatformServices> = NodePlatformLive,
@@ -159,8 +152,8 @@ function mainLive(
   // The environment is read once, into AppConfig.
   const appConfig = AppConfig.layer(cacheDir).pipe(Layer.provide(config))
   const shutdownGate = ShutdownGate.layer
-  // Every process the main isolate starts goes through this spawner: refused once the quit begins, and each child's
-  // release bounded, so a stuck `taskkill` cannot hold the scope that owns the child.
+  // Every process this isolate starts goes through this spawner: refused once the quit begins, and each child's release
+  // bounded, so a stuck `taskkill` cannot hold the scope that owns the child.
   const spawner = Layer.effect(
     ChildProcessSpawner,
     Effect.gen(function* () {
@@ -188,9 +181,8 @@ function mainLive(
 }
 
 /**
- * The main isolate's one ConfigProvider. It reads the live `process.env` object, which keeps Node's case-insensitive
- * lookup on Windows (`Path`/`PATH`, `ProgramData`/`PROGRAMDATA`); `ConfigProvider.fromEnv()` copies the
- * environment into a plain object and loses it. Empty strings stay values, as a bare `process.env` read saw them.
+ * Reads the live `process.env`, which keeps Node's case-insensitive lookup on Windows (`Path`/`PATH`);
+ * `ConfigProvider.fromEnv()` copies it into a plain object and loses that.
  */
 export const mainConfigProvider: ConfigProvider.ConfigProvider = ConfigProvider.fromEnvRecord(process.env, {
   preserveEmptyStrings: true,
@@ -198,8 +190,10 @@ export const mainConfigProvider: ConfigProvider.ConfigProvider = ConfigProvider.
 
 export const MainLive: Layer.Layer<MainBaseServices> = mainLive(mainConfigProvider)
 
-/** A Promise runner over the main services, captured from the graph, for Promise-only APIs (MCP request handlers)
- *  used inside it. Layers capture it instead of calling back into the runtime that builds them. */
+/**
+ * For Promise-only APIs used inside the graph: layers capture this instead of calling back into the runtime that builds
+ * them.
+ */
 export const capturePromiseRunner: Effect.Effect<
   <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
   never,
@@ -209,7 +203,6 @@ export const capturePromiseRunner: Effect.Effect<
   return <A, E>(effect: Effect.Effect<A, E>): Promise<A> => run(effect)
 })
 
-/** Compose the main process's actual app-version-aware, scoped harness snapshot. */
 export function makeMainLive(
   options: MainRuntimeOptions,
   overrides: MainRuntimeOverrides = {},
@@ -287,7 +280,7 @@ export function makeMainLive(
     ),
   ).pipe(Layer.provide(mainServices))
 
-  // Observers never fail the publish: a throwing callback is dropped as a defect, as the callback ports did.
+  // Observers never fail the publish: a throwing callback is dropped.
   const observe = (notify: () => void) => Effect.sync(notify).pipe(Effect.catchDefect(() => Effect.void))
   const maintenanceEvents = Layer.effect(
     HarnessMaintenanceEvents,
@@ -341,7 +334,7 @@ export function makeMainLive(
     ),
   ).pipe(Layer.provide(lifecycleEvents))
 
-  // Managed Runtime install and sign-in (ADR 0049). Both refresh the snapshot once their state changes the inventory.
+  // Both refresh the snapshot once their state changes the inventory.
   const harnessUserData = options.harnessUserDataDir ?? join(tmpdir(), 'watchtower-harnesses')
   const harnessSetup = Layer.unwrap(
     Effect.map(HarnessSnapshot, harnessSnapshot => {
@@ -366,9 +359,7 @@ export function makeMainLive(
   )
 }
 
-/** The only runtime constructor for this isolate. The root may add scoped
- * Electron services without importing Electron into the shared composition;
- * disposing the runtime closes both graphs together. */
+/** The only runtime constructor for this isolate; disposing the runtime closes the additional services too. */
 export function makeMainRuntime(options: MainRuntimeOptions, overrides?: MainRuntimeOverrides): MainRuntime
 export function makeMainRuntime<Additional>(
   options: MainRuntimeOptions,

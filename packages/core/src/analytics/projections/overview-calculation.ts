@@ -39,9 +39,8 @@ import {
 import { EDIT_TOOLS } from '../detectors/classifier.js'
 import type { OverviewReadCall, OverviewReadData, OverviewReadTurn } from './overview-read-projections.js'
 
-// These shared pure helpers retain independent oracle copies pinned to baseline 30a87fc.
+// Tests keep independent copies of these helpers as an oracle: change both.
 
-// User-side correction mirror.
 const USER_CORRECTION_PATTERNS: RegExp[] = [
   /\bthat'?s (?:not|n'?t) (?:what|right|correct|it)\b/i,
   /\bthat'?s (?:wrong|incorrect)\b/i,
@@ -749,7 +748,6 @@ function calculateOverviewFromSessionFacts(
   }
 }
 
-/** Direct Overview aggregation over grouped facts, with no pipeline summaries. */
 export function calculateOverviewFromData(
   data: OverviewReadData,
   scope: OverviewScope,

@@ -22,10 +22,7 @@ function measureOverflow(element: HTMLElement | null, setOverflow: Dispatch<SetS
   setOverflow(previous => (previous.left === next.left && previous.right === next.right ? previous : next))
 }
 
-/**
- * Tracks whether the tab strip can scroll left or right. Re-measures on resize of the strip or any tab,
- * after the tab count changes, and whenever the caller reports a scroll through `measure`.
- */
+/** Call `measure` on every scroll of the strip; resizes and tab count changes are tracked here. */
 export function useTabStripOverflow(viewport: RefObject<HTMLDivElement | null>, tabCount: number) {
   const [overflow, setOverflow] = useState<TabStripOverflow>(NO_OVERFLOW)
   useEffect(() => {
@@ -51,7 +48,6 @@ function scrollTabIntoView(
   if (active) buttons.get(active)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
-/** Keeps the active tab visible in the strip after it changes. */
 export function useActiveTabInView(
   buttons: RefObject<ReadonlyMap<RightPanelSurface, HTMLButtonElement>>,
   active: RightPanelSurface | null,

@@ -88,8 +88,7 @@ function parseUsage(data: OpenDesignEntry): TokenUsage | null {
 
 export function getOpenDesignDir(paths: AppPaths): string {
   const override = overrideFor(paths, ENV_DIR)
-  // The environment override historically used a truthiness check. An empty
-  // factory override is distinct because createOpenDesignProvider uses ??.
+  // Truthy on purpose: an empty environment override means unset, unlike an empty factory override.
   if (override) return override
 
   const home = homedir()

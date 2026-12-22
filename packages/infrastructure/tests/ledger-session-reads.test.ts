@@ -121,8 +121,7 @@ describe('purpose-shaped session reads', () => {
       ),
     )
 
-    // Reverse source-id order without changing table insertion order. Legacy
-    // ORDER BY clauses leave ties in their existing row traversal order.
+    // Reverses source-id order but not insertion order: ORDER BY leaves ties in row traversal order.
     const reorder = new DatabaseSync(owner.dbPath)
     try {
       reorder.exec('BEGIN IMMEDIATE')

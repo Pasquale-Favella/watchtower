@@ -42,10 +42,7 @@ export function ModelsView(): React.JSX.Element {
     setQuickAdd(null)
   }
 
-  // Inline pricing management for aliased/repriced rows: the original name
-  // stays visible with its alias target or rates, and each can be retargeted
-  // (prefilled dialog — writes upsert) or removed (the row reverts to its
-  // honest original treatment on the next query, no rescan).
+  // Writes upsert, so retargeting reuses the add dialog. Removing reverts the row on the next query, without a rescan.
   const pricingActions: PricingRowActions = {
     onEditAlias: (source, currentTarget) =>
       setQuickAdd({

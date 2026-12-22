@@ -74,8 +74,7 @@ async function withWorker(
             }),
     }),
   )
-  // Startup FX work uses its own fake; export currency reads still use the
-  // real LedgerConfig on the worker's one database connection.
+  // Export currency reads still use the real LedgerConfig on the worker's one database connection.
   const fx = FxRates.layerWithRates({
     getDisplayCurrency: () => Effect.succeed('USD'),
     getCurrencyRate: () => Effect.succeed(null),

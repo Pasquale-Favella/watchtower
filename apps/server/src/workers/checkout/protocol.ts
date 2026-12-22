@@ -8,7 +8,7 @@ const root = { root: Schema.String }
 const path = { ...root, path: Inspection.checkoutFilePathSchema }
 const fileOptions = { includeIgnored: Schema.optional(Schema.Boolean), directory: Schema.optional(Schema.Boolean) }
 
-/** Internal transport. Main resolves a registered checkout before sending its canonical path. */
+/** Main resolves the registered checkout before sending its canonical path. */
 export const CheckoutWorkerRpc = RpcGroup.make(
   Rpc.make('inspect:diff', {
     payload: { ...root, source: Inspection.diffSourceSelectorSchema },

@@ -3,10 +3,8 @@ import { screen } from 'electron'
 
 import type { Point } from '@/platform/electron/main/orb-policy.js'
 
-/** Gap kept between the orb and the work-area edge. */
 const EDGE_MARGIN = 12
 
-/** Gap between the orb and its panel window. */
 const PANEL_GAP = 8
 
 function workAreaAround(anchor: Point): Electron.Rectangle {
@@ -20,7 +18,6 @@ function clampInto(value: number, min: number, max: number): number {
   return Math.round(Math.min(Math.max(value, min), max))
 }
 
-/** Keeps the orb fully on the display it is closest to. */
 export function clampToWorkArea(anchor: Point): Point {
   const area = workAreaAround(anchor)
   return {
@@ -29,7 +26,6 @@ export function clampToWorkArea(anchor: Point): Point {
   }
 }
 
-/** First-run spot: the primary display's bottom-right corner. */
 export function defaultOrbPosition(): Point {
   const area = screen.getPrimaryDisplay().workArea
   return {
@@ -38,18 +34,15 @@ export function defaultOrbPosition(): Point {
   }
 }
 
-/** The orb window's bounds: always exactly the orb. It never resizes — a
- * resize that moves the window's origin repaints the old frame at the new
- * origin for one frame, which reads as the orb jumping. */
+/** Never resizes: a resize that moves the origin repaints the old frame at the new origin, which reads as a jump. */
 export function orbBounds(anchor: Point): Electron.Rectangle {
   return { ...anchor, width: ORB_SIZE, height: ORB_SIZE }
 }
 
-/** The panel window's bounds beside the orb at `anchor`: it opens toward the
- * display's centre (above an orb parked low, left of an orb parked right) so
- * it never runs off the edge the orb sits on, and is clamped onto the display.
- * `placement` says which side of the panel the orb is on, and whether the
- * open is a peek (`peek`). */
+/**
+ * Opens toward the display's centre so it never runs off the edge the orb sits on. `placement` says which side of the
+ * panel the orb is on.
+ */
 export function panelLayout(
   anchor: Point,
   expanded: boolean,

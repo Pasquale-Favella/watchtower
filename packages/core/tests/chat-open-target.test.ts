@@ -111,7 +111,6 @@ describe('the connection, model and effort of an opened chat', () => {
       modelId: 'model-b',
       modeId: null,
     })
-    // Another connection starts on its default model; an uninspected catalog takes a named model as given.
     expect(resolveOpenTargetRun({ connections, opener, requested: { connection: 'claude' } })).toMatchObject({
       connectionId: 'connection-2',
       driverId: 'claude-agent-sdk',

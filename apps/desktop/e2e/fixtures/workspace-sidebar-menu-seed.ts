@@ -11,7 +11,6 @@ export const SIDEBAR_MENU_CHATS = [
   { id: 'menu-task-review', title: 'Review the menu copy' },
 ] as const
 
-/** Two idle chats in one Project, written before Electron starts its own worker. */
 export async function seedSidebarMenu(profile: string, checkoutPath: string) {
   const runtime = ManagedRuntime.make(WorkspaceStoreLive({ filename: join(profile, 'workspace.db') }))
   const at = '2026-11-20T12:00:00Z'

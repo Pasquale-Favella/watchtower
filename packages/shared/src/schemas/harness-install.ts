@@ -3,9 +3,8 @@ import * as Schema from 'effect/Schema'
 import { harnessDriverSchema } from './harness-drivers.js'
 
 /**
- * Managed Runtime install (ADR 0049): a Harness runtime Watchtower downloads, verifies and keeps under its own
- * profile for one driver (Antigravity today). Every install, cancel and removal is an explicit click; the
- * manifest check follows the automatic update check toggle. Progress is pushed as `HarnessInstallChanged`.
+ * Every install, cancel and removal is an explicit click; only the manifest check follows the
+ * automatic update toggle (ADR 0049).
  */
 
 const operationIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
@@ -25,19 +24,18 @@ export type HarnessInstallPhase = typeof harnessInstallPhaseSchema.Type
 
 export const harnessInstallStateSchema = Schema.Struct({
   driver: harnessDriverSchema,
-  /** The running or last operation, null when none ran in this app session. */
+  /** Null when no operation ran in this app session. */
   operationId: Schema.NullOr(operationIdSchema),
   phase: harnessInstallPhaseSchema,
   downloadedBytes: byteCount,
   totalBytes: Schema.NullOr(byteCount),
-  /** The version the manifest offers, null before a manifest check. */
+  /** Offered by the manifest; null before a manifest check. */
   version: Schema.NullOr(versionSchema),
-  /** The managed runtime on disk, null when none is installed. */
+  /** On disk; null when none is installed. */
   installedVersion: Schema.NullOr(versionSchema),
-  /** True when an install or update can start now. */
   canInstall: Schema.Boolean,
   canRemove: Schema.Boolean,
-  /** Fixed user-facing text for the current phase or failure; never raw tool output. */
+  /** Fixed user-facing text, never raw tool output. */
   message: Schema.NullOr(Schema.String.check(Schema.isMaxLength(512))),
 })
 export type HarnessInstallState = typeof harnessInstallStateSchema.Type
@@ -51,7 +49,6 @@ export const harnessInstallCancelInputSchema = Schema.Struct({
 })
 export type HarnessInstallCancelInput = typeof harnessInstallCancelInputSchema.Type
 
-/** The state a driver without a managed runtime reports. */
 export const idleHarnessInstallState = (driver: HarnessInstallState['driver']): HarnessInstallState => ({
   driver,
   operationId: null,

@@ -83,8 +83,8 @@ function data(): SessionSummaryData {
         sourceProvider: 'codex',
         repoUrl: null,
       },
-      // Duplicate public ID across sources: the first metadata row owns the
-      // legacy project-path fallback while both composite identities survive.
+      // Duplicate public ID across sources: the first metadata row owns the project-path fallback while both
+      // composite identities survive.
       {
         sourceId: 3,
         sessionId: 'duplicate',

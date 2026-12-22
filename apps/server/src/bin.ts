@@ -16,17 +16,12 @@ import { startServer } from './server.js'
 import { generateServerTokens } from './transport/tokens.js'
 
 /**
- * The Watchtower server's process entry (ADR 0060).
- *
- *   watchtower-server --stdio-bootstrap        launched by the desktop shell: the first stdin line is the bootstrap,
- *                                              and the end of stdin (the shell went away) shuts the server down.
- *   watchtower-server --data-dir <dir> [--port <n>] [--app-path <dir>] [--app-version <v>]
- *                                              standalone: fresh tokens are printed with the listening line.
- *
- * Stdout carries only JSON lines for the launcher: `Listening` once, and `Fatal` before a failed boot exits.
+ * The desktop shell runs this with `--stdio-bootstrap`: the first stdin line is the bootstrap, and
+ * the end of stdin shuts the server down. Standalone it takes `--data-dir`, `--port`, `--app-path`
+ * and `--app-version`. Stdout carries only JSON lines for the launcher (ADR 0060).
  */
 
-/** A shutdown that outlives this is cut short: the shell's quit budget must hold. */
+/** Cuts a longer shutdown short: it must fit the shell's quit budget. */
 const FORCED_EXIT_MS = 14_000
 
 const decodeBootstrap = Schema.decodeUnknownSync(Schema.fromJsonString(serverBootstrapSchema))
@@ -36,7 +31,6 @@ function emit(line: ServerProcessLine): void {
   process.stdout.write(`${encodeLine(line)}\n`)
 }
 
-/** A start-up failure with the code the launcher shows. */
 class ServerStartFailure extends Error {
   constructor(readonly code: ServerFatalCode) {
     super(code)
@@ -88,8 +82,10 @@ async function loadBootstrap(): Promise<{ readonly bootstrap: ServerBootstrap; r
   }
 }
 
-/** One server per data directory: the ledger has a single writer (ADR 0023). A lock left by a dead process is taken
- *  over. */
+/**
+ * One server per data directory because the ledger has a single writer (ADR 0023). A lock left by a
+ * dead process is taken over.
+ */
 async function lockDataDirectory(dataDir: string): Promise<() => Promise<void>> {
   const path = join(dataDir, 'server.lock')
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -119,8 +115,8 @@ function isAlive(pid: number): boolean {
 }
 
 async function main(): Promise<void> {
-  // The shell starts this process with ELECTRON_RUN_AS_NODE; nothing this process starts may inherit it (an Electron
-  // app opened from a terminal would run as Node). The launches that need it set it themselves.
+  // The shell sets this to start us; a child must not inherit it, or an Electron app opened from a
+  // terminal would run as Node.
   delete process.env.ELECTRON_RUN_AS_NODE
   const { bootstrap, fromShell } = await loadBootstrap()
   await mkdir(bootstrap.dataDir, { recursive: true })

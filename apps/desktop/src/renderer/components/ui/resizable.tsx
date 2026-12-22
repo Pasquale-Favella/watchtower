@@ -23,38 +23,34 @@ interface ResizablePanelContextValue {
   readonly step: number
   readonly disabled: boolean
   readonly panel: React.RefObject<HTMLElement | null>
-  /** Clamps a requested size against the panel's bounds and layout. */
+  /** Applies the panel's bounds and `clampSize`. */
   readonly clamp: (size: number) => number
-  /** Clamps and commits a size. */
   readonly commit: (size: number) => void
 }
 
 const ResizablePanelContext = createContext<ResizablePanelContextValue | null>(null)
 
 type ResizablePanelProps = Omit<useRender.ComponentProps<'div'>, 'ref'> & {
-  /** The panel element; with `render` it may be any element, such as an aside. */
+  /** With `render` it may be any element, such as an aside. */
   readonly ref?: React.Ref<HTMLElement> | undefined
-  /** The committed size in pixels: the width of a horizontal panel, the height of a vertical one. */
+  /** Committed pixels: width of a horizontal panel, height of a vertical one. */
   readonly size: number
-  /** Called once per keyboard step or finished drag with the clamped size. A drag moves the panel without it. */
+  /** Once per keyboard step or finished drag. A drag moves the panel without it. */
   readonly onSizeChange: (size: number) => void
   readonly minSize: number
   readonly maxSize?: number | undefined
-  /** Clamps a requested size with layout knowledge, such as the space left beside the panel. */
+  /** Adds layout knowledge, such as the space left beside the panel. */
   readonly clampSize?: ((size: number, panel: HTMLElement) => number) | undefined
   readonly orientation?: ResizableOrientation | undefined
-  /** The edge that carries the handle. Defaults to start, the left edge of a panel docked on the right. */
+  /** Defaults to start, the left edge of a panel docked on the right. */
   readonly edge?: ResizableEdge | undefined
-  /** Pixels one arrow key press moves the handle. */
+  /** Pixels per arrow key press. */
   readonly step?: number | undefined
-  /** A fixed panel, such as a maximized one, takes no size of its own and shows no handle. */
+  /** A fixed panel, such as a maximized one, ignores `size` and shows no handle. */
   readonly disabled?: boolean | undefined
 }
 
-/**
- * A panel the user resizes with a `ResizableHandle` placed inside it. The panel owns no size state: it renders
- * `size`, moves itself directly while a drag is in progress and reports the result through `onSizeChange`.
- */
+/** The caller owns the size. While dragging the panel moves itself directly, then reports through `onSizeChange`. */
 function ResizablePanel({
   size,
   onSizeChange,
@@ -138,10 +134,7 @@ function usePanelContext(): ResizablePanelContextValue {
   return context
 }
 
-/**
- * The focusable splitter on the panel's edge (WAI-ARIA window splitter): drag it, or focus it and use the arrow keys
- * of the panel's axis, Home and End. Its value is the panel size in pixels. Renders nothing while the panel is disabled.
- */
+/** WAI-ARIA window splitter; its value is the panel size in pixels. */
 function ResizableHandle({ className, render, ...props }: useRender.ComponentProps<'div'>) {
   const panel = usePanelContext()
   const horizontal = panel.orientation === 'horizontal'
@@ -184,7 +177,7 @@ function ResizableHandle({ className, render, ...props }: useRender.ComponentPro
       {
         role: 'separator',
         tabIndex: 0,
-        // A separator's orientation is its own: the handle of a panel resized horizontally is a vertical line.
+        // A separator's orientation is its own: a horizontally resized panel has a vertical handle.
         'aria-orientation': horizontal ? 'vertical' : 'horizontal',
         'aria-valuemin': panel.minSize,
         'aria-valuemax': panel.maxSize,

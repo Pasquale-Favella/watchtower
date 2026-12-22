@@ -30,7 +30,6 @@ describe('HostCapabilities (ADR 0060)', () => {
           expect(yield* Fiber.join(waiting)).toBe(shell)
         }),
       )
-      // Detached again: a new call waits, then gives up.
       const later = yield* Effect.forkChild(Effect.exit(capabilities.client))
       yield* TestClock.adjust(1000)
       expect(failedUnavailable(yield* Fiber.join(later))).toBe(true)

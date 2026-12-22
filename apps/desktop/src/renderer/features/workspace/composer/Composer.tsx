@@ -26,7 +26,6 @@ import { usePromptStash } from './use-prompt-stash.js'
 import { CheckoutStrip } from './WorkspaceCheckoutStrip.js'
 
 type ComposerRootProps = Omit<ComponentProps<'div'>, 'onChange' | 'onKeyDown'> & {
-  /** The Project, chat and agent the prompt is written for; menus search and attach within it. */
   readonly scope: ComposerScope
   readonly value: string
   readonly onChange: (value: string) => void
@@ -34,31 +33,25 @@ type ComposerRootProps = Omit<ComponentProps<'div'>, 'onChange' | 'onKeyDown'> &
   readonly onKeyDown: (event: globalThis.KeyboardEvent) => void
   readonly maxLength: number
   readonly attachments: PromptAttachments
-  /** `no-files` for a chat with no folder of its own: no `@` file mentions, dropped or pasted file references. */
+  /** `no-files` for a chat with no folder of its own. */
   readonly mentions?: ComposerMentionPolicy
-  /** Given to drive the editor from outside (seed, focus); otherwise the composer keeps its own. */
+  /** Drives the editor from outside (seed, focus). */
   readonly inputRef?: RefObject<PromptInputHandle | null>
-  /** The picker `ComposerAgentPicker` attaches to; it also enables `/model` and Ctrl+Shift+M. */
+  /** Also enables `/model` and Ctrl+Shift+M. */
   readonly agentPickerRef?: RefObject<AgentPickerControl | null>
-  /** Earlier prompts of the chat, oldest first, recalled with Up and Down. */
+  /** Oldest first, recalled with Up and Down. */
   readonly history?: readonly string[]
   readonly nativeCommands?: readonly NativePromptCommand[]
   readonly sideChat?: SideChatCommands | undefined
-  /** Owner of the review comments shown as chips above the prompt. */
   readonly reviewOwnerKey?: string | undefined
   readonly onOpenFile?: ((path: string) => void) | undefined
   readonly placeholder?: string
   readonly autoFocus?: boolean
-  /** Keyboard hint under the composer. Omitted, only transient status is shown there. */
+  /** Omitted, only transient status is shown there. */
   readonly hint?: string
 }
 
-/**
- * A prompt composer. Compose it from `ComposerInput` (whose children fill its toolbar: `ComposerAgentPicker`,
- * `ComposerPermissionsChip`, `ComposerActions` with `ComposerSendButton` and `ComposerStopButton`) and an optional
- * `ComposerContextStrip` under it (`ComposerCheckoutStrip`). Variants are composition: a chat without a folder passes
- * `mentions="no-files"` and leaves out the checkout and delegation strips.
- */
+/** A chat without a folder passes `mentions="no-files"` and leaves out the checkout and delegation strips. */
 function ComposerRoot({
   scope,
   value,
@@ -100,7 +93,7 @@ function ComposerRoot({
   const draft = useMemo(() => ({ value, onChange, onKeyDown, maxLength }), [value, onChange, onKeyDown, maxLength])
   const describedBy = showHint ? hintId : undefined
   const stashOrRestore = stash.stashOrRestore
-  // Every part reads it; a stable value keeps parts that did not change from re-rendering.
+  // Every part reads it; a stable value keeps unchanged parts from re-rendering.
   const context = useMemo<ComposerContextValue>(
     () => ({
       scope,
@@ -185,12 +178,12 @@ function ComposerRoot({
   )
 }
 
-/** Status and alerts about the chat, stacked above or below the composer. Needs no `ComposerRoot`. */
+/** Needs no `ComposerRoot`. */
 function ComposerNotices({ className, ...props }: ComponentProps<'div'>) {
   return <div data-slot="composer-notices" className={cn(className)} {...props} />
 }
 
-/** Shown while the selected agent has not confirmed it reads the attached kinds of content. */
+/** Shown until the selected agent confirms it reads the attached kinds of content. */
 function ComposerAttachmentNotice({ className, ...props }: Omit<ComponentProps<'p'>, 'children'>) {
   return (
     <p
@@ -204,13 +197,11 @@ function ComposerAttachmentNotice({ className, ...props }: Omit<ComponentProps<'
   )
 }
 
-/** The agent and model picker of the toolbar, opened by `/model` and Ctrl+Shift+M too. */
 function ComposerAgentPicker(props: Omit<AgentPickerProps, 'controlRef'>) {
   const { agentPickerRef } = useComposer()
   return <AgentPicker controlRef={agentPickerRef} {...props} />
 }
 
-/** The permissions the next message runs with. */
 function ComposerPermissionsChip(props: ComponentProps<typeof PermissionsChip>) {
   return (
     <span data-slot="composer-permissions" className="contents">
@@ -219,7 +210,7 @@ function ComposerPermissionsChip(props: ComponentProps<typeof PermissionsChip>) 
   )
 }
 
-/** The toolbar's trailing buttons. Inert while context is being prepared, and never takes focus from the editor. */
+/** Inert while context is being prepared, and never takes focus from the editor. */
 function ComposerActions({ className, ...props }: ComponentProps<'div'>) {
   const { intake } = useComposer()
   return (
@@ -236,7 +227,7 @@ function ComposerActions({ className, ...props }: ComponentProps<'div'>) {
 type ComposerSendButtonProps = Omit<ComponentProps<typeof Button>, 'children'> & {
   /** A Run is active: the button queues a follow-up. */
   readonly busy?: boolean
-  /** The active Run accepts steering, which the tooltip then offers. */
+  /** The active Run accepts steering. */
   readonly canSteer?: boolean
 }
 
@@ -262,7 +253,7 @@ function ComposerSendButton({ busy = false, canSteer = false, className, ...prop
 }
 
 type ComposerStopButtonProps = Omit<ComponentProps<typeof Button>, 'children' | 'variant'> & {
-  /** Stop is the main action (nothing typed while a Run is active). */
+  /** Nothing is typed while a Run is active, so Stop is the main action. */
   readonly primary?: boolean
 }
 
@@ -287,7 +278,6 @@ function ComposerStopButton({ primary = false, className, ...props }: ComposerSt
   )
 }
 
-/** The row under the composer card, such as the checkout strip or a new chat's permissions. */
 function ComposerContextStrip({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
@@ -298,7 +288,6 @@ function ComposerContextStrip({ className, ...props }: ComponentProps<'div'>) {
   )
 }
 
-/** Where the chat runs: the checkout mode and its branch. */
 function ComposerCheckoutStrip(props: ComponentProps<typeof CheckoutStrip>) {
   return (
     <div data-slot="composer-checkout-strip" className="contents">
@@ -307,7 +296,6 @@ function ComposerCheckoutStrip(props: ComponentProps<typeof CheckoutStrip>) {
   )
 }
 
-/** The Task's delegations, above the composer of a chat that can delegate. */
 function ComposerDelegationStrip(props: ComponentProps<typeof DelegationStrip>) {
   return (
     <div data-slot="composer-delegation-strip" className="contents">

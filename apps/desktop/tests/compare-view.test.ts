@@ -16,8 +16,6 @@ import { compareValue } from '../src/renderer/features/compare/lib.js'
 
 const NOW = new Date(2026, 6, 15)
 
-// ── Ledger-backed Compare view (map 05) ────────────────────────────────────
-
 type CompareSessionSpec = {
   sessionId: string
   date: string

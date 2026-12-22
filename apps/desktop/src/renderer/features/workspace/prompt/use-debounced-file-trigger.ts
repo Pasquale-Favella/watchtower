@@ -4,7 +4,7 @@ import type { PromptTrigger } from './prompt-editor.js'
 
 const FILE_SEARCH_DEBOUNCE_MS = 120
 
-/** A file mention searches the checkout, so its query settles once typing pauses; cleanup drops a superseded one. */
+/** A file mention searches the checkout, so its query waits until typing pauses. */
 export function useDebouncedFileTrigger(
   trigger: PromptTrigger | null,
   onSettled: (trigger: PromptTrigger) => void,

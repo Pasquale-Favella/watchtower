@@ -3,10 +3,9 @@ import { executeSqliteScript, type SqliteMigration } from '../../sqlite-migratio
 export const migration: SqliteMigration = {
   version: 20,
   name: 'workspace_effect_outbox',
-  // ADR 0052. One row per side effect a command owes after it commits. `dedupe_key` is unique among pending rows only,
-  // so a claimed row being executed never swallows a new request for the same effect. Wakes still pending from before
-  // the outbox are copied in, so the outbox alone replays them, keyed by settlement as `enqueueWake` keys them. Every
-  // statement tolerates a rerun.
+  // `dedupe_key` is unique among pending rows only, so a claimed row never swallows a new request for the same
+  // effect. Pending wakes are copied in with the key `enqueueWake` uses. Every statement must tolerate a rerun (ADR
+  // 0052).
   up: executeSqliteScript(`
       CREATE TABLE IF NOT EXISTS workspace_effect_outbox (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

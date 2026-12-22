@@ -1,9 +1,6 @@
 import * as Schema from 'effect/Schema'
 
-/**
- * Internal failure of the ACP Registry service. `detail` is a short diagnostic for logs: it never carries
- * subprocess output, HTTP bodies or secrets, and it never crosses RPC (handlers map `reason` to a fixed message).
- */
+/** `detail` is a diagnostic for logs: never subprocess output, HTTP bodies or secrets. */
 export class AcpRegistryError extends Schema.TaggedError<AcpRegistryError>()('AcpRegistryError', {
   reason: Schema.Literals([
     'fetch-failed',

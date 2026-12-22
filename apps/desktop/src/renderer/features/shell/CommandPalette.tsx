@@ -20,15 +20,12 @@ import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import { navigateToSection, navigateToSession } from '@/renderer/platform/navigation'
 import { displayShortcutForAction, NAV_SECTIONS, type Section, shortcutForAction } from '@/renderer/platform/shortcuts'
 
-/** The v1 palette rows (ADR 0028): every Section plus the two runnable
- * registry Actions. The palette's own trigger is never a row. */
+/** The palette's own trigger is never a row. */
 export const PALETTE_SECTIONS: readonly Section[] = NAV_SECTIONS
 export const PALETTE_ACTIONS = ['refresh', 'toggleSidebar'] as const
 export type PaletteAction = (typeof PALETTE_ACTIONS)[number]
 
-/** One palette row: the registry action plus its explicit source (spec §What
- * to build). The Sections/Actions groups below are views over PALETTE_ROWS,
- * so a future `global` source plugs in as data, not structure. */
+/** The groups below are views over PALETTE_ROWS, so a new source plugs in as data. */
 export type PaletteRow = { action: Section; source: 'section' } | { action: PaletteAction; source: 'action' }
 
 export const PALETTE_ROWS: readonly PaletteRow[] = [
@@ -44,7 +41,6 @@ const ACTION_ICONS: Record<PaletteAction, ReactNode> = {
   toggleSidebar: <PanelLeft />,
 }
 
-/** Registry label for a row — the single source for display text and filter base. */
 export function rowLabel(row: PaletteRow): string {
   return shortcutForAction(row.action)?.label ?? row.action
 }
@@ -53,16 +49,12 @@ function iconFor(row: PaletteRow): ReactNode {
   return row.source === 'section' ? SECTION_ICONS[row.action] : ACTION_ICONS[row.action]
 }
 
-/** cmdk filter key: label plus registry id, so `pullrequests` and
- * `coachskills` match as well as the display labels. */
+/** Includes the registry id, so `pullrequests` and `coachskills` match as well as the labels. */
 export function rowFilterValue(row: PaletteRow): string {
   return `${rowLabel(row)} ${row.action}`
 }
 
-/** Command palette dialog (ADR 0028) — a pure view over the shortcut registry
- * (ADR 0001): Sections navigate through platform/navigation.ts (ADR 0014),
- * refresh reads the scan store, toggleSidebar reads the sidebar context
- * (same source as SidebarToggleShortcut). Mount inside SidebarProvider. */
+/** Mount inside SidebarProvider. */
 export function CommandPalette(): ReactElement {
   const { open, setOpen, refreshScan: refresh, searchText, setSearchText, resetSearch } = usePaletteStore()
   const search = usePaletteSearch(open, searchText)
@@ -106,8 +98,7 @@ export function CommandPalette(): ReactElement {
 
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange}>
-      {/* Command owns the cmdk store — every sub-component below reads it
-        from context and throws without this ancestor. */}
+      {/* Command owns the cmdk store; every sub-component below throws without it. */}
       <Command>
         <CommandInput
           value={searchText}

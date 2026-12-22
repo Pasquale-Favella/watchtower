@@ -19,7 +19,6 @@ interface FixtureGlobal {
   }
 }
 
-/** An app update the release fixture can publish: available, with notes the popover and About can show. */
 const AVAILABLE_RELEASE: UpdateStatus = {
   revision: 1,
   currentVersion: '0.2.0',
@@ -47,9 +46,7 @@ test('the sidebar keeps Settings and Updates icon buttons in both verticals', as
   })
 })
 
-// The dev build reports the updater as unsupported, so an available update cannot be reached through the real app.
-// The lifecycle fixture renders the real sidebar button and About section and publishes update status through the
-// same lifecycle channel, which is the only fake-update mechanism the e2e suite has.
+// The dev build reports the updater as unsupported, so updates are published through the lifecycle fixture.
 test("an available update shows its release notes under What's new in the sidebar and About", async () => {
   const directory = mkdtempSync(join(tmpdir(), 'watchtower-sidebar-updates-'))
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined
@@ -107,7 +104,7 @@ test("an available update shows its release notes under What's new in the sideba
     await expect(notes).toBeVisible()
     await expect(notes.getByText('Enable, rename and configure every Harness', { exact: true })).toBeVisible()
     expect(pageErrors).toEqual([])
-    // A request the fixture cannot answer drops the connection, and an update published while it reconnects is lost.
+    // A request the fixture cannot answer drops the connection, and an update published meanwhile is lost.
     expect(
       await page.evaluate(() => {
         const { unexpectedRequests, rpcConnects } = (globalThis as unknown as FixtureGlobal).lifecycleProbe.counts

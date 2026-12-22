@@ -3,10 +3,7 @@ import type { HarnessMaintenanceRow, HarnessUpdateState } from '@watchtower/shar
 
 import type { HarnessInstanceItem } from '@/renderer/features/harnesses/public'
 
-// Update-related views of a Harness Instance: what the Harness update toast, "Update all" and the Providers page say about a
-// version check or an update in flight.
-
-/** Only default instances of command-line drivers have version rows today (other ids answer "not detected"). */
+/** Other ids answer "not detected". */
 export function supportsMaintenance(item: Pick<HarnessInstanceItem, 'isDefault' | 'driver'>): boolean {
   return item.isDefault && isHarnessKind(item.driver)
 }
@@ -18,7 +15,7 @@ export interface AdvisoryPresentation {
   readonly canUpdate: boolean
 }
 
-/** What the update-available popover says, or null when the instance is not behind its latest version. */
+/** Null when the instance is not behind its latest version. */
 export function advisoryPresentation(
   item: Pick<HarnessInstanceItem, 'advisory' | 'updateAvailable' | 'enabled' | 'displayName'>,
 ): AdvisoryPresentation | null {
@@ -44,7 +41,6 @@ export function isUpdateInFlight(state: HarnessUpdateState | null): boolean {
   return state?.status === 'queued' || state?.status === 'running'
 }
 
-/** Harnesses "Update all" would update: one-click candidates that are not already updating. */
 export function updateCandidates<T extends Pick<HarnessInstanceItem, 'canUpdate' | 'updateState'>>(
   entries: readonly T[],
 ): T[] {
@@ -80,7 +76,6 @@ export function describeUpdateState(state: HarnessUpdateState | null, name: stri
   }
 }
 
-/** The newest version-check time across the rows, or null when nothing was checked yet. */
 export function latestCheckedAt(rows: readonly HarnessMaintenanceRow[] | null): string | null {
   let newest: string | null = null
   for (const row of rows ?? []) {

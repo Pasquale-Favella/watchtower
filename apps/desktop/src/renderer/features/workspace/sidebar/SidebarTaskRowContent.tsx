@@ -15,21 +15,19 @@ const SIDEBAR_TONE_CLASSES: Record<SidebarTaskTone, string> = {
   blue: 'text-blue-600 dark:text-blue-400',
 }
 
-/** The status slot gives way to the row's hover/focus actions. */
+/** Gives way to the row's hover/focus actions. */
 const STATUS_SLOT_CLASS =
   'flex shrink-0 items-center gap-1 text-xs tabular-nums group-hover/task:hidden group-has-[:focus-visible]/task:hidden pointer-coarse:hidden'
 
-/** While the actions show, the line keeps clear of them so its text truncates instead of sliding underneath. */
+/** Keeps the text clear of the visible actions, so it truncates instead of sliding underneath. */
 const ACTIONS_CLEARANCE_CLASS = 'group-hover/task:pr-14 group-has-[:focus-visible]/task:pr-14 pointer-coarse:pr-14'
 
 interface SidebarTaskRowContentProps {
-  /** Completed and archived chats collapse to one receded line. */
   readonly slim: boolean
   readonly title: string
-  /** Null for chats that belong to no Project. */
   readonly projectId: string | null
   readonly projectName: string
-  /** Live states: the mascot acts the state out next to its label, in place of the elapsed time. */
+  /** Live states only: shown in place of the elapsed time. */
   readonly mood: SidebarTaskMood | null
   readonly tone: SidebarTaskTone | null
   readonly statusLabel: string | null

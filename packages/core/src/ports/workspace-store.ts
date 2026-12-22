@@ -89,7 +89,6 @@ export interface NativeTurnAcknowledgement {
 export class WorkspaceStore extends Context.Service<
   WorkspaceStore,
   {
-    /** Project registration and in-place conversion share the worker's registration exchange. */
     readonly registerProject: (
       command: RegisterProjectCommand | ConvertDirectoryProjectCommand,
     ) => Effect.Effect<ProjectRegistrationReceipt, WorkspaceStoreError>
@@ -182,17 +181,17 @@ export class WorkspaceStore extends Context.Service<
       command: BeginRunCommand,
     ) => Effect.Effect<PromotedFollowUp | null, WorkspaceStoreError>
     readonly recoverWorker: (replacedEpoch: number, recoveredAt: string) => Effect.Effect<number, WorkspaceStoreError>
-    /** Release only the reservation; the Run's uncertain delivery outcome remains in history. */
+    /** Releases only the reservation; the Run's uncertain delivery outcome stays in history. */
     readonly releaseDispatchAfterCleanup: (
       runId: AgentRunId,
       ownerEpoch: number,
     ) => Effect.Effect<void, WorkspaceStoreError>
     readonly releaseRetiredDispatches: (ownerEpoch: number) => Effect.Effect<void, WorkspaceStoreError>
-    /** Records a side chat's bring-back; it is consumed by the parent Conversation's next Run. */
+    /** Consumed by the parent Conversation's next Run. */
     readonly recordSideChatBringBack: (
       record: SideChatBringBackRecord,
     ) => Effect.Effect<SideChatBringBackOutcome, WorkspaceStoreError>
-    /** Consumes the parent Conversation's pending bring-back for this Run, once; a retry returns the same record. */
+    /** Consumed once; a retry returns the same record. */
     readonly consumeSideChatBringBack: (
       runId: AgentRunId,
       command: ConsumeSideChatBringBackCommand,
@@ -200,19 +199,19 @@ export class WorkspaceStore extends Context.Service<
     readonly readPendingSideChatBringBack: (
       conversationId: ConversationId,
     ) => Effect.Effect<SideChatBringBackRecord | null, WorkspaceStoreError>
-    /** Creates a forked chat's Task, Conversation and fork record in one transaction, idempotent on commandId. */
+    /** One transaction, idempotent on commandId. */
     readonly createConversationFork: (
       command: CreateConversationForkCommand,
     ) => Effect.Effect<ConversationFork, WorkspaceStoreError>
-    /** Where a Conversation was forked from, and the chats forked from it, newest first. */
+    /** Newest first. */
     readonly readConversationForks: (
       conversationId: ConversationId,
     ) => Effect.Effect<ConversationForkLinks, WorkspaceStoreError>
-    /** The transcript a forked Conversation's fresh Agent Sessions start from; null when it was not forked. */
+    /** Null when the Conversation was not forked. */
     readonly readConversationForkContext: (
       conversationId: ConversationId,
     ) => Effect.Effect<ConversationForkContext | null, WorkspaceStoreError>
-    /** Deletes a side chat Task and its Conversation; `false` when `onlyIfUnused` finds Runs. */
+    /** `false` when `onlyIfUnused` finds Runs. */
     readonly deleteSideChatTask: (command: DeleteSideChatTaskCommand) => Effect.Effect<boolean, WorkspaceStoreError>
     readonly acquireOwnerEpoch: (recoveredAt: string) => Effect.Effect<OwnerEpochAcquisition, WorkspaceStoreError>
     readonly pageEvents: (
@@ -254,7 +253,7 @@ export class WorkspaceStore extends Context.Service<
       throughSequence?: number,
       options?: WorkspaceConversationPageReadOptions,
     ) => Effect.Effect<WorkspaceConversationPage, WorkspaceStoreError>
-    /** Lossless serialized record chunks; offsets and limits count UTF-16 code units, not bytes. */
+    /** Offsets and limits count UTF-16 code units, not bytes. */
     readonly readWorkspacePayload: (
       reference: WorkspacePayloadReference,
       afterOffset: number,
@@ -264,7 +263,7 @@ export class WorkspaceStore extends Context.Service<
       taskId: TaskId,
       runLimit: number,
     ) => Effect.Effect<WorkspaceSnapshot, WorkspaceStoreError>
-    /** Creates the child Task, its Conversation and the Delegation row in one transaction, idempotent on commandId. */
+    /** One transaction, idempotent on commandId. */
     readonly createDelegation: (
       command: CreateDelegationCommand,
     ) => Effect.Effect<DelegationReceipt, WorkspaceStoreError>
@@ -282,7 +281,7 @@ export class WorkspaceStore extends Context.Service<
     readonly setDelegationPendingRequest: (
       command: SetDelegationPendingRequestCommand,
     ) => Effect.Effect<DelegationRecord, WorkspaceStoreError>
-    /** Re-opens a settled Delegation for the parent's follow-up Run; a replay with the same child Run is a no-op. */
+    /** A replay with the same child Run is a no-op. */
     readonly reopenDelegation: (
       command: ReopenDelegationCommand,
     ) => Effect.Effect<DelegationRecord, WorkspaceStoreError>
@@ -290,23 +289,20 @@ export class WorkspaceStore extends Context.Service<
       delegationId: string,
       readAt: string,
     ) => Effect.Effect<DelegationRecord, WorkspaceStoreError>
-    /** Records a cancel request once; a settled or already-cancelled Delegation is returned unchanged. */
+    /** A settled or already-cancelled Delegation is returned unchanged. */
     readonly requestDelegationCancel: (
       delegationId: string,
       requestedAt: string,
     ) => Effect.Effect<DelegationRecord, WorkspaceStoreError>
-    /**
-     * Claims due outbox entries for the current owner, oldest first, and reports when the next pending one is due.
-     * Fails `stale-epoch` for any owner but the current one.
-     */
+    /** Oldest first. Fails `stale-epoch` for any owner but the current one. */
     readonly claimOutboxEffects: (
       command: ClaimOutboxEffectsCommand,
     ) => Effect.Effect<WorkspaceOutboxClaim, WorkspaceStoreError>
-    /** Settles a claimed outbox entry as done, retried later, or given up. A replay of a settled entry is a no-op. */
+    /** A replay of a settled entry is a no-op. */
     readonly settleOutboxEffect: (command: SettleOutboxEffectCommand) => Effect.Effect<void, WorkspaceStoreError>
-    /** When the earliest pending outbox entry is due, or null when nothing is owed. */
+    /** Null when nothing is owed. */
     readonly readOutboxDueAt: () => Effect.Effect<number | null, WorkspaceStoreError>
-    /** How many outbox entries were given up (`dead`). Dead rows are kept, so this counts every one ever given up. */
+    /** Dead rows are kept, so this counts every entry ever given up. */
     readonly countDeadOutboxEffects: () => Effect.Effect<number, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}

@@ -23,11 +23,7 @@ import {
 import { useAcpRegistryStore, useHarnessInstancesStore } from './use-settings-store'
 import { useSettledText } from './use-settled-text'
 
-/**
- * Add provider's ACP Registry search: type to filter the public index, then Add downloads or installs the chosen
- * agent into Watchtower's own folder. `onPrepared` receives the agent once it is ready to run; `onBusyChange` says
- * when one is being fetched, so the wizard can hold navigation until it is done.
- */
+/** `onBusyChange` lets the wizard hold navigation while an agent is being fetched. */
 export function AcpRegistrySearchStep({
   onPrepared,
   onLocalCommand,
@@ -93,7 +89,7 @@ export function AcpRegistrySearchStep({
               setText(event.target.value)
             }}
             onKeyDown={event => {
-              // Escape clears what was typed, or ends an IME composition; only an empty field lets it close the dialog.
+              // Escape clears the text or ends an IME composition; only an empty field lets it close the dialog.
               if (event.key !== 'Escape') return
               if (event.nativeEvent.isComposing) {
                 event.stopPropagation()

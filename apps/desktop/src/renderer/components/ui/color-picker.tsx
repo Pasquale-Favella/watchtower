@@ -7,10 +7,10 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 const clamp = (value: number): number => Math.min(1, Math.max(0, value))
 
-/** How long keyboard and typed changes rest before they count as one finished change. */
+/** How long keyboard and typed changes rest before they count as finished. */
 const COMMIT_DELAY_MS = 600
 
-/** Pointer capture for a drag surface: `move` runs on press and on every move, `end` once on release. */
+/** `move` runs on press and on every move, `end` once on release. */
 function useDrag(move: (event: React.PointerEvent<HTMLDivElement>) => void, end: () => void) {
   const active = React.useRef<number | null>(null)
   const release = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -34,29 +34,25 @@ function useDrag(move: (event: React.PointerEvent<HTMLDivElement>) => void, end:
 }
 
 interface ColorPickerProps extends Omit<React.ComponentProps<'div'>, 'onChange'> {
-  /** Names the controls for assistive technology, e.g. "Accent colour". */
+  /** Accessible name for the controls. */
   readonly label: string
-  /** The colour as `#rrggbb`. */
   readonly value: string
-  /** Called on every change before it is final: a pointer drag, a keyboard step or a valid typed hex. A caller can
-   *  preview with it without saving. */
+  /** Runs before the change is final, so a caller can preview without saving. */
   readonly onChange: (hex: string) => void
-  /** Called once per finished change: pointer release, or a keyboard or typed change once it has rested for a
-   *  moment, focus has left the picker or the picker closes. Never once per keystroke. */
+  /** Once per finished change: pointer release, a rest after typing, focus leaving or the picker closing. */
   readonly onChangeEnd: (hex: string) => void
 }
 
-/** A saturation and brightness plane, a hue slider and a hex field. Keyboard and pointer operable. */
+/** Keyboard and pointer operable. */
 function ColorPicker({ label, value, onChange, onChangeEnd, onBlur, className, ...props }: ColorPickerProps) {
   const [hsv, setHsv] = React.useState<HsvColor>(() => hexToHsv(value))
   const [hexDraft, setHexDraft] = React.useState<string | null>(null)
   const [seen, setSeen] = React.useState(value)
   const dragging = React.useRef(false)
-  // The last keyboard or typed colour that has not been reported as finished yet. Closing the picker unmounts it: the
-  // pending change is finished then, not lost.
+  // Closing the picker unmounts it, which must finish the pending change rather than lose it.
   const { schedule, flush, cancel } = useDeferredCommit(onChangeEnd, COMMIT_DELAY_MS)
   const current = hsvToHex(hsv.h, hsv.s, hsv.v)
-  // Follow the value from outside, but keep the hue when the colour is the same (a grey has no hue of its own).
+  // Keep the hue when the colour is the same: a grey has no hue of its own.
   if (seen !== value) {
     setSeen(value)
     if (current !== value.toLowerCase()) setHsv(hexToHsv(value))

@@ -7,7 +7,7 @@ export interface PdfPreviewSize {
   readonly pixelHeight: number
 }
 
-/** Keeps each raster allocation bounded regardless of the document's authored page dimensions. */
+/** Bounds each raster allocation whatever page size the document declares. */
 export function pdfPreviewSize(
   pageWidth: number,
   pageHeight: number,

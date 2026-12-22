@@ -13,9 +13,8 @@ export const isSettledDelegationStatus = (status: DelegationStatus): status is D
   SETTLED.has(status)
 
 /**
- * The parent's view of a child, derived from the child Run's status. `null` means the child has no Run yet. An
- * interrupt that was requested by the parent reads as `cancelled`, never as a failure. A pending request on a live
- * Run reads as `waiting`.
+ * A null `runStatus` means the child has no Run yet. An interrupt the parent requested reads as
+ * `cancelled`, not as a failure.
  */
 export function delegationStatusFromRun(input: {
   readonly runStatus: AgentRunStatus | null

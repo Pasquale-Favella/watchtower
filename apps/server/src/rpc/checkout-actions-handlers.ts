@@ -11,7 +11,7 @@ import * as Layer from 'effect/Layer'
 
 const unavailable = () => new CheckoutActionError({ code: 'unavailable', message: checkoutActionMessages.unavailable })
 
-/** CheckoutActions already fails with the wire error; only defects are logged, and they cross as `unavailable`. */
+/** Only defects are logged; they cross as `unavailable`. */
 const guard = rpcBoundary({
   op: 'rpc.checkout-actions',
   expected: (error: CheckoutActionError) => error,
@@ -24,7 +24,7 @@ export function checkoutActionsHandlers<R>(options: {
   return Layer.unwrap(
     Effect.gen(function* () {
       const actions = yield* CheckoutActions
-      // An unresolvable checkout is an expected outcome (the Task or Project is gone), not a defect.
+      // Expected when the Task or Project is gone, not a defect.
       const root = (scope: CheckoutScope) => options.resolveCheckoutPath(scope).pipe(Effect.mapError(unavailable))
       return CheckoutActionsRpcGroup.toLayer({
         'checkout:gitStatus': request => guard(Effect.flatMap(root(request), actions.status)),

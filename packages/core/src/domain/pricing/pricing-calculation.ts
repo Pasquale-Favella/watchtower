@@ -1,6 +1,4 @@
-/** Pure pricing resolution and arithmetic. The caller captures the catalogue
- * once and passes it to calculations; this module never reads application
- * state, performs IO, or logs. */
+/** Pure: the caller captures the catalogue once; never read application state here. */
 import type { ModelCosts as SharedModelCosts, PriceOverride } from '@watchtower/shared/schemas/models'
 
 export type ModelCosts = SharedModelCosts
@@ -16,7 +14,6 @@ export function stripPinAndDate(model: string): string {
   return model.replace(/@.*$/, '').replace(/-\d{8}$/, '')
 }
 
-/** Normalize an explicit alias/override name without reading live config. */
 export function normalizeModelKey(model: string): string {
   const variantStripped = model.replace(/:(thinking|cloud)$/i, '').replace(/-TEE$/i, '')
   return stripPinAndDate(variantStripped)
@@ -24,7 +21,6 @@ export function normalizeModelKey(model: string): string {
     .toLowerCase()
 }
 
-/** Build the request's immutable alias and override lookup from captured rows. */
 export function createPricingConfigLookup(
   aliases: ReadonlyArray<{ model: string; aliasOf: string }>,
   overrides: ReadonlyArray<{ model: string; inputPricePerMillion: number; outputPricePerMillion: number }>,
@@ -79,9 +75,9 @@ export type PricingCatalogue = {
 }
 
 export type RepricedCall = {
-  /** Original spelling present in the call. */
+  /** Spelling present in the call. */
   model: string
-  /** Effective identity after applying a configured Alias. */
+  /** Name after a configured Alias. */
   effectiveModel: string
   inputTokens: number
   outputTokens: number
@@ -145,7 +141,6 @@ function hasBillableRate(costs: ModelCosts): boolean {
   )
 }
 
-/** Names that conventionally identify a model served by a local runtime. */
 export function looksLikeLocalModel(name: string): boolean {
   if (name.includes(':') && !name.startsWith('http')) return true
   return /[-_](q[2-8](_[a-z0-9]+)?|bf16|fp16|gguf|f16|f32)$/i.test(name)
@@ -174,7 +169,6 @@ function alias(catalogue: PricingCatalogue, model: string): string {
   return model
 }
 
-/** Resolve the captured user or built-in alias used for display naming. */
 export function resolveModelNameAlias(catalogue: PricingCatalogue, model: string): string {
   return alias(catalogue, model)
 }
@@ -199,9 +193,10 @@ function exactOverride(catalogue: PricingCatalogue, ...keys: string[]): ModelCos
   return undefined
 }
 
-/** The exact user override that can authoritatively explain a free rate card.
- * Prefix and case-insensitive lookups intentionally do not count: normal price
- * resolution reaches catalogue cards before those fallback forms. */
+/**
+ * Prefix and case-insensitive matches do not count: price resolution reaches catalogue cards before
+ * those forms.
+ */
 function exactPriceOverrideFor(catalogue: PricingCatalogue, model: string): ModelCosts | undefined {
   const withPrefix = stripPinAndDate(model)
   const name = canonicalName(model)
@@ -298,8 +293,7 @@ export interface UnpricedModelUsage {
   tokens: number
 }
 
-/** Resolve only an explicitly captured raw model key, preserving the live
- * adapter's existing exact-key mapping semantics. */
+/** Exact raw key only, no normalization. */
 export function getLocalSavingsBaseline(localSavings: LocalModelSavings, rawModel: string): string | undefined {
   if (typeof rawModel !== 'string' || !rawModel || !Object.hasOwn(localSavings, rawModel)) return undefined
   return localSavings[rawModel]
@@ -309,9 +303,10 @@ function hasLocalSavingsMapping(localSavings: LocalModelSavings, model: string):
   return Boolean(getLocalSavingsBaseline(localSavings, model))
 }
 
-/** Models whose $0 cost is correct rather than a pricing gap: local-looking
- * models, models mapped to a local-savings baseline, and models an exact zero-
- * rate user override declares free. */
+/**
+ * Models whose $0 cost is correct: local ones, those with a savings baseline, and those a zero-rate
+ * override declares free.
+ */
 export function isExpectedFreeModel(
   catalogue: PricingCatalogue,
   localSavings: LocalModelSavings,
@@ -323,13 +318,11 @@ export function isExpectedFreeModel(
   return Boolean(costs && !hasBillableRate(costs) && exactPriceOverrideFor(catalogue, model))
 }
 
-/** Render-time coverage check for aggregated model rows. A render-time check
- * covers cached sessions too and updates when pricing, aliases, or overrides
- * change. Positive-cost rows are not flagged because their model key can be a
- * display name the price catalogue cannot resolve. Zero-cost display-name rows
- * are flagged even if the corresponding raw id prices now: those tokens were
- * recorded at zero. Local-looking models and rows with a savings mapping are
- * excluded because zero is their expected cost. */
+/**
+ * Runs at render time so it covers cached sessions and follows pricing changes. Positive-cost rows
+ * are not flagged because their key can be a display name the catalogue cannot resolve; zero-cost
+ * ones are flagged even if the raw id prices now, since their tokens were recorded at zero.
+ */
 export function findUnpricedModels(
   catalogue: PricingCatalogue,
   localSavings: LocalModelSavings,
@@ -420,9 +413,9 @@ export function calculateCost(
   ).cost
 }
 
-/** Query-time cost rule shared by aggregation and the Models lens. A configured
- * override wins, aliases are repriced from their target, and recorded scan cost
- * remains authoritative when identity did not change. */
+/**
+ * An override wins, then alias target rates; the recorded cost stands when identity did not change.
+ */
 export function calculateRepricedCostResult(
   catalogue: PricingCatalogue,
   config: PricingConfigLookup,

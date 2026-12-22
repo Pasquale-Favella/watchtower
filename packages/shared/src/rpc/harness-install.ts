@@ -32,14 +32,13 @@ export class HarnessInstallRpcError extends Schema.TaggedError<HarnessInstallRpc
   message: Schema.String,
 }) {}
 
-/** Managed Runtime install per driver (ADR 0049). Progress arrives as the lifecycle `HarnessInstallChanged`. */
 export const HarnessInstallRpcGroup = RpcGroup.make(
   Rpc.make('harnessInstall:state', {
     payload: harnessInstallDriverInputSchema,
     success: harnessInstallStateSchema,
     error: HarnessInstallRpcError,
   }),
-  /** Starts a download, extract and verify run and returns at once with the new operation id. */
+  /** Returns at once with the operation id; progress arrives as `HarnessInstallChanged`. */
   Rpc.make('harnessInstall:start', {
     payload: harnessInstallDriverInputSchema,
     success: harnessInstallStateSchema,

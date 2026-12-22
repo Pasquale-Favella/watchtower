@@ -186,7 +186,6 @@ export function defaultHomeDirectory(): string {
   return homedir()
 }
 
-/** Synchronous compatibility discovery helpers retained for existing callers. */
 export function loadMcpConfigs(projectDirectories: Iterable<string>, home = homedir()): Map<string, McpConfigEntry> {
   const paths = configPaths([...projectDirectories], home)
   const configs = new Map<string, { config: Config | null; mtime: number }>()

@@ -24,17 +24,13 @@ import { useHarnessAuthStore } from './use-settings-store'
 
 const COPIED_MS = 1500
 
-/** The values typed into the current interaction. They belong to one flow step and are dropped when it changes. */
+/** Belongs to one flow step and is dropped when it changes. */
 interface InteractionDraft {
   readonly key: string
   readonly values: Readonly<Record<string, string>>
 }
 
-/**
- * The Account row of a Harness Instance: sign-in method, sign-in and sign-out, and the interaction the running flow
- * asks for (browser link and pasted callback, credentials, device code). Credentials travel only on the respond
- * request; the app never receives a secret back. Rendered as one row, so the caller supplies the surrounding card.
- */
+/** Credentials travel only on the respond request; the app never receives a secret back. */
 export function HarnessAuthSection({
   instanceId,
   driver,
@@ -42,7 +38,7 @@ export function HarnessAuthSection({
 }: {
   readonly instanceId: string
   readonly driver: HarnessDriver
-  /** Why sign-in cannot start yet (for example the runtime is not installed); shown instead of the buttons. */
+  /** Shown instead of the buttons. */
   readonly disabledReason?: string | undefined
 }) {
   const store = useHarnessAuthStore(instanceId)
@@ -50,7 +46,7 @@ export function HarnessAuthSection({
   const action = useAction()
   const [chosenMethodId, setChosenMethodId] = useState('')
   const [draft, setDraft] = useState<InteractionDraft>({ key: '', values: {} })
-  // The copy result is a passing notice: it returns to the idle label after a moment, whether it worked or not.
+  // Returns to the idle label after a moment, whether the copy worked or not.
   const { state: copy, show: showCopy } = useCopyResultNotice(COPIED_MS)
 
   const auth = remoteData(store.state)

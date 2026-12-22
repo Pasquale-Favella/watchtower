@@ -88,7 +88,6 @@ describe('chats opened by another chat', () => {
     const replay = await run(store.createTask(chat('t-b', { openedBy: openedBy('t-a', 'run-a') })))
     expect(replay.replayed).toBe(true)
     expect((await run(store.readTaskDetail('t-a' as never))).openedChats).toHaveLength(1)
-    // The same command id with another opener is a conflict, not a replay.
     expect(await failureCode(store.createTask(chat('t-b', { openedBy: openedBy('t-b', 'run-a') })))).toBe(
       'command-conflict',
     )

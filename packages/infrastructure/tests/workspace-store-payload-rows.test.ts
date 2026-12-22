@@ -17,7 +17,7 @@ import * as SqlClient from 'effect/sql/SqlClient'
 
 import { WorkspaceStoreLive } from '../src/sqlite/workspace/workspace-store.js'
 
-// Stored JSON payload columns decode through row schemas; a malformed row must keep failing as invalid-data.
+// A malformed stored row must keep failing as invalid-data.
 
 const ts = '2026-10-29T10:00:00Z'
 const project = { id: 'p-1' as never, name: 'Project', repositoryIdentity: 'repo:one', createdAt: ts, updatedAt: ts }
@@ -103,7 +103,6 @@ const bringBack = {
   consumedAt: null,
 }
 
-/** Runs `body` against a file-backed store with a dispatched parent Run, plus a second connection to corrupt rows. */
 const withStore = <A, E>(body: Effect.Effect<A, E, WorkspaceStore | SqlClient.SqlClient>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => mkdtempSync(join(tmpdir(), 'watchtower-payload-rows-'))),

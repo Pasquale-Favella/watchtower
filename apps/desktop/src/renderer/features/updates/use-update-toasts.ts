@@ -7,14 +7,13 @@ import { restartNoticeText } from '@/renderer/features/updates/update-everything
 import { useHarnessUpdateNoticeStore, useUpdateRestartStore } from '@/renderer/features/updates/use-updates-store'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 
-/** The restart countdown's own toaster: one toast, never stacked behind other notices (see renderer-root). */
+/** Its own toaster, so other notices never stack over it. */
 export const UPDATE_RESTART_TOASTER_ID = 'update-restart'
 export const UPDATE_RESTART_TOAST_ID = 'update-restart-countdown'
 
 /**
- * The Harness notice's toast id. Progress and the result that follows share one id, so the toast changes in place; once
- * a result is seen (closed, expired or opened) the next one gets a new id. Sonner removes a closed toast by id after its
- * exit animation, so a next result raised under the same id would be removed with it.
+ * Progress and its result share one id, so the toast changes in place. The next one needs a new id: Sonner removes a
+ * closed toast by id after its exit animation, and would remove a result raised under the same id.
  */
 export function harnessUpdateToastId(generation: number): string {
   return `harness-update-status:${generation}`
@@ -28,15 +27,14 @@ const SHOW_BY_TONE: Record<HarnessUpdateNoticeTone, (title: string, options: Ext
 }
 
 /**
- * Raises the Harness update notice as a toast: progress while an update runs, then the newest result. A result the
- * user closes, opens or lets expire is recorded as seen and does not come back. The toast follows the resolved view,
- * and only the toast still showing that view records it: a toast replaced or closed by the view itself does not.
+ * A result the user closes, opens or lets expire is recorded as seen. A toast replaced or closed by the view itself is
+ * not.
  */
 export function useHarnessUpdateToast(): void {
   const { view, dismiss, openProviders } = useHarnessUpdateNoticeStore()
-  // Set by the unmount cleanup: the toast it closes there was not seen by the user, so it records nothing.
+  // Toasts closed by the unmount cleanup were not seen by the user, so they record nothing.
   const closingOnUnmount = useRef(false)
-  // Bumped when a result is seen, so the next result does not reuse the id of a toast still leaving the screen.
+  // Bumped when a result is seen, so the next one does not reuse the id of a toast still leaving.
   const generation = useRef(0)
   const key = view?.key ?? null
   const title = view?.title ?? null
@@ -78,7 +76,7 @@ export function useHarnessUpdateToast(): void {
     })
   }, [key, title, description])
 
-  // The toast does not outlive the view that drives it; closing it here records nothing.
+  // Closing the toast here records nothing.
   useEffect(() => {
     closingOnUnmount.current = false
     return () => {
@@ -89,10 +87,8 @@ export function useHarnessUpdateToast(): void {
 }
 
 /**
- * Raises the restart countdown after "Update everything" downloaded the app update: Restart now, or Later (also closing
- * the toast), which postpones the restart. The restart runs on its own when the countdown ends, so the toast lives on
- * its own toaster where newer notices can never push it out of reach. A postponed restart is left to the sidebar Update
- * button, which offers "Restart to update" until the user takes it.
+ * The restart runs on its own when the countdown ends, so newer notices must never push this toast out of reach.
+ * Closing it postpones the restart.
  */
 export function useUpdateRestartToast(): void {
   const { run, restartNow, postponeRestart } = useUpdateRestartStore()
@@ -100,7 +96,7 @@ export function useUpdateRestartToast(): void {
   const now = useTick(500, counting)
   const text = counting && run !== null ? restartNoticeText(run, now) : null
   const restart = useEffectEvent(() => restartNow())
-  // Only a countdown that is still running can be postponed: the toast also closes when the countdown ends.
+  // The toast also closes when the countdown ends, which is not a postponement.
   const postpone = useEffectEvent(() => {
     if (run?.phase === 'countdown') postponeRestart()
   })

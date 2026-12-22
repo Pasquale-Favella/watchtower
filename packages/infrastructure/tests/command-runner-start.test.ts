@@ -1,19 +1,3 @@
-/**
- * `CommandRunner.start` — the supervised-child surface of the §5.3 `Command`
- * port (issue #148, Wave 10), in a sibling file to
- * `tests/command-runner.test.ts` so that file stays the untouched proof that
- * `run` did not move.
- *
- * Everything here that needs a process uses the LIVE layer with the test
- * runner's own `process.execPath` (`node -e <source>`) — no harness CLI, no
- * sidecar entry — so the transport, the stream pumps, the merged `all`, the
- * scope-bound lifetime and the DOMAIN CODE shim walk (`which` + the win32
- * `cmd.exe /c` shim) are all exercised for real. The fake seam covers only
- * what a fake can honestly prove: which operation a call site used.
- *
- * Every termination case asserts an OS FACT — the child the port started is
- * gone afterwards — rather than that the port stopped waiting for it.
- */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -35,9 +19,6 @@ import { describe, expect, it } from 'vitest'
 
 import { CommandRunnerLiveLayer } from '../src/agent-harnesses/command-runner-live.js'
 
-/** One `start` through `CommandRunnerLiveLayer` — a real child process, no
- *  installed CLI required. Left UNRUN so a case can `Effect.scoped`/
- *  `Effect.flip`/fork it. */
 function liveStart(command: string, args: readonly string[], options?: CommandStartOptions) {
   return Effect.gen(function* () {
     const runner = yield* CommandRunner
@@ -45,9 +26,6 @@ function liveStart(command: string, args: readonly string[], options?: CommandSt
   }).pipe(Effect.provide(CommandRunnerLiveLayer))
 }
 
-/** One `start` through a recording fake, SCOPE ALREADY CLOSED — the supervised
- *  surface borrows the caller's scope, so a one-shot case has to close it
- *  itself; the error channel survives so a case can `Effect.flip`. */
 function startThrough(
   layer: Layer.Layer<CommandRunner>,
   command: string,
@@ -62,34 +40,26 @@ function startThrough(
   )
 }
 
-/** `node -e <source> [arg]` — a real child process that needs no installed CLI. */
 const node = (source: string, ...args: string[]): readonly string[] => ['-e', source, ...args]
 
-/** A child that publishes its pid to `argv[1]` and then stays up until the
- *  file `argv[2]` exists, at which point it exits 0. The gate is what makes
- *  "is it running?", "what is its pid?" and "did the scope kill it?" testable
- *  without a sleep: the child only ends when the test says so. The wait polls
- *  with `Atomics.wait`, so a gated child costs no CPU. */
+/**
+ * Publishes its pid to `argv[1]` and exits once the file `argv[2]` exists, so tests need no sleeps. `Atomics.wait`
+ * keeps the wait free of CPU cost.
+ */
 const GATED =
   'const fs = require("node:fs"); fs.writeFileSync(process.argv[1], String(process.pid)); while (!fs.existsSync(process.argv[2])) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)'
 
-/** A temp dir for one test's files, cleaned up by the caller. */
 function tempDir(): { path: string; cleanup: () => void } {
   const path = mkdtempSync(join(tmpdir(), 'watchtower-command-start-'))
   return { path, cleanup: () => rmSync(path, { force: true, recursive: true }) }
 }
 
-/** The same temp dir, pre-named for the two files `GATED` reads: the child
- *  publishes its pid to `pidFile` and exits once `gateFile` exists. */
 function gatedDir(): { pidFile: string; gateFile: string; cleanup: () => void } {
   const { path, cleanup } = tempDir()
   return { pidFile: join(path, 'pid'), gateFile: join(path, 'gate'), cleanup }
 }
 
-/** Reads the pid a child published, waiting for it to appear. The budget is
- *  deliberately generous: the assertions are about an OS FACT (the child
- *  process is gone), not about a race, so a loaded machine must not decide the
- *  outcome — only a child that truly never started can fail here. */
+/** The budget is generous so a loaded machine never decides the outcome. */
 async function readChildPid(pidFile: string, timeoutMs = 30_000): Promise<number> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -102,9 +72,6 @@ async function readChildPid(pidFile: string, timeoutMs = 30_000): Promise<number
   }
 }
 
-/** True while the pid is still alive. `process.kill(pid, 0)` is the zero-signal
- *  liveness probe and reports ESRCH for a dead pid (verified on Windows and
- *  POSIX). */
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -114,8 +81,6 @@ function isAlive(pid: number): boolean {
   }
 }
 
-/** Polls until the pid is gone, so the assertion is not racing the OS's exit
- *  notification. Returns whether it actually went away. */
 async function waitForDeath(pid: number, timeoutMs = 30_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -125,26 +90,19 @@ async function waitForDeath(pid: number, timeoutMs = 30_000): Promise<boolean> {
   return false
 }
 
-/** Runs `f` with `process.env[name]` temporarily set, restoring it even when
- *  `f` throws — the parent env is the only way to observe a child's
- *  replace-semantics or the PATH walk. */
 async function withParentEnv<T>(name: string, value: string, f: () => Promise<T>): Promise<T> {
   const previous = process.env[name]
   process.env[name] = value
   try {
     return await f()
   } finally {
-    // `Reflect.deleteProperty` rather than `delete process.env[name]`: the same
-    // unlink, without the `no-dynamic-delete` lint warning the bracket form costs
-    // (the two existing env-mutating helpers in this suite both carry it).
+    // `Reflect.deleteProperty` avoids the `no-dynamic-delete` lint warning.
     if (previous === undefined) Reflect.deleteProperty(process.env, name)
     else process.env[name] = previous
   }
 }
 
 describe('CommandRunner.start over a fake runner (no process is started)', () => {
-  /** A handle the fake hands back. Nothing reads its streams, so the emptiest
-   *  legal one is the honest one. */
   const stub: CommandHandle = {
     pid: 4321,
     exitCode: Effect.succeed(0),
@@ -164,8 +122,6 @@ describe('CommandRunner.start over a fake runner (no process is started)', () =>
     const handle = await Effect.runPromise(startThrough(layer, 'node', ['server.js'], options))
     expect(handle).toBe(stub)
     expect(starts).toEqual([{ command: 'node', args: ['server.js'], options }])
-    // The supervised surface and the one-shot surface are recorded separately:
-    // a call site cannot quietly get one when it asked for the other.
     expect(calls).toEqual([])
   })
 
@@ -179,9 +135,6 @@ describe('CommandRunner.start over a fake runner (no process is started)', () =>
   })
 
   it('a run-only fake fails `start` through the typed channel instead of throwing', async () => {
-    // The bridge that kept `layerWithRunner` a one-argument seam: reaching for
-    // the supervised surface through a fake that never declared one has to be
-    // a readable `CommandError`, not a `TypeError`.
     const { layer } = makeRecordingCommandRunner(() => Effect.succeed({ stdout: '', exitCode: 0 }))
     const error = await Effect.runPromise(startThrough(layer, 'node').pipe(Effect.flip))
     expect(error).toBeInstanceOf(CommandError)
@@ -191,8 +144,6 @@ describe('CommandRunner.start over a fake runner (no process is started)', () =>
   })
 
   it('the stream failure reason is expressible on the same tagged error', async () => {
-    // `stream` is the one reason the supervised surface added; the other two
-    // must keep their literals so every existing construction stays valid.
     const error = new CommandError({ reason: 'stream', message: 'pipe aborted', command: 'node' })
     expect(error.reason).toBe('stream')
     expect(new CommandError({ reason: 'spawn', message: 'm', command: 'c' }).reason).toBe('spawn')
@@ -209,7 +160,7 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
           Effect.gen(function* () {
             const handle = yield* liveStart(process.execPath, node(GATED, pidFile, gateFile))
             const runningWhileGated = yield* handle.isRunning
-            writeFileSync(gateFile, '') // the child may now exit
+            writeFileSync(gateFile, '')
             const exitCode = yield* handle.exitCode
             return { pid: handle.pid, runningWhileGated, runningAfterExit: yield* handle.isRunning, exitCode }
           }),
@@ -225,10 +176,6 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
   })
 
   it("`all` is a genuine merge: reading it never steals another stream's chunks", async () => {
-    // The stub this replaces ALIASED `all` to `stdout`, so two readers of the
-    // two names split one pipe's chunks between them. Here all three readers
-    // run at once over a child that writes to both pipes, and each must see
-    // everything its own pipe carried.
     const child = node(
       'process.stdout.write("out-1\\n"); process.stderr.write("err-1\\n"); process.stdout.write("out-2\\n"); process.stderr.write("err-2\\n")',
     )
@@ -250,9 +197,7 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
     )
     expect(stdout).toBe('out-1\nout-2\n')
     expect(stderr).toBe('err-1\nerr-2\n')
-    // The merge carries BOTH pipes' chunks, none lost and none doubled. Its
-    // ORDER is not asserted: two independent pumps race, which is the same
-    // best-effort interleave a `PassThrough` merge gives.
+    // The order is not asserted: two independent pumps race.
     expect(
       all
         .split('\n')
@@ -268,10 +213,8 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
       Effect.scoped(
         Effect.gen(function* () {
           const handle = yield* liveStart(process.execPath, child)
-          // `stdout` is deliberately NOT read here: with no stderr pipe `all`
-          // and `stdout` are one pipe, so a second concurrent reader would
-          // split it. Reading `all` alone is what proves the merge carries
-          // stdout — the merged case above is what proves independence.
+          // `stdout` is not read here: without a stderr pipe `all` and `stdout` are one pipe, so a second reader
+          // would split it.
           const [all, stderr] = yield* Effect.all(
             [Stream.mkString(Stream.decodeText(handle.all)), Stream.mkString(Stream.decodeText(handle.stderr))],
             { concurrency: 'unbounded' },
@@ -280,8 +223,6 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
         }),
       ),
     )
-    // The child's stderr is a discarded fd by default, so it never even
-    // reaches the transport — and the merge is honest rather than a stub.
     expect(all).toBe('only-stdout')
     expect(stderr).toBe('')
   })
@@ -300,8 +241,7 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
               }),
             ),
           )
-          // Wait for the child to be REALLY up before closing anything: a
-          // child killed before it started would prove nothing.
+          // A child killed before it started would prove nothing.
           const startedPid = yield* Effect.promise(() => readChildPid(pidFile))
           Deferred.doneUnsafe(release, Effect.succeed(undefined))
           yield* Fiber.join(fiber).pipe(Effect.exit)
@@ -319,8 +259,7 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
     try {
       const { pid, exit } = await Effect.runPromise(
         Effect.gen(function* () {
-          // The scope lives INSIDE the fiber, so interrupting the fiber is
-          // what closes it — the shape the harness/ledger supervisors use.
+          // The scope lives inside the fiber, so interrupting the fiber closes it.
           const fiber = yield* Effect.forkChild(
             Effect.scoped(
               Effect.gen(function* () {
@@ -350,7 +289,7 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
             const handle = yield* liveStart(process.execPath, node(GATED, pidFile, gateFile))
             const startedPid = yield* Effect.promise(() => readChildPid(pidFile))
             yield* handle.kill
-            yield* handle.kill // a second kill of a dead child is still a success
+            yield* handle.kill // Killing a dead child still succeeds.
             return { pid: startedPid, exitCode: yield* handle.exitCode }
           }),
         ),
@@ -407,10 +346,7 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
   )
 
   it('applies the PATH walk and the win32 shim, exactly as `run` does (§5.3)', async () => {
-    // DOMAIN CODE proof for the new surface: a name that exists ONLY on PATH.
-    // Skip the walk and POSIX gets ENOENT, while win32's `cmd.exe /c` shim
-    // resolves the bare name and reports a non-zero exit — so a clean exit 0
-    // is only reachable when both `which` and `acpSpawnCommand` ran.
+    // The name exists only on PATH, so exit 0 is reachable only when both the PATH walk and the win32 shim ran.
     const { path, cleanup } = tempDir()
     const name = 'wt-command-runner-start-probe'
     const win32 = process.platform === 'win32'
@@ -435,12 +371,8 @@ describe('CommandRunner.start live layer (real child, scope-bound lifetime)', ()
   })
 
   it('replaces the inherited environment unless extendEnv is set (the secret scrub)', async () => {
-    // The ledger sidecar spawns with a hand-built allowlist and relies on
-    // REPLACE semantics for its scrub, so this is a load-bearing property of
-    // the transport, not an upstream detail to be rediscovered. `PATH` is
-    // deliberately NOT asserted: Windows' `spawn` re-injects the parent's
-    // `PATH` into the child whatever `env` says (verified), which is exactly
-    // why the sidecar's allowlist names it explicitly.
+    // The ledger sidecar relies on replace semantics to scrub its environment. `PATH` is not asserted: Windows'
+    // `spawn` re-injects the parent's `PATH` whatever `env` says.
     const child = node(
       'process.stdout.write(JSON.stringify({ child: process.env.WT_CHILD ?? null, parent: process.env.WT_PARENT_SECRET ?? null }))',
     )
@@ -495,19 +427,10 @@ describe('the stdio declaration reaches the OS (shared transport)', () => {
     expect(result).toEqual({ stdout: expected, exitCode: 0 })
   })
 
-  // These two guard `toSpawnOptions`: the port DECLARES `stdin: 'ignore'` and
-  // (by default) `stderr: 'ignore'`, and the declaration is the only thing
-  // `node:child_process` has. Before the stdio was translated, a `run` child
-  // got THREE live pipes regardless — an unread stderr pipe that wedges a
-  // chatty child, and a stdin pipe that never EOFs so a child reading stdin
-  // hangs forever. Both would hang rather than fail, so each carries a
-  // deadline that turns a regression into a typed `timeout` instead.
+  // A regression here hangs instead of failing, so each case carries a deadline.
   it('a chatty stderr child cannot wedge a run', async () => {
-    // `fs.writeSync` and not `process.stderr.write`: Node's own stderr writes
-    // are queued in libuv and silently dropped at exit, so only a SYNCHRONOUS
-    // write actually blocks a child on a full pipe — which is the wedge this
-    // pins down. 4MB is past any platform's pipe buffer; verified that an
-    // unread stderr pipe wedges this child.
+    // `fs.writeSync`, not `process.stderr.write`: Node queues its own stderr writes and drops them at exit, so only
+    // a synchronous write blocks on a full pipe. 4 MB is past any platform's pipe buffer.
     const child = node(
       'const fs = require("node:fs"); const chunk = "x".repeat(1024); for (let i = 0; i < 4096; i += 1) fs.writeSync(2, chunk); process.stdout.write("done")',
     )
@@ -531,11 +454,7 @@ describe('the stdio declaration reaches the OS (shared transport)', () => {
     expect(result).toEqual({ stdout: 'eof', exitCode: 0 })
   })
 
-  // The DRAIN POLICY claim in `command-runner.ts`: a pipe the transport OPENS is
-  // pumped whether or not anybody reads it, so an unread stream cannot wedge the
-  // child. `start` has no deadline (its lifetime IS its scope), so the guard is
-  // the test timeout: a regression wedges the child and vitest fails the case on
-  // time instead of the suite hanging.
+  // `start` has no deadline, so the test timeout is what catches a wedged child.
   it('a PIPED stderr nobody reads still cannot wedge the child (the drain policy)', { timeout: 30_000 }, async () => {
     const child = node(
       'const fs = require("node:fs"); const chunk = "x".repeat(1024); for (let i = 0; i < 4096; i += 1) fs.writeSync(2, chunk); process.stdout.write("done")',
@@ -544,9 +463,6 @@ describe('the stdio declaration reaches the OS (shared transport)', () => {
       Effect.scoped(
         Effect.gen(function* () {
           const handle = yield* liveStart(process.execPath, child, { pipeStderr: true })
-          // Only stdout is read. The 4MB of stderr stays in its queue forever,
-          // which is the documented price of the policy; the child still runs to
-          // completion and still exits 0.
           return {
             stdout: yield* Stream.mkString(Stream.decodeText(handle.stdout)),
             exitCode: yield* handle.exitCode,

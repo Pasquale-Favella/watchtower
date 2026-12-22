@@ -1,7 +1,4 @@
-/**
- * Ranked-menu matching: exact, prefix, then word-boundary and substring, fuzzy last.
- * Scores are penalties — lower is better, `null` means "no match".
- */
+/** Scores are penalties: lower is better, null means no match. */
 export type RankedSearchResult<T> = {
   item: T
   score: number
@@ -62,7 +59,7 @@ function findBoundaryMatchIndex(value: string, query: string, boundaryMarkers: r
   return bestIndex
 }
 
-/** value and query must already be trimmed and lowercased. */
+/** `value` and `query` must already be trimmed and lowercased. */
 export function scoreQueryMatch(input: {
   value: string
   query: string

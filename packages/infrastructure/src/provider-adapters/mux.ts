@@ -100,7 +100,7 @@ function getMuxRoot(paths: AppPaths): string {
   return join(homedir(), '.mux')
 }
 
-// Splits on the first colon only, leaving any colon inside the id intact.
+// Only the first colon separates the provider; the id may contain more.
 function stripProvider(model: string): string {
   const i = model.indexOf(':')
   return i >= 0 ? model.slice(i + 1) : model
@@ -131,7 +131,7 @@ function asUsage(value: unknown): MuxUsage | undefined {
   return Result.isSuccess(result) ? result.success : undefined
 }
 
-// Guard against non-finite / out-of-range ms, which make toISOString() throw.
+// Out-of-range milliseconds make toISOString() throw.
 function toIsoTimestamp(timestamp: unknown, createdAt: unknown): string {
   const parsedTimestamp = decodeFinite(timestamp)
   if (Result.isSuccess(parsedTimestamp)) {
@@ -205,7 +205,7 @@ const discoverSessionsEffect = Effect.fn('discoverMuxSessions')(function* (
     const project = projectMap.get(workspaceId) ?? workspaceId
     yield* pushChatSource(sources, join(workspaceDir, 'chat.jsonl'), project)
 
-    // Child sessions are stored separately and attributed to their workspace.
+    // Child sessions are stored separately but belong to their workspace.
     const childTaskIds = yield* readDirectoryOrEmpty(join(workspaceDir, 'subagent-transcripts'))
     for (const childTaskId of childTaskIds) {
       yield* pushChatSource(sources, join(workspaceDir, 'subagent-transcripts', childTaskId, 'chat.jsonl'), project)
@@ -262,8 +262,8 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
       return readSessionLinesStream(source.path).pipe(
         Stream.mapEffect(line =>
           Effect.gen(function* () {
-            // The shared line reader omits blank lines, so this remains the count
-            // of yielded rows (including malformed nonblank rows), as before.
+            // Counts every line the reader yields, malformed ones included: the index is part of the fallback dedup
+            // key.
             lineIdx++
             const json = decodeJson(typeof line === 'string' ? line : line.toString('utf-8'))
             if (Result.isFailure(json)) return Result.fail(undefined)
@@ -296,7 +296,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
               return Result.fail(undefined)
             }
 
-            // getCanonicalName strips slash prefixes, not provider prefixes.
+            // getCanonicalName strips slash prefixes, not `provider:` ones.
             const rawModel = stringField(metadata.model) || 'unknown'
             const model = stripProvider(rawModel)
             const id = stringField(message.id) || `L${lineIdx}`
@@ -351,8 +351,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 }
 
 export function createMuxProvider(muxRoot?: string, paths?: AppPaths): Provider {
-  // An explicit root or a pinned record fixes the root when the provider is built; without either, discovery reads
-  // the AppConfig it runs under.
+  // Without an explicit root or record, discovery reads the AppConfig it runs under.
   const pinnedRoot = muxRoot ? resolve(expandHome(muxRoot)) : paths ? getMuxRoot(paths) : undefined
   const discoverEffect = Effect.fn('discoverMuxSessions')(function* (): Effect.fn.Return<
     SessionSource[],

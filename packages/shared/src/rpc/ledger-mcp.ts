@@ -2,8 +2,8 @@ import * as Schema from 'effect/Schema'
 
 import { overviewScopeSchema } from '../schemas/overview.js'
 
-// JSON has no undefined value. Exact optional keys keep the advertised MCP
-// JSON Schema aligned with its decoder.
+// JSON has no undefined: exact optional keys keep the advertised MCP schema aligned with its
+// decoder.
 const scopeInputSchema = overviewScopeSchema.mapFields(fields => ({
   ...fields,
   provider: Schema.optionalKey(Schema.required(Schema.readonlyKey(fields.provider))),

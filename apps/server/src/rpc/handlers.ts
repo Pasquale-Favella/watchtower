@@ -15,9 +15,8 @@ import { DbWorker } from '../workers/db-worker.js'
 const queryFailed = () => new AnalyticsRpcError({ code: 'query-failed', message: 'Analytics query failed' })
 const commandFailed = () => new ConfigRpcError({ code: 'command-failed', message: 'Configuration command failed' })
 
-// A worker request's typed failure is expected: the worker logs its own failures. A defect here is a main-side bug,
-// so it is logged and crosses as the same fixed error. A request the ledger refused because it is damaged or being
-// rebuilt crosses as `LedgerUnavailable`, so the window shows the ledger's state instead of a generic error.
+// The worker logs its own failures, so only a defect is logged here. An unavailable ledger crosses
+// as `LedgerUnavailable` so the window can show its state.
 const readBoundary = rpcBoundary<unknown, AnalyticsCallError>({
   op: 'rpc.analytics',
   expected: error => ledgerUnavailableCause(error) ?? queryFailed(),
@@ -29,9 +28,7 @@ const commandBoundary = rpcBoundary<unknown, ConfigCallError>({
   unexpected: commandFailed,
 })
 
-/** The worker remains the data owner. Its typed transport already decoded each
- * result with the worker group's schemas; these handlers only translate
- * failures to the renderer group's fixed errors. */
+/** The typed transport already decoded each result, so these handlers only translate failures. */
 export function analyticsHandlers(role: 'app' | 'panel' = 'app') {
   return Analytics.AnalyticsRpcGroup.toLayer(
     Effect.gen(function* () {
@@ -82,8 +79,8 @@ export function configHandlers<R>(
       const write = <E>(effect: Effect.Effect<{ readonly ok: true }, E>) =>
         Effect.gen(function* () {
           yield* command(effect)
-          // Worker events precede its acknowledgement on the same port. This revision
-          // therefore includes this write, even when another window also changed config.
+          // Worker events precede its acknowledgement on the same port, so this revision includes
+          // this write.
           return { ok: true as const, configRevision: yield* configRevision }
         })
       return {

@@ -10,14 +10,14 @@ const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema
 const MAX_PAGES = 200
 
 export interface RunResult {
-  /** The assistant text of one Run, keeping the most recent `maxChars` characters (the final answer). */
+  /** Keeps the end of the text, where the final answer is. */
   readonly text: string
   readonly truncated: boolean
 }
 
 /**
- * Captures the assistant text one Run produced. Tool output is excluded: a result is the agent's answer, not its
- * transcript. The text is untrusted data from another agent and is framed as such when it is delivered.
+ * Excludes tool output. The text is untrusted data from another agent and is framed as such on
+ * delivery.
  */
 export const captureRunResult = Effect.fnUntraced(function* (
   store: WorkspaceStore['Service'],

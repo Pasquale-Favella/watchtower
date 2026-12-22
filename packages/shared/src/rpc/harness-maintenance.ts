@@ -27,13 +27,13 @@ export const HarnessMaintenanceRpcGroup = RpcGroup.make(
     success: harnessMaintenanceRowsSchema,
     error: HarnessMaintenanceRpcError,
   }),
-  /** Runs version checks (one Harness Instance, or every detected one) and returns all rows. */
+  /** Without an id, checks every detected instance. */
   Rpc.make('harnessMaintenance:check', {
     payload: Schema.Struct({ instanceId: Schema.optionalKey(harnessInstanceIdSchema) }),
     success: harnessMaintenanceRowsSchema,
     error: HarnessMaintenanceRpcError,
   }),
-  /** Queues the explicit update of one Harness Instance's CLI; progress arrives as HarnessMaintenanceChanged. */
+  /** Queues the update; progress arrives as `HarnessMaintenanceChanged`. */
   Rpc.make('harnessMaintenance:update', {
     payload: Schema.Struct({ instanceId: harnessInstanceIdSchema }),
     success: harnessMaintenanceRowSchema,

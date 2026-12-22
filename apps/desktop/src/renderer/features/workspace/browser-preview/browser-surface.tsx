@@ -11,7 +11,6 @@ import type { RightPanelSurfaceDefinition } from '../right-panel/surface-registr
 import type { RightPanelControls } from '../right-panel/use-right-panel.js'
 import { WorkspaceBrowserPreview } from './WorkspaceBrowserPreview.js'
 
-/** Browser tabs: a native web view per tab, closed in the main process when its tab closes. */
 export function useBrowserSurface({
   ownerKey,
   projectId,

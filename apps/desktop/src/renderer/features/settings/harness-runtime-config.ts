@@ -28,7 +28,6 @@ export const HARNESS_ACCENT_PRESETS = [
   '#ec4899',
 ] as const
 
-/** True when the Harness has any non-default setting, so "Reset to defaults" has something to do. */
 export function hasCustomSettings(settings: HarnessInstanceView | undefined): boolean {
   if (!settings) return false
   const { config, ...rest } = settings
@@ -37,12 +36,10 @@ export function hasCustomSettings(settings: HarnessInstanceView | undefined): bo
   )
 }
 
-// ── Runtime ──────────────────────────────────────────────────────────────────
-
 const isBinaryPath = Schema.is(harnessBinaryPathSchema)
 const isLaunchArgs = Schema.is(harnessLaunchArgsSchema)
 
-/** Null when valid. An empty path means "look it up on PATH" and is valid. */
+/** Null when valid. An empty path means "look it up on PATH". */
 export function binaryPathIssue(value: string): string | null {
   const trimmed = value.trim()
   if (trimmed === '') return null
@@ -51,7 +48,7 @@ export function binaryPathIssue(value: string): string | null {
     : `Path must be at most ${HARNESS_SETTINGS_LIMITS.binaryPath} characters with no NUL.`
 }
 
-/** Launch arguments, one per list entry; blank entries are dropped. */
+/** One per list entry; blank entries are dropped. */
 export function normalizeLaunchArgs(args: readonly string[]): string[] {
   return args.filter(arg => arg.trim() !== '')
 }
@@ -66,9 +63,7 @@ export function isAccentColor(value: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(value)
 }
 
-// ── Generated runtime form ───────────────────────────────────────────────────
-
-/** The text a form field shows for `config`: a list becomes one entry per line, a secret never shows. */
+/** A list becomes one entry per line; a secret never shows. */
 export function configFieldText(
   config: HarnessInstanceConfigView | undefined,
   field: Pick<HarnessConfigFormField, 'key' | 'secret'>,
@@ -87,7 +82,6 @@ export function configFieldSwitch(
   return value === true
 }
 
-/** True when a secret field has a value held (encrypted) in main. */
 export function configSecretStored(
   config: HarnessInstanceConfigView | undefined,
   field: Pick<HarnessConfigFormField, 'key'>,
@@ -108,9 +102,8 @@ function fieldIssue(field: HarnessConfigFormField): string {
 }
 
 /**
- * The config after editing one generated form field, or the message to show. Text is trimmed; an emptied field is
- * removed unless the annotation says `persist`; a secret is sent as typed (main encrypts it) and an emptied one is
- * cleared. The whole config is checked against the same input schema main applies, so nothing invalid is sent.
+ * An emptied field is removed unless its annotation says `persist`. A secret is sent as typed (main encrypts it) and an
+ * emptied one is cleared. Checked against the same input schema main applies.
  */
 export function commitConfigField(
   config: HarnessInstanceConfigView | undefined,
@@ -137,7 +130,6 @@ export function commitConfigField(
   return isConfigInput(next) ? { ok: true, config: next } : issue(fieldIssue(field))
 }
 
-/** The instance with `config` as its whole configuration (an empty one is left out), ready to write back. */
 export function withInstanceConfig(
   instance: HarnessInstanceView,
   config: HarnessInstanceConfigInput,
@@ -147,10 +139,7 @@ export function withInstanceConfig(
   return Object.keys(config).length > 0 ? { ...base, config } : base
 }
 
-/**
- * The config as the page keeps it after a save was sent: every secret just typed is shown as stored. The plaintext
- * lives only in the request, never in page state.
- */
+/** The plaintext of a secret lives only in the request, never in page state. */
 export function redactSentSecrets(
   driver: HarnessDriver,
   config: HarnessInstanceConfigInput,

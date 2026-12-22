@@ -5,13 +5,12 @@ import * as Schema from 'effect/Schema'
 import type { YieldRepoGroup } from '../analytics/attribution/yield-calculation.js'
 import type { ProjectSummary, SessionSummary } from '../domain/observations/types.js'
 
-/** Canonical identity shared by subdirectories and linked worktrees. */
+/** Shared by subdirectories and linked worktrees. */
 export type RepoIdentity = {
   readonly key: string
   readonly gitDir: string
 }
 
-/** Git facts consumed by the pure Yield calculation. */
 export type CommitInfo = {
   readonly sha: string
   readonly timestamp: Date
@@ -29,7 +28,6 @@ export class RepositoryInspectionError extends Schema.TaggedError<RepositoryInsp
   { operation: Schema.String, message: Schema.String },
 ) {}
 
-/** Process capability for identifying a repository and collecting its git facts. */
 export class RepositoryInspection extends Context.Service<
   RepositoryInspection,
   {
@@ -43,7 +41,7 @@ export class RepositoryInspection extends Context.Service<
   }
 >()('watchtower/application/RepositoryInspection') {}
 
-/** Collect local Git evidence without converting failed inspection into absent delivery. */
+/** A failed inspection must not read as "nothing delivered". */
 export const inspectYieldProjects = Effect.fn('inspectYieldProjects')(function* (
   projects: readonly ProjectSummary[],
   range: InspectionRange,

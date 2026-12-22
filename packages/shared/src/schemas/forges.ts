@@ -1,10 +1,6 @@
 import * as Schema from 'effect/Schema'
 
-/**
- * Forges: the hosting services Watchtower reads and changes pull requests on (ADR 0050). A forge is not a telemetry
- * Provider and not a Harness. Every forge is reached through the user's own CLI login or a token saved in Settings ›
- * Source control.
- */
+/** The services that host pull requests: not a telemetry Provider and not a Harness (ADR 0050). */
 export const FORGE_KINDS = ['github', 'gitlab', 'bitbucket', 'azure-devops', 'forgejo'] as const
 export const forgeKindSchema = Schema.Literals(FORGE_KINDS)
 export type ForgeKind = Schema.Schema.Type<typeof forgeKindSchema>
@@ -12,7 +8,7 @@ export type ForgeKind = Schema.Schema.Type<typeof forgeKindSchema>
 export type ForgePullRequestAction = 'close' | 'reopen' | 'ready' | 'draft' | 'merge' | 'update-branch'
 export type ForgeMergeMethod = 'merge' | 'squash' | 'rebase'
 
-/** What a forge supports. The pull request panel offers only these; the main process refuses the rest. */
+/** The panel offers only these; main refuses the rest. */
 export interface ForgeCapabilities {
   readonly checks: boolean
   readonly threads: boolean
@@ -30,19 +26,19 @@ export interface ForgeCapabilities {
 export interface ForgeDefinition {
   readonly kind: ForgeKind
   readonly label: string
-  /** The public host, or null for a forge that is only self-hosted. */
+  /** Null for a forge that is only self-hosted. */
   readonly publicHost: string | null
   readonly terminology: { readonly singular: string; readonly plural: string; readonly short: string }
-  /** The CLI whose login is used when no token is saved; null when only a token works. */
+  /** Its login is used when no token is saved; null when only a token works. */
   readonly cli: { readonly executable: string; readonly label: string; readonly loginCommand: string } | null
-  /** The variable the forge's own tools read a token from, honoured as a fallback. */
+  /** Read as a fallback when no token is saved. */
   readonly tokenEnvironmentVariables: readonly string[]
   readonly tokenLabel: string
   readonly tokenHelp: string
   readonly newTokenUrl: (host: string) => string | null
-  /** Whether a self-hosted instance on another hostname can be added. */
+  /** Whether an instance on another hostname can be added. */
   readonly selfHosted: boolean
-  /** Whether the token is used with an account email (Bitbucket API tokens). */
+  /** Bitbucket API tokens are used with an account email. */
   readonly usesEmail: boolean
   readonly capabilities: ForgeCapabilities
 }
@@ -188,7 +184,7 @@ export const FORGE_DEFINITIONS: Readonly<Record<ForgeKind, ForgeDefinition>> = {
 
 export const forgeDefinition = (kind: ForgeKind): ForgeDefinition => FORGE_DEFINITIONS[kind]
 
-/** A hostname with an optional port, lower-cased: `github.com`, `git.example.com:8443`. */
+/** Lowercase, with an optional port. */
 export const forgeHostSchema = Schema.String.check(
   Schema.isMaxLength(253),
   Schema.isPattern(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/),
@@ -204,7 +200,7 @@ export function normalizeForgeHost(value: string): string | null {
   return isForgeHost(trimmed) ? trimmed : null
 }
 
-/** Where a remote points, before any forge is chosen. `path` keeps nested groups and has no `.git` suffix. */
+/** `path` keeps nested groups and has no `.git` suffix. */
 export interface ParsedRemote {
   readonly host: string
   readonly path: string
@@ -250,13 +246,13 @@ export function parseGitRemote(remoteUrl: string): ParsedRemote | null {
   return { host: normalizedHost, path: normalizedPath, transport }
 }
 
-/** A remote resolved to a forge: the host the web UI and API live on and the repository path on it. */
+/** `host` is where the web UI and API live. */
 export interface ForgeRemote {
   readonly kind: ForgeKind
   readonly host: string
   /**
-   * The repository as the forge names it: `owner/name` (GitHub, Bitbucket, Forgejo), `group/sub/project` (GitLab),
-   * `organization/project/_git/repository` (Azure DevOps).
+   * `owner/name`; `group/sub/project` on GitLab; `organization/project/_git/repository` on Azure
+   * DevOps.
    */
   readonly repository: string
   readonly webUrl: string
@@ -296,7 +292,6 @@ function isAzureHost(host: string): boolean {
   )
 }
 
-/** Built-in recognition of a public host or a host whose name gives its forge away. */
 export function builtInForgeForHost(host: string): ForgeKind | null {
   const name = host.replace(/:\d+$/, '')
   if (name === 'github.com' || name.endsWith('.ghe.com')) return 'github'
@@ -312,8 +307,7 @@ export function builtInForgeForHost(host: string): ForgeKind | null {
 }
 
 /**
- * Resolves a remote to its forge. `configuredHosts` maps a host the user added in Settings to its forge and wins over
- * built-in recognition, so a self-hosted instance on any hostname is reached through the forge the user chose.
+ * `configuredHosts` wins over built-in recognition, so a self-hosted instance can use any hostname.
  */
 export function recognizeForgeRemote(
   remoteUrl: string,
@@ -346,7 +340,6 @@ export function recognizeForgeRemote(
   return { kind, host, repository: parsed.path, webUrl: `${scheme}://${host}/${parsed.path}` }
 }
 
-/** The web URL of one pull request. */
 export function forgePullRequestUrl(remote: Pick<ForgeRemote, 'kind' | 'webUrl'>, number: number): string {
   switch (remote.kind) {
     case 'github':
@@ -362,7 +355,6 @@ export function forgePullRequestUrl(remote: Pick<ForgeRemote, 'kind' | 'webUrl'>
   }
 }
 
-/** The pull request number a URL names on this repository, or null. */
 export function parseForgePullRequestUrl(remote: Pick<ForgeRemote, 'kind' | 'webUrl'>, value: string): number | null {
   let link: URL
   let base: URL

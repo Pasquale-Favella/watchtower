@@ -14,10 +14,9 @@ import type * as Scope from 'effect/Scope'
 import type { WorkspaceStore } from '../../ports/workspace-store.js'
 import { makeKeyedRunCoordinator } from './keyed-run-coordinator.js'
 
-/** The only key of the outbox drain: one claim loop serves every entry. */
 const OUTBOX = 'workspace-effect-outbox'
 
-/** Runs one outbox effect. It must be idempotent: after a crash an entry can run again (ADR 0052). */
+/** Must be idempotent: after a crash an entry can run again (ADR 0052). */
 export type OutboxHandler<K extends WorkspaceOutboxKind> = (
   effect: Extract<WorkspaceOutboxEffect, { readonly _tag: K }>,
   entry: WorkspaceOutboxEntry,
@@ -29,15 +28,12 @@ export interface OutboxDispatcherOptions {
   readonly store: Pick<WorkspaceStore['Service'], 'claimOutboxEffects' | 'settleOutboxEffect'>
   readonly ownerEpoch: number
   readonly handlers: OutboxHandlers
-  /** Claims after which a failing entry is given up. */
   readonly maxAttempts?: number | undefined
-  /** Delay before the next attempt, given the attempts made so far. */
   readonly backoffMs?: ((attempts: number) => number) | undefined
-  /** Called once per entry given up (settled `dead`), after its Operational log record. */
+  /** Called once per entry settled `dead`. */
   readonly onDead?: ((entry: DeadOutboxEntry) => Effect.Effect<void>) | undefined
 }
 
-/** An outbox entry given up: its kind, the claims it took and the fixed code stored as `last_error`. */
 export interface DeadOutboxEntry {
   readonly id: number
   readonly kind: string
@@ -45,7 +41,7 @@ export interface DeadOutboxEntry {
   readonly lastError: OutboxFailureCode
 }
 
-/** Files one Operational log record per entry given up, so a dead row is visible without opening the database. */
+/** Makes a dead row visible without opening the database. */
 const logDeadEntry = (entry: DeadOutboxEntry) =>
   Effect.logWarning('workspace.outbox.dead').pipe(
     Effect.annotateLogs({
@@ -57,11 +53,11 @@ const logDeadEntry = (entry: DeadOutboxEntry) =>
   )
 
 export interface OutboxDispatcher {
-  /** Asks for a drain: call it after a store write that enqueued outbox entries has committed. Never waits. */
+  /** Call after a store write that enqueued entries has committed. Never waits. */
   readonly wake: Effect.Effect<void>
-  /** Wakes and waits until nothing due is left, including entries enqueued by the handlers it ran. */
+  /** Waits until nothing due is left, including entries enqueued by the handlers it ran. */
   readonly drain: Effect.Effect<void>
-  /** Stops for good: interrupts a running drain and the retry timer. Claimed entries are released by the next owner. */
+  /** Claimed entries are released by the next owner. */
   readonly stop: Effect.Effect<void>
 }
 
@@ -73,11 +69,8 @@ export const outboxBackoffMs = (attempts: number): number =>
   Math.min(MAX_BACKOFF_MS, 1_000 * 2 ** Math.max(0, attempts - 1))
 
 /**
- * Executes the workspace effect outbox for one owner epoch. Nothing polls: a drain runs when `wake` is called (after a
- * commit, at startup), and one timer is armed at the earliest `availableAt` still pending, for retries. A drain claims
- * due entries, runs each through its handler and settles it; it claims again until nothing is due.
- *
- * Its fibers belong to the current Scope.
+ * Nothing polls: a drain runs on `wake`, and one timer is armed at the earliest pending
+ * `availableAt`.
  */
 export const makeOutboxDispatcher = Effect.fnUntraced(function* (
   options: OutboxDispatcherOptions,
@@ -89,10 +82,9 @@ export const makeOutboxDispatcher = Effect.fnUntraced(function* (
   let stopped = false
   let failedPasses = 0
 
-  // Late-bound: the timer wakes the coordinator that is built below.
+  // Late-bound: the timer wakes the coordinator built below.
   const wakeRef: { wake: Effect.Effect<void> } = { wake: Effect.void }
 
-  /** One timer for the whole outbox, re-armed after every drain at the earliest pending entry. */
   const arm = (dueAt: number | null, now: number): Effect.Effect<void> =>
     dueAt === null || stopped
       ? FiberHandle.clear(timer)
@@ -143,7 +135,7 @@ export const makeOutboxDispatcher = Effect.fnUntraced(function* (
       pass.pipe(
         Effect.catchCause(cause => {
           if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause)
-          // A failed claim or settlement leaves nothing armed, so the drain is retried on the same backoff.
+          // A failed claim or settlement arms no timer, so retry the drain on the same backoff.
           failedPasses += 1
           return Effect.logWarning('Outbox drain failed', cause).pipe(
             Effect.andThen(Clock.currentTimeMillis),

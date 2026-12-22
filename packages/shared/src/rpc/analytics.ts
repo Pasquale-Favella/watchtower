@@ -36,7 +36,6 @@ const skillsRequestSchema = Schema.Struct({
 const scopeRequestSchema = Schema.Struct({ scope: overviewScopeSchema })
 const queryRequestSchema = Schema.Struct({ query: Schema.String })
 
-/** Renderer analytics calls, retaining the existing channel as each RPC tag. */
 export const GetViews = Rpc.make('store:views', {
   success: Schema.NullOr(dashboardViewsSchema),
   error: AnalyticsCallError,

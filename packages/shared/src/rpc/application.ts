@@ -28,7 +28,7 @@ import { WorkspacePreviewRpcGroup } from './workspace-preview.js'
 import { WorkspacePullRequestRpcGroup } from './workspace-pull-requests.js'
 import { WorkspaceSideChatRpcGroup } from './workspace-side-chats.js'
 
-// Each role's server instruments every method it serves; the group name labels its spans and metric series.
+// The group name labels each method's spans and metric series.
 export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
   .merge(named('config', ConfigRpcGroup))
   .merge(named('ledger', LedgerRpcGroup))
@@ -63,20 +63,20 @@ export const BeaconRpcGroup = named('lifecycle', LifecycleRpcGroup.omit('app:eve
   .merge(named('orb-shell', OrbShellRpcGroup))
   .middleware(RpcInstrumentation)
 
-/** The methods of `group` named in `tags`. RpcGroup only offers omit, so the rest are omitted. */
+/** RpcGroup offers only `omit`, so everything else is omitted. */
 const pick = <R extends Rpc.Any, const Tags extends ReadonlyArray<R['_tag']>>(
   group: RpcGroup.RpcGroup<R>,
   tags: Tags,
 ): RpcGroup.RpcGroup<Extract<R, { readonly _tag: Tags[number] }>> => {
   const kept: ReadonlyArray<string> = tags
-  // omit's precise type needs literal tags; the computed rest narrows to exactly the picked methods.
+  // `omit` needs literal tags for a precise type; the computed rest leaves exactly the picked
+  // methods.
   return group.omit(...[...group.requests.keys()].filter(tag => !kept.includes(tag))) as unknown as RpcGroup.RpcGroup<
     Extract<R, { readonly _tag: Tags[number] }>
   >
 }
 
-// ADR 0060: each window's group is served by two processes. The desktop shell serves the tags in routing.ts; the
-// Watchtower server serves the rest. Splitting the same groups keeps every method's schema in one place.
+// The desktop shell serves the tags in routing.ts and the Watchtower server the rest (ADR 0060).
 export const DesktopApplicationRpcGroup = pick(ApplicationRpcGroup, DESKTOP_APPLICATION_TAGS)
 export const ServerApplicationRpcGroup = ApplicationRpcGroup.omit(...DESKTOP_APPLICATION_TAGS)
 export const DesktopPanelRpcGroup = pick(PanelRpcGroup, DESKTOP_ORB_TAGS)

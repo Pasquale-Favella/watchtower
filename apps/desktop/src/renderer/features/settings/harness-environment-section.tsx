@@ -28,7 +28,6 @@ import { SettingsSection } from './settings-row'
 const ENCRYPTION_UNAVAILABLE =
   'Secure storage is unavailable on this system, so variables cannot be marked sensitive. Values are saved as plain text.'
 
-/** Environment variables passed to the Harness process. Sensitive values are stored encrypted and never shown again. */
 export function HarnessEnvironmentSection({
   instanceId,
   harnessName,
@@ -51,9 +50,9 @@ export function HarnessEnvironmentSection({
     title: `Could not save ${harnessName} variables`,
   })
 
-  // Follow the stored view when it changes (another window, or the result of our own save).
+  // The view changes through another window or our own save.
   const [seenSaved, setSeenSaved] = useState(saved)
-  // The drafts the last save carried, so reconciling can tell "saved, untouched since" from "edited since".
+  // Lets reconciling tell "saved, untouched since" from "edited since".
   const [sent, setSent] = useState<readonly EnvironmentDraft[]>([])
   if (seenSaved !== saved) {
     setSeenSaved(saved)

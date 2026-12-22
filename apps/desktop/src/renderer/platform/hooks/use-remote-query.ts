@@ -23,7 +23,7 @@ function pinWindowResource(registry: AtomRegistry.AtomRegistry, key: object, acq
   if (!pins.has(key)) pins.set(key, acquire())
 }
 
-/** Owns an activated workflow until the renderer root disposes its window. */
+/** Never released before the renderer root disposes its window. */
 export function pinWindowAtom<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<A>): void {
   pinWindowResource(registry, atom, () => registry.mount(atom))
 }
@@ -39,8 +39,8 @@ const DISCONNECTED: RemoteError = { kind: 'disconnected', message: 'Application 
 const UNKNOWN_FAILURE = 'Unable to load data. Try again.'
 
 /**
- * The displayable error of a failed read: a dropped connection reads as reconnecting, never as the raw RPC error, and a
- * damaged or rebuilding ledger keeps its own kind so the view renders the ledger's state.
+ * A dropped connection reads as reconnecting, never as the raw RPC error. A damaged or rebuilding ledger keeps its own
+ * kind so the view renders the ledger's state.
  */
 export function remoteErrorOf(error: unknown): RemoteError {
   if (error instanceof RpcClientError) return DISCONNECTED
@@ -54,15 +54,12 @@ function failureError<Value, Error>(result: AsyncResult.Failure<Value, Error>): 
   return Option.isSome(error) ? remoteErrorOf(error.value) : { kind: 'failed', message: UNKNOWN_FAILURE }
 }
 
-/** Folds an `AsyncResult` into the `Remote` a component renders; a failed refresh keeps the value it replaced. */
+/** A failed refresh keeps the value it replaced. */
 export function remoteOf<Value, Error>(result: AsyncResult.AsyncResult<Value, Error>): Remote<Value> {
   return remoteOfWith(result, failureError)
 }
 
-/**
- * `remoteOf` for a read whose failures keep more than a message: `describe` turns the failure into the read's own
- * error (a tagged error carrying its failure code, say). A failed refresh keeps the value it replaced.
- */
+/** Use when a view branches on the failure: `describe` turns it into the read's own error. */
 export function remoteOfWith<Value, Error, E extends RemoteError>(
   result: AsyncResult.AsyncResult<Value, Error>,
   describe: (failure: AsyncResult.Failure<Value, Error>) => E,
@@ -77,14 +74,14 @@ export function remoteOfWith<Value, Error, E extends RemoteError>(
     : { _tag: 'Failed', error }
 }
 
-/** The displayable message of a failed result (a failed refresh included), or null. */
+/** Includes a failed refresh. */
 export function resultErrorMessage<Value, Error>(result: AsyncResult.AsyncResult<Value, Error>): string | null {
   return remoteErrorMessage(remoteOf(result))
 }
 
 /**
- * Holds a reader's request in its slot while the reader is mounted and returns the release. The default selects the
- * request and pins the slot for the window, so the last request stays loaded after its reader leaves.
+ * Returns the release. The default pins the slot for the window, so the last request stays loaded after its reader
+ * leaves.
  */
 export type RetainRemoteQuery<Request, Value, Error> = (
   registry: AtomRegistry.AtomRegistry,
@@ -102,9 +99,8 @@ function retainForWindow<Request, Value, Error>(
 }
 
 /**
- * Reads one request of a slot. The result comes from the request's own member, keyed by its canonical key, so the first
- * render after a scope change already reads the new request (no loading flash while the slot catches up). The slot's
- * current selection wins when it is the same request, so a restart or a seeded result shows through.
+ * Reads the request's own member, so the first render after a scope change does not flash loading. The slot's selection
+ * wins for the same request, so a restart or a seeded result shows through.
  */
 export function useRemote<Request, Value, Error>(
   slot: RpcQuerySlot<Request, Value, Error>,

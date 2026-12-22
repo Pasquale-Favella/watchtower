@@ -100,13 +100,8 @@ function classifyByToolPattern(turn: ParsedTurn): TaskCategory | null {
   return null
 }
 
-/// Picks the category whose keyword pattern matches earliest in the message.
-/// On a tie (same start index) the candidate listed first in `candidates` wins,
-/// so callers control tie-break priority by ordering. Returns null when no
-/// pattern matches. The first-match heuristic fixes the long-standing problem
-/// where "add error handling" was tagged Debugging because the DEBUG regex was
-/// checked before FEATURE; now FEATURE wins because "add" appears before
-/// "error". Issue #196.
+// The earliest match wins, so "add error handling" is a feature, not debugging. Ties go to the
+// first candidate.
 function firstMatchingCategory(
   text: string,
   candidates: ReadonlyArray<{ regex: RegExp; category: TaskCategory }>,
@@ -125,8 +120,7 @@ function firstMatchingCategory(
 
 function refineByKeywords(category: TaskCategory, userMessage: string): TaskCategory {
   if (category === 'coding') {
-    // Tie-break order (when two keywords match at the same index): refactoring
-    // first because its words are the most specific, then feature, then debug.
+    // Ties: refactoring first because its words are the most specific.
     return (
       firstMatchingCategory(userMessage, [
         { regex: REFACTOR_KEYWORDS, category: 'refactoring' },
@@ -148,9 +142,6 @@ function refineByKeywords(category: TaskCategory, userMessage: string): TaskCate
 function classifyConversation(userMessage: string): TaskCategory {
   if (BRAINSTORM_KEYWORDS.test(userMessage)) return 'brainstorming'
   if (RESEARCH_KEYWORDS.test(userMessage)) return 'exploration'
-  // Same first-match-wins logic as refineByKeywords so a chat-only message
-  // starting with a feature verb does not flip to debugging because of an
-  // incidental "error" or "fix" word later in the same sentence.
   const debugOrFeature = firstMatchingCategory(userMessage, [
     { regex: FEATURE_KEYWORDS, category: 'feature' },
     { regex: DEBUG_KEYWORDS, category: 'debugging' },

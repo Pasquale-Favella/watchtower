@@ -8,22 +8,21 @@ import { describeUpdateState, isUpdateInFlight } from './harness-updates'
 export type HarnessUpdateNoticeTone = 'loading' | 'success' | 'warning' | 'error'
 
 export interface HarnessUpdateNoticeView {
-  /** Changes whenever the notice's content does, so the toast is raised again for a new result. */
+  /** Changes with the notice's content, so a new result raises the toast again. */
   readonly key: string
   readonly tone: HarnessUpdateNoticeTone
   readonly title: string
   readonly description: string
-  /** The Harness Settings > Providers opens on from the notice's Open Providers action. */
   readonly kind: HarnessKind
   readonly dismissible: boolean
-  /** Dismiss keys recorded when the notice is seen; empty while an update is still running. */
+  /** Recorded when the notice is seen; empty while an update is still running. */
   readonly dismissKeys: readonly string[]
-  /** Success results leave on their own after this many milliseconds. */
+  /** Set for success results only. */
   readonly dismissAfterMs: number | null
 }
 
 export interface HarnessUpdateNoticeOptions {
-  /** Only results that finished at or after this time (ms since epoch) are shown: hides stale results. */
+  /** Only results that finished at or after this time (ms since epoch) are shown. */
   readonly visibleAfter: number
   readonly dismissedKeys: ReadonlySet<string>
 }
@@ -37,7 +36,6 @@ const finishedMs = (row: HarnessMaintenanceRow): number => {
   return value ? Date.parse(value) : Number.NaN
 }
 
-/** Instance rows carry their own display name; older rows fall back to the driver's name. */
 const rowName = (row: HarnessMaintenanceRow, names: Names): string => row.displayName ?? nameOf(row.driver, names)
 
 export function noticeDismissKey(row: HarnessMaintenanceRow): string {
@@ -59,10 +57,7 @@ function newestFirst(rows: readonly HarnessMaintenanceRow[]): HarnessMaintenance
   return rows.toSorted((left, right) => (finishedMs(right) || 0) - (finishedMs(left) || 0))
 }
 
-/**
- * The Harness update notice, raised as a toast: progress while a Harness update is queued or running, then the newest
- * result that finished since the app launched (or the last dismissal) and has not been dismissed.
- */
+/** Progress wins; otherwise the newest result after `visibleAfter` that was not dismissed. */
 export function resolveHarnessUpdateNotice(
   rows: readonly HarnessMaintenanceRow[] | null,
   names: Names,

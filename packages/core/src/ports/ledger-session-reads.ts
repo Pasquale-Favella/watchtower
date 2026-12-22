@@ -6,7 +6,6 @@ import type { SqlError } from 'effect/sql/SqlError'
 import type { SessionSearchData, SessionSummaryData } from '../analytics/projections/session-read-projections.js'
 import type { LedgerRequestSnapshotData } from './repository.js'
 
-/** Purpose-shaped reads for the worker's project and session routes. */
 export interface LedgerSessionReadsPort {
   getSessionSummaryData(): Effect.Effect<SessionSummaryData, SqlError | Schema.SchemaError>
   getSessionDetailData(

@@ -8,7 +8,6 @@ import { type Remote, remoteData } from '@/renderer/platform/lib/remote.js'
 
 import { externalEditorsQueryAtom, preferredEditorAtom, refreshExternalEditorsAtom } from './external-editor-atoms.js'
 
-/** One entry of the editor picker: a detected editor, or the operating system's default app. */
 export interface EditorChoice {
   readonly id: CheckoutEditor
   readonly label: string
@@ -17,10 +16,7 @@ export interface EditorChoice {
 
 export const SYSTEM_EDITOR_CHOICE: EditorChoice = { id: 'system', label: 'Default app', icon: 'system' }
 
-/**
- * The editor a plain "Open" uses: the remembered choice while it is still installed (the default app always is),
- * else the first detected editor, else none.
- */
+/** The remembered choice while still installed (the default app always is), else the first detected editor. */
 export function effectivePreferredEditor(
   preferred: CheckoutEditor | null,
   editors: ReadonlyArray<ExternalEditor> | null,
@@ -31,17 +27,16 @@ export function effectivePreferredEditor(
 }
 
 export interface ExternalEditorPicker {
-  /** The installed editors, in preference order. */
+  /** In preference order. */
   readonly editors: Remote<ReadonlyArray<ExternalEditor>>
-  /** What the primary "Open" action uses; null while nothing is installed (or the list is still loading). */
+  /** Null while nothing is installed or the list is still loading. */
   readonly preferred: EditorChoice | null
   readonly remember: (editor: CheckoutEditor) => void
-  /** Probes the machine again (after installing an editor). */
+  /** Probes the machine again. */
   readonly refresh: () => void
   readonly refreshing: boolean
 }
 
-/** The installed editors and the remembered choice, shared by every file view in the window. */
 export function useExternalEditors(): ExternalEditorPicker {
   const registry = useContext(RegistryContext)
   useEffect(() => pinWindowAtom(registry, refreshExternalEditorsAtom), [registry])

@@ -4,9 +4,8 @@ import type * as Scope from 'effect/Scope'
 import * as Socket from 'effect/socket/Socket'
 
 /**
- * Adapts one accepted WebSocket to the shared RPC port (ADR 0060). The port lives as long as the scope: closing it
- * closes the socket, and a socket the peer closes reports through `subscribeClose`. Frames that arrive before the
- * protocol subscribes are held, so a peer that speaks first loses nothing.
+ * Lives as long as the scope. Frames that arrive before the protocol subscribes are held, so a peer
+ * that speaks first loses nothing.
  */
 export const socketMessagePort = Effect.fnUntraced(function* (
   socket: Socket.Socket,

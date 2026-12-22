@@ -27,23 +27,10 @@ export type {
   WorkingStyleRow,
 } from '@watchtower/shared/schemas/compare'
 
-/** The Compare section's scoped payload (ADR 0008): a model-pair picker, a
- * metrics comparison card, per-category one-shot comparison bars, and a
- * working-style card. The section honors the selected custom date range
- * like every other section (the CLI's range restriction is lifted — no
- * RangeNote): every query applies the shared `inScope` window, and ALL
- * numbers are recomputed query-time per the selected pair (a pair is
- * user-selected, so nothing is pre-materialized for every combination).
- *
- * Two deliberate design decisions, both documented in code:
- * - self-corrections use the desktop's established selfCorrectionRate semantic
- *   (`editTurns / totalTurns`, the same ratio the Overview/Plans report) since
- *   the ledger retains no assistant-message text to scan for apology
- *   patterns query-time;
- * - rows stay keyed by RAW model identity (so model-vs-model quality/style
- *   comparison stays possible after an Alias) while the cost metric uses the
- *   seam's display (repriced) cost, so money reconciles with every other
- *   Section. The raw-identity deviation is grouping-only, never money.
+/**
+ * Rows are keyed by raw model so quality and style stay comparable after an Alias; costs use the
+ * repriced display cost so money matches the other views. Self-correction uses editTurns/totalTurns
+ * because the ledger keeps no assistant text (ADR 0008).
  */
 type ModelAcc = Omit<CompareModelStat, 'model' | 'displayName'>
 
@@ -61,9 +48,6 @@ function emptyAcc(): ModelAcc {
   }
 }
 
-/** Raw identity for Compare grouping: the provider-recorded model before any
- * Alias merge (`rawModel` when the seam merged, else the display model).
- * Quality/style metrics group by this; money still uses `costUSD` (display). */
 function rawIdentity(call: { model: string; rawModel?: string }): string {
   return call.rawModel ?? call.model
 }
@@ -83,9 +67,8 @@ function accumulateModelStats(sessions: SessionSummary[], catalogue: PricingCata
   for (const session of sessions) {
     for (const turn of session.turns) {
       if (turn.assistantCalls.length === 0) continue
-      // The turn's primary (first) call owns the turn-level figures; calls by
-      // other models in the turn (subagents) still accrue their own call-level
-      // stats.
+      // The first call owns the turn-level figures; other models in the turn (subagents) count only
+      // their calls.
       const primary = turn.assistantCalls[0]
       if (!primary) continue
       const primaryRaw = rawIdentity(primary)
@@ -144,19 +127,13 @@ const METRICS: MetricDef[] = [
     compute: s => (s.editTurns > 0 ? (s.oneShotTurns / s.editTurns) * 100 : null),
   },
   {
-    // Retries accumulate across ALL the model's primary turns
-    // but are divided by edit turns ("retries per edit"), so the rate can
-    // exceed 1.0 when a model also retries non-edit turns.
+    // Retries of all the model's primary turns over edit turns, so the rate can exceed 1.
     label: 'Retry rate',
     formatFn: 'decimal',
     higherIsBetter: false,
     compute: s => (s.editTurns > 0 ? s.retries / s.editTurns : null),
   },
   {
-    // No assistant-message text is retained to scan for apology
-    // patterns, so this uses
-    // the desktop's established selfCorrectionRate ratio (editTurns/totalTurns,
-    // matching extractRatioMetrics). Lower is better.
     label: 'Self-correction rate',
     formatFn: 'percent',
     higherIsBetter: false,
@@ -167,8 +144,7 @@ const METRICS: MetricDef[] = [
     formatFn: 'percent',
     higherIsBetter: true,
     compute: s => {
-      // Reads over reads + fresh input (excludes cache writes), matching the
-      // rest of the app (extractRatioMetrics / Overview's cacheHitPercent).
+      // Excludes cache writes, like the cache hit rate elsewhere in the app.
       const total = s.inputTokens + s.cacheReadTokens
       return total > 0 ? (s.cacheReadTokens / total) * 100 : null
     },
@@ -315,8 +291,6 @@ function computeWorkingStyle(sessions: SessionSummary[], modelA: string, modelB:
   ]
 }
 
-/** Resolve the requested pair against the detected models: a valid distinct
- * pair wins, otherwise the default top-two by cost. */
 function resolvePair(
   models: CompareModelStat[],
   pair: ComparePair | undefined,
@@ -333,7 +307,6 @@ function resolvePair(
   return { a: defaultA, b: defaultB }
 }
 
-/** Calculate Compare from scoped, query-time summaries and captured price/name data. */
 export function calculateComparePayload(
   sessions: SessionSummary[],
   catalogue: PricingCatalogue,

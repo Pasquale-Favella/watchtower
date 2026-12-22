@@ -7,23 +7,22 @@ import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner'
 import * as Scope from 'effect/Scope'
 
 /**
- * Upper bound on releasing one spawned child. Effect's Node spawner runs `taskkill` with no timeout on Windows and then
- * waits for the leader's exit, so a stuck kill would otherwise hold whatever scope owns the child (a probe, a run, the
- * main runtime at quit). With `forceKillAfter` of one second the spawner's own escalation needs about two seconds.
+ * Effect's Node spawner runs `taskkill` without a timeout on Windows and then waits for the leader's exit, so a
+ * stuck kill would hold the scope that owns the child. With a `forceKillAfter` of one second its own escalation
+ * needs about two seconds.
  */
 export const CHILD_RELEASE_TIMEOUT_MS = 3_000
 
 /**
- * Closes `scope` and waits at most `timeoutMs` on the Effect Clock. Finalizers run uninterruptibly, so a timeout
- * around `Scope.close` itself would wait for the stuck finalizer anyway: the close runs in its own fiber, which keeps
- * running unobserved once the deadline passes (a late `taskkill` still finishes). Resolves whether the close settled.
+ * Finalizers run uninterruptibly, so a timeout around `Scope.close` itself would still wait for a stuck one: the
+ * close runs in its own fiber and continues after the deadline. Resolves whether the close settled.
  */
 export const closeScopeWithin = Effect.fnUntraced(function* (
   scope: Scope.Closeable,
   exit: Exit.Exit<unknown, unknown>,
   timeoutMs: number,
 ): Effect.fn.Return<boolean> {
-  // Detached on purpose: the close must outlive this wait, and nothing can interrupt a running finalizer anyway.
+  // Detached on purpose: the close must outlive this wait.
   const closing = yield* Effect.forkDetach(Scope.close(scope, exit))
   const settled = yield* Fiber.await(closing).pipe(Effect.timeoutOption(Duration.millis(timeoutMs)))
   if (Option.isNone(settled))
@@ -34,9 +33,8 @@ export const closeScopeWithin = Effect.fnUntraced(function* (
 })
 
 /**
- * Runs `effect` in its own fiber whose stop, when `scope` closes, is bounded: the fiber is interrupted and awaited for
- * at most `timeoutMs`. Use it for work that owns a child process, so the child's kill runs beside the scope's other
- * finalizers (in a `parallel` scope) and cannot hang them.
+ * For work that owns a child process: its kill runs beside the finalizers of a `parallel` scope and cannot hang
+ * them.
  */
 export const forkWithBoundedStop = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -45,7 +43,7 @@ export const forkWithBoundedStop = <A, E, R>(
 ): Effect.Effect<Fiber.Fiber<A, E>, never, R> =>
   Effect.uninterruptible(
     Effect.gen(function* () {
-      // Detached on purpose: the scope's finalizer below owns its stop, bounded, instead of an unbounded join.
+      // Detached on purpose: the finalizer below bounds its stop, where a join would not.
       const fiber = yield* Effect.forkDetach(effect)
       yield* Scope.addFinalizer(
         scope,
@@ -58,11 +56,7 @@ export const forkWithBoundedStop = <A, E, R>(
     }),
   )
 
-/**
- * The spawner with every child's release bounded by {@link closeScopeWithin}: each child is spawned into its own scope,
- * closed with the caller's scope but waited on for at most `timeoutMs`. Wrapping on our side keeps the official spawner
- * (and its process-group teardown) unchanged.
- */
+/** Each child gets its own scope, closed with the caller's scope but waited on for at most `timeoutMs`. */
 export function withBoundedRelease(
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   timeoutMs: number = CHILD_RELEASE_TIMEOUT_MS,

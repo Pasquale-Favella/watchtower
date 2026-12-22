@@ -10,20 +10,17 @@ const writable = Schema.mutableKey
 const mutableArray = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) => Schema.mutable(Schema.Array(schema))
 const positiveInteger = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
-/** The Skills section wire contract (ticket 24, ADR 0005): the deterministic
- * detection payload mined from the aggregation seam plus the on-disk skill
- * inventory. Everything here is pure local data — no consent, no network. */
-
-/** Where a candidate pattern came from: explicit per-call skills + the
- * classifier's `subCategory` capabilities (seam a), normalized recurring
- * bash commands (seam b), or non-primitive tool usage (seam a tool breakdown). */
+/**
+ * `skill`: explicit skills and classifier capabilities. `bash`: normalized recurring commands.
+ * `tool`: non-primitive tools.
+ */
 export const skillsSourceSchema = Schema.Literals(['skill', 'bash', 'tool'])
 export type SkillsSource = Schema.Schema.Type<typeof skillsSourceSchema>
 
-/** The tunable frequency × spread gate (defaults 5 × 2) that splits a
- * candidate into a draft vs the opportunity list. App settings, never code
- * constants: the renderer owns the values (Settings › Skills) and passes
- * them with every view request. */
+/**
+ * Splits candidates into drafts and opportunities. The renderer owns the values and sends them with
+ * every request.
+ */
 export const skillsThresholdsSchema = Schema.Struct({
   frequency: writable(
     positiveInteger.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_SKILLS_THRESHOLDS.frequency))),
@@ -32,8 +29,7 @@ export const skillsThresholdsSchema = Schema.Struct({
 })
 export type SkillsThresholds = Schema.Schema.Type<typeof skillsThresholdsSchema>
 
-/** One session where a candidate pattern appeared (evidence rows, newest
- * first, capped per candidate). */
+/** Newest first, capped per candidate. */
 export const candidateSourceSessionSchema = Schema.Struct({
   sessionId: writable(Schema.String),
   project: writable(Schema.String),
@@ -43,11 +39,10 @@ export const candidateSourceSessionSchema = Schema.Struct({
 })
 export type CandidateSourceSession = Schema.Schema.Type<typeof candidateSourceSessionSchema>
 
-/** A mined candidate pattern: a normalized key (skill id, capability
- * subCategory, normalized bash command, or tool name), its frequency and
- * spread across sessions/projects in the current scope, cost/turn totals,
- * and the evidence sessions behind it. The same shape serves drafts
- * (threshold-qualifying) and opportunities (repeated but below threshold). */
+/**
+ * `name` is normalized: a skill id, capability, bash command or tool name. The same shape serves
+ * drafts and opportunities.
+ */
 export const skillCandidateSchema = Schema.Struct({
   name: writable(Schema.String),
   source: writable(skillsSourceSchema),
@@ -56,25 +51,23 @@ export const skillCandidateSchema = Schema.Struct({
   spreadProjects: writable(finiteNumber),
   costUSD: writable(finiteNumber),
   turns: writable(finiteNumber),
-  /** Newest occurrence timestamp (evidence sort key). */
+  /** Newest occurrence; the evidence sort key. */
   latest: writable(Schema.String),
-  /** First raw occurrence (the un-normalized bash command, or the skill id). */
+  /** First raw occurrence: the bash command before normalization, or the skill id. */
   sample: writable(Schema.String),
   sourceSessions: writable(mutableArray(candidateSourceSessionSchema)),
 })
 export type SkillCandidate = Schema.Schema.Type<typeof skillCandidateSchema>
 
-/** An on-disk skill-inventory entry never invoked in the current scope. */
+/** An installed skill never invoked in the current scope. */
 export const ghostSkillSchema = Schema.Struct({
   name: writable(Schema.String),
-  /** The inventory root the entry was found in (e.g. ~/.claude/skills). */
+  /** The skills directory it was found in, such as ~/.claude/skills. */
   root: writable(Schema.String),
 })
 export type GhostSkill = Schema.Schema.Type<typeof ghostSkillSchema>
 
-/** A not-a-skill dismissal: a candidate pattern the user rejected, so the
- * detector never resurfaces it. Ledger-persisted (like consent) — the
- * dismissal survives `clear()` and the detector filters on every fetch. */
+/** Persists across a ledger clear, so the detector never brings the pattern back. */
 export const skillsDismissalSchema = Schema.Struct({
   source: writable(skillsSourceSchema),
   name: writable(Schema.String),
@@ -96,9 +89,7 @@ export const skillsDismissalResultSchema = Schema.Union([
 ])
 export type SkillsDismissalResult = Schema.Schema.Type<typeof skillsDismissalResultSchema>
 
-/** User-initiated save: the renderer asks, main opens the OS save dialog
- * (defaulting to `.agents/skills/`), and only a dialog-confirmed path is
- * written — the app never writes on its own. */
+/** Only a path the user confirmed in the OS save dialog is written. */
 export const skillsSaveRequestSchema = Schema.Struct({
   name: writable(Schema.String),
   content: writable(Schema.String),

@@ -5,7 +5,6 @@ import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 
 import type { HandoffEndpoint } from '../conversation/conversation-view.js'
 
-/** A centered divider marking where a conversation's context moved to a new agent attempt. */
 export function ContextHandoffNotice({
   source,
   target,

@@ -7,12 +7,11 @@ import {
   scoreQueryMatch,
 } from '@watchtower/shared/search-ranking'
 
-/** One suggestion row for the @, / and $ menus: the label, where it lives, and what kind it is. */
 export interface PromptMenuItem {
   readonly id: string
-  /** The row title: a command, skill or file name, without any trigger prefix. */
+  /** Without any trigger prefix. */
   readonly label: string
-  /** Secondary text, such as the parent directory or where a skill is defined. */
+  /** Such as the parent directory or where a skill is defined. */
   readonly description?: string
   readonly category: 'action' | 'native' | 'skill' | 'command' | 'file' | 'model' | 'conversation' | 'pullRequest'
   /** Set when the row is listed but cannot run here; picking it does nothing. */
@@ -40,7 +39,7 @@ const nameScoring = {
   fuzzyBase: 100,
 } as const
 
-/** Provider commands and disk commands only work as the first thing typed, skills anywhere. */
+/** Provider and disk commands only work as the first thing typed, skills anywhere. */
 export function slashPromptItems(items: readonly PromptMenuItem[], promptStart: boolean): PromptMenuItem[] {
   if (promptStart) return [...items]
   return items.filter(item => item.category === 'action' || item.category === 'skill')
@@ -94,7 +93,7 @@ function skillScopeOrder(scope: string | undefined): number {
   }
 }
 
-/** Filter by relevance, then group matching skills by scope and name. */
+/** Filters by relevance, then groups matching skills by scope and name. */
 export function searchPromptItems(items: readonly PromptMenuItem[], query: string): PromptMenuItem[] {
   const matches = rankedBy(items, scorePromptItem, query)
   const skills = matches
@@ -110,7 +109,7 @@ export function searchPromptItems(items: readonly PromptMenuItem[], query: strin
   return matches.map(item => (item.category === 'skill' ? (skills[skillIndex++] ?? item) : item))
 }
 
-/** Rank file and folder paths the way a fuzzy finder would: shallower and earlier matches first. */
+/** Shallower and earlier matches first. */
 export function searchFileItems(items: readonly PromptMenuItem[], query: string): PromptMenuItem[] {
   return rankedBy(
     items,
@@ -132,7 +131,7 @@ export function searchFileItems(items: readonly PromptMenuItem[], query: string)
   )
 }
 
-/** Preserve the harness scope, including scopes introduced by newer harness versions. */
+/** Unknown scopes from newer harness versions show as they are. */
 export function promptSkillScopeLabel(scope: string | undefined): string {
   if (!scope) return 'Agent'
   return scope.charAt(0).toUpperCase() + scope.slice(1)

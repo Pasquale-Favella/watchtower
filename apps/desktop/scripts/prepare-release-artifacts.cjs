@@ -2,7 +2,6 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 
-/** Validate the complete release without creating duplicate download aliases. */
 function prepareReleaseArtifacts(directory, version) {
   const names = fs.readdirSync(directory)
   const artifacts = [

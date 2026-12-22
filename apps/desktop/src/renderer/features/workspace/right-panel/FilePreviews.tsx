@@ -105,7 +105,6 @@ export function RenderedTextPreview({
   )
 }
 
-/** Each row of the page with its 1-based number in the whole table, which is also its identity. */
 function numberedRows(page: CsvPage): readonly {
   readonly number: number
   readonly cells: readonly Numbered<string>[]

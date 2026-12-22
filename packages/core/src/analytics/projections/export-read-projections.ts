@@ -25,7 +25,6 @@ const exportCallSchema = Schema.Struct({
   bashCommands: jsonStringArray,
 })
 
-/** Decoded facts sufficient for all export tables. */
 export const ledgerExportDataSchema = Schema.Struct({
   sessions: Schema.mutable(Schema.Array(exportSessionSchema)),
   turns: Schema.mutable(Schema.Array(exportTurnSchema)),

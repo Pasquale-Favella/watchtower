@@ -166,7 +166,6 @@ describe('Crush Effect provider', () => {
         { path: '/workspace/first', data_dir: join(first, '.crush') },
         { path: '/workspace/second', data_dir: join(second, '.crush') },
       ]
-      // Each root form keeps valid siblings when other entries are malformed.
       const registryValue =
         shape === 'array'
           ? [...entries, null, { path: 3, data_dir: '.crush' }]

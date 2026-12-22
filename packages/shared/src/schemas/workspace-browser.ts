@@ -29,7 +29,7 @@ export const workspaceBrowserOperationSchema = Schema.Literals([
 ])
 export type WorkspaceBrowserOperation = Schema.Schema.Type<typeof workspaceBrowserOperationSchema>
 
-/** MCP arguments contain page targets only. Task and Run authority comes from the endpoint's lease. */
+/** Page targets only: Task and Run authority comes from the endpoint's lease. */
 export const workspaceBrowserInputSchema = Schema.Struct({
   action: Schema.optional(workspaceBrowserOperationSchema),
   tabId: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
@@ -128,7 +128,7 @@ const actionInput = Schema.Struct({
   }),
 )
 
-/** The advertised MCP schema and runtime decoder share the required arguments for each tool. */
+/** Used as both the advertised MCP schema and the runtime decoder. */
 export const workspaceBrowserToolInputSchemas = {
   preview_status: statusInput,
   preview_open: openInput.check(

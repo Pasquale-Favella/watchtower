@@ -15,7 +15,6 @@ const runtime = ApplicationClient.runtime.factory(get =>
 
 type FileKeyParts = readonly [CheckoutScope['projectId'], NonNullable<CheckoutScope['checkoutId']> | null, string]
 
-/** One file of one checkout, as a canonical family key. */
 export function checkoutFileKey(scope: CheckoutScope, path: string): string {
   return JSON.stringify([scope.projectId, scope.checkoutId ?? null, path] satisfies FileKeyParts)
 }
@@ -27,18 +26,12 @@ export function parseCheckoutFileKey(key: string): { readonly scope: CheckoutSco
 
 export type CheckoutFileRead = Exit.Exit<FileContent, unknown>
 
-/**
- * The last settled read of each file, whichever panel made it. A remounted file shows it until its own read settles,
- * and the file's edit session receives every read through it.
- */
+/** The last settled read of each file, from any panel: a remounted file shows it until its own read settles. */
 export const lastCheckoutFileReadAtom = Atom.family<string, Atom.Writable<CheckoutFileRead | null>>(() =>
   Atom.make<CheckoutFileRead | null>(null),
 )
 
-/**
- * One disk read per file; it rereads whenever its checkout (or every checkout) is refreshed, keeping the previous read
- * on screen meanwhile, and each settled read becomes the last.
- */
+/** Rereads whenever its checkout (or every checkout) is refreshed, keeping the previous read on screen meanwhile. */
 export const checkoutFileReadAtom = Atom.family((fileKey: string) => {
   const { scope, path } = parseCheckoutFileKey(fileKey)
   return windowRuntime.withReactivity([CHECKOUT_INSPECTION_KEY, checkoutInspectionKey(scope)])(

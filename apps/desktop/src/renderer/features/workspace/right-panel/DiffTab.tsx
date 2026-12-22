@@ -86,10 +86,7 @@ export interface DiffTabProps {
   readonly onReferencePath?: ((path: string) => void) | undefined
 }
 
-/**
- * Memoized with its heavy children: a panel or composer render that changes none of these props leaves the diff
- * alone, and the callbacks it hands down keep their identity so the code view and tree do not re-lay out.
- */
+/** Memoized: the callbacks it hands down must keep their identity, or the code view and the tree re-lay out. */
 export const DiffTab = memo(function DiffTab(props: DiffTabProps): React.JSX.Element {
   const scope = useMemo(
     () => ({
@@ -454,7 +451,6 @@ interface BaseRefPickerProps {
   readonly onSelect: (name: string | null) => void
 }
 
-/** Chooses the base branch for the Branch scope from local and remote branches. */
 function BaseRefPicker({ scope, current, onSelect }: BaseRefPickerProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const branches = useCheckoutBranches(scope, open)

@@ -49,7 +49,7 @@ export function useDraftPanelContext(projectId: ProjectId | null, enabled = true
   )
 }
 
-/** Browser resources retain their owner when an unsent draft becomes a Task. */
+/** Browser resources keep their owner when an unsent draft becomes a Task. */
 export function transferDraftPanelContext(target: DraftTerminalTarget, ownerKey: string, taskId: TaskId): void {
   writeMap(TASK_RESOURCES, { ...readMap(TASK_RESOURCES), [taskId]: ownerKey })
   writeMap(DRAFT_CONTEXTS, { ...readMap(DRAFT_CONTEXTS), [target.projectId ?? 'scratch']: crypto.randomUUID() })

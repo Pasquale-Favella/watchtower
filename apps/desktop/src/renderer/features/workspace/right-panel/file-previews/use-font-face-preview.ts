@@ -2,10 +2,6 @@ import { useEffect, useState } from 'react'
 
 import { settleWhileLive } from '../../settle-while-live.js'
 
-/**
- * Registers the font at `source` under a family name unique to this preview while it is shown,
- * and reports when the font cannot be decoded.
- */
 export function useFontFacePreview(source: string): { readonly family: string; readonly error: string | null } {
   const [family] = useState(() => `workspace-preview-${crypto.randomUUID()}`)
   const [error, setError] = useState<string | null>(null)

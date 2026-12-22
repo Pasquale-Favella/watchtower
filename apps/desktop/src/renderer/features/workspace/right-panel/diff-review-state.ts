@@ -138,7 +138,7 @@ export function shownDiffFiles(
   return files.filter(file => !hideTests || file.path === selectedPath || !isTestDiffPath(file.path))
 }
 
-/** Repeat the resolved comparison so a subsequent patch uses the list's base and commit. */
+/** Repeats the resolved comparison so a later patch uses the list's base and commit. */
 export function resolvedDiffSelector(
   source: Pick<DiffSource, 'id' | 'kind' | 'baseRef' | 'headRef'>,
   ignoreWhitespace: boolean,

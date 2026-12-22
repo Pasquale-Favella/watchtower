@@ -25,10 +25,8 @@ export class ServerConnectionError extends Schema.TaggedError<ServerConnectionEr
   path: Schema.String,
 }) {}
 
-/** How long the shell waits for one of its connections to open. */
 const OPEN_TIMEOUT_MS = 10_000
 
-/** Opens one authenticated WebSocket to the server and closes it with the scope. */
 const openSocket = (
   port: number,
   path: string,
@@ -57,13 +55,12 @@ const openSocket = (
 
 export interface ServerHostConnection {
   readonly client: ServerHostClient
-  /** Settles when either connection closes: the server went away. */
   readonly closed: Effect.Effect<undefined>
 }
 
 /**
- * Attaches the shell to a running server: a client of its host group, and the server of the native capabilities on
- * the second connection. Both close with the scope.
+ * Both connections close with the scope: the shell is a client of the server's host group and serves the native
+ * capabilities on the second one.
  */
 export const connectServerHost = Effect.fn('connectServerHost')(function* <R>(
   port: number,
@@ -72,7 +69,7 @@ export const connectServerHost = Effect.fn('connectServerHost')(function* <R>(
 ) {
   const rpcSocket = yield* openSocket(port, SERVER_RPC_PATH, token)
   const rpcPort = rpcMessagePortFromWebSocket(rpcSocket)
-  // The protocol lives in the caller's scope: providing it to `make` alone would close the port right after.
+  // Built in the caller's scope: providing it to `make` alone would close the port right after.
   const protocol = yield* Layer.build(clientProtocolLayer(rpcPort))
   const client = yield* RpcClient.make(ServerHostRpcGroup).pipe(Effect.provideContext(protocol))
 

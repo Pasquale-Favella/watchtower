@@ -12,7 +12,6 @@ import {
   makeKeyedRunCoordinator,
 } from '../src/application/execution/keyed-run-coordinator.js'
 
-/** A drain that reports each pass on `entered` and parks until the test releases it through `release`. */
 const gatedDrain = Effect.gen(function* () {
   const entered = yield* Queue.unbounded<string>()
   const release = yield* Queue.unbounded<string>()
@@ -62,7 +61,8 @@ describe('keyed run coordinator', () => {
   it.effect('does not lose a wake that lands while the last pass is finishing', () =>
     Effect.gen(function* () {
       const passes: number[] = []
-      // The wake lands from inside the pass, after its work: the worst case for a loop that checks then retires.
+      // The wake lands inside the pass after its work: the worst case for a loop that checks then
+      // retires.
       const coordinator: KeyedRunCoordinator<string> = yield* makeKeyedRunCoordinator<string, never, never>({
         drain: key =>
           Effect.gen(function* () {

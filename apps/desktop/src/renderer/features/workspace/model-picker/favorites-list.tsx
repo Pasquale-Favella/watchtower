@@ -9,11 +9,7 @@ import { cn } from '@/renderer/platform/lib/utils'
 import { type FavoriteModel, searchFavoriteModels } from './favorites.js'
 import { FavoriteStarButton, ModelSearchField } from './model-list-parts.js'
 
-/**
- * The Favorites view: the starred models of every agent in one searchable list. Each row names its model and carries
- * its agent's icon. Picking a row chooses that agent and model together. Keyboard: arrows move, Enter picks, Escape
- * closes, like the model list of one agent.
- */
+/** Picking a row chooses its agent and model together. */
 export function FavoritesList({
   inputRef,
   entries,
@@ -31,11 +27,10 @@ export function FavoritesList({
 }: {
   readonly inputRef: Ref<HTMLInputElement>
   readonly entries: readonly FavoriteModel[]
-  /** An agent with favourites is still being read. */
   readonly pending: boolean
   readonly query: string
   readonly onQueryChange: (query: string) => void
-  /** The row of the agent and model the Conversation uses now, when it is a favourite. */
+  /** What the Conversation uses now, when it is a favourite. */
   readonly checkedKey: string | null
   readonly highlightedKey: string | null
   readonly onHighlight: (key: string) => void

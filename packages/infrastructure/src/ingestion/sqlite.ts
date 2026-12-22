@@ -2,11 +2,6 @@ import { createRequire } from 'node:module'
 
 import * as Predicate from 'effect/Predicate'
 
-/// Thin SQLite read-only wrapper over Node's built-in `node:sqlite` module (stable in
-/// Node 24, experimental in Node 22 / 23). Replaces the earlier `better-sqlite3` binding
-/// so the dependency graph no longer pulls in the deprecated `prebuild-install` package
-/// (issue #75). Works across Cursor and OpenCode session DBs, both of which we only read.
-
 const requireForSqlite = createRequire(import.meta.url)
 
 type Row = Record<string, unknown>
@@ -31,22 +26,15 @@ let loadError: string | null = null
 
 const textDecoder = new TextDecoder('utf-8', { fatal: false })
 
-/// Safely decode a BLOB column (Uint8Array) to a UTF-8 string. Node's
-/// node:sqlite crashes with a V8 CHECK abort when a TEXT column contains
-/// invalid UTF-8 (common in Cursor chat blobs with truncated multi-byte
-/// chars). By selecting those columns as `CAST(... AS BLOB)` in SQL, we
-/// get a Uint8Array here and decode it in JS where bad bytes become the
-/// U+FFFD replacement character instead of aborting the process.
+// node:sqlite aborts the process when a TEXT column holds invalid UTF-8, common in Cursor chat blobs. Select such
+// columns as `CAST(... AS BLOB)` and decode them here.
 export function blobToText(value: Uint8Array | string | null | undefined): string {
   if (value == null) return ''
   if (typeof value === 'string') return value
   return textDecoder.decode(value)
 }
 
-/// Lazily imports `node:sqlite`. On Node 22/23 it emits an ExperimentalWarning the first
-/// time the module is loaded; we silence that specific warning once so dashboards aren't
-/// preceded by a scary stderr line every run. Any other warnings (including future
-/// non-SQLite ones) are left untouched.
+// Node 22 and 23 emit an ExperimentalWarning on first load; only that warning is silenced.
 function loadDriver(): boolean {
   if (loadAttempted) return DatabaseSync !== null
   loadAttempted = true
@@ -59,9 +47,6 @@ function loadDriver(): boolean {
     process.emit = origEmit
   }
 
-  // Node's `process.emit` signature is overloaded; we intercept the 'warning' channel
-  // only and proxy everything else through unchanged. The `any` cast avoids chasing the
-  // overload union which isn't worth its verbosity for a single-purpose shim.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- process.emit's overload union is not worth matching here; the any cast avoids chasing it.
   process.emit = function patchedEmit(this: NodeJS.Process, event: string, ...args: any[]): boolean {
     if (event === 'warning') {
@@ -135,7 +120,7 @@ export function openDatabase(path: string): SqliteDatabase {
   try {
     db.exec?.('PRAGMA busy_timeout = 1000')
   } catch {
-    // Best effort. Some Node sqlite builds may not expose exec on DatabaseSync.
+    // Best effort: some Node builds do not expose exec.
   }
 
   return {

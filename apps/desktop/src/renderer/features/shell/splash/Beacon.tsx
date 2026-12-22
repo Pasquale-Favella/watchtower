@@ -8,15 +8,11 @@ import { SourceNode } from '@/renderer/features/shell/splash/SourceNode'
 import { motionClass, motionEnabled } from '@/renderer/platform/lib/motion'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** The radar: guide rings, a rotating beam, slow outward pulses, the logo at
- * the center, and every detected source as a labelled node scattered inside
- * the ring. */
 export function Beacon({ providers, error }: { providers: SplashProviderProgress[]; error: boolean }) {
   const root = useRef<HTMLDivElement>(null)
   const beam = useRef<HTMLDivElement>(null)
 
-  // Idle on a failed scan: with `error` set, no loop starts and the previous
-  // run's tweens are reverted, leaving the radar at rest.
+  // With `error` set no loop starts and the previous run's tweens are reverted.
   useGSAP(
     () => {
       if (error || !motionEnabled()) return

@@ -25,69 +25,38 @@ import * as References from 'effect/References'
 import * as Tracer from 'effect/Tracer'
 
 /**
- * Main-owned Operational log (spec #126, ADR 0029).
- *
- * One JSON-lines file under `<userData>/logs`, owned exclusively by main, and
- * one mechanism to write it: Effect's own `Logger` / `Tracer` feeding a
- * hand-written append-and-rotate writer in this module. There is no third-party
- * logging dependency and no second sink — the writer below owns JSON framing,
- * ISO timestamps, the level ceiling, rotation, and the allowlist; Effect owns
- * levels, annotations, and spans.
- *
- * `sanitizeOperationalRecord` (`src/shared/logging.ts`) is the SECURITY
- * BOUNDARY and is unchanged: a minimal field allowlist drops everything else
- * before a byte reaches the file, so prompts, paths, and ledger facts cannot
- * get out (ADR 0012). It is deliberately the ONLY thing between a call site and
- * the disk — the `pino` redact list this module used to configure named only
- * keys the allowlist had already dropped (`prompt`, `token`, `headers`, `body`,
- * `fileContent`, …), so it was unreachable and nothing is loosened by its
- * removal. The db-worker thread (#128) and the ledger-MCP sidecar (#129)
- * forward allowlisted records to main over their existing channels (worker host
- * events, sidecar stderr); the sandboxed renderer (#130) forwards tripwire
- * notices over IPC. Main records everything through this module — nobody else
- * touches the file.
+ * `sanitizeOperationalRecord` is the security boundary: its field allowlist drops everything else before a byte
+ * reaches the file, so prompts, paths and ledger facts cannot get out (ADR 0012, ADR 0029). Only main writes this
+ * file; other processes forward their records to it.
  */
 
 export const OPERATIONAL_LOG_FILE = 'operational.log'
 const DEFAULT_ROLL_SIZE = '5m'
-/** `count` keeps this many rotated files BESIDE the active one, so 2 + active at
- * 5MB each is ~15MB total — the lower bound of the spec's fifteen-to-twenty
- * range and ADR 0029's ~5MB x3. Same number pino-roll's `limit.count` held. */
+/** Rotated files kept beside the active one: about 15 MB in total. */
 const DEFAULT_ROLL_COUNT = 2
-/** Rotated generation of the active file: `operational.log.1` is the newest,
- * `.2` the one before it, and anything beyond the quota is pruned on boot. */
+/** `operational.log.1` is the newest generation. */
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, match => `\\${match}`)
 
-/** Event name for an `Effect.log` that carries no `event` annotation — the
- * pre-existing name for "an Effect log with no opinion of its own". */
 const DEFAULT_LOG_EVENT = 'effect.log'
-/** Level order for the file-level ceiling (debug in dev, info in packaged). */
 const LEVEL_RANK: Readonly<Record<LogLevel, number>> = { debug: 10, info: 20, warn: 30, error: 40 }
 
 export interface OperationalLogOptions {
   logDir: string
   isPackaged: boolean
-  /** The active file's name; rotated generations append `.1`, `.2`. One per process sharing a directory: the
-   *  server writes `operational.log`, the desktop shell its own (ADR 0060). */
+  /**
+   * One per process sharing a directory: the server writes `operational.log`, the desktop shell its own (ADR 0060).
+   */
   fileName?: string
-  /** Where the development echo goes. The server keeps stdout for its launcher, so it echoes to stderr. */
+  /** The server keeps stdout for its launcher, so it echoes to stderr. */
   echoTo?: 'stdout' | 'stderr'
-  /** Test-only rotation overrides for the #131 quota test; production always
-   * uses the defaults above. */
+  /** Rotation overrides for tests only. */
   size?: string | number
   count?: number
 }
 
-/** Emitting context for every record (spec #126 record shape). Forwarders
- * stamp their own; main paths use the default. */
 export type { LogContext, LogLevel } from '@watchtower/shared/logging'
 
-/**
- * Size grammar, transcribed from the `pino-roll` `size` option it replaces
- * (`pino-roll/lib/utils.js:11`, `parseSize`) so the #131 quota test's
- * `size: '2k'` seam keeps its exact meaning: a bare number is MEGABYTES, and
- * only a `b` / `k` / `m` / `g` suffix picks the unit.
- */
+/** A bare number is megabytes; a `b`, `k`, `m` or `g` suffix picks another unit. */
 function parseRollSize(size: string | number): number {
   if (typeof size === 'number') return size * 1024 * 1024
   const match = /^([\d.]+)(\w?)$/.exec(size)
@@ -102,22 +71,8 @@ function rotationLimit(count: number | undefined): number {
 }
 
 /**
- * The whole file sink: an append-only JSON-lines file with a size ceiling and a
- * fixed number of rotated generations beside it. This is the single writer every
- * path in `src/platform/electron/main` reaches — the `Logger` below, the `Tracer` below, and the
- * Promise-seam callers that have no fiber to yield into. It is called
- * imperatively in that last case rather than through a second API: there is one
- * function, not one function plus a wrapper.
- *
- * Writes are synchronous and unbuffered, exactly as the previous
- * `pino` + `sonic-boom` (`sync: true`) pair was, because a reader polls the
- * file while the app is still running (`e2e/operational-log.spec.ts`) and a
- * buffered writer would show a stale file. `writeSync` appends whole lines, so
- * a record is either fully in the file or not in it at all — which is what
- * keeps every surviving line parseable across a rotation.
- *
- * NEVER THROWS, including before `initOperationalLog` has run (the `active`
- * guard on the caller), inside a fiber finalizer, and when the disk is unhappy.
+ * Synchronous and unbuffered because readers poll the file while the app runs. `writeSync` appends whole lines, so
+ * every line stays parseable across a rotation. Never throws, even in a fiber finalizer or when the disk fails.
  */
 class OperationalLogWriter {
   private readonly dir: string
@@ -125,8 +80,6 @@ class OperationalLogWriter {
   private readonly maxBytes: number
   private readonly keep: number
   private readonly minRank: number
-  /** Dev-only console echo: the one thing `pino-pretty` was doing, reduced to
-   * the transform it actually performed (colourise off, one line per record). */
   private readonly echo: NodeJS.WriteStream | null
   private readonly fileName: string
   private readonly rotatedPattern: RegExp
@@ -156,16 +109,14 @@ class OperationalLogWriter {
       const line = `${JSON.stringify(record)}\n`
       const bytes = Buffer.byteLength(line)
       if (this.fd === null) this.reopen()
-      // Checked BEFORE the append, so the active file never overshoots its
-      // ceiling by more than the record that triggers the roll (and never
-      // overshoots at all when the ceiling is larger than one record).
+      // Checked before the append, so the active file overshoots its ceiling only when a single record is larger.
       if (this.fd === null) return
       if (this.bytes > 0 && this.bytes + bytes > this.maxBytes) this.rotate()
       writeSync(this.fd, line)
       this.bytes += bytes
       this.echo?.write(`[${time.slice(11, 23)}] ${level.toUpperCase()}: ${line}`)
     } catch {
-      /* a log must never break its caller, whatever the disk is doing */
+      /* A log must never break its caller. */
     }
   }
 
@@ -174,13 +125,12 @@ class OperationalLogWriter {
     try {
       closeSync(this.fd)
     } catch {
-      /* best effort */
+      /* Best effort. */
     }
     this.fd = null
   }
 
-  /** Appends to the active file and adopts its current size, so a re-init in a
-   * process that already wrote records does not restart the ceiling at zero. */
+  /** Adopts the current size, so a re-init does not restart the ceiling at zero. */
   private reopen(): void {
     const fd = openSync(this.file, 'a')
     this.fd = fd
@@ -191,14 +141,7 @@ class OperationalLogWriter {
     }
   }
 
-  /**
-   * Shifts every generation down one slot and prunes past the quota.
-   *
-   * The descriptor is closed first because Windows refuses to rename an open
-   * file; the next `write` reopens it. Every step is best-effort: a wedged
-   * rename costs a file, never a record, and the next rotation retries the
-   * whole shift.
-   */
+  /** The descriptor is closed first because Windows refuses to rename an open file; the next `write` reopens it. */
   private rotate(): void {
     this.close()
     this.bytes = 0
@@ -211,13 +154,11 @@ class OperationalLogWriter {
       }
       this.prune()
     } catch {
-      /* rotation is best-effort */
+      /* Best effort: a failed rename costs a file, never a record. */
     }
   }
 
-  /** Drops every generation past the quota. Run on boot and after each roll, so
-   * a quota smaller than a previous run's cannot leave the directory growing
-   * forever. */
+  /** Also runs on boot, so a quota smaller than a previous run's cannot leave old generations behind. */
   private prune(): void {
     for (const entry of readdirSync(this.dir)) {
       const match = this.rotatedPattern.exec(entry)
@@ -227,14 +168,10 @@ class OperationalLogWriter {
 }
 
 let active: OperationalLogWriter | null = null
-/** The writer `closeOperationalLog` retired, kept so a record written after the quit closed the log still lands. */
+/** Kept so a record written after `closeOperationalLog` still lands. */
 let retired: OperationalLogWriter | null = null
 
-/**
- * Opens (or re-opens) the Operational log. `async` because its callers await
- * it at boot; it never rejects — an unopenable log dir leaves logging inert
- * (`active` stays `null`, records are dropped) rather than failing a boot.
- */
+/** Never rejects: an unopenable directory leaves logging inert rather than failing the boot. */
 export async function initOperationalLog(opts: OperationalLogOptions): Promise<void> {
   const previous = active
   active = null
@@ -242,20 +179,16 @@ export async function initOperationalLog(opts: OperationalLogOptions): Promise<v
   try {
     previous?.close()
   } catch {
-    /* best effort */
+    /* Best effort. */
   }
   try {
     active = new OperationalLogWriter(opts)
   } catch {
-    /* logging must never break boot */
+    /* Logging must never break boot. */
   }
 }
 
-/**
- * The one writer call. `void` and never throwing — see the class doc — so the
- * Promise seams in `index.ts` / `agents/ipc.ts` and the `readline` listener in
- * `sidecar.ts` can call it directly instead of manufacturing a runtime.
- */
+/** Never throws, so callers without a runtime can call it directly. */
 export function logOperationalEvent(
   level: LogLevel,
   event: string,
@@ -269,7 +202,6 @@ export function logOperationalEvent(
 
 export const logCodeFor = errorCodeFor
 
-/** Never-throwing emit shared by the record helpers below. */
 function emitSafe(
   level: LogLevel,
   event: string,
@@ -279,16 +211,15 @@ function emitSafe(
   try {
     logOperationalEvent(level, event, fields, context)
   } catch {
-    /* logging must never break callers */
+    /* Logging must never break callers. */
   }
 }
 
-/** Never-throwing IPC failure record: operation name + code only. */
+/** Records the operation name and code only, never the message. */
 export function logIpcError(op: string, err: unknown): void {
   emitSafe('error', 'ipc.error', { op, code: logCodeFor(err) })
 }
 
-/** Never-throwing generic record for boot paths and forwarders. */
 export function safeLogOperationalEvent(
   level: LogLevel,
   event: string,
@@ -305,14 +236,13 @@ export function closeOperationalLog(): void {
   try {
     previous?.close()
   } catch {
-    /* best effort */
+    /* Best effort. */
   }
 }
 
 /**
- * Writes one record even after `closeOperationalLog`: the quit closes the log before Electron exits, and the exit
- * watchdog reports after that. A closed log reopens its file for this one line and closes it again, so no descriptor
- * stays open. Never throws.
+ * The exit watchdog reports after the quit closed the log. The file is reopened for this one line and closed again.
+ * Never throws.
  */
 export function logOperationalEventAfterClose(
   level: LogLevel,
@@ -327,25 +257,14 @@ export function logOperationalEventAfterClose(
 }
 
 /**
- * Injectable sink seam (Wave 2, issue #148 §4.4 + §5.4). The live layer
- * delegates to the writer above; tests substitute a fake via `layerWithSink`.
- *
- * This is NOT the logging API domain code uses — `Effect.log*` +
- * `Effect.annotateLogs` is (A12, replacing the `emitOperationalRecord` free
- * export this used to also provide). The service stays because it is a
- * substitutable dependency of the worker composition root and of the counter
- * seams that read it (`pipeline/scan.ts`, `agents/snapshot.ts`,
- * `pipeline/fetch-utils.ts`), and it adds no network exporter: OTLP would
- * duplicate truth, rotation, and the redaction audit and contradict the
- * local-first promise in ADR 0012.
+ * Domain code logs with `Effect.log*` and `Effect.annotateLogs`, not with this service. No network exporter: the
+ * app is local-first (ADR 0012).
  */
-
 export interface OperationalLogSink {
   emit(level: LogLevel, event: string, fields: Record<string, unknown>, context: LogContext): void
 }
 
-/** Native metric names also identify their sanitized operational records.
- * Records carry deltas, preserving the existing append-only log contract. */
+/** Metric names also name their log records, which carry deltas. */
 export const SCAN_DURATION_COUNTER = 'scan.duration' as const
 export const FETCH_TIMEOUT_COUNTER = 'fetch.timeout' as const
 export const PROBE_OUTCOME_COUNTER = 'probe.outcome' as const
@@ -368,7 +287,7 @@ function makeOperationalLogImpl(sink: OperationalLogSink, defaultContext: LogCon
       try {
         sink.emit(level, event, fields, context)
       } catch {
-        /* logging must never break callers */
+        /* Logging must never break callers. */
       }
     })
 
@@ -398,15 +317,9 @@ function makeOperationalLogImpl(sink: OperationalLogSink, defaultContext: LogCon
   return { log, incrementCounter, recordGauge }
 }
 
-/** The live impl, built once and handed out by `OperationalLog.layer`. */
 const liveSink: OperationalLogSink = { emit: liveEmit }
 const liveOperationalLog = makeOperationalLogImpl(liveSink)
 
-/**
- * Main-owned operational log as an Effect service (`HttpFetch.layer` /
- * Wave-1 `HarnessProbe` shape). The live layer delegates to the writer; tests
- * substitute a fake via `layerWithSink`.
- */
 export class OperationalLog extends Context.Service<
   OperationalLog,
   {
@@ -435,7 +348,6 @@ export class OperationalLog extends Context.Service<
 
 export type OperationalLogService = OperationalLog['Service']
 
-/** Each isolate runtime owns metric state; records still use the sole log sink. */
 export const OperationalLogMetricLayer = Layer.sync(Metric.MetricRegistry, () => new Map())
 
 function mapEffectLogLevel(level: EffectLogLevel.LogLevel): LogLevel | null {
@@ -480,11 +392,7 @@ function renderEffectMessage(message: unknown): string {
   }
 }
 
-/** Fiber log annotations, read the supported way: `Effect.annotateLogs` stores
- * its bag in the `CurrentLogAnnotations` reference (`References.d.ts:180`) and
- * the fiber's own `getRef` reads it without touching the caller's `R`
- * (`Effect.d.ts:18149`). Best-effort — an unreadable fiber costs the
- * annotations, never the record. */
+/** An unreadable fiber costs the annotations, never the record. */
 function currentLogAnnotations(fiber: {
   getRef(reference: typeof References.CurrentLogAnnotations): unknown
 }): Record<string, unknown> {
@@ -492,7 +400,7 @@ function currentLogAnnotations(fiber: {
     const annotations = fiber.getRef(References.CurrentLogAnnotations)
     if (annotations && typeof annotations === 'object') return annotations as Record<string, unknown>
   } catch {
-    /* annotations are best-effort */
+    /* Annotations are best effort. */
   }
   return {}
 }
@@ -502,35 +410,9 @@ function annotationString(value: unknown): string | undefined {
 }
 
 /**
- * THE `Effect.log*` PATH: the one `Logger` that turns a runtime log event into
- * an Operational-log record.
- *
- * How fields reach it — `Effect.log` has no field bag (`Logger.Options` is
- * `{ message, logLevel, cause, fiber, date }`), so a call site spells its record
- * as an annotation:
- *
- * ```ts
- * yield* Effect.logError('sidecar.error').pipe(
- *   Effect.annotateLogs({ event: 'sidecar.error', context: 'sidecar', op: 'ledger-mcp-spawn', code: 'ENOENT' }),
- * )
- * ```
- *
- * `event` and `context` are not Effect concepts either, so they ride the same
- * bag and are pulled out here BEFORE sanitizing — they are the record's own two
- * columns, not annotation fields. Everything else in the bag passes through
- * `sanitizeOperationalRecord`, so an unvetted annotation is dropped exactly as
- * an unvetted positional argument would be; call sites must still never log
- * prompts, paths, or ledger facts.
- *
- * The rendered message is filed as `label` (capped at 200 chars by the
- * sanitizer) only when it carries prose BEYOND the event name, because an
- * operational record logs its own event name as its message — filing that too
- * would add a `label` field no record had before. An annotation `label` still
- * wins over the message, and a non-empty cause still files its `code` through
- * `errorCodeFor` (never the message). Spans are NOT this logger's business —
- * they are the `Tracer` half's (`OperationalLogTracerLayer` below), because a
- * span end is a different write at a different point in a fiber's life. Never
- * throws, including without `initOperationalLog`.
+ * `Effect.log` has no field bag, so a call site passes its record as annotations; `event` and `context` are pulled
+ * out as the record's own columns and the rest goes through the sanitizer. The message is filed as `label` only
+ * when it says more than the event name. A cause files only its code, never its message.
  */
 export function makeOperationalLogLogger(
   sink: OperationalLogSink = liveSink,
@@ -554,25 +436,23 @@ export function makeOperationalLogLogger(
           fields['code'] = errorCodeFor(Cause.squash(options.cause))
         }
       } catch {
-        /* cause code is best-effort */
+        /* The cause code is best effort. */
       }
-      // `sanitizeOperationalRecord` is the validator for `context`: an
-      // unrecognised annotation falls back to `main` there, exactly as it does
-      // for the forwarder seams that stamp their own.
+      // The sanitizer falls back to `main` for an unrecognised context.
       const context = (annotationString(annotations['context']) ?? defaultContext) as LogContext
       sink.emit(level, event, fields, context)
     } catch {
-      /* logging must never break callers, including inside fibers */
+      /* Logging must never break callers, including inside fibers. */
     }
   })
 }
 
 export const OperationalLogLogger = makeOperationalLogLogger()
 
-/** Installs `OperationalLogLogger`, replacing the default loggers so Effect
- * logs land only in the operational file (no console duplication). Lowers the
- * Effect minimum to `Debug` so debug records reach the sink in dev; the writer
- * stays the file-level enforcement point (info in packaged, debug in dev). */
+/**
+ * Replaces the default loggers, so nothing is duplicated on the console. The minimum is `Debug` because the writer
+ * enforces the file level.
+ */
 export const OperationalLogLoggerLayer = EffectLogger.layer([OperationalLogLogger]).pipe(
   Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, 'Debug')),
 )
@@ -584,26 +464,11 @@ export function operationalLogLoggerLayerWithSink(sink: OperationalLogSink, cont
 }
 
 /**
- * `Tracer` half of the bridge (A7). `OperationalLogLogger` above is the
- * `Effect.log` half; without a `Tracer` the reference resolves to
- * `Tracer.nativeTracer`, which builds a `NativeSpan` and drops it — so every
- * `Effect.fn('…')` in `src/platform/electron/main` was paying for a span nobody could read. This
- * is the missing half: one `debug` record per application/repository span END, carrying the name,
- * duration, kind and trace/span identity.
- *
- * Same writer, same rotation, same allowlist as the logger: records go through
- * `safeLogOperationalEvent`, so `sanitizeOperationalRecord` is the enforcement
- * point and span attributes — Effect-internal annotations, never vetted ledger
- * facts — are dropped unless they name an allowlisted key, exactly as at an
- * `Effect.log` call site. Never throws, including before
- * `initOperationalLog` and inside a fiber finalizer. It files at `debug`; the
- * writer drops `debug` in packaged builds.
+ * Without a `Tracer`, Effect builds native spans and drops them. Each span end files one `debug` record, which
+ * packaged builds drop; attributes pass through the sanitizer's allowlist.
  */
 export const SPAN_EVENT = 'effect.span' as const
 
-/** Effect's span clocks are bigint nanoseconds; the record carries
- * milliseconds at three decimals (microsecond precision), so a `debug` line
- * stays readable in a JSON-lines file. */
 const NANOS_PER_MS = 1_000_000
 const MS_DECIMALS = 3
 
@@ -628,8 +493,7 @@ class OperationalLogSpan extends Tracer.NativeSpan {
   }
 
   override end(endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
-    // Keep repository/application spans; per-statement SQL spans are too granular
-    // for the bounded operational log. Parent spans retain timing and failures.
+    // Per-statement SQL spans are too granular for the bounded log; parent spans retain timing and failures.
     if (this.name !== 'sql.execute' && !this.attributes.has('effect.sql.method')) emitSpanEnd(this, endTime, exit)
     super.end(endTime, exit)
   }
@@ -638,10 +502,7 @@ class OperationalLogSpan extends Tracer.NativeSpan {
 function emitSpanEnd(span: OperationalLogSpan, endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
   try {
     const fields: Record<string, unknown> = {}
-    // Attributes ride the same unvetted bag as the logger's log annotations —
-    // the sanitizer decides, not this loop. The span's own identity is written
-    // AFTER them so an attribute can never overwrite the name, ids or duration
-    // of the record it rides on.
+    // Attributes go first so they can never overwrite the span's own name, ids or duration.
     for (const [key, value] of span.attributes) fields[key] = value
     fields['op'] = span.name
     fields['kind'] = span.kind
@@ -650,35 +511,24 @@ function emitSpanEnd(span: OperationalLogSpan, endTime: bigint, exit: Exit.Exit<
     fields['spanId'] = span.spanId
     const parent = Option.getOrUndefined(span.parent)
     if (parent) fields['parentSpanId'] = parent.spanId
-    // The failure channel carries user and ledger data, so an `Exit` is NEVER
-    // rendered: a failed span files the same `errorCodeFor` slug the Logger
-    // files, and nothing else — no message, no squashed value. Guarded on its
-    // own so an unreadable exit costs the `code`, never the whole record.
+    // The failure channel carries user and ledger data, so an `Exit` is never rendered: only its error code is
+    // filed.
     try {
       if (Exit.isFailure(exit)) fields['code'] = errorCodeFor(Cause.squash(exit.cause))
     } catch {
-      /* cause code is best-effort */
+      /* The cause code is best effort. */
     }
     span.sink.emit('debug', SPAN_EVENT, fields, span.logContext)
   } catch {
-    /* tracing must never break callers, including inside fibers */
+    /* Tracing must never break callers, including inside fibers. */
   }
 }
 
-/** The writer-backed `Tracer` for one emitting isolate. `context` is the
- * `LogContext` its records are stamped with: `'worker'` for the db-worker
- * runtime, `'main'` for the main isolate. */
 export const makeOperationalLogTracer = (context: LogContext, sink: OperationalLogSink = liveSink): Tracer.Tracer =>
   Tracer.make({
     span: options => new OperationalLogSpan(options, context, sink),
   })
 
-/**
- * Installs the operational tracer as the `Tracer.Tracer` reference — the tracing
- * twin of `OperationalLogLoggerLayer`, and like it a Reference rather than a
- * `Context.Service`, so it adds nothing to `R` and the graph stays exactly the
- * services it declares. Install it in BOTH runtimes: worker-only would leave
- * the main isolate's spans dangling and merely relocate the problem.
- */
+/** Install it in both the main and worker runtimes, or the spans of the other one are lost. */
 export const OperationalLogTracerLayer = (context: LogContext, sink: OperationalLogSink = liveSink) =>
   Layer.succeed(Tracer.Tracer, makeOperationalLogTracer(context, sink))

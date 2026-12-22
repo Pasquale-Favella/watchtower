@@ -30,7 +30,6 @@ export function sanitizeOutput(line: string): string {
   return text.trim()
 }
 
-/** Keep the newest UTF-8 bytes without splitting a code point. */
 export function capTail(text: string, limit = HARNESS_UPDATE_OUTPUT_LIMIT): string {
   const bytes = Buffer.from(text)
   if (bytes.length <= limit) return text

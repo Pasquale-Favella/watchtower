@@ -40,7 +40,7 @@ function setup(compare: (scope: OverviewScope, pair?: ComparePair) => Promise<Co
     Effect.flatMap(client, service => service('compare:view', pair === undefined ? { scope } : { scope, pair })),
   )
   const atoms = createCompareAtoms(query)
-  // What useCompareStore does: mount the request, hand it to the slot, pin the slot.
+  // Mirrors what useCompareStore does.
   registry.mount(atoms.compareRequestAtom)
   const select = () => registry.set(atoms.compareSlot.requestAtom, registry.get(atoms.compareRequestAtom))
   atoms.compareSlot.pin(registry)

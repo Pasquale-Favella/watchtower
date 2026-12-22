@@ -7,7 +7,7 @@ type RequestResponseHistoryItem = WorkspaceResult<'workspace:listRequestResponse
 
 export type ResponseDeliveryState = 'pending' | 'accepted' | 'failed' | 'uncertain'
 
-/** Names the kind of work that an approval would authorize when the driver supplied it. */
+/** Names the work an approval would authorize, when the driver supplied it. */
 export function requestLabel(request: AgentRequest): string {
   if (request.kind === 'question') return request.questions.length > 1 ? 'Questions' : 'Question'
 

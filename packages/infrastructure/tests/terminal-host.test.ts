@@ -138,7 +138,7 @@ function run<A, E>(
   )
 }
 
-/** Attaches and returns the first frame plus a pull for later frames; the subscriber is registered once the first frame arrives. */
+/** The subscriber is registered once the first frame arrives. */
 type FramePull = Effect.Effect<ReadonlyArray<TerminalFrame>, TerminalHostError | Cause.Done>
 
 const attachPull = (host: TerminalHost['Service'], taskId: TaskId, terminalId: TerminalId) =>

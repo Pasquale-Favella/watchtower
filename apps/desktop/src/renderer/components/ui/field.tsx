@@ -86,7 +86,7 @@ function FieldContent({ className, ...props }: React.ComponentProps<'div'>) {
   )
 }
 
-/** The field's label. Pass `htmlFor` with the control's id, or nest the control inside it. */
+/** Pass `htmlFor` with the control's id, or nest the control inside it. */
 function FieldLabel({ className, ...props }: React.ComponentProps<'label'>) {
   return (
     <label

@@ -1,4 +1,4 @@
-/** Elapsed time for folded Runs and the live ticker: `850 ms`, `4.2s`, `1m 2s`, `1h 2m 3s`. */
+/** `850 ms`, `4.2s`, `1m 2s`, `1h 2m 3s`. */
 export function formatRunDuration(milliseconds: number): string {
   const ms = Math.max(0, Math.round(milliseconds))
   if (ms < 1000) return `${ms} ms`
@@ -12,7 +12,6 @@ export function formatRunDuration(milliseconds: number): string {
   return `${seconds}s`
 }
 
-/** Milliseconds between two durable timestamps, or null when either is missing or unparseable. */
 export function elapsedBetween(start: string | null, end: string | null): number | null {
   if (!start || !end) return null
   const from = Date.parse(start)

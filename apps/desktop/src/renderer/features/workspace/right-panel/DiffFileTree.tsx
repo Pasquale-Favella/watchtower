@@ -18,7 +18,6 @@ interface Props {
   readonly onReferencePath?: ((path: string) => void) | undefined
 }
 
-/** Memoized: the parent passes stable callbacks, so it re-renders only when the files or the selection change. */
 export const DiffFileTree = memo(function DiffFileTree(props: Props): React.JSX.Element {
   const theme = useCodeTheme()
   const { model, presentation } = useDiffFileTree(props.files, props.selectedPath, props.onSelectFile)

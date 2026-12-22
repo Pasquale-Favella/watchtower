@@ -35,10 +35,8 @@ export type ApiUsage = {
     web_fetch_requests?: number
   }
   speed?: 'standard' | 'fast'
-  // Claude Code advisor tool (/advisor): per-turn sub-usage records. A record
-  // with type 'advisor_message' carries the advisor model's own tokens and is
-  // NOT included in the top-level totals above; type 'message' records mirror
-  // the main model and are already covered by the top-level totals.
+  // Claude Code advisor sub-usage. `advisor_message` records are the advisor model's own tokens,
+  // not included in the totals above; `message` records mirror the main model and already are.
   iterations?: ApiUsageIteration[]
 }
 
@@ -90,29 +88,20 @@ export type ParsedTurn = {
   assistantCalls: ParsedApiCall[]
   timestamp: string
   sessionId: string
-  // Claude Code: the git branch active for this turn (top-level `gitBranch` on
-  // the turn's entries). Captured for cost-per-branch reporting; deduped at the
-  // cache boundary (stored per-turn only when it changes). Optional; Claude only.
+  // Claude only. The cache stores it per turn only when it changes.
   gitBranch?: string
-  // GitHub PR URLs referenced during this turn, sorted and deduplicated. Claude
-  // supplies native `pr-link` entries; every provider can contribute explicit
-  // URLs from its saved user message, and correlated external sessions seed the
-  // field deterministically. Drives turn-level PR spend attribution.
+  // Sorted and unique. From Claude's `pr-link` entries, URLs in the user message, or correlated
+  // sessions.
   prRefs?: string[]
-  // Claude Code: the `tool_use` ids of the `Agent`/`Task` subagent spawns emitted
-  // in this turn. A spawned sidechain session is folded back into the turn that
-  // launched it by matching its resolved spawn id against these. Absent when the
-  // turn spawned no subagent. Optional; Claude only.
+  // Claude only. `tool_use` ids of the turn's Agent/Task spawns, used to fold subagents into this
+  // turn.
   spawnToolUseIds?: string[]
 }
 
 export type ParsedApiCall = {
   provider: string
   model: string
-  /** Raw model id as recorded by the provider, before any `model_alias`
-   * rewrite. Present only when an alias merged this call into `model`
-   * (query-time aggregation seam); absent otherwise. Lets the Models audit
-   * lens and provenance affordances recover raw identity after the merge. */
+  /** Model id as the provider recorded it; present only when an alias changed `model`. */
   rawModel?: string
   usage: TokenUsage
   costUSD: number
@@ -128,35 +117,25 @@ export type ParsedApiCall = {
   deduplicationKey: string
   cacheCreationOneHourTokens?: number
   toolSequence?: ToolCall[][]
-  /// Claude Code: `tool_use` ids of the `Agent`/`Task` subagent-spawn blocks in
-  /// this call's assistant message. Transient (built at parse time, aggregated
-  /// into the turn's `spawnToolUseIds`); never cached per-call.
+  // Claude only. Parse-time value aggregated into the turn's `spawnToolUseIds`; never cached per
+  // call.
   spawnToolUseIds?: string[]
-  /// When set, `costUSD` is the actual local call (forced to 0) and
-  /// `savingsUSD` is the counterfactual cost the same tokens would have
-  /// incurred against `savingsBaselineModel`. Set by the savings
-  /// normalization step in `src/parser.ts`.
+  // When set, `costUSD` is 0 (local model) and this is what the same tokens would cost on
+  // `savingsBaselineModel`.
   savingsUSD?: number
   savingsBaselineModel?: string
   isLocalSavings?: boolean
-  /// True when this call's `costUSD` is priced from estimated token counts or
-  /// otherwise synthesized by the provider (e.g. Warp/Kiro/Cursor derive tokens
-  /// from content length). Carried from `ParsedProviderCall.costIsEstimated`
-  /// across the parser/cache boundary. Aggregates roll the estimated portion up
-  /// as `estimatedCostUSD`; it is display/metadata only and never changes totals.
+  // The cost comes from estimated token counts (Warp, Kiro and Cursor derive tokens from content
+  // length). Display only; never changes totals.
   isEstimated?: boolean
-  /// Lines added/removed by this call's edits, counted from tool-result diffs
-  /// (Claude: `toolUseResult.structuredPatch`). Numbers only, never patch text;
-  /// omitted when zero. Rich-session-capture (capture-only; no report yet).
+  // Line counts from tool-result diffs, never patch text; omitted when zero.
   locAdded?: number
   locRemoved?: number
-  /// True only when at least one of this call's tool results was interrupted or
-  /// had its edit modified by the user (Claude `toolUseResult.interrupted` /
-  /// `userModified`). Omitted when false.
+  // From Claude `toolUseResult.interrupted` / `userModified`; omitted when false.
   interrupted?: boolean
   userModified?: boolean
-  /// Count of this call's tool results flagged `is_error` (Claude tool_result
-  /// blocks). Bash stderr alone is NOT counted (warnings go there). Omitted at 0.
+  // Tool results flagged `is_error`; stderr alone is not counted because warnings go there. Omitted
+  // at 0.
   toolErrors?: number
   editFailed?: number
 }
@@ -201,64 +180,38 @@ export type SessionSummary = {
   isSidechain?: boolean
   sessionId: string
   project: string
-  /// Canonical grouping key for the uniform project identity (#102): the
-  /// normalized canonical checkout path, or `orphan:<provider>` when no
-  /// directory is known. Grouping sites key on this (falling back to the
-  /// legacy `project` label) so one checkout is one project everywhere.
-  /// Optional so summaries assembled before the derivation ran keep compiling.
+  // Canonical checkout path, or `orphan:<provider>` when no directory is known. Group by this so
+  // one checkout is one project.
   projectKey?: string
-  /// The canonical checkout path behind `projectKey`, original case for
-  /// display. Absent for orphan-bucket sessions, which keep their legacy
-  /// label as the row display.
+  // Original-case path behind `projectKey`; absent for orphan sessions.
   projectPath?: string
-  /// Exact working directory recorded by the provider before git-worktree
-  /// canonicalization. Used to correlate sessions from different AI tools that
-  /// worked in the same checkout. Never synthesized from timestamps.
+  // As recorded by the provider, before git-worktree canonicalization. Correlates sessions of
+  // different tools in one checkout.
   workingDirectory?: string
-  /// How this session became associated with its PR links. Native transcript
-  /// links are strongest; the other sources are deterministic cross-provider
-  /// correlations performed after all saved sessions have been parsed.
+  // Transcript links are the strongest; the others are deterministic correlations made after all
+  // sessions are parsed.
   prAttributionSource?: 'transcript' | 'explicit-reference' | 'working-directory' | 'launcher-prompt'
   source?: SessionSourceMetadata
-  // Claude Code only: agent type of a subagent transcript session
-  // (`workflow-subagent`, `Explore`, `general-purpose`, …); undefined for
-  // ordinary sessions. Drives the Claude-scoped agent-type breakdown.
+  // Claude only: type of a subagent session (`Explore`, `general-purpose`, ...).
   agentType?: string
-  /// Claude Code only: for a sidechain (subagent) transcript, the id of the
-  /// session that spawned it (the transcript's internal `sessionId`, which is the
-  /// parent, cross-checked against the owning directory). Lets by-PR attribution
-  /// fold this session's spend into the parent turn that launched it. Undefined
-  /// for ordinary (non-sidechain) sessions.
+  // Claude only: id of the session that spawned this subagent.
   parentSessionId?: string
-  /// Claude Code only: the subagent id of a sidechain transcript (its filename
-  /// basename with the `agent-` prefix stripped), matching the parent's
-  /// `agentSpawnLinks` keys. Undefined for ordinary sessions.
+  // Claude only: transcript filename without the `agent-` prefix, matching `agentSpawnLinks` keys.
   agentId?: string
-  /// Claude Code only: on a PARENT session, maps each spawned subagent's id to the
-  /// `tool_use` id of the `Agent`/`Task` block that launched it (from the spawn's
-  /// `toolUseResult.agentId`). Combined with `spawnPrSets` it resolves a child to
-  /// the PR the launching turn was working on. Absent when the session spawned no
-  /// subagent that recorded a result.
+  // Claude only, on the parent: subagent id to the `tool_use` id that launched it.
   agentSpawnLinks?: Record<string, string>
-  /// Claude Code only: on a PARENT session, maps each spawn `tool_use` id to the PR
-  /// set active at the turn that emitted it, computed from the FULL (pre-date-slice)
-  /// turn list. This lets a subagent fold into the right PR even when its launching
-  /// turn falls outside the report's range. Empty array = spawn had no active PR
-  /// (the child is then unattributed). Absent when the session spawned no subagent.
+  // Claude only, on the parent: spawn `tool_use` id to the PRs active at that turn, computed before
+  // date slicing so a child folds correctly when its launching turn is out of range. Empty means no
+  // active PR.
   spawnPrSets?: Record<string, string[]>
-  /// Claude Code only: on a PARENT session, the agent ids whose spawn result named
-  /// them (so we KNOW they were spawned here) but whose exact launching `tool_use`
-  /// id could not be paired (an ambiguous multi-result record). Such a child that
-  /// then lands just after the parent's last turn is folded to that turn within a
-  /// grace window rather than lost. Absent when no pairing was ambiguous.
+  // Claude only, on the parent: subagents known to be spawned here whose launching `tool_use` id
+  // could not be paired.
   ambiguousSpawnAgentIds?: string[]
   firstTimestamp: string
   lastTimestamp: string
   totalCostUSD: number
   totalSavingsUSD: number
-  /// Portion of `totalCostUSD` contributed by calls whose price is estimated
-  /// (see `ParsedApiCall.isEstimated`). Optional so SessionSummary fixtures and
-  /// producers predating the field keep compiling; the parser always sets it.
+  // Part of `totalCostUSD` priced from estimated tokens.
   totalEstimatedCostUSD?: number
   totalInputTokens: number
   totalOutputTokens: number
@@ -267,27 +220,14 @@ export type SessionSummary = {
   totalCacheWriteTokens: number
   apiCalls: number
   turns: ClassifiedTurn[]
-  /// GitHub PR URLs captured or deterministically correlated for this session
-  /// (session-level, deduplicated). Absent when none were observed.
   prLinks?: string[]
-  /// The PR set active at the start of the in-range turn slice: the refs of the
-  /// last turn BEFORE the report's range start that referenced any PR. Captured
-  /// pre-filter (like `everHadBranch`) so per-turn PR attribution can carry a
-  /// reference made before the window into its later, in-range, ref-less turns.
-  /// Absent when no PR was referenced before the range (or no range filter).
+  // Refs of the last PR-referencing turn before the range start, so that PR still owns later
+  // ref-less turns.
   prRefsAtRangeStart?: string[]
-  /// Human session title captured from the transcript (last ai-title entry).
-  /// Absent when the transcript never produced one.
   title?: string
-  /// watchtower: URL del remote git `origin` della source che ha prodotto la
-  /// sessione (ledger_source.repo_url). Assente se non-git / senza remote.
   repoUrl?: string
-  /// True when the session observed a git branch on ANY turn of its FULL
-  /// (pre-date-filter) transcript. Set before turns are sliced to a range so the
-  /// by-branch report can still tell a branch-bearing Claude session (whose
-  /// in-range turns may all predate its first branch → the `null` bucket) apart
-  /// from a provider that never captures branches (→ contributes nothing).
-  /// Claude only; absent otherwise.
+  // Computed before date slicing, so the by-branch report can tell a session whose in-range turns
+  // have no branch from a provider that never records one. Claude only.
   everHadBranch?: boolean
   modelBreakdown: Record<
     string,
@@ -312,11 +252,8 @@ export type SessionSummary = {
     { turns: number; costUSD: number; savingsUSD: number; editTurns: number; oneShotTurns: number }
   >
   subagentBreakdown: Record<string, { calls: number; costUSD: number; savingsUSD: number }>
-  // Observed MCP tools available in this session, captured from
-  // `attachment.deferred_tools_delta.addedNames` entries. Union across all
-  // turns. Each name is a fully-qualified `mcp__<server>__<tool>` identifier.
-  // Built-in tools (Bash, Edit, etc.) are filtered out. Provider-agnostic field;
-  // currently populated only by the Claude parser.
+  // MCP tools seen in the session, as `mcp__<server>__<tool>`; built-in tools are excluded. Claude
+  // only.
   mcpInventory?: string[]
 }
 
@@ -326,26 +263,15 @@ export type ProjectSummary = {
   sessions: SessionSummary[]
   totalCostUSD: number
   totalSavingsUSD: number
-  /// Portion of `totalCostUSD` priced from estimated tokens (see
-  /// `SessionSummary.totalEstimatedCostUSD`). Optional for the same reason.
+  // Part of `totalCostUSD` priced from estimated tokens.
   totalEstimatedCostUSD?: number
   totalApiCalls: number
-  // Portion of `totalCostUSD` served through a subscription-backed proxy
-  // (config `proxyPaths`). `totalCostUSD` is left at the full API rate (the
-  // billable / would-be figure); this is the subscription-covered amount, so
-  // net out-of-pocket for the project is `totalCostUSD - totalProxiedCostUSD`.
-  // 0 when the project is not under a configured proxy path.
+  // Part of `totalCostUSD` covered by a subscription proxy (`proxyPaths`). `totalCostUSD` keeps the
+  // full API rate, so out-of-pocket is the difference.
   totalProxiedCostUSD: number
-  /// Claude Code only: PR-linked parent sessions whose OWN turns all fell outside
-  /// the report range but which spawned an in-range subagent. Kept ONLY as fold
-  /// anchors for by-PR subagent attribution; they carry no in-range spend and are
-  /// deliberately NOT in `sessions`, so they never touch session counts, averages,
-  /// or any other per-session report. Consumed only by the by-PR resolver. Absent
-  /// when none.
+  // Claude only: PR-linked parents with no in-range turns but an in-range subagent. Used only to
+  // fold subagents by PR; keep them out of `sessions` or they skew counts and averages.
   subagentAnchors?: SessionSummary[]
-  /// watchtower: URL del remote git `origin` del progetto, recuperato con
-  /// `git remote get-url origin` sul `projectPath`. Assente se il path non è
-  /// un repo git, se il comando fallisce o se non c'è remote configurato.
   repoUrl?: string
 }
 

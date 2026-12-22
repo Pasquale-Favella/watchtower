@@ -56,10 +56,12 @@ const workspaceRpcErrorCodeSchema = Schema.Literals([
   'scratch-inside-git',
 ])
 export type WorkspaceRpcErrorCode = typeof workspaceRpcErrorCodeSchema.Type
-/** `git-initialization-conflict` carries the store's own fixed message; every other code has exactly one. */
+/**
+ * `git-initialization-conflict` carries the store's own message; every other code has exactly one.
+ */
 export type WorkspaceRpcFixedMessageCode = Exclude<WorkspaceRpcErrorCode, 'git-initialization-conflict'>
 
-/** The fixed message for each failure code. Paths, causes and native error text never cross this boundary. */
+/** Paths, causes and native error text must never cross this boundary. */
 export const workspaceRpcMessages = {
   unavailable: 'Workspace is unavailable.',
   'database-damaged': Store.WORKSPACE_DATABASE_DAMAGED,
@@ -87,12 +89,10 @@ export class WorkspaceRpcError extends Schema.TaggedError<WorkspaceRpcError>()('
   code: workspaceRpcErrorCodeSchema,
   message: Schema.Literals([...Object.values(workspaceRpcMessages), ...Store.gitInitializationConflictMessages]),
 }) {
-  /** The error for a code, with its fixed message. */
   static of(code: WorkspaceRpcFixedMessageCode): WorkspaceRpcError {
     return new WorkspaceRpcError({ code, message: workspaceRpcMessages[code] })
   }
 
-  /** A Git initialization admission conflict, carrying which of the store's fixed messages applies. */
   static gitInitializationConflict(
     message: (typeof Store.gitInitializationConflictMessages)[number],
   ): WorkspaceRpcError {
@@ -105,15 +105,16 @@ export const workspaceStatusSchema = Schema.Struct({
   state: Schema.Literals(['not-started', 'opening', 'ready', 'replacing', 'unavailable', 'stopped']),
   ownerEpoch: Schema.NullOr(Store.workerEpochSchema),
   highWatermark: Store.workspaceEventPageSchema.fields.highWatermark,
-  /** Present while the store cannot open because its file is damaged: the file to move aside or restore. */
+  /** Set while the store cannot open because its file is damaged. */
   damaged: Schema.optional(damagedDatabaseSchema),
-  /** Outbox entries given up since the app started; each also has a `workspace.outbox.dead` Operational log record. */
+  /** Given up since the app started. */
   deadOutboxEntries: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 })
 
-/** Snapshot pages share one throughSequence; Events pages advance to later fixed watermarks.
- * Persist the last applied event sequence, then resubscribe after it on disconnect/overflow.
- * Payload summaries retain the store's payloadRef; resolve them before treating content as complete.
+/**
+ * Snapshot pages share one throughSequence; Events pages advance. After a disconnect or overflow,
+ * resubscribe from the last applied sequence. Payload summaries carry a payloadRef: resolve it
+ * before treating content as complete.
  */
 export const workspaceEventFrameSchema = Schema.Struct({
   protocolVersion: Schema.Literal(WORKSPACE_RPC_PROTOCOL_VERSION),
@@ -142,18 +143,15 @@ export const workspaceStartRunRequestSchema = Schema.Struct({
 })
 
 const error = WorkspaceRpcError
-/** Project setup reports its own fixed-message codes so the user learns which step failed. */
 const setupError = Schema.Union([
   WorkspaceRpcError,
   ProjectSetupError.check(Schema.makeFilter(error => error.message === PROJECT_SETUP_MESSAGES[error.code])),
 ])
-/** Command IDs bind durable client intent, not regenerated server timestamps/epochs/Run IDs.
- * Start/respond/steer/enqueue/promote return the original store receipt on replay.
- * Registration/task creation return durable receipts. Registration reuses an active repository's
- * original Project/main checkout without renaming or relocating it; reused is independent of replayed.
- * A different canonical main path for the same repository conflicts instead of silently relocating it.
- * Interrupt is a no-op while already pending; a failed native interrupt may be retried.
- * Cancellation reports removed for both cancelled and already removed/promoted entries; it never stops a promoted Run.
+/**
+ * Command ids bind the client's intent, not server timestamps, epochs or Run ids: a replay returns
+ * the original receipt. Registering a known repository returns its Project (`reused`) and never
+ * relocates it: another main path conflicts. Interrupt is a no-op while pending and may be retried
+ * after a failure. Cancelling a queue entry never stops a promoted Run.
  */
 export const WorkspaceRpcGroup = RpcGroup.make(
   Rpc.make('workspace:importAttachment', {
@@ -250,7 +248,7 @@ export const WorkspaceRpcGroup = RpcGroup.make(
   Rpc.make('workspace:inspectConnection', {
     payload: Schema.Struct({
       connectionId: Connections.workspaceConnectionSchema.fields.connectionId,
-      /** Inspect again instead of reading the result shared since startup. */
+      /** Inspects again instead of returning the result shared since startup. */
       refresh: Schema.optional(Schema.Boolean),
     }),
     success: Connections.workspaceConnectionInspectionSchema,
@@ -305,7 +303,7 @@ export const WorkspaceRpcGroup = RpcGroup.make(
     success: Checkout.checkoutBranchesSchema,
     error,
   }),
-  /** Runs `git switch` in the checkout. Git refuses when uncommitted changes conflict or the branch is in use. */
+  /** Git refuses when uncommitted changes conflict or the branch is in use. */
   Rpc.make('workspace:switchBranch', {
     payload: Schema.Struct({
       commandId,
@@ -316,7 +314,6 @@ export const WorkspaceRpcGroup = RpcGroup.make(
     success: Checkout.checkoutBranchesSchema,
     error,
   }),
-  /** Creates an isolated worktree on a new branch from the base branch and registers it as a checkout. Replays. */
   Rpc.make('workspace:createWorktree', {
     payload: Schema.Struct({
       commandId,
@@ -473,7 +470,6 @@ export const WorkspaceRpcGroup = RpcGroup.make(
   }),
 )
 
-/** Coach operations routed to the Workspace writer. */
 export const workspaceCoachWorkerRpcs = [
   Rpc.make('workspace-worker:listActiveCoachRuns', {
     payload: Schema.Struct({ taskId: taskIdSchema }),

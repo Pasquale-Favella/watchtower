@@ -5,17 +5,14 @@ import { RpcClientError } from 'effect/rpc/RpcClientError'
 import { runIsolatedCommand } from '@/renderer/platform/atoms/rpc-command'
 import type { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 
-/** What a Harness setup command resolves with; it never rejects on an RPC failure. */
+/** Never rejects on an RPC failure. */
 export type HarnessCommandResult<A> =
   { readonly ok: true; readonly value: A } | { readonly ok: false; readonly message: string }
 
 const failureMessage = (error: { readonly message: string } | RpcClientError): string =>
   error instanceof RpcClientError ? 'Application connection unavailable. Reconnecting.' : error.message
 
-/**
- * Runs one Harness setup RPC on its own atom (`runIsolatedCommand`), so concurrent independent commands each
- * resolve with their own result, then calls `onSuccess` (typically to refresh a query).
- */
+/** Isolated per call, so concurrent commands each resolve with their own result. */
 export function runHarnessCommand<P, A, E extends { readonly message: string }>(
   registry: AtomRegistry.AtomRegistry,
   client: typeof ApplicationClient,

@@ -43,7 +43,7 @@ export function CoachSkillsView(): React.JSX.Element {
     <section className="flex min-h-0 w-full flex-1 flex-col overflow-hidden" aria-label="Coach & Skills">
       {activeChat ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" inert={discarding}>
-          {/* The section title lives in the top bar, so an active chat only carries a quiet New chat action. */}
+          {/* The section title lives in the top bar. */}
           <div className="flex shrink-0 justify-end px-3 pt-2">
             <Button
               type="button"

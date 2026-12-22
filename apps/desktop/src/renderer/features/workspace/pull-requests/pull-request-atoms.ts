@@ -16,7 +16,7 @@ type RuntimeServices = typeof runtime extends Atom.AtomRuntime<infer R, unknown>
 
 export type PullRequestReadAtom<A> = Atom.Atom<AsyncResult.AsyncResult<A, unknown>>
 
-/** One read per request, keyed by the request's JSON; it rereads whenever its checkout's pull requests refresh. */
+/** Keyed by the request's JSON; rereads whenever its checkout's pull requests refresh. */
 function pullRequestReads<Request extends Parameters<typeof pullRequestsKey>[0], A, E>(
   read: (request: Request) => Effect.Effect<A, E, RuntimeServices>,
 ): (key: string) => PullRequestReadAtom<A> {

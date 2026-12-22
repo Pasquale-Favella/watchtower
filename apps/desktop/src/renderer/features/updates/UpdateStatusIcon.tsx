@@ -6,7 +6,6 @@ import { cn } from '@/renderer/platform/lib/utils'
 const RING_RADIUS = 14
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
 
-/** The Update button's glyph: spinner while checking, a dot for an available update, a ring while downloading. */
 export function UpdateStatusIcon({
   icon,
   progress,

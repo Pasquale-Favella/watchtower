@@ -27,13 +27,6 @@ export type {
   WasteAction,
 } from '@watchtower/shared/schemas/optimize'
 
-/** Query-time Optimize diagnostics. Quantities describe observations or explicit
- * models; a pattern alone does not establish avoidable spend. */
-
-// ============================================================================
-// Token-estimation + threshold constants
-// ============================================================================
-
 const AVG_TOKENS_PER_READ = 600
 const TOKENS_PER_MCP_TOOL = 400
 const TOOLS_PER_MCP_SERVER = 5
@@ -158,10 +151,6 @@ const OPTIMIZE_TEXT_CAP = 500
 const READ_TOOL_NAMES = new Set(['Read', 'Grep', 'Glob', 'FileReadTool', 'GrepTool', 'GlobTool'])
 const EDIT_TOOL_NAMES = new Set(['Edit', 'FileEditTool', 'NotebookEdit'])
 
-// ============================================================================
-// Types
-// ============================================================================
-
 interface WasteFinding extends Pick<OptimizeFinding, 'id' | 'title' | 'explanation' | 'fix'> {
   impact: Impact
   trend?: Trend | null
@@ -170,9 +159,6 @@ interface WasteFinding extends Pick<OptimizeFinding, 'id' | 'title' | 'explanati
   quantity?: OptimizeFinding['quantity']
 }
 
-/** Flattened tool-call view of the scoped sessions: each `toolSequence` step
- * with its normalized file path and a recency flag (flattened from the
- * ledger's toolSequence, not a JSONL scan). */
 type ScanStep = {
   name: string
   filePath?: string
@@ -183,8 +169,7 @@ type ScanStep = {
   recent: boolean
 }
 
-/** Per-call cache-creation event (version is empty
- * because the ledger does not persist the Claude Code version). */
+/** `version` is always empty: the ledger does not store the Claude Code version. */
 type ApiCallMeta = {
   cacheCreationTokens: number
   version: string
@@ -219,10 +204,6 @@ type CapabilityReliabilityAccumulator = CapabilityRef & {
   projects: Set<string>
   retryTurnSavings: Map<string, number>
 }
-
-// ============================================================================
-// Shared helpers
-// ============================================================================
 
 export function formatTokens(n: number): string {
   if (!Number.isFinite(n)) return '?'
@@ -272,10 +253,6 @@ function isFirstPartyBaseUrl(value: string): boolean {
 function stepSessionKey(step: ScanStep): string {
   return step.sessionKey ?? `${step.sourceId ?? step.project}:${step.sessionId}`
 }
-
-// ============================================================================
-// Scan-data collection (a store walk over the ledger, not a JSONL scan)
-// ============================================================================
 
 type ScanData = {
   steps: ScanStep[]
@@ -329,10 +306,6 @@ function collectScanData(projects: ProjectSummary[], recentCutoffMs: number): Sc
 
   return { steps, cacheEvents, userMessages, subagentTypes, skills }
 }
-
-// ============================================================================
-// Read detectors
-// ============================================================================
 
 export function detectJunkReads(steps: ScanStep[], dateRange?: DateRange, now = new Date()): WasteFinding | null {
   const dirCounts = new Map<string, number>()
@@ -525,10 +498,6 @@ export function detectLowReadEditRatio(steps: ScanStep[]): WasteFinding | null {
   }
 }
 
-// ============================================================================
-// Cache-warmup detector
-// ============================================================================
-
 const CACHE_BASELINE_QUANTILE = 0.25
 const CACHE_BLOAT_MULTIPLIER = 1.4
 
@@ -561,8 +530,6 @@ export function detectCacheBloat(
   const trend = sessionTrend(recentBloated, totalBloated, dateRange, recentCalls.length > 0, now)
   if (trend === 'resolved') return null
 
-  // The desktop report does not persist the Claude Code version per call, so
-  // the "Version X averages..." note is intentionally not emitted.
   const excess = median - baseline
   const tokensSaved = excess * apiCalls.length
 
@@ -584,10 +551,6 @@ export function detectCacheBloat(
     trend,
   }
 }
-
-// ============================================================================
-// MCP coverage + profile detectors
-// ============================================================================
 
 export function aggregateMcpCoverage(projects: ProjectSummary[]): McpServerCoverage[] {
   type ServerAcc = {
@@ -1042,10 +1005,6 @@ export function detectMcpProfileAdvisor(
   }
 }
 
-// ============================================================================
-// Capability-reliability detector
-// ============================================================================
-
 function capabilityKey(ref: CapabilityRef): string {
   return `${ref.kind}:${ref.name}`
 }
@@ -1301,10 +1260,6 @@ export function detectCapabilityReliability(projects: ProjectSummary[]): WasteFi
   }
 }
 
-// ============================================================================
-// MCP deferral-gap detectors (detection only, no apply plans ÔÇö ADR 0008)
-// ============================================================================
-
 function observedMcpServers(steps: ScanStep[]): Set<string> {
   const servers = new Set<string>()
   for (const step of steps) {
@@ -1426,9 +1381,7 @@ export function detectMcpAlwaysLoadHygiene(
   const pinned = [...configured.values()].filter(e => e.alwaysLoadPaths.length > 0)
   if (pinned.length === 0) return null
 
-  // The desktop report does not persist the Claude Code version per call, so
-  // the "every version predates alwaysLoad support" gate is skipped: a pin is
-  // assumed supported, matching the optimistic reading.
+  // The ledger does not store the Claude Code version, so a pin is assumed supported.
   const totalSessions = projects.reduce((s, p) => s + p.sessions.length, 0)
   if (totalSessions === 0) return null
 
@@ -1536,10 +1489,6 @@ export function detectMcpDeferThreshold(projects: ProjectSummary[], setup: Optim
   }
 }
 
-// ============================================================================
-// Ghost-agent/skill/command detectors
-// ============================================================================
-
 export function detectGhostAgents(subagentTypes: Iterable<string>, defined: string[]): WasteFinding | null {
   if (defined.length === 0) return null
 
@@ -1640,10 +1589,6 @@ export function detectGhostCommands(userMessages: string[], defined: string[]): 
     },
   }
 }
-
-// ============================================================================
-// Low-worth / context-bloat / session-outlier detectors
-// ============================================================================
 
 function sessionTokenTotal(session: SessionSummary): number {
   return (
@@ -2004,10 +1949,6 @@ function findYoungProjectFirstSessionIds(projects: ProjectSummary[]): Set<string
   return firstSessionIds
 }
 
-// ============================================================================
-// Scoring
-// ============================================================================
-
 const HEALTH_WEIGHTS: Record<Impact, number> = {
   high: HEALTH_WEIGHT_HIGH,
   medium: HEALTH_WEIGHT_MEDIUM,
@@ -2075,10 +2016,6 @@ function sessionTrend(
   })
 }
 
-// ============================================================================
-// Scope + main entry point
-// ============================================================================
-
 export type { DateRange }
 export { scopeDateRange }
 
@@ -2094,8 +2031,7 @@ function isHumanSession(session: SessionSummary): boolean {
   return !session.isSidechain && !session.parentSessionId
 }
 
-/** A nonzero cache counter establishes that the transcript captures caching.
- * All-zero counters cannot distinguish missing instrumentation from no caching. */
+/** All-zero counters cannot tell missing instrumentation from no caching. */
 export function detectLowCacheReuse(projects: ProjectSummary[]): WasteFinding | null {
   const affected: SessionSummary[] = []
   let calls = 0
@@ -2174,8 +2110,6 @@ const CURRENT_CONFIG_FINDING_IDS = new Set<OptimizeFinding['id']>([
   'unused-commands',
 ])
 
-/** All financial totals are observed scoped costs. Potential savings remain
- * unknown until a supported counterfactual and disjoint allocation exist. */
 export function calculateOptimizePayload(
   projects: ProjectSummary[],
   scope: OverviewScope,
@@ -2243,8 +2177,8 @@ export function calculateOptimizePayload(
   }
 
   findings.sort((a, b) => urgencyScore(b) - urgencyScore(a))
-  // Inventories establish setup observability. Current filesystem configuration
-  // alone cannot establish the historical setup of selected sessions.
+  // Current configuration files cannot prove what past sessions had set up, so only recorded
+  // inventories count.
   const health =
     setupObservedSessions.length >= MCP_COVERAGE_MIN_SESSIONS &&
     setupObservedSessions.length >= claudeSessions.length / 2

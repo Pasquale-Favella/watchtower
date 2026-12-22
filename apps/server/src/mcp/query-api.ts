@@ -10,7 +10,6 @@ import type { DbWorkerCall, DbWorkerResult } from '../workers/rpc-operations.js'
 
 export type { LedgerMcpCallsInput } from '@watchtower/core/analytics/projections/ledger-mcp-calculation'
 
-/** Read-only Promise boundary for MCP handlers. */
 export interface LedgerMcpQueries {
   scope(scope: OverviewScope, signal?: AbortSignal): Promise<LedgerMcpScopeResult>
   overview(scope: OverviewScope, signal?: AbortSignal): Promise<OverviewPayload>
@@ -20,15 +19,13 @@ export interface LedgerMcpQueries {
   calls(input: LedgerMcpCallsInput, signal?: AbortSignal): Promise<LedgerMcpCall[]>
 }
 
-/** The typed db-worker reads the adapter needs. Electron supplies `DbWorkerClient`; a standalone query fixture can
- * supply `call` alone. */
 export type LedgerMcpWorker = Pick<DbWorkerClient, 'call'> & Partial<Pick<DbWorkerClient, 'callRead'>>
 
 type LedgerMcpReadTag =
   'ledger-mcp:scope' | 'overview:query' | 'sessions:view' | 'models:view' | 'skills:view' | 'ledger-mcp:calls'
 
 export function createLedgerMcpQueries(worker: LedgerMcpWorker): LedgerMcpQueries {
-  // The worker's typed RPC transport validates these results before returning them.
+  // Already validated by the worker's typed transport.
   async function read<Tag extends LedgerMcpReadTag>(
     call: DbWorkerCall<Tag>,
     signal?: AbortSignal,

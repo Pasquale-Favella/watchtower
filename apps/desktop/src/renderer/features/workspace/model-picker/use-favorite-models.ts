@@ -14,7 +14,7 @@ import { useHarnessSettingsView } from './harness-preferences-hooks.js'
 
 const SEPARATOR = '\x00'
 
-/** The inspection of every listed connection, read together. Each is the one the rail already shares for the session. */
+/** The same inspections the rail already shares for the session. */
 const inspectionsAtom = Atom.family((key: string) =>
   Atom.readable(get =>
     key === ''
@@ -25,11 +25,7 @@ const inspectionsAtom = Atom.family((key: string) =>
   ),
 )
 
-/**
- * The favourite models of every connection for the picker's Favorites view. The active connection reads its merged
- * catalog (parent-held session facts included), every other one its shared inspection. Favourites live in the Harness
- * Settings, per Harness Instance, so a star in the picker or in Settings > Providers shows here at once.
- */
+/** The active connection uses its merged catalog (session facts included), every other one its shared inspection. */
 export function useFavoriteModels(input: {
   readonly connections: readonly WorkspaceConnection[]
   readonly activeConnectionId: string

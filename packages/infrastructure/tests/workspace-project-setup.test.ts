@@ -148,7 +148,6 @@ describe('ProjectProvisionerLive with real Git', () => {
     const destination = join(root, 'clones', 'copy')
     await provisioner(liveProvisioner(), service => service.clone({ _tag: 'git', remoteUrl: remote }, destination))
     expect(git(destination, 'log', '--format=%s')).toBe('Initial')
-    // A repeated command finds its own clone; another repository at the destination is refused.
     await provisioner(liveProvisioner(), service => service.clone({ _tag: 'git', remoteUrl: remote }, destination))
     const other = join(root, 'clones', 'other')
     mkdirSync(other)

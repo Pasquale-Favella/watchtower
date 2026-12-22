@@ -53,7 +53,7 @@ type ProcessRequirements = Scope.Scope | ChildProcessSpawner.ChildProcessSpawner
 
 export interface HarnessAuthOptions {
   readonly userData: string
-  /** Stops this instance's native sessions and excludes new ones until the effect finishes. */
+  /** Excludes new sessions until the effect finishes. */
   readonly withInstanceStopped?: <A, E, R>(
     instanceId: string,
     effect: Effect.Effect<A, E, R>,
@@ -134,7 +134,10 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
         ((instanceId, effect) => activity.stopSessions(instanceId).pipe(Effect.andThen(effect)))
       const states = new Map<string, HarnessAuthState>()
       const flows = new Map<string, Flow>()
-      /** Methods a registry agent advertised, keyed by the runtime key of the instance that advertised them. */
+      /**
+       * Methods a registry agent advertised, keyed by instance ID and valid only for the runtime key that
+       * advertised them.
+       */
       const discovered = new Map<string, { runtimeKey: string; methods: readonly RegistryAuthMethod[] }>()
       const discoveredMethods = (instanceId: string, configured: HarnessLauncherInput['instance']) => {
         const cached = discovered.get(instanceId)
@@ -266,7 +269,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
             }
           }
           if (configured.driver !== 'acp-registry') return existing
-          // A state read never starts the agent: its methods are known once a sign-in has started it.
+          // A state read never starts the agent: its methods are known only after a sign-in has started it.
           return { ...existing, methods: (discoveredMethods(id, configured) ?? []).map(registryMethod) }
         }),
         start: Effect.fn('HarnessAuth.start')(function* ({ instanceId, methodId }) {

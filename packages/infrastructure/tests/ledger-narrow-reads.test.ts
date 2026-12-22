@@ -1,32 +1,6 @@
 /**
- * Purpose-shaped ledger reads: the narrow read is correct, and the wire did not
- * move.
- *
- * The claim under test is NOT "the narrow read is faster" (that is
- * `scripts/measure-query-path.cjs`'s job) and NOT "the SQL still works"
- * (`tests/ledger.test.ts` already locks that through the facade). The claim is
- * narrower and falsifiable:
- *
- *  1. **The narrow read is exactly the kept set.** `LedgerQueries.getCallFacts`
- *     returns 29 of `getCalls`'s 38 columns, and the nine it drops are absent
- *     from the row — asserted by key set, and made non-vacuous by asserting the
- *     WIDE read still carries all nine with the values port-in wrote.
- *  2. **Dropped fields have explicit consumers.** The consumer inventory is
- *     scanned on disk. Optimize can consume its optional focused diagnostics;
- *     the default snapshot still excludes those fields. A sibling test checks
- *     the scanner against a probe containing dropped fields.
- *  3. **A consumer needing a dropped field still gets it.** `getCalls` is the
- *     fallback and the measurement baseline; it is unchanged, and
- *     `tests/ledger.test.ts:209` independently pins `callKey` on it.
- *  4. **The wire is byte-identical.** Three Section payloads and the seam's own
- *     `SessionSummary[]` are compared against literals captured from THIS tree
- *     before `getCallFacts` existed. `queryScope`'s `calls` legitimately change
- *     shape — that is the slice — so they are asserted as "the wide row minus
- *     exactly the nine dropped keys" instead, which is a stronger statement
- *     than a literal.
- *
- * The dedicated test TypeScript config checks the fixtures and casts. No
- * `process.env` is mutated anywhere in this file.
+ * The narrow read must return exactly the kept columns, and the payloads built from it must equal the frozen
+ * literals below.
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -59,7 +33,6 @@ import type { EngineRuntime, EngineServices } from '../src/runtime/engine-runtim
 import { buildFixtureCachedFile, buildFixtureCachedTurn, FIXTURE_SOURCE_PATH } from './fixtures/cached-file.js'
 import { openLedgerFixture, viewInputs } from './fixtures/ledger-runtime.js'
 
-/** The nine `ledger_call` columns `getCallFacts` does not select. */
 const DROPPED_CALL_FIELDS = [
   'callKey',
   'projectPath',
@@ -72,7 +45,6 @@ const DROPPED_CALL_FIELDS = [
   'editFailed',
 ] as const
 
-/** The twenty-nine it does. */
 const KEPT_CALL_FIELDS = [
   'sourceId',
   'sessionId',
@@ -107,9 +79,10 @@ const KEPT_CALL_FIELDS = [
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The files that consume the `queryScope` seam's rows. A dropped column any of
- *  them read would make the narrow read wrong, so the whole consumer set is
- *  scanned rather than the handful this slice edited. */
+/**
+ * Every file that consumes the `queryScope` rows: a dropped column read by any of them would make the narrow read
+ * wrong.
+ */
 const CONSUMER_FILES = [
   '../core/src/analytics/projections/aggregate-calculation.ts',
   '../core/src/analytics/projections/views-calculation.ts',
@@ -141,8 +114,7 @@ const RANGE = {
   end: new Date('2026-08-01T00:00:00.000Z'),
 }
 
-/** A fixture that populates every column the narrow read drops, so "the narrow
- *  read does not return them" is a statement about rows that HAVE them. */
+/** Populates every column the narrow read drops, so their absence is meaningful. */
 function richFixture() {
   const file = buildFixtureCachedFile()
   const call = file.turns[0]!.calls[0]!
@@ -179,10 +151,6 @@ function portRich(runtime: EngineRuntime): void {
   )
 }
 
-/** The narrow read through the REAL port — repository, SqlClient, node:sqlite
- *  and the row schema — over the fixture runtime's writer connection, not
- *  through a hand-made array (the same native runtime used by
- *  `tests/ledger-repository-ports.test.ts`). */
 function readCallFacts(runtime: EngineRuntime): Promise<LedgerCallFactsRow[]> {
   return runtime.runPromise(Effect.flatMap(LedgerQueries, queries => queries.getCallFacts()))
 }
@@ -203,7 +171,7 @@ function sessionDetail(runtime: EngineRuntime, sessionId: string) {
   )
 }
 
-/** Independent pre-slice detail oracle, rebuilt from the native decoded ports. */
+/** Independent oracle, rebuilt from the decoded ports. */
 function legacySessionDetail(runtime: EngineRuntime, sessionId: string) {
   const { catalogue, proxyPaths } = viewInputs({ period: 'lifetime' })
   const snapshot = runtime.runSync(
@@ -321,8 +289,7 @@ describe("the purpose-shaped call read selects exactly the aggregation seam's co
     const wide = readCalls(runtime)
     const first = wide.find(call => call.callIndex === 0)!
     expect(wide.length).toBeGreaterThan(0)
-    // 38 columns, machine-checked rather than remembered: the split's whole
-    // claim is "29 of 38", and a silent DDL change would move this number.
+    // Pins the column count, so a silent DDL change is caught.
     expect(Object.keys(first).length).toBe(38)
     expect(first.callKey).toBe('call-1')
     expect(first.projectPath).toBe('/call/level/path')
@@ -357,11 +324,10 @@ describe("the purpose-shaped call read selects exactly the aggregation seam's co
 })
 
 describe('dropped columns require explicit focused consumers', () => {
-  /** Every `RECEIVER.field` occurrence of a dropped name, as `file:receiver`.
-   *  Pinning the inventory rather than asserting "no hits" is what makes this a
-   *  proof: `projectPath` and `agentType` DO appear in the consumer set, always
-   *  on a session / project / summary row, and a future call-row read would
-   *  show up here as a receiver that is not in the expected list. */
+  /**
+   * Returns every read of a dropped name as `file:receiver`. `projectPath` and `agentType` do appear, always on a
+   * session, project or summary row; a call-row read would show up as an unexpected receiver.
+   */
   function droppedFieldReceivers(): Record<string, string[]> {
     const found: Record<string, string[]> = {}
     for (const field of DROPPED_CALL_FIELDS) {
@@ -429,8 +395,6 @@ describe('dropped columns require explicit focused consumers', () => {
     const { runtime } = openLedgerFixture()
     portRich(runtime)
 
-    // The fixture gives every dropped column a non-default value, and the wide
-    // read returns all nine of them...
     const wide = readCalls(runtime)
     expect(wide[0]!.projectPath).toBe('/call/level/path')
     expect(wide[0]!.locAdded).toBe(12)
@@ -438,8 +402,7 @@ describe('dropped columns require explicit focused consumers', () => {
     expect(wide[0]!.toolErrors).toBe(2)
     expect(wide[0]!.editFailed).toBe(1)
 
-    // ...while nothing the consumers see carries the one value that could only
-    // have come from a dropped column. If any of them read one, this trips.
+    // Carries the one value that could only have come from a dropped column.
     const downstream = JSON.stringify([
       buildSessionSummariesFromSnapshotResult(snapshotFor(runtime), { range: RANGE }).summaries,
       await runWorkerQuery(runtime, queryDashboardViews(viewInputs({ period: 'lifetime' }))),
@@ -491,9 +454,6 @@ describe('the wire is unchanged: payloads deep-equal their pre-slice shape', () 
     expect(scope.sessions).toEqual(SCOPE_SESSIONS)
     expect(scope.turns).toEqual(SCOPE_TURNS)
 
-    // The call rows are the slice's subject, so they are pinned to the wide
-    // read MINUS the declared drop set: every kept value identical, every
-    // dropped key gone, and the two query-time fields the seam adds unchanged.
     const wide = readCalls(runtime)
     expect(scope.calls).toHaveLength(wide.length)
     for (const [index, call] of scope.calls.entries()) {
@@ -506,12 +466,7 @@ describe('the wire is unchanged: payloads deep-equal their pre-slice shape', () 
   })
 })
 
-// ── Pre-slice shapes ────────────────────────────────────────────────────────
-// Captured from this tree BEFORE `getCallFacts` existed, by running the same
-// builders against `richFixture()` and serialising the result. If a narrowing
-// ever moved the wire, one of these stops matching — which is the property this
-// slice is accountable for.
-
+// Frozen: captured from the wide read. Do not regenerate it from current code.
 const SESSION_DETAIL: unknown = {
   sessionId: 'sess-0',
   project: 'demo-project',

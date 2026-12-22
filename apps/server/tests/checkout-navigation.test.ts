@@ -57,7 +57,6 @@ function native(): CheckoutNavigationNative & {
   }
 }
 
-/** Installed editors that record each open instead of starting a process. */
 function editors(installed: readonly ExternalEditor[] = [{ id: 'cursor', label: 'Cursor', icon: 'cursor' }]) {
   const opened: Array<{ readonly editor: ExternalEditorId; readonly target: ExternalEditorTarget }> = []
   const layer = Layer.succeed(

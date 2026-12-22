@@ -58,7 +58,6 @@ export interface TerminalHostOptions {
   readonly maxPerTask?: number
 }
 
-/** Resolved when the current process exits or the session closes. */
 type ExitSignal = Deferred.Deferred<undefined>
 
 interface Subscriber {
@@ -76,12 +75,12 @@ interface Session {
   exitCode: number | null
   cols: number
   rows: number
-  /** Last event number emitted to subscribers. Every output, exit and restart event advances it. */
+  /** Last event number emitted. Every output, exit and restart event advances it. */
   sequence: number
-  /** Output received from the pty but not yet emitted; small chunks are merged until the flush. */
+  /** Not yet emitted; small chunks are merged until the flush. */
   pending: string
   flushTimer: ReturnType<typeof setTimeout> | undefined
-  /** Identifies the current process so late events from a replaced process are ignored. */
+  /** Lets late events from a replaced process be ignored. */
   generation: number
   pty: PtyProcess | undefined
   exitSignal: ExitSignal
@@ -105,10 +104,7 @@ const defaultDirectoryExists = (directory: string): Effect.Effect<boolean> =>
 
 const defaultKillTree = (pid: number): Effect.Effect<unknown> => killProcessTree(pid)
 
-/**
- * Process-wide terminal sessions. Mutations run one at a time; output reaches each attached
- * subscriber through a bounded queue, and a subscriber that falls behind is failed, not buffered.
- */
+/** Mutations run one at a time. A subscriber that falls behind its bounded queue is failed, not buffered. */
 export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(function* (
   options: TerminalHostOptions = {},
 ) {
@@ -208,7 +204,7 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
     Deferred.doneUnsafe(session.exitSignal, Effect.succeed(undefined))
   }
 
-  /** Spawns the shell synchronously, so no pty event can interleave with the state change. */
+  /** Synchronous, so no pty event can interleave with the state change. */
   const startProcess = (session: Session, cwd: string, cols: number, rows: number, restarted: boolean): void => {
     const env = environment()
     const shell = resolveTerminalShell({ platform, env, isExecutable })
@@ -231,7 +227,7 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
     publish(session, { _tag: 'restarted', sequence: session.sequence, cols, rows })
   }
 
-  /** Starts the session's shell. A failure keeps its cause for the server and is logged once, as a code only. */
+  /** Logged as a code only. */
   const spawnShell = (session: Session, request: TerminalSpawnRequest, op: 'open' | 'restart') =>
     Effect.try({
       try: () => startProcess(session, request.cwd, request.cols, request.rows, op === 'restart'),
@@ -248,7 +244,7 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
       ),
     )
 
-  /** Synchronously removes the session from service and ends its streams. Returns the process still to stop. */
+  /** Synchronous. Returns the process the caller must still stop. */
   const detach = (session: Session): PtyProcess | undefined => {
     const key = sessionKey(session.owner, session.terminalId)
     if (sessions.get(key) === session) sessions.delete(key)
@@ -262,7 +258,6 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
     return pty
   }
 
-  /** Hangs up the process, waits the grace period, then kills its tree. */
   const terminate = (session: Session, pty: PtyProcess): Effect.Effect<void> =>
     Effect.gen(function* () {
       yield* Effect.sync(() => {
@@ -339,7 +334,7 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
     Stream.unwrap(
       Effect.gen(function* () {
         const queue = yield* Queue.bounded<TerminalFrame, TerminalHostError | Cause.Done>(SUBSCRIBER_CAPACITY)
-        // The lookup, registration and snapshot run without yielding, so no output can fall between them.
+        // Lookup, registration and snapshot run without yielding, so no output can fall between them.
         const session = sessions.get(sessionKey(taskId, terminalId))
         if (!session) return Stream.fail(failure('not-found'))
         const subscriber: Subscriber = { queue, bytes: 0 }
@@ -443,7 +438,6 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
   })
 })
 
-/** Application-lifetime host: every session is ended when the layer's scope closes. */
 export const terminalHostLayer = (options: TerminalHostOptions = {}) =>
   Layer.effect(TerminalHost, makeTerminalHost(options))
 

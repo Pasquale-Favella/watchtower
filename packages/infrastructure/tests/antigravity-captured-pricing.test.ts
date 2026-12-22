@@ -194,7 +194,6 @@ const MODEL = 'antigravity-captured-pricing-model'
 
 let root = ''
 
-/** The cache dir is the fixture root, which is also the mocked home. */
 const rootConfig = () => appConfigWithPaths({ cacheDir: root })
 
 beforeEach(() => {
@@ -376,8 +375,8 @@ describe('Antigravity captured scan pricing', () => {
     const calls = await pending
     expect(calls).toHaveLength(1)
     expect(calls[0]?.costUSD).toBe(firstPricing.calculateCost(MODEL, 10, 5, 0, 0, 0))
-    // This fixture lacks the optional trajectory_metadata_blob table. Both
-    // projections still share one read-only snapshot before falling back.
+    // The fixture lacks the optional trajectory_metadata_blob table; both projections still share one read-only
+    // snapshot.
     expect(hooks.openedDatabase).toHaveBeenCalledTimes(1)
     expect(hooks.closedDatabase.mock.calls).toEqual(hooks.openedDatabase.mock.calls)
   })

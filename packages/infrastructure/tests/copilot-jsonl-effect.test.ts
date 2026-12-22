@@ -162,9 +162,8 @@ describe('Copilot JSONL Effect parser', () => {
     )
 
     expect(unparsed).toBe(0)
-    // One call per leg under the leg's own key. The second leg reports LESS than
-    // the first, which is a fresh accounting epoch (the CLI resets at a
-    // compaction) and is taken at face value rather than clamped to nothing.
+    // The second leg reports less than the first because the CLI resets its counters at a compaction; it is taken at
+    // face value.
     expect(calls.map(call => call.deduplicationKey)).toEqual([
       'copilot:session:shutdown:gpt-4.1:1',
       'copilot:session:shutdown:gpt-4.1:2',

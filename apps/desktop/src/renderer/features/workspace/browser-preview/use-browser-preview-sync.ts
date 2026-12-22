@@ -6,7 +6,7 @@ export interface PickOperation {
   cancelled: boolean
 }
 
-/** Cancels the element pick still running for a tab when that tab's identity changes or the preview unmounts. */
+/** Applies when the tab's identity changes or the preview unmounts. */
 export function useCancelPickOnExit(
   pickOperation: RefObject<PickOperation | null>,
   cancelPick: (ownerKey: string, tabId: string) => Promise<unknown>,
@@ -29,7 +29,7 @@ export function useCancelPickOnExit(
   )
 }
 
-/** Mirrors the page URL into the address field unless the user is typing in it. */
+/** Unless the user is typing in it. */
 export function useAddressInputSync(inputRef: RefObject<HTMLInputElement | null>, url: string): void {
   const sync = useEffectEvent((next: string) => {
     const input = inputRef.current
@@ -40,7 +40,6 @@ export function useAddressInputSync(inputRef: RefObject<HTMLInputElement | null>
   }, [url])
 }
 
-/** Reports the page title to the owner whenever the title or the URL changes. */
 export function useReportedBrowserTitle(
   onTitleChange: ((title: string) => void) | undefined,
   title: string | undefined,
@@ -52,7 +51,7 @@ export function useReportedBrowserTitle(
   }, [title, url])
 }
 
-/** Opens a new tab when the page asks for a popup. The first state seen only records the sequence. */
+/** The first state seen only records the sequence. */
 export function useBrowserPopupTabs(
   state: WorkspacePreviewState | null,
   onNewTab: ((url: string) => void) | undefined,
@@ -79,7 +78,7 @@ function focusAddressBar(focusApp: () => Promise<unknown>, inputRef: RefObject<H
   )
 }
 
-/** Routes a keyboard shortcut pressed inside the embedded page. The first state seen only records the sequence. */
+/** The first state seen only records the sequence. */
 export function useBrowserShortcuts(
   state: WorkspacePreviewState | null,
   inputRef: RefObject<HTMLInputElement | null>,

@@ -11,18 +11,6 @@ import {
 import type { HarnessAuthStatus } from '../src/agent-harnesses/detect.js'
 import type { ProbeAuthStatus, ProbeDeps } from '../src/agent-harnesses/probe.js'
 
-/**
- * Claude Code sign-in probe: maps `claude auth status --json` onto the
- * registry auth status, reading ONLY the loggedIn boolean. Every failure
- * mode resolves to 'unknown' — the probe must never throw into detection.
- *
- * Wave 9 (issue #148) re-skinned the spawn onto the `CommandRunner` port
- * (`src/infrastructure/process/command-runner.ts`). Two contracts are pinned here:
- * the legacy Promise boundary (`AuthProbeExec`, so `probe.ts:118` compiles
- * with zero edits) and the port wiring (the argv, the single-source
- * deadline, and the never-throw mapping). No harness CLI is spawned: the
- * port is faked with `makeRecordingCommandRunner`.
- */
 describe('probeClaudeAuthStatus — Claude Code sign-in probe (loggedIn boolean only)', () => {
   it('reports configured when the CLI reports loggedIn:true', async () => {
     const exec = vi.fn(async () => ({
@@ -72,17 +60,12 @@ describe('probeClaudeAuthStatus — Claude Code sign-in probe (loggedIn boolean 
     await expect(probeClaudeAuthStatus(exec)).resolves.toBe('unknown')
   })
 
-  // The Promise boundary is a hard contract of this slice: `probe.ts:118`
-  // calls the probe with no arguments through the Promise-typed
-  // `ProbeDeps.claudeAuthProbe`, and that file may not be edited. These two
-  // type-only assertions fail the build if either signature drifts.
+  // Type-only assertions: the build fails if either signature drifts.
   it('keeps the Promise boundary and the AuthProbeExec injection point', () => {
     const asProbeAuth: (exec?: AuthProbeExec) => Promise<HarnessAuthStatus> = probeClaudeAuthStatus
     const asHarnessDep: NonNullable<ProbeDeps['claudeAuthProbe']> = probeClaudeAuthStatus
     void asProbeAuth
     void asHarnessDep
-    // `HarnessAuthStatus` (detect) and `ProbeAuthStatus` (probe) are the same
-    // closed union — the registry type, not a probe-local copy.
     const registry: readonly ProbeAuthStatus[] = ['configured', 'unauthenticated', 'unknown']
     expect(registry).toHaveLength(3)
   })

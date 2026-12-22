@@ -4,8 +4,6 @@ import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from 'recharts'
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from '@/renderer/components/ui/chart'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** Single-series daily-spend bar chart config (shadcn `ChartContainer`). The
- * key matches the Bar's `name`, so the tooltip row labels it "Spend". */
 const overviewChartConfig = {
   spend: {
     label: 'Spend',
@@ -13,11 +11,6 @@ const overviewChartConfig = {
   },
 } satisfies ChartConfig
 
-/** Daily spend as a shadcn-wrapped recharts bar chart — the capsule strip
- * from the wireframes, re-expressed with the shadcn chart primitives so the
- * Overview's "Spend over time" panel follows the same directives as the rest
- * of the app. Keeps the capsule's visual grammar: the peak day lifts into
- * brand, the second-highest gets a brand tint, the rest stay muted bars. */
 export function DailySpendChart({
   data,
   formatDate,
@@ -27,7 +20,7 @@ export function DailySpendChart({
   data: OverviewDailyEntry[]
   formatDate: (dateKey: string) => string
   formatValue: (n: number) => string
-  /** Overrides the chart's box (default `h-48 w-full`), e.g. a compact height. */
+  /** Replaces the chart's default box (`h-48 w-full`). */
   className?: string
 }) {
   if (!data.length) return null

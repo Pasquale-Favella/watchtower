@@ -22,7 +22,7 @@ function lines(prefix: string, count: number): string[] {
   return Array.from({ length: count }, (_, index) => `export const ${prefix}${index} = { value: "original-${index}" }`)
 }
 
-/** A working tree with 140 changed files: small edits, medium and large rewrites, additions and deletions. */
+/** 140 changed files: small edits, medium and large rewrites, additions and deletions. */
 function writeFixture(repository: string): void {
   execFileSync('git', ['init', repository], { windowsHide: true, stdio: 'pipe' })
   const files = [
@@ -64,7 +64,7 @@ function writeFixture(repository: string): void {
     writeFileSync(join(repository, 'added', `new-${index}.ts`), lines('fresh', 200).join('\n') + '\n')
 }
 
-/** Counts React commits through the DevTools global hook; installed before the renderer bundle runs. */
+/** Must be installed before the renderer bundle runs, because React reads the DevTools hook at load. */
 function installCommitCounter(): void {
   const probe = { commits: 0 }
   Object.assign(window, {
@@ -150,7 +150,6 @@ test('the first open of a Diff with many changed files settles fast, without a r
       await window.mouse.wheel(0, 3000)
       await window.waitForTimeout(250)
     }
-    // The window survives the scroll: the diff is still mounted and responsive.
     await expect(active.locator('[data-title]').first()).toBeVisible()
     await test.info().attach('diff-first-open.json', {
       body: JSON.stringify({ firstHeaderMs, settledCommits, firstLineMs }, null, 2),
@@ -162,7 +161,7 @@ test('the first open of a Diff with many changed files settles fast, without a r
     expect(reactProblems).toEqual([])
     expect(firstHeaderMs).toBeLessThan(20_000)
     expect(firstLineMs).toBeLessThan(10_000)
-    // An idle Diff commits a few times a second at most (worker results, timers); a render loop commits thousands.
+    // An idle Diff commits a few times a second at most; a render loop commits thousands.
     expect(settledCommits).toBeLessThan(250)
   } finally {
     await launched?.close()

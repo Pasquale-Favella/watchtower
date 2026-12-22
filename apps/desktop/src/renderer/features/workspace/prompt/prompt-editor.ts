@@ -88,7 +88,7 @@ export function isWhitespaceChar(char: string): boolean {
   return char === ' ' || char === '\n' || char === '\t' || char === '\r'
 }
 
-/** Currency amounts such as `$5`, `€9.99` and `$10k` are money, not skills. */
+/** `$5`, `€9.99` and `$10k` are money, not skills. */
 export function isCurrencyAmountQuery(query: string): boolean {
   return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query)
 }
@@ -132,7 +132,6 @@ export function promptTrigger(value: string, caret: number): PromptTrigger | nul
   return null
 }
 
-/** The `$…` token a skill attachment inserts into the prompt, keyed by the attachment's SKILL.md path. */
 export function skillPromptToken(name: string): string {
   const label =
     name
@@ -142,7 +141,7 @@ export function skillPromptToken(name: string): string {
   return `$${label} `
 }
 
-/** Continue Markdown lists while preserving the ability to submit an ordinary prompt. */
+/** An ordinary prompt must still submit. */
 export function continuePromptList(value: string, start: number, end: number): { value: string; caret: number } | null {
   const lineStart = value.lastIndexOf('\n', start - 1) + 1
   const line = value.slice(lineStart, start)

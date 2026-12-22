@@ -32,7 +32,7 @@ import {
 
 const isTerminalRpcError = Schema.is(TerminalRpcError)
 
-/** Shared owner allocation prevents drawer and side-panel shells from sharing a terminal id. */
+/** Ids are allocated per owner, so drawer and side-panel shells never share a terminal id. */
 export function useTerminalTabs(owner: TerminalOwner, groupId = 'drawer') {
   const registry = useContext(RegistryContext)
   const ownerKey = terminalOwnerKey(owner)
@@ -79,7 +79,7 @@ export function useTerminalTabs(owner: TerminalOwner, groupId = 'drawer') {
     setStatuses(previous => (previous[id] === status ? previous : { ...previous, [id]: status }))
   }, [])
   const queuedCommands = useQueuedTerminalCommands(ownerKey)
-  /** Hands the oldest queued command to the active shell, opening a terminal first when none can take it. */
+  /** Opens a terminal first when none can take the oldest queued command. */
   const drainQueuedCommand = useEffectEvent(() => {
     const next = groupId === 'drawer' ? queuedCommands[0] : undefined
     if (next === undefined) return

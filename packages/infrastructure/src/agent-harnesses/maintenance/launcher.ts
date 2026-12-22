@@ -60,7 +60,6 @@ export function resolveMaintenanceLaunch(
   return { executable: shell, args: ['/d', '/v:off', '/c', 'call', resolved, ...args] }
 }
 
-/** Runs the resolved launch and leaves exit-code interpretation to the caller. */
 export const probeMaintenanceCommand = Effect.fn('probeMaintenanceCommand')(function* (
   host: MaintenanceHost,
   command: string,

@@ -9,7 +9,6 @@ export const cadenceOptionSchema = Schema.Struct({
 })
 export type CadenceOption = Schema.Schema.Type<typeof cadenceOptionSchema>
 
-/** The persisted refresh-cadence value over `cadence:get`/`cadence:set`
- * (a plain scalar, validated by `isValidCadence` in the main process). */
+/** Validated by `isValidCadence` in main. */
 export const cadenceValueSchema = Schema.String
 export type CadenceValue = Schema.Schema.Type<typeof cadenceValueSchema>

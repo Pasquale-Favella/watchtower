@@ -309,7 +309,6 @@ function BranchControl({
   )
 }
 
-/** The composer chooses its checkout; a started Conversation shows the checkout it uses. */
 export function CheckoutStrip({
   layout = 'composer',
   mode,

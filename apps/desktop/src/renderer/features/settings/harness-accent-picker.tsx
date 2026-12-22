@@ -11,9 +11,8 @@ import { HARNESS_ACCENT_PRESETS } from './harness-runtime-config'
 const FALLBACK_COLOR = '#3b82f6'
 
 /**
- * Chooses the accent colour of an instance: presets, a free colour picker and a way back to none. A drag previews
- * the colour and saves once on release. The saved value takes over as soon as it differs from the one the draft was
- * made against.
+ * A drag previews and saves once on release. The saved value takes over once it differs from the one the draft started
+ * from.
  */
 export function AccentColorPicker({
   name,
@@ -24,7 +23,6 @@ export function AccentColorPicker({
   readonly name: string
   readonly value: string | null
   readonly disabled?: boolean
-  /** `null` clears the colour. */
   readonly onCommit: (color: string | null) => void
 }) {
   const [draft, setDraft] = useState<{ readonly color: string | null; readonly base: string | null } | null>(null)

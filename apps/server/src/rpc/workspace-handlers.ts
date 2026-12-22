@@ -124,8 +124,7 @@ const connectionResolutionCodes = {
   'unsupported-secret-reference': 'invalid-request',
 } as const satisfies Record<HarnessConnectionResolutionError['code'], WorkspaceCode>
 
-/** Every driver failure kind and its wire code. The wire codes are the contract the renderer reads; they predate the
- *  tagged failures and must not change. */
+/** The wire codes are the contract the renderer reads and must not change. */
 export const agentDriverFailureCodes = {
   DriverUnavailableError: 'unavailable',
   AuthenticationRequiredError: 'unavailable',
@@ -151,9 +150,10 @@ const checkoutResolverCodes = {
 
 const isGitInitializationConflict = Schema.is(Schema.Literals(Store.gitInitializationConflictMessages))
 
-/** The store error vocabulary is the workspace worker's wire contract, so two codes keep their fixed message as the
- *  discriminant: an admission conflict names which Git initialization rule applies, and a membership conflict names a
- *  managed folder. */
+/**
+ * Two codes use their fixed message as the discriminant: an admission conflict names the Git
+ * initialization rule, a membership conflict names a managed folder.
+ */
 function storeFailure(error: Store.WorkspaceStoreError): WorkspaceRpcError {
   if (error.code === 'admission-conflict' && isGitInitializationConflict(error.message))
     return WorkspaceRpcError.gitInitializationConflict(error.message)
@@ -161,7 +161,7 @@ function storeFailure(error: Store.WorkspaceStoreError): WorkspaceRpcError {
   return failure(storeCodes[error.code])
 }
 
-/** Expected workspace failures and their wire codes. Anything else is unexpected: the boundary logs it. */
+/** Anything else is unexpected and gets logged. */
 function expectedFailure(error: unknown): WorkspaceRpcError | undefined {
   if (isWorkspaceRpcError(error)) return error
   if (isScratchProjectInsideGitError(error)) return failure('scratch-inside-git')
@@ -173,7 +173,8 @@ function expectedFailure(error: unknown): WorkspaceRpcError | undefined {
   if (isAgentDriverFailure(error)) return failure(agentDriverFailureCodes[error._tag])
   if (isUnsupportedAgentOperation(error)) return failure('invalid-request')
   if (isCheckoutResolverError(error)) return failure(checkoutResolverCodes[error.code])
-  // A refused attachment is the user's input; an unreadable store stays unexpected, so it is logged.
+  // A refused attachment is the user's input; an unreadable store stays unexpected, so it is
+  // logged.
   if (isPromptAttachmentError(error) && error.code !== 'io') return failure('failed')
   return undefined
 }
@@ -186,7 +187,7 @@ const boundary = rpcBoundary({
 })
 const safe = boundary.effect
 
-/** Like `safe`, but keeps the setup step's own fixed-message failure. */
+/** Keeps the setup step's own fixed message. */
 const setupBoundary = rpcBoundary<unknown, WorkspaceRpcError | ProjectSetupError>({
   op: 'rpc.workspace.setup',
   expected: error => (isProjectSetupError(error) ? ProjectSetupError.of(error.code) : expectedFailure(error)),
@@ -196,7 +197,8 @@ const setupBoundary = rpcBoundary<unknown, WorkspaceRpcError | ProjectSetupError
 const setupSafe = setupBoundary.effect
 const timestamp = Effect.map(DateTime.now, DateTime.formatIso)
 function entityId(kind: string, commandId: string): string {
-  // JSON escapes lone surrogates, which UTF-8 encoding would collapse into one replacement character.
+  // JSON escapes lone surrogates, which UTF-8 encoding would collapse into one replacement
+  // character.
   return `${kind}-${createHash('sha256').update(JSON.stringify(commandId)).digest('hex')}`
 }
 function registrationIds(commandId: string) {
@@ -205,18 +207,15 @@ function registrationIds(commandId: string) {
     checkoutId: decodeWorkspaceCheckoutId(entityId('checkout', commandId)),
   }
 }
-/** How long discarding the Coach chat waits for its Runs to stop before reporting the conversation in use. */
 const COACH_PURGE_BUDGET = '10 seconds'
-/** A slow re-check beside the Run signals, for a Run that stops without moving either signal. */
+/** For a Run that stops without moving either signal. */
 const COACH_PURGE_RECHECK = '250 millis'
 const EVENT_PAGE_LIMIT = 100
 const EVENT_FRAME_CAPACITY = 8
 const MAX_FRAME_BYTES = Store.WORKSPACE_STORE_READ_BYTE_CAPACITY + 1024
 const MAX_PENDING_BYTES = 2 * MAX_FRAME_BYTES
 
-/** Build in the application runtime, with WorkspaceHost and WorkspaceProjects.
- * Streams own only their bounded reader fiber, never the application's execution scope.
- */
+/** Streams own only their reader fiber, never the application's execution scope. */
 export function workspaceHandlers<R = never>(
   options: {
     readonly promptReferences?: PromptReferenceFiles
@@ -242,7 +241,7 @@ export function workspaceHandlers<R = never>(
       const store = host.store
       yield* Effect.addFinalizer(() => Effect.promise(() => nativePromptPathSearch.dispose()))
       const referenceIndex = createPromptReferenceIndex(store)
-      // Model catalogs load while the app starts, so the first picker opens on known models.
+      // Loads model catalogs early, so the first picker opens on known models.
       if (Option.isSome(connections)) yield* connections.value.prewarm
       const read = <A, E, R>(use: () => Effect.Effect<A, E, R>) =>
         safe(Effect.andThen(host.ensureOpen, Effect.suspend(use)))
@@ -294,7 +293,7 @@ export function workspaceHandlers<R = never>(
         return searchMentionModels(catalogs.flat(), query)
       })
 
-      /** A Run ending (its worker finished) or any event committing: either may have let a Coach Run stop. */
+      /** Either may have let a Coach Run stop. */
       const runSignals = Effect.all([
         SubscriptionRef.get(host.finishedRuns),
         SubscriptionRef.get(host.eventHighWatermark),
@@ -448,7 +447,8 @@ export function workspaceHandlers<R = never>(
             Effect.gen(function* () {
               const interrupted = new Set<string>()
               while (true) {
-                // Read the signals before the store, so a Run that ends after this check still wakes the wait below.
+                // Read the signals before the store, so a Run that ends after this check still
+                // wakes the wait below.
                 const seen = yield* runSignals
                 const active = yield* store.listActiveCoachRuns(taskId)
                 for (const runId of active) {
@@ -504,7 +504,7 @@ export function workspaceHandlers<R = never>(
             ),
           ),
         'workspace:initializeProjectGit': request =>
-          // Releasing the folder reservation enqueues the follow-up pump in the outbox (ADR 0052).
+          // Releasing the folder reservation enqueues the follow-up pump in the outbox.
           setupMutation(Effect.suspend(() => projects.initializeGit(request))),
         'workspace:createTask': request =>
           mutation(
@@ -656,7 +656,8 @@ export function workspaceHandlers<R = never>(
                   cursor = last
                 } while (cursor < throughSequence)
               })
-              // Watermarks are wake-ups, not events; coalescing them is lossless because pages use durable cursors.
+              // Watermarks are wake-ups, not events: coalescing loses nothing because pages use
+              // durable cursors.
               const watermarks = yield* Queue.sliding<number>(1)
               yield* Effect.forkScoped(
                 Stream.runForEach(SubscriptionRef.changes(host.eventHighWatermark), high =>

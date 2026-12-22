@@ -13,9 +13,9 @@ import { useSettingsMcpStore } from '@/renderer/features/settings/use-settings-s
 import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { remoteData, remoteErrorMessage, remoteLedgerUnavailable } from '@/renderer/platform/lib/remote'
 
-/** One toast slot for the pane's commands, so a repeated failure updates it in place. */
+/** One toast slot, so a repeated failure updates it in place. */
 const MCP_TOAST_ID = 'settings:mcp'
-/** A command that was interrupted before it answered. */
+/** Used when a command is interrupted before it answered. */
 const FAILED = { ok: false, message: 'The MCP server did not answer.' } as const
 
 const STARTUP_OPTIONS: Array<{ value: LedgerMcpStartupMode; label: string }> = [
@@ -23,9 +23,7 @@ const STARTUP_OPTIONS: Array<{ value: LedgerMcpStartupMode; label: string }> = [
   { value: 'at-launch', label: 'At Watchtower launch' },
 ]
 
-/** Settings › Local MCP: the app-level loopback HTTP server used by Copilot
- * and explicitly configured local MCP clients. The token is never persisted;
- * copying the config is the explicit action that reveals it to the user. */
+/** The token is never persisted; only copying the config reveals it. */
 export function McpPane(): JSX.Element {
   const {
     status: statusQuery,

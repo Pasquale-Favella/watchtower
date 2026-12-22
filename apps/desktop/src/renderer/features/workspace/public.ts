@@ -1,4 +1,4 @@
-// Public data and hooks of the workspace feature. Components live in public-ui.ts, so importing a hook never pulls in the workspace UI and its workers.
+// Components live in public-ui.ts, so importing a hook never pulls in the workspace UI and its workers.
 
 export { useWorkspaceConnectionCatalog, useWorkspaceConnections } from './connections/connection-hooks'
 export { workspaceConnectionsLifecycleHandler } from './connections/connection-lifecycle'

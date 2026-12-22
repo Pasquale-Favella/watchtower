@@ -9,9 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/u
 import { cn } from '@/renderer/platform/lib/utils'
 export type { DateRange }
 
-/** Local calendar-date key ("YYYY-MM-DD") — mirrors `main/overview.ts`'s
- * `localDateKey` so a picked range compares correctly against the report's
- * own date buckets. */
+/** Local date, like `localDateKey` in main, so a range compares correctly against the report's buckets. */
 function toDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
@@ -21,12 +19,6 @@ function fromDateKey(key: string): Date {
   return new Date(y, (m ?? 1) - 1, d ?? 1)
 }
 
-/**
- * Custom date-range control — a shadcn Popover + Calendar (range mode) date
- * picker that opens from a "Custom" button next to the period SegTabs, so
- * users pick an exact historical window from a real calendar instead of
- * typing raw dates.
- */
 export function CustomRangePicker({
   value,
   onApply,

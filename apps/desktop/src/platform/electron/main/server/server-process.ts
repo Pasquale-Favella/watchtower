@@ -17,9 +17,9 @@ import * as Schema from 'effect/Schema'
 import type * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 
-/** The Watchtower server has this long to open its endpoint; the db-worker boots after it listens. */
+/** Time to open the endpoint; the db-worker boots after that. */
 const START_TIMEOUT = Duration.seconds(30)
-/** A server that outlives its stop budget is killed; the kill itself waits this long before escalating. */
+/** Applies after a server outlives its stop budget and is killed. */
 const KILL_GRACE = Duration.seconds(1)
 
 const encodeBootstrap = Schema.encodeSync(Schema.fromJsonString(serverBootstrapSchema))
@@ -33,7 +33,6 @@ const serverProcessMessages = {
   fatal: 'The Watchtower server stopped on a failure it cannot recover from.',
 } as const
 
-/** The server process could not start, or stopped. `fatal` is the code the server reported before it exited. */
 export class ServerProcessError extends Schema.TaggedError<ServerProcessError>()('ServerProcessError', {
   code: Schema.Literals(['spawn-failed', 'start-timeout', 'exited', 'fatal']),
   fatal: Schema.optional(serverFatalCodeSchema),
@@ -44,38 +43,33 @@ export class ServerProcessError extends Schema.TaggedError<ServerProcessError>()
   }
 }
 
-/** How a server process ended. */
 export interface ServerExit {
-  /** The exit code; undefined when a signal ended it. */
+  /** Undefined when a signal ended it. */
   readonly code: number | undefined
-  /** The failure the server reported on stdout before it exited, if any. */
   readonly fatal: ServerFatalCode | undefined
 }
 
 export interface ServerProcess {
   readonly port: number
-  /** Completes once the process exits. */
   readonly exited: Effect.Effect<ServerExit>
-  /** Asks the server to shut down (the end of its stdin) and waits up to `budget` for it to exit, then kills it. */
+  /** Ending its stdin asks the server to shut down; it is killed after `budget`. */
   readonly stop: (budget: Duration.Duration) => Effect.Effect<void>
 }
 
 export interface LaunchServerOptions {
-  /** The bundled server entry (`out/server/bin.js`). */
   readonly entry: string
-  /** Electron's own binary: run as Node, it carries the native modules built for Electron's ABI. */
+  /** Electron's own binary run as Node: the native modules are built for its ABI. */
   readonly execPath: string
   readonly bootstrap: ServerBootstrap
-  /** Echoes the server's development log (its stderr); packaged builds discard it. */
+  /** Receives stderr; packaged builds discard it. */
   readonly log?: ((chunk: Uint8Array) => Effect.Effect<void>) | undefined
   readonly startTimeout?: Duration.Input | undefined
 }
 
 /**
- * Starts one Watchtower server process (ADR 0060) and succeeds once it listens. The bootstrap, with its connection
- * tokens, goes over stdin and never through the environment, which every agent process would inherit; stdin then
- * stays open, and its end is the server's shutdown request, so an exiting shell never leaves it behind. Stdout carries
- * only the server's JSON lines. Closing the scope kills a process that is still running.
+ * Succeeds once the server listens (ADR 0060). The bootstrap holds tokens, so it goes over stdin: every agent process
+ * would inherit the environment. Stdin stays open because its end is the shutdown request, so an exiting shell never
+ * leaves the server behind.
  */
 export const launchServer: (
   options: LaunchServerOptions,
@@ -121,7 +115,7 @@ export const launchServer: (
     const log = options.log
     if (log) yield* handle.stderr.pipe(Stream.runForEach(log), Effect.ignore, Effect.forkScoped)
 
-    // A Fatal line precedes the exit, so the exit is read once stdout ended.
+    // A Fatal line precedes the exit, so read the exit once stdout ended.
     const exited: Effect.Effect<ServerExit> = Effect.gen(function* () {
       const code = yield* handle.exitCode.pipe(Effect.option)
       yield* Fiber.await(reader)

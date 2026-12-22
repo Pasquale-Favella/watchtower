@@ -214,7 +214,6 @@ export function PreviewContent({ document, path, onSelect, pending }: Props): Re
   )
 }
 
-/** The rows in `[first, last)` with their 1-based number in the whole table, which is also their identity. */
 function visibleTableRows(
   document: Extract<PreviewDocument, { kind: 'table' }>,
   first: number,

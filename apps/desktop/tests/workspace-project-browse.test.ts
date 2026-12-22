@@ -96,7 +96,7 @@ describe('project browse paths', () => {
     expect(browseTabAction({ ...base, hasActiveRow: true, visible: [entry('alpha'), entry('beta')] })).toEqual({
       kind: 'activate',
     })
-    // Nothing to complete: Tab keeps moving focus, so it can reach the footer button.
+    // With nothing to complete, Tab keeps moving focus so it can reach the footer button.
     expect(browseTabAction({ ...base, leaf: '', visible: [entry('alpha'), entry('beta')] })).toBeNull()
     expect(browseTabAction({ ...base, visible: [] })).toBeNull()
     expect(browseTabAction({ ...base, hasDirectory: false, visible: [entry('watch-a'), entry('Watch-b')] })).toBeNull()

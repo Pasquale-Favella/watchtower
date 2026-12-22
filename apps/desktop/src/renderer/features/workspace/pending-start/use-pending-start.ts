@@ -49,7 +49,7 @@ export function usePendingStart() {
     },
     [registry],
   )
-  /** Drops a captured start whose Run never began, such as a side chat that was deleted after a failed start. */
+  /** For a captured start whose Run never began, such as a side chat deleted after a failed start. */
   const discard = useCallback(
     (conversationId: ConversationId, commandId: string) => {
       registry.set(updatePendingStartStoreAtom, { kind: 'clear', conversationId, commandId })
@@ -61,9 +61,8 @@ export function usePendingStart() {
 }
 
 /**
- * Hands `recover` each saved start of this Conversation that an earlier window left uncertain, once per command
- * while the caller is mounted. It watches the pending-start store itself, so a record restored when the store hydrates
- * is seen as soon as it lands. Call it after `usePendingStart`, whose effect hydrates the store first.
+ * Hands over each start an earlier window left uncertain, once per command. Call it after `usePendingStart`, whose
+ * effect hydrates the store first.
  */
 export function useUncertainStartRecovery(
   conversationId: ConversationId,

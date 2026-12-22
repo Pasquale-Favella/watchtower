@@ -1,12 +1,6 @@
 import type { HarnessSpec } from './types.js'
 
-/**
- * Cursor Agent — the standalone agent CLI from Cursor (the IDE itself is an
- * ACP *client* and out of scope on the run side, but `cursor-agent` is a
- * drivable agent). Speaks ACP with its own binary (`cursor-agent acp`);
- * launch command verified from the official ACP registry (agent id
- * `cursor`). Reclassified from parse-only by map #43 ticket #44.
- */
+/** Launch command from the official ACP registry (agent id `cursor`). */
 const cursor: HarnessSpec = {
   kind: 'cursor',
   displayName: 'Cursor Agent',

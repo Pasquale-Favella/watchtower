@@ -40,7 +40,6 @@ function scratch(): string {
   return root
 }
 
-/** A repository with one commit containing the given files. */
 function repository(directory: string, files: Record<string, string | Buffer>): string {
   mkdirSync(directory, { recursive: true })
   git(directory, 'init', '--quiet', '--initial-branch=main')
@@ -69,7 +68,7 @@ function withInspection(
     .finally(() => runtime.dispose())
 }
 
-/** Symlinks to files need developer mode on some Windows setups; the containment test runs only where they work. */
+/** File symlinks need developer mode on some Windows setups. */
 function canCreateFileLink(): boolean {
   const directory = scratch()
   const target = join(directory, 'target.txt')

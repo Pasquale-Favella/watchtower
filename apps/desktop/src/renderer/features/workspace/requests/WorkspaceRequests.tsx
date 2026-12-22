@@ -75,10 +75,7 @@ function approvalScopeLabel(scope: NonNullable<AgentRequest['options']>[number][
   }
 }
 
-/**
- * Approval and question controls for one Task and Conversation, docked on top of the composer.
- * One request is answerable at a time: the oldest current one. Later requests wait their turn.
- */
+/** One request is answerable at a time: the oldest current one. */
 export function WorkspaceRequests({
   taskId,
   conversationId,
@@ -188,7 +185,7 @@ function WorkspaceRequestsView({
     )
   }
 
-  // Nothing is shown until the authoritative reads land, so the composer does not jump on every load.
+  // Nothing shows until the authoritative reads land, so the composer does not jump on every load.
   if (!snapshot || !pendingData || !responseData) return null
 
   const unsettledResponses = visibleResponses.filter(response =>
@@ -274,7 +271,7 @@ function WorkspaceRequestsView({
   )
 }
 
-/** Sits on top of the prompt card, which overlaps its bottom edge so the two read as one surface. */
+/** The prompt card overlaps its bottom edge so the two read as one surface. */
 function Drawer({ children }: { readonly children: React.ReactNode }): React.JSX.Element {
   return (
     <section data-slot="request-drawer" aria-label="Approvals and questions" className="-mb-4 px-3">

@@ -6,9 +6,8 @@ import * as Schema from 'effect/Schema'
 const decodeWorkspaceStartRunRequest = Schema.decodeUnknownOption(workspaceStartRunRequestSchema)
 
 /**
- * The pending Run start store as a pure state machine: `transitionPendingStart` takes the store and an event and returns
- * the next store with the storage writes it needs, as data. The driver in `pending-start-state.ts` performs the writes
- * and, when one fails, applies the store the effect names for that case.
+ * Pure state machine; `pending-start-state.ts` performs the writes and, when one fails, applies the store the effect
+ * names for that case.
  */
 
 export const PENDING_START_MAX_CONVERSATIONS = 40
@@ -34,13 +33,12 @@ export interface PendingStartStore {
 }
 
 export const emptyPendingStartStore: PendingStartStore = { records: {}, error: null }
-/** The store before a window has read its saved intents: sending stays blocked until `hydrate` lands. */
+/** Sending stays blocked until `hydrate` lands. */
 export const hydratingPendingStartStore: PendingStartStore = { records: {}, error: 'Checking saved Run intents…' }
 
 export const PENDING_START_STORAGE_UNAVAILABLE = 'Persistent storage is unavailable. Run delivery is blocked.'
 export const PENDING_START_SAVE_FAILED = 'Pending Run intent could not be saved. A Run was not started.'
 
-/** What the driver found under the storage key. */
 export type PendingStartStoredValue =
   | { readonly _tag: 'unavailable' }
   | { readonly _tag: 'unreadable' }
@@ -68,8 +66,8 @@ export type PendingStartEvent =
     }
 
 /**
- * A storage write. `save` stores `records` (never empty); `clear` removes the key. When the write fails the store
- * becomes `recordsIfFailed` with the driver's failure message as its error.
+ * `save` never carries empty `records`; `clear` removes the key. When the write fails the store becomes
+ * `recordsIfFailed`, with the failure message as its error.
  */
 export type PendingStartEffect =
   | { readonly type: 'save'; readonly records: PendingStartRecords; readonly recordsIfFailed: PendingStartRecords }
@@ -129,7 +127,7 @@ function hydrate(stored: PendingStartStoredValue, now: number): PendingStartTran
       return stay({ records: {}, error: 'Stored pending Run intent data failed validation. Sending is blocked.' })
   }
 
-  // A record another window left pending is no longer in flight here: it is restored as uncertain.
+  // A record another window left pending is no longer in flight here, so it is restored as uncertain.
   const records = Object.fromEntries(entries.map(([key, record]) => [key, { ...record, state: 'uncertain' as const }]))
   const expired = entries.some(([, record]) => now - record.updatedAt > PENDING_START_RETENTION_MS)
   const error = expired

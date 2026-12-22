@@ -18,16 +18,10 @@ import DroidLogo from '@/renderer/assets/images/harness-droid.json'
 import PiLogo from '@/renderer/assets/images/harness-pi.json'
 import { resolveAcpRegistryIconUrl } from '@/renderer/features/harnesses/acp-registry-icon-url'
 
-/** Vendored brand marks, rendered through react-icons' `GenIcon` from raw
- *  icon-tree JSONs in `assets/images` — the same pattern as the Watchtower
- *  brand mark (`WatchtowerIcon`). No new dependency, same monochrome
- *  `currentColor` rendering as the Simple Icons glyphs below:
- *  - codex: the OpenAI "blossom" (CC0 path from Simple Icons v11 — the mark
- *    was retired upstream, so the last published geometry is vendored here).
- *  - droid: Factory's mark, reduced from the official favicon (background +
- *    fixed fills stripped so it inherits the theme color).
- *  - pi: Pi Coding Agent's badge, reduced from the official favicon
- *    (background + fixed fills stripped so it inherits the theme color). */
+/**
+ * Vendored because Simple Icons retired the OpenAI mark (path from v11, CC0). Factory's and Pi's marks are reduced from
+ * their official favicons, without backgrounds and fixed fills.
+ */
 const codexTree: IconTree = {
   ...CodexLogo,
   attr: { ...CodexLogo.attr, viewBox: '0 0 24 24' },
@@ -38,17 +32,14 @@ const droidTree: IconTree = {
 }
 const piTree: IconTree = {
   ...PiLogo,
-  // The official badge includes a large dark square background. Crop to the
-  // mark so it fills the same compact rail slot as the other harness icons.
+  // The official badge has a large dark background; crop to the mark.
   attr: { ...PiLogo.attr, viewBox: '145 145 510 510' },
 }
 const CodexIcon = (props: IconBaseProps) => GenIcon(codexTree)(props)
 const DroidIcon = (props: IconBaseProps) => GenIcon(droidTree)(props)
 const PiIcon = (props: IconBaseProps) => GenIcon(piTree)(props)
 
-/** The Antigravity mark: its arch silhouette (peak with a hollow underside), redrawn as one monochrome path so it
- *  inherits `currentColor` like the other harness glyphs. The official art is a multi-colour raster; only the
- *  silhouette is kept here. */
+/** Redrawn silhouette: the official art is a multi-colour raster and cannot inherit `currentColor`. */
 function AntigravityGlyph({ className }: { readonly className?: string }) {
   return (
     <svg viewBox="0 0 128 128" fill="currentColor" className={className} aria-hidden>
@@ -57,7 +48,6 @@ function AntigravityGlyph({ className }: { readonly className?: string }) {
   )
 }
 
-/** External ACP agents: two linked nodes, a neutral mark for the protocol rather than any one agent. */
 function AcpRegistryGlyph({ className }: { readonly className?: string }) {
   return (
     <svg
@@ -77,15 +67,10 @@ function AcpRegistryGlyph({ className }: { readonly className?: string }) {
   )
 }
 
-/** Brand glyph per harness kind (Simple Icons via react-icons, the same
- *  dependency the Watchtower brand mark already uses, plus three vendored
- *  marks above). Kinds without an obtainable monochrome brand glyph — goose
- *  (only a full-color illustration exists upstream), kilo-code (PNG only) —
- *  and any future kind from a new
- *  registry spec file fall back to the neutral lucide `Bot`: the harness
- *  registry is data-driven (ADR 0016), so an unknown kind must still render
- *  instead of breaking the rail. A wrong brand mark would be worse than the
- *  fallback, so additions need a verified source (see the JSON comments). */
+/**
+ * Kinds without a verified monochrome glyph fall back to `Bot`: goose has only a full-colour illustration, kilo-code
+ * only a PNG. New kinds can come from registry files (ADR 0016), so an unknown one must still render.
+ */
 const HARNESS_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   antigravity: AntigravityGlyph,
   'acp-registry': AcpRegistryGlyph,
@@ -103,8 +88,7 @@ const HARNESS_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   qwen: SiQwen,
 }
 
-/** A registry agent's own icon. Remote images cannot inherit `currentColor`, so the alpha channel is recoloured with
- *  a local SVG filter. Falls back to the neutral ACP glyph until it loads or when it fails. */
+/** Remote images cannot inherit `currentColor`, so an SVG filter recolours the alpha channel. */
 function AcpRegistryAgentImage({ url, className }: { readonly url: string; readonly className?: string | undefined }) {
   const filterId = useId()
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
@@ -132,9 +116,7 @@ function AcpRegistryAgentImage({ url, className }: { readonly url: string; reado
   )
 }
 
-/** The harness glyph — brand icon where one exists, neutral bot otherwise.
- *  Inherits `currentColor`; size it with a `size-*` class like any lucide icon. `iconUrl` is an ACP Registry agent
- *  icon and is only used when it passes `resolveAcpRegistryIconUrl`. */
+/** `iconUrl` is only used when it passes `resolveAcpRegistryIconUrl`. */
 export function HarnessIcon({
   kind,
   className,

@@ -18,12 +18,9 @@ import {
 import type { ParsedProviderCall } from '../src/provider-adapters/types.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 
-// OpenCode 2.x migration `20261029002625_session_part` moved assistant content
-// out of `session_message.data`: the projector writes `content: []` on the
-// message row and one `session_part` row per part, keyed by
-// (`message_id`, `ordinal`). A message an older build wrote inline content to
-// after its parts were split reads as the part rows FOLLOWED BY that inline
-// content, and a message that was never split keeps its inline content.
+// OpenCode 2.x migration `20261029002625_session_part` moved assistant content out of `session_message.data` into
+// `session_part` rows keyed by (`message_id`, `ordinal`). A message with both reads as the part rows followed by the
+// inline content; one that was never split keeps its inline content.
 
 const DIR = 'C:\\work\\watchtower'
 const tempDirs: string[] = []
@@ -47,8 +44,7 @@ const CONFIG = (dbDir: string): SqliteProviderConfig => ({
   generations: [OPENCODE_FAMILY_2X, OPENCODE_FAMILY_1X],
 })
 
-/// The 2.x tables plus `session_part`, column for column as the migration
-/// writes it (constraints dropped: the reader never relies on them).
+// Column for column as the migration writes it, without constraints.
 function createSessionPartSchema(db: DatabaseSync): void {
   db.exec(
     'CREATE TABLE session_v2 (id TEXT, directory TEXT, title TEXT, time_created REAL, time_archived REAL, parent_id TEXT)',

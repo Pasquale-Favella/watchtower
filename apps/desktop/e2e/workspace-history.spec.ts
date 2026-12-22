@@ -40,7 +40,7 @@ test('workspace opens recent conversation activity and loads large content in th
     await expect(messages.getByText('OLDEST_ACTIVITY_MARKER', { exact: true })).toHaveCount(0)
     await messages.getByRole('link', { name: 'Open chat file', exact: true }).click()
     await expect(window.getByText('CHECKOUT_FILE_LINK_OPENED', { exact: true })).toBeVisible()
-    // The audit remains collapsed. Recovery must be available in the primary transcript.
+    // The audit stays collapsed, so recovery must be in the primary transcript.
     await messages.getByRole('button', { name: 'Load full content', exact: true }).first().click()
     await expect(messages.getByText(/^FULL_PAYLOAD_RECOVERED/).first()).toBeVisible()
     await switchVertical(window, 'Analytics')
@@ -48,7 +48,7 @@ test('workspace opens recent conversation activity and loads large content in th
     await switchVertical(window, 'Workspace')
     await expect(window.getByRole('heading', { name: 'Read recent activity', exact: true })).toBeVisible()
     await expect(messages.getByText('CURRENT_REPLY_VISIBLE', { exact: true })).toBeVisible()
-    // The control stays in place while a page loads; it only disappears once history is exhausted.
+    // The control stays while a page loads and disappears once history is exhausted.
     const older = history.getByRole('button', { name: /^Load(ing)? older messages/ })
     for (let index = 0; index < 5 && (await older.count()); index++) {
       const before = Number(await history.getAttribute('data-history-start'))

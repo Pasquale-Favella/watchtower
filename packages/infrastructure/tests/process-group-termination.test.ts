@@ -6,7 +6,7 @@ import {
   terminateProcessGroup,
 } from '../src/agent-harnesses/process-tree.js'
 
-/** A fake OS: the group stays alive until it receives `dieOn`, and time advances only through sleep. */
+/** Time advances only through sleep. */
 function fakeGroup(dieOn: NodeJS.Signals | 'never') {
   const calls: Array<{ target: number; signal: NodeJS.Signals }> = []
   let alive = true

@@ -38,15 +38,15 @@ function cut(value: string, maximum: number): string {
 export interface BrowserSnapshotExtras {
   readonly includeDiagnostics?: boolean | undefined
   readonly screenshotPath?: string | undefined
-  /** The size of the image sent with the snapshot, so the agent can check a viewport without decoding it. */
+  /** Lets the agent check a viewport without decoding the image. */
   readonly screenshot?: { readonly width: number; readonly height: number } | undefined
-  /** The page's latest console output and failed requests; sent with `includeDiagnostics`. */
+  /** Sent with `includeDiagnostics`. */
   readonly logs?: BrowserDiagnosticsPage | undefined
 }
 
 const SNAPSHOT_LOG_ENTRIES = 8
 
-/** Keep usable element refs until text and optional diagnostics have been trimmed. */
+/** Trim text and optional diagnostics before usable element refs. */
 export function compactBrowserSnapshot(value: unknown, extras: BrowserSnapshotExtras = {}): Record<string, unknown> {
   const { includeDiagnostics = false, screenshotPath, screenshot, logs } = extras
   const source = decodeSnapshot(value)

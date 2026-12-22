@@ -450,7 +450,6 @@ function makeWorkspace(
         finishedRuns: yield* SubscriptionRef.make(0),
         deadOutboxEntries: yield* SubscriptionRef.make(0),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),
-        // These tests never reach the delegation service, so the placeholder is never called.
         withExecution: use =>
           use(service, 1, null as never).pipe(
             Effect.tap(() =>

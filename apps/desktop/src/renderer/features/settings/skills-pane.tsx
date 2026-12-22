@@ -1,10 +1,6 @@
 import { useSettingsSkillsStore } from '@/renderer/features/settings/use-settings-store'
 
-/** Settings › Skills detection (ticket 24, ADR 0017): the frequency × spread
- * gate the detection core consumes — the suggested-skill pool the unified
- * Coach section's craft chips surface. Tuning prefs, persisted locally like
- * theme and passed with every `skills:view` request — the values are app
- * settings, not code constants. */
+/** Sent with every `skills:view` request (ADR 0017). */
 export function SkillsPane() {
   const { frequency, spread, updatePreferences } = useSettingsSkillsStore()
 

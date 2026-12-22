@@ -11,7 +11,7 @@ type Props = {
   readonly item: PromptMenuItem
 }
 
-/** The Harness of a `model:<connectionId>/<modelId>` row, read from the detected connections. */
+/** `path` is `model:<connectionId>/<modelId>`. */
 function ModelRowIcon({ path }: { readonly path: string | undefined }): React.JSX.Element {
   const connectionId = /^model:([^/]+)\//.exec(path ?? '')?.[1]
   const harnessKind = remoteData(useWorkspaceConnections())?.items.find(

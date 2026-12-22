@@ -70,7 +70,6 @@ function capture() {
 
 const boundaryRecords = (records: readonly Captured[]) => records.filter(record => record.event === 'rpc.boundary')
 
-/** A service operation that fails with the given domain error, dies with a private defect, or is interrupted. */
 const outcome =
   <E>(domain: () => E) =>
   (mode: Mode): Effect.Effect<never, E> => {
@@ -84,7 +83,6 @@ const outcome =
     }
   }
 
-/** Calls one RPC of a group through its real handler layer and returns the exit with the captured log records. */
 function call<Rpcs extends Rpc.Any, A, E>(
   group: RpcGroup.RpcGroup<Rpcs>,
   handlers: Layer.Layer<Rpc.ToHandler<Rpcs>>,
@@ -110,7 +108,6 @@ function typedError(exit: Exit.Exit<unknown, unknown>): unknown {
   return found._tag === 'Success' ? found.success : undefined
 }
 
-/** Shared assertions: domain error maps silently, a defect is logged and generic, interruption as the group says. */
 function expectBoundary(
   results: Record<Mode, Effect.Success<ReturnType<typeof call>>>,
   expected: { readonly domain: object; readonly generic: object; readonly interrupted: object | 'propagates' },
@@ -159,7 +156,7 @@ function hostWith(store: Partial<WorkspaceHost['Service']['store']>, extra: Part
   )
 }
 
-/** The workspace handlers require these services; the RPCs under test never reach them. */
+/** Required by the handlers, never reached by the RPCs under test. */
 const unusedWorkspaceServices = Layer.mergeAll(
   Layer.succeed(WorkspaceProjects, { register: () => Effect.die('unused'), initializeGit: () => Effect.die('unused') }),
   Layer.succeed(CheckoutResolver, {
@@ -428,7 +425,8 @@ describe('RPC handler boundaries', () => {
           client => client['delegation:get']({ delegationId: delegationIdSchema.make('delegation-1') }),
         ),
       )
-      // A store error is not part of the delegation contract, so even the "domain" case is unexpected and logged.
+      // A store error is not part of the delegation contract, so even the "domain" case is
+      // unexpected and logged.
       expect(typedError(results.domain.exit)).toMatchObject({ _tag: 'DelegationError', code: 'unavailable' })
       expect(boundaryRecords(results.domain.records)).toMatchObject([{ fields: { kind: 'unexpected-failure' } }])
       expect(typedError(results.defect.exit)).toMatchObject({ _tag: 'DelegationError', code: 'unavailable' })

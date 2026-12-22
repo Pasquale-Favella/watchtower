@@ -5,11 +5,11 @@ import { expect, test } from '@playwright/test'
 
 import { dismissOnboarding, withApp } from './app'
 
-/** The shell and the server once waited 15 s for each other while the server started. The preload stops waiting for a
- *  held connection after 10 s, so a slower start also shows the user a connection error. */
+/**
+ * The preload stops waiting for a held connection after 10 s, so a slower start would show the user a connection error.
+ */
 const STARTUP_LIMIT_MS = 10_000
 
-/** When the server first finished a request, from the span records of its operational log. */
 function firstServed(dataDir: string, op: string): number | undefined {
   const logs = join(dataDir, 'logs')
   const times = readdirSync(logs)
@@ -20,7 +20,6 @@ function firstServed(dataDir: string, op: string): number | undefined {
   return times.length === 0 ? undefined : Math.min(...times)
 }
 
-/** ADR 0060: the window opens before the server starts, and neither process waits for the other to finish starting. */
 test('the first window reaches a working workspace without waiting out a startup timeout', async () => {
   await withApp(async ({ app, window }) => {
     const opened = await window.evaluate(() => performance.timeOrigin)

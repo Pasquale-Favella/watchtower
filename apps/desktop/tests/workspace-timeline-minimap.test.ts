@@ -70,7 +70,7 @@ describe('timeline minimap geometry', () => {
       { start: 400, end: 900 },
       { start: 900, end: 1000 },
     ]
-    // Message 1 was just aligned at the 24px jump inset.
+    // Message 1 is aligned at the 24px jump inset.
     expect(minimapStepTargets(turns, 376)).toEqual({ current: 1, previous: 0, next: 2 })
     // Mid-way through turn 1, Previous returns to its own start.
     expect(minimapStepTargets(turns, 600)).toEqual({ current: 1, previous: 1, next: 2 })

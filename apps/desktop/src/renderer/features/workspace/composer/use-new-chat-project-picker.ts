@@ -8,10 +8,7 @@ import { useNewChatProjects } from '../new-chat/new-chat-hooks.js'
 
 type ProjectItem = WorkspaceProjectReadPage['items'][number]
 
-/**
- * The Projects a new chat can pick, paged 50 at a time; loaded pages are kept as more load. The selected Project is
- * listed even before its page loads. A Coach chat lists none.
- */
+/** The selected Project is listed even before its page loads. A Coach chat lists none. */
 export function useNewChatProjectPicker(selectedProject: ProjectItem | null, enabled: boolean) {
   const [projectCursor, setProjectCursor] = useState<string | undefined>()
   const [priorProjectPages, setPriorProjectPages] = useState<WorkspaceProjectReadPage['items']>([])

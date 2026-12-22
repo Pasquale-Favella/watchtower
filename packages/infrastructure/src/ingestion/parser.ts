@@ -91,8 +91,6 @@ import {
 import { resolveSubagentAttribution, sessionIdentity } from './sessions-report.js'
 import { isSqliteBusyError } from './sqlite.js'
 
-// ── Delta seam (map T3): per-file port-in events ─────────────────────────
-
 export type { ScanDelta, ScanDeltaVerdict } from '@watchtower/shared/schemas/scan'
 import type { ScanDelta, ScanDeltaVerdict } from '@watchtower/shared/schemas/scan'
 
@@ -109,18 +107,15 @@ function parserError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
 }
 
-/** Node filesystem leaves without a cancellable API must settle before the
- * scan releases its resources. Keep the uninterruptible region to one call. */
+/** These calls have no cancellable API: they must settle before the scan releases its resources. */
 function parserFileIo<A>(operation: () => Promise<A>): Effect.Effect<A, Error> {
   return Effect.uninterruptible(Effect.tryPromise({ try: operation, catch: parserError }))
 }
 
-/** A single file's port-in must never abort the whole scan: a throw from the
- * delta consumer (e.g. a ledger write failing on one file) is warned and
- * swallowed, so that file simply stays absent from the ledger and is retried
- * on a later scan — the ledger is its own resume marker. The scan's own abort
- * sentinel (`ScanAbortedError`) is re-thrown by name: cancelling
- * must never be swallowed. */
+/**
+ * One file's failure must not abort the scan: the file stays out of the ledger and is retried by a later scan.
+ * Cancellation is never swallowed.
+ */
 function safeEmitDeltaEffect(onDelta: DeltaHandler, delta: ScanDelta): Effect.Effect<void, Error> {
   return Effect.suspend(() => onDelta(delta)).pipe(
     catchUnlessScanAborted(() => Effect.sync(() => warnProviderPortFailure(delta.provider, delta.filePath))),
@@ -129,9 +124,10 @@ function safeEmitDeltaEffect(onDelta: DeltaHandler, delta: ScanDelta): Effect.Ef
 
 const portFailureWarned = new Set<string>()
 
-/** Queue once per provider+file so a systemic port break surfaces, but a
- * per-file failure can't flood the log across every warm scan. Basename +
- * code only — full paths never leave the worker (#128). */
+/**
+ * Once per file, so a permanent failure does not flood the log. Basename and code only: full paths never leave the
+ * worker.
+ */
 function warnProviderPortFailure(providerName: string, sourcePath: string): void {
   const key = `${providerName}:${sourcePath}`
   if (portFailureWarned.has(key)) return
@@ -143,40 +139,19 @@ function warnProviderPortFailure(providerName: string, sourcePath: string): void
   })
 }
 
-// ── Canonical project identity seam (#103): one checkout, one grouping key,
-// whatever the provider's spelling. Pure and lexical only — no filesystem
-// access, so worktree folding stays at the existing async call sites and the
-// key derivation itself needs no mocks.
-//
-// Whether a path is absolute is always judged on the CURRENT platform: a
-// foreign-format path (a Windows checkout recorded on a machine that now runs
-// macOS, or vice versa) can never be walked here and passes through untouched.
+// Whether a path is absolute is judged on the current platform: a path recorded on another OS cannot be walked here
+// and passes through untouched.
 export function claudeSlugFallbackPath(dirName: string): string {
-  // Claude project directory names are lossy: a dash may be either a path
-  // separator from the original cwd or a literal dash in the leaf name.
-  // Without cwd metadata, keep the slug intact instead of inventing segments.
+  // A dash may be a path separator or part of a name, so without a cwd the slug is kept whole.
   return dirName
 }
 
-/** Derive the grouping key for one session. Precedence: the worktree-folded
- * canonical checkout first (callers canonicalize linked worktrees beforehand
- * via resolveCanonicalProjectPath), then the canonical path, then the exact
- * working directory — falling back to an explicit per-provider orphan bucket
- * when no directory is known. Never the empty string, never a session id,
- * never a cross-provider 'unknown'. The display label is derived separately
- * via projectNameFromPath so the key stays lowercase while display keeps its
- * original case. */
-// Returns true for sessions whose canonical project key must NOT be derived
-// from the cwd. Cowork sessions come in two flavours:
-//   1. Local-mode: cwd is an ephemeral per-session outputs/ dir inside the
-//      desktop sessions directory (detected by checking the cwd).
-//   2. Container-mode: the session runs inside a Docker container so cwd is
-//      something like /sessions/<adjective-name> — not a real path on the host.
-//      We detect these by checking the JSONL file path instead: if the file
-//      lives inside the desktop sessions directory, the cwd is container-local
-//      and must not become the canonical project key.
-// In both cases the grouping key comes from the Cowork space name resolved in
-// claude.ts::discoverSessions().
+/**
+ * Callers fold linked worktrees first. Without a known directory the key is a per-provider orphan bucket, never
+ * empty or a session id.
+ */
+// A Cowork cwd must not become the project key: it is either a per-session outputs/ folder or a path inside a
+// container (/sessions/<name>), which only the transcript's location reveals.
 function isCoworkSession(cwd: string, filePath: string, paths: AppPaths): boolean {
   const resolvedCwd = resolve(cwd)
   const resolvedFilePath = resolve(filePath)
@@ -193,15 +168,8 @@ const resolveCanonicalProjectPathEffect = Effect.fnUntraced(function* (
   const trimmed = cwd.trim()
   if (!trimmed) return { path: cwd, isWorktree: false }
 
-  // Walk up the directory tree to find a real git worktree marker. Ordinary
-  // repos use a .git directory; linked worktrees use a .git file pointing back
-  // to <main>/.git/worktrees/<name>. Only the latter should canonicalize to
-  // the main repo. A parent directory with a stray .git directory must not
-  // absorb sibling projects.
-  // Guard against foreign paths (e.g. a Windows path recorded on a machine
-  // that now runs macOS): only walk paths that look like absolute paths on the
-  // current platform. A relative or foreign-format path cannot be walked on
-  // the current filesystem without risking false positives.
+  // Linked worktrees have a `.git` file, ordinary repos a `.git` directory: only the former folds into the main
+  // repo.
   if (!isAbsoluteProjectPath(trimmed)) return { path: cwd, isWorktree: false }
 
   let dir = trimmed
@@ -237,18 +205,14 @@ export function compactEntry(raw: JournalEntry): JournalEntry {
   if (raw.timestamp !== undefined) entry.timestamp = raw.timestamp
   if (raw.sessionId !== undefined) entry.sessionId = raw.sessionId
   if (raw.cwd !== undefined) entry.cwd = raw.cwd
-  // Preserved so groupIntoTurns can stamp each turn's git branch (rich capture).
   if (typeof raw.gitBranch === 'string' && raw.gitBranch) entry.gitBranch = raw.gitBranch
-  // Preserved so groupIntoTurns can attribute each PR reference to its turn.
-  // Only `pr-link` entries carry `prUrl`; every other field of theirs is dropped.
+  // Only `pr-link` entries carry `prUrl`.
   if (raw.type === 'pr-link') {
     const prUrl = (raw as Record<string, unknown>)['prUrl']
     if (typeof prUrl === 'string' && prUrl) (entry as Record<string, unknown>)['prUrl'] = prUrl
   }
-  // Stash PR URLs found in assistant text / tool results / tool inputs on the
-  // compacted entry (compaction drops those bodies). groupIntoTurns unions
-  // them into the turn's refs; the assistant's own `gh pr create` output is
-  // the most common way a session earns its PR link.
+  // Compaction drops these bodies, so their PR URLs are collected first; `gh pr create` output is the most common
+  // source.
   if (raw.type === 'user' || raw.type === 'assistant') {
     const prUrls = collectPrUrlsFromEntry(raw)
     if (prUrls.length > 0) (entry as Record<string, unknown>)['prUrls'] = prUrls
@@ -345,11 +309,8 @@ export function compactEntry(raw: JournalEntry): JournalEntry {
     }
   }
   if (u.speed) compactUsage.speed = u.speed
-  // Preserve only advisor_message iterations (/advisor sub-usage) so
-  // parseAdvisorCalls can attribute the advisor model's spend; drop the rest to
-  // keep the cache small. Other iteration types (plain `message`, and the
-  // `fallback_message` written when a turn retries on another model) are not
-  // accounted here, a separate pre-existing gap, so they are not preserved.
+  // Only advisor iterations are kept: their spend is not in the top-level usage. `fallback_message` iterations are
+  // not accounted for.
   if (Array.isArray(u.iterations)) {
     const advisorIterations = u.iterations
       .filter((it): it is ApiUsageIteration => !!it && it.type === 'advisor_message')
@@ -446,8 +407,7 @@ function getUserMessageText(entry: JournalEntry): string {
   return ''
 }
 
-// Max characters scanned per entry surface for PR URLs. Tool results can carry
-// large command output; PR links live in the first screenful.
+// Characters per text surface: tool results can be huge, and PR links appear early.
 const PR_SCAN_CAP = 20_000
 
 function toolResultTextOf(block: Record<string, unknown>): string {
@@ -465,15 +425,6 @@ function toolResultTextOf(block: Record<string, unknown>): string {
   return ''
 }
 
-/**
- * PR URLs visible anywhere in a raw Claude journal entry: user text,
- * assistant text, `tool_result` bodies, `tool_use` inputs, and the
- * `toolUseResult` blob (e.g. `gh pr create` printing its new URL). Each
- * surface is length-capped. Feeds both the per-turn refs (via the compacted
- * entry's stashed `prUrls`) and the session-level union in
- * `collectSessionMeta`, so the common "agent created the PR itself" flow is
- * attributed without the user ever pasting a link.
- */
 export function collectPrUrlsFromEntry(entry: JournalEntry): string[] {
   const parts: string[] = []
   const push = (s: string | undefined): void => {
@@ -495,7 +446,7 @@ export function collectPrUrlsFromEntry(entry: JournalEntry): string[] {
           try {
             push(JSON.stringify(input).slice(0, 4000))
           } catch {
-            /* unstringifiable input: skip */
+            /* unstringifiable input */
           }
         }
       }
@@ -507,15 +458,13 @@ export function collectPrUrlsFromEntry(entry: JournalEntry): string[] {
     try {
       push(JSON.stringify(tur).slice(0, PR_SCAN_CAP))
     } catch {
-      /* unstringifiable result: skip */
+      /* unstringifiable result */
     }
   }
   if (parts.length === 0) return []
   return extractPrUrlsFromText(parts.join('\n'))
 }
 
-/** Union a compacted entry's stashed `prUrls` (see `compactEntry`) into the
- * turn's accumulating PR set. Sorted for determinism. */
 function unionStashedPrUrls(entry: JournalEntry, current: string[]): string[] {
   const stashed = (entry as Record<string, unknown>)['prUrls']
   if (!Array.isArray(stashed)) return current
@@ -556,8 +505,7 @@ function extractClaudeCacheCreation(usage: {
 
   if (splitTotal === 0) return { totalTokens: legacyTotal, oneHourTokens: 0 }
 
-  // Valid Claude usage reports the legacy total and split total as equal.
-  // Keep the larger value so malformed partial splits do not drop tokens.
+  // Valid usage reports both totals as equal; the larger one survives a malformed partial split.
   const totalTokens = Math.max(legacyTotal, splitTotal)
   return {
     totalTokens,
@@ -565,11 +513,7 @@ function extractClaudeCacheCreation(usage: {
   }
 }
 
-/// Apply local-model savings accounting to a call. If the raw model name is
-/// mapped via `token-reader model-savings`, the call's actual cost is forced
-/// to $0 and the hypothetical baseline cost is recorded as `savingsUSD`.
-/// Returns the input unchanged when no mapping is configured for the
-/// model — keeps the hot path branch-free for the common paid-only case.
+// A mapped local model costs $0 and records the baseline cost as `savingsUSD`.
 function applyLocalModelSavings(call: ParsedApiCall, pricing: ScanPricing): ParsedApiCall {
   const u = call.usage
   const savings = pricing.calculateLocalModelSavings(
@@ -592,16 +536,7 @@ function applyLocalModelSavings(call: ParsedApiCall, pricing: ScanPricing): Pars
   }
 }
 
-// ── Rich Session Capture (Claude) ──────────────────────────────────────
-//
-// Parse-time extraction of edit sizes, interruptions, error counts, git branch,
-// and session titles/PR links from the raw JSONL. Capture-only: no report or
-// payload consumes these yet. Everything is optional and omitted at zero/false
-// to keep the cache cost minimal.
-
-// Per-call metadata keyed by tool_use_id, built from a session's user
-// (tool-result) entries before compaction discards `toolUseResult` and the
-// tool_result blocks' `is_error` flag.
+// Keyed by tool_use_id. Built before compaction drops `toolUseResult` and `is_error`.
 export type ToolResultMeta = {
   locAdded: number
   locRemoved: number
@@ -610,24 +545,17 @@ export type ToolResultMeta = {
   isError: boolean
 }
 
-// Session-level accumulator: last `ai-title` wins, `pr-link` URLs accumulate,
-// and any sidechain entry flips `isSidechain`. parentUuid is deliberately not
-// captured as a session link — it references an intra-file entry uuid, not
-// another session's id, so it cannot reliably connect two sessions.
+// `parentUuid` is not a session link: it points to an entry in the same file.
 export type SessionMeta = {
   title?: string
   prLinks: string[]
   isSidechain: boolean
-  // Sidechain side: the parent session id (a sidechain entry's internal
-  // `sessionId`, which is the spawning session). First non-empty value wins.
+  // For a sidechain: the session that spawned it.
   parentSessionId?: string
-  // Parent side: agentId -> the `tool_use` id of the `Agent`/`Task` block that
-  // spawned it, read from the spawn result's `toolUseResult.agentId`. First value
-  // per agentId wins. Empty for sessions that spawned no completed subagent.
+  // agentId -> id of the `Agent`/`Task` tool_use that spawned it. The first value wins.
   agentSpawnLinks: Record<string, string>
-  // Parent side: agent ids whose spawn result named them but whose exact launching
-  // tool_use could not be paired (an ambiguous multi-result record). Drives the
-  // grace-window fallback for a late child. Deduped.
+  // Agents this session spawned whose exact tool_use could not be paired; a late child can still fold through the
+  // grace window.
   ambiguousSpawnAgentIds: string[]
 }
 
@@ -635,10 +563,7 @@ export function emptySessionMeta(): SessionMeta {
   return { prLinks: [], isSidechain: false, agentSpawnLinks: {}, ambiguousSpawnAgentIds: [] }
 }
 
-// Count added/removed lines from a Claude `toolUseResult.structuredPatch`. Each
-// hunk's `lines` array holds unified-diff content lines: a leading '+' is an
-// added line, '-' a removed line, ' ' context. Numbers only — patch text is
-// never stored. Missing/empty/non-array patches count as zero.
+// Counts only: patch text is never stored.
 export function countStructuredPatchLoc(patch: unknown): { added: number; removed: number } {
   let added = 0
   let removed = 0
@@ -655,11 +580,8 @@ export function countStructuredPatchLoc(patch: unknown): { added: number; remove
   return { added, removed }
 }
 
-// Record tool-result metadata from a raw user entry into `map`, keyed by the
-// tool_result block's tool_use_id. Must run on the RAW entry (before
-// compactEntry drops toolUseResult / is_error). Large tool-result lines parsed
-// as buffers lose toolUseResult (the byte scanner does not extract it) — an
-// accepted gap for oversized outputs.
+// Must run on the raw entry, before compactEntry drops the fields. Very large lines, parsed as buffers, already
+// lack `toolUseResult`.
 export function collectToolResultMeta(entry: JournalEntry, map: Map<string, ToolResultMeta>): void {
   if (entry.type !== 'user') return
   const msg = entry.message
@@ -679,10 +601,7 @@ export function collectToolResultMeta(entry: JournalEntry, map: Map<string, Tool
   }
 }
 
-// Accumulate session-level metadata from a raw entry. `ai-title` is last-wins
-// (Claude refines the title over the session); `pr-link` URLs union, plus any
-// PR URL visible in user/assistant/tool-result text (see
-// `collectPrUrlsFromEntry`); any sidechain entry marks the session.
+// The last `ai-title` wins, because Claude refines the title during the session.
 export function collectSessionMeta(entry: JournalEntry, meta: SessionMeta): void {
   if (entry.type === 'ai-title') {
     const t = (entry as Record<string, unknown>)['aiTitle']
@@ -697,16 +616,11 @@ export function collectSessionMeta(entry: JournalEntry, meta: SessionMeta): void
   }
   if (entry.isSidechain === true) {
     meta.isSidechain = true
-    // A sidechain entry's own `sessionId` is the id of the session that spawned
-    // it (32/32 on real data; cross-checked against the owning directory at
-    // stamp time). First value wins; every entry in the file carries the same id.
+    // In a sidechain entry `sessionId` is the parent session's id.
     const sid = (entry as Record<string, unknown>)['sessionId']
     if (!meta.parentSessionId && typeof sid === 'string' && sid) meta.parentSessionId = sid
   }
-  // Parent side: the `Agent`/`Task` spawn result records the spawned agent's id in
-  // `toolUseResult.agentId`; pair it with the `tool_result` block's `tool_use_id`
-  // (the spawn's `tool_use` id) so a child can be folded into the launching turn.
-  // Read from the RAW entry (compaction strips `toolUseResult`).
+  // Links a spawned agent to the tool_use that launched it. Raw entries only: compaction drops `toolUseResult`.
   const tur = (entry as Record<string, unknown>)['toolUseResult']
   if (tur && typeof tur === 'object') {
     const agentId = (tur as Record<string, unknown>)['agentId']
@@ -726,20 +640,14 @@ export function collectSessionMeta(entry: JournalEntry, meta: SessionMeta): void
         if (results.length === 1) {
           spawnId = results[0]!['tool_use_id'] as string
         } else if (results.length > 1) {
-          // Several batched tool results share one entry: pair the agentId with the
-          // block whose `content` is the spawn result (equals `toolUseResult.content`),
-          // so an unrelated sibling block cannot capture the id. When the match is
-          // ambiguous (identical blocks, or none match) the spawn link is left
-          // unset ON PURPOSE: the child then folds via the timestamp-bucket fallback
-          // in resolveChild rather than risk pairing with the wrong id.
+          // Batched results share one entry, so the agent is paired by equal content. An ambiguous match stays
+          // unlinked: the timestamp fallback is safer than a wrong id.
           const turContent = JSON.stringify((tur as Record<string, unknown>)['content'])
           const matches = results.filter(b => JSON.stringify(b['content']) === turContent)
           if (matches.length === 1) spawnId = matches[0]!['tool_use_id'] as string
         }
         if (spawnId) meta.agentSpawnLinks[agentId] = spawnId
-        // We know this parent spawned `agentId` (its result named it) but could not
-        // pair the exact tool_use: record it as an AMBIGUOUS pairing so a late child
-        // can still fold via the grace window. Not the same as an absent spawn.
+        // Known spawn, unknown tool_use: not the same as no spawn.
         else if (!meta.ambiguousSpawnAgentIds.includes(agentId)) meta.ambiguousSpawnAgentIds.push(agentId)
       }
     }
@@ -767,9 +675,7 @@ export function parseApiCall(
     webSearchRequests: usage.server_tool_use?.web_search_requests ?? 0,
   }
 
-  // Defensive: a message whose `content` is a string (not an array of blocks)
-  // would crash the helpers below; normalize so one bad record can't abort the
-  // whole backfill (issue #441).
+  // `content` may be a string, which would crash the helpers below and abort the scan.
   const contentBlocks = normalizeContentBlocks(msg.content)
   const tools = extractToolNames(contentBlocks)
   const skills = extractSkillNames(contentBlocks)
@@ -787,9 +693,6 @@ export function parseApiCall(
 
   const bashCmds = extractBashCommandsFromContent(contentBlocks)
 
-  // Subagent-spawn `tool_use` ids in this message (`Agent`/`Task` blocks). Kept so
-  // groupIntoTurns can attach them to the turn and by-PR attribution can fold each
-  // spawned sidechain back into the turn that launched it.
   const spawnIds = contentBlocks
     .filter((b): b is ToolUseBlock => b.type === 'tool_use' && (b.name === 'Agent' || b.name === 'Task') && !!b.id)
     .map(b => b.id)
@@ -804,9 +707,6 @@ export function parseApiCall(
       return [call]
     })
 
-  // Attribute tool-result metadata (edit LOC, interruptions, errors) to this
-  // call by summing over the tool_use ids it issued. Omitted entirely when no
-  // meta map is supplied (e.g. the guard usage path) or nothing was recorded.
   let locAdded = 0
   let locRemoved = 0
   let toolErrors = 0
@@ -854,12 +754,8 @@ export function parseApiCall(
   )
 }
 
-/// Claude Code's advisor tool (/advisor) escalates hard decisions to a stronger
-/// advisor model mid-turn. Those tokens are recorded as `advisor_message`
-/// records inside `message.usage.iterations` under the advisor's own model, and
-/// are excluded from the top-level `message.usage` totals that `parseApiCall`
-/// reads. Emit them as separate calls so the advisor's spend is counted and
-/// attributed to the advisor model rather than silently dropped.
+// Advisor tokens sit in `usage.iterations` under their own model and are not in the top-level usage, so they become
+// separate calls.
 export function parseAdvisorCalls(entry: JournalEntry, pricing: ScanPricing): ParsedApiCall[] {
   if (entry.type !== 'assistant') return []
   const msg = entry.message as AssistantMessageContent | undefined
@@ -868,9 +764,8 @@ export function parseAdvisorCalls(entry: JournalEntry, pricing: ScanPricing): Pa
 
   const calls: ParsedApiCall[] = []
   const baseKey = msg.id ?? `claude:${entry.timestamp}`
-  // Ordinal among advisor entries (not the raw array index) so the dedup key is
-  // identical whether it is computed from the raw record (guard path) or the
-  // compacted record whose non-advisor iterations were dropped (report path).
+  // Counts advisor entries only: compaction drops the others, and the dedup key must be the same before and after
+  // it.
   let advisorOrdinal = 0
   for (const it of iterations) {
     if (!it || it.type !== 'advisor_message') continue
@@ -961,18 +856,10 @@ export function groupIntoTurns(
   let currentCalls: ParsedApiCall[] = []
   let currentTimestamp = ''
   let currentSessionId = ''
-  // Git branch of the turn currently being accumulated. Captured at turn start
-  // from the user entry (gitBranch is on every user/assistant entry); a
-  // continuation turn with no leading user text falls back to its first call.
+  // A turn without leading user text takes the branch of its first call.
   let currentBranch: string | undefined
-  // PR URLs referenced within the turn currently being accumulated: user
-  // text, assistant text, tool results/inputs (stashed as `prUrls` by
-  // compactEntry), and native `pr-link` entries. A `pr-link` entry is emitted
-  // after the assistant creates/references a PR, so it lands inside the same
-  // turn (before the next user message) and attaches here.
+  // A `pr-link` entry follows the assistant message that created the PR, so it belongs to the same turn.
   let currentPrRefs: string[] = []
-  // Subagent-spawn `tool_use` ids emitted within the current turn (deduped),
-  // carried from each call's `spawnToolUseIds`.
   let currentSpawnIds: string[] = []
 
   for (const entry of entries) {
@@ -999,9 +886,7 @@ export function groupIntoTurns(
         currentPrRefs = unionStashedPrUrls(entry, extractPrUrlsFromText(text))
         currentSpawnIds = []
       } else {
-        // A tool-result-only user entry carries no new prompt but may carry
-        // the session's PR evidence (`gh pr create` output). Attribute it to
-        // the turn under construction instead of dropping it.
+        // A user entry with only tool results starts no turn but can carry PR evidence for the current one.
         unionStashedPrUrls(entry, currentPrRefs)
       }
     } else if (entry.type === 'assistant') {
@@ -1038,30 +923,12 @@ export function groupIntoTurns(
   return turns
 }
 
-// Map each subagent-spawn `tool_use` id to the PR set active at the turn that
-// emitted it, walking the FULL turn list in order. A turn's own `prRefs` apply to
-// spawns within it; otherwise the carried set does. First occurrence of a spawn id
-// wins deterministically (tool_use ids are unique in practice; this only guards a
-// pathological restatement). Drives cross-range subagent PR attribution.
-/**
- * Extract MCP tool inventory observed across a session's JSONL entries.
- *
- * Claude Code emits `attachment.type === "deferred_tools_delta"` entries whose
- * `addedNames` array lists every tool currently available at that turn (built-in
- * tools plus all `mcp__<server>__<tool>` names exposed by configured MCP
- * servers). Tool inventory can change mid-session if the user reloads MCP
- * config, so we union every occurrence rather than trusting only the first.
- *
- * Built-in tools are filtered out: only `mcp__*` identifiers survive.
- */
-// Fully-qualified MCP tool name shape: `mcp__<server>__<tool>`. Both server
-// and tool segments must be non-empty. Names like `mcp__server` (no tool
-// segment) or `mcp__server__` (trailing empty tool) would silently pollute
-// the inventory and break downstream `split('__')` consumers, so they're
-// rejected here.
+// Needs the full turn list, in order: a spawn uses its own turn's PRs, else the last ones referenced.
+/** The inventory can change when the user reloads the MCP config, so all occurrences are united. */
+// Names without a tool segment (`mcp__server`, `mcp__server__`) would break consumers that split on `__`.
 function isMcpToolName(name: string): boolean {
   if (!name.startsWith('mcp__')) return false
-  const rest = name.slice(5) // strip `mcp__`
+  const rest = name.slice(5)
   const sep = rest.indexOf('__')
   if (sep <= 0) return false // missing or empty server
   if (sep >= rest.length - 2) return false // missing or empty tool
@@ -1252,10 +1119,7 @@ export function buildSessionSummary(
   }
 }
 
-// Recursively collect every `.jsonl` under `dir`. Subagent transcripts live in
-// `subagents/`, and workflow/ultracode runs nest a further level deep
-// (`subagents/workflows/<wf>/agent-*.jsonl`); a flat scan misses those, so their
-// usage went uncounted whenever the workflow feature was on. (#470)
+// Recursive because workflow runs nest transcripts in `subagents/workflows/<wf>/`.
 const collectJsonlIntoEffect = Effect.fnUntraced(function* (
   dir: string,
   out: Set<string>,
@@ -1283,9 +1147,7 @@ const collectJsonlFilesEffect = Effect.fnUntraced(function* (dirPath: string): E
   return [...jsonlFiles]
 })
 
-// Claude Code subagent transcripts (`subagents/.../agent-*.jsonl`) have a sibling
-// `.meta.json` carrying the `agentType` (e.g. `workflow-subagent`, `Explore`).
-// Returns undefined for ordinary session files, which carry no agent type.
+// Subagent transcripts have a sibling `.meta.json` with the `agentType`; ordinary sessions have none.
 const claudeAgentMetadataSchema = Schema.fromJsonString(Schema.Struct({ agentType: Schema.optional(Schema.String) }))
 const decodeClaudeAgentMetadata = Schema.decodeUnknownEffect(claudeAgentMetadataSchema)
 
@@ -1309,9 +1171,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
   seenMsgIds: Set<string>,
   diskCache: SessionCache,
   dateRange: DateRange | undefined,
-  // Cold-run robustness: called after every parsed Claude file so a throttled
-  // caller (parseAllSessionsEffect) can persist partial progress. A run killed
-  // mid-scan then resumes from a warm cache instead of re-parsing from zero.
+  // Lets the caller save partial progress, so a killed scan resumes instead of starting over.
   onFileParsed: (() => Effect.Effect<void, Error, AppConfig | FileSystem.FileSystem>) | undefined,
   readOnly: boolean,
   onDelta: DeltaHandler | undefined,
@@ -1339,10 +1199,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
     append?: { cached: CachedFile; readFromOffset: number }
   }> = []
 
-  // Delta-seam emission: per-file port-in event fired once a file has settled in
-  // `section.files`. Skipped in read-only mode (nothing may be mutated). Failed
-  // files are forwarded so scan metadata can count them — consumers that port
-  // into the ledger (runScan) gate failed deltas out.
+  // Failed files are emitted too, so the scan can count them; the ledger consumer must skip them.
   const emitDelta = Effect.fnUntraced(function* (
     filePath: string,
     verdict: ScanDeltaVerdict,
@@ -1369,13 +1226,8 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
 
       const cached = section.files[filePath]
       const action = reconcileFile(fp, cached)
-      // One-shot PR-evidence re-parse: caches written before the
-      // provider-neutral PR detection re-parse every present source once so
-      // already-collected sessions gain PR refs (assistant/tool text is not
-      // recoverable any other way). Full re-parse, never the append shortcut,
-      // with a `modified` verdict so the ledger clean-replaces under the
-      // UNCHANGED env fingerprint instead of duplicating rows. Failed files
-      // stay skipped.
+      // Caches from before PR detection need one full re-parse, never the append shortcut. The `modified` verdict
+      // makes the ledger replace rows instead of duplicating them.
       const forceEvidenceReparse = !readOnly && sectionNeedsPrEvidenceReparse(section) && !cached?.failed
       if (cached && !forceEvidenceReparse && (readOnly || action.action === 'unchanged')) {
         unchangedFiles.push({ filePath, dirName, source, cached: section.files[filePath]! })
@@ -1401,12 +1253,8 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
   }
   yield* discoverProgress.finish()
 
-  // Orphans: cached sessions whose source file is no longer discovered. In
-  // read-only mode surface them all (the snapshot is authoritative, nothing is
-  // being pruned). In write mode surface only PR-bearing orphans: their transcript
-  // is gone and can never re-parse, but they carry attributable PR spend the by-PR
-  // report must keep (as a legacy even-split); the eviction below preserves the
-  // same set so `section.files` still holds them when summaries are built.
+  // Cached sessions whose source file is gone. Read-only mode shows them all; write mode keeps only those with PR
+  // links, whose spend cannot be parsed again.
   const yieldPoint = makeYieldPoint()
   for (const [filePath, cached] of Object.entries(section.files)) {
     yield* yieldPoint
@@ -1416,7 +1264,6 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
     unchangedFiles.push({ filePath, dirName, cached })
   }
 
-  // Pre-seed dedup set from cached (unchanged) files
   const yieldPointSeed = makeYieldPoint()
   for (const { cached } of unchangedFiles) {
     yield* yieldPointSeed
@@ -1427,8 +1274,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
     }
   }
 
-  // Warm files emit an unchanged delta (a no-op for the ledger — nothing is
-  // written — but the delta stream stays complete for metadata/counting).
+  // The ledger ignores unchanged deltas, but the scan counts them.
   for (const { filePath, cached } of unchangedFiles) {
     yield* emitDelta(filePath, 'unchanged', cached)
   }
@@ -1442,11 +1288,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
     delete section.files[filePath]
     const parseFile = Effect.gen(function* () {
       if (append) {
-        // Append-only growth: parse ONLY the bytes past the cached resume offset
-        // and merge with the cached turns, rather than re-reading the file from 0.
-        // On a studio machine where live agents constantly append to session
-        // JSONL, this is the dominant warm-run cost. The merged result is
-        // byte-for-byte identical to a full re-parse (see mergeBoundaryCalls).
+        // Parses only the appended bytes. The result must be identical to a full re-parse (see mergeBoundaryCalls).
         const tracker = { lastCompleteLineOffset: append.readFromOffset }
         const toolResultMeta = new Map<string, ToolResultMeta>()
         const sessionMeta = emptySessionMeta()
@@ -1456,14 +1298,8 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
         })
         const cached = append.cached
 
-        // Straddle guard: a streamed assistant message id that first appeared in
-        // the committed prefix can be restated inside the appended region
-        // (image-heavy turns stream one id across several records over seconds).
-        // The appended region is grouped before this file's cached keys join
-        // seenMsgIds, so the restated id would count twice; suppressing it
-        // instead would freeze the stale first emission. Neither matches a full
-        // re-parse, so on any id overlap the shortcut is abandoned and the file
-        // re-parses from byte 0 (rare: ~0.3% of real files).
+        // A streamed message id from the cached part can be repeated in the appended part. Counting both or keeping
+        // the older one is wrong, so any overlap forces a full re-parse.
         const cachedIds = new Set(cached.turns.flatMap(t => t.calls.map(c => c.deduplicationKey)))
         const straddles =
           newEntries !== null &&
@@ -1481,18 +1317,12 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
           const mergedTurns: CachedTurn[] = cached.turns.map(t => ({ ...t, calls: [...t.calls] }))
           if (newTurns.length > 0) {
             let startIdx = 0
-            // A first new turn with no leading user message is a continuation of
-            // the last cached turn — merge its calls in (a full re-parse would put
-            // them in that same turn), then append the remaining new turns.
+            // Without a leading user message, the first new turn continues the last cached one.
             if (!newTurns[0]!.userMessage.trim() && mergedTurns.length > 0) {
               const last = mergedTurns[mergedTurns.length - 1]!
               last.calls = mergeBoundaryCalls(last.calls, newTurns[0]!.calls)
-              // A PR referenced in the appended continuation belongs to this same
-              // turn: union its refs in so the shortcut matches a full re-parse.
               const refs = Array.from(new Set([...(last.prRefs ?? []), ...(newTurns[0]!.prRefs ?? [])])).sort()
               if (refs.length > 0) last.prRefs = refs
-              // A subagent spawned in the appended continuation belongs to this
-              // same turn: union its spawn ids in for the same reason.
               const spawnIds = Array.from(
                 new Set([...(last.spawnToolUseIds ?? []), ...(newTurns[0]!.spawnToolUseIds ?? [])]),
               )
@@ -1502,13 +1332,10 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
             for (let i = startIdx; i < newTurns.length; i++) mergedTurns.push(newTurns[i]!)
           }
 
-          // The cached region's dedup keys were not added to seenMsgIds (only
-          // unchanged files pre-seed it), so add them now — a full re-parse would
-          // have, and later files dedup cross-file against them.
+          // Only unchanged files seeded these keys, and later files deduplicate against them.
           for (const t of cached.turns) for (const c of t.calls) seenMsgIds.add(c.deduplicationKey)
 
-          // First-cwd wins, and the first cwd lives in the cached region whenever
-          // one was resolved there; only re-derive if the cached region had none.
+          // The first cwd wins, so derive it again only when the cached part had none.
           let canonicalCwd = cached.canonicalCwd
           let canonicalProjectName = cached.canonicalProjectName
           let workingDirectory = cached.workingDirectory
@@ -1521,15 +1348,11 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
             canonicalProjectName = canonical?.isWorktree ? projectNameFromPath(canonical.path, info.dirName) : undefined
           }
 
-          // Inventory is a sorted set union; cached (older entries) ∪ new = full.
           const mcpInventory = newEntries
             ? Array.from(new Set([...cached.mcpInventory, ...extractMcpInventory(newEntries)])).sort()
             : cached.mcpInventory
 
-          // Session meta merges across the append boundary: title is last-wins
-          // (prefer the newly-parsed tail), PR links union, isSidechain is sticky.
-          // parentSessionId is sticky (cached-first, it is the earliest region);
-          // agentSpawnLinks union (cached-first, first-seen spawn id per agent wins).
+          // The title is last-wins; the parent id and spawn links keep their first value.
           const mergedTitle = sessionMeta.title ?? cached.title
           const mergedPrLinks = Array.from(new Set([...(cached.prLinks ?? []), ...sessionMeta.prLinks]))
           const mergedSidechain = cached.isSidechain === true || sessionMeta.isSidechain
@@ -1628,21 +1451,14 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
   if (!readOnly && dirs.length > 0) {
     for (const cachedPath of Object.keys(section.files)) {
       if (allDiscoveredFiles.has(cachedPath)) continue
-      // Keep PR-bearing orphans: their transcript is gone and can never re-parse,
-      // but they carry attributable PR spend (surfaced above as a legacy split).
+      // Keep orphans with PR links: their spend cannot be parsed again.
       if (section.files[cachedPath]?.prLinks?.length) continue
       delete section.files[cachedPath]
       ;(diskCache as { _dirty?: boolean })._dirty = true
     }
   }
 
-  // Ledger seam: the scan's ONLY consumer is `onDelta` — `runScan` discards the
-  // ProjectSummary[] and reads scan metadata, so the query-time assembly below
-  // (a faithful port of the old report path) is skipped entirely when the delta
-  // seam is active. With a lifetime scan range this assembly would otherwise
-  // rebuild the full corpus from cache on every warm cadence tick — the exact
-  // "from latest scan to now" cost the ledger design removes. Tests and the CLI
-  // call without `onDelta` and still get the assembled report.
+  // With `onDelta` the caller discards the summaries, and building them would load the whole history on every scan.
   if (!readOnly && sectionNeedsPrEvidenceReparse(section)) {
     section.prEvidenceV1 = true
     ;(diskCache as { _dirty?: boolean })._dirty = true
@@ -1653,7 +1469,6 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
   return []
 })
 
-/** The report-era query-time assembly for Claude (see the gate above). */
 function buildClaudeProjectSummaries(
   unchangedFiles: Array<{ filePath: string; dirName: string; source?: SessionSourceMetadata; cached: CachedFile }>,
   changedFiles: Array<{
@@ -1685,15 +1500,10 @@ function buildClaudeProjectSummaries(
     const cachedFile = section.files[filePath]
     if (!cachedFile || cachedFile.turns.length === 0) continue
 
-    // Carry the git branch forward BEFORE the date filter below: the cache
-    // stores a turn's branch only when it changes, so resolving here (over the
-    // full ordered turn list) means a later date slice can drop the anchor turn
-    // without the surviving turns losing their branch.
+    // Must run before the date filter: a branch is stored only on the turn where it changes, and that turn may be
+    // filtered out.
     let carriedBranch: string | undefined
-    // The PR set active going into the report range: carried across the FULL turn
-    // list, frozen the moment the first in-range turn is reached. Lets per-turn PR
-    // attribution seed from a reference made before the window (see
-    // attributeSessionPrSpend); the branch carry above solves the same problem.
+    // The PRs active when the range starts, taken from the turns before it.
     let carriedPrRefs: string[] | undefined
     let prRefsAtRangeStart: string[] | undefined
     let frozePrRefs = !dateRange
@@ -1709,15 +1519,10 @@ function buildClaudeProjectSummaries(
       if (turn.prRefs?.length) carriedPrRefs = turn.prRefs
       return cachedTurnToClassified(turn, carriedBranch, pricing)
     })
-    // Captured from the FULL turn list, before the date slice below can drop the
-    // turn a branch was first seen on. Lets the by-branch report keep this
-    // session's in-range unbranched spend as `null` instead of discarding it.
+    // From the full turn list: the turn that showed the branch may be outside the range.
     const everHadBranch = carriedBranch !== undefined
 
-    // Built from the FULL (pre-slice) turn list: each subagent-spawn tool_use id ->
-    // the PR set active at the turn that emitted it. Lets a subagent fold into the
-    // right PR even when its launching turn is later sliced out of range. Only for
-    // sessions that both spawned subagents and referenced a PR.
+    // From the full turn list, so a subagent finds its PR even when the turn that launched it is outside the range.
     const spawnPrSets = cachedFile.prLinks?.length ? buildSpawnPrSets(cachedFile.turns) : {}
 
     if (dateRange) {
@@ -1730,12 +1535,8 @@ function buildClaudeProjectSummaries(
       })
     }
 
-    // A PR-linked parent that spawned subagents is kept even when its OWN turns all
-    // fall out of range, as a 0-cost fold ANCHOR: an in-range child (an async agent
-    // that outlived the parent's last in-range turn) still needs the parent's
-    // `prLinks` / `spawnPrSets` to attribute. An anchor carries no in-range spend
-    // and is stored OUTSIDE `sessions` (see subagentAnchors) so it never
-    // contaminates session counts, averages, or any other per-session report.
+    // A parent whose turns are all out of range is kept as a zero-cost anchor, because an in-range subagent still
+    // needs its PR links. Anchors stay out of `sessions` so they never affect counts or averages.
     const isSpawnAnchor = Object.keys(spawnPrSets).length > 0 && cachedFile.isSidechain !== true
     const anchorOnly = classifiedTurns.length === 0 && isSpawnAnchor
     if (classifiedTurns.length === 0 && !isSpawnAnchor) continue
@@ -1756,15 +1557,12 @@ function buildClaudeProjectSummaries(
     }
     if (prRefsAtRangeStart?.length) session.prRefsAtRangeStart = prRefsAtRangeStart
     if (cachedFile.title) session.title = cachedFile.title
-    // Sidechain linkage: carry the parent id (the transcript's internal
-    // `sessionId`, authoritative even when it disagrees with the owning directory
-    // on a resumed session) and derive the agent id from the `agent-<agentId>`
-    // filename. A sidechain whose parent id was never captured stays standalone.
+    // The transcript's `sessionId` is authoritative even when it disagrees with the folder, as on a resumed
+    // session.
     if (cachedFile.isSidechain) {
       if (cachedFile.parentSessionId) session.parentSessionId = cachedFile.parentSessionId
       session.agentId = sessionId.startsWith('agent-') ? sessionId.slice('agent-'.length) : sessionId
     }
-    // Parent linkage maps (only present on sessions that spawned subagents).
     if (cachedFile.agentSpawnLinks && Object.keys(cachedFile.agentSpawnLinks).length > 0) {
       session.agentSpawnLinks = cachedFile.agentSpawnLinks
     }
@@ -1774,7 +1572,6 @@ function buildClaudeProjectSummaries(
     if (session.apiCalls > 0 || anchorOnly) {
       const projectKey = cachedFile.canonicalCwd ? normalizeProjectPathKey(cachedFile.canonicalCwd) : `slug:${dirName}`
       const existing = projectMap.get(projectKey)
-      // An anchor (no in-range spend) goes into a separate bucket, never `sessions`.
       const target = existing ?? {
         project: projectName,
         projectPath,
@@ -1789,7 +1586,6 @@ function buildClaudeProjectSummaries(
     }
   }
 
-  // Fold slug-keyed entries into cwd-keyed entries
   const cwdKeyByDirName = new Map<string, string>()
   for (const [key, entry] of projectMap) {
     if (key.startsWith('slug:')) continue
@@ -1815,13 +1611,8 @@ function buildClaudeProjectSummaries(
   return projects
 }
 
-/// Build a ProjectSummary from its sessions, rolling up cost/savings/calls and
-/// deriving the proxy attribution. This is the single place proxy matching
-/// happens: a project whose canonical path is under a configured `proxyPaths`
-/// prefix keeps its full API-rate `totalCostUSD` but records that amount as
-/// `totalProxiedCostUSD` (subscription-covered). All ProjectSummary callers go
-/// through here so the rule stays consistent across the fresh, cached, and
-/// date/day-filtered paths.
+// The only place proxy matching happens. A proxied project keeps its full API-rate cost and records it as
+// `totalProxiedCostUSD`.
 function summarizeProject(
   project: string,
   projectPath: string,
@@ -1838,28 +1629,11 @@ function summarizeProject(
     totalEstimatedCostUSD: sessions.reduce((s, sess) => s + (sess.totalEstimatedCostUSD ?? 0), 0),
     totalApiCalls: sessions.reduce((s, sess) => s + sess.apiCalls, 0),
     totalProxiedCostUSD: isProxiedPath(projectPath) ? totalCostUSD : 0,
-    // Fold anchors travel separately (0-cost, out of every per-session total).
     ...(anchors.length > 0 ? { subagentAnchors: anchors } : {}),
   }
 }
 
-// Provider-neutral explicit-reference capture. Every saved provider session
-// passes through this boundary. Full URLs only: a bare "#123" is repository-
-// ambiguous and must never silently move spend between repositories.
-//
-// Covered shapes (all providers, user text AND assistant/tool text):
-// - GitHub / GitHub Enterprise: https?://<host>/<owner>/<repo>/(pull|pulls)/<n>
-// - GitLab (incl. nested groups): https?://<host>/<group>/.../<repo>/-/merge_requests/<n>
-// - Bitbucket Cloud: https?://<host>/<owner>/<repo>/pull-requests/<n>
-// Trailing prose punctuation (")].,;:...") is stripped so a URL at the end of
-// a sentence still matches.
-// Union of PR URLs across every text surface a generic provider call carries:
-// the saved user message, the assistant/tool-output text when the provider
-// persists it (`assistantText`), plus the executed bash/tool commands (a `gh
-// pr create` / `gh pr view <url>` invocation names its PR without the user
-// ever pasting a link). Providers that persist richer surfaces (Claude
-// assistant / tool-result text) add those before compaction; see
-// collectPrUrlsFromEntry.
+// Full PR URLs only: a bare "#123" does not name a repository and could move spend to the wrong one.
 function providerCallToTurn(call: ParsedProviderCall, pricing: ScanPricing): ParsedTurn {
   const tools = call.tools
   const usage: TokenUsage = {
@@ -1902,8 +1676,6 @@ function providerCallToTurn(call: ParsedProviderCall, pricing: ScanPricing): Par
     ...(prRefs.length ? { prRefs } : {}),
   }
 }
-
-// ── Cache Conversion ───────────────────────────────────────────────────
 
 function providerCallToCachedCall(call: ParsedProviderCall): CachedCall {
   return {
@@ -1992,18 +1764,12 @@ function parsedTurnToCachedTurn(turn: ParsedTurn): CachedTurn {
     sessionId: turn.sessionId,
     userMessage: turn.userMessage.slice(0, 2000),
     calls: turn.assistantCalls.map(apiCallToCachedCall),
-    // Stored per-turn directly (already sorted/deduped in groupIntoTurns), unlike
-    // gitBranch's change-detection dedup, so each turn's refs are self-contained.
     ...(turn.prRefs?.length ? { prRefs: turn.prRefs } : {}),
     ...(turn.spawnToolUseIds?.length ? { spawnToolUseIds: turn.spawnToolUseIds } : {}),
   }
 }
 
-// Convert a batch of parsed turns to cached turns, storing each turn's gitBranch
-// only when it differs from the previous turn's branch in this batch. A report
-// reconstructs a turn's branch by carrying the last stored value forward. The
-// dedup is per-batch, so the first turn of an appended region always restates
-// its branch (harmless: a redundant restatement, never a wrong value).
+// The branch is stored only when it changes within the batch; readers carry the last value forward.
 export function parsedTurnsToCachedTurns(turns: ParsedTurn[]): CachedTurn[] {
   const out: CachedTurn[] = []
   let prevBranch: string | undefined
@@ -2104,20 +1870,14 @@ function cachedCallToApiCall(call: CachedCall, pricing: ScanPricing): ParsedApiC
   )
 }
 
-// `resolvedBranch` restores the turn's git branch after the cache's per-turn
-// dedup (branch stored only when it changes). Callers that serve a full session's
-// turns in order carry the last stored value forward and pass it here, so each
-// reconstructed turn regains the "branch active for this turn" the cache elided —
-// and downstream date/day filtering can slice turns without losing the anchor.
+// `resolvedBranch` is the last branch stored at or before this turn, because the cache omits unchanged ones.
 export function cachedTurnToClassified(
   turn: CachedTurn,
   resolvedBranch: string | undefined,
   pricing: ScanPricing,
 ): ClassifiedTurn {
   const branch = turn.gitBranch ?? resolvedBranch
-  // Re-extract when the cached turn predates PR capture (or a narrower URL
-  // shape): the user message plus every call's executed commands, so already
-  // cached sessions gain the broader detection without a re-parse.
+  // Turns cached before PR capture: extract again from the saved text.
   const prRefs = turn.prRefs?.length
     ? turn.prRefs
     : extractPrUrlsFromProviderCall({
@@ -2137,17 +1897,8 @@ export function cachedTurnToClassified(
   return classifyTurn(parsed)
 }
 
-// ── Cache-Aware Parsing Helpers ────────────────────────────────────────
-
-// Merge the calls of the last cached turn with the calls parsed from the
-// appended region when the appended region continues that turn (its first new
-// content had no leading user message). This mirrors `dedupeStreamingMessageIds`
-// at the call level: a Claude message re-emitted across the append boundary
-// (same `msg.id`, or the trailing not-yet-newline-terminated line re-read from
-// the resume offset) collapses to its LAST occurrence, keeping the FIRST
-// occurrence's timestamp — byte-for-byte what a full re-parse of the combined
-// stream produces. Synthetic `claude:<ts>` keys (id-less entries) are never
-// collapsed, matching `getMessageId` returning null for them.
+// Must match what a full re-parse produces: a repeated message keeps its last occurrence and its first timestamp.
+// Synthetic `claude:<ts>` keys are never merged.
 function mergeBoundaryCalls(cachedCalls: CachedCall[], newCalls: CachedCall[]): CachedCall[] {
   const combined = [...cachedCalls, ...newCalls]
   const firstIdx = new Map<string, number>()
@@ -2177,8 +1928,7 @@ function mergeBoundaryCalls(cachedCalls: CachedCall[], newCalls: CachedCall[]): 
   return result
 }
 
-/** Native Claude journal reader used by the scan Effect. The stream owns the
- * ReadStream and drains its close event when this Effect is interrupted. */
+/** The stream owns the ReadStream and waits for its close event on interruption. */
 export const parseClaudeEntriesEffect = Effect.fnUntraced(function* (
   filePath: string,
   tracker: { lastCompleteLineOffset: number },
@@ -2209,13 +1959,8 @@ function getOrCreateProviderSection(cache: SessionCache, provider: string, paths
   const existing = cache.providers[provider]
   if (existing && existing.envFingerprint === envFp) return existing
   const section: ProviderSection = { envFingerprint: envFp, files: {} }
-  // A fingerprint change (env override or parse-version bump) must re-parse
-  // every present source, but for durable providers the cache is the ONLY
-  // remaining record of usage whose source rows were already pruned (OTel
-  // orphans). Discarding those with the section would permanently erase
-  // month-to-date history that cannot be re-derived, so carry forward exactly
-  // the entries whose source no longer exists; everything present on disk is
-  // dropped and re-parsed under the new fingerprint.
+  // For durable providers the cache is the only record of pruned rows, so entries whose source is gone survive a
+  // fingerprint change.
   if (existing && DURABLE_PROVIDER_NAMES.has(provider)) {
     for (const [path, file] of Object.entries(existing.files)) {
       if (!existsSync(path)) section.files[path] = file
@@ -2231,13 +1976,10 @@ function cachedFileNeedsProviderReparse(
   cached: CachedFile,
   cacheDir: string,
 ): boolean {
-  // Antigravity data comes from the live server, not from the conversation file.
-  // A 0-turn cache entry may just mean the server was unavailable last run.
+  // Antigravity data comes from a live server: an empty entry may only mean it was down.
   if (providerName === 'antigravity') return shouldReparseAntigravitySource(sourcePath, cached.turns.length, cacheDir)
 
-  // Devin transcript usage is enriched from sessions.db. The cache fingerprint
-  // only tracks the transcript JSON, so reparse to pick up DB-side project,
-  // title, model, and timestamp changes.
+  // Devin usage is enriched from sessions.db, which the transcript's fingerprint does not cover.
   if (providerName === 'devin') return true
 
   if (providerName !== 'gemini') return false
@@ -2260,10 +2002,7 @@ function warnProviderReadFailureOnce(providerName: string, err: unknown): void {
   }
 }
 
-// Warn per offending file (so a systemic break surfaces more than one path),
-// but cap per provider per run to avoid a flood. Cached failure markers mean a
-// given broken file is only re-encountered when it changes, so this stays quiet
-// across refreshes.
+// Capped per provider and run, so a systemic failure shows without flooding the log.
 const parseFailureCounts = new Map<string, number>()
 const PARSE_FAILURE_WARN_CAP = 5
 
@@ -2271,7 +2010,7 @@ function warnProviderParseFailure(providerName: string, sourcePath: string, err:
   const n = (parseFailureCounts.get(providerName) ?? 0) + 1
   parseFailureCounts.set(providerName, n)
   if (n > PARSE_FAILURE_WARN_CAP) return
-  // Code only, never the message — messages embed paths and payloads (#128).
+  // Code only: messages embed paths and payloads.
   const code = (err as NodeJS.ErrnoException | undefined)?.code ?? 'parse-failed'
   queueLogRecord({
     logEvent: 'scan.file-error',
@@ -2280,29 +2019,13 @@ function warnProviderParseFailure(providerName: string, sourcePath: string, err:
   })
 }
 
-// A permission error (EPERM/EACCES) on a provider's data — e.g. a directory or
-// SQLite DB the OS won't let us read without Full Disk Access. Per-file and
-// discovery errors are already isolated; this catches a provider-level throw so
-// one locked provider skips-and-continues instead of aborting the whole
-// hydration (which would empty the cache/daily backfill for every provider).
+// For example macOS data that needs Full Disk Access: one locked provider must not abort the whole scan.
 function isPermissionError(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException | undefined)?.code
   return code === 'EPERM' || code === 'EACCES'
 }
 
-// A cold-cache scan over a large ~/.claude/projects tree (hundreds of project
-// dirs, e.g. a git-worktree-per-task workflow) can run long enough that it
-// looks hung, and is CPU-heavy enough on a single thread to visibly compete
-// with anything else running interactively on the same machine. Two cheap
-// mitigations, neither of which reduces total CPU work: (1) a `\r`-updated
-// progress line so a long cold run reads as "working" instead of "stuck",
-// gated on isTTY so it never corrupts piped/captured output (export.ts, the
-// --no-color path, or a subprocess capturing stderr); (2) yielding to the
-// event loop every YIELD_EVERY items so the OS scheduler gets regular break
-// points instead of one long uninterrupted synchronous block. This does NOT
-// fix CPU contention with a separate process (that's the OS scheduler's job
-// regardless), it only keeps this process itself responsive and honest about
-// progress during the scan.
+// Yields to the event loop so that a long cold scan keeps the process responsive.
 const YIELD_EVERY = 25
 
 const yieldToEventLoopEffect = Effect.callback<undefined>(resume => {
@@ -2310,41 +2033,21 @@ const yieldToEventLoopEffect = Effect.callback<undefined>(resume => {
   return Effect.sync(() => clearImmediate(pending))
 })
 
-// Suppress the scan-progress line while an interactive Ink UI is live. The
-// dashboard and compare render to stdout on the same terminal, and their scans
-// run (dashboard) or re-run every 30s (dashboard auto-refresh, including the
-// getPlanUsages → parseAllSessionsEffect path) AFTER render() has painted a frame, so
-// a `\r` progress line on stderr prints over it and garbles the screen. isTTY
-// alone can't tell them apart from a plain CLI command. The interactive
-// entrypoints call setInteractiveScanUI() right before render(); a pre-render
-// scan (e.g. compare's cold start) still shows progress and finish() clears the
-// line before Ink paints.
+// Set before an interactive UI renders: the `\r` progress line on stderr would garble the same terminal.
 let interactiveScanUI = false
 export function setInteractiveScanUI(active = true): void {
   interactiveScanUI = active
 }
 
-// Machine-readable scan progress for the desktop app's first-run splash. Plain
-// CLI/terminal usage is untouched: emission is gated on WATCHTOWER_PROGRESS=1,
-// which only the app's cold-start warmup spawn sets. Each event is one
-// newline-delimited JSON object behind a sentinel prefix so the reader can pick
-// it out of stderr that may also carry provider warnings. This is orthogonal to
-// createScanProgress's `\r` TTY line (that one never fires under a piped spawn).
+// The prefix lets the reader pick events out of a stderr that also carries warnings.
 export const PROGRESS_LINE_PREFIX = 'WATCHTOWER_PROGRESS '
 export type ScanProgressEvent =
-  // `cold` is true only for a genuine full hydration (the on-disk cache was
-  // empty). A warm launch's incremental re-parse of a handful of changed files
-  // still emits `providers`/`tick`, so consumers must gate any "indexing" UI on
-  // this flag, not on the mere presence of tick work.
+  // True only for a full hydration. A warm scan emits the same events, so gate any indexing UI on this flag.
   | { kind: 'providers'; providers: string[]; cold?: boolean }
   | { kind: 'provider'; provider: string; state: 'start' | 'done' | 'skipped'; files?: number }
   | { kind: 'tick'; provider: string; done: number; total: number }
 
 export function emitScanProgress(event: ScanProgressEvent, paths: AppPaths): void {
-  // The `WATCHTOWER_PROGRESS` read through the `AppPaths` seam: `overrideFor` is
-  // the same `process.env` value for an unthreaded caller and the snapshot value
-  // for a threaded one. The `!== '1'` comparison is unchanged — anything but the
-  // exact string keeps progress off.
   if (overrideFor(paths, 'WATCHTOWER_PROGRESS') !== '1') return
   try {
     process.stderr.write(`${PROGRESS_LINE_PREFIX}${JSON.stringify(event)}\n`)
@@ -2353,9 +2056,7 @@ export function emitScanProgress(event: ScanProgressEvent, paths: AppPaths): voi
   }
 }
 
-// Minimum spacing between partial-progress saves during a cold parse. Low enough
-// that an interrupted long run loses little work, high enough that repeated
-// full-cache writes never dominate a fast warm run.
+// Balances the work lost on interruption against the cost of rewriting the full cache.
 const PROGRESS_SAVE_THROTTLE_MS = 5000
 
 export function createScanProgress(
@@ -2413,10 +2114,8 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
   const unchangedSources: Array<{ source: SessionSource; cached: CachedFile }> = []
   const changedSources: SourceInfo[] = []
 
-  // Delta-seam emission: per-file port-in event fired once a source has settled
-  // in `section.files`. Skipped in read-only mode; failed files are forwarded so
-  // scan metadata can count them (ledger consumers gate them out). Durable
-  // providers mark the delta so the store never deletes already-ported rows.
+  // Failed files are emitted for counting; the ledger consumer must skip them. The durable flag stops the store
+  // from deleting rows already ported.
   const emitProviderDelta = Effect.fnUntraced(function* (
     path: string,
     verdict: ScanDeltaVerdict,
@@ -2431,9 +2130,6 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
       verdict,
       cachedFile,
       ...(provider.durableSources ? { durable: true } : {}),
-      // Discovery-time identity the cached file lacks on non-Claude providers
-      // (only the parse loop has a `SessionSource`; durable-orphan re-emissions
-      // omit both and the ledger keeps whatever it already stored).
       ...(source?.project ? { project: source.project } : {}),
       ...(source?.workingDirectory ? { workingDirectory: source.workingDirectory } : {}),
     })
@@ -2442,10 +2138,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
   for (const source of sources) {
     allDiscoveredFiles.add(source.path)
 
-    // Network providers (e.g. Vercel AI Gateway) have no on-disk file — their data
-    // comes from a live API fetch in createSessionParser. There's nothing to
-    // fingerprint or incrementally cache, so re-fetch every run with a synthetic
-    // fingerprint (mtime=now so the date-range filter below never excludes it).
+    // No file to fingerprint: fetched every run, with mtime = now so the date filter never excludes it.
     if (provider.network && !readOnly) {
       const nowMs = yield* Clock.currentTimeMillis
       changedSources.push({ source, fp: { dev: 0, ino: 0, mtimeMs: nowMs, sizeBytes: 0 }, verdict: 'modified' })
@@ -2457,15 +2150,9 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
 
     const cached = section.files[source.path]
     const action = reconcileFile(fp, cached)
-    // One-shot PR-evidence re-parse (same contract as the Claude path above):
-    // caches written before the provider-neutral PR detection re-parse every
-    // present source once so already-collected sessions gain PR refs, with a
-    // `modified` verdict so the ledger clean-replaces under the UNCHANGED env
-    // fingerprint instead of duplicating rows. Failed files stay skipped.
+    // One full re-parse for caches from before PR detection, as in the Claude path above.
     const forceEvidenceReparse = !readOnly && sectionNeedsPrEvidenceReparse(section) && !cached?.failed
-    // A cached parse failure at this same fingerprint stays skipped — don't
-    // re-read a file that already threw and hasn't changed. It re-parses only
-    // when the file changes (then `reconcileFile` reports non-'unchanged').
+    // An unchanged file that already failed is not read again.
     if (
       cached &&
       !forceEvidenceReparse &&
@@ -2494,8 +2181,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
     }
   }
 
-  // Parser dedup: cross-provider keys + cached file keys.
-  // Separate from seenKeys so parsing doesn't suppress query-time output.
+  // Separate from `seenKeys`, so parsing does not suppress query-time output.
   const parserDedup = new Set(seenKeys)
   const yieldPointSeed = makeYieldPoint()
   for (const { cached } of unchangedSources) {
@@ -2507,17 +2193,12 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
     }
   }
 
-  // Warm files emit an unchanged delta (a ledger no-op; the stream stays whole).
   for (const { source, cached } of unchangedSources) {
     yield* emitProviderDelta(source.path, 'unchanged', cached, source)
   }
 
-  // Parse changed files, update cache
   let didParse = false
-  // Track which paths have already been cleared this pass so that subsequent
-  // sources sharing the same path (e.g. multiple OTel conversations from one
-  // agent-traces.db) can accumulate via the merge logic below rather than
-  // being wiped on every iteration.
+  // Several sources can share one path (conversations in one database), so a path is cleared only once.
   const clearedPaths = new Set<string>()
   let activeParse: { readonly path: string; readonly priorEntry: CachedFile | undefined } | undefined
   yield* Effect.onExit(
@@ -2530,16 +2211,12 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
             if (fp.mtimeMs < dateRange.start.getTime()) continue
           }
 
-          // Clear stale entry before parse — but only once per path so that
-          // multiple sources mapping to the same file path can merge their turns.
-          // Durable providers (e.g. copilot OTel) never clear existing entries so
-          // that pruned-away data is preserved for monotonic monthly totals.
+          // Durable entries are never cleared: they may hold data already pruned at the source.
           if (!provider.durableSources && !clearedPaths.has(source.path)) {
             delete section.files[source.path]
             clearedPaths.add(source.path)
           }
 
-          // The adapters price with the scan's capture, so an unpriced model reaches the verbose notice.
           const parser = provider.createSessionParser(
             source,
             parserDedup,
@@ -2548,10 +2225,8 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
           )
 
           try {
-            // Extraction seam (ADR 0003): every provider's emitted call runs through
-            // the loose shared schema. Unknown keys are stripped; a declared field
-            // failing its type is skipped and counted (unparsed), never fatal — a
-            // provider version bump degrades that provider, not the whole scan.
+            // A call that fails the shared schema is counted and skipped, so a provider's format change never fails
+            // the scan (ADR 0003).
             const providerCalls: ParsedProviderCall[] = []
             const tally: UnparsedTally = { count: 0 }
             const collectCall = (call: ParsedProviderCall): void => {
@@ -2587,11 +2262,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
             const canonicalCalls = canonicalization.success
             const turns = providerCallsToCachedTurns(canonicalCalls)
 
-            // Store/merge parsed turns into the cache.
-            // Durable providers use a union-by-deduplicationKey merge: existing turns
-            // are NEVER deleted (preserves data for spans pruned from the DB), and
-            // only turns whose dedup keys are not already cached are appended.
-            // Non-durable providers keep the original overwrite-or-append behaviour.
+            // Durable providers only append turns with new dedup keys; existing turns are never deleted.
             if (provider.durableSources) {
               const existingEntry = section.files[source.path]
               if (existingEntry) {
@@ -2606,10 +2277,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
                 section.files[source.path] = { fingerprint: fp, mcpInventory: [], turns }
               }
             } else {
-              // Non-durable: overwrite (clearedPaths already deleted stale entry above)
-              // or append when multiple sources map to the same path. NOTE: the append
-              // path assumes discoverSessions yields a unique path per source, which all
-              // current providers do; it only fires for same-path multi-source providers.
+              // The stale entry was cleared above, so an existing one comes from another source on the same path.
               const existingCacheEntry = section.files[source.path]
               if (existingCacheEntry) {
                 section.files[source.path] = {
@@ -2638,12 +2306,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
               activeParse = undefined
               continue
             }
-            // A single malformed session file must not abort the entire run — that
-            // would silently empty the daily-cache backfill and wipe the trend /
-            // history (issue #441). Record a negative-result marker keyed by the
-            // current fingerprint so we don't re-read + re-throw this unchanged file
-            // on every refresh; it re-parses only if it changes. Empty turns => no
-            // usage contributed.
+            // One malformed file must not abort the run. The marker avoids reading it again until it changes.
             section.files[source.path] = { fingerprint: fp, mcpInventory: [], turns: [], failed: true }
             ;(diskCache as { _dirty?: boolean })._dirty = true
             warnProviderParseFailure(providerName, source.path, err)
@@ -2671,8 +2334,6 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
       }),
   )
 
-  // Stamp the durable flag into the cache section so the orphan-bootstrap in
-  // parseAllSessionsEffect can fast-check without a getProviderEffect() round-trip.
   if (!readOnly && provider.durableSources && !section.durable) {
     section.durable = true
     ;(diskCache as { _dirty?: boolean })._dirty = true
@@ -2687,8 +2348,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
     }
   }
 
-  // 90-day age-out for durable providers: remove entries whose newest call is
-  // older than 90 days so the cache doesn't grow unboundedly over time.
+  // Entries with no call in the last 90 days are dropped, so the durable cache stays bounded.
   if (!readOnly && provider.durableSources) {
     const nowMs = yield* Clock.currentTimeMillis
     const cutoffMs = nowMs - 90 * 24 * 60 * 60 * 1000
@@ -2705,9 +2365,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
     }
   }
 
-  // Durable sources that weren't discovered this run (pruned from the DB) still
-  // live in the cache — port them so the ledger keeps monotonic totals. Idempotent
-  // insert-or-ignore on the ledger side, so re-firing across runs is safe.
+  // Sources pruned at the origin still count. The ledger ignores rows it already has, so repeating this is safe.
   if (!readOnly && provider.durableSources && onDelta) {
     for (const [path, cachedFile] of Object.entries(section.files)) {
       if (allDiscoveredFiles.has(path)) continue
@@ -2715,27 +2373,13 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
     }
   }
 
-  // Stamp the one-shot PR-evidence marker once this pass settles the section
-  // (write mode only): the next scan resumes normal incremental behavior.
   if (!readOnly && sectionNeedsPrEvidenceReparse(section)) {
     section.prEvidenceV1 = true
     ;(diskCache as { _dirty?: boolean })._dirty = true
   }
 
-  // Ledger seam: the scan's ONLY consumer is `onDelta` — `runScan` discards the
-  // ProjectSummary[] and reads scan metadata, so the heavy query-time report
-  // assembly below is skipped when the delta seam is active. With a lifetime
-  // scan range this assembly would otherwise rebuild the full corpus from cache
-  // on every warm cadence tick — the exact "from latest scan to now" cost the
-  // ledger design removes. Tests and the CLI call without `onDelta` and still
-  // get the assembled report.
-  //
-  // Cross-provider dedup must still run: `seenKeys` seeds the NEXT provider's
-  // `parserDedup`, so a call already ported through an earlier provider must
-  // not be re-ported here — the ledger keys rows by source, and the same
-  // underlying call seen by two providers would otherwise count twice. The
-  // hasDup guard mirrors the report assembly's dedup exactly; in the report
-  // path that assembly's own pass is the sole population (no double iteration).
+  // With `onDelta` the summaries are discarded, so they are not built. `seenKeys` must still be filled, or the next
+  // provider would port the same call twice.
   if (onDelta) {
     for (const source of servedSources) {
       const cachedFile = section.files[source.path]
@@ -2759,8 +2403,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
     return []
   }
 
-  // Query-time: derive SessionSummary from all cached turns.
-  // Uses seenKeys (shared across providers) for cross-provider dedup.
+  // `seenKeys` is shared across providers so that a call seen by two of them counts once.
   const sessionMap = new Map<
     string,
     {
@@ -2820,9 +2463,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
     }
   }
 
-  // Second pass: durable orphans — cache entries for paths that are no longer
-  // discovered (e.g. OTel conversations pruned from the DB). Their turns are
-  // counted here so the monthly total never drops.
+  // Durable entries no longer discovered still count, so past totals never drop.
   if (provider.durableSources) {
     for (const [cachedPath, cachedFile] of Object.entries(section.files)) {
       if (allDiscoveredFiles.has(cachedPath)) continue // already counted above
@@ -2899,19 +2540,11 @@ const sessionCache = new Map<string, { data: ProjectSummary[]; ts: number }>()
 
 function cacheKey(dateRange: DateRange | undefined, providerFilter: string | undefined, paths: AppPaths): string {
   const s = dateRange ? `${dateRange.start.getTime()}:${dateRange.end.getTime()}` : 'none'
-  // Include the Claude config-dir env so a config change in a long-lived
-  // process (menubar / GNOME extension / test workers) does not return
-  // stale data keyed under a previous configuration. Both keys are
-  // `ProviderEnvKey`s, read through `overrideFor`; the `?? ''` (fingerprint
-  // only, never a path) is what keeps unset and empty collapsing to the same key.
-  // NOT yet threaded in production: `parseAllSessionsEffect` does not pass `paths`
-  // (see issue #148), so this is the ambient value either way. Note the parallel
-  // gap: `session-cache.ts` fingerprints the same vars for the FILE cache, so a
-  // threaded record must move both before it can invalidate anything.
+  // The key includes the Claude config folders, so a long-lived process does not serve data from a previous
+  // configuration.
   const claudeEnv =
     (overrideFor(paths, 'CLAUDE_CONFIG_DIRS') ?? '') + '|' + (overrideFor(paths, 'CLAUDE_CONFIG_DIR') ?? '')
-  // Proxy attribution (totalProxiedCostUSD) is computed live from proxyPaths and
-  // then cached, so the key must change when that config changes.
+  // Proxy attribution is cached with the result, so its config is part of the key.
   return `${s}:${providerFilter ?? 'all'}:${claudeEnv}:${getProxyPathsConfigHash()}`
 }
 
@@ -2974,24 +2607,19 @@ function turnDayString(turn: ClassifiedTurn): string | null {
   return `${y}-${m}-${day}`
 }
 
-// A spawn parent (has spawnPrSets + prLinks) counts as a fold ANCHOR. Kept
-// verbatim (not rebuilt) so its spawnPrSets / prLinks / agentSpawnLinks survive.
+// Anchors are kept as they are: a rebuild would lose their linkage fields.
 function isSpawnParent(session: SessionSummary): boolean {
   return !!session.spawnPrSets && !!session.prLinks?.length
 }
 
-// buildSessionSummary rolls up ONLY turn-derived fields, so a rebuilt (date/day/
-// source-filtered) session loses its session-level PR + subagent-linkage metadata.
-// Carry those across so by-PR attribution and subagent folding still work on a
-// filtered slice (without this, a filtered CHILD loses its parentSessionId and can
-// never be linked, and a filtered parent loses its prLinks).
+// buildSessionSummary derives only turn fields. Without these, a filtered child cannot be linked and a filtered
+// parent loses its PRs.
 function carryLinkageFields(rebuilt: SessionSummary, original: SessionSummary): void {
   if (original.everHadBranch) rebuilt.everHadBranch = true
   if (original.prLinks?.length) rebuilt.prLinks = original.prLinks
   if (original.prAttributionSource) rebuilt.prAttributionSource = original.prAttributionSource
   if (original.workingDirectory) rebuilt.workingDirectory = original.workingDirectory
-  // prRefsAtRangeStart is NOT copied here: a narrower slice needs it recomputed at
-  // the new boundary (see recomputeRangeStartPrRefs), not the wide range's value.
+  // prRefsAtRangeStart is left out: it must be recomputed for the narrower slice.
   if (original.parentSessionId) rebuilt.parentSessionId = original.parentSessionId
   if (original.agentId) rebuilt.agentId = original.agentId
   if (original.agentSpawnLinks) rebuilt.agentSpawnLinks = original.agentSpawnLinks
@@ -3001,22 +2629,10 @@ function carryLinkageFields(rebuilt: SessionSummary, original: SessionSummary): 
   if (original.agentType) rebuilt.agentType = original.agentType
 }
 
-// The "PR active entering this slice", recomputed by replaying the ORIGINAL full
-// turn sequence up to `sliceStartMs`, seeded from the original range-start state.
-// A narrower filter must NOT reuse the wide range's range-start PR: a PR switch
-// between the wide start and the slice start would otherwise be lost, mis-seeding
-// both spend attribution and the subagent grace fallback. A turn exactly ON the
-// boundary stays in the slice and applies its own prRefs there, so the walk stops
-// strictly before it.
+// The PRs active at the slice's start. Reusing the wider range's value would miss a PR switch in between. A turn
+// exactly on the boundary belongs to the slice.
 function recomputeRangeStartPrRefs(original: SessionSummary, sliceStartMs: number): string[] | undefined {
-  // The carried PR is the refs of the LATEST turn (by timestamp) strictly before the
-  // slice that referenced any PR; a turn exactly on the boundary is inside the slice
-  // and applies its own refs there. Selected by timestamp, not array position, so
-  // the result does not depend on turn ordering. When two PR-bearing turns share the
-  // exact same millisecond (a degenerate case), break the tie deterministically by
-  // the lexicographically-LAST sorted-join of their refs, so the seed is stable
-  // regardless of input order (arbitrary but stable, not order-dependent). Falls back
-  // to the original range-start state when nothing referenced a PR before the slice.
+  // Chosen by timestamp, not position. Ties break on the sorted refs, so input order never matters.
   let current = original.prRefsAtRangeStart
   let bestMs = -Infinity
   let bestKey = ''
@@ -3036,27 +2652,20 @@ function recomputeRangeStartPrRefs(original: SessionSummary, sliceStartMs: numbe
   return current
 }
 
-// Apply a recomputed range-start PR state to a rebuilt session (or clear it).
 function applyRecomputedRangeStart(rebuilt: SessionSummary, original: SessionSummary, sliceStartMs: number): void {
   const rs = recomputeRangeStartPrRefs(original, sliceStartMs)
   if (rs?.length) rebuilt.prRefsAtRangeStart = rs
   else delete rebuilt.prRefsAtRangeStart
 }
 
-// Local-midnight epoch of the EARLIEST selected day, used to seed the very-first
-// turn and the pre-first-turn grace fallback. Per-day seeding (below) handles every
-// later day, so non-contiguous selections are also correct.
+// Local midnight, in epoch milliseconds.
 function earliestDayStartMs(days: Set<string>): number {
   const earliest = [...days].sort()[0]
   return earliest ? new Date(`${earliest}T00:00:00`).getTime() : NaN
 }
 
-// Per-day seeding for a (possibly non-contiguous) day selection. For the FIRST
-// in-slice turn of each selected day that does not already reference a PR, inject the
-// PR carried into that day, recomputed from the ORIGINAL full turn sequence up to the
-// day's local-midnight start. A PR switch on an UNSELECTED day between two selected
-// days is thus captured for the later day; a contiguous run is the special case and
-// stays correct. Turn order is preserved.
+// Selected days may not be contiguous: the first turn of each day gets the PRs carried from the full history,
+// including unselected days.
 function seedFilteredTurnsPerDay(original: SessionSummary, filteredTurns: ClassifiedTurn[]): ClassifiedTurn[] {
   const out: ClassifiedTurn[] = []
   let lastDay: string | null = null
@@ -3077,10 +2686,7 @@ function seedFilteredTurnsPerDay(original: SessionSummary, filteredTurns: Classi
   return out
 }
 
-// An anchor is a duplicate of a surviving session ONLY when they share the full
-// provider-aware, fingerprint-qualified identity (a proven-identical record). A
-// different-provider session that shares a raw id, or a same-id/different-record
-// collision that SHOULD stay to trigger the neither-fold guard, is not dropped.
+// Compares the full identity: sessions of different providers can share a raw id and must both stay.
 function dedupeAnchors(anchors: SessionSummary[], survivingIdentities: Set<string>): SessionSummary[] {
   if (survivingIdentities.size === 0) return anchors
   return anchors.filter(a => !survivingIdentities.has(sessionIdentity(a)))
@@ -3091,10 +2697,7 @@ export function filterProjectsByDays(projects: ProjectSummary[], days: Set<strin
   const filtered: ProjectSummary[] = []
   for (const project of projects) {
     const sessions: SessionSummary[] = []
-    // Existing anchors are date-EXEMPT (carried unchanged); a spawn parent whose
-    // OWN in-range turns all fall outside the day subset is CONVERTED to an anchor
-    // so its surviving in-range child still resolves. The anchor contributes no
-    // own spend either way.
+    // A parent with no turns on the selected days becomes an anchor, so its children still resolve.
     const anchors: SessionSummary[] = [...(project.subagentAnchors ?? [])]
     const survivingIdentities = new Set<string>()
     for (const session of project.sessions) {
@@ -3116,8 +2719,7 @@ export function filterProjectsByDays(projects: ProjectSummary[], days: Set<strin
       )
       carryLinkageFields(rebuilt, session)
       if (!Number.isNaN(sliceStartMs)) applyRecomputedRangeStart(rebuilt, session, sliceStartMs)
-      // Identity of the ORIGINAL (pre-filter) session: a duplicate anchor matches the
-      // session as it appeared in the input, not the narrowed rebuild.
+      // The identity before filtering, which is what a duplicate anchor carries.
       survivingIdentities.add(sessionIdentity(session))
       sessions.push(rebuilt)
     }
@@ -3128,13 +2730,8 @@ export function filterProjectsByDays(projects: ProjectSummary[], days: Set<strin
   return filtered.sort((a, b) => b.totalCostUSD - a.totalCostUSD)
 }
 
-// Merge projects that resolve to the same repository across providers (the
-// same repo used with Claude Code + Codex, say). An additive total summed at
-// the session level but forgotten here silently under-reports for exactly the
-// multi-provider users (this bit totalEstimatedCostUSD once, caught in #639
-// verification). Known gaps, deliberate: totalSavingsUSD is still not summed
-// (pre-existing, tracked separately) and totalProxiedCostUSD is re-derived
-// after the merge rather than summed here.
+// Every additive total must be summed here, or users of several providers get under-reported figures.
+// `totalSavingsUSD` is not summed (known gap); `totalProxiedCostUSD` is derived again after the merge.
 export function mergeProjectsByCrossProviderKey(projects: ProjectSummary[]): Map<string, ProjectSummary> {
   const crossProviderKey = (p: ProjectSummary): string => {
     const path = p.projectPath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
@@ -3180,41 +2777,29 @@ function assignCorrelatedPrs(
   const refs = [...new Set(urls)].sort()
   session.prLinks = refs
   session.prAttributionSource = source
-  // Seed the first turn so the existing carry-forward state machine attributes
-  // every later turn precisely. This is not the legacy whole-session split.
+  // The first turn is enough: later turns carry the refs forward.
   if (session.turns[0] && !session.turns[0].prRefs?.length) session.turns[0].prRefs = refs
 }
 
 /**
- * Correlate saved sessions across AI providers without timestamp guessing.
- *
- * Evidence, strongest first:
- *  1. exact launch-prompt text embedded in a PR-linked session's shell command;
- *  2. exact provider-recorded cwd shared with one unambiguous PR.
- *
- * Timestamps only narrow prompt comparisons for performance; they can never
- * create attribution. Conflicting PR evidence is deliberately left unassigned.
+ * Evidence is an exact launch prompt in a linked session's command, or an exact cwd shared with a single PR.
+ * Timestamps only narrow the comparisons; conflicting evidence stays unassigned.
  */
 export function correlateCrossProviderPrSessions(projects: ProjectSummary[]): void {
   const sessions = projects.flatMap(p => p.sessions)
   const linked = sessions.filter(s => s.prLinks?.length)
-  // Claude sidechains retain their existing fold semantics. They may provide
-  // evidence for a tool they launched, but must not become standalone PR rows.
+  // Claude sidechains already fold into their parent and must not become PR rows of their own.
   const candidates = sessions.filter(s => !s.prLinks?.length && !s.parentSessionId)
   const evidence = new Map<SessionSummary, string[]>(linked.map(s => [s, s.prLinks!]))
 
-  // Resolve Claude's native parent->sidechain linkage as evidence without
-  // mutating the child. This lets a Codex/Gemini/etc. review launched inside a
-  // Claude subagent inherit the parent turn's PR while the subagent itself still
-  // folds exactly once under the existing accounting model.
+  // Used as evidence only, without changing the child: a review launched inside a subagent inherits the PR, while
+  // the subagent still folds exactly once.
   for (const resolved of resolveSubagentAttribution(
     sessions,
     projects.flatMap(p => p.subagentAnchors ?? []),
   ).values()) {
     for (const child of resolved) {
-      // A multi-PR spawn set is valid for folding the child's own cost, but is
-      // too broad to identify which PR an independently saved nested review was
-      // about. Require one PR for cross-provider propagation.
+      // With several PRs it is unclear which one a nested review was about.
       if (child.unlinked || child.prSet?.length !== 1) continue
       const matches = sessions.filter(s => !s.prLinks?.length && s.agentId === child.fold.agentId)
       if (matches.length === 1) evidence.set(matches[0]!, child.prSet)
@@ -3224,10 +2809,8 @@ export function correlateCrossProviderPrSessions(projects: ProjectSummary[]): vo
   type Launch = { atMs: number; provider: string; refs: string[]; commands: string[] }
   const launches: Launch[] = []
   for (const [session, evidenceRefs] of evidence) {
-    // A native PR-linked session's session-level union is NOT the active PR at
-    // its beginning; only a range-start seed or a turn ref establishes that.
-    // Sidechain evidence has already been resolved to its launching parent turn,
-    // so it is safe to seed the otherwise ref-less child with that exact set.
+    // A linked session's full PR list says nothing about which one was active at the start; only a range-start
+    // value or a turn does.
     let active = session.prLinks?.length ? (session.prRefsAtRangeStart ?? []) : evidenceRefs
     for (const turn of session.turns) {
       if (turn.prRefs?.length) active = turn.prRefs
@@ -3267,9 +2850,7 @@ export function correlateCrossProviderPrSessions(projects: ProjectSummary[]): vo
     }
   }
 
-  // Prompt-linked sessions become valid cwd anchors too. Attribute only when an
-  // exact cwd maps to one PR set; a main checkout used for multiple PRs remains
-  // intentionally ambiguous.
+  // Only a cwd that maps to a single PR set counts: a main checkout serves many PRs.
   const refsByCwd = new Map<string, Map<string, string[]>>()
   for (const [session, evidenceRefs] of evidence) {
     const cwd = normalizedWorkingDirectory(session.workingDirectory)
@@ -3291,12 +2872,8 @@ export function correlateCrossProviderPrSessions(projects: ProjectSummary[]): vo
 export function filterProjectsByClaudeConfigSource(projects: ProjectSummary[], sourceId: string): ProjectSummary[] {
   const filtered: ProjectSummary[] = []
   for (const project of projects) {
-    // Match by source id across both claude-config and claude-desktop kinds so
-    // the Claude Desktop bucket is selectable too.
+    // By id only, so that Claude Desktop sources match as well as config folders.
     const sessions = project.sessions.filter(session => session.source?.id === sourceId)
-    // Anchors get the SAME source scoping as sessions (a config-source filter is a
-    // provenance filter, not a date filter), so an anchor stays only with its own
-    // config's children.
     const anchors = (project.subagentAnchors ?? []).filter(anchor => anchor.source?.id === sourceId)
     if (sessions.length === 0 && anchors.length === 0) continue
     filtered.push(summarizeProject(project.project, project.projectPath, sessions, anchors))
@@ -3309,8 +2886,6 @@ export function filterProjectsByDateRange(projects: ProjectSummary[], dateRange:
   const filtered: ProjectSummary[] = []
   for (const project of projects) {
     const sessions: SessionSummary[] = []
-    // Carry existing anchors and convert a spawn parent whose in-range turns are all
-    // filtered out into one (see filterProjectsByDays).
     const anchors: SessionSummary[] = [...(project.subagentAnchors ?? [])]
     const survivingIdentities = new Set<string>()
     for (const session of project.sessions) {
@@ -3338,10 +2913,7 @@ export function filterProjectsByDateRange(projects: ProjectSummary[], dateRange:
   return filtered.sort((a, b) => b.totalCostUSD - a.totalCostUSD)
 }
 
-// Reflects whether the most recently completed parse left the session cache
-// fully hydrated. The daily backfill reads this so it never finalizes history
-// built on a partial (interrupted) session cache. Set only at the end of a
-// runParse that reaches completion; a killed run leaves it false.
+// The daily backfill reads this so it never finalizes history from a partial cache.
 let sessionHydrationComplete = false
 export function isSessionHydrationComplete(): boolean {
   return sessionHydrationComplete
@@ -3385,14 +2957,8 @@ const parseAllSessionsWithReads = Effect.fnUntraced(function* (
   let diskCache = yield* loadCacheEffect()
   yield* cleanupOrphanedTempFilesEffect()
 
-  // Cold-hydration coordination (advisory, cross-process). Engages whenever the
-  // on-disk cache is not COMPLETE — an empty cache OR a partial one an interrupted
-  // cold start left behind. Keying on completeness (not mere non-emptiness) is
-  // what keeps a resumed partial hydration under the lock, so a concurrent menubar
-  // + desktop can't race their partial writes and freeze a partial daily history.
-  // If another live process is already hydrating, wait for it, then reload the
-  // now-warm cache instead of double-parsing. Never a correctness gate: on any
-  // doubt it proceeds unlocked.
+  // Tests completeness, not emptiness: a partial cache left by an interrupted scan must stay under the lock, or two
+  // processes race their writes. Only an optimization: in doubt it proceeds without the lock.
   if (!isCacheComplete(diskCache)) {
     return yield* Effect.uninterruptibleMask(restore =>
       restore(beginColdHydrationEffect(true)).pipe(
@@ -3417,9 +2983,7 @@ const parseAllSessionsWithReads = Effect.fnUntraced(function* (
     )
   }
 
-  // A complete cache refresh is a strict read/reconcile/parse/save transaction.
-  // Keep the snapshot loaded before acquisition: timeout/unavailable paths serve
-  // exactly this complete snapshot and never mutate or invalidate the holder.
+  // Loaded before the lock: if the lock cannot be taken, this complete snapshot is served unchanged.
   const priorSnapshot = diskCache
   return yield* coordinateCacheRefreshEffect({
     priorSnapshot,
@@ -3431,7 +2995,7 @@ const parseAllSessionsWithReads = Effect.fnUntraced(function* (
   })
 })
 
-/** Each parse gets its own provider read caches (Quickdesk, Devin, Kiro). */
+/** Each parse gets its own provider read caches. */
 export const parseAllSessionsEffect = Effect.fn('Parser.parseAllSessionsEffect')(function* (
   ...args: Parameters<typeof parseAllSessionsWithReads>
 ) {
@@ -3480,10 +3044,7 @@ const runParseEffect = Effect.fnUntraced(function* (
     providerGroups.set(source.provider, existing)
   }
 
-  // Cold-run robustness: persist partial progress during a long parse (throttled)
-  // so a run interrupted before the single end-of-parse save still leaves a warm
-  // cache behind. saveCacheEffect is atomic (temp + rename) and clears `_dirty`, so this
-  // never races the final save below.
+  // Saves partial progress so that an interrupted cold scan resumes warm.
   let lastSaveAt = yield* Clock.currentTimeMillis
   const saveProgress = Effect.fnUntraced(function* (): Effect.fn.Return<
     void,
@@ -3566,8 +3127,7 @@ const runParseEffect = Effect.fnUntraced(function* (
       otherProjects.push(...projects)
     } else {
       const err = providerResult.failure
-      // A permission-locked provider skips-and-continues; any other error is a
-      // real bug and still aborts (per-file/DB-lock cases are handled deeper).
+      // Any other error is a bug and aborts the scan.
       if (!isPermissionError(err)) return yield* Effect.fail(err)
       queueLogRecord({
         logEvent: 'scan.file-error',
@@ -3579,21 +3139,14 @@ const runParseEffect = Effect.fnUntraced(function* (
     yield* saveProgress()
   }
 
-  // Durable providers with cached data but NO discovered sources (all files pruned
-  // by VS Code / the external tool) still need their orphan pass to run so the
-  // monthly total never drops. Call parseProviderSources with empty sources for
-  // any such provider found in the disk cache.
+  // Durable providers with no source left still need their orphan pass, or past totals would drop.
   const processedProviders = new Set(providerGroups.keys())
   for (const providerName of Object.keys(diskCache.providers)) {
     if (processedProviders.has(providerName)) continue
-    // Skip if filtered to a different provider
     if (providerFilter && providerFilter !== 'all' && providerFilter !== providerName) continue
     const section = diskCache.providers[providerName]
     if (!section || Object.keys(section.files).length === 0) continue
-    // Use the persisted durable flag (set by parseProviderSources when it first
-    // processes a durableSources provider) OR the static DURABLE_PROVIDER_NAMES
-    // constant — both checks are O(1) and avoid a getProviderEffect() dynamic-import
-    // round-trip for every unprocessed provider in the disk cache.
+    // Either check avoids loading the provider module.
     if (!section.durable && !DURABLE_PROVIDER_NAMES.has(providerName)) continue
     const projects = yield* parseProviderSourcesEffect(
       providerName,
@@ -3609,12 +3162,7 @@ const runParseEffect = Effect.fnUntraced(function* (
     otherProjects.push(...projects)
   }
 
-  // The full scan reached the end: this cache is now complete. Mark it and
-  // persist even when nothing else is dirty, so a pre-marker cache (or a partial
-  // that happened to already hold every current file) stops being re-read as cold
-  // on every launch, and the completeness marker the daily backfill + splash rely
-  // on is durable. A run killed before here never reaches this, so its throttled
-  // partial saves keep `complete: false` and the next launch resumes cold.
+  // Saved even when nothing else changed; otherwise the cache would be treated as cold on every launch.
   const wasComplete = isCacheComplete(diskCache)
   if (!readOnly && !wasComplete) diskCache.complete = true
   if (!readOnly && ((diskCache as { _dirty?: boolean })._dirty || !wasComplete)) {
@@ -3630,25 +3178,13 @@ const runParseEffect = Effect.fnUntraced(function* (
     if (!publication.success) return yield* Effect.fail(new RefreshFenceLostError())
   }
 
-  // Merge across providers by normalised project path so the same repository
-  // is not double-counted when it was worked on with more than one tool
-  // (e.g. both Claude Code and Codex). Two sub-problems:
-  //
-  // 1. Codex's sanitizeProject strips the leading '/' from cwds, so
-  //    "Users/carlo/foo" and "/Users/carlo/foo" must compare equal. We
-  //    normalise by stripping leading slashes before keying.
-  //
-  // 2. Codex worktrees (e.g. ~/.codex/worktrees/e55f/Repo) are not resolved
-  //    to their main-repo path by canonicalizeProviderCallProject because that
-  //    function only operates on call.projectPath, which Codex doesn't set.
-  //    Resolve at the ProjectSummary level here: prepend '/' if needed to get
-  //    an absolute path, then run the same worktree-detection logic.
+  // Codex drops the leading slash and does not set `projectPath`, so its worktrees are resolved here before
+  // merging.
   const resolvedOtherProjects = yield* Effect.forEach(otherProjects, p =>
     Effect.gen(function* () {
       const absPath =
         p.projectPath.startsWith('/') || p.projectPath.startsWith('\\') ? p.projectPath : '/' + p.projectPath
       const canonical = yield* resolveCanonicalProjectPathEffect(absPath)
-      // Skip if path is unchanged: same location, not a worktree, not a subdir
       if (!canonical.isWorktree && canonical.path === absPath.replace(/[/\\]+$/, '')) return p
       return { ...p, project: projectNameFromPath(canonical.path, p.project), projectPath: canonical.path }
     }),
@@ -3656,13 +3192,7 @@ const runParseEffect = Effect.fnUntraced(function* (
 
   const mergedMap = mergeProjectsByCrossProviderKey([...claudeProjects, ...resolvedOtherProjects])
 
-  // Re-derive proxy attribution on the merged total: the merge above sums
-  // totalCostUSD across providers that share a canonical path but never
-  // recomputed totalProxiedCostUSD, so a merged project (e.g. the same repo
-  // used with Claude Code + Codex) would otherwise carry the proxied amount of
-  // only the first-seen provider. The merge key is the canonical path, so both
-  // sides share the same proxied status — keying off the surviving projectPath
-  // and the final cost keeps the project-level all-or-nothing rule intact.
+  // The merge keeps the first provider's proxied amount, so it is derived again from the merged total.
   for (const p of mergedMap.values()) {
     p.totalProxiedCostUSD = isProxiedPath(p.projectPath) ? p.totalCostUSD : 0
   }

@@ -16,10 +16,7 @@ import {
 import { pinWindowAtom, useRemote } from '@/renderer/platform/hooks/use-remote-query'
 import { reportCommand } from '@/renderer/platform/lib/error-toast'
 
-/**
- * Pricing state and commands consumed by the aliases settings pane. Each command reports its own result where it
- * finishes (ADR 0059): a failure is an error toast, and the returned flag tells the pane whether to reset its form.
- */
+/** Commands report failures as toasts (ADR 0059); the returned flag tells the pane whether to reset its form. */
 export function useAliasPricingStore() {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -50,7 +47,6 @@ export function useAliasPricingStore() {
   }
 }
 
-/** Pricing state and commands consumed by the manual override pane; commands report like the aliases pane's. */
 export function useOverridePricingStore() {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -81,7 +77,6 @@ export function useOverridePricingStore() {
   }
 }
 
-/** Pricing state and commands consumed by the model quick-add dialog. */
 export function useQuickAddPricingStore() {
   const registry = useContext(RegistryContext)
   useEffect(() => {

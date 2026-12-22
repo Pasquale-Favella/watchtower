@@ -39,7 +39,6 @@ export class HarnessAuthRpcError extends Schema.TaggedError<HarnessAuthRpcError>
   message: Schema.String,
 }) {}
 
-/** Sign-in per Harness Instance (ADR 0049). Changes arrive as the lifecycle `HarnessAuthChanged`. */
 export const HarnessAuthRpcGroup = RpcGroup.make(
   Rpc.make('harnessAuth:state', {
     payload: harnessAuthInstanceInputSchema,
@@ -51,13 +50,12 @@ export const HarnessAuthRpcGroup = RpcGroup.make(
     success: harnessAuthStateSchema,
     error: HarnessAuthRpcError,
   }),
-  /** Answers the current interaction (browser consent or credentials). */
   Rpc.make('harnessAuth:respond', {
     payload: harnessAuthRespondInputSchema,
     success: harnessAuthStateSchema,
     error: HarnessAuthRpcError,
   }),
-  /** Finishes a browser flow with the redirect URL the user pasted. */
+  /** Takes the redirect URL the user pasted. */
   Rpc.make('harnessAuth:complete', {
     payload: harnessAuthCompleteInputSchema,
     success: harnessAuthStateSchema,

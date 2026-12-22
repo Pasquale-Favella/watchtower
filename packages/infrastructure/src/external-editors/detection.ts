@@ -5,21 +5,17 @@ import * as Effect from 'effect/Effect'
 
 import { EDITOR_CATALOG, type EditorDefinition, type EditorLaunchStyle } from './catalog.js'
 
-/**
- * What detection may ask of the machine: environment values and read-only file lookups. It never starts a process,
- * so probing an editor cannot launch it. Tests pass an in-memory host for each platform.
- */
+/** Lookups only: detection never starts a process, so probing an editor cannot launch it. */
 export interface EditorHost {
   readonly platform: NodeJS.Platform
-  /** Environment values by name; Windows names are matched without regard to case. */
+  /** Windows names match case-insensitively. */
   readonly env: Readonly<Record<string, string | undefined>>
-  /** True for an existing regular file; any lookup failure reads as false. */
+  /** Any lookup failure reads as false. */
   readonly isFile: (path: string) => Effect.Effect<boolean>
-  /** The entry names of a directory; a missing or unreadable directory reads as empty. */
+  /** A missing or unreadable directory reads as empty. */
   readonly listDirectory: (path: string) => Effect.Effect<ReadonlyArray<string>>
 }
 
-/** A detected editor with the executable that opens it. */
 export interface DetectedEditor extends ExternalEditor {
   readonly command: string
   readonly style: EditorLaunchStyle
@@ -39,7 +35,6 @@ function pathDirectories(host: EditorHost): string[] {
     .filter(entry => entry !== '' && (host.platform === 'win32' ? win32 : posix).isAbsolute(entry))
 }
 
-/** Candidates are checked in order and the first existing file wins. */
 type Candidate = string | (() => Effect.Effect<ReadonlyArray<string>>)
 
 const firstFile = Effect.fnUntraced(function* (host: EditorHost, candidates: ReadonlyArray<Candidate>) {
@@ -102,7 +97,7 @@ const versionedBundles = Effect.fnUntraced(function* (
     .map(entry => posix.join(root, entry, launcher))
 })
 
-/** `WebStorm 2025.1.app` for `WebStorm`, but not `WebStorm Insiders.app`. */
+/** Accepts `WebStorm 2025.1.app` for `WebStorm`, but not `WebStorm Insiders.app`. */
 function isVersionedBundle(entry: string, bundle: string): boolean {
   if (!entry.startsWith(`${bundle} `) || !entry.endsWith('.app')) return false
   return /^\d[\d.]*$/.test(entry.slice(bundle.length + 1, -'.app'.length))
@@ -123,8 +118,8 @@ function windowsRoots(host: EditorHost): string[] {
 }
 
 /**
- * Windows launches the editor's own executable: the `.cmd` shims on PATH need a shell, and Watchtower never starts
- * one. A shim in `<install>\\bin` or `<install>\\resources\\app\\bin` leads back to the executable beside it.
+ * The `.cmd` shims on PATH need a shell, which Watchtower never starts, so a shim in `<install>\bin` or
+ * `<install>\resources\app\bin` leads back to the executable beside it.
  */
 function windowsCandidates(host: EditorHost, editor: EditorDefinition): Candidate[] {
   const candidates: Candidate[] = []
@@ -174,14 +169,12 @@ function windowsCandidates(host: EditorHost, editor: EditorDefinition): Candidat
   return candidates
 }
 
-/** Finds the executable for one editor, or undefined when it is not installed. */
 export const locateEditor = Effect.fnUntraced(function* (host: EditorHost, editor: EditorDefinition) {
   if (editor.platforms && !editor.platforms.includes(host.platform)) return undefined
   const candidates = host.platform === 'win32' ? windowsCandidates(host, editor) : posixCandidates(host, editor)
   return yield* firstFile(host, candidates)
 })
 
-/** Every installed editor in catalog order. Lookups only: nothing is started. */
 export const detectEditors = Effect.fn('ExternalEditors.detect')(function* (
   host: EditorHost,
   catalog: readonly EditorDefinition[] = EDITOR_CATALOG,

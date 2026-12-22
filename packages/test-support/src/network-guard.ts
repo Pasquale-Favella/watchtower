@@ -3,13 +3,9 @@ import * as net from 'node:net'
 import { afterEach, beforeEach } from 'vitest'
 
 /**
- * Refuses outbound network connections from tests. Every TCP/TLS connection —
- * `node:net`, `node:http(s)`, `node:tls` and the global `fetch` all connect
- * through `net.Socket.prototype.connect` — to a host that is not loopback is
- * recorded and fails like a refused connection. The hook in `refuseNetwork`
- * fails the test from `afterEach` when anything was recorded, so the test
- * fails even when the code under test swallows the connection error. Loopback
- * hosts and IPC paths (Unix sockets, Windows named pipes) stay allowed.
+ * fetch, http and tls all connect through `net.Socket.prototype.connect`. Refusals are recorded and
+ * fail the test from `afterEach`, even when the code under test swallows the error. Loopback and
+ * IPC paths stay allowed.
  */
 
 type Connect = typeof net.Socket.prototype.connect
@@ -25,7 +21,7 @@ function isLoopback(host: string): boolean {
   return net.isIPv4(v4) && v4.startsWith('127.')
 }
 
-/** The host and port a `connect` call targets, or undefined for an IPC path. */
+/** Undefined for an IPC path. */
 function target(args: unknown[]): { host: string; port: string } | undefined {
   // net.connect and http agents pass one pre-normalized [options, callback] array.
   const first = Array.isArray(args[0]) ? args[0][0] : args[0]
@@ -38,7 +34,6 @@ function target(args: unknown[]): { host: string; port: string } | undefined {
   return { host: typeof args[1] === 'string' ? args[1] : 'localhost', port: String(first) }
 }
 
-/** Patches `net.Socket.prototype.connect`; idempotent. */
 export function startNetworkGuard(): void {
   if (original) return
   attempts = []
@@ -60,7 +55,7 @@ export function startNetworkGuard(): void {
   } as Connect
 }
 
-/** Restores `net.Socket.prototype.connect` and returns the refused destinations. */
+/** Returns the refused destinations. */
 export function stopNetworkGuard(): ReadonlyArray<string> {
   if (original) net.Socket.prototype.connect = original
   original = undefined
@@ -69,7 +64,6 @@ export function stopNetworkGuard(): ReadonlyArray<string> {
   return refused
 }
 
-/** Guards every test of the calling file and fails a test that tried to leave loopback. */
 export function refuseNetwork(): void {
   beforeEach(startNetworkGuard)
   afterEach(() => {

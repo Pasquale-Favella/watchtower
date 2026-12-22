@@ -2,10 +2,7 @@ import { ScrollArea as ScrollAreaPrimitive } from '@base-ui/react/scroll-area'
 
 import { cn } from '@/renderer/platform/lib/utils'
 
-/**
- * A scroll container whose overlay scrollbar matches the app's native scrollbars. `scrollFade` masks the edges
- * that still have content beyond them.
- */
+/** `scrollFade` masks the edges that still have content beyond them. */
 function ScrollArea({
   className,
   viewportClassName,

@@ -23,10 +23,7 @@ function formatUtcDate(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
-/** Legacy failure code for the gateway warn log. The old `fetchWithTimeout`
- * path logged the raw error's name slug (`abort`, `timeout`, else the
- * `unreachable` fallback); `HttpFetchError` carries a `reason` instead, so map
- * it back to preserve the exact codes. */
+/** Keeps the log codes stable. */
 function gatewayFailureCode(err: unknown): string {
   if (err instanceof HttpFetchError) {
     if (err.reason === 'timeout') return 'timeout'
@@ -44,7 +41,6 @@ function queueGatewayWarn(code: string): void {
   })
 }
 
-/** Fiber interruption cancels the request through HttpClient. */
 export const fetchVercelGatewayReportEffect = Effect.fn('fetchVercelGatewayReport')(function* (
   dateRange: DateRange,
 ): Effect.fn.Return<ReportRow[], never, HttpFetch | AppConfig> {
@@ -59,11 +55,7 @@ export const fetchVercelGatewayReportEffect = Effect.fn('fetchVercelGatewayRepor
   })
 
   return yield* Effect.gen(function* () {
-    // Bounded transient retry (F15/A1) on request and body transport: discovery used to
-    // answer "no sessions" (plus one `unreachable` warn) off a single blip,
-    // which silently zeroes a whole provider's cost for the scan. The
-    // non-2xx arm below stays OUTSIDE the retry — a 401/500 is a real answer,
-    // and the warn code it logs is byte-identical to today's.
+    // Retried because a single blip would zero this provider's cost for the scan. A non-2xx answer is not retried.
     const res = yield* fetchJsonWithRetry(`${REPORT_URL}?${params}`, {
       headers: {
         Authorization: `Bearer ${Redacted.value(key)}`,
@@ -72,7 +64,7 @@ export const fetchVercelGatewayReportEffect = Effect.fn('fetchVercelGatewayRepor
     })
 
     if (!res.ok) {
-      // The gateway error body can carry request echoes — status only.
+      // The error body can echo the request, so only the status is logged.
       yield* Effect.sync(() => queueGatewayWarn(`http-${res.status}`))
       return []
     }

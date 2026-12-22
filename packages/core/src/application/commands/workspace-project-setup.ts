@@ -39,8 +39,9 @@ export class WorkspaceProjectSetup extends Context.Service<
 
 const invalid = () => new CheckoutResolverError({ code: 'invalid-input', message: 'Project setup is invalid.' })
 
-/** Folder preparation runs before registration and is safe to repeat under the same command ID:
- * the provisioner skips `git init` in a repository, a clone already holding that source, and an existing `origin`.
+/**
+ * Repeatable under one command id: the provisioner skips `git init`, clone and `origin` when
+ * already done.
  */
 export const WorkspaceProjectSetupLive = Layer.effect(
   WorkspaceProjectSetup,

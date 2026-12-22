@@ -6,10 +6,8 @@ import { describe, expect, it } from 'vitest'
 
 import { reactCompilerBabelPlugin } from '../react-compiler.config.js'
 
-// React Compiler 1.0 skips a component or hook silently when it cannot compile it (lint does not report it; see
-// .claude/skills/react/react-19.md, "Write code the compiler can compile"). This test compiles every renderer module
-// with the same plugin options as the build and pins the set of skipped functions. A new skip fails it; so does a
-// fixed one, until its entry is removed below. Shrink this list, never grow it without a reason in review.
+// React Compiler silently skips functions it cannot compile, and lint does not report it. Uses the build's plugin
+// options. Shrink this list, never grow it without a reason in review.
 const KNOWN_SKIPS: ReadonlyArray<string> = [
   'src/renderer/components/markdown/MarkdownMedia.tsx#MarkdownImage',
   'src/renderer/features/coach-skills/SaveSkillButton.tsx#SaveSkillButton',
@@ -50,7 +48,6 @@ function parserPlugins(file: string): Array<'typescript' | 'jsx'> {
   return file.endsWith('x') ? ['typescript', 'jsx'] : ['typescript']
 }
 
-/** The name of the function at `start`: its declaration name or the variable it is bound to. */
 function functionNameAt(code: string, file: string, start: t.SourceLocation['start'] | undefined): string {
   if (start === undefined) return '<unknown>'
   const ast = parseSync(code, {
@@ -113,7 +110,8 @@ describe('React Compiler coverage', () => {
     const known = new Set(KNOWN_SKIPS)
     const newlySkipped = skipped.filter(entry => !known.has(entry))
     const nowCompiled = KNOWN_SKIPS.filter(entry => !skipped.includes(entry))
-    // A new skip: make the function compilable (react-19.md lists the constructs). Now compiled: remove its entry.
+    // A new skip: make the function compilable (.claude/skills/react/react-19.md lists the constructs). Now compiled:
+    // remove its entry.
     expect({ newlySkipped, nowCompiled }).toEqual({ newlySkipped: [], nowCompiled: [] })
   })
 })

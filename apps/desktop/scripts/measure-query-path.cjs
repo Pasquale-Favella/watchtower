@@ -1,36 +1,7 @@
-// Measures current Effect application queries on
-// the same deterministic synthetic ledger. The current engine uses one
-// persistent worker runtime and native SQLite client per child process.
-//
-// What is REAL here (not a reproduction):
-//   - the schema: the shared worker runtime runs the actual ledger initializer
-//     in src/infrastructure/sqlite/ledger-initialization.ts through the actual Migrator.
-//     No DDL is transcribed into this file. A drift guard compares the live
-//     schema against EXPECTED_COLUMNS and aborts on drift.
-//   - the data: rows are produced by the real `LedgerIngest.portIn` write path
-//     from synthetic session-cache files, so
-//     every column, every `*_json` blob and `base_cost_usd` is whatever the
-//     pipeline's own mapper emits. Only the *content* is synthetic.
-//   - the current read path: named Effect application queries over the shared
-//     worker runtime, canonical ports and Effect Schema payload codecs.
-//
-// The real TypeScript is loaded by installing a CommonJS transpile hook
-// (typescript.transpileModule, with a `.js` -> `.ts` resolver). This repo has
-// no tsx/ts-node and this script adds no dependency. Two deliberate shims, both
-// outside the measured code:
-//   - `import.meta.url` -> `require('node:url').pathToFileURL(__filename).href`
-//     (src/infrastructure/ingestion/sqlite.ts). TypeScript emits `import.meta` verbatim
-//     into CommonJS, which Node then misreads as ES-module syntax; the
-//     substitution is the exact CJS equivalent of the ESM one.
-//   - compiler options mirror tsconfig.node.json (ES2022 target, esModuleInterop,
-//     useDefineForClassFields at its ES2022 default).
-//
-// Deterministic: fixed PRNG seed, fixed timestamp base, fixed shapes. The only
-// non-determinism is wall-clock. Results separate the first request after
-// runtime open from warmed requests. The OS file cache is not flushed.
-// Ledger files live in a mkdtemp directory that is removed on exit; the
-// script never opens a path outside that directory (asserted in openEffectRuntime).
-//
+// Measures the real query path on a synthetic ledger: schema, write path and reads load the TypeScript sources through
+// a CommonJS transpile hook; only the row content is synthetic.
+// Deterministic except wall-clock. The OS file cache is not flushed. Ledgers live in a temp directory removed on exit,
+// and no other path is opened. Compiler options mirror tsconfig.node.json.
 // Usage: node scripts/measure-query-path.cjs --help
 
 'use strict'
@@ -45,8 +16,7 @@ const { performance } = require('node:perf_hooks')
 const REPO_ROOT = path.resolve(__dirname, '..')
 const SCRIPT_PATH = __filename
 
-// Transcribed from the shared initializer for the drift guard only — never
-// executed. Avoid source line references because the schema is evolving.
+// Transcribed from the shared initializer for the drift guard only, never executed.
 const EXPECTED_COLUMNS = {
   ledger_source: [
     'id',
@@ -93,8 +63,7 @@ const EXPECTED_COLUMNS = {
     'retries',
     'has_edits',
   ],
-  // `call_key` is a stored generated column selected by getCalls; it is
-  // included because table_info does not report it.
+  // Stored generated column: table_info does not report it.
   ledger_call: [
     'source_id',
     'session_id',
@@ -145,8 +114,6 @@ const EXPECTED_CALL_INDEXES = [
   'idx_ledger_call_provider',
 ]
 
-// ── Synthetic-data shape (all overridable, all reported) ──────────────────
-
 const DEFAULTS = {
   sizes: [1000, 50000, 500000],
   engine: 'effect',
@@ -157,15 +124,14 @@ const DEFAULTS = {
   msgBytes: 512,
   toolsPerCall: 6,
   warmup: 1,
-  // The window the synthetic history spans. Fixed, so `Date.now()` never
-  // changes which rows fall inside the all-time scopes the builders use.
+  // Fixed, so `Date.now()` never changes which rows fall inside the all-time scopes.
   epochEndMs: Date.parse('2026-09-01T12:00:00.000Z'),
   historyDays: 540,
   childTimeoutMs: 45 * 60 * 1000,
   maxOldSpaceMb: 12288,
 }
 
-// Provider identifiers follow src/infrastructure/provider-adapters/index.ts.
+// Identifiers follow provider-adapters/index.ts.
 const PROVIDERS = [
   {
     name: 'claude',
@@ -263,8 +229,6 @@ const FILLER = [
   'asked',
   'for',
 ]
-
-// ── Argument parsing ──────────────────────────────────────────────────────
 
 const HELP = `measure-query-path — sizes the ledger query path (slice 0).
 
@@ -388,9 +352,7 @@ function parseArgs(argv) {
         options.out = path.resolve(need('out'))
         break
       case '--db':
-        // Child mode only (see runAsChild). Never set by hand: a real user
-        // ledger is refused by openEffectRuntime, which requires the path to sit
-        // inside the measurement temp directory.
+        // Child mode only. openEffectRuntime refuses a path outside the measurement temp directory.
         options.db = path.resolve(need('db'))
         break
       case '--tmp':
@@ -425,8 +387,6 @@ function parseSize(text) {
   const scale = { k: 1_000, m: 1_000_000 }[(match[2] || '').toLowerCase()] ?? 1
   return Math.round(Number(match[1]) * scale)
 }
-
-// ── CommonJS transpile hook for the real TypeScript sources ───────────────
 
 const SOURCE_EXTENSIONS = ['.ts', '.tsx']
 
@@ -470,8 +430,10 @@ function installTypeScriptHook() {
   }
 }
 
-/** TypeScript emits `import.meta` verbatim into CommonJS output, which Node then
- * reads as ES-module syntax and mis-routes. These are the exact CJS equivalents. */
+/**
+ * TypeScript emits `import.meta` verbatim into CommonJS, which Node then reads as ES-module syntax. These are the CJS
+ * equivalents.
+ */
 function rewriteImportMeta(source) {
   return source
     .replace(/import\.meta\.url/g, 'require("node:url").pathToFileURL(__filename).href')
@@ -509,12 +471,7 @@ function loadEffectModules() {
   return cachedEffectModules
 }
 
-// ── Schema drift guard ────────────────────────────────────────────────────
-
-/** Compares the live schema against EXPECTED_COLUMNS (transcribed from
- * the shared ledger initializer). A mismatch means the ledger DDL moved and
- * every number this script produces describes a schema that no longer exists,
- * so it aborts rather than reporting stale-shape figures. */
+/** After a DDL change every figure would describe a schema that no longer exists, so abort on drift. */
 function assertSchemaMatchesSource(dbPath) {
   const { DatabaseSync } = require('node:sqlite')
   const db = new DatabaseSync(dbPath, { readOnly: true })
@@ -527,9 +484,8 @@ function assertSchemaMatchesSource(dbPath) {
       if (!tables.includes(table)) {
         throw new Error(`schema drift: table '${table}' is missing — the shared ledger initializer changed`)
       }
-      // table_xinfo reports the stored generated `call_key` column, which
-      // table_info omits.
-      // hidden=1 is a virtual-table column; 0/2/3 are all real columns.
+      // table_xinfo reports the generated `call_key` column, which table_info omits. hidden=1 is a virtual-table
+      // column; 0/2/3 are real columns.
       const live = db
         .prepare(`PRAGMA table_xinfo(${table})`)
         .all()
@@ -596,8 +552,6 @@ function effectOverrides(modules) {
   return Layer.mergeAll(diagnostics, exports, fetch)
 }
 
-// ── Deterministic synthetic data ──────────────────────────────────────────
-
 function makeRng(seed) {
   let state = seed >>> 0
   return function next() {
@@ -615,8 +569,7 @@ function padMessage(base, targetBytes, rng) {
   return text
 }
 
-/** One session-cache file, i.e. one `ledger_source` + `ledger_session` row plus
- * its turns and calls. The real port-in consumes this session-cache shape. */
+/** One file yields one `ledger_source` and `ledger_session` row plus its turns and calls. */
 function makeCachedFile(index, shape, rng) {
   const provider = PROVIDERS[index % PROVIDERS.length]
   const project = PROJECTS[Math.floor(rng() * PROJECTS.length)]
@@ -653,8 +606,7 @@ function makeCachedFile(index, shape, rng) {
           webSearchRequests: 0,
           cacheCreationOneHourTokens: 0,
         },
-        // A plausible synthetic figure. Port-in preserves the supplied cached
-        // cost rather than calling the live pricing calculator.
+        // Port-in preserves the cached cost instead of pricing it.
         costUSD: Number(((inputTokens / 1e6) * 3 + (outputTokens / 1e6) * 15 + (cacheRead / 1e6) * 0.3).toFixed(8)),
         isEstimated: rng() < 0.05 ? true : undefined,
         speed: rng() < 0.12 ? 'fast' : 'standard',
@@ -680,7 +632,7 @@ function makeCachedFile(index, shape, rng) {
         interrupted: rng() < 0.04 ? true : undefined,
         userModified: rng() < 0.06 ? true : undefined,
         toolErrors: rng() < 0.12 ? Math.floor(rng() * 3) : undefined,
-        // The cache schema expects a number here, so the generator emits 0/1.
+        // The cache schema expects a number, not a boolean.
         editFailed: rng() < 0.05 ? 1 : undefined,
       })
     }
@@ -777,8 +729,6 @@ function buildLedger(context, dbPath, callTarget, options, log) {
   }
 }
 
-/** Counts via a throwaway read-only connection; the row COUNT is a full scan
- * but it happens on the build path, never inside a timed operation. */
 function countRows(dbPath, table) {
   const { DatabaseSync } = require('node:sqlite')
   const db = new DatabaseSync(dbPath, { readOnly: true })
@@ -789,8 +739,6 @@ function countRows(dbPath, table) {
   }
 }
 
-// ── Measurement primitives ───────────────────────────────────────────────
-
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b)
   const mid = sorted.length >> 1
@@ -799,10 +747,10 @@ function median(values) {
 
 const CLONE_SAMPLE_ROWS = 2000
 
-/** Bytes the value occupies under structured clone (the `worker_threads`
- * `postMessage` encoding). Exact via v8.serialize for anything small enough to
- * serialize whole; for very large row arrays a 2000-row prefix is serialized and
- * averaged, and the result is labelled derived. */
+/**
+ * Bytes under structured clone, the `worker_threads` encoding. Exact through v8.serialize for small values; large row
+ * arrays are averaged from a 2000-row prefix and labelled derived.
+ */
 function cloneBytes(value) {
   if (value === null || value === undefined) return { bytes: 0, method: 'exact' }
   if (Array.isArray(value) && value.length > CLONE_SAMPLE_ROWS) {
@@ -1155,8 +1103,7 @@ function measure(label, fn, { runs, warmup, crossesWorkerBoundary, note }) {
     medianMs: Number(median(times).toFixed(2)),
     minMs: Number(Math.min(...times).toFixed(2)),
     maxMs: Number(Math.max(...times).toFixed(2)),
-    // RSS can legitimately read 0 when the heap still has headroom, which is why
-    // the V8 heap delta is reported beside it.
+    // RSS can read 0 while the heap has headroom, so the V8 heap delta is reported beside it.
     maxRssDeltaBytes: Math.max(...rss),
     medianRssDeltaBytes: Math.round(median(rss)),
     maxHeapDeltaBytes: Math.max(...heap),
@@ -1341,8 +1288,6 @@ function effectOperation(context, id, options, callTarget) {
   }
 }
 
-// ── Child mode (one operation per process) ────────────────────────────────
-
 const RESULT_PREFIX = '@@measure-query-path@@'
 
 async function runAsChild(options) {
@@ -1397,8 +1342,7 @@ async function runAsChild(options) {
     modules.Effect.runSync(runtime.disposeEffect)
     instrumentation.restore()
   }
-  // `childMaxRssBytes` is the whole process high-water mark, so for a bundle it
-  // covers every operation in the bundle, not one of them.
+  // High-water mark of the whole process: for a bundle it covers every operation.
   for (const result of payload.results) {
     result.engine ??= options.engine
     result.childMaxRssBytes = payload.maxRssBytes
@@ -1534,8 +1478,6 @@ function runChild(options, opId, dbPath, log) {
   })
 }
 
-// ── Parent orchestration ──────────────────────────────────────────────────
-
 function machineInfo() {
   let cpu = 'unknown'
   try {
@@ -1547,7 +1489,7 @@ function machineInfo() {
       .toString()
       .trim()
   } catch {
-    /* the CPU name is a nicety, not a measurement input */
+    /* the CPU name is optional */
   }
   return {
     platform: `${os.type()} ${os.release()} ${process.arch}`,
@@ -1618,9 +1560,6 @@ function renderReport(result) {
         lines.push(`   ${entry.op.padEnd(30)} FAILED (${entry.error}) — no number reported`)
         continue
       }
-      // One cell per column of the header above, so the padding widths are
-      // readable next to the labels they align with instead of buried in a
-      // single template literal.
       const coldCell =
         entry.coldMs === null || entry.coldMs === undefined ? 'n/a'.padStart(8) : entry.coldMs.toFixed(1).padStart(8)
       const medianCell = entry.medianMs.toFixed(1).padStart(11)
@@ -1762,9 +1701,7 @@ async function runAsParent(options, log) {
   return result
 }
 
-// The files whose bytes the numbers below describe. Recorded by content hash
-// because this tree is edited concurrently: a hash mismatch means the next run
-// measures something else and the previous table is stale.
+// Content hashes show when a table is stale because these sources changed.
 const MEASURED_SOURCES = [
   'scripts/measure-query-path.cjs',
   '../../packages/infrastructure/src/sqlite/ledger-initialization.ts',
@@ -1861,8 +1798,7 @@ async function main() {
     process.stdout.write(HELP)
     return 0
   }
-  // Child mode is reached only with an explicit --db, which the parent sets and
-  // openEffectRuntime then confines to the measurement temp directory.
+  // Only the parent sets --db; openEffectRuntime confines it to the measurement temp directory.
   if (options.db) return runAsChild(options)
 
   const log = line => {

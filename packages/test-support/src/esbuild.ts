@@ -3,9 +3,8 @@ import { isAbsolute } from 'node:path'
 import type { Plugin } from 'esbuild'
 
 /**
- * Stands in for esbuild's `packages: 'external'` when a test bundles a worker or an entry point: third-party
- * packages stay external and load from node_modules at run time, while the workspace's own packages, which ship as
- * TypeScript source, are bundled like the app build does.
+ * Unlike `packages: 'external'`, bundles the workspace's own packages, which ship as TypeScript
+ * source.
  */
 export const externalDependencies: Plugin = {
   name: 'watchtower:external-dependencies',

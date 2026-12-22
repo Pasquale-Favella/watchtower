@@ -1,9 +1,5 @@
 import type { HarnessSpec } from './types.js'
 
-/**
- * Grok Build — driven over ACP with its own binary (`grok agent stdio`);
- * the same executable is both the PATH probe and the spawn target.
- */
 const grok: HarnessSpec = {
   kind: 'grok',
   displayName: 'Grok Build',

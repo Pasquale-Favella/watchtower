@@ -69,7 +69,7 @@ function runtimeImports(filePath: string, source = readFileSync(filePath, 'utf8'
 }
 
 function resolveLocalImport(fromFile: string, specifier: string): string | undefined {
-  // Core reaches the shared contracts through the package name; follow those edges into the sibling package too.
+  // Core imports the shared contracts by package name, so follow those edges too.
   const shared = '@watchtower/shared/'
   if (!specifier.startsWith('.') && !specifier.startsWith(shared)) return undefined
   const resolved = specifier.startsWith(shared)

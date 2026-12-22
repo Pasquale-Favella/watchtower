@@ -1,5 +1,5 @@
-// The workspace schema a fresh database had before the migrations moved out of the store, captured from
-// `sqlite_master` and the migration journal. A migration change that alters either is a schema change for every user.
+// Captured from `sqlite_master` and the migration journal of a fresh database. A migration that alters it changes
+// the schema of every user.
 export const workspaceSchemaSnapshot = [
   {
     type: 'index',

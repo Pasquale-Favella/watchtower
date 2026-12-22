@@ -46,7 +46,7 @@ const maintenanceRow = (kind: HarnessKind, message: string): HarnessMaintenanceR
 })
 
 describe('concurrent Harness commands', () => {
-  /** A maintenance client whose update of each kind finishes when the test says so. */
+  /** Each kind's update finishes when the test says so. */
   function fixture() {
     const finish = new Map<HarnessKind, () => void>()
     const handlers = HarnessMaintenanceRpcGroup.toLayer(
@@ -156,7 +156,7 @@ describe('serial settings writes', () => {
       return { _tag: 'set-enabled', instanceId: 'claude', enabled: false }
     })
     await Promise.resolve()
-    // The second write has not started: the first is still in flight.
+    // The second write waits for the first.
     expect(releases).toHaveLength(1)
     expect(seen).toEqual([])
     releases[0]?.()
@@ -352,7 +352,7 @@ describe('Harness change events', () => {
 
     vi.advanceTimersByTime(50)
     expect(registry.get(harnessRuntimeRevisionAtom)).toBe(4)
-    // Subscribers saw the one published bump (4 events, one value), never the counts in between.
+    // One published bump for 4 events, never the counts in between.
     expect(revisions.filter(value => value > 0)).toEqual([4])
     expect(refresh).toHaveBeenCalledExactlyOnceWith(workspaceConnectionsQueryAtom)
     stop()

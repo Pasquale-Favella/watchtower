@@ -29,20 +29,7 @@ import {
 
 export type { PaletteRow, PaletteSubmit } from './project-palette-context.js'
 
-/**
- * The add-project palette: one input, a keyboard-driven option list and a shortcut footer. The root owns the options,
- * the highlight and the submit action; compose it as
- *
- * ```tsx
- * <ProjectPalette label="Project folder" rows={rows} resetKey={directory} submit={submit} onBack={onBack}>
- *   <ProjectPaletteHeader icon={<FolderPlus />}>
- *     <ProjectPaletteInput placeholder="…" value={query} onValueChange={setQuery} />
- *   </ProjectPaletteHeader>
- *   <ProjectPaletteList groupLabel="Directories" emptyMessage={…} />
- *   <ProjectPaletteFooter>{trailing}</ProjectPaletteFooter>
- * </ProjectPalette>
- * ```
- */
+/** The root owns the options, the highlight and the submit action; its header, input, list and footer read them. */
 function ProjectPalette({
   label,
   rows,
@@ -60,7 +47,7 @@ function ProjectPalette({
   /** Enter activates the first enabled row while nothing is highlighted. */
   readonly autoHighlight?: boolean
   readonly submit?: PaletteSubmit
-  /** Returns whether Tab completed something; when it did not, Tab keeps moving focus as usual. */
+  /** Returns whether Tab completed something; when it did not, Tab keeps moving focus. */
   readonly onTab?: (active: PaletteRow | null) => boolean
   readonly onBack?: () => void
   readonly children: ReactNode
@@ -119,7 +106,6 @@ function ProjectPalette({
   )
 }
 
-/** The input row: a Back button (or the view's icon), the input, then the submit button with its shortcut. */
 function ProjectPaletteHeader({ icon, children }: { readonly icon: ReactNode; readonly children: ReactNode }) {
   const { chosen, submit, onBack } = useProjectPalette()
   const submitShortcut = displayShortcutText(chosen ? PALETTE_FORCE_SUBMIT_HOTKEY : PALETTE_SUBMIT_HOTKEY)
@@ -160,7 +146,7 @@ function ProjectPaletteHeader({ icon, children }: { readonly icon: ReactNode; re
   )
 }
 
-/** The combobox input; it owns the palette's keyboard shortcuts. */
+/** Owns the palette's keyboard shortcuts. */
 function ProjectPaletteInput({
   placeholder,
   value,
@@ -175,8 +161,8 @@ function ProjectPaletteInput({
   const { label, listId, rows, active, chosen, onTab, onBack, optionId, highlight, move, enter } = useProjectPalette()
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // Scoped to the input. Each callback claims its key itself (the registrations leave preventDefault off)
-  // so an Enter that confirms an IME composition, or a Backspace that deletes text, still reaches the input.
+  // Each callback claims its key itself, so an Enter that confirms an IME composition, or a Backspace that deletes
+  // text, still reaches the input.
   const claim = (event: KeyboardEvent, run: () => void) => {
     if (event.isComposing) return
     event.preventDefault()
@@ -255,7 +241,6 @@ function ProjectPaletteInput({
   )
 }
 
-/** The scrolling area under the input: an error, a hint, then the options or an empty message. */
 function ProjectPaletteList({
   groupLabel,
   hint,
@@ -334,7 +319,7 @@ function ProjectPaletteOption({ row }: { readonly row: PaletteRow }) {
   )
 }
 
-/** The shortcut legend; `children` sit at its trailing edge (e.g. a `FooterAction`). */
+/** `children` sit at the trailing edge. */
 function ProjectPaletteFooter({ children }: { readonly children?: ReactNode }) {
   const { active, chosen, submit, onTab, onBack } = useProjectPalette()
   const enterLabel = active ? 'Select' : (submit?.label ?? 'Select')
@@ -371,7 +356,6 @@ function KeyHint({ keys, children }: { readonly keys: readonly string[]; readonl
   )
 }
 
-/** A text action for the footer's trailing edge. */
 function FooterAction(props: Omit<ComponentProps<typeof Button>, 'type' | 'variant' | 'size'>) {
   return <Button data-slot="project-palette-footer-action" type="button" variant="ghost" size="xs" {...props} />
 }

@@ -15,7 +15,7 @@ const directoryListingSlot = createRpcQuerySlot({
     ApplicationClient.query('workspace:browseDirectories', request, { serializationKey: selectionId }),
 })
 
-/** Listings are re-read when a browsing view mounts, so folders created meanwhile appear. */
+/** Re-read when a browsing view mounts, so folders created meanwhile appear. */
 export function useWorkspaceDirectoryListing(request: WorkspaceRequest<'workspace:browseDirectories'> | null) {
   const remote = useRemote(directoryListingSlot, request, undefined, workspaceQueryKey)
   const refresh = useAtomSet(directoryListingSlot.refreshAtom)
@@ -32,7 +32,7 @@ const remoteSourceReadinessSlot = createRpcQuerySlot({
 })
 const READINESS_REQUEST = {}
 
-/** Whether `gh` can reach GitHub; checked again each time the add-project dialog opens. */
+/** Checked again each time the add-project dialog opens. */
 export function useRemoteSourceReadiness() {
   const remote = useRemote(remoteSourceReadinessSlot, READINESS_REQUEST, undefined, workspaceQueryKey)
   const refresh = useAtomSet(remoteSourceReadinessSlot.refreshAtom)

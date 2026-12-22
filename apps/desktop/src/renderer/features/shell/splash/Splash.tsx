@@ -11,17 +11,7 @@ import { useScanStore } from '@/renderer/platform/hooks/use-scan-store'
 import { motionClass, motionEnabled } from '@/renderer/platform/lib/motion'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/**
- * First-launch/first-hydrate splash: shown until the store has a report to
- * read. A radar sweeps while the scan runs; each provider the main process's
- * `scan:progress` events report lands as a labelled node on the radar ring,
- * woken by the beam with a live file count, while a status line narrates the
- * current phase (prices → sessions → dashboard). If the initial scan fails,
- * shows an error message and a manual retry button instead of leaving the user
- * stuck indefinitely.
- * Store-driven (ADR 0011): progress, stage, error, and retry come from the
- * scan store.
- */
+/** Shown until the store has a report. A failed initial scan offers a retry instead of leaving the user stuck. */
 export function Splash() {
   const { progress: providers, stage, scanError: error, refreshScan: refresh } = useScanStore()
 
@@ -31,7 +21,6 @@ export function Splash() {
   const message = statusMessage(step, providers)
   const totalFiles = providers.reduce((n, p) => n + (p.processed ?? 0), 0)
 
-  // Entrance + the idle radar loops.
   useGSAP(
     () => {
       if (!motionEnabled()) return
@@ -45,7 +34,6 @@ export function Splash() {
     { scope: root },
   )
 
-  // Status line: each new message rises in.
   useGSAP(
     () => {
       if (!motionEnabled()) return

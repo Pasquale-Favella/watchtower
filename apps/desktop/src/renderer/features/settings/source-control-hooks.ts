@@ -23,10 +23,7 @@ const discoverySlot = createRpcQuerySlot({
     ApplicationClient.query('sourceControl:discover', {}, { serializationKey }),
 })
 
-/**
- * What Git and the forge CLIs report on this computer. It is read when the pane opens and again whenever the window
- * regains focus, since the tools change outside the application; there is no polling.
- */
+/** Read on open and when the window regains focus, since these tools change outside the app; there is no polling. */
 export function useSourceControlDiscovery() {
   const remote = useRemote(discoverySlot, REQUEST, undefined, key)
   const refresh = useAtomSet(discoverySlot.refreshAtom)
@@ -39,7 +36,6 @@ export function useSourceControlDiscovery() {
   return { remote, rescan: () => refresh(undefined) }
 }
 
-/** The main-owned source control settings and the command that changes them. */
 export function useSourceControlSettings() {
   const registry = useContext(RegistryContext)
   const remote = useRemote(

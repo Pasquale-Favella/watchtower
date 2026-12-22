@@ -12,7 +12,6 @@ export const conversationDetailsVisibilityAtom = Atom.keepAlive(Atom.make<Readon
 const conversationDetailsStorageAtom = Atom.keepAlive(Atom.make<ConversationDetailsVisibilityStorage | null>(null))
 const hydratedRegistries = new WeakSet<AtomRegistry.AtomRegistry>()
 
-/** Reads saved visibility once for this renderer registry. */
 export function hydrateConversationDetailsVisibility(
   registry: AtomRegistry.AtomRegistry,
   storage: ConversationDetailsVisibilityStorage | null,
@@ -23,7 +22,6 @@ export function hydrateConversationDetailsVisibility(
   registry.set(conversationDetailsVisibilityAtom, readConversationDetailsPreferences(storage))
 }
 
-/** Remembers inline visibility for one Conversation. */
 export const updateConversationDetailsVisibilityAtom = Atom.writable(
   get => get(conversationDetailsVisibilityAtom),
   (context, update: { readonly conversationId: string; readonly open: boolean }) => {

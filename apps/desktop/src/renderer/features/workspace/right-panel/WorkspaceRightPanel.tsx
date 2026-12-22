@@ -23,7 +23,7 @@ export interface WorkspaceRightPanelProps {
   readonly reviewOwnerKey?: string | undefined
   readonly onReferencePath: (path: string) => void
   readonly onAddImage?: ((image: WorkspaceImageContext) => Promise<void>) | undefined
-  /** The host's surfaces, in launcher order. The checkout's Diff, Files and file tabs follow them. */
+  /** In launcher order, before the Diff, Files and file tabs of the checkout. */
   readonly surfaces: ReadonlyArray<RightPanelSurfaceDefinition>
 }
 
@@ -41,13 +41,11 @@ function WorkspaceRightPanelContent(props: WorkspaceRightPanelProps): React.JSX.
   const wide = useWideViewport()
   const scopeProjectId = props.projectId
   const scopeCheckoutId = props.checkoutId
-  // Stable across panel renders so the memoized Diff tab skips them.
   const scope = useMemo(
     () => (scopeProjectId ? checkoutScope(scopeProjectId, scopeCheckoutId) : null),
     [scopeProjectId, scopeCheckoutId],
   )
   const refreshCheckout = useRefreshCheckout()
-  // An open panel shows what changed outside the app when the window comes back.
   useCheckoutFocusRefresh(controls.open && scope !== null)
   const [reveal, setReveal] = useState<{ readonly path: string; readonly line: number } | null>(null)
   useReviewCommentReveal(props.reviewOwnerKey, detail => {

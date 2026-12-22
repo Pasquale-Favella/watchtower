@@ -13,50 +13,51 @@ import type * as Stream from 'effect/Stream'
 
 export class HarnessSettingsError extends Schema.TaggedError<HarnessSettingsError>()('HarnessSettingsError', {
   code: Schema.Literals([
-    /** A secret was sent but the OS cannot encrypt. */
     'encryption-unavailable',
     'encryption-failed',
     'decryption-failed',
-    /** A redacted secret was sent back for a value that has no stored ciphertext. */
+    /** A redacted secret was sent back for a value with no stored ciphertext. */
     'missing-secret',
     'invalid-settings',
     'persist-failed',
-    /** `create` named an id that is stored or is a synthesized default instance. */
+    /** The id is stored or belongs to a synthesized default instance. */
     'duplicate-instance',
-    /** A patch or `remove` named an id that is neither stored nor a default instance. */
+    /** The id is neither stored nor a default instance. */
     'unknown-instance',
   ]),
 }) {}
 
-/** An instance a `remove` mutation deleted or reset to its default, as it was before the removal. `instance` is
- *  undefined for an entry of a driver this build does not know. */
+/** State before the removal. `instance` is undefined for a driver this build does not know. */
 export interface HarnessInstanceRemoval {
   readonly instanceId: HarnessInstanceId
   readonly instance: StoredHarnessInstance | undefined
 }
 
-/** Main-owned Harness Settings (ADR 0048, ADR 0049). Secrets never leave main in plaintext except through
- *  `resolvedEnvironment` and `resolvedSecretConfig`, which only spawn code may call. */
+/**
+ * Plaintext secrets leave only through `resolvedEnvironment` and `resolvedSecretConfig`, which only
+ * spawn code may call.
+ */
 export interface HarnessSettingsStoreService {
-  /** Stored settings (secrets still encrypted). Default instances that were never edited are absent. */
+  /** Secrets stay encrypted. Default instances that were never edited are absent. */
   readonly get: Effect.Effect<StoredHarnessSettings>
-  /** Stored instances plus the synthesized default instances (`listHarnessInstances`). */
+  /** Stored instances plus the synthesized defaults. */
   readonly instances: Effect.Effect<ReadonlyArray<HarnessInstanceEntry<StoredHarnessInstance>>>
-  /** Renderer-safe view. */
+  /** Renderer-safe. */
   readonly view: Effect.Effect<HarnessSettingsView>
-  /** Validates, persists atomically, then publishes on `changes`. On failure nothing changes. */
+  /** Persists atomically, then publishes on `changes`. On failure nothing changes. */
   readonly apply: (mutation: HarnessSettingsMutation) => Effect.Effect<HarnessSettingsView, HarnessSettingsError>
-  /** Each successfully applied change, as the renderer-safe view. Starts with the next change. */
+  /** Starts with the next change. */
   readonly changes: Stream.Stream<HarnessSettingsView>
-  /** Each applied `remove`, after it is persisted, so drivers can release what they keep per instance. Starts with
-   *  the next removal. */
+  /**
+   * Emitted after the removal is persisted, so drivers can release what they keep per instance.
+   * Starts with the next removal.
+   */
   readonly removals?: Stream.Stream<HarnessInstanceRemoval>
-  /** Decrypted variables of one instance for spawn, merged by the caller after `scrubEnv`. Empty when none are
-   *  set or the instance does not exist. */
+  /** The caller merges it after `scrubEnv`. Empty when the instance does not exist. */
   readonly resolvedEnvironment: (
     instanceId: HarnessInstanceId,
   ) => Effect.Effect<Readonly<Record<string, string>>, HarnessSettingsError>
-  /** Decrypted secret config fields of one instance (e.g. `{ apiKey }`) for spawn. Empty when none are set. */
+  /** Decrypted secret config fields, such as `{ apiKey }`. */
   readonly resolvedSecretConfig: (
     instanceId: HarnessInstanceId,
   ) => Effect.Effect<Readonly<Record<string, string>>, HarnessSettingsError>

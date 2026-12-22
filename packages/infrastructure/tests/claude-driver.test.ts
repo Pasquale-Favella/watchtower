@@ -584,7 +584,7 @@ describe('Claude Agent SDK native driver', () => {
         }).pipe(Effect.provide(layer)),
       ),
     )
-    // The CLI's `default` row points at its own default model, not a model; the picker's blank Default sends none.
+    // The CLI's `default` row points at its own default model; the picker's blank Default sends none.
     expect(catalog).toEqual({
       models: [
         {

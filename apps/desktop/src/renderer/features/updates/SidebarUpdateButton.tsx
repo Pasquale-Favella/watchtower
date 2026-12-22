@@ -20,10 +20,6 @@ import { useSidebarUpdatesStore } from '@/renderer/features/updates/use-updates-
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/**
- * The sidebar Update button: checks the app and the coding agents, then downloads,
- * restarts or opens "Update everything" depending on what is waiting. Its accessible name is always "Updates".
- */
 export function SidebarUpdateButton(): React.JSX.Element {
   const store = useSidebarUpdatesStore()
   const { openExternal } = useNativeStore()

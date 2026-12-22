@@ -1,7 +1,7 @@
 import { harnessLifecycleHandler } from '@/renderer/features/harnesses/public'
 import { settingsLifecycleHandler } from '@/renderer/features/settings/public'
 import { updatesLifecycleHandler } from '@/renderer/features/updates/public'
-// Imported from its module, not the workspace public barrel: the bootstrap path must not pull in the workspace UI and its workers.
+// Not from the workspace public barrel: bootstrap must not pull in the workspace UI and its workers.
 import { workspaceConnectionsLifecycleHandler } from '@/renderer/features/workspace/connections/connection-lifecycle'
 import { type AppLifecycleHandler, registerAppLifecycleHandler } from '@/renderer/platform/atoms/rpc-lifecycle'
 
@@ -16,7 +16,6 @@ const APP_LIFECYCLE_HANDLERS: readonly AppLifecycleHandler[] = [
   { resetLedger: resetLedgerQueries },
 ]
 
-/** The window composition root wires feature lifecycle handlers into the platform lifecycle stream. */
 export function registerAppLifecycleHandlers(): () => void {
   const unregister = APP_LIFECYCLE_HANDLERS.map(registerAppLifecycleHandler)
   return () => {

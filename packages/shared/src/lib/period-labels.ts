@@ -1,8 +1,7 @@
-/** The long-form scope labels shared by the UI captions (sidebar footer, TopBar
- *  caption, Coach & Skills data-context caption) AND the MCP briefing the
- *  harness agents receive (ADR 0020). Single source of truth: the agent must
- *  see the SAME data-window label the user sees, so it cannot live in either
- *  process alone. */
+/**
+ * Shared by the UI and the MCP briefing so the agent sees the same data-window label as the user
+ * (ADR 0020).
+ */
 export const PERIOD_LABELS: Record<string, string> = {
   today: 'Today',
   week: 'Last 7 days',

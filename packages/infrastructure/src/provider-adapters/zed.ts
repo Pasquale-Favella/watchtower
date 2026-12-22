@@ -15,8 +15,7 @@ import { captureScanPricing } from '../pricing/models.js'
 import { makeProviderSqlite, type OwnedDatabase } from './provider-sqlite.js'
 import type { ParsedProviderCall, Provider, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-// Zed's built-in agent stores one row per thread in a single SQLite database;
-// the data blob is zstd-compressed JSON carrying per-request token counts.
+// One row per thread; the data blob is zstd-compressed JSON with token counts per request.
 const zstdDecompress = (zlib as { zstdDecompressSync?: (buf: Buffer) => Buffer }).zstdDecompressSync
 type ZstdDecompress = NonNullable<typeof zstdDecompress>
 

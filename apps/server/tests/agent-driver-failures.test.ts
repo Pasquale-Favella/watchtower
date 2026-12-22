@@ -18,7 +18,6 @@ import * as Effect from 'effect/Effect'
 
 import { agentDriverFailureCodes } from '../src/rpc/workspace-handlers.js'
 
-/** The wire code each legacy `AgentDriverError` code mapped to before the failures were split by kind. */
 const legacyWireCodes = {
   'driver-unavailable': 'unavailable',
   'authentication-required': 'unavailable',

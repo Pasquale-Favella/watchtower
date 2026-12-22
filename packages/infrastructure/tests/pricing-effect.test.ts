@@ -70,9 +70,6 @@ function expectSnapshotMerged(): void {
 }
 
 afterEach(() => {
-  // `WATCHTOWER_CACHE_DIR` stays via `process.env` until the startup-snapshot
-  // design lands (later slice — explicitly NOT this one). TTL no longer
-  // mutates env: it arrives via `appConfigWithValues` fakes.
   delete process.env['WATCHTOWER_CACHE_DIR']
 })
 
@@ -90,9 +87,7 @@ describe('pricing effects (Effect-native pricing boundary)', () => {
     expect(fetched).not.toBeNull()
     expect(fetched?.inputCostPerToken).toBeCloseTo(0.000001, 12)
     expect(fetched?.outputCostPerToken).toBeCloseTo(0.000002, 12)
-    // Bundled snapshot still resolves through the merge.
     expectSnapshotMerged()
-    // Write-through to the disk cache.
     expect(existsSync(join(dir, 'litellm-pricing.json'))).toBe(true)
   })
 
@@ -171,8 +166,7 @@ describe('pricing effects (Effect-native pricing boundary)', () => {
 
   it('fetch failure falls back to the snapshot and never fails', async () => {
     freshCacheDir()
-    // Fresh module graph: proves the fallback path itself merges the snapshot
-    // rather than passing on leftover state from earlier tests.
+    // A fresh module graph, so the fallback cannot pass on state left by earlier tests.
     vi.resetModules()
     const freshModels = await import('../src/pricing/models.js')
     const freshFetch = await import('../src/ingestion/fetch-utils.js')
@@ -189,7 +183,6 @@ describe('pricing effects (Effect-native pricing boundary)', () => {
         Effect.provide(NodeFileSystem.layer),
       ),
     )
-    // Never fails: reaching here means no rejection. Snapshot still resolves.
     expect(freshModels.getModelCosts('gpt-4o')).not.toBeNull()
     expect(freshModels.getModelCosts('never-fetched-model-gamma')).toBeNull()
   })
@@ -224,7 +217,7 @@ describe('pricing effects (Effect-native pricing boundary)', () => {
         )
       }).pipe(Effect.provide(TestClock.layer())),
     )
-    // Fallback to the snapshot, and the timed-out fetch never wrote the cache.
+    // The timed-out fetch must not write the cache.
     expectSnapshotMerged()
     expect(existsSync(join(dir, 'litellm-pricing.json'))).toBe(false)
   })

@@ -12,7 +12,6 @@ interface QueuedPrompt {
 }
 type AgentGoal = NonNullable<ReturnType<typeof currentConversationRuns>[number]['goal']>
 
-/** The Conversation's queued follow-ups: each can be cancelled, and a paused queue head resumed. */
 export function QueuedPromptList({
   prompts,
   pausedHead,
@@ -65,7 +64,6 @@ export function QueuedPromptList({
   )
 }
 
-/** The goal the agent pursues in this Conversation and what it has spent on it. */
 export function AgentGoalNotice({ goal }: { readonly goal: AgentGoal }): React.JSX.Element {
   return (
     <section
@@ -87,7 +85,7 @@ export function AgentGoalNotice({ goal }: { readonly goal: AgentGoal }): React.J
   )
 }
 
-/** The next message starts a fresh agent session (or hands off to another agent); the button keeps the current one. */
+/** The next message starts a fresh session or hands off; the button keeps the current one. */
 export function FreshSessionNotice({
   message,
   handoff,

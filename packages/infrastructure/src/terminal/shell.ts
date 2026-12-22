@@ -13,7 +13,7 @@ export interface TerminalShellSource {
   readonly isExecutable: (file: string) => boolean
 }
 
-/** Reads an environment variable by name, matching Windows' case-insensitive names. */
+/** Windows environment names are case-insensitive. */
 function variable(env: TerminalEnvironmentSource, name: string): string | undefined {
   const key = Object.keys(env).find(candidate => candidate.toUpperCase() === name.toUpperCase())
   const value = key === undefined ? undefined : env[key]
@@ -33,10 +33,6 @@ function onPath(
   return undefined
 }
 
-/**
- * Windows: pwsh.exe, then Windows PowerShell, then ComSpec; PowerShell starts without its banner.
- * POSIX: the login shell from SHELL, then /bin/zsh on macOS, /bin/bash and /bin/sh, each started as a login shell.
- */
 export function resolveTerminalShell(source: TerminalShellSource): TerminalShellCommand {
   if (source.platform === 'win32') {
     const pwsh = onPath(source.env, 'pwsh.exe', source.isExecutable)

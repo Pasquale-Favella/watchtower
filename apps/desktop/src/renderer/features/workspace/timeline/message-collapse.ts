@@ -1,4 +1,3 @@
-/** A user message folds once it runs past this many lines or characters, whichever comes first. */
 export const MESSAGE_COLLAPSE_LINES = 8
 export const MESSAGE_COLLAPSE_CHARACTERS = 600
 

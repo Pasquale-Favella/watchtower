@@ -8,17 +8,16 @@ import * as Schedule from 'effect/Schedule'
 
 import { HarnessSetupActivity, withRelease } from '../harness-auth/activity.js'
 
-/** The private profile of one Antigravity instance (ADR 0049): its sign-in, settings and history. */
 export function antigravityProfileDirectory(userData: string, instanceId: HarnessInstanceId): string {
   return resolve(userData, 'harnesses', 'antigravity', createHash('sha256').update(instanceId).digest('hex'))
 }
 
-/** How long a removal waits for a running sign-in of the same instance to finish (its own limit is 300 seconds). */
+/** A running sign-in of the same instance has its own limit of 300 seconds. */
 const SIGN_IN_WAIT = { schedule: Schedule.spaced('1 second'), times: 310 }
 
 /**
- * Deletes the profile of a removed or reset Antigravity instance. New sessions and sign-in are excluded for the
- * instance while its running sessions stop and the folder is deleted, so no process still uses it.
+ * New sessions and sign-in are excluded while running sessions stop and the folder is deleted, so no process still
+ * uses it.
  */
 export const removeAntigravityProfile = Effect.fn('removeAntigravityProfile')(function* (
   userData: string,

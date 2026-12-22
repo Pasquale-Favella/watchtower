@@ -83,7 +83,7 @@ export function toolPresentation(tool: ToolBlock): ToolPresentation {
   return { category, label: category === 'other' ? tool.name : categoryLabels[category], detail, command, paths, url }
 }
 
-/** Formatting does not interpret tool output as markup or an instruction. */
+/** Never interprets tool output as markup or an instruction. */
 export function formatToolValue(value: string): string {
   if (value.length > 262_144 || !/^\s*[[{]/.test(value)) return value
   try {

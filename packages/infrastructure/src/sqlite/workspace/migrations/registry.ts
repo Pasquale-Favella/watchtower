@@ -22,8 +22,7 @@ import { migration as migration020 } from './020_workspace_effect_outbox.js'
 import { migration as migration021 } from './021_chat_openings.js'
 import { migration as migration022 } from './022_conversation_forks.js'
 
-// Every workspace migration in the order it runs. A recorded migration is identified by its version and name, so an
-// entry is never renamed, reordered or removed: a schema change is a new file appended at the end.
+// A recorded migration is identified by its version and name: never rename, reorder or remove an entry, only append.
 export const workspaceMigrations: readonly SqliteMigration[] = [
   migration001,
   migration002,

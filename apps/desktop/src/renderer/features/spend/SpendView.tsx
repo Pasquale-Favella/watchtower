@@ -22,9 +22,7 @@ import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** Projects have no model-series color, so segments cycle the theme's series
- * tokens, assigned deterministically by name so a project keeps its color
- * across charts and scope changes. */
+/** Assigned by name, so a project keeps its color across charts and scope changes. */
 const PROJECT_PALETTE = [
   'var(--color-s-opus)',
   'var(--color-s-fable)',
@@ -40,9 +38,7 @@ function projectColorFor(name: string): string {
   return PROJECT_PALETTE[hash % PROJECT_PALETTE.length] ?? 'var(--color-s-other)'
 }
 
-/** Model nodes use their series token; project nodes are neutral, and the
- * "Other" rollup always uses the other series token (matching the
- * Sankey layoutNodes fill rule). */
+/** Must match the fill rule of the Sankey layoutNodes. */
 function colorForSankeyNode(name: string, kind: 'model' | 'project'): string {
   if (isOtherNode(name)) return 'var(--color-s-other)'
   return kind === 'model' ? seriesColorForModel(name) : 'var(--color-muted-foreground)'

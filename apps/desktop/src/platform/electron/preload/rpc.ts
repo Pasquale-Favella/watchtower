@@ -43,26 +43,25 @@ interface ActiveConnection {
   readonly server: DesktopServerEndpoint | undefined
   readonly scope: Scope.Closeable
 }
-/** The window's Watchtower server connection as the shell handed it over (ADR 0060). Stays in the preload world. */
+/** Stays in the preload world: it holds the server token. */
 export interface DesktopServerEndpoint {
   readonly url: string
   readonly token: string
 }
-/** The shell's connection result. With a role, the window also talks to the Watchtower server, at `server` once it
- *  listens; a shell that names no role serves every request itself. */
+/** With a role, `server` is set once it listens. A shell that names no role serves every request itself. */
 export type DesktopConnectionResult =
   | (Extract<RpcConnectionResult, { _tag: 'Connected' }> & {
       readonly role?: RpcWindowRole
       readonly server?: DesktopServerEndpoint
     })
   | Extract<RpcConnectionResult, { _tag: 'Failed' }>
-/** The MessagePort bridge to the desktop shell; `connect` also yields the window's server endpoint. */
+/** `connect` also yields the window's server endpoint. */
 export interface DesktopRpcBridge extends Omit<RpcBridge, 'connect'> {
   readonly connect: () => Promise<DesktopConnectionResult>
 }
 const closed: RpcConnectionResult = { _tag: 'Failed', code: 'closed' }
 const unavailable: RpcConnectionResult = { _tag: 'Failed', code: 'unavailable' }
-/** Native teardown and consumer callbacks cannot prevent remaining cleanup. */
+/** Native teardown and consumer callbacks must not stop the remaining cleanup. */
 function safely(callback: () => void): void {
   try {
     callback()
@@ -71,7 +70,7 @@ function safely(callback: () => void): void {
   }
 }
 
-/** Effect owns readiness, deadlines and resources; contextBridge carries values and callbacks. */
+/** Only values and callbacks cross contextBridge. */
 export function createRpcBridge(
   ipc: RpcIpcRenderer,
   connectionTimeoutMs = 10_000,

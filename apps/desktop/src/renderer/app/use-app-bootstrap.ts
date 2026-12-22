@@ -68,7 +68,7 @@ export const appBootstrapAtom = runtime(get =>
       })
   })
   return Effect.gen(function* () {
-    // Native application events establish readiness independently of navigation.
+    // Readiness comes from native application events, independently of navigation.
     yield* bootstrapInitialScan(
       Stream.runHead(get.stream(appLifecycleReadinessAtom).pipe(Stream.filter(state => state.state === 'ready'))),
       Effect.suspend(() => get.setResult(rehydrateScanAtom, undefined)),
@@ -85,7 +85,7 @@ export const appBootstrapAtom = runtime(get =>
 /** The window root owns bootstrap and event subscriptions across React remounts. */
 export function useAppBootstrap(): void {
   useEffect(() => {
-    // Handlers stay registered for the window's life: the pinned lifecycle atom outlives React remounts.
+    // Never unregistered: the pinned lifecycle atom outlives React remounts.
     registerAppLifecycleHandlers()
     pinWindowAtom(registry, navigationAtom)
     pinWindowAtom(registry, appRpcLifecycleAtom)

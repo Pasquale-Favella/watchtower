@@ -6,7 +6,7 @@ import { type Accent, ACCENT_OPTIONS, accentOption } from '@/renderer/platform/l
 import type { Theme } from '@/renderer/platform/lib/shell'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** Fixed palettes so a thumbnail shows its own mode whatever the app is rendering. Mirrors `assets/main.css`. */
+/** Fixed, so a thumbnail shows its own mode whatever the app renders. Mirrors `assets/main.css`. */
 const THUMBNAIL_PALETTES = {
   light: { background: '#f5f6f8', card: '#ffffff', border: '#e6e8ec', muted: '#e9ebef', ink: '#c3c8d1' },
   dark: { background: '#0e1013', card: '#16181d', border: '#282c33', muted: '#20242b', ink: '#3b414b' },
@@ -28,7 +28,6 @@ const THEME_OPTIONS: ReadonlyArray<{ readonly value: Theme; readonly label: stri
   { value: 'dark', label: 'Dark' },
 ]
 
-/** A miniature Watchtower window (sidebar, KPI tiles, a bar chart) drawn in one mode and accent. */
 function ThemeThumbnailLayer({
   mode,
   accent,
@@ -95,7 +94,7 @@ function ThemeThumbnail({ theme, accent }: { readonly theme: Theme; readonly acc
   )
 }
 
-/** Theme radio cards: each option previews the app in that mode; System splits light and dark on the diagonal. */
+/** System splits light and dark on the diagonal. */
 export function ThemePicker({
   value,
   accent,
@@ -136,7 +135,6 @@ export function ThemePicker({
   )
 }
 
-/** Accent colour swatches, drawn in the mode the app is rendering now. */
 export function AccentPicker({
   value,
   dark,

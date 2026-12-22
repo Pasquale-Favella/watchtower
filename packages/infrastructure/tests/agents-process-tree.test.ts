@@ -34,7 +34,6 @@ interface FakeWindows {
   readonly listed: () => number
 }
 
-/** Windows primitives over an in-memory process set: `terminate` ends a process unless it is `stubborn`. */
 function fakeWindows(options: {
   readonly alive: Iterable<number>
   readonly taskkill?: (pid: number, alive: Set<number>) => Effect.Effect<boolean>
@@ -72,7 +71,6 @@ function fakeWindows(options: {
   }
 }
 
-/** A `cmd.exe` shim leader (4321) whose node (4400) runs the agent (4500), all created before the kill at t=0. */
 const shimTree: ReadonlyArray<WindowsProcessEntry> = [
   { pid: 4321, parentPid: 1000, createdAtMs: -3_000 },
   { pid: 4400, parentPid: 4321, createdAtMs: -2_900 },
@@ -334,7 +332,6 @@ describe('coalescedListing', () => {
     started[1]?.([{ pid: 2, parentPid: 0, createdAtMs: 0 }])
     expect(await second).toEqual([{ pid: 2, parentPid: 0, createdAtMs: 0 }])
     expect(await third).toEqual([{ pid: 2, parentPid: 0, createdAtMs: 0 }])
-    // Nothing runs now, so the next caller starts its own listing at once.
     void list()
     expect(started).toHaveLength(3)
   })
@@ -419,7 +416,7 @@ describe('killProcessTree on POSIX', () => {
 
 const isWindows = process.platform === 'win32'
 
-/** Starts `cmd.exe /c shim.cmd` -> node -> node, the shape of an npm-shimmed agent; resolves the two node PIDs. */
+/** `cmd.exe /c shim.cmd` -> node -> node, the shape of an npm-shimmed agent. */
 function spawnShimTree(directory: string): {
   readonly leader: ChildProcessWithoutNullStreams
   readonly pids: Promise<readonly [number, number]>

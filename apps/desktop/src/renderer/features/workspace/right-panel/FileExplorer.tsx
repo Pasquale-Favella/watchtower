@@ -21,7 +21,7 @@ import { useFileExplorerTree } from './use-file-explorer-tree.js'
 
 const IGNORED = new Set(['node_modules', '.git', 'vendor', 'dist', 'out', 'build'])
 
-/** Placeholder rows for the first directory listing: indent and name width vary so the tree reads as nested folders. */
+/** Indent and name width vary so the placeholder reads as nested folders. */
 const LOADING_TREE_ROWS = [
   { id: 'row-1', indent: 'pl-0', name: 'w-24' },
   { id: 'row-2', indent: 'pl-0', name: 'w-32' },

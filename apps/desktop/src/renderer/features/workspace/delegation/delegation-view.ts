@@ -10,7 +10,6 @@ import {
   isLiveDelegation,
 } from './delegation-status.js'
 
-/** What a hover card and a row title need, for both native subagents and Delegated Tasks. */
 export interface DelegateView {
   readonly title: string
   readonly statusLabel: string
@@ -21,7 +20,7 @@ export interface DelegateView {
   readonly accessMode: string | null
   readonly accessModeNote: string | null
   readonly isolation: string | null
-  /** Durable start for a live ticker; null when the start is not known. */
+  /** Null when the start is not known. */
   readonly startedAt: string | null
   readonly durationMs: number | null
   readonly preview: string | null
@@ -34,7 +33,6 @@ export const accessModeLabels: Readonly<Record<AgentAccessMode, string>> = {
   'full-access': 'Full access',
 }
 
-/** Compact elapsed time for a delegate row: `12s`, `3m 05s`, `1h 02m`. */
 export function formatDelegateElapsed(milliseconds: number): string {
   const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000))
   const hours = Math.floor(totalSeconds / 3600)
@@ -45,7 +43,6 @@ export function formatDelegateElapsed(milliseconds: number): string {
   return `${seconds}s`
 }
 
-/** A short single-line excerpt of a result, for hover cards. */
 export function previewText(text: string | null | undefined): string | null {
   return excerpt(text, 200)
 }
@@ -63,7 +60,7 @@ export function delegationDetailsPreview(
   return record.pendingRequest?.kind === 'question' ? 'Waiting for an answer' : 'Working…'
 }
 
-/** The task text of a native subagent call, falling back to the call name. */
+/** Falls back to the call name. */
 export function delegateTitle(tool: ToolBlock): string {
   if (tool.description?.trim()) return tool.description.trim()
   if (tool.input) {
@@ -90,7 +87,6 @@ const nativeStatus = {
   unknown: { label: 'Status unavailable', tone: 'neutral' },
 } as const satisfies Record<ToolBlock['status'], { readonly label: string; readonly tone: DelegationTone }>
 
-/** A native harness subagent call, shown with the same fields as a Delegated Task. */
 export function nativeDelegateView(tool: ToolBlock): DelegateView {
   const status = delegateDisplayStatus(tool)
   const view = nativeStatus[status]
@@ -110,7 +106,7 @@ export function nativeDelegateView(tool: ToolBlock): DelegateView {
   }
 }
 
-/** A Delegated Task, from its durable record. Waiting requests take precedence over the status label. */
+/** Waiting requests take precedence over the status label. */
 export function delegationView(
   record: DelegationRecord,
   connectionLabels: ReadonlyMap<string, string> = new Map(),

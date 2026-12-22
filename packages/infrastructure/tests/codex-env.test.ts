@@ -19,15 +19,7 @@ async function probeRoots(
   return Effect.runPromise(provider.probeRootsEffect().pipe(Effect.provide(config)))
 }
 
-// CODEX_HOME exemplar seam: `createCodexProvider(codexDir?, paths?)` takes ONE
-// trailing `AppPaths` parameter — never a per-env-var argument — and reads only
-// its own `codexHome` field off the record. The seam keeps its own `??` chain;
-// an unpinned provider reads `AppConfig.paths` when its Effect runs, which the
-// ambient layer resolves through `CODEX_HOME` exactly as before. Every case
-// below READS `process.env` (never writes it); the pure resolver's own
-// fallback chain is locked in `tests/env.test.ts`.
 describe('createCodexProvider (CODEX_HOME seam)', () => {
-  /** A record whose only change is the codex home. */
   function snapshotOf(codexHome: string): AppPaths {
     return appPathsWith({ codexHome })
   }
@@ -56,17 +48,12 @@ describe('createCodexProvider (CODEX_HOME seam)', () => {
   it('an empty string in the snapshot is a real value, never skipped', async () => {
     const provider = createCodexProvider(undefined, snapshotOf(''))
     const roots = await probeRoots(provider)
-    // `join('', 'sessions')` — the empty home is used verbatim, not replaced
-    // by the homedir default the way a `.trim() || default` reader would.
+    // The empty home is used verbatim, never replaced by the homedir default.
     expect(roots[0]?.path).toBe(join('', 'sessions'))
     expect(roots[1]?.path).toBe(join('', 'archived_sessions'))
   })
 
   it('unthreaded, the provider resolves exactly the current process.env value', async () => {
-    // Read-only assertion: whatever `CODEX_HOME` holds right now (used
-    // verbatim, empty or not) — or the homedir default when it is absent — is
-    // what the unthreaded seam reports, because the ambient `AppConfig`
-    // resolves through the same pure resolver.
     const envRaw = process.env['CODEX_HOME']
     const expected = envRaw ?? join(homedir(), '.codex')
     const roots = await probeRoots(createCodexProvider())
@@ -94,10 +81,7 @@ describe('createCodexProvider (CODEX_HOME seam)', () => {
 
   it('the module singleton the provider registry imports still resolves roots', async () => {
     const roots = await probeRoots(codex)
-    // No machine path asserted: the singleton resolves whatever AppConfig
-    // reports on this machine, and only its shape is a contract. That it reads
-    // the AppConfig of the running Effect, rather than a record frozen at import time, is pinned in
-    // `tests/codex-lazy-singleton.test.ts`.
+    // The path depends on this machine, so only the shape is asserted.
     expect(roots).toHaveLength(2)
     expect(roots[0]?.label).toBe('sessions')
     expect(roots[1]?.label).toBe('archived')

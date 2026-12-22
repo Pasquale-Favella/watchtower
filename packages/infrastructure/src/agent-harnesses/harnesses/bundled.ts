@@ -4,16 +4,9 @@ import { join } from 'node:path'
 import type { HarnessSpec } from './types.js'
 
 /**
- * Bundled-harness resolution: a spec whose ACP server ships inside the app's
- * own install (the `bundled` field — e.g. `@agentclientprotocol/codex-acp`,
- * which embeds the Codex engine) is resolved from `<appRoot>/node_modules`
- * instead of PATH, so no global install is required. The bin entry is read
- * from the package's `package.json` `bin` map (the source of truth), never
- * guessed. Pure over `appRoot` — testable without any real install.
+ * The bin entry comes from the package's `package.json` `bin` map, never guessed. Null when the package or its bin
+ * entry is missing under appRoot.
  */
-
-/** Resolve the absolute JS entry for a spec's bundled ACP server, or null
- *  when the package (or its bin entry) is not present under appRoot. */
 export function resolveBundledEntry(spec: HarnessSpec, appRoot: string): string | null {
   const bundled = spec.bundled
   if (!bundled) return null

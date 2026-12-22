@@ -24,7 +24,6 @@ interface Row {
   lastError: string | null
 }
 
-/** An in-memory outbox with the store's claim and settlement rules, recording every claim. */
 const fakeOutbox = () => {
   const rows: Array<Row> = []
   const claims: Array<number> = []
@@ -111,7 +110,7 @@ describe('outbox dispatcher', () => {
       expect(outbox.rows.map(row => row.status)).toEqual(['done', 'done', 'done'])
       expect(outbox.claims).toEqual([0, 0])
 
-      // No polling: an idle outbox is not read again however long the app stays open.
+      // No polling: an idle outbox is not read again.
       yield* TestClock.adjust('1 hour')
       expect(outbox.claims).toEqual([0, 0])
     }),

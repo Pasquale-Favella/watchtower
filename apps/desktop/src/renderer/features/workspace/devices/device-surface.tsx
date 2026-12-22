@@ -7,7 +7,6 @@ import type { RightPanelSurfaceDefinition } from '../right-panel/surface-registr
 import type { RightPanelControls } from '../right-panel/use-right-panel.js'
 import { WorkspaceDevicePanel } from './WorkspaceDevicePanel.js'
 
-/** Device tabs: an Android device or iOS simulator mirrored in the panel. */
 export function useDeviceSurface({
   ownerKey,
   panel,

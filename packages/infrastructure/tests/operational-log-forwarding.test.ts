@@ -79,7 +79,7 @@ describe('file-error outbox (#128)', () => {
   })
 
   it('basenames paths so usernames never leave the worker', () => {
-    // Source paths are native to the running OS, so basename always applies.
+    // Source paths are native to the running OS.
     expect(logFileName('/Users/alice/data/sessions.json')).toBe('sessions.json')
     if (process.platform === 'win32') {
       expect(logFileName('C:\\Users\\alice\\data\\s.json')).toBe('s.json')

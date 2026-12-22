@@ -12,7 +12,7 @@ const isCheckoutInspectionRpcError = Schema.is(CheckoutInspectionRpcError)
 
 const failure = (code: CheckoutInspectionRpcError['code']) => CheckoutInspectionRpcError.of(code)
 
-/** Core diagnostics stay in the operational log. Only fixed messages cross the RPC boundary. */
+/** Only fixed messages cross the RPC boundary. */
 const safe = rpcBoundary({
   op: 'rpc.checkout-inspection',
   expected: (error: unknown) => {
@@ -25,16 +25,12 @@ const safe = rpcBoundary({
 }).effect
 
 export interface CheckoutInspectionHandlerOptions<R = never> {
-  /**
-   * Maps a Project and optional checkout to its canonical path. The renderer never supplies a filesystem path.
-   * The resolver may require the workspace store, which the composition root already provides.
-   */
+  /** The renderer never supplies a filesystem path. */
   readonly resolveCheckoutPath: (
     request: CheckoutScope,
   ) => Effect.Effect<{ path: string; directory: boolean }, CheckoutInspectionRpcError, R>
 }
 
-/** Checkout review and text editing handlers. They require the CheckoutInspection service from the caller's runtime. */
 export function checkoutInspectionHandlers<R = never>(options: CheckoutInspectionHandlerOptions<R>) {
   return Layer.unwrap(
     Effect.gen(function* () {

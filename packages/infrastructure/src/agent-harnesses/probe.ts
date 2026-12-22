@@ -44,10 +44,7 @@ export interface HarnessSpawn {
   windowsHide: boolean
 }
 
-/** Builds the exact scrubbed ACP process descriptor the probe spawns.
- *  A BUNDLED ACP server runs through the app's own Node (`process.execPath` +
- *  ELECTRON_RUN_AS_NODE, the ledger-mcp pattern); PATH-resolved harnesses
- *  spawn the spec command through the win32 shim handling. */
+/** A bundled ACP server runs through the app's own executable as Node (ELECTRON_RUN_AS_NODE). */
 export function createHarnessSpawn(
   harness: HarnessInfo,
   cwd: string,
@@ -75,7 +72,7 @@ export function createHarnessSpawn(
   const spawn = harness.bundledEntry
     ? { command: process.execPath, args: [harness.bundledEntry, ...args] }
     : platformSpawnCommand(command, args, platform)
-  // Inert under real Node, so tests are unaffected.
+  // Inert under real Node.
   const env = harnessSpawnEnvironment(harness.scrubEnv, {
     ...(harness.bundledEntry ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     ...environment,
@@ -128,7 +125,6 @@ export interface ProbeDeps {
         child: ProbeChild,
         platform: NodeJS.Platform,
       ) => ProcessTreeTermination | Promise<ProcessTreeTermination> | Promise<void>)
-  /** The Windows primitives of the default tree kill. */
   windowsProcesses?: WindowsProcesses
   clientVersion?: string
   timeoutMs?: number
@@ -136,7 +132,7 @@ export interface ProbeDeps {
   platform?: NodeJS.Platform
 }
 
-/** Expected transport outcomes that can safely cross the Coach probe boundary. */
+/** Only expected transport outcomes cross the probe boundary. */
 export class ProbeOperationalFailure extends Schema.TaggedError<ProbeOperationalFailure>()('ProbeOperationalFailure', {
   reason: Schema.Literals(['spawn', 'connect', 'handshake', 'child-exit', 'deadline', 'auth', 'teardown']),
   timeoutMs: Schema.optional(Schema.Number),
@@ -166,8 +162,7 @@ function defaultConnectionFactory(child: ProbeChild): ProbeConnection {
   return new ClientSideConnection(() => client, stream)
 }
 
-/** The ACP child's tree kill. The caller bounds the wait on the Effect Clock; the default kill also bounds itself and
- *  confirms the tree is gone by PID, never by `taskkill`'s report alone. */
+/** The tree is confirmed gone by PID, never by `taskkill`'s report alone. */
 function teardownProbe(
   child: ProbeChild,
   platform: NodeJS.Platform,
@@ -222,8 +217,8 @@ function errorResult(info: HarnessInfo, failure: ProbeOperationalFailure): Probe
 }
 
 function handshakeResult(info: HarnessInfo, auth: ProbeAuthStatus, version?: string): ProbeResult {
-  // Only a probe that can actually tell (Claude) marks a harness signed out; an unverifiable
-  // sign-in stays ready and is learned from the first run (snapshot `reportAuth`).
+  // Only a probe that can tell (Claude) marks a harness signed out; an unverifiable sign-in stays ready and is
+  // learned from the first run.
   return {
     status: auth === 'unauthenticated' ? 'warning' : 'ready',
     auth: { status: auth },
@@ -246,7 +241,6 @@ function authFromInitialize(
   return Effect.succeed('unknown')
 }
 
-/** The ACP initialize probe with an injectable auth step; exported for the teardown tests. */
 export function initializeProbe<R = never>(
   info: HarnessInfo,
   deps: ProbeDeps,
@@ -261,8 +255,8 @@ export function initializeProbe<R = never>(
   const platform = deps.platform ?? process.platform
   return Effect.suspend(() => {
     let termination: ProcessTreeTermination | undefined
-    // A parallel scope: the ACP child's tree kill and the auth-status child's kill run side by side when the probe ends,
-    // each bounded by the teardown deadline (on Windows each `taskkill` can take seconds).
+    // Parallel, so the ACP tree kill and the auth child's kill share one teardown deadline (on Windows each
+    // `taskkill` can take seconds).
     return Effect.acquireUseRelease(
       Scope.make('parallel'),
       scope =>
@@ -289,7 +283,7 @@ export function initializeProbe<R = never>(
                 termination = result
                 return result.status === 'unconfirmed'
                   ? Effect.logError('harness.probe.teardown').pipe(
-                      // `code` is the field the operational log files: whether the kill overran or failed outright.
+                      // `code` is the field the operational log files.
                       Effect.annotateLogs({ kind: info.kind, code: result.reason }),
                     )
                   : Effect.void
@@ -313,7 +307,7 @@ export function initializeProbe<R = never>(
                 if (!settled) reject(new ProbeOperationalFailure({ reason: 'child-exit' }))
               })
             })
-            // Late child errors (after success, timeout, or teardown) must never surface as unhandled rejections.
+            // Late child errors must never surface as unhandled rejections.
             childFailure.catch(() => {})
             return Effect.try({
               try: () => (deps.connectionFactory ?? defaultConnectionFactory)(child),
@@ -343,7 +337,7 @@ export function initializeProbe<R = never>(
                 ),
               ),
               Effect.flatMap(response =>
-                // The auth probe owns its own child: its stop is a finalizer of the parallel scope, beside the ACP kill.
+                // The auth child's stop must be a finalizer of the parallel scope, beside the ACP kill.
                 forkWithBoundedStop(authenticate(info, deps), scope, teardownTimeoutMs).pipe(
                   Effect.flatMap(Fiber.join),
                   Effect.map(auth =>
@@ -382,14 +376,12 @@ export function initializeProbe<R = never>(
   })
 }
 
-/** Runs ACP initialize and maps expected operational failures to a probe row. */
 export function probeHarness(info: HarnessInfo, deps: ProbeDeps = {}): Effect.Effect<ProbeResult, never> {
   return initializeProbe(info, deps).pipe(
     Effect.catchTag('ProbeOperationalFailure', failure => Effect.succeed(errorResult(info, failure))),
   )
 }
 
-/** Live main-root path: auth probing stays in the supplied CommandRunner graph. */
 export const probeHarnessWithCommandRunner: (
   info: HarnessInfo,
   clientVersion: string,

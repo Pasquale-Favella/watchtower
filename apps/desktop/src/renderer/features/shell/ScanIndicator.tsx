@@ -1,7 +1,5 @@
 import { useScanning } from '@/renderer/platform/hooks/use-scan-store'
 
-/** The 2px scanning bar — reads `scanning` straight from the scan store
- * (ADR 0011). */
 export function ScanIndicator() {
   const scanning = useScanning()
   return (

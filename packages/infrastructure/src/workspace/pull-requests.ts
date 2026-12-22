@@ -16,7 +16,7 @@ import * as Layer from 'effect/Layer'
 
 import { forgeFailure, runForgeCommand } from './forges/process.js'
 
-/** Remote URLs of a checkout, `origin` first. */
+/** `origin` comes first. */
 export function parseRemoteConfig(output: string): readonly { readonly name: string; readonly url: string }[] {
   const remotes = output.split(/\r?\n/).flatMap(line => {
     const match = /^remote\.(.+)\.url\s+(\S.*)$/.exec(line.trim())
@@ -30,11 +30,7 @@ const sameRepository = (target: ForgeTarget, expected: WorkspacePullRequestRepos
   target.host.toLowerCase() === expected.host.toLowerCase() &&
   target.repository.toLowerCase() === expected.nameWithOwner.toLowerCase()
 
-/**
- * Routes each pull request operation to the forge the checkout's remote points at (ADR 0050). Settings › Source
- * control decide which forge a self-hosted host belongs to, whether a host is turned off and which credentials reach
- * it; they are read again on every operation so a change applies at once.
- */
+/** Source control settings are read again on every operation, so a change applies at once (ADR 0050). */
 export const WorkspacePullRequestsLive = Layer.effect(
   WorkspacePullRequests,
   Effect.gen(function* () {

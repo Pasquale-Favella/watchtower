@@ -7,13 +7,12 @@ import {
   sourceControlSettingsViewSchema,
 } from '../schemas/source-control-settings.js'
 
-/** GitHub CLI state: absent, installed but signed out, or signed in. */
 export const githubCliStateSchema = Schema.Literals(['ready', 'unauthenticated', 'unavailable'])
 export type GitHubCliState = Schema.Schema.Type<typeof githubCliStateSchema>
 
 /**
- * A forge's command-line tool on this computer. `installed` means it runs but its sign-in cannot be read without the
- * network; `not-required` means the forge is reached with a token alone.
+ * `installed`: it runs, but its sign-in cannot be read without the network. `not-required`: the
+ * forge is reached with a token alone.
  */
 export const forgeCliStateSchema = Schema.Literals([
   'ready',
@@ -28,22 +27,21 @@ export const forgeDiscoverySchema = Schema.Struct({
   kind: forgeKindSchema,
   cli: forgeCliStateSchema,
   version: Schema.NullOr(Schema.String),
-  /** The signed-in account. It is shown only on request and never logged. */
+  /** Shown only on request; never log it. */
   account: Schema.NullOr(Schema.String),
 })
 export type ForgeDiscovery = Schema.Schema.Type<typeof forgeDiscoverySchema>
 
-/** What this computer offers for source control. Read-only: nothing is installed, signed in or changed. */
+/** Read-only: nothing is installed, signed in or changed. */
 export const sourceControlDiscoverySchema = Schema.Struct({
   git: Schema.Struct({ available: Schema.Boolean, version: Schema.NullOr(Schema.String) }),
   github: Schema.Struct({
     cli: githubCliStateSchema,
-    /** The gh CLI version when it runs, whether or not it is signed in. */
     version: Schema.NullOr(Schema.String),
-    /** The signed-in account name. It is shown only on request and never logged. */
+    /** Shown only on request; never log it. */
     account: Schema.NullOr(Schema.String),
   }),
-  /** One entry per forge, in `FORGE_KINDS` order. */
+  /** In `FORGE_KINDS` order. */
   forges: Schema.Array(forgeDiscoverySchema),
 })
 export type SourceControlDiscovery = Schema.Schema.Type<typeof sourceControlDiscoverySchema>

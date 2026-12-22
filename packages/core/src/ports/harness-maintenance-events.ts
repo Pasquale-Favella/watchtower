@@ -3,8 +3,6 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
-/** Pushes Harness Maintenance rows to the app windows (lifecycle `HarnessMaintenanceChanged`).
- *  The maintenance service (S2) calls `publish` after every advisory or update-state change. */
 export class HarnessMaintenanceEvents extends Context.Service<
   HarnessMaintenanceEvents,
   { readonly publish: (rows: HarnessMaintenanceRows) => Effect.Effect<void> }

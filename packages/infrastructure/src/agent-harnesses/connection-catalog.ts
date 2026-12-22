@@ -27,7 +27,6 @@ export type { ValidatedNativeHarnessExecutable } from './native-executables.js'
 
 export interface HarnessConnectionCatalogOptions {
   readonly instances: ReadonlyArray<HarnessInstance>
-  /** The Electron executable used to launch bundled JavaScript ACP entries. */
   readonly runtimeExecutable: string
   readonly specs?: ReadonlyArray<HarnessSpec>
   readonly nativeExecutables?: ReadonlyArray<ValidatedNativeHarnessExecutable>
@@ -44,7 +43,6 @@ export interface HarnessConnectionCatalogRow {
   readonly driverId: HarnessDriverId
   readonly provenance: 'path' | 'bundled' | 'native-discovery'
   readonly availability: 'available'
-  /** Runtime capabilities remain unknown until a driver discovers them. */
   readonly capabilities: 'unknown'
 }
 
@@ -149,7 +147,7 @@ function resolvedAcpConnection(instance: HarnessInstance): CatalogEntry | undefi
 }
 
 function nativeConnection(executable: ValidatedNativeHarnessExecutable, instance?: HarnessInstance): CatalogEntry {
-  // The PATH slot is a managed authentication context; its ID survives updates and moves.
+  // The ID names an authentication context, not the PATH location, so it survives updates and moves.
   const id =
     instance && instance.instanceId !== executable.harnessKind
       ? instanceConnectionId(instance.instanceId, instance.info.kind)
@@ -171,7 +169,7 @@ function nativeConnection(executable: ValidatedNativeHarnessExecutable, instance
   }
 }
 
-/** Instance slot of the Claude Agent SDK connection. Persisted sessions stay bound to it across app updates. */
+/** Persisted sessions stay bound to this value across app updates. */
 const CLAUDE_SDK_INSTANCE = 'claude:sdk'
 
 function claudeSdkConnection(
@@ -198,11 +196,7 @@ function claudeSdkConnection(
   }
 }
 
-/**
- * Build immutable launch definitions from the current detected inventory and trusted Harness specs.
- * Each Codex instance uses its app server when a validated binary is found. Claude Code uses the Agent SDK.
- * The built-in ACP adapters are a fallback when a native route is unavailable.
- */
+/** The built-in ACP adapters are a fallback when a native route is unavailable. */
 export function createDetectedHarnessConnectionCatalog(
   options: HarnessConnectionCatalogOptions,
 ): HarnessConnectionCatalog {
@@ -315,7 +309,6 @@ export const loadHarnessConnectionCatalog = Effect.fn('loadHarnessConnectionCata
   return yield* Effect.try(() => createDetectedHarnessConnectionCatalog({ instances, runtimeExecutable }))
 })
 
-/** The host invokes this lazily; its composition root supplies the scoped platform spawner. */
 export const loadDetectedHarnessConnections = Effect.fn('loadDetectedHarnessConnections')(function* (
   snapshot: HarnessSnapshotService,
   runtimeExecutable: string,

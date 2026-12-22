@@ -17,7 +17,6 @@ export const workspaceComposerPreferencesAtom = Atom.keepAlive(Atom.make<Workspa
 const workspaceDraftStorageAtom = Atom.keepAlive(Atom.make<WorkspaceDraftStorage | null>(null))
 const hydratedRegistries = new WeakSet<AtomRegistry.AtomRegistry>()
 
-/** Applies a draft event to both slices and performs the storage writes it returns. */
 export const dispatchWorkspaceDraftsAtom = Atom.writable(
   get => get(workspaceDraftsAtom),
   (context, event: WorkspaceDraftEvent) => {

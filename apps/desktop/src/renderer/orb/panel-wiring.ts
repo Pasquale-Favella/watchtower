@@ -162,7 +162,6 @@ const placementEventsAtom = panelRuntime.atom(get =>
   }),
 )
 
-/** Mounts the role RPC stream and the narrow main-owned placement adapter. */
 export function subscribeToOrbPanel(owner: AtomRegistry.AtomRegistry = registry): () => void {
   const stopLifecycle = owner.mount(panelLifecycleAtom)
   const stopPlacement = owner.mount(placementEventsAtom)

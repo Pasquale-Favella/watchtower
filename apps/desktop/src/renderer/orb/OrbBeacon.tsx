@@ -6,19 +6,13 @@ import { useOrbBeaconStore } from '@/renderer/orb/beacon-store'
 import { cn } from '@/renderer/platform/lib/utils'
 import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
 
-/** The orb itself: the brand mark in a primary-ringed disc, with a beacon
- * sweeping its rim (faster while a scan runs — whichever window started it).
- * Drag to move; click to open the spend panel (its own window, beside the
- * orb). It holds no ledger data.
- *
- * A click is its only gesture — deliberately no double-click: every double-
- * click begins with a click that already toggles the panel, and the release
- * of a drag counts as a click too, so "open then quickly fold" and "drag then
- * click" would both reopen the full app by accident. The app opens from the
- * panel's buttons, the summon shortcut pressed twice, or the tray. */
+/**
+ * A click is the only gesture, deliberately: opening then folding, or a drag then a click, both read as a double-click
+ * and would reopen the full app by accident.
+ */
 export function OrbBeacon({ className }: { className?: string }) {
   const { expanded, scanning, requestPlacement: request } = useOrbBeaconStore()
-  // A click is the user's own request: the panel opens focused.
+  // A click is the user's own request, so the panel opens focused.
   const toggle = (): void => void request(expanded ? 'fold' : 'open')
   const drag = useOrbDrag(toggle)
   const summon = displayShortcutForAction('summonOrb')
@@ -30,8 +24,7 @@ export function OrbBeacon({ className }: { className?: string }) {
       // A native title: the 64px window would clip a rendered tooltip.
       title={expanded ? undefined : `Watchtower · ${summon}`}
       {...drag}
-      // A secondary/middle press is not a toggle (or a drag), but it does take
-      // focus from an open panel: fold it rather than strand it unfocused.
+      // A secondary or middle press takes focus from an open panel, so fold it rather than strand it unfocused.
       onPointerDownCapture={event => {
         if (event.button !== 0 && expanded) void request('fold')
       }}

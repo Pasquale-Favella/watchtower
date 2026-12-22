@@ -59,10 +59,7 @@ function fileLinkPath(node: MarkdownNode): string | null {
   return path && linkLabel(node) === basenameOfPath(path) ? path : null
 }
 
-/**
- * A chat or reply link, or a chat or pull request snapshot link, keeps its typed label; the destination stays in the
- * token for the agent.
- */
+/** Keeps the typed label; the destination stays in the token for the agent. */
 function referenceLinkUrl(node: MarkdownNode): string | null {
   if (node.url && parseChatLinkHref(node.url))
     return tokenUrl('conversation', JSON.stringify([linkLabel(node), node.url]))
@@ -226,7 +223,7 @@ function PromptMessageLink({
   }
   if (reference.kind === 'reply') {
     const [label] = referenceParts(reference.value)
-    // The response a message answers; the agent receives its identity and opening, never its full text.
+    // The agent receives the identity and opening of the response, never its full text.
     return (
       <span className="inline-flex max-w-full min-w-0 align-baseline" aria-label={`Reply to ${label}`}>
         <PromptReferenceChip kind="reply" label={label} />

@@ -41,24 +41,9 @@ import {
 } from '@/platform/electron/main/shell-preferences.js'
 
 /**
- * The background shell: what keeps Watchtower alive once its window is
- * closed. Closing the main window hides it instead of quitting (the db-worker
- * keeps scanning on its cadence), a tray icon offers Open / Summon / Scan /
- * Quit, and a small always-on-top "orb" floats on the desktop. The registry's
- * global `summonOrb` shortcut (ADR 0001) brings it back even after both the
- * window and the orb were dismissed.
- *
- * The orb is two windows: the 64px orb itself, which never resizes (so it
- * never jumps), and its spend panel, created hidden alongside it so its data
- * is loaded before it is first opened. The orb page stays light — it only
- * knows the scan state and where it sits; the panel page owns the data.
- *
- * Both are shown only while the main window is not (hidden or minimized):
- * with the full app on screen they would just be clutter. Neither takes
- * focus on its own — only a click on the orb or the summon shortcut does.
- *
- * Every panel open/fold decision is made here, the first-close peek included
- * (when it opens, its note, its timer): the pages only ask and render.
+ * The orb and its spend panel are separate windows so the orb never resizes, which would make it jump. The panel is
+ * created hidden with the orb so its data is loaded before it first opens.
+ * Every decision to open or fold the panel is made here; the pages only ask and render.
  */
 
 /** How long a revealed panel may wait, transparent, for its page to report a
@@ -66,45 +51,38 @@ import {
 const REVEAL_FALLBACK_MS = 200
 /** How long a window may take to become ready before it is shown anyway. */
 const READY_FALLBACK_MS = 2_000
-/** How long an open may wait for the orb to reach the screen before it is
- * considered stale and dropped. */
+/** How long an open may wait for the orb to reach the screen before it is dropped as stale. */
 const HELD_OPEN_TTL_MS = 3_000
 /** A peek folds itself after this long — unless the pointer rests on the
  * panel, in which case it re-checks every `PEEK_RECHECK_MS`. */
 const PEEK_MS = 6_000
 const PEEK_RECHECK_MS = 1_000
 
-/** The registry's OS-wide summon shortcut, as an Electron accelerator. */
 const SUMMON_ACCELERATOR = (() => {
   const def = SHORTCUTS.find(entry => entry.action === 'summonOrb' && entry.scope === 'global')
   return def ? acceleratorFor(def.hotkey) : null
 })()
 
-/** How the panel opens: `open` is the user's own request (focused), `peek`
- * is the first-close note (inactive, folds on its own). */
+/** `open` is the user's own request (focused), `peek` is the first-close note (inactive, folds on its own). */
 type PanelMode = 'open' | 'peek'
 
 export interface BackgroundShellOptions {
   onRendererWindow?: (window: BrowserWindow, role: 'beacon' | 'panel') => void
   preloadPath: string
-  /** electron-vite's dev server URL, when running `npm run dev`. */
+  /** electron-vite's dev server URL; undefined in a built app. */
   rendererUrl: string | undefined
-  /** Folder holding the built renderer pages (`index.html`, `orb*.html`). */
   rendererDir: string
-  /** A PNG for the tray; when missing, the executable's own icon is used. */
+  /** When null, the executable's own icon is used. */
   iconPath: string | null
   createMainWindow: () => BrowserWindow
   requestScan: () => void
 }
 
 export interface BackgroundShellHandle {
-  /** Wires hide-on-close and orb visibility to a main window, new or already on screen. */
   attachMainWindow: (win: BrowserWindow) => void
-  /** Brings the full app back (creating the window if needed), optionally on a section. */
   showMainWindow: (section?: Section) => void
-  /** Called from `before-quit`: from here on, closing a window really closes it. */
+  /** Called from `before-quit`: from then on, closing a window really closes it. */
   markQuitting: () => void
-  /** Whether the app should stay alive with no windows open. */
   keepsRunning: () => boolean
   placement: (sender: Electron.WebContents) => OrbPlacement | null
   command: (sender: Electron.WebContents, command: OrbCommand) => OrbPlacement | null
@@ -135,7 +113,7 @@ function live(win: BrowserWindow | null): BrowserWindow | null {
 
 const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (options: BackgroundShellOptions) {
   const tasks = yield* FiberMap.make<string, unknown, never>()
-  // Native callbacks enter fibers in this layer's captured context and scope.
+  // Lets native callbacks start fibers in this layer's context and scope.
   const runTask = yield* FiberMap.runtime(tasks)<never>()
   const clock = yield* Clock.Clock
   const cancel = (key: string): void => {
@@ -169,22 +147,17 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
   let tray: Tray | null = null
   let quitting = false
   let anchor: Point = clampToWorkArea(prefs.orbPosition ?? defaultOrbPosition())
-  /** The panel is open (or opening — see revealPanel). */
   let expanded = false
-  /** The open is the first-close peek: inactive, with its note, folding on
-   * its own until the user interacts with it. */
+  /** The panel is open as the first-close peek, until the user interacts with it. */
   let peeking = false
   let dragOrigin: Point | null = null
-  /** The first-close peek: once per session, once the close and the panel's
-   * data have both happened. */
+  /** Once per session, after both the close and the panel's data have happened. */
   const peekGate = createPeekGate()
-  /** An open asked for while the orb is still on its way to the screen: applied
-   * when the orb shows, unless it has gone stale meanwhile. */
+  /** An open asked for while the orb is still on its way to the screen: applied when the orb shows, unless stale. */
   const heldOpen = createHeldRequest<PanelMode>(HELD_OPEN_TTL_MS, () => clock.currentTimeMillisUnsafe())
-  /** The orb is about the app being *away*: never float it during boot,
-   * before the main window has been on screen once. */
+  /** Keeps the orb hidden during boot, before the main window has been on screen once. */
   let mainWindowShown = false
-  /** Set while the panel is shown but still transparent (see revealPanel). */
+  /** The panel is shown but still transparent (see revealPanel). */
   let revealing = false
   const eventListeners = new Set<{ sender: Electron.WebContents; receive: (event: ShellEvent) => void }>()
 
@@ -225,12 +198,11 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     return prefs.orbEnabled && !quitting && mainWindowShown && mainWindowAway()
   }
 
-  /** Either orb window (the orb or its panel). */
   function isOrbSurface(sender: Electron.WebContents): boolean {
     return sender === live(orbWindow)?.webContents || sender === live(panelWindow)?.webContents
   }
 
-  /** The orb window itself — the only one that drags. */
+  /** Only the orb window itself drags. */
   function isOrbSender(sender: Electron.WebContents): boolean {
     return sender === live(orbWindow)?.webContents
   }
@@ -254,7 +226,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     cancel('peek')
   }
 
-  /** The peek folds on its own — but not from under a pointer resting on it. */
+  /** Must not fold the panel under a pointer resting on it. */
   function schedulePeekFold(delayMs: number): void {
     clearPeekTimer()
     runTask(
@@ -288,17 +260,15 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     }
   }
 
-  /** Shows the hidden panel without a flicker. A hidden transparent window
-   * reappears with its stale (or evicted) surface for a frame before Chromium
-   * paints a fresh one — it reads as the panel opening twice. So it is shown
-   * fully transparent — once its page can paint (or a fallback passes) — and
-   * made opaque when the page reports a painted frame (`orb:panel-painted`),
-   * or after a short fallback so it can never stay invisible. (`setOpacity` is
-   * a no-op on Linux: there it simply shows.) */
+  /**
+   * A hidden transparent window reappears with its stale surface for a frame, as if the panel opened twice. So it is
+   * shown fully transparent and made opaque when its page reports a painted frame, or after a fallback so it never
+   * stays invisible. `setOpacity` is a no-op on Linux.
+   */
   function revealPanel(panel: BrowserWindow, focus: boolean): void {
     panel.setOpacity(0)
     showWhenReady(panel, 'panel-ready', () => {
-      // Folded or quitting while the page got ready: show nothing.
+      // The panel may have been folded, or the app may be quitting, while the page got ready.
       if (!expanded || quitting || panel.isDestroyed()) return
       if (focus) {
         panel.show()
@@ -311,7 +281,6 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     })
   }
 
-  /** Opens (as `mode`) or folds the panel window beside the visible orb. */
   function applyPanel(open: false): OrbPlacement
   function applyPanel(open: true, mode: PanelMode): OrbPlacement
   function applyPanel(open: boolean, mode: PanelMode = 'open'): OrbPlacement {
@@ -341,8 +310,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     return broadcastPlacement()
   }
 
-  /** Opens the panel as `mode` — beside a visible orb. One that arrives while
-   * the orb is still on its way is held and applied when it shows. */
+  /** An open that arrives while the orb is still on its way is held and applied when it shows. */
   function openPanel(mode: PanelMode): OrbPlacement {
     if (!orbWanted()) return currentPlacement()
     if (!live(orbWindow)?.isVisible()) {
@@ -358,7 +326,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',
-      // The orb and its panel draw their own shadows inside the window.
+      // The pages draw their own shadows inside the window.
       hasShadow: false,
       resizable: false,
       movable: false,
@@ -386,8 +354,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     return win
   }
 
-  /** Creates the orb and its (hidden) panel together, so the panel's data is
-   * loaded by the time it is first opened. */
+  /** Creates both windows together, so the panel's data is loaded by the time it is first opened. */
   function ensureSurfaces(): BrowserWindow {
     const existing = live(orbWindow)
     if (existing) return existing
@@ -402,10 +369,9 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
       // Keep rendering while hidden, so it opens on a painted, current frame.
       webPreferences: { backgroundThrottling: false },
     })
-    // Clicking anywhere else folds the panel — except a press on the orb
-    // itself: there the orb decides (any click toggles, a drag folds), else
-    // the panel would fold here and the same click reopen it. Decided by where
-    // the cursor is, not by which window took focus — no timing to race.
+    // Clicking elsewhere folds the panel, except a press on the orb: the orb decides there, or the same click would
+    // fold and reopen it. Decided by the cursor position, not by which window took focus, so there is no timing to
+    // race.
     panel.on('blur', () => {
       const orbRect = live(orbWindow)?.getBounds()
       if (!expanded || (orbRect && containsPoint(orbRect, screen.getCursorScreenPoint()))) return
@@ -425,8 +391,10 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     return orb
   }
 
-  /** Window events arrive in bursts (show → restore, minimize → hide) and
-   * mid-transition `isVisible()` can lie: settle before deciding. */
+  /**
+   * Window events arrive in bursts (show then restore, minimize then hide) and `isVisible()` can be wrong
+   * mid-transition, so settle before deciding.
+   */
   function scheduleOrbVisibility(): void {
     if (quitting) return
     runTask('visibility', Effect.sleep(150).pipe(Effect.andThen(Effect.sync(updateOrbVisibility))))
@@ -441,9 +409,9 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
       }
       orb.setBounds(orbBounds(anchor))
       showWhenReady(orb, 'orb-ready', () => {
-        if (!orbWanted()) return // the app came back while the orb was loading
+        if (!orbWanted()) return
         orb.showInactive()
-        // An open that arrived while the orb was on its way (if still fresh).
+        // An open that arrived while the orb was on its way, if still fresh.
         const mode = heldOpen.take()
         if (mode) applyPanel(true, mode)
         else if (peekGate.pending()) applyPanel(true, 'peek')
@@ -457,10 +425,10 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     }
   }
 
-  /** The main window navigates itself (`navigateToSection`): only the
-   * section name crosses the wire, never a route path. The window is hidden,
-   * never destroyed, while the app runs, so recreating it is a crash fallback
-   * that opens on its default route (the requested section is not replayed). */
+  /**
+   * The window is hidden, never destroyed, while the app runs: recreating it is a crash fallback that does not replay
+   * the requested section.
+   */
   function showMainWindow(section?: Section): void {
     if (quitting) return
     if (!mainWindow || mainWindow.isDestroyed()) {
@@ -482,13 +450,10 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     updateOrbVisibility()
   }
 
-  /** The global shortcut: brings Watchtower back from wherever it went.
-   * - the main window is on screen → focus it;
-   * - the panel is open (or opening) → open the full app (press twice);
-   * - otherwise → float the orb and open the panel focused. Not gated on the
-   *   panel's data: it shows whatever the panel holds (only the orb's own
-   *   first paint can delay it). Summoning a hidden orb turns "Show floating
-   *   orb" back on: pressing it is asking for the orb. */
+  /**
+   * With the panel already open, a second press opens the full app. Summoning a hidden orb turns "Show floating orb"
+   * back on. The open does not wait for the panel's data.
+   */
   function summon(): void {
     if (!mainWindowAway()) {
       showMainWindow()
@@ -507,8 +472,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
 
   function registerSummonShortcut(): void {
     if (!SUMMON_ACCELERATOR) return
-    // Another app may own the combination: the tray still works, so a refusal
-    // is logged, never fatal.
+    // Another app may own the combination. The tray still works, so a refusal is never fatal.
     if (!globalShortcut.register(SUMMON_ACCELERATOR, summon)) {
       safeLogOperationalEvent('warn', 'shell.shortcut-unavailable', { accelerator: SUMMON_ACCELERATOR })
     }
@@ -563,8 +527,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     )
     tray = acquired
     acquired.setToolTip('Watchtower')
-    // Windows/Linux: a left click opens the app; the menu stays on right click.
-    // macOS opens the context menu on click, as menu-bar items do.
+    // macOS opens the context menu on click, as menu-bar items do; elsewhere the menu stays on right click.
     if (process.platform !== 'darwin') acquired.on('click', () => showMainWindow())
     rebuildTrayMenu()
     return yield* Effect.never
@@ -678,8 +641,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     live(orbWindow)?.hide()
   }
 
-  // Remove only this shell's subscriptions; other main-process IPC stays live
-  // until its own owner shuts down.
+  // Remove only this shell's subscriptions; other main-process IPC stays live until its own owner shuts down.
   const subscriptions: Array<() => void> = []
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {

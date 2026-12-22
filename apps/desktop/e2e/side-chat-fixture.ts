@@ -16,7 +16,6 @@ export interface SideChatFixture {
   readonly protocolLog: string
 }
 
-/** A temporary Git repository and a Gemini CLI shim that runs the workspace agent fixture. */
 export function createSideChatFixture(): SideChatFixture {
   const directory = mkdtempSync(join(tmpdir(), DIRECTORY_PREFIX))
   const repository = join(directory, 'repository')
@@ -58,7 +57,7 @@ export function createSideChatFixture(): SideChatFixture {
   return { directory, repository, harness, protocolLog }
 }
 
-/** Removes only a directory this fixture created. The fixture holds no junctions, so a recursive delete is safe. */
+/** Safe to delete recursively: the fixture holds no junctions. */
 export function removeSideChatFixture(directory: string): void {
   const absolute = resolve(directory)
   const expectedPrefix = `${resolve(tmpdir())}${sep}${DIRECTORY_PREFIX}`
@@ -66,7 +65,6 @@ export function removeSideChatFixture(directory: string): void {
   rmSync(absolute, { recursive: true, force: true })
 }
 
-/** Adds the fixture repository as a project and selects the Gemini CLI agent for the new chat. */
 export async function addProjectAndSelectAgent(window: Page, repository: string): Promise<void> {
   await window.getByRole('combobox', { name: 'Project', exact: true }).click()
   await window.getByRole('option', { name: /^Add project/ }).click()
@@ -83,7 +81,6 @@ export async function addProjectAndSelectAgent(window: Page, repository: string)
   await window.keyboard.press('Escape')
 }
 
-/** Sends the first main message and skips its inspection approval, so the main chat is idle with a reply. */
 export async function startMainConversation(window: Page, repository: string, prompt: string): Promise<void> {
   await dismissOnboarding(window)
   await addProjectAndSelectAgent(window, repository)
@@ -100,7 +97,6 @@ export async function startMainConversation(window: Page, repository: string, pr
   ).toBeVisible()
 }
 
-/** Launches the app on a fresh fixture, starts a main conversation, and removes the fixture afterwards. */
 export async function withSideChatWorkspace(body: (window: Page) => Promise<void>): Promise<void> {
   const fixture = createSideChatFixture()
   let launched: LaunchedApp | undefined
@@ -115,7 +111,6 @@ export async function withSideChatWorkspace(body: (window: Page) => Promise<void
   }
 }
 
-/** Opens the right panel from the main chat header and returns its Side chat region after creating a side chat. */
 export async function openSideChatFromPanel(window: Page) {
   const header = window.locator('header[aria-label="Chat header"]')
   await header.getByRole('button', { name: 'Right panel', exact: true }).click()
@@ -126,8 +121,10 @@ export async function openSideChatFromPanel(window: Page) {
   return { header, panel, side }
 }
 
-/** Closing the last side chat closes the right panel, which moves the details from a popover to the inline lane.
- *  A popover opened just before that switch is transient and closes with it, so retry until the details show. */
+/**
+ * Closing the last side chat moves the details from a popover to the inline lane. A popover opened just before closes
+ * with that switch, so retry.
+ */
 export async function showConversationDetails(window: Page, header: Locator): Promise<void> {
   const trigger = header.getByRole('button', { name: 'Conversation details', exact: true })
   const details = window.locator('#conversation-details-panel')

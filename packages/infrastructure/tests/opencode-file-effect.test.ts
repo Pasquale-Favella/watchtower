@@ -98,10 +98,7 @@ function parser(source: SessionSource, seenKeys = new Set<string>(), pricing?: S
   return createOpenCodeFileSessionParser(source, seenKeys, dataDir, 'opencode', pricing)
 }
 
-/**
- * Interrupts `stream` once its pending read has started, checks the read is
- * still held, then releases it with `value` so the interruption can land.
- */
+/** Interrupts once the read has started, then releases it with `value` so the interruption can land. */
 function interruptDuringPendingRead<A, E>(
   stream: Stream.Stream<A, E>,
   started: Promise<void>,

@@ -305,7 +305,7 @@ interface SessionState {
   activeRun?: ActiveRun
 }
 
-/** Native App Server policy for one access mode. Thread calls take the mode name; turn calls take the policy object. */
+/** Thread calls take the sandbox mode name; turn calls take the policy object. */
 interface CodexAccessPolicy {
   readonly approvalPolicy: 'untrusted' | 'on-request' | 'never'
   readonly sandbox: 'read-only' | 'workspace-write' | 'danger-full-access'
@@ -333,7 +333,6 @@ const CODEX_SANDBOX_TYPES: Readonly<Record<string, string>> = {
   'danger-full-access': 'dangerFullAccess',
 }
 
-/** Compares the approval policy and sandbox the thread response reports with the requested policy. */
 const codexAccessReport = (policy: CodexAccessPolicy, response: unknown): AgentAccessReport => {
   const reported = decode(ThreadPolicyResponse, response)
   const sandbox = reported?.sandbox
@@ -426,7 +425,6 @@ function normalizeNativeGoal(value: unknown): AgentGoalState | null | undefined 
   }
 }
 
-/** Native Codex App Server JSONL driver. The process and dispatcher belong to the caller's Scope. */
 export const codexAgentDriverConnect = Effect.fn('CodexDriver.connect')(function* (
   options: AgentDriverConnectOptions,
   transcripts?: TranscriptFiles,
@@ -443,7 +441,6 @@ export const codexAgentDriverConnect = Effect.fn('CodexDriver.connect')(function
   return yield* codexAgentDriverFromTransport(options, transport)
 })
 
-/** Protocol seam used by conformance tests and alternate scoped stdio adapters. */
 export const codexAgentDriverFromTransport = Effect.fn('CodexDriver.fromTransport')(function* (
   options: { readonly connectionId: string },
   server: import('../json-rpc.js').JsonRpcTransport,
@@ -484,7 +481,6 @@ export const codexAgentDriverFromTransport = Effect.fn('CodexDriver.fromTranspor
   return connection
 })
 
-/** The Codex driver; `transcripts` turns on development transcript recording (off by default). */
 export const makeCodexAgentDriverLayer = (options: { readonly transcripts?: TranscriptFiles | undefined } = {}) =>
   Layer.effect(
     AgentDriver,
@@ -632,10 +628,9 @@ function openSession(
 }
 
 /**
- * One override entry per loopback endpoint. Overrides a server of the same name rather than the user's whole table.
- * Orchestration tools are approved up front outside approval-required: under the `never` policy Codex would otherwise
- * refuse every call that asks, and delegation never widens a child past the Run that starts it. Ledger tools only read,
- * so they are approved in every access mode.
+ * Overrides one server by name, not the user's whole table. Orchestration tools are approved up front outside
+ * approval-required: under the `never` policy Codex refuses every call that asks. Ledger tools only read, so they
+ * are always approved.
  */
 function codexMcpConfig(
   endpoints: ReadonlyArray<AgentMcpEndpoint>,
@@ -1309,7 +1304,6 @@ function failRun(
   })
 }
 
-/** Ends the active run after its terminal event: forget its requests and end its channel. */
 function endRun(state: SessionState, run: ActiveRun, requests: Map<string, PendingRequest>) {
   run.terminal = true
   state.activeRun = undefined
@@ -1317,7 +1311,6 @@ function endRun(state: SessionState, run: ActiveRun, requests: Map<string, Pendi
   return state.eventLock.withPermit(Queue.end(run.events.queue))
 }
 
-/** A thread goal changed outside a turn: remember it and tell the active run. */
 function applyGoalNotification(state: SessionState, notification: CodexGoalNotification) {
   return Effect.gen(function* () {
     const goal = notification._tag === 'GoalCleared' ? null : normalizeNativeGoal(notification.nativeGoal)
@@ -1335,7 +1328,7 @@ function applyGoalNotification(state: SessionState, notification: CodexGoalNotif
   })
 }
 
-/** A goal run's native turn ended: re-read the goal, report it, and end the run unless the goal goes on. */
+/** The goal may go on after its native turn ends, so re-read it before ending the run. */
 function settleGoalTurn(
   client: JsonRpcClient,
   state: SessionState,
@@ -1368,7 +1361,6 @@ function settleGoalTurn(
   })
 }
 
-/** Applies one turn notification for the active run: the reducer decides, this function performs. */
 function applyTurnNotification(
   client: JsonRpcClient,
   state: SessionState,
@@ -1451,7 +1443,7 @@ function handleEvent(
           })
         : ({ _tag: 'Reject' } as const)
     if (review._tag === 'Reject' || !state || !run) {
-      // Never infer approval. An unknown approval remains unapproved and is rejected explicitly.
+      // Never infer approval: reject the unknown request explicitly.
       yield* client
         .respondError(event.id, -32600, 'No active Watchtower run is available to review this request.')
         .pipe(Effect.ignore)
@@ -1469,7 +1461,7 @@ function toDriverFailure(operation: AgentDriverOperation) {
       : failure(ProtocolError, operation, error)
 }
 
-/** A mutation whose request may have reached Codex before the connection closed has an unknown outcome. */
+/** If the connection closed, the request may already have reached Codex: its outcome is unknown. */
 function toMutationFailure(operation: AgentDriverOperation) {
   return (error: JsonRpcFailure): AgentDriverFailure =>
     error.reason === 'closed' || error.reason === 'write-failed'

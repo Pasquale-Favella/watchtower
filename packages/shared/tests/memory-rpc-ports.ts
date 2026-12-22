@@ -11,7 +11,6 @@ interface PortState {
   readonly sent: string[]
 }
 
-/** In-memory MessagePort pair for exercising the production RPC serialization protocol. */
 export const makeMemoryRpcPorts = (): readonly [RpcMessagePort, RpcMessagePort, readonly [PortState, PortState]] => {
   const createState = (): PortState => ({
     closed: false,

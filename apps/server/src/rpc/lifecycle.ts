@@ -46,16 +46,19 @@ const decodeAppLifecycleFrame = Schema.decodeUnknownSync(appLifecycleFrameSchema
 
 const snapshotFailed = () => new LifecycleRpcError({ code: 'snapshot-failed', message: 'Lifecycle snapshot failed' })
 
-/** A snapshot read that fails with a typed error (the worker is not ready, a decode) is retried by the subscriber, so
- *  it is expected; a defect is logged. Both cross as `snapshot-failed`. */
+/**
+ * A typed failure is expected because the subscriber retries; a defect is logged. Both cross as
+ * `snapshot-failed`.
+ */
 const snapshotBoundary = rpcBoundary({
   op: 'rpc.lifecycle.snapshot',
   expected: snapshotFailed,
   unexpected: snapshotFailed,
 })
 
-/** The hub fails its streams with the wire error; only a defect is logged, and it crosses as `snapshot-failed`, which
- *  the subscriber answers by subscribing again. */
+/**
+ * Only a defect is logged; it crosses as `snapshot-failed`, and the subscriber subscribes again.
+ */
 const streamBoundary = rpcBoundary({
   op: 'rpc.lifecycle',
   expected: (error: LifecycleRpcError) => error,
@@ -101,7 +104,7 @@ export interface LifecycleHubService {
   readonly currentConfigRevision: Effect.Effect<number>
   readonly currentLedgerGeneration: Effect.Effect<number>
   readonly workerReplaced: Effect.Effect<void>
-  /** Diagnostic count used by lifecycle integration tests. */
+  /** Used by integration tests. */
   readonly subscriberCount: Effect.Effect<number>
 }
 
@@ -118,7 +121,7 @@ interface HubState {
   scanActivity: LifecycleScanActivity
   currency: ActiveCurrency
   updater: UpdateStatus
-  /** The harness rows main last published or read; undefined until the first detection reports. */
+  /** Undefined until the first detection reports. */
   harnesses: CoachHarnessRow[] | undefined
   readonly revisions: Record<SnapshotField, number>
 }
@@ -500,8 +503,8 @@ const makeLifecycleHub = Effect.fnUntraced(function* <R>(
     const selectedCategories = new Set(categories ?? ALL_CATEGORIES)
     const versionsOnly = role === 'app' && snapshotMode === 'versions'
     const readCategories = versionsOnly ? new Set<LifecycleAppEventCategory>() : selectedCategories
-    // A version-only snapshot reads nothing, but it still carries the harness rows main last published: they have no
-    // RPC of their own, so a window that subscribes after detection settled would otherwise never receive them.
+    // A version-only snapshot still carries the harness rows: they have no RPC of their own, so a
+    // window that subscribes after detection would never receive them.
     const frameCategories = versionsOnly
       ? new Set<LifecycleAppEventCategory>(selectedCategories.has('harnesses') ? ['harnesses'] : [])
       : selectedCategories

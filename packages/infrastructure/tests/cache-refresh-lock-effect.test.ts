@@ -125,14 +125,14 @@ describe('cache refresh lock Effect', () => {
       const actualNow = Date.now()
       yield* Effect.promise(() => writeFile(lockPath, JSON.stringify({ pid: process.pid + 1, token, at: actualNow })))
 
-      // Move wall time behind the lock record. The fresh lock must remain
-      // fresh while the wait deadline advances on the monotonic clock.
+      // Wall time behind the lock record: the lock must stay fresh while the wait deadline advances on the monotonic
+      // clock.
       yield* TestClock.setTime(actualNow - 60_000)
       const waiter = yield* Effect.forkChild(
         withFileSystem(acquireCacheRefreshLockEffect({ cacheDir, staleMs: 60_000, waitMs: 20, pollMs: 5 })),
       )
-      // Let async filesystem observations settle between clock advances so
-      // each poll's native Effect.sleep is registered before its next tick.
+      // Let real filesystem work settle between clock advances so each poll's sleep is registered before its next
+      // tick.
       for (let tick = 0; tick < 8; tick++) {
         yield* Effect.promise(() => new Promise(resolve => setTimeout(resolve, 10)))
         yield* TestClock.adjust('5 millis')

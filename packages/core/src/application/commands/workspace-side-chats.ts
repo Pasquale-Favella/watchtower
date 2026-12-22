@@ -63,7 +63,7 @@ export class WorkspaceSideChats extends Context.Service<
 
 const SIDE_TASK_PREFIX = 'side-task:'
 const SIDE_CHAT_DEFAULT_TITLE = 'Side chat'
-/** Bounds the backward reads that build a bring-back digest; each page holds up to 100 events. */
+/** Each page holds up to 100 events. */
 const BRING_BACK_PAGE_BUDGET = 400
 const FORK_DELTA_PAGE_BUDGET = 20
 const ACTIVE_RUN_STATUSES = new Set<AgentRun['status']>([
@@ -82,28 +82,22 @@ const contextFailure = () =>
 const newestFirst = (left: AgentRun, right: AgentRun) =>
   right.submittedAt.localeCompare(left.submittedAt) || right.id.localeCompare(left.id)
 
-/** The newest completed Run of a side chat, or null when none has finished. */
 export function latestCompletedRun(runs: readonly AgentRun[]): AgentRun | null {
   return [...runs].filter(run => run.status === 'completed').sort(newestFirst)[0] ?? null
 }
 
-/** True when a Run submitted after `finished` is still active, so its reply is not final. */
+/** A newer active Run means the reply of `finished` is not final. */
 export function hasNewerActiveRun(runs: readonly AgentRun[], finished: AgentRun): boolean {
   return runs.some(run => run.submittedAt > finished.submittedAt && ACTIVE_RUN_STATUSES.has(run.status))
 }
 
-/** Collapses whitespace and caps one digest line. */
 export function compactLine(text: string, maxLength = SIDE_CHAT_LINE_MAX_CHARS): string {
   const compacted = text.replace(/\s+/g, ' ').trim()
   if (compacted.length <= maxLength) return compacted
   return `${compacted.slice(0, maxLength - 3)}...`
 }
 
-/**
- * Digest lines for oldest-first history: `User:`, `Assistant:` (one line per reply) and `Tool:` (one line per
- * tool call). With `throughRunId`, history after that Run's last event is left out. When the character bound
- * is reached, the newest lines are kept and `truncated` is set.
- */
+/** At the character bound the newest lines are kept and `truncated` is set. */
 export function sideChatDigest(
   items: readonly WorkspaceConversationPageItem[],
   options: { readonly throughRunId?: string | undefined; readonly maxCharacters: number },
@@ -156,7 +150,6 @@ export function sideChatDigest(
   return { digest: kept.join('\n'), truncated }
 }
 
-/** The prompt a Run receives when a bring-back is consumed on its Conversation. */
 export function sideChatBringBackPrompt(record: SideChatBringBackRecord, prompt: string): string {
   return [
     `Side chat "${record.title}" was brought back. Continue the main conversation using this as context.`,
@@ -169,10 +162,7 @@ export function sideChatBringBackPrompt(record: SideChatBringBackRecord, prompt:
     .join('\n')
 }
 
-/**
- * Prepends the side chat's context to its first Run. The snapshot is frozen at creation; the main thread's
- * activity after the snapshot watermark is read now, capped by SIDE_CHAT_FORK_DELTA_MAX_CHARS.
- */
+/** The snapshot is frozen at creation; the main thread's activity since then is read now. */
 export const enrichSideChatPrompt = Effect.fnUntraced(function* (
   taskId: TaskId,
   prompt: string,
@@ -205,10 +195,7 @@ export const enrichSideChatPrompt = Effect.fnUntraced(function* (
     .join('\n')
 })
 
-/**
- * The first message seeds an untitled side chat's title, with the same rule as a Task title. The title is cosmetic,
- * so a failed rename leaves it untitled for the next message rather than failing the Run.
- */
+/** Cosmetic, so a failed rename must not fail the Run. */
 const seedSideChatTitle = Effect.fnUntraced(function* (
   store: WorkspaceStore['Service'],
   persistence: SideChatPersistence['Service'],
@@ -243,7 +230,6 @@ const readAfterWatermark = Effect.fnUntraced(function* (
   return items
 })
 
-/** A side chat has an independent Task and Conversation, seeded from a fixed parent watermark. */
 export const WorkspaceSideChatsLive = Layer.effect(
   WorkspaceSideChats,
   Effect.gen(function* () {
@@ -386,7 +372,6 @@ export const WorkspaceSideChatsLive = Layer.effect(
       }
       return { context, highWatermark: through ?? 0, truncated, hasMessages }
     })
-    /** Reads the side Conversation's history up to the chosen Run, oldest first. */
     const readHistory = Effect.fnUntraced(function* (conversationId: ConversationId) {
       let before: number | undefined
       let through: number | undefined

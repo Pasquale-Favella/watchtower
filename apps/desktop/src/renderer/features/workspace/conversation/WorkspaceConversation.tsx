@@ -83,7 +83,6 @@ function renderChatLink(target: ChatLinkTarget, label: string): React.ReactNode 
   return <ChatReferenceChip target={target} label={label} />
 }
 
-/** Read-only durable transcript for one Conversation. */
 export function WorkspaceConversation({
   conversationId,
   workspacePath,
@@ -104,7 +103,7 @@ export function WorkspaceConversation({
   readonly sessionIdsByRunId?: ReadonlyMap<string, string | null> | undefined
   readonly runContextsByRunId?: ReadonlyMap<string, WorkspaceRunContext> | undefined
   readonly promptCommands?: readonly string[] | undefined
-  /** Rendered as the first timeline row, for example a side chat's context divider. */
+  /** The first timeline row, for example a side chat's context divider. */
   readonly leading?: React.ReactNode | undefined
   readonly onOpenParentTask?: ((taskId: TaskId) => void) | undefined
   readonly coach?: { readonly assistantAction: (markdown: string) => React.ReactNode } | undefined
@@ -172,7 +171,7 @@ function WorkspaceConversationView({
   )
   const { submissions, messageKeys, reconcile } = usePendingStart()
   const submission = submissions[conversationId] ?? null
-  // Rendering follows the loaded pages. Older pages prepend, and the timeline keeps the reader's anchor.
+  // Older pages prepend, and the timeline keeps the reader's anchor.
   const transcript = useConversationTranscript(conversationId)
   const { items, read, older } = transcript
   const hasOlderHistory = older === 'available' || older === 'loading'
@@ -195,7 +194,7 @@ function WorkspaceConversationView({
     pending: payloadPending,
     load: loadPayload,
   } = useConversationPayloads(conversationId)
-  // Hovering or focusing any row of a response reveals that response's action row.
+  // A response spans several rows, so any of them reveals its action row.
   const turnHover = useTurnHoverGroup()
   const { hovered: hoveredTurn, focused: focusedTurn } = turnHover
   const timelineExtraData = useMemo(
@@ -458,7 +457,7 @@ function WorkspaceConversationView({
   )
 }
 
-/** Where a forked chat came from: the source chat, opened by its chip. The source turn stays in that chat. */
+/** The source turn stays in the source chat, which the chip opens. */
 function ForkedFromOrigin({ origin }: { readonly origin: ConversationFork }): React.JSX.Element {
   return (
     <div className="flex justify-center px-3 pt-1 pb-4">
@@ -535,7 +534,7 @@ function UserMessageEntry({
   if (message.payloadTruncated) {
     content = fullMessage && 'content' in fullMessage ? fullMessage.content : undefined
   }
-  // Another chat's agent wrote this message; the timeline names that chat instead of the note the agent reads.
+  // The timeline names the sending chat instead of the note the agent reads.
   const sender = message.origin === 'chat' ? message.chatSender : undefined
   if (sender && content !== undefined) content = chatMessageBody(content)
   return (
@@ -544,14 +543,13 @@ function UserMessageEntry({
       aria-label={sender ? `Message from chat ${sender.title}` : 'User message'}
       data-chat-message={sender ? '' : undefined}
     >
-      {/* Another chat's agent wrote this message, so it arrives on the agent side, not as the user's own message. */}
+      {/* Another chat's agent wrote this, so it shows on the agent side. */}
       {sender ? (
         <ChatMessageBubble sender={sender}>
           <PromptMessageContent
             content={content}
             attachments={message.attachments}
             commands={promptCommands}
-            // The user's bubble, mirrored onto the agent side.
             bodyClassName="bg-muted rounded-lg px-3 py-2"
           />
         </ChatMessageBubble>
@@ -605,7 +603,7 @@ export function AssistantTurnEnd({
   readonly entry: ConversationAssistantTurn
   readonly assistantAction?: ((markdown: string) => React.ReactNode) | undefined
   readonly actions?: ConversationTurnActions | undefined
-  /** The pointer or keyboard focus is on another row of this response, so its actions show. */
+  /** Pointer or keyboard focus is on another row of this response. */
   readonly revealed?: boolean
 }): React.JSX.Element {
   const streaming = isActiveRunStatus(entry.run.status)

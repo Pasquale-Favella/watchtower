@@ -95,7 +95,6 @@ test('scratch chat keeps native model, effort, mode, and permission choices exac
       window.getByRole('tooltip', { name: 'Gemini CLI \u00b7 Fixture model \u00b7 High', exact: true }),
     ).toBeVisible()
 
-    // Favorites: starring a model adds it to the Favorites view, which then opens first.
     await trigger.click()
     await expect(picker).toBeVisible()
     const favoritesRail = picker.getByRole('button', { name: 'Favorites', exact: true })

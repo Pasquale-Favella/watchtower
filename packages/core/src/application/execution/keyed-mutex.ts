@@ -1,10 +1,11 @@
 import * as Effect from 'effect/Effect'
 import * as Semaphore from 'effect/Semaphore'
 
-/** Mutual exclusion per key. A key's lock is dropped when its last holder or waiter leaves, so settled keys do not pile up. */
+/**
+ * A key's lock is dropped when its last holder or waiter leaves, so settled keys do not pile up.
+ */
 export interface KeyedMutex<K> {
   readonly withLock: <A, E, R>(key: K, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
-  /** How many keys currently have a holder or a waiter. */
   readonly size: () => number
 }
 

@@ -31,7 +31,6 @@ const context = {
 const runId = Schema.decodeUnknownSync(agentRunIdSchema)('run-replay')
 const turn = (content: string) => ({ runId, messages: [{ role: 'user' as const, content }], attachmentIds: [] })
 
-/** Opens one Claude session on a replayed SDK query. Ids are deterministic: the native session, then each request. */
 const replayedSession = Effect.fnUntraced(function* (transcriptPath: string) {
   const replay = yield* makeClaudeReplay(yield* loadTranscript(transcriptPath))
   const ids = ['live-session-1', 'claude-request-1', 'claude-request-2']

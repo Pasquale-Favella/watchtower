@@ -3,9 +3,7 @@ import type { SessionGroup, SessionSort } from '@watchtower/shared/schemas/rende
 import type { SessionRow } from '@/renderer/features/sessions/drilldown'
 export type { SessionGroup, SessionSort }
 
-/** Search — case-insensitive match over
- * title, project, session id, and models. An empty/whitespace query passes
- * everything through. */
+/** Matches title, project, session id and models. A blank query passes everything. */
 export function filterSessions(rows: SessionRow[], query: string): SessionRow[] {
   const q = query.trim().toLowerCase()
   if (!q) return rows
@@ -23,7 +21,6 @@ function totalTokens(row: SessionRow): number {
   return row.inputTokens + row.outputTokens
 }
 
-/** Returns a NEW array sorted by the active sort; the input rows are untouched. */
 export function sortSessions(rows: SessionRow[], sort: SessionSort): SessionRow[] {
   return [...rows].sort((a, b) => {
     if (sort === 'cost') return b.cost - a.cost
@@ -40,8 +37,7 @@ function groupSortValue(group: SessionGroup, sort: SessionSort): number {
   return group.rows.reduce((latest, row) => Math.max(latest, endedAtMs(row)), 0)
 }
 
-/** Groups rows by provider, sorting each group by the active sort and ordering
- * the groups by their aggregate sort value (ties broken by provider name). */
+/** Groups are ordered by their aggregate sort value; provider name breaks ties. */
 export function groupSessionsByProvider(rows: SessionRow[], sort: SessionSort): SessionGroup[] {
   const byProvider = new Map<string, SessionRow[]>()
   for (const row of rows) {
@@ -59,8 +55,6 @@ export function groupSessionsByProvider(rows: SessionRow[], sort: SessionSort): 
     .sort((a, b) => groupSortValue(b, sort) - groupSortValue(a, sort) || a.provider.localeCompare(b.provider))
 }
 
-/** The summary line's raw numbers for the current filter: `N sessions · $cost
- * · tokens`. */
 export function summarizeSessions(rows: SessionRow[]): { count: number; costUSD: number; tokens: number } {
   return {
     count: rows.length,

@@ -5,14 +5,13 @@ export type ToolBlock = Extract<ConversationTurnBlock, { readonly kind: 'tool' }
 export type ToolCategory = 'command' | 'search' | 'read' | 'edit' | 'web' | 'subagent' | 'delegation' | 'mcp' | 'other'
 
 export interface WorkSummary {
-  /** Sentence fragment such as `Ran 3 commands, edited 2 files`. */
+  /** `Ran 3 commands, edited 2 files`. */
   readonly label: string
   readonly toolCount: number
   readonly failedCount: number
   readonly delegatedTaskCount?: number
 }
 
-/** Classify a tool by the name its driver reports. Unrecognized names stay `other`. */
 export function toolCategory(name: string): ToolCategory {
   const normalized = name.toLowerCase()
   if (delegationToolVerb(normalized)) return 'delegation'
@@ -82,7 +81,6 @@ export function delegateChildrenSummary(tool: ToolBlock): string | null {
 
 const pathKeys = ['file_path', 'filePath', 'notebook_path', 'path'] as const
 
-/** The file a tool call names, when its JSON input says so. */
 export function toolPath(input: string | null): string | null {
   if (!input) return null
   let value: unknown
@@ -103,10 +101,7 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
-/**
- * Summarize a run of tool calls. Edits count distinct files when their input names a path,
- * otherwise one per call. Without a recognized category the summary is the call count.
- */
+/** Edits count distinct files when their input names a path, otherwise one per call. */
 export function summarizeToolCalls(tools: readonly ToolBlock[], delegationCardCount = 0): WorkSummary {
   let commands = 0
   let searches = 0

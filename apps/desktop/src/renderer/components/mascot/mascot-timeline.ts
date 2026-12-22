@@ -3,7 +3,7 @@ import gsap from 'gsap'
 import { origins } from './mascot-art.js'
 import type { MascotMood } from './WatchtowerMascot.js'
 
-/** Targets resolve inside the useGSAP scope for this instance. Distances use logo viewBox units. */
+/** Targets resolve inside the useGSAP scope. Distances use logo viewBox units. */
 export function mascotTimeline(mood: MascotMood): gsap.core.Timeline {
   const body = '[data-greeting=mascot]'
   const head = '[data-greeting=head]'

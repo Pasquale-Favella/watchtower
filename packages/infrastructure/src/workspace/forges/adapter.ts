@@ -6,12 +6,10 @@ import * as Effect from 'effect/Effect'
 import type * as FileSystem from 'effect/FileSystem'
 import type * as HttpClient from 'effect/http/HttpClient'
 
-/** What forge adapters run on: CLIs, private temporary files and HTTPS. */
 export type ForgeServices = CommandRunner | FileSystem.FileSystem | HttpClient.HttpClient
 
 type Operation = Exclude<keyof ForgePullRequestAdapter, 'kind'>
 
-/** An adapter whose operations still need `R`; `bindForgeAdapter` supplies it once at construction. */
 export type ForgeAdapterWith<R> = Pick<ForgePullRequestAdapter, 'kind'> & {
   readonly [K in Operation]: (
     ...args: Parameters<ForgePullRequestAdapter[K]>

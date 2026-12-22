@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-/** Re-render tick for countdowns and relative times, without reading the clock during render. */
+/** For countdowns and relative times, without reading the clock during render. */
 export function useTick(intervalMs: number, active = true): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {

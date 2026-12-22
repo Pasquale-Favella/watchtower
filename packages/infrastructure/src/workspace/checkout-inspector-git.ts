@@ -8,7 +8,7 @@ import * as Stream from 'effect/Stream'
 export type CommandRunnerService = CommandRunner['Service']
 
 const GIT_TIMEOUT_MS = 15_000
-/** Listing commands feed bounded collections; this ceiling is a safety net, not a user-facing limit. */
+/** A safety net, not a user-facing limit. */
 export const GIT_LISTING_MAX_BYTES = 16 * 1024 * 1024
 
 const EMPTY_TREE_SHA1 = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
@@ -27,17 +27,13 @@ const gitEnvironment = {
 export interface GitResult {
   readonly exitCode: number
   readonly stdout: string
-  /** True when stdout reached its byte budget; the child was stopped and the output is a prefix. */
+  /** The child was stopped at the byte budget and stdout is a prefix. */
   readonly truncated: boolean
 }
 
 export const gitFailure = (code: CheckoutInspectionError['code'], message: string) =>
   new CheckoutInspectionError({ code, message })
 
-/**
- * Runs the user's git CLI with a deadline and a byte budget. Output past the budget stops the child and
- * reports `truncated`, so callers can keep bounded prefixes instead of failing the whole inspection.
- */
 export const runGit = Effect.fn('CheckoutInspection.runGit')(function* (
   runner: CommandRunnerService,
   cwd: string,
@@ -87,7 +83,7 @@ export const runGit = Effect.fn('CheckoutInspection.runGit')(function* (
   return result.value
 })
 
-/** A command whose successful output is one trimmed line, or a failure with no Git diagnostics attached. */
+/** Failures carry no Git diagnostics. */
 export const gitLine = Effect.fn('CheckoutInspection.gitLine')(function* (
   runner: CommandRunnerService,
   cwd: string,
@@ -98,7 +94,7 @@ export const gitLine = Effect.fn('CheckoutInspection.gitLine')(function* (
   return result.stdout.trim()
 })
 
-/** Chooses the empty-tree object that matches the repository's object format, for an unborn HEAD. */
+/** For an unborn HEAD: the empty-tree object depends on the repository's object format. */
 export const emptyTreeRevision = Effect.fn('CheckoutInspection.emptyTreeRevision')(function* (
   runner: CommandRunnerService,
   cwd: string,
@@ -113,7 +109,7 @@ export interface NumstatEntry {
   readonly binary: boolean
 }
 
-/** Parses `git diff --numstat -z`. Renames carry an empty path field followed by the source and destination. */
+/** Renames carry an empty path field followed by the source and destination. */
 export function parseNumstatZ(stdout: string): Map<string, NumstatEntry> {
   const tokens = stdout.split('\0')
   const entries = new Map<string, NumstatEntry>()
@@ -156,7 +152,6 @@ function statusOf(letter: string): NameStatusEntry['status'] {
   }
 }
 
-/** Parses `git diff --name-status -z` with rename detection enabled. */
 export function parseNameStatusZ(stdout: string): NameStatusEntry[] {
   const tokens = stdout.split('\0')
   const entries: NameStatusEntry[] = []
@@ -181,12 +176,12 @@ export function parseNameStatusZ(stdout: string): NameStatusEntry[] {
   return entries
 }
 
-/** Parses `git ls-files -z` output. Nested-repository entries end with a slash and are not file content. */
+/** Nested-repository entries end with a slash and are not file content. */
 export function parseNulList(stdout: string): string[] {
   return stdout.split('\0').filter(entry => entry.length > 0)
 }
 
-/** Ordering by code point keeps the file list stable across locales and platforms. */
+/** Code point order keeps the list stable across locales and platforms. */
 export function compareText(left: string, right: string): number {
   if (left < right) return -1
   if (left > right) return 1

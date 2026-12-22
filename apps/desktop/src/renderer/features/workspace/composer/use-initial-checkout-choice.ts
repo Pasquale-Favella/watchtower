@@ -6,10 +6,7 @@ import type { CheckoutMode } from './checkout-strip-state.js'
 import { createInitialCheckoutPreparation, type InitialCheckoutChoice } from './initial-checkout.js'
 import { useExclusiveTask } from './use-exclusive-task.js'
 
-/**
- * Where a chat that has not started yet will run: the current checkout or a new worktree from a base branch. The
- * worktree is created on send (`prepare`), keeping its command id across retries of the same choice.
- */
+/** The worktree is created on send, keeping its command id across retries of the same choice. */
 export function useInitialCheckoutChoice() {
   const [mode, setMode] = useState<CheckoutMode>('local')
   const [baseBranch, setBaseBranch] = useState<string | null>(null)
@@ -23,7 +20,7 @@ export function useInitialCheckoutChoice() {
     setBaseBranch(null)
   }
 
-  /** Creates the chosen checkout; null while another preparation runs. The created worktree becomes the choice. */
+  /** Null while another preparation runs. The created worktree becomes the choice. */
   function prepare(choice: InitialCheckoutChoice): Promise<WorkspaceCheckout> | null {
     return task.run(() =>
       preparation(choice, createWorktree.execute).then(checkout => {

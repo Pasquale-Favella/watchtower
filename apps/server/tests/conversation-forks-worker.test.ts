@@ -76,7 +76,6 @@ describe('conversation forks through the workspace worker', () => {
       )
       created = fork
       expect(fork).toMatchObject({ projectId: project.id, sourceRunId: firstRun, title: 'Refactor the parser (fork)' })
-      // A retried command crosses the worker again and replays the stored fork.
       const retried = await run(
         Effect.flatMap(WorkspaceConversationForks, forks =>
           forks.create({ commandId: 'fork-worker', sourceTaskId, sourceConversationId, throughRunId: firstRun }),

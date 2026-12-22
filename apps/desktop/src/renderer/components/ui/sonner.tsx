@@ -1,7 +1,7 @@
 import { CircleCheckIcon, InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon } from 'lucide-react'
 import { Toaster as Sonner, type ToasterProps } from 'sonner'
 
-/** shadcn's Toaster; the caller passes `theme` (Watchtower has no next-themes provider). */
+/** The caller passes `theme`: there is no next-themes provider. */
 const Toaster = ({ theme = 'system', ...props }: ToasterProps) => {
   return (
     <Sonner
@@ -25,7 +25,7 @@ const Toaster = ({ theme = 'system', ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: 'cn-toast',
-          // The tone reads from the icon colour; the surface stays the popover's so a stack of toasts stays calm.
+          // Tone shows only on the icon, so a stack of toasts stays calm.
           success: '[&_[data-icon]]:text-success',
           info: '[&_[data-icon]]:text-primary',
           warning: '[&_[data-icon]]:text-warning',

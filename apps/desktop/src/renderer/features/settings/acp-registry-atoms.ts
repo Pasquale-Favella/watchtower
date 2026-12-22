@@ -10,25 +10,24 @@ import { runHarnessCommand } from '@/renderer/features/settings/harness-command'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 
-/** Identity of one search; the wizard debounces the query before selecting it. */
+/** The wizard debounces the query before selecting it. */
 export const acpRegistrySearchKey = (request: AcpRegistrySearchInput) =>
   `acp-registry:${request.limit ?? ''}:${request.query.trim().toLowerCase()}`
 
 export function createAcpRegistryAtoms(client: typeof ApplicationClient = ApplicationClient) {
-  /** ACP Registry search results. Main fetches the index on the first search and reuses it for five minutes. */
+  /** Main reuses the fetched index for five minutes. */
   const searchSlot = createRpcQuerySlot({
     key: acpRegistrySearchKey,
     query: (request: AcpRegistrySearchInput, selectionId) =>
       client.query('acpRegistry:search', request, { serializationKey: selectionId }),
   })
 
-  /** Downloads or installs a registry agent into the managed prefix (explicit click). */
+  /** Runs only on an explicit click: it downloads into the managed prefix. */
   const prepareAcpAgent = (registry: AtomRegistry.AtomRegistry, request: AcpRegistryPrepareInput) =>
     runHarnessCommand(registry, client, request, payload =>
       Effect.flatMap(client, rpc => rpc('acpRegistry:prepare', payload)),
     )
 
-  /** Removes a registry agent's managed files. */
   const uninstallAcpAgent = (registry: AtomRegistry.AtomRegistry, request: AcpRegistryUninstallInput) =>
     runHarnessCommand(registry, client, request, payload =>
       Effect.flatMap(client, rpc => rpc('acpRegistry:uninstall', payload)),

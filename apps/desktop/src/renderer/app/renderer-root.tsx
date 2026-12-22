@@ -16,7 +16,7 @@ import { type RendererRuntimeOwner, rendererRuntimeOwner } from '@/renderer/plat
 
 if (import.meta.hot) import.meta.hot.dispose(() => window.location.reload())
 
-/** Called once by each window entry, before React paints or bootstrap reads Scope. */
+/** Call once per window, before React paints or bootstrap reads Scope. */
 export function initializeRendererWindow(
   browser: Window,
   options: { readonly owner?: RendererRuntimeOwner; readonly beforeDispose?: () => void } = {},
@@ -26,7 +26,7 @@ export function initializeRendererWindow(
   const { registry } = owner
   const unsubscribe = hydratePreferences(registry, storage)
   hydrateAppVertical(registry, storage)
-  // Drafts are read once per window, before any composer renders them.
+  // Read before any composer renders them.
   const drafts = browserDraftStorage(browser)
   hydrateNewChatDraft(registry, drafts)
   hydrateWorkspaceDrafts(registry, drafts)
@@ -54,7 +54,6 @@ export function initializeRendererWindow(
   return dispose
 }
 
-/** The window's local storage, or null where the browser refuses access to it. */
 function browserDraftStorage(browser: Window): Storage | null {
   try {
     return browser.localStorage
@@ -79,8 +78,7 @@ export function RendererRoot({ children }: RendererRootProps) {
 
 function AppToaster() {
   const theme = useAtomValue(preferencesAtom).theme
-  // Three toasts at most stay in view (the rest wait); hovering the stack expands it. Alt+T focuses it. The restart
-  // countdown has a toaster of its own: it acts on its own when it ends, so other notices must never cover it.
+  // The restart countdown acts when it ends, so it has its own toaster that other notices never cover.
   return (
     <>
       <Toaster theme={theme} position="bottom-right" closeButton visibleToasts={3} containerAriaLabel="Notifications" />

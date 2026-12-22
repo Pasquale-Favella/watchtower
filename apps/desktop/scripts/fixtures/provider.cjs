@@ -10,7 +10,7 @@ function prepareProviderFixture(profile) {
   const day = now.slice(8, 10)
   const sessionPath = path.join(codexHome, 'sessions', year, month, day, 'rollout-packaged-acceptance.jsonl')
   fs.mkdirSync(home, { recursive: true })
-  // Without a startup file zsh opens its new-user questions, which would take the first keys typed in a terminal.
+  // Without a startup file zsh asks its new-user questions, which take the first keys typed.
   fs.writeFileSync(path.join(home, '.zshrc'), '')
   fs.mkdirSync(projectPath, { recursive: true })
   fs.mkdirSync(path.dirname(sessionPath), { recursive: true })
@@ -81,10 +81,8 @@ function prepareProviderFixture(profile) {
 }
 
 /**
- * Picks the Git executable a restricted PATH should expose. Git for Windows installs the same git.exe under
- * `cmd` and under `mingw64\bin`: only `cmd\git.exe` is the launcher that puts Git's helper programs on PATH.
- * The `mingw64\bin` copy crashes (access violation) as soon as a clone spawns `git-upload-pack` from a PATH of
- * only the system, Node and its own directory, so it is used only when no launcher is installed.
+ * Prefer Git for Windows' `cmd\git.exe`, which puts Git's helpers on PATH. The `mingw64\bin` copy crashes when a clone
+ * spawns `git-upload-pack` from a restricted PATH.
  */
 function selectGitExecutable(candidates) {
   const listed = candidates.map(candidate => candidate.trim()).filter(Boolean)

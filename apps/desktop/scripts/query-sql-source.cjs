@@ -2,8 +2,7 @@
 
 const ts = require('typescript')
 
-/** Resolve a measured read's actual SQL argument, including shared constants.
- * Unsupported dynamic SQL or ambiguous reads stop measurement. */
+/** Unsupported dynamic SQL or ambiguous reads stop the measurement. */
 function extractReadSql(source, name) {
   const file = ts.createSourceFile('ledger-repository.ts', source, ts.ScriptTarget.Latest, true)
   const constants = new Map()
@@ -76,8 +75,8 @@ function extractReadSql(source, name) {
     throw new Error(`unsupported SQL expression in ${name}: ${node.getText(file)}`)
   }
 
-  // A read built on an `effect/sql/SqlSchema` query (ADR 0053) calls a const bound to `SqlSchema.findAll({ execute })`
-  // outside its span; the statement is read from that declaration.
+  // A read built on SqlSchema (ADR 0053) calls a const bound to `SqlSchema.findAll({ execute })` outside its span; the
+  // statement is read from that declaration.
   function sqlSchemaQuery(identifier) {
     const declarations = constants.get(identifier) ?? []
     const queries = declarations.filter(

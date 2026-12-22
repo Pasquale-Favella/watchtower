@@ -52,7 +52,7 @@ function inputLabel(tool: ToolBlock): string | null {
   return tool.delegate?.action?.trim() || tool.name || null
 }
 
-/** Dedicated row for delegated work; it stays visible when ordinary tool activity folds. */
+/** Stays visible when ordinary tool activity folds. */
 export function DelegateRow({ tool }: { readonly tool: ToolBlock }): React.JSX.Element {
   const [open, setOpen] = useState(tool.status === 'failed')
   const effectiveStatus = delegateDisplayStatus(tool)

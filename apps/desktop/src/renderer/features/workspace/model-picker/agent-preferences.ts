@@ -21,7 +21,7 @@ const choiceSchema = Schema.Struct({
 const preferencesSchema = Schema.Struct({
   connectionId: Schema.String,
   choices: Schema.Record(Schema.String, choiceSchema),
-  /** The permissions a new chat starts with. Absent means the fail-safe default. */
+  /** Absent means the fail-safe default. */
   accessMode: Schema.optional(agentAccessModeSchema),
 })
 const decodePreferences = Schema.decodeUnknownOption(preferencesSchema)
@@ -31,7 +31,7 @@ export type AgentPreferences = Schema.Schema.Type<typeof preferencesSchema>
 const preferencesAtom = Atom.keepAlive(Atom.make<AgentPreferences>({ connectionId: '', choices: {} }))
 const hydrated = new WeakSet<AtomRegistry.AtomRegistry>()
 
-/** Decodes stored preferences. Malformed or unreadable storage yields null. */
+/** Malformed or unreadable storage yields null. */
 export function decodeAgentPreferences(raw: string | null): AgentPreferences | null {
   if (!raw) return null
   try {
@@ -42,7 +42,6 @@ export function decodeAgentPreferences(raw: string | null): AgentPreferences | n
   }
 }
 
-/** Merges a change into the choice remembered for one connection. Other connections are untouched. */
 export function withRememberedChoice(
   preferences: AgentPreferences,
   connectionId: string,
@@ -80,8 +79,7 @@ function save(registry: AtomRegistry.AtomRegistry, value: AgentPreferences): voi
   }
 }
 
-/** Remember user choices by immutable connection identity, independently of draft text.
- *  Hydration runs during the first render, before any effect can read or normalize a choice. */
+/** Hydrates during the first render, before any effect can read or normalize a choice. */
 export function useWorkspaceAgentPreferences() {
   const registry = useContext(RegistryContext)
   hydrate(registry)
@@ -119,7 +117,6 @@ export function useWorkspaceAgentPreferences() {
   }
 }
 
-/** Reads and records the sticky choice of every connection, for the agent picker. */
 export function useRememberedAgentChoices() {
   const registry = useContext(RegistryContext)
   hydrate(registry)

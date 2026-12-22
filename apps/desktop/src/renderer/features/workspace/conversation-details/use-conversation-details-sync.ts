@@ -3,7 +3,7 @@ import { type RefCallback, useCallback, useEffect, useState } from 'react'
 const ANNOUNCEMENT_CLEAR_MS = 5000
 const FOCUS_REQUEST_TIMEOUT_MS = 5000
 
-/** A screen-reader announcement that clears itself after a while, so a repeat of the same message is announced again. */
+/** Clears itself after a while, so a repeat of the same message is announced again. */
 export function useTransientAnnouncement(): readonly [string, (message: string) => void] {
   const [announcement, setAnnouncement] = useState('')
   useEffect(() => {
@@ -15,9 +15,8 @@ export function useTransientAnnouncement(): readonly [string, (message: string) 
 }
 
 /**
- * Focus that an event asks for before its target is ready. The returned callback ref focuses its element
- * once the element is attached and `ready` is true, which can be a render or two after the request when
- * the target remounts; a request still unmet after a few seconds is dropped instead.
+ * For a target that remounts: focuses once the element is attached and `ready` is true, which can be a render or two
+ * later. A request unmet after a few seconds is dropped.
  */
 export function useDeferredFocus(ready: boolean): readonly [RefCallback<HTMLElement>, () => void] {
   const [requestedAt, setRequestedAt] = useState<number | null>(null)

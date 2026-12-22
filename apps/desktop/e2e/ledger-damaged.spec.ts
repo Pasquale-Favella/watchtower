@@ -10,13 +10,6 @@ import { switchVertical } from './verticals'
 // Not SQLite's 16-byte header, so the ledger worker reports the file as damaged at boot.
 const garbage = 'this is not a sqlite database\n'.repeat(256)
 
-/**
- * Degraded mode: a damaged ledger.db no longer stops the app. The shell opens, Workspace works, the ledger screens show
- * the damaged-ledger state, and "Rebuild from sessions" moves the file aside and brings the analytics back.
- *
- * Uses `launchApp` directly (not `withApp`): the profile must be corrupted before launch and read before `close()`
- * removes it.
- */
 test('a damaged ledger opens in degraded mode and rebuilds from the session files', async () => {
   const { app, window, pageErrors, close } = await launchApp(undefined, profile =>
     writeFile(join(profile, 'ledger.db'), garbage),

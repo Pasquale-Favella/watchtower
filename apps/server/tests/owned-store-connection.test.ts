@@ -46,7 +46,7 @@ const readPragmas = Effect.gen(function* () {
   }
 })
 
-// Not SQLite's 16-byte header, so every read of the file fails with SQLITE_NOTADB.
+// Not SQLite's 16-byte header, so every read fails with SQLITE_NOTADB.
 const garbage = 'this is not a sqlite database\n'.repeat(256)
 
 const nativeFailure = (errcode: number) =>
@@ -68,7 +68,7 @@ describe('owned store connections', () => {
         busyTimeout: { timeout: 5000 },
         tempStore: { temp_store: 2 },
         journalMode: { journal_mode: 'wal' },
-        // Unchanged driver defaults: node:sqlite enables foreign keys, SQLite defaults to FULL sync.
+        // Driver defaults: node:sqlite enables foreign keys, SQLite defaults to FULL sync.
         synchronous: { synchronous: 2 },
         foreignKeys: { foreign_keys: 1 },
       })

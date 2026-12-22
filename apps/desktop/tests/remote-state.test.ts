@@ -19,7 +19,7 @@ import { type Remote, remoteData, remoteNonNull } from '../src/renderer/platform
 const disconnected = () =>
   new RpcClientError({ reason: new RpcClientDefect({ message: 'RPC port disconnected', cause: new Error('closed') }) })
 
-/** A slot whose every request answers at once, counting the queries it builds. */
+/** Every request answers at once. */
 function syncSlot() {
   const built: string[] = []
   const slot = createRpcQuerySlot<string, string, never>({
@@ -107,7 +107,7 @@ describe('useRemote', () => {
       const { slot } = syncSlot()
       const registry = AtomRegistry.make()
       registry.set(slot.requestAtom, 'A')
-      // Static rendering runs no effects: whatever shows here is what the first render of a scope change shows.
+      // Static rendering runs no effects, so this is the first render after a scope change.
       expect(render(registry, createElement(Probe, { slot, request: 'B' }))).toBe('<p>Ready:value:B</p>')
       expect(render(registry, createElement(Probe, { slot, request: null }))).toBe('<p>Loading:</p>')
       registry.dispose()
@@ -156,7 +156,7 @@ describe('useRemote', () => {
       registry.set(slot.requestAtom, 'A')
       expect(built).toEqual(['A'])
 
-      // Leave A, then leave more other keys than the slot remembers, so A's generation is evicted.
+      // Leave more keys than the slot remembers, so A's generation is evicted.
       for (let index = 0; index <= GENERATION_LIMIT; index++) registry.set(slot.requestAtom, `key-${index}`)
       registry.set(slot.requestAtom, 'A')
 

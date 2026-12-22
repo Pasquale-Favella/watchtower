@@ -6,7 +6,6 @@ import type {
 import * as Context from 'effect/Context'
 import type * as Effect from 'effect/Effect'
 
-/** Local branches of a checkout, and switching the branch a checkout has checked out. */
 export class CheckoutBranches extends Context.Service<
   CheckoutBranches,
   {

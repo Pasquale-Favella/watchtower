@@ -59,7 +59,7 @@ describe('ledger migrations', () => {
   it.effect('treats a ledger migrated before the per-file registry as up to date', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      // Rebuild the recorded schema and journal without running any registry migration, as an earlier build left it.
+      // Rebuilds the recorded schema and journal without running a migration, as an earlier build left it.
       const statements = ledgerSchemaSnapshot
         .flatMap(({ type, name, sql }) => (sql === null || name === 'sqlite_sequence' ? [] : [{ type, sql }]))
         .sort((left, right) => (left.type === right.type ? 0 : left.type === 'table' ? -1 : 1))

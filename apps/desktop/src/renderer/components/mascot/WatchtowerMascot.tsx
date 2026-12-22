@@ -5,10 +5,7 @@ import { motionEnabled } from '@/renderer/platform/lib/motion'
 import { mascotArt, mascotViewBox, staticMascotArt } from './mascot-art.js'
 import { useMascotMotion } from './use-mascot-motion.js'
 
-/**
- * What the mascot is acting out. Sidebar rows map a Task's runtime state onto a mood;
- * the chat timeline uses `thinking` and `working` for live reasoning and tool activity.
- */
+/** Sidebar rows map Task runtime state to a mood; the timeline uses `thinking` and `working` for live activity. */
 export type MascotMood =
   | 'idle'
   | 'queued'
@@ -24,7 +21,7 @@ export type MascotMood =
 
 export interface WatchtowerMascotProps extends Omit<IconBaseProps, 'title'> {
   readonly mood: MascotMood
-  /** Accessible name; omit to render the mascot as decoration (aria-hidden). */
+  /** Accessible name; omit for decoration (aria-hidden). */
   readonly title?: string
 }
 

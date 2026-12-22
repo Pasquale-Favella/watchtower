@@ -32,7 +32,7 @@ export const CheckoutResolverLive = Layer.effect(
     const runner = yield* CommandRunner
     const { runGit, gitText } = makeGitRunner(runner)
 
-    // Node's native implementation preserves the on-disk case on Windows.
+    // Only Node's native realpath preserves the on-disk case on Windows.
     const canonical = (directory: string) =>
       Effect.tryPromise({
         try: () =>

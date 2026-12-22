@@ -20,8 +20,6 @@ export const settingsClearReceiptSchema = Schema.Struct({
   ledgerGeneration: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 })
 
-/** Local configuration and settings calls, retaining the existing channel as
- * each RPC tag. */
 export const ConfigRpcGroup = RpcGroup.make(
   Rpc.make('models:getAliases', {
     success: Schema.mutable(Schema.Array(modelAliasSchema)),

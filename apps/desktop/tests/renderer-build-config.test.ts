@@ -9,7 +9,7 @@ import { useStableHandler } from '../src/renderer/platform/hooks/use-stable-hand
 const rendererRoot = resolve('src/renderer')
 const posix = (path: string) => path.replaceAll('\\', '/')
 
-/** Every module the renderer starts as a worker through `new Worker(new URL(...))`, relative to the renderer root. */
+/** Relative to the renderer root. */
 function workerModules(): readonly string[] {
   return globSync('**/*.{ts,tsx}', { cwd: rendererRoot }).flatMap(file =>
     [

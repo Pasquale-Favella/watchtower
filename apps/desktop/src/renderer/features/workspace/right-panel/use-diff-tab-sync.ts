@@ -8,7 +8,6 @@ import { DIFF_PREFERENCES_KEY, type DiffReviewPreferences, writeExpandedDiffs } 
 import { diffFileKey } from './diff-tree.js'
 import { browserStorage } from './right-panel-state.js'
 
-/** Writes the diff view preferences to local storage whenever they change. */
 export function usePersistDiffPreferences(preferences: DiffReviewPreferences): void {
   useEffect(() => {
     try {
@@ -19,7 +18,6 @@ export function usePersistDiffPreferences(preferences: DiffReviewPreferences): v
   }, [preferences])
 }
 
-/** Writes the expanded diff files of one source to local storage whenever they change. */
 export function usePersistExpandedDiffs(collapseKey: string, expanded: ReadonlySet<string>): void {
   useEffect(() => {
     writeExpandedDiffs(browserStorage(), collapseKey, expanded)
@@ -52,10 +50,7 @@ interface PendingDiffRevealOptions {
   readonly setFolds: Dispatch<SetStateAction<DiffFolds>>
 }
 
-/**
- * Finishes a pending reveal once its diff section is on screen: requests the file, unfolds it,
- * and scrolls to the line after its patch has loaded.
- */
+/** Requests and unfolds the file, then scrolls to the line once its patch has loaded. */
 export function usePendingDiffReveal(options: PendingDiffRevealOptions): void {
   const { pendingRef, viewer, sectionId, source, patches, collapsed, expanded, collapseKey, setFolds } = options
   useEffect(() => {

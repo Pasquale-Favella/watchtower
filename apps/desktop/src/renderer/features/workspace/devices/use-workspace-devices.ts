@@ -120,7 +120,7 @@ export function useWorkspaceDevices(ownerKey: string, tabId: string, visible: bo
     selected,
     selection,
     select,
-    /** The last failed device action. The device listing's own failure is `listError`. */
+    /** The device listing's own failure is `listError`. */
     error,
     listError,
     pending,

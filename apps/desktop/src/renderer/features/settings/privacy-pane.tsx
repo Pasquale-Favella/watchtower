@@ -12,9 +12,7 @@ import { remoteData } from '@/renderer/platform/lib/remote'
 
 const CLEAR_TOAST_ID = 'settings:clear-data'
 
-/** Settings › Privacy & data: the local-only/no-API-keys claims, the SQLite
- * store's location and size, and a clear-data action. No telemetry toggle —
- * there is no telemetry. */
+/** No telemetry toggle: there is no telemetry. */
 export function PrivacyPane() {
   const { info: infoRemote, clearData, clearing } = useSettingsPrivacyStore()
   const info = remoteData(infoRemote)

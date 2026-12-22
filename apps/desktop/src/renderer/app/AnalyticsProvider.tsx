@@ -4,7 +4,7 @@ import { CommandPalette } from '@/renderer/features/shell/CommandPalette'
 import { ScanIndicator } from '@/renderer/features/shell/ScanIndicator'
 import { useAppHotkeys } from '@/renderer/platform/hooks/use-app-hotkeys'
 
-/** Analytics-only window shortcuts and scan status. Workspace sits outside this route. */
+/** Workspace sits outside this route, so these shortcuts do not apply there. */
 export function AnalyticsProvider() {
   useAppHotkeys()
 

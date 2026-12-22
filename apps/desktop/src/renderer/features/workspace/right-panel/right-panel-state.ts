@@ -85,11 +85,9 @@ function validSurface(value: string): boolean {
 
 export interface RightPanelPreference {
   readonly open: boolean
-  /** Open tabs, in strip order. */
   readonly surfaces: ReadonlyArray<RightPanelSurface>
-  /** null while the panel shows its empty state. */
+  /** Null while the panel shows its empty state. */
   readonly active: RightPanelSurface | null
-  /** The panel fills the row and the chat column collapses. */
   readonly maximized: boolean
 }
 export const DEFAULT_RIGHT_PANEL_PREFERENCE: RightPanelPreference = {
@@ -114,7 +112,7 @@ const legacyPreferencesSchema = Schema.Record(
 )
 const decodeLegacyPreferences = Schema.decodeUnknownOption(legacyPreferencesSchema)
 
-/** Storage can be absent, blocked or throw in private contexts; every access degrades to defaults. */
+/** Storage can be absent, blocked or throw in private contexts. */
 export function browserStorage(): Storage | null {
   try {
     return typeof window === 'undefined' ? null : window.localStorage
@@ -128,10 +126,7 @@ function readJson(storage: Storage | null, key: string): unknown {
   return raw ? JSON.parse(raw) : undefined
 }
 
-/**
- * Preferences per Task key. Malformed or unreadable storage yields no remembered panels. Without v2
- * entries, each v1 entry comes back as a panel holding its one remembered tab.
- */
+/** Without v2 entries, each v1 entry comes back as a panel holding its one remembered tab. */
 export function readRightPanelPreferences(storage: Storage | null): Record<string, RightPanelPreference> {
   try {
     const current = readJson(storage, PANEL_STATE_KEY)
@@ -152,7 +147,6 @@ export function readRightPanelPreferences(storage: Storage | null): Record<strin
   }
 }
 
-/** Drops duplicate tabs and an active surface that is not open, which hand-edited storage could hold. */
 function normalizePreferences(preferences: Record<string, RightPanelPreference>): Record<string, RightPanelPreference> {
   return Object.fromEntries(
     Object.entries(preferences).map(([key, preference]) => {
@@ -177,21 +171,20 @@ export function writeRightPanelPreferences(
   }
 }
 
-/** Opens the panel on a surface, adding its tab at the end when it is not open yet. */
 export function openSurface(preference: RightPanelPreference, surface: RightPanelSurface): RightPanelPreference {
   const surfaces = preference.surfaces.includes(surface) ? preference.surfaces : [...preference.surfaces, surface]
   return { ...preference, open: true, surfaces, active: surface }
 }
 
-/** Hides the panel when the surface is already showing, otherwise opens it there. Backs Mod+D for the diff. */
+/** Hides the panel when the surface is already showing. */
 export function toggleSurface(preference: RightPanelPreference, surface: RightPanelSurface): RightPanelPreference {
   if (preference.open && preference.active === surface) return { ...preference, open: false }
   return openSurface(preference, surface)
 }
 
 /**
- * Closes one tab. The tab that takes its index becomes active, or the one before it when it was last.
- * Closing the last tab hides the panel, so reopening it shows the surface list.
+ * The tab that takes its index becomes active, or the one before it when it was last. Closing the last tab hides the
+ * panel, so reopening it shows the surface list.
  */
 export function closeSurface(preference: RightPanelPreference, surface: RightPanelSurface): RightPanelPreference {
   const index = preference.surfaces.indexOf(surface)
@@ -220,7 +213,7 @@ export function closeAllSurfaces(preference: RightPanelPreference): RightPanelPr
   return { ...preference, surfaces: [], active: null, open: false, maximized: false }
 }
 
-/** Reconciles agent-owned preview tabs without dropping panel tabs before the first native snapshot. */
+/** Keeps panel tabs until the first native snapshot arrives. */
 export function reconcileWorkspacePreviewTabs(
   surfaces: ReadonlyArray<RightPanelSurface>,
   states: ReadonlyArray<WorkspacePreviewState>,
@@ -244,7 +237,6 @@ export function reconcileWorkspacePreviewTabs(
   }
 }
 
-/** Moves a tab one place left (-1) or right (+1) in the strip. Moving past either end does nothing. */
 export function moveSurface(
   preference: RightPanelPreference,
   surface: RightPanelSurface,
@@ -266,7 +258,7 @@ export function moveSurfaceTo(
   return { ...preference, surfaces }
 }
 
-/** Transfers the draft layout without removing the source until navigation has committed. */
+/** Copies the draft layout and leaves the source until navigation has committed. */
 export function transferRightPanelPreference(storage: Storage | null, from: string, to: string): void {
   if (from === to) return
   const preferences = readRightPanelPreferences(storage)
@@ -308,10 +300,7 @@ export function writeRightPanelWidth(storage: Storage | null, width: number): vo
   }
 }
 
-/**
- * Keeps the panel between its minimum and the smaller of 70% of the viewport and the space left beside
- * the chat. A narrow container never pushes the minimum below its floor.
- */
+/** A narrow container never pushes the panel below its minimum width. */
 export function clampRightPanelWidth(width: number, viewportWidth: number, containerWidth: number): number {
   const ceiling = Math.max(
     RIGHT_PANEL_MIN_WIDTH,
@@ -320,7 +309,7 @@ export function clampRightPanelWidth(width: number, viewportWidth: number, conta
   return Math.min(ceiling, Math.max(RIGHT_PANEL_MIN_WIDTH, Math.round(width)))
 }
 
-/** Scope without an undefined checkout key, which the strict RPC payload would otherwise reject. */
+/** The strict RPC payload rejects an undefined checkout key. */
 export function checkoutScope(projectId: ProjectId, checkoutId: WorkspaceCheckoutId | undefined): CheckoutScope {
   return checkoutId === undefined ? { projectId } : { projectId, checkoutId }
 }

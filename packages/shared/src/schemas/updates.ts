@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
 const writable = Schema.mutableKey
-/** Release metadata added by ADR 0048; older producers omit it, which decodes to null. */
+/** Older producers omit the release metadata, which decodes to null. */
 const nullableText = Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null)))
 
 export const updateStatusSchema = Schema.Struct({
@@ -29,17 +29,15 @@ export const updateStatusSchema = Schema.Struct({
     Schema.NullOr(Schema.Number.check(Schema.isFinite(), Schema.isBetween({ minimum: 0, maximum: 100 }))),
   ),
   message: writable(Schema.NullOr(Schema.String)),
-  /** The GitHub Release title of `latestVersion`. */
   releaseName: writable(nullableText),
-  /** Sanitized plain text / markdown release notes produced in main (S3). Never raw HTML. */
+  /** Sanitized in main: plain text or Markdown, never raw HTML. */
   releaseNotes: writable(nullableText),
   /** ISO publish date of `latestVersion`. */
   releaseDate: writable(nullableText),
-  /** ISO time of the last completed check. */
+  /** ISO time. */
   checkedAt: writable(nullableText),
 })
 export type UpdateStatus = Schema.Schema.Type<typeof updateStatusSchema>
 
-/** The running app's version string over `app:version`. */
 export const appVersionSchema = Schema.String
 export type AppVersion = Schema.Schema.Type<typeof appVersionSchema>

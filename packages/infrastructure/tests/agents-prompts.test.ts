@@ -33,13 +33,9 @@ describe('buildLedgerBriefing — the MCP tool briefing (lifetime-serving)', () 
     ]) {
       expect(briefing).toContain(tool)
     }
-    // The server serves the FULL lifetime ledger, filtered per-tool by the
-    // agent itself through the optional `scope` argument.
     expect(briefing).toContain('FULL usage history')
     expect(briefing).toContain('scope')
     expect(briefing).toContain('READ-ONLY')
-    // The tool list doubles as SELECTION guidance — when to pick each tool,
-    // not just that it exists — and ledger_scope is the mandatory first call.
     expect(briefing).toContain('Choose the tool by question')
     expect(briefing).toContain('Call this FIRST')
   })
@@ -66,7 +62,6 @@ describe('buildLedgerBriefing — the MCP tool briefing (lifetime-serving)', () 
 
   it('grounds the answer rule: never invent numbers', () => {
     expect(buildLedgerBriefing(scopeAll)).toContain('Never invent numbers')
-    // The briefing closes on an explicit non-negotiables section.
     expect(buildLedgerBriefing(scopeAll)).toContain('## Non-negotiables')
   })
 
@@ -75,9 +70,6 @@ describe('buildLedgerBriefing — the MCP tool briefing (lifetime-serving)', () 
     expect(briefing).toContain('TWO scopes')
     expect(briefing).toContain('1. Coaching')
     expect(briefing).toContain('2. Skill authoring')
-    // The authoring scope is EVIDENCE-FIRST: it hands the agent the ledger
-    // tools + the real-invocation rule, and leaves the SKILL.md shape to the
-    // harness's own conventions — no section template is prescribed.
     expect(briefing).toContain('ledger_skills')
     expect(briefing).toContain('ledger_calls')
     expect(briefing).toContain('never inventing')

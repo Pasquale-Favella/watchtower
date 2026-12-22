@@ -8,10 +8,10 @@ export class ExternalEditorsRpcError extends Schema.TaggedError<ExternalEditorsR
   message: Schema.Literal('Installed editors could not be listed.'),
 }) {}
 
-/** The code editors installed on this machine. Opening a file goes through `checkout:openFile`, which owns the path. */
+/** Opening a file goes through `checkout:openFile`, which owns the path. */
 export const ExternalEditorsRpcGroup = RpcGroup.make(
   Rpc.make('editors:list', {
-    /** `refresh` probes the machine again instead of answering from the cached detection. */
+    /** `refresh` probes the machine again instead of reading the cache. */
     payload: Schema.Struct({ refresh: Schema.Boolean }),
     success: Schema.Array(externalEditorSchema),
     error: ExternalEditorsRpcError,

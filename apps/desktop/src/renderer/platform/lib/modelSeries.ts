@@ -9,9 +9,7 @@ export const SERIES_LABELS: Record<SeriesKey, string> = {
   other: 'Other',
 }
 
-/** The model series color tokens (main.css `--color-s-*`), kept in one place
- * so the Spend section's bars and
- * Sankey stay on the theme's series-color tokens. */
+/** The tokens live in main.css (`--color-s-*`). */
 const SERIES_CSS_VAR: Record<SeriesKey, string> = {
   opus: 'var(--color-s-opus)',
   fable: 'var(--color-s-fable)',

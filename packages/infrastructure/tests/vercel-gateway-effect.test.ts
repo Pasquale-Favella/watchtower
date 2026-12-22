@@ -175,7 +175,7 @@ describe('resolveGatewayKey (env trim/empty normalization)', () => {
   it('prefers the primary key and falls back to the secondary', () => {
     expect(resolveGatewayKey('primary', 'fallback')).toBe('primary')
     expect(resolveGatewayKey(undefined, 'fallback')).toBe('fallback')
-    // Empty primary blocks the fallback (legacy `??` parity): never fall through.
+    // An empty primary blocks the fallback.
     expect(resolveGatewayKey('', 'fallback')).toBeNull()
   })
 })

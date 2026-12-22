@@ -18,7 +18,6 @@ type Entry = {
   timer: ReturnType<typeof setTimeout> | undefined
 }
 
-/** Uses the reference composer's FFF engine, including its typo matching and filesystem watcher. */
 export function createNativePromptPathSearch() {
   const indexes = new Map<string, Entry>()
   let disposing: Promise<void> | undefined
@@ -104,7 +103,7 @@ export function createNativePromptPathSearch() {
     }
   }
 
-  /** Destroys every index once. The quit sequence and the connection finalizer may both ask; each waits for it. */
+  /** The quit sequence and the connection finalizer may both ask; each waits for the same disposal. */
   function dispose(): Promise<void> {
     disposing ??= Promise.all([...indexes].map(([root, entry]) => retire(root, entry))).then(() => undefined)
     return disposing

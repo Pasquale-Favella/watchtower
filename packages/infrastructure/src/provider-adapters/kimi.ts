@@ -73,7 +73,6 @@ function getShareDir(overrideDir: string | undefined, paths: AppPaths): string {
   return overrideDir ?? overrideFor(paths, 'KIMI_SHARE_DIR') ?? join(homedir(), '.kimi')
 }
 
-/** The share dir for a factory: its explicit override, else the pinned or configured record's. */
 function resolveShareDir(
   overrideDir: string | undefined,
   paths: AppPaths | undefined,

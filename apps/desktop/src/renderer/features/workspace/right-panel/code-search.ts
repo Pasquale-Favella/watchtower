@@ -2,7 +2,7 @@ import type { CodeSearchFile, CodeSearchMatch, CodeSearchOptions } from './code-
 
 const MATCH_LIMIT = 2000
 
-/** Search is called in a worker so a regular expression cannot stall the application. */
+/** Runs in a worker so a regular expression cannot stall the application. */
 export function searchCodeFiles(
   files: readonly CodeSearchFile[],
   options: CodeSearchOptions,

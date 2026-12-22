@@ -116,7 +116,7 @@ const modelDisplayNames: Record<string, string> = {
 
 function getCursorAgentBaseDir(baseDirOverride?: string): string {
   if (baseDirOverride) return baseDirOverride
-  // Windows paths unverified; tracked as Open Question 3 in issue #55.
+  // Not verified on Windows.
   return join(homedir(), '.cursor')
 }
 

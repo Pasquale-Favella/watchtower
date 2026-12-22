@@ -46,7 +46,7 @@ export function useWorkspacePreviewCommands() {
 const BLOCKING_LAYERS =
   '[role="dialog"],[role="alertdialog"],[role="menu"],[data-slot="popover-content"],[data-slot="dropdown-menu-content"],[data-slot="select-content"]'
 
-/** Browser pages are native siblings of the renderer. App menus must hide them while open. */
+/** Browser pages are native siblings of the renderer, so app menus must hide them while open. */
 export function workspacePreviewHasOverlay(host: HTMLElement): boolean {
   return [...document.querySelectorAll<HTMLElement>(BLOCKING_LAYERS)].some(layer => {
     if (

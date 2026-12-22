@@ -25,13 +25,11 @@ export interface DiffPatchState {
   readonly error?: InspectionFailure | undefined
 }
 
-/** One diff view's patches: those settled so far, and the command that asks for more. */
 export interface DiffPatches {
   readonly files: ReadonlyMap<string, DiffPatchState>
   /**
-   * Requests patches as one batch and commits every result in a single update, so a batch of four lands as one
-   * render of the code view instead of four. A loaded patch is not read again unless `force`d, and a file already in
-   * flight joins that read.
+   * Commits the whole batch in one update, so it costs one render of the code view. A loaded patch is reread only with
+   * `force`, and a file in flight joins that read.
    */
   readonly request: (batch: readonly DiffFile[], force?: boolean) => void
 }
@@ -46,19 +44,18 @@ interface DiffPatchTarget {
   readonly ignoreWhitespace: boolean
 }
 
-/** The diff a view shows: its checkout, its compared source and the whitespace preference, not the file list. */
+/** Leaves the file list out, so a changed list keeps the loaded patches. */
 export function diffPatchesKey(scope: CheckoutScope, source: DiffSourceIdentity, ignoreWhitespace: boolean): string {
   const { id, kind, baseRef, headRef } = source
   return JSON.stringify({ scope, source: { id, kind, baseRef, headRef }, ignoreWhitespace } satisfies DiffPatchTarget)
 }
 
 const NO_PATCHES: ReadonlyMap<string, DiffPatchState> = new Map()
-/** Patch reads one diff view keeps in flight; the checkout worker serves four requests at a time. */
+/** The checkout worker serves four requests at a time. */
 const PATCH_READ_CONCURRENCY = 4
 
 /**
- * One diff view's patches per `diffPatchesKey`. Reads go through one queue per view, at most four at a time, and a
- * refresh of the checkout rereads every patch asked for so far while the loaded ones stay on screen. A read settling
+ * A checkout refresh rereads every patch asked for so far while the loaded ones stay on screen. A read that settles
  * after a refresh superseded it, or after the view closed, is dropped.
  */
 export function createDiffPatchesFamily(factory: Atom.RuntimeFactory, read: DiffPatchRead) {
@@ -66,7 +63,6 @@ export function createDiffPatchesFamily(factory: Atom.RuntimeFactory, read: Diff
     const target = JSON.parse(key) as DiffPatchTarget
     const selector = resolvedDiffSelector(target.source, target.ignoreWhitespace)
     const enqueue = createReadQueue(PATCH_READ_CONCURRENCY)
-    /** Every file asked for, so a refresh knows what to read again. */
     const requested = new Map<string, DiffFile>()
     return factory.withReactivity([CHECKOUT_INSPECTION_KEY, checkoutInspectionKey(target.scope)])(
       Atom.readable((get): DiffPatches => {

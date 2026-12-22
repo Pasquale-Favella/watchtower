@@ -32,7 +32,6 @@ function decodePayload<S extends Schema.ConstraintDecoder<unknown>, A>(
   return Result.succeed(map(decoded.success))
 }
 
-/** Maps internal worker broadcasts to renderer-safe lifecycle inputs. */
 export function lifecycleEventFromWorker(
   input: DbWorkerEvent,
 ): Result.Result<LifecyclePublishEvent | undefined, WorkerLifecycleEventError> {

@@ -19,7 +19,6 @@ export const TERMINAL_DRAWER_MAX_VIEWPORT_FRACTION = 0.75
 export const terminalSplitDirectionSchema = Schema.Literals(['horizontal', 'vertical'])
 export type TerminalSplitDirection = Schema.Schema.Type<typeof terminalSplitDirectionSchema>
 
-/** Terminals shown together. Horizontal places them side by side, vertical stacks them. */
 const groupSchema = Schema.Struct({
   terminals: Schema.Array(terminalIdSchema),
   direction: terminalSplitDirectionSchema,
@@ -29,7 +28,7 @@ export type TerminalGroup = Schema.Schema.Type<typeof groupSchema>
 const entrySchema = Schema.Struct({
   open: Schema.Boolean,
   height: Schema.Finite,
-  /** null until the Task first records its tabs, so a drawer opened without tabs still opens one terminal. */
+  /** Null until the Task first records its tabs, so a drawer opened without tabs still opens one terminal. */
   terminals: Schema.NullOr(Schema.Array(terminalIdSchema)),
   activeTerminal: Schema.NullOr(terminalIdSchema),
   /** Absent in entries written before splits existed; each terminal then stands alone. */
@@ -43,14 +42,12 @@ export type TerminalDrawerEntry = Schema.Schema.Type<typeof entrySchema>
 export type TerminalDrawerState = Readonly<Record<string, TerminalDrawerEntry>>
 export type TerminalDrawerPatch = Partial<Omit<TerminalDrawerEntry, 'updatedAt'>>
 export type TerminalDrawerStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-/** What a tab shows about its session; 'connecting' is renderer-only, the rest mirror server state. */
 export type TerminalPaneStatus = 'connecting' | 'running' | 'exited' | 'failed' | 'ended'
 
-/** Frames from the server, or a renderer-side status when the session cannot stream. */
 export type TerminalSessionEvent =
   TerminalFrame | { readonly _tag: 'failed'; readonly message: string } | { readonly _tag: 'ended' }
 
-/** Drawer state lives in the window's local storage. Absent or blocked storage means the drawer keeps no memory. */
+/** Absent or blocked storage means the drawer keeps no memory. */
 export function browserTerminalStorage(): TerminalDrawerStorage | null {
   try {
     return typeof window === 'undefined' ? null : window.localStorage
@@ -79,7 +76,6 @@ function prune(state: TerminalDrawerState, now: number): TerminalDrawerState {
   )
 }
 
-/** Reads every Task's drawer state. Malformed storage is reset, and storage errors yield an empty state. */
 export function readTerminalDrawerState(
   storage: Pick<Storage, 'getItem' | 'setItem'> | null,
   now = Date.now(),
@@ -102,7 +98,7 @@ export function readTerminalDrawerState(
   }
 }
 
-/** Merges a patch into one Task's entry and persists the result. The read is repeated so independent writers do not drop each other's fields. */
+/** Reads again before writing so independent writers do not drop each other's fields. */
 export function writeTerminalDrawerEntry(
   storage: TerminalDrawerStorage | null,
   taskId: string,
@@ -120,7 +116,6 @@ export function writeTerminalDrawerEntry(
   return entry
 }
 
-/** The tabs a Task opens with: one terminal the first time its drawer is used. */
 export function initialTerminalTabs(entry: TerminalDrawerEntry | undefined): {
   readonly terminals: ReadonlyArray<TerminalId>
   readonly active: TerminalId | null
@@ -134,7 +129,6 @@ export function initialTerminalTabs(entry: TerminalDrawerEntry | undefined): {
   return { terminals, active }
 }
 
-/** The drawer's split groups and the focused terminal. Terminal order is the groups' order, flattened. */
 export interface TerminalLayout {
   readonly groups: ReadonlyArray<TerminalGroup>
   readonly active: TerminalId | null
@@ -145,8 +139,7 @@ export function layoutTerminals(layout: TerminalLayout): ReadonlyArray<TerminalI
 }
 
 /**
- * The layout a Task opens with. Stored groups are kept when they name exactly the stored terminals;
- * otherwise, as for entries from before splits existed, each terminal gets a group of its own.
+ * Stored groups are kept only when they name exactly the stored terminals; otherwise each terminal gets its own group.
  */
 export function initialTerminalLayout(entry: TerminalDrawerEntry | undefined): TerminalLayout {
   const { terminals, active } = initialTerminalTabs(entry)
@@ -162,15 +155,10 @@ export function initialTerminalLayout(entry: TerminalDrawerEntry | undefined): T
   return { groups, active }
 }
 
-/** Adds a terminal in a new group of its own and focuses it. */
 export function addTerminalGroup(layout: TerminalLayout, id: TerminalId): TerminalLayout {
   return { groups: [...layout.groups, { terminals: [id], direction: 'horizontal' }], active: id }
 }
 
-/**
- * Splits the focused terminal's group: the new terminal goes right after the focused one and the whole
- * group takes the direction. With nothing focused it starts a group of its own.
- */
 export function splitTerminal(
   layout: TerminalLayout,
   id: TerminalId,
@@ -185,10 +173,7 @@ export function splitTerminal(
   return { groups, active: id }
 }
 
-/**
- * Removes a terminal and any group it leaves empty. When it was focused, the terminal that takes its
- * place in the flattened order is focused, or the one before it when it was last.
- */
+/** A focused terminal passes focus to the one that takes its place, or the one before it when it was last. */
 export function removeTerminal(layout: TerminalLayout, id: TerminalId): TerminalLayout {
   const order = layoutTerminals(layout)
   const index = order.indexOf(id)
@@ -201,13 +186,11 @@ export function removeTerminal(layout: TerminalLayout, id: TerminalId): Terminal
   return { groups, active }
 }
 
-/** The lowest unused terminal id, or null when the Task already has the maximum number of tabs. */
 export function nextTerminalId(terminals: ReadonlyArray<TerminalId>): TerminalId | null {
   if (terminals.length >= TERMINAL_MAX_PER_TASK) return null
   return TERMINAL_IDS.find(id => !terminals.includes(id)) ?? null
 }
 
-/** Drawer height limits: at least 180px, at most 75% of the viewport and the container less 240px of chrome. */
 export function terminalDrawerHeightBounds(viewportHeight: number, containerHeight: number) {
   const max = Math.max(
     TERMINAL_DRAWER_MIN_HEIGHT,
@@ -223,15 +206,15 @@ export function clampTerminalDrawerHeight(height: number, viewportHeight: number
 }
 
 /**
- * Decides whether a stream frame advances the terminal. Snapshots always apply because they
- * replace the local buffer; other frames must be newer than the last applied sequence.
+ * Snapshots always apply because they replace the local buffer; other frames must be newer than the last applied
+ * sequence.
  */
 export function acceptTerminalFrame(lastSequence: number | null, frame: TerminalFrame): boolean {
   if (frame._tag === 'snapshot') return true
   return lastSequence === null || frame.sequence > lastSequence
 }
 
-/** Terminal input is sent in pieces no larger than the server's write limit. */
+/** Pieces must not exceed the server's write limit. */
 export function terminalInputChunks(data: string, maxChars: number): string[] {
   const chunks: string[] = []
   let index = 0
@@ -246,7 +229,7 @@ export function terminalInputChunks(data: string, maxChars: number): string[] {
   return chunks
 }
 
-/** Transfers drawer and side-panel layouts with their live sessions after the first submission. */
+/** Moves the layouts along with their live sessions after the first submission. */
 export function transferTerminalDrawerState(
   storage: TerminalDrawerStorage | null,
   source: string,

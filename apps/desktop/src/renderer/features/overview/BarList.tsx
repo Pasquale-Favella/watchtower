@@ -1,7 +1,3 @@
-/** BarList — a ranked list of horizontal share-bars:
- * name, a proportional bar (gradient across the chart palette),
- * and a right-aligned value + percent-of-total. Used for "top N by cost"
- * breakdowns where a full chart would be overkill. */
 export type BarItem = { name: string; value: number; display: string }
 
 export function BarList({ items, total }: { items: BarItem[]; total?: number }) {

@@ -4,16 +4,8 @@ import { dismissOnboarding, expectSingleMainWindow, waitForAnyVisible, withApp }
 import { switchVertical } from './verticals'
 
 /**
- * Section walk (tracks #133): every sidebar destination renders its view
- * without renderer errors, on whatever host data the read-only boot scan
- * finds. Markers are data-independent — one locator per possible view state
- * (content OR empty), never values, counts, or URLs (memory-history router).
- *
- * The list mirrors the app's section order (NAV_SECTIONS in
- * src/renderer/platform/shortcuts.ts) by label on purpose: e2e stays out of
- * the renderer module graph (node context, no `@` alias), so a new Section
- * updates this map plus the registry — the Record type keeps the map
- * exhaustive.
+ * Markers accept content or empty state, because the data depends on the host. Labels repeat NAV_SECTIONS: e2e cannot
+ * import the renderer module graph.
  */
 const SECTIONS = [
   'Overview',
@@ -37,7 +29,6 @@ const MARKERS: Record<SectionName, (window: Page) => Locator[]> = {
   ],
   'Pull requests': window => [window.getByText('Attributed pull requests'), window.getByText(/PR links are captured/)],
   Spend: window => [window.getByText('Daily spend by model'), window.getByText('No model spend in this range yet.')],
-  // Readiness is independent of the number or type of findings.
   Optimize: window => [window.getByRole('tab', { name: /^Waste/ })],
   Models: window => [window.getByRole('tab', { name: 'By model' })],
   Compare: window => [
@@ -61,7 +52,6 @@ test('every section renders without errors', async () => {
       await waitForAnyVisible(MARKERS[nav](window))
       if (nav === 'Coach & Skills') {
         const coach = window.getByRole('region', { name: 'Coach & Skills' })
-        // A new coach chat has no in-chat header: the top bar carries the title and New chat appears once a chat exists.
         await expect(coach.getByRole('button', { name: 'New chat' })).toHaveCount(0)
         await expect(coach.getByRole('button', { name: 'Agent and model' })).toBeVisible()
         await expect(coach.getByRole('button', { name: /conversation details|terminal|right panel/i })).toHaveCount(0)

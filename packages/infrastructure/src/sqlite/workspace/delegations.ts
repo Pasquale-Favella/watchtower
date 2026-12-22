@@ -50,9 +50,8 @@ const decodePendingRequestCommand = decodeInput(
 )
 const decodeReopenCommand = decodeInput(reopenDelegationCommandSchema, 'Delegation reopen command is invalid')
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 const delegationRow = payloadColumn(delegationRecordSchema)
-// A listed page reads one probe row past the limit to report truncation; only the page itself is decoded.
+// A page reads one probe row past the limit to report truncation; only the page itself is decoded.
 const rawPayloadRow = Schema.Struct({ payload: Schema.String })
 const decodeDelegationPayloads = Schema.decodeEffect(Schema.Array(Schema.fromJsonString(delegationRecordSchema)))
 // json_extract of a JSON boolean reads 1/0, and NULL when the flag is absent.
@@ -87,9 +86,8 @@ export function makeDelegations(
   const { lookupReceipt, enqueueOutboxEffect } = deps
 
   /**
-   * One pending wake entry per settlement. A resumed Delegation settles again and owes a new wake, so the key names the
-   * settlement: a pending entry of an earlier settlement (waiting for a retry) never swallows it. The handler drops an
-   * entry whose settlement was replaced, and a repeat request for the same settlement adds nothing.
+   * Keyed by settlement: a resumed Delegation settles again and owes a new wake, which a pending entry of an
+   * earlier settlement must not swallow. The handler drops an entry whose settlement was replaced.
    */
   const enqueueWake = (delegationId: string, settledAt: string, occurredAt: string) =>
     enqueueOutboxEffect(
@@ -98,7 +96,6 @@ export function makeDelegations(
       `delegation.wake:${delegationId}:${settledAt}`,
     )
 
-  // Delegation rows keep hot columns (status, wake state, settlement) in step with the decoded payload.
   const ACTIVE_PARENT_STATUSES = ['starting', 'running', 'awaitingInput']
 
   const findDelegation = SqlSchema.findOneOption({
@@ -189,7 +186,7 @@ export function makeDelegations(
     return { ...record, status: record.status === 'waiting' ? 'running' : record.status, pendingRequest: null }
   }
 
-  // Keep the indexed status and request mirror in the same transaction as the child Run change.
+  // Must commit in the same transaction as the child Run change.
   const syncDelegationLiveState = Effect.fnUntraced(function* (run: AgentRun, requestChanged = false) {
     const status = delegationStatusFromRun({ runStatus: run.status, cancelRequested: false, pendingRequest: false })
 
@@ -348,7 +345,7 @@ export function makeDelegations(
               wakeState,
             }
             yield* saveDelegation(next)
-            // The wake commits with the settlement, so a crash between the two cannot lose it (ADR 0052).
+            // Commits with the settlement, so a crash between the two cannot lose the wake (ADR 0052).
             if (command.wakeState === 'pending' && wakeState === 'pending')
               yield* enqueueWake(next.id, command.occurredAt, command.occurredAt)
             return next
@@ -384,7 +381,7 @@ export function makeDelegations(
             const current = yield* loadDelegation(command.delegationId)
             if (!current) return yield* Effect.fail(safeError('not-found', 'Delegation was not found'))
             if (current.settledAt !== null) return current
-            // A failed decode stays unmapped, as before: guard reports it as database-unavailable.
+            // Left unmapped: `guard` reports a failed decode as database-unavailable.
             const run = yield* findRunStatus(current.childRunId)
             const runStatus = Option.isSome(run) ? run.value.status : null
             const status = delegationStatusFromRun({
@@ -457,9 +454,8 @@ export function makeDelegations(
     )
 
   /**
-   * Hands a live Delegation to the child Run that carries its parent's queued message (ADR 0054). Called inside the
-   * promotion transaction, so the Run that consumes the message and the Delegation that follows it commit together.
-   * A Delegation that settled, was cancelled, or lives in another Conversation keeps its Run.
+   * Called inside the promotion transaction, so the Run that consumes the message and the Delegation commit
+   * together (ADR 0054). A Delegation that settled, was cancelled or lives in another Conversation keeps its Run.
    */
   const continueDelegation = Effect.fnUntraced(function* (
     delegationId: string,

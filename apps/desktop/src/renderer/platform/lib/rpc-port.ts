@@ -2,7 +2,7 @@ import type { RpcBridge } from '@watchtower/shared/rpc/bridge'
 import { type RpcMessagePort, RpcPortError } from '@watchtower/shared/rpc/port-protocol'
 import * as Effect from 'effect/Effect'
 
-/** Adapts the fixed preload capability to the shared Effect RPC protocol port. */
+/** Adapts the preload capability to the Effect RPC protocol port. */
 export const rpcMessagePortFromBridge = (bridge: RpcBridge, generation: number): RpcMessagePort => ({
   send: frame =>
     Effect.tryPromise({
@@ -21,7 +21,7 @@ export const rpcMessagePortFromBridge = (bridge: RpcBridge, generation: number):
       try {
         bridge.disconnect(generation)
       } catch {
-        // Disconnect is local cleanup; pending operations already fail through the close signal.
+        // pending operations already fail through the close signal
       }
     }),
 })

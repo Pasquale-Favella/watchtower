@@ -16,10 +16,7 @@ interface PermissionsProps {
   readonly onChange: (mode: AgentAccessMode) => void
 }
 
-/**
- * Permission modes as one horizontal toggle, with the shown mode named below. Each segment is a menu radio item, so
- * arrow keys reach it and a pick closes the menu. Hover or focus previews a mode before it is picked.
- */
+/** Each segment is a menu radio item, so arrow keys reach it and a pick closes the menu. */
 export function PermissionsSection({ mode, options, onChange }: PermissionsProps) {
   const [previewMode, setPreviewMode] = useState<AgentAccessMode | null>(null)
   const shownMode = previewMode ?? mode
@@ -84,7 +81,6 @@ export function PermissionsSection({ mode, options, onChange }: PermissionsProps
   )
 }
 
-/** Composer chip naming the permissions the next message uses. It opens the permissions toggle. */
 export function PermissionsChip({
   className,
   size = 'sm',
@@ -114,7 +110,7 @@ export function PermissionsChip({
   )
 }
 
-/** The model picker's footer. Permissions change rarely, so they sit one menu deeper. */
+/** Permissions change rarely, so they sit one menu deeper. */
 export function PermissionsFooter(props: PermissionsProps) {
   const { icon: Icon, label } = accessModeConfig[props.mode]
   return (

@@ -8,12 +8,12 @@ import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform
 
 import type { SideChatTabState } from './status.js'
 
-/** A side chat's tab title and state, published by its pane so the tab strip and main chat can read them. */
+/** Published by the pane so the tab strip and main chat can read it. */
 export interface SideChatTabInfo {
   readonly title: string | null
   readonly state: SideChatTabState | null
 }
-/** Keyed by side chat id. Each open pane writes its entry; the parent reads them without querying side Tasks. */
+/** Keyed by side chat id. The parent reads it without querying side Tasks. */
 export const sideChatTabsAtom = Atom.keepAlive(Atom.make<Readonly<Record<string, SideChatTabInfo>>>({}))
 
 const runtime = ApplicationClient.runtime.factory(get =>

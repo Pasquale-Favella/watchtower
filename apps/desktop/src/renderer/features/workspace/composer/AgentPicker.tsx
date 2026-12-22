@@ -35,7 +35,6 @@ import { useAgentChoice } from '../model-picker/use-agent-choice.js'
 
 export interface AgentPickerControl {
   readonly open: (query?: string) => void
-  /** Opens the picker with focus on the effort column. */
   readonly openEffort?: () => void
 }
 
@@ -47,15 +46,15 @@ export type AgentPickerProps = {
   readonly modelId: string
   readonly modeId: string
   readonly configValues?: Readonly<Record<string, string>>
-  /** Parent-held inspection. It wins while it describes the selected connection, since it can carry session facts. */
+  /** Wins while it describes the selected connection, since it can carry session facts. */
   readonly inspection?: WorkspaceConnectionInspection | null
-  /** Parent-held loading flag. Only shown while no inspection is available for the selected connection. */
+  /** Only shown while no inspection is available for the selected connection. */
   readonly pending?: boolean
-  /** Models observed in the Conversation's native session. Used when the agent's catalog is session-scoped. */
+  /** Used when the agent's catalog is session-scoped. */
   readonly sessionModels?: readonly ModelChoice[]
-  /** Set for a Conversation bound to a native session. Other agents are then disabled. */
+  /** Set for a Conversation bound to a native session; other agents are then disabled. */
   readonly lockedConnectionId?: string
-  /** Permissions the next message uses. The picker's footer offers them when given. */
+  /** Offered in the picker's footer when given. */
   readonly access?: {
     readonly mode: AgentAccessMode
     readonly options: readonly AccessModeOption[]
@@ -85,11 +84,10 @@ function focusEffort(popup: HTMLElement | null) {
   return row != null
 }
 
-/** The composer's model picker: one trigger names the model and its effort. Its popover holds the
- *  agent rail, the searchable models, the effort column of the chosen model and the permissions footer. The selected
- *  agent's catalog is inspected as soon as the picker mounts and cached per connection for the session. Remembered
- *  choices and the Conversation's own choice are resolved by `useAgentChoice`, which the parent calls with the same
- *  props, so the parent submits what is shown without the picker writing its resolution back. */
+/**
+ * The parent calls `useAgentChoice` with the same props, so it submits what is shown without the picker writing its
+ * resolution back.
+ */
 export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
   const { connectionId, onModelChange, onModeChange } = props
   const [open, setOpen] = useState(false)
@@ -197,7 +195,7 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
     selectionUnavailable: connectionId !== '' && !selectedConnection,
     locked: props.lockedConnectionId !== undefined,
   })
-  // A locked connection that disappeared (disabled in Settings, uninstalled) reads as unavailable, not as a blank pick.
+  // A locked connection that disappeared reads as unavailable, not as a blank pick.
   const triggerLabel = selectedConnection ? modelName : agentTriggerFallbackLabel(setupState)
   const identity = selectedConnection ? connectionIdentity(harnessSettings, selectedConnection) : null
   const triggerTitle = selectedConnection

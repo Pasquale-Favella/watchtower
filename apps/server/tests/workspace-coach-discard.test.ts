@@ -19,7 +19,7 @@ import { WorkspaceHost, type WorkspaceHostStatus } from '../src/workspace/host.j
 const taskId = 'coach-task' as TaskId
 const runId = 'coach-run' as AgentRunId
 
-/** A Coach chat with one active Run; `stop` makes the store see it stopped, as the Run's worker ending does. */
+/** `stop` makes the store see the Run stopped, as the end of its worker does. */
 const coachWorkspace = Effect.gen(function* () {
   let active = true
   const purged: Array<TaskId> = []

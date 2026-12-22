@@ -40,7 +40,7 @@ const argumentsSchema = Schema.Array(argumentSchema)
       return bytes <= MAX_ARGUMENT_BYTES || `Encoded argument list exceeds ${MAX_ARGUMENT_BYTES} bytes.`
     }),
   )
-/** Launch-argument list rules (NUL and credential-looking arguments rejected), shared with Harness Settings. */
+/** Rejects NUL and arguments that look like credentials. */
 export const harnessArgumentsSchema = argumentsSchema
 const secretReferencesSchema = Schema.Array(boundedText(256)).check(Schema.isMaxLength(MAX_SECRET_REFERENCES))
 
@@ -49,7 +49,7 @@ export const acpHarnessConnectionSchema = Schema.Struct({
   driverId: Schema.Literal('acp'),
   command: commandSchema,
   args: argumentsSchema,
-  /** Bundled ACP only; the resolver requires command to match its injected trusted runtime executable. */
+  /** Bundled ACP only: the resolver requires `command` to be its trusted runtime executable. */
   nodeRuntime: Schema.optional(Schema.Literal('electron')),
   secretReferences: Schema.optional(secretReferencesSchema),
 })

@@ -15,14 +15,16 @@ interface CacheEntry {
 }
 
 export interface LatestVersionCache {
-  /** Cached answer, or runs `lookup` (always when `fresh`, unless one is already running). Found answers live 1 h,
-   *  missing ones 1 min. A missing answer falls back to the last version seen, so a known update does not vanish. */
+  /**
+   * `fresh` skips the cached answer but still joins a lookup already running. A missing answer falls back to the last
+   * version seen, so a known update does not vanish.
+   */
   readonly get: <R>(
     key: string,
     lookup: Effect.Effect<string | null, never, R>,
     options?: { readonly fresh?: boolean },
   ) => Effect.Effect<string | null, never, R>
-  /** Forgets cached answers and detaches running lookups. The last version seen stays as the fallback. */
+  /** Detaches running lookups. The last version seen stays as the fallback. */
   readonly invalidate: Effect.Effect<void>
 }
 

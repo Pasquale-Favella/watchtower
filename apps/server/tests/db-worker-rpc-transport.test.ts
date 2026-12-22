@@ -46,7 +46,6 @@ interface Fixture {
   readonly counters: Int32Array
 }
 
-/** A fixture worker owned by the test scope; its release terminates the thread. */
 const makeFixture = (options: { readonly failReady?: boolean; readonly blockCommit?: boolean } = {}) =>
   Effect.acquireRelease(
     Effect.sync((): Fixture => {
@@ -59,7 +58,7 @@ const makeFixture = (options: { readonly failReady?: boolean; readonly blockComm
     ({ worker }) => Effect.promise(() => worker.terminate()),
   )
 
-/** Atomics.waitAsync (ES2024); the test tsconfig targets the ES2023 library. */
+/** Atomics.waitAsync is ES2024; the test tsconfig targets ES2023. */
 const waitAsync = (
   Atomics as typeof Atomics & {
     waitAsync(
@@ -70,7 +69,6 @@ const waitAsync = (
   }
 ).waitAsync
 
-/** Waits until the fixture's counter reads `expected`; the fixture notifies on every change. */
 const awaitCounter = (counter: Int32Array, expected: number) =>
   Effect.promise(async () => {
     for (let current = Atomics.load(counter, 0); current !== expected; current = Atomics.load(counter, 0)) {
@@ -177,7 +175,6 @@ describe('supervisor-owned worker RPC transport', () => {
         yield* awaitExit(fixture.worker)
 
         expect(Exit.isFailure(yield* Fiber.join(pending))).toBe(true)
-        // Closing the failed generation reports nothing more and replays nothing.
         yield* Scope.close(transportScope, Exit.void)
         expect(Atomics.load(fixture.counters, 0)).toBe(1)
         expect(failures).toHaveLength(1)

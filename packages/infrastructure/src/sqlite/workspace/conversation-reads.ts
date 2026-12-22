@@ -59,9 +59,7 @@ const decodeAgentDriverEvent = Schema.decodeEffect(agentDriverEventSchema)
 
 const decodeWorkspaceConversationMessage = Schema.decodeEffect(workspaceConversationMessageSchema)
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
-// They type the columns only; the stored documents are validated after the row, in the same order as before
-// (payload JSON first, then the assembled record), so every failure keeps its message.
+// Rows type the columns only; stored documents are validated afterwards, payload JSON before the assembled record.
 const conversationItemRow = Schema.Struct({
   ...executionEventRow.fields,
   messageId: Schema.NullOr(Schema.String),
@@ -103,7 +101,6 @@ const conversationRow = Schema.Struct({
   taskId: Schema.String,
   payload: Schema.fromJsonString(workspaceConversationReadSchema),
 })
-/** The payload of a `driverEvent` event, as `decodeEventData` reads it. */
 const driverEventPayload = Schema.Struct({
   eventId: recordDriverEventCommandSchema.fields.eventId,
   event: agentDriverEventSchema,
@@ -111,7 +108,6 @@ const driverEventPayload = Schema.Struct({
 const highRow = Schema.Struct({ high: Schema.Number })
 const totalRow = Schema.Struct({ total: Schema.Number })
 
-// Untyped input and records assembled from several columns, each failing with its fixed message.
 const decodePayloadPageOptions = decodeInput(
   workspacePayloadPageOptionsSchema,
   'Workspace payload reference or cursor is invalid',
@@ -142,7 +138,6 @@ const decodeNativeSession = Effect.fnUntraced(function* (row: NativeSessionRow) 
   })
 })
 
-/** Wake messages carry their origin and a bounded summary of the Delegated Task; ordinary messages add nothing. */
 const messageOriginFields = Effect.fnUntraced(function* (row: ConversationItemRow) {
   if (row.messageOrigin === 'chat' && row.messageChatSender != null)
     return {
@@ -162,7 +157,6 @@ const messageOriginFields = Effect.fnUntraced(function* (row: ConversationItemRo
   }
 })
 
-/** One page item: the summarized event and, for a queued Run, the user message that started it. */
 const decodeConversationItem = Effect.fnUntraced(function* (row: ConversationItemRow) {
   const storedEvent = yield* decodeEventRow(row)
   const event = summarize(storedEvent, 'event', String(storedEvent.sequence))
@@ -185,14 +179,13 @@ const decodeConversationItem = Effect.fnUntraced(function* (row: ConversationIte
 export function makeConversationReads(ctx: WorkspaceStoreContext) {
   const { sql, guard } = ctx
 
-  // Queries are built once per store, over its connection.
   const findTask = SqlSchema.findOne({
     Request: Schema.String,
     Result: taskRow,
     execute: taskId => sql`SELECT project_id AS "projectId", payload FROM workspace_task WHERE id = ${taskId}`,
   })
 
-  // A payload reference carries the sequence as text; SQLite compares it with the integer column as before.
+  // A payload reference carries the sequence as text; SQLite compares it with the integer column.
   const findEvent = SqlSchema.findOneOption({
     Request: Schema.Union([Schema.Number, Schema.String]),
     Result: executionEventRow,
@@ -244,7 +237,6 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
     `,
   })
 
-  /** The payload document of a workspace entity, by table. */
   const entityPayload = <A>(
     table: 'workspace_project' | 'workspace_checkout' | 'workspace_task' | 'workspace_conversation',
     schema: Schema.Schema<A>,
@@ -350,7 +342,6 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
       sql`SELECT task_id AS "taskId", payload FROM workspace_conversation WHERE id = ${conversationId}`,
   })
 
-  // An event row whose columns have the wrong type fails like an event that fails its schema.
   const storedEventRow = orInvalidData(storedEventError)
 
   const requireTask = Effect.fnUntraced(function* (taskId: string) {

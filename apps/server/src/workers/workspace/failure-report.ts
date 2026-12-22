@@ -7,25 +7,22 @@ import * as Schema from 'effect/Schema'
 import type * as SchemaIssue from 'effect/SchemaIssue'
 
 /**
- * Why the workspace worker answered a request with a generic error. The wire error stays fixed and carries no cause,
- * so the worker reports the cause here, once, for the Operational log. Every field is fixed vocabulary, an error class
- * name, or a schema path built from field names: never a value, SQL text or user text.
+ * The wire error carries no cause, so the worker reports it here for the log. Fixed vocabulary,
+ * error class names and schema paths only: never a value, SQL or user text.
  */
 export interface WorkspaceWorkerFailure {
-  /** The RPC tag of the request. */
   readonly op: string
   readonly kind: 'response-encode' | 'response-limit' | 'store-error' | 'defect'
-  /** The store error code, or the error class of an unknown failure. */
+  /** The store error code, or the class of an unknown failure. */
   readonly code: string
   /** The class of the underlying cause, the schema issue at its leaf, or the SQLite result name. */
   readonly label?: string | undefined
-  /** The schema path of a schema issue. */
+  /** The path of a schema issue. */
   readonly location?: string | undefined
-  /** The response size in bytes, for a response over the limit. */
+  /** Response size in bytes, for a response over the limit. */
   readonly count?: number | undefined
 }
 
-/** The channel a workspace worker reports its failures on. The main process listens to it and logs each one. */
 export const WORKSPACE_WORKER_FAILURE_CHANNEL = 'watchtower:workspace-worker-failure'
 
 const failureKinds = ['response-encode', 'response-limit', 'store-error', 'defect'] as const
@@ -45,7 +42,7 @@ const SAFE_KEY = /^[A-Za-z_$][\w$-]{0,63}$/
 const pathPart = (part: PropertyKey): string =>
   typeof part === 'number' ? `[${part}]` : typeof part === 'string' && SAFE_KEY.test(part) ? part : '[key]'
 
-/** The first leaf of an issue and the path to it. Only the leaf's tag is kept: its message can quote the input. */
+/** Only the leaf's tag is kept: its message can quote the input. */
 function firstLeaf(
   issue: SchemaIssue.Issue,
   path: ReadonlyArray<PropertyKey> = [],
@@ -66,7 +63,7 @@ function firstLeaf(
   }
 }
 
-/** The SQLite result name ('database is locked', ...) of a native error somewhere in a cause chain. */
+/** Such as 'database is locked'. */
 function sqliteResult(value: unknown, depth = 0): string | undefined {
   if (depth > 4 || value === null || typeof value !== 'object') return undefined
   const errstr = (value as { readonly errstr?: unknown }).errstr
@@ -74,7 +71,7 @@ function sqliteResult(value: unknown, depth = 0): string | undefined {
   return sqliteResult((value as { readonly cause?: unknown }).cause, depth + 1)
 }
 
-/** Describes a cause with fixed vocabulary only. */
+/** Fixed vocabulary only. */
 export function describeWorkspaceFailureCause(
   cause: unknown,
 ): Pick<WorkspaceWorkerFailure, 'code' | 'label' | 'location'> {
@@ -95,8 +92,8 @@ export function describeWorkspaceFailureCause(
 }
 
 /**
- * Reports a failure from the worker thread. Never throws: a report that cannot be sent is dropped. A channel kept open
- * would hold the worker's event loop, so each report opens and closes its own.
+ * Never throws. An open channel would hold the worker's event loop, so each report opens and closes
+ * its own.
  */
 export function reportWorkspaceWorkerFailure(failure: WorkspaceWorkerFailure): void {
   try {
@@ -125,12 +122,9 @@ const logFailure = (failure: WorkspaceWorkerFailure) =>
     }),
   )
 
-/**
- * Logs every failure a workspace worker of this process reports, through the loggers of the scope that listens. The
- * channel is unreferenced, so it never keeps the process alive, and it closes with the scope.
- */
+/** The channel is unreferenced, so it never keeps the process alive. */
 export const listenForWorkspaceWorkerFailures = Effect.gen(function* () {
-  // A burst beyond this many unlogged reports drops the newest: the log needs the first cause, not every repeat.
+  // Drops the newest beyond this: the log needs the first cause, not every repeat.
   const reports = yield* Queue.dropping<WorkspaceWorkerFailure>(64)
   const channel = yield* Effect.acquireRelease(
     Effect.sync(() => new BroadcastChannel(WORKSPACE_WORKER_FAILURE_CHANNEL)),

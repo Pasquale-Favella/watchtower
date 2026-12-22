@@ -29,7 +29,7 @@ import {
   startRunCommand,
 } from '@/renderer/features/workspace/composer/composer-view.js'
 
-// The view model reads RPC results; the fixtures carry only the fields it uses.
+// Fixtures carry only the fields the view model uses.
 const fixture = <T>(value: unknown): T => value as T
 
 const taskId = taskIdSchema.make('task-1')

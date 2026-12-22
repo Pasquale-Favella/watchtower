@@ -95,7 +95,6 @@ export type EngineOverrides =
 export type EngineSqlLayer = Layer.Layer<Sqlite.SqliteClient.SqliteClient | SqlClient.SqlClient, SqlError>
 export type EngineRuntime = ManagedRuntime.ManagedRuntime<EngineServices, SqlError>
 
-/** Worker root owns one SQL client and composes every ledger port over it. */
 export function makeEngineLive<Overrides extends EngineOverrides = never>(
   dbPath: string,
   sink?: OperationalLogSink,
@@ -107,13 +106,10 @@ export function makeEngineLive<Overrides extends EngineOverrides = never>(
   const liveFetch = HttpFetch.layer.pipe(Layer.provide(FetchHttpClient.layer))
   const platform = overrides ? Layer.merge(NodePlatformLive, overrides) : NodePlatformLive
   const commandRunner = CommandRunnerLive.pipe(Layer.provide(platform))
-  // Put the merged platform/override layer after defaults so its services win
-  // collisions. CommandRunner captures this same layer; the other adapters
-  // receive the completed capability graph below.
+  // Overrides are merged after the defaults so their services win collisions.
   const log = sink ? OperationalLog.layerWithSink(sink, 'worker') : OperationalLog.layer
-  // Paths are the record main's AppConfig resolved (handed to the worker in workerData); a caller without one (a test
-  // or script opening the engine directly) reads them from this process's environment. Secrets and feature switches
-  // are read from this isolate's own environment, so credentials never cross the worker boundary.
+  // Paths come from main through workerData. Secrets and feature switches are read from this isolate's own
+  // environment, so credentials never cross the worker boundary.
   const config =
     appPaths === undefined
       ? Layer.unwrap(Effect.map(readProcessAppPathsEffect(defaultCacheDir()), AppConfig.layerWithPaths))
@@ -150,9 +146,7 @@ export function makeEngineRuntime(
 }
 
 /**
- * Initializes the worker's one SQL client before the worker can publish ready.
- * Failed boot disposes that runtime and preserves the initialization failure; a ledger file that is not a readable
- * SQLite database fails as `DamagedDatabase` instead.
+ * Opens the SQL client before the worker can publish ready. An unreadable ledger file fails as `DamagedDatabase`.
  */
 export function openEngineRuntime<Overrides extends EngineOverrides = never>(
   dbPath: string,
@@ -161,7 +155,7 @@ export function openEngineRuntime<Overrides extends EngineOverrides = never>(
   options: {
     readonly sqliteLayer?: EngineSqlLayer
     readonly makeRuntime?: typeof makeEngineRuntime
-    /** The path record main resolved; without one the engine reads this process's environment. */
+    /** Without it the engine reads this process's environment. */
     readonly appPaths?: AppPaths
   } = {},
 ): EngineRuntime {

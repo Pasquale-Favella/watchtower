@@ -10,14 +10,13 @@ import {
   workspaceNavigationStateSchema,
 } from './workspace-navigation.js'
 
-/** The window's Workspace selection, read from storage on first use and saved on every change. */
+/** Read from storage on first use and saved on every change. */
 export const workspaceNavigationAtom = persistedAtom(
   WORKSPACE_NAVIGATION_STORAGE_KEY,
   workspaceNavigationStateSchema,
   defaultWorkspaceNavigationState,
 )
 
-/** Applies a partial navigation update; the persisted atom saves it. */
 export const updateWorkspaceNavigationAtom = Atom.writable(
   get => get(workspaceNavigationAtom),
   (context, update: Partial<WorkspaceNavigationState>) => {

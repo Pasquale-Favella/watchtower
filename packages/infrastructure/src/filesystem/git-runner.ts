@@ -16,7 +16,6 @@ export interface GitResult {
   readonly stdout: string
 }
 
-/** Bounded Git runner. Output is capped, the call times out, and ambient Git overrides never redirect it. */
 export function makeGitRunner(runner: CommandRunner['Service']) {
   const runGit = Effect.fn('Git.run')(function* (cwd: string, args: readonly string[]) {
     const operation = Effect.scoped(

@@ -21,7 +21,7 @@ import { boundedPatch, clip, decodeForgeJson, forgeFailure, runForgeCommand } fr
 const API_VERSION = '7.1'
 /** Policy evaluations are only published as a preview resource. */
 const POLICY_API_VERSION = '7.1-preview.1'
-/** The resource the Azure CLI issues Azure DevOps access tokens for. */
+/** The fixed resource ID the Azure CLI issues Azure DevOps access tokens for. */
 const AZURE_DEVOPS_RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798'
 const CLI_TOKEN_TTL = Duration.minutes(5)
 const LIST_LIMIT = 100
@@ -141,7 +141,7 @@ const createdSchema = Schema.Struct({ pullRequestId: Schema.Number })
 type Request = Omit<ForgeHttpRequest, 'authorization'>
 type Unavailable = { readonly available: false; readonly patch: ''; readonly truncated: boolean }
 
-/** The organization, project and repository of `target.repository` (`organization/project/_git/repository`). */
+/** `organization/project/_git/repository` */
 export function azureRepositoryLocation(repository: string) {
   const [organization, project, marker, name, ...rest] = repository.split('/')
   if (!organization || !project || marker !== '_git' || !name || rest.length > 0) return null
@@ -163,7 +163,7 @@ function pullRequestState(status: string | null | undefined): WorkspacePullReque
   return normalized === 'completed' ? 'merged' : normalized === 'abandoned' ? 'closed' : 'open'
 }
 
-/** Azure votes: 10 approved, 5 approved with suggestions, 0 none, -5 waiting for the author, -10 rejected. */
+/** 10 approved, 5 approved with suggestions, 0 none, -5 waiting for the author, -10 rejected. */
 function voteState(vote: number): string {
   if (vote >= 10) return 'APPROVED'
   if (vote > 0) return 'APPROVED_WITH_SUGGESTIONS'
@@ -179,7 +179,7 @@ function reviewDecision(pullRequest: AzurePullRequest): string {
   return votes.length > 0 ? 'REVIEW_REQUIRED' : ''
 }
 
-/** Thread statuses by name or number: 2 fixed, 3 won't fix, 4 closed, 5 by design. */
+/** Azure reports a status by name or by number: 2 fixed, 3 won't fix, 4 closed, 5 by design. */
 const RESOLVED_THREAD = new Set(['fixed', 'wontfix', 'closed', 'bydesign', '2', '3', '4', '5'])
 const isSystemComment = (comment: AzureComment) =>
   String(comment.commentType ?? 'text').toLowerCase() === 'system' || comment.commentType === 3
@@ -210,8 +210,7 @@ function mergeStateStatus(pullRequest: AzurePullRequest, decision: string): stri
   return mergeStatus === 'succeeded' ? 'CLEAN' : 'UNKNOWN'
 }
 
-// Azure has no patch API, so one file's patch is computed here from its two revisions.
-
+// Azure has no patch API, so a file's patch is computed from its two revisions.
 interface Edit {
   readonly kind: ' ' | '-' | '+'
   readonly text: string
@@ -224,7 +223,7 @@ const contentLines = (contents: string) => {
   return lines
 }
 
-/** Myers' shortest line edit script, or null when the two sides differ by more than `maxEdits` lines. */
+/** Myers' shortest edit script, or null when the sides differ by more than `maxEdits` lines. */
 export function lineEdits(before: readonly string[], after: readonly string[], maxEdits: number): Edit[] | null {
   let prefix = 0
   while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix += 1
@@ -243,7 +242,7 @@ export function lineEdits(before: readonly string[], after: readonly string[], m
   const offset = limit + 1
   const v = new Int32Array(2 * limit + 3)
   const reach = (k: number) => v[offset + k] ?? 0
-  // The furthest point on each diagonal after every round, kept only for the diagonals that round could reach.
+  // Only the diagonals each round could reach are kept.
   const trace: Int32Array[] = []
   let distance = -1
   for (let d = 0; d <= limit && distance < 0; d += 1) {
@@ -291,7 +290,6 @@ export function lineEdits(before: readonly string[], after: readonly string[], m
 
 const hunkRange = (start: number, count: number) => (count === 0 ? `${start - 1},0` : `${start},${count}`)
 
-/** Unified diff hunks with `context` unchanged lines around each change; nearby changes share a hunk. */
 export function unifiedHunks(edits: readonly Edit[], context = DIFF_CONTEXT): string[] {
   const changed = edits.flatMap((edit, index) => (edit.kind === ' ' ? [] : [index]))
   const hunks: string[] = []
@@ -326,8 +324,8 @@ export function unifiedHunks(edits: readonly Edit[], context = DIFF_CONTEXT): st
 }
 
 /**
- * Azure DevOps Services pull requests over its REST API. A personal access token saved in Settings wins over
- * AZURE_DEVOPS_EXT_PAT; without either, the Azure CLI login supplies a short-lived access token.
+ * A token saved in Settings wins over AZURE_DEVOPS_EXT_PAT; without either, the Azure CLI login supplies a
+ * short-lived one.
  */
 export const makeAzureDevOpsAdapter = Effect.gen(function* () {
   const context = yield* Effect.context<ForgeServices>()
@@ -347,7 +345,6 @@ export const makeAzureDevOpsAdapter = Effect.gen(function* () {
         Effect.flatMap(output =>
           output.trim() ? Effect.succeed(Redacted.make(output.trim())) : Effect.fail(forgeFailure('unauthenticated')),
         ),
-        // No Azure CLI on PATH means no credentials reach Azure DevOps.
         Effect.mapError(error => (error.code === 'timeout' ? error : forgeFailure('unauthenticated'))),
       ),
     { capacity: 1, timeToLive: exit => (Exit.isSuccess(exit) ? CLI_TOKEN_TTL : Duration.zero) },
@@ -377,7 +374,7 @@ export const makeAzureDevOpsAdapter = Effect.gen(function* () {
   const withVersion = (url: string, version = API_VERSION) =>
     `${url}${url.includes('?') ? '&' : '?'}api-version=${version}`
 
-  /** One authorized call. Azure answers a rejected token with a 203 sign-in page instead of a 401. */
+  /** Azure answers a rejected token with a 203 sign-in page instead of a 401. */
   const call = Effect.fnUntraced(function* (target: ForgeTarget, request: Request) {
     const response = yield* forgeHttp({ ...request, authorization: yield* authorization(target) })
     if (response.status === 203) return yield* forgeFailure('unauthenticated')
@@ -432,7 +429,6 @@ export const makeAzureDevOpsAdapter = Effect.gen(function* () {
       Effect.map(threads => threads.value.filter(thread => !thread.isDeleted)),
     )
 
-  /** The files an iteration changed against the merge base, each with the path it had before a rename. */
   const changes = Effect.fnUntraced(function* (target: ForgeTarget, number: number, iteration: number) {
     const files: { path: string; originalPath: string; changeType: string }[] = []
     let skip = 0
@@ -622,7 +618,8 @@ export const makeAzureDevOpsAdapter = Effect.gen(function* () {
         const name = [status.context?.genre, status.context?.name].filter(Boolean).join('/')
         if (name) latest.set(name, status)
       }
-      // Build validation policies are where most pipelines report; a project without access to them still shows statuses.
+      // Most pipelines report through build validation policies; a project without access to them still shows
+      // statuses.
       const policies = yield* policyChecks(target, number).pipe(
         Effect.catch(error => (error.code === 'unauthenticated' ? Effect.fail(error) : Effect.succeed([]))),
       )
@@ -785,7 +782,7 @@ export const makeAzureDevOpsAdapter = Effect.gen(function* () {
     update: Effect.fn('AzureDevOpsPullRequests.update')(function* (target, request) {
       const path = `/pullrequests/${request.number}`
       const removeReviewers = request.removeReviewers ?? []
-      // Every reviewer is resolved before anything changes, so an unknown name changes nothing.
+      // Resolve every reviewer before changing anything, so an unknown name changes nothing.
       const current = removeReviewers.length > 0 ? yield* pullRequest(target, request.number) : null
       const removals = yield* Effect.forEach(removeReviewers, name => {
         const wanted = name.toLowerCase()

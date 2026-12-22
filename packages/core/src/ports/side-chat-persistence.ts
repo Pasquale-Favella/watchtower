@@ -2,7 +2,6 @@ import type { SideChatError, SideChatRecord } from '@watchtower/shared/schemas/w
 import * as Context from 'effect/Context'
 import type * as Effect from 'effect/Effect'
 
-/** Durable side chat records, keyed by side chat id. */
 export class SideChatPersistence extends Context.Service<
   SideChatPersistence,
   {

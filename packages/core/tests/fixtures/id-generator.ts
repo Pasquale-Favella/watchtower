@@ -3,10 +3,7 @@ import * as Layer from 'effect/Layer'
 
 import { IdGenerator } from '../../src/ports/id-generator.js'
 
-/**
- * Deterministic identifiers: UUIDs and hex values count up from zero, and a derived key is the seed's characters
- * folded into 24 hex digits, so equal seeds give equal keys. Not collision-resistant; for tests only.
- */
+/** Deterministic ids; equal seeds give equal keys. Not collision-resistant. */
 export const IdGeneratorTest = (): Layer.Layer<IdGenerator> => {
   let counter = 0
   const next = () => (counter += 1)

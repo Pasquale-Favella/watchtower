@@ -9,7 +9,6 @@ const MONOGRAM_COLORS = [
   'text-fuchsia-600 dark:text-fuchsia-400',
 ] as const
 
-/** One or two letters from the Project name: the initials of its first two words, else its first character. */
 export function projectMonogram(name: string): string {
   const words = name
     .trim()
@@ -20,7 +19,7 @@ export function projectMonogram(name: string): string {
   return (words[0].charAt(0) + words[1].charAt(0)).toLocaleUpperCase()
 }
 
-/** A stable tint per Project, so the same Project reads the same in every row. */
+/** Stable, so the same Project reads the same in every row. */
 export function projectMonogramColor(seed: string): string {
   let hash = 0
   for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) | 0

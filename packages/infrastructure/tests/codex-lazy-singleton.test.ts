@@ -17,17 +17,10 @@ async function probeRoots(
   return Effect.runPromise(provider.probeRootsEffect().pipe(Effect.provide(config)))
 }
 
-// The `codex` module singleton resolves its dir LAZILY, like every other seam
-// (`opencode`, `crush`, `claude`): `probeRootsEffect()` reads `AppConfig.paths`
-// each time it runs, so the record of the Effect's own `AppConfig` is honoured.
-// That is the whole point — the provider registry (`providers/index.ts`)
-// imports the singleton, and module bodies evaluate BEFORE any composition root
-// builds its `AppConfig`, so a module-root `createCodexProvider(undefined, paths)`
-// would freeze a record the root never chose. No case writes `process.env`.
+// The provider registry imports the singleton before any composition root builds its `AppConfig`, so the paths must
+// be read when the Effect runs, never at import.
 describe('codex singleton (lazy AppPaths resolution)', () => {
   it('honours the AppConfig its Effect runs under, not one fixed at import', async () => {
-    // What the ambient AppConfig reports: the `process.env` value used
-    // verbatim, else the homedir default. Read-only, never written.
     const ambient = process.env['CODEX_HOME'] ?? join(homedir(), '.codex')
     const before = await probeRoots(codex)
     expect(before[0]?.path).toBe(join(ambient, 'sessions'))
@@ -47,9 +40,7 @@ describe('codex singleton (lazy AppPaths resolution)', () => {
   })
 
   it('uses a defined-empty home verbatim (?? parity, never the homedir default)', async () => {
-    // `codexHome` is a RESOLVED record field, so `''` is a real value here:
-    // the seam's `??` must keep it, exactly as it keeps a defined-empty
-    // `process.env['CODEX_HOME']`.
+    // `''` is a resolved value here, so the seam must keep it.
     const roots = await probeRoots(codex, appConfigWithPaths({ codexHome: '' }))
     expect(roots[0]?.path).toBe(join('', 'sessions'))
     expect(roots[1]?.path).toBe(join('', 'archived_sessions'))

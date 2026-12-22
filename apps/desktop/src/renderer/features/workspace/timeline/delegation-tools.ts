@@ -2,7 +2,7 @@ import type { ToolBlock } from './work-log.js'
 
 const delegationToolPattern = /^(?:(?:mcp__)?watchtower-orchestrator(?:__|\s*[:/]\s*))?(delegation|chat)_([a-z]+)$/i
 
-/** The verb of an orchestration tool: `start` for delegation_start, `chat-send` for chat_send. */
+/** `start` for delegation_start, `chat-send` for chat_send. */
 export function delegationToolVerb(name: string): string | undefined {
   const match = delegationToolPattern.exec(name.trim())
   const verb = match?.[2]?.toLowerCase()

@@ -28,33 +28,12 @@ import {
 import { openWorkerRpcTransport } from './rpc-transport.js'
 
 /**
- * Main-side handle to the db-worker thread (ADR 0023). `rpc` exposes one typed
- * method per worker operation; `call` is its Promise form, and `callRead` is a
- * cancellable read for the ledger MCP query adapter. Every form is one typed
- * `DbWorkerCall` before any supervision applies; typed failures retain their
- * safe codes. Ordered worker events arrive on `onEvent` before related replies
- * settle.
- *
- * Each worker incarnation is one generation of a `SupervisedRpcWorker`, which
- * owns the respawn backoff, admission to the transport and the forced
- * replacement behind scan-abort recovery. The client lives in a scope:
- * `DbWorkerClient.make` ties it to its owner's scope (the `LedgerWorker`
- * service), whose closing shuts it down.
- *
- * Robustness policy:
- * - Boot handshake: `ready` resolves once the worker owns the ledger. A boot
- *   failure (e.g. an unopenable DB) rejects it and is NEVER
- *   respawned — respawning a worker that cannot init is a hot loop.
- * - Crash policy: a worker that exits AFTER becoming ready is recreated
- *   (fresh ledger connection — WAL-safe) after the capped, jittered backoff
- *   while in-flight requests reject. Requests sent before the replacement is
- *   ready wait for it (under admission); they fail if the respawn gives up or
- *   the client shuts down. No silent replay: writes must never run twice.
- * - Read coalescing: an identical pure-read tag+payload already in flight
- *   shares one execution (double-mounts, tick+mount races). Writes always execute.
+ * A worker that fails to boot is never respawned: that would be a hot loop. One that exits after
+ * becoming ready is replaced with backoff; its in-flight requests reject and are never replayed,
+ * because writes must not run twice, while later ones wait for the replacement. Identical reads in
+ * flight share one execution (ADR 0023).
  */
-/** The sliver of `node:worker_threads.Worker` the client drives — structural
- * so tests can inject a fake port instead of spawning a real thread. */
+/** Structural, so tests can inject a fake port. */
 export interface DbWorkerPort {
   postMessage(message: unknown): void
   on(event: string, listener: (...args: unknown[]) => void): unknown
@@ -63,9 +42,7 @@ export interface DbWorkerPort {
 
 export type DbWorkerFactory = (scriptPath: string, workerData: DbWorkerData) => DbWorkerPort
 
-/** The typed transport of one open generation. */
 export interface DbWorkerTransport {
-  /** Send one typed call; the result was decoded with the success codec of its tag. */
   readonly request: (call: DbWorkerCall) => Effect.Effect<unknown, unknown>
 }
 
@@ -74,18 +51,18 @@ export interface DbWorkerTransportCallbacks {
   readonly onFailure: (error: Error) => void
 }
 
-/** Opens the typed transport over one native worker inside the generation
- * scope and succeeds once the worker owns the ledger. Closing the scope closes
- * the transport; the native worker stays the client's to terminate. */
+/**
+ * Succeeds once the worker owns the ledger. Closing the scope closes the transport only: the client
+ * terminates the native worker.
+ */
 export type DbWorkerTransportFactory = (
   worker: DbWorkerPort,
   callbacks: DbWorkerTransportCallbacks,
 ) => Effect.Effect<DbWorkerTransport, Error, Scope.Scope>
 
 export interface DbWorkerClientOptions {
-  /** Services the client's fibers run with (the Clock in tests); empty by default. */
+  /** Services for the client's fibers, such as a test Clock. */
   readonly services?: Context.Context<never>
-  /** The attempt-N crash-respawn delay; defaults to the capped, jittered exponential. */
   readonly respawnDelay?: (attempt: number) => Effect.Effect<Duration.Duration>
 }
 
@@ -97,8 +74,8 @@ const defaultFactory: DbWorkerFactory = (scriptPath, workerData) => {
   const worker = new Worker(scriptPath, { workerData })
   const terminate = worker.terminate.bind(worker)
   let termination: Promise<number> | undefined
-  // Both the supervisor deadline and the official adapter finalizer reach this
-  // same native termination, including after a protocol failure.
+  // Terminates once: the supervisor deadline and the adapter finalizer both reach this, also after
+  // a protocol failure.
   worker.terminate = () => (termination ??= terminate())
   return worker
 }
@@ -107,7 +84,6 @@ const defaultTransportFactory: DbWorkerTransportFactory = (worker, callbacks) =>
   Effect.gen(function* () {
     if (!(worker instanceof Worker))
       return yield* Effect.fail(new Error('The worker RPC transport requires a native Worker.'))
-    // The transport lives in the generation scope, which closes it.
     const transport = yield* openWorkerRpcTransport(worker, {
       onEvent: event => {
         if (event.event !== 'worker:events-ready') callbacks.onEvent(event)
@@ -118,7 +94,6 @@ const defaultTransportFactory: DbWorkerTransportFactory = (worker, callbacks) =>
     return { request: call => sendWorkerCall(transport.client, call) } satisfies DbWorkerTransport
   })
 
-/** Crash-respawn backoff policy, shared with every supervised worker. */
 export {
   nextRespawnAttempt,
   RESPAWN_BACKOFF_BASE_MS,
@@ -128,16 +103,14 @@ export {
   respawnBackoffSchedule,
 } from '@watchtower/infrastructure/runtime/supervised-rpc-worker'
 
-/** A scan abort normally waits for the worker's real parser/callback drain.
- * If that never arrives, kill the owning thread under the same bound as
- * graceful shutdown; only then may its replacement receive requests. */
+/**
+ * Past this, the worker thread is killed and replaced: no request may reach a replacement while the
+ * old worker can still write.
+ */
 export const SCAN_ABORT_DRAIN_TIMEOUT_MS = 2_000
-/** Bounds distinct ordinary logical requests, including requests awaiting recovery. */
 export const DB_WORKER_REQUEST_CAPACITY = WORKER_REQUEST_CAPACITY
-/** Transport slots beyond ordinary requests for the cooperative abort and the
- * graceful shutdown, so neither waits behind a full request window. */
+/** Extra slots so the abort and the shutdown never wait behind a full request window. */
 const CONTROL_REQUEST_SLOTS = 2
-/** Bounds the supervisor's drain once every caller was released by shutdown. */
 const SUPERVISOR_DRAIN_TIMEOUT_MS = 2_000
 
 const SHUTDOWN_CALL: DbWorkerCall<'worker:shutdown'> = { tag: 'worker:shutdown', payload: undefined }
@@ -145,25 +118,22 @@ const SCAN_ABORT_CALL: DbWorkerCall<'scan:abort'> = { tag: 'scan:abort', payload
 
 const shutDown = (): Error => new Error('data worker shut down')
 
-/** The supervisor's refusal of a call (no generation can serve it). The
- * client reports the failure that made the worker unavailable instead. */
+/** Refused by the supervisor; callers get the failure that made the worker unavailable instead. */
 class DbWorkerUnavailable {
   readonly _tag = 'DbWorkerUnavailable'
 }
 
-/** One worker incarnation, as the supervisor's client. */
 interface DbWorkerGeneration {
-  /** Send one call; it loses to this generation's failure. */
+  /** Fails when this generation fails. */
   readonly request: (call: DbWorkerCall) => Effect.Effect<unknown, unknown>
-  /** Native termination, started once and shared by every caller. */
+  /** Started once and shared by every caller. */
   readonly terminate: Effect.Effect<void, Error>
-  /** Ignore this generation's events from now on (forced retirement started). */
+  /** Ignores this generation's events from now on. */
   readonly retire: () => void
-  /** Fail this generation; the first failure wins and in-flight requests fail with it. */
+  /** The first failure wins; in-flight requests fail with it. */
   readonly fail: (error: Error) => void
 }
 
-/** One shared cooperative abort request and the generation it was sent to. */
 interface AbortFlight {
   readonly fiber: Fiber.Fiber<unknown, unknown>
   readonly generation: DbWorkerGeneration
@@ -173,10 +143,8 @@ type DbWorkerSupervisor = SupervisedRpcWorkerHandle<DbWorkerGeneration, never, D
 
 export class DbWorkerClient {
   private readonly run: <A, E>(effect: Effect.Effect<A, E>, options?: Effect.RunOptions) => Promise<A>
-  /** Owns the supervisor and every generation; closed by shutdown. */
   private readonly scope: Scope.Closeable = Scope.makeUnsafe()
   private readonly supervisor = Deferred.makeUnsafe<DbWorkerSupervisor, Error>()
-  /** Completes when shutdown releases every caller still waiting on the worker. */
   private readonly released = Deferred.makeUnsafe<undefined>()
   private readonly boot: Fiber.Fiber<unknown, unknown>
   private stopping = false
@@ -184,21 +152,19 @@ export class DbWorkerClient {
   private inflightReads = new Map<string, Promise<unknown>>()
   private admittedRequests = 0
   private abortFlight: AbortFlight | null = null
-  /** The scan-abort recovery in progress, or the failed one that keeps the client closed. */
+  /** A failed recovery stays here and keeps the client closed. */
   private recovery: Deferred.Deferred<undefined, unknown> | null = null
-  /** The failure that made the worker unavailable, reported to refused calls. */
+  /** Reported to refused calls. */
   private lastFailure: Error | null = null
-  /** Advances when a broadcast means an in-flight read may have gone stale. */
+  /** Advances when a broadcast means an in-flight read may be stale. */
   private dataRevision = 0
   private eventListeners = new Set<(event: DbWorkerEvent) => void>()
   private replacementListeners = new Set<() => void>()
   /** Resolves when the worker owns the ledger; rejects on boot failure. */
   readonly ready: Promise<void>
-  /** Typed operations of the worker group, supervised by this client. */
   readonly rpc: DbWorkerRpc = makeDbWorkerRpc(call => this.dispatch(call))
 
-  /** A client that owns its own lifetime until `shutdown`; `DbWorkerClient.make`
-   * ties it to a scope instead. */
+  /** Owns its own lifetime until `shutdown`; `DbWorkerClient.make` ties it to a scope instead. */
   constructor(
     private readonly init: DbWorkerData,
     private readonly scriptPath: string,
@@ -229,14 +195,11 @@ export class DbWorkerClient {
       ),
     )
     this.ready = this.run(Effect.asVoid(Deferred.await(this.supervisor)))
-    // The constructor never awaits `ready` itself — mark it handled so a
-    // boot failure the app surfaces elsewhere is not ALSO an unhandled
-    // rejection. External `await client.ready` still observes the outcome.
+    // Avoids an unhandled rejection: `await client.ready` still sees the boot failure.
     this.ready.catch(() => {})
   }
 
-  /** A client owned by the current scope: closing the scope shuts it down. Its
-   * fibers (respawn backoff, recovery) run with the caller's services. */
+  /** Its fibers run with the caller's services. */
   static make(
     init: DbWorkerData,
     scriptPath: string,
@@ -260,8 +223,7 @@ export class DbWorkerClient {
     )
   }
 
-  /** One generation: the native thread, its transport and the ready handshake.
-   * The scope's finalizers close the transport, then terminate the thread. */
+  /** The scope's finalizers close the transport, then terminate the thread. */
   private openGeneration(): Effect.Effect<SupervisedGeneration<DbWorkerGeneration>, Error, Scope.Scope> {
     return Effect.gen({ self: this }, function* () {
       const worker = yield* Effect.try({ try: () => this.spawnWorker(this.scriptPath, this.init), catch: toError })
@@ -279,14 +241,13 @@ export class DbWorkerClient {
           new Error(
             ready
               ? `data worker exited unexpectedly (code ${String(raw)})`
-              : // Never lived (bad DB path, corrupt store, …): the boot error.
+              : // Never became ready: report the boot error.
                 `data worker failed to start (exit ${String(raw)})`,
           ),
         )
       })
       let termination: Promise<void> | undefined
-      // Worker.terminate() resolves only after the isolate has exited, which
-      // is the hard no-more-writes boundary.
+      // terminate() resolves only after the isolate has exited, so no write can happen after it.
       const terminate = Effect.tryPromise({
         try: () =>
           (termination ??= Promise.resolve()
@@ -294,7 +255,7 @@ export class DbWorkerClient {
             .then(() => undefined)),
         catch: toError,
       })
-      // Runs after the transport closed: a worker that already exited (graceful close) is not terminated.
+      // Runs after the transport closed; a worker that already exited is not terminated.
       yield* Effect.addFinalizer(() => (exited ? Effect.void : Effect.ignore(terminate)))
       const transport = yield* this.makeTransport(worker, {
         onEvent: event => {
@@ -330,8 +291,6 @@ export class DbWorkerClient {
     for (const listener of this.replacementListeners) listener()
   }
 
-  /** Send one call through the supervisor. A refusal reports the failure that
-   * made the worker unavailable; shutdown releases every waiting caller. */
   private send(call: DbWorkerCall, beforeDispatch?: () => void): Effect.Effect<unknown, unknown> {
     const control = call.tag === 'worker:shutdown'
     // Graceful shutdown never waits for a respawn: a crashed worker has nothing to close.
@@ -341,10 +300,10 @@ export class DbWorkerClient {
     })
   }
 
-  /** Run `use` on the live generation through the supervisor; after a crash
-   * it waits for the respawned generation unless `whileRespawning` refuses.
-   * Only a control operation (graceful shutdown, abort) may still run once
-   * shutdown began. */
+  /**
+   * After a crash this waits for the respawn unless `whileRespawning` refuses. Once shutdown began,
+   * only a `control` operation may run.
+   */
   private withGeneration<A>(
     control: boolean,
     whileRespawning: 'queue' | 'refuse',
@@ -393,15 +352,14 @@ export class DbWorkerClient {
     return request
   }
 
-  /** Repeat a read if a mutation broadcast overtook its worker response. */
+  /** Repeats a read when a mutation broadcast overtook its response. */
   private stableRead(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
     return Effect.gen({ self: this }, function* () {
       while (true) {
         if (this.stopping) return yield* Effect.fail(shutDown())
         let requestedRevision = 0
         const value = yield* this.send(call, () => {
-          // Recovery may replace the ledger owner before this read is dispatched.
-          // Only changes after dispatch can make its response stale.
+          // Taken at dispatch: only later changes can make this response stale.
           requestedRevision = this.dataRevision
         })
         if (requestedRevision === this.dataRevision) return value
@@ -409,7 +367,7 @@ export class DbWorkerClient {
     })
   }
 
-  /** A cancellable read has its own flight, so aborting it leaves other callers' reads intact. */
+  /** Has its own flight, so aborting it leaves other callers' reads intact. */
   callRead<Tag extends DbWorkerTag>(call: DbWorkerCall<Tag>, signal: AbortSignal): Promise<DbWorkerResult<Tag>> {
     if (readFlightKey(call as DbWorkerCall) === null)
       return Promise.reject(new Error('operation is not a database worker read'))
@@ -419,9 +377,7 @@ export class DbWorkerClient {
     >
   }
 
-  /** Invoke one typed worker operation. Identical pure reads (same tag and
-   * payload) share one flight; if a mutation overtakes its response, that
-   * flight re-reads before resolving. */
+  /** Identical pure reads share one flight. */
   call<Tag extends DbWorkerTag>(call: DbWorkerCall<Tag>): Promise<DbWorkerResult<Tag>> {
     // The transport decoded the result with the success codec of this tag.
     return this.dispatch(call as DbWorkerCall) as Promise<DbWorkerResult<Tag>>
@@ -451,11 +407,10 @@ export class DbWorkerClient {
     return flight
   }
 
-  /** Await the worker's cooperative abort. A deadline never abandons a live
-   * worker in place: expiry tears down that worker's entire isolate, waits for
-   * actual termination, and only then admits the replacement. Production
-   * enters it through a `scan:abort` call; the Effect form keeps both
-   * deadlines on the caller's Clock. */
+  /**
+   * On expiry the whole worker is terminated and only then replaced; a live worker is never
+   * abandoned.
+   */
   scanAbortEffect(
     timeoutMs = SCAN_ABORT_DRAIN_TIMEOUT_MS,
     replacementTimeoutMs = SCAN_ABORT_DRAIN_TIMEOUT_MS,
@@ -467,7 +422,7 @@ export class DbWorkerClient {
       const started = this.abortFlight
         ? Option.some(this.abortFlight)
         : yield* this.startAbortFlight().pipe(Effect.timeoutOption(deadline))
-      // No generation served the abort in time (a respawn still booting): nothing live to recover.
+      // No generation served the abort in time: there is nothing live to recover.
       if (Option.isNone(started)) return yield* Effect.fail(new Error('scan abort drain timed out'))
       const flight = started.value
       const response = yield* Fiber.join(flight.fiber).pipe(Effect.timeoutOption(deadline))
@@ -477,10 +432,10 @@ export class DbWorkerClient {
     })
   }
 
-  /** Concurrent aborts share one cooperative abort request. */
+  /** Concurrent aborts share one request. */
   private startAbortFlight(): Effect.Effect<AbortFlight, unknown> {
     return Effect.gen({ self: this }, function* () {
-      // The abort goes to the generation live now, which recovery then retires.
+      // Goes to the generation live now, which recovery then retires.
       const generation = yield* this.withGeneration(true, 'queue', Effect.succeed)
       const fiber = yield* Effect.forkIn(generation.request(SCAN_ABORT_CALL), this.scope)
       const flight: AbortFlight = { fiber, generation }
@@ -492,9 +447,10 @@ export class DbWorkerClient {
     })
   }
 
-  /** Terminate the stuck worker and boot its replacement through the
-   * supervisor; requests sent meanwhile wait for the outcome. A failed
-   * recovery stays installed, so later requests fail closed. */
+  /**
+   * Requests sent meanwhile wait for the outcome. A failed recovery stays installed, so later
+   * requests fail closed.
+   */
   private recoverStuckWorker(target: DbWorkerGeneration, replacementTimeoutMs: number): Effect.Effect<void, unknown> {
     return Effect.suspend(() => {
       if (this.recovery) return Deferred.await(this.recovery)
@@ -521,7 +477,7 @@ export class DbWorkerClient {
             }),
           proceed: Effect.sync(() => !this.stopping),
           deadline: Duration.millis(replacementTimeoutMs),
-          // Requests waiting on the replacement read `lastFailure` as soon as it fails.
+          // Set as soon as the replacement fails, because waiting requests read it.
           timedOut: () => (this.lastFailure = new Error('replacement worker did not become ready')),
           onReady: Effect.sync(() => {
             booted = true
@@ -571,7 +527,7 @@ export class DbWorkerClient {
     }
   }
 
-  /** Fires once a replacement owns the ledger, including recovery after a lost write acknowledgement. */
+  /** Fires once a replacement owns the ledger, also after a lost write acknowledgement. */
   onReplaced(listener: () => void): () => void {
     this.replacementListeners.add(listener)
     return () => {
@@ -580,12 +536,8 @@ export class DbWorkerClient {
   }
 
   /**
-   * Graceful shutdown (ADR 0032): the worker's close request is awaited under
-   * an Effect Clock deadline (a hanging ack, an expired deadline and a failed
-   * send all continue), then every waiting caller is released and the
-   * supervisor scope closes, which interrupts a pending respawn backoff and
-   * terminates the thread exactly once. Idempotent: a second call awaits the
-   * first. The teardown runs even when the caller is interrupted.
+   * A hanging or failed close request does not stop the teardown, which runs even when the caller
+   * is interrupted. Idempotent.
    */
   shutdownEffect(timeoutMs = 2000): Effect.Effect<void> {
     return Effect.uninterruptibleMask(restore =>
@@ -605,17 +557,14 @@ export class DbWorkerClient {
   }
 
   /**
-   * Best-effort graceful shutdown: asks the worker to checkpoint and close
-   * the ledger, then terminates the thread. Resolves once the thread is gone
-   * (or the Clock deadline elapses first). Idempotent. The app's quit path calls
-   * this fire-and-forget — quitting must never block on it.
+   * The worker checkpoints and closes the ledger first, within the deadline. Quitting must never
+   * block on this.
    */
   shutdown(timeoutMs = 2000): Promise<void> {
     return this.run(this.shutdownEffect(timeoutMs))
   }
 
-  /** Permanently shut the worker down (tests). The app itself uses
-   * `shutdown()` from its quit path instead. */
+  /** For tests; the app uses `shutdown()`. */
   terminate(): Promise<void> {
     return this.shutdown(0)
   }

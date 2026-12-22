@@ -3,8 +3,8 @@ import { ORCHESTRATOR_MCP_SERVER } from './orchestration.js'
 const TOOLS = ['capabilities', 'start', 'status', 'read', 'send', 'cancel'] as const
 
 /**
- * How each harness reaches the tools. Claude and Codex defer MCP tools out of the list the model reads, so the
- * guidance names the callable form, and for Claude how to load it.
+ * Claude and Codex defer MCP tools out of the list the model reads, so the guidance names the callable form, and
+ * for Claude how to load it.
  */
 const ACCESS = {
   claude: `Delegation tools are \`mcp__${ORCHESTRATOR_MCP_SERVER}__delegation_*\`. If they are not loaded, load them first with ToolSearch \`select:${TOOLS.map(tool => `mcp__${ORCHESTRATOR_MCP_SERVER}__delegation_${tool}`).join(',')}\`.`,
@@ -15,7 +15,6 @@ const ACCESS = {
 
 export type OrchestrationHarness = keyof typeof ACCESS
 
-/** The delegation guidance a run reads once when the orchestrator endpoint is attached. */
 export function orchestrationInstructions(harness: OrchestrationHarness): string {
   return `## Watchtower delegation
 
@@ -33,7 +32,6 @@ Watchtower runs delegated tasks on the user's connected harnesses and models. ${
 // chat_capabilities is left to tool search: chat_open names it when a choice needs checking.
 const CHAT_TOOLS = ['list', 'read', 'send', 'wait', 'open'] as const
 
-/** How each harness reaches the chat tools, in the same callable forms as the delegation tools. */
 const CHAT_ACCESS = {
   claude: `Chat tools are \`mcp__${ORCHESTRATOR_MCP_SERVER}__chat_*\`; load them with ToolSearch \`select:${CHAT_TOOLS.map(tool => `mcp__${ORCHESTRATOR_MCP_SERVER}__chat_${tool}`).join(',')}\` if they are not loaded.`,
   codex:
@@ -41,7 +39,6 @@ const CHAT_ACCESS = {
   acp: `Chat tools are \`chat_*\` on the \`${ORCHESTRATOR_MCP_SERVER}\` MCP server.`,
 } as const satisfies Record<OrchestrationHarness, string>
 
-/** The chat guidance that follows the delegation guidance: reading cited chats and messaging other chats. */
 export function chatInstructions(harness: OrchestrationHarness): string {
   return `## Watchtower chats
 
@@ -55,12 +52,10 @@ The user's other Watchtower chats are reachable too. ${CHAT_ACCESS[harness]}
 - As a delegated task, ask or report to your parent with \`chat_send\` \`chat:"parent"\`.`
 }
 
-/** Everything a run with the orchestrator endpoint reads: delegation, then chats. */
 export function orchestratorGuidance(harness: OrchestrationHarness): string {
   return `${orchestrationInstructions(harness)}\n\n${chatInstructions(harness)}`
 }
 
-/** Whether the orchestrator endpoint is among an Agent Run's attached endpoints. */
 export function hasOrchestratorEndpoint(endpoints: ReadonlyArray<{ readonly name: string }> | undefined): boolean {
   return endpoints?.some(endpoint => endpoint.name === ORCHESTRATOR_MCP_SERVER) ?? false
 }
@@ -70,7 +65,7 @@ export function isSlashCommandPrompt(prompt: string): boolean {
   return prompt.trimStart().startsWith('/')
 }
 
-/** Claude and Codex wrapped as ACP agents still defer MCP tools their own way, so they read their own variant. */
+/** Claude and Codex wrapped as ACP agents still defer MCP tools their own way. */
 export function acpOrchestrationHarness(name: string | null | undefined, title?: string | null): OrchestrationHarness {
   const identity = `${name ?? ''} ${title ?? ''}`.toLowerCase()
   if (identity.includes('claude')) return 'claude'
@@ -78,7 +73,7 @@ export function acpOrchestrationHarness(name: string | null | undefined, title?:
   return 'acp'
 }
 
-/** ACP has no system field, so the guidance rides ahead of the first prompt of a session. */
+/** ACP has no system field, so the guidance goes ahead of the first prompt of a session. */
 export function withAcpOrchestrationInstructions(prompt: string, harness: OrchestrationHarness = 'acp'): string {
   return `<watchtower_instructions>\n${orchestratorGuidance(harness)}\n</watchtower_instructions>\n\n<user_request>\n${prompt}\n</user_request>`
 }

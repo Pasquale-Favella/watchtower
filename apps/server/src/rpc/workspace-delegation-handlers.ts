@@ -13,14 +13,11 @@ const isDelegationError = Schema.is(DelegationError)
 
 const unavailable = () => new DelegationError({ code: 'unavailable', message: 'Delegation is unavailable.' })
 
-/**
- * Execution is retired with a failed worker generation and comes back with the next one, about a second later. It is
- * an expected state, not a fault, so it is not logged as one.
- */
+/** A failed worker generation is replaced in about a second, so this is not logged as a fault. */
 const isReacquiring = (error: unknown): boolean =>
   error instanceof ExecutionServiceError && error.reason === 'service-stopped'
 
-/** Any failure outside the delegation contract is reported as unavailable, with no internal detail. */
+/** Any other failure crosses as unavailable, with no internal detail. */
 const safe = rpcBoundary({
   op: 'rpc.delegations',
   expected: (error: unknown) => (isDelegationError(error) ? error : isReacquiring(error) ? unavailable() : undefined),
@@ -29,8 +26,8 @@ const safe = rpcBoundary({
 }).effect
 
 /**
- * A read made while the workspace is re-acquired waits for the next generation, about three seconds at most, instead
- * of failing. After that it fails as `unavailable`, and the renderer's next poll asks again.
+ * Waits about three seconds at most for the next generation; after that the renderer's next poll
+ * asks again.
  */
 const awaitReacquired = <A, E, R>(read: Effect.Effect<A, E, R>) =>
   Effect.retry(read, { while: isReacquiring, times: 5, schedule: Schedule.exponential('100 millis') })

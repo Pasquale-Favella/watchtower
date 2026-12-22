@@ -19,7 +19,7 @@ import { COACH_CHECKOUT_ID, COACH_PROJECT_ID, ensureCoachProject } from '../src/
 
 const at = '2026-11-23T08:00:00Z'
 const filesystem = Layer.merge(NodeFileSystem.layer, NodePath.layer)
-// Any Git (or other) process fails the test: Coach setup runs no command and has no process spawner.
+// Any process fails the test: Coach setup has no process spawner.
 const resolverLayer = CheckoutResolverLive.pipe(
   Layer.provide(
     Layer.merge(
@@ -112,7 +112,6 @@ describe('managed Coach checkout', () => {
       const registered = await run(ensure)
       expect(registered.mainCheckout).toMatchObject({ kind: 'directory', path: root })
       expect(registered.project.repositoryIdentity).toBeUndefined()
-      // Execution revalidation resolves a directory checkout in directory mode and never asks Git.
       expect(await run(resolver.resolve(root, 'directory'))).toMatchObject({ kind: 'directory', canonicalPath: root })
       expect(await run(ensure)).toMatchObject({ reused: true })
     }))

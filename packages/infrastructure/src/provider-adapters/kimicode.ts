@@ -149,9 +149,7 @@ function timestampIso(value: unknown): string {
 function kimicodeHomes(override: string | undefined, paths: AppPaths): string[] {
   const explicit = override || overrideFor(paths, 'KIMI_CODE_HOME')
   if (explicit) return [resolve(explicit)]
-  // Default stores. Beyond the CLI's own ~/.kimi-code, embedded runtimes keep
-  // the same wire layout under their own home (Kimi desktop app, Kimi Code
-  // IDE); each home is scanned so embedded-agent usage is not invisible.
+  // The Kimi desktop app and Kimi Code IDE embed the same runtime under their own homes.
   const home = homedir()
   const homes = [
     join(home, '.kimi-code'),
@@ -298,8 +296,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
     Stream.Stream<ParsedProviderCall, Error>,
     Error
   > {
-    // Keep the legacy uncapped, single source read. In particular, do not stat
-    // first or route this through the capped shared whole-file reader.
+    // Uncapped on purpose: do not route this through the size-limited shared reader.
     const contents = yield* scanIo(() => readFile(source.path, 'utf8')).pipe(
       catchUnlessScanAborted(() => Effect.succeed(null)),
     )
@@ -308,7 +305,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
     const sessionDir = sessionDirForWire(source.path)
     const sessionId = sessionIdForWire(source.path)
     const agentId = source.sourceId || agentIdForWire(source.path)
-    // Legacy ordering: the wire read settles before the state sidecar is read.
+    // Must run after the wire read has settled.
     const state = yield* readStateEffect(sessionDir)
     const fallbackTimestamp = timestampIso(state.updatedAt) || timestampIso(state.createdAt)
     const projectPath = state.workDir || source.sourcePath
@@ -322,7 +319,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
     let lineIndex = 0
 
     return Stream.fromIterable(contents.split(/\r?\n/)).pipe(
-      // The line state machine and pricing run one physical line per pull.
+      // One line per pull.
       Stream.rechunk(1),
       Stream.mapEffect(rawLine =>
         Effect.gen(function* () {

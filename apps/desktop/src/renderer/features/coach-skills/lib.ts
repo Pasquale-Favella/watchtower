@@ -1,37 +1,23 @@
 import type { SkillCandidate } from '@watchtower/shared/schemas/skills'
 
-/** Composite candidate key: the same name can come from different sources
- *  (skill vs bash), so the chip key must be source\0name. */
+/** The same name can come from different sources (skill vs bash). */
 export function candidateKey(d: SkillCandidate): string {
   return `${d.source}\0${d.name}`
 }
 
-/** The natural-language prompt a suggested-skill chip sends: a NORMAL coach
- *  run (no build-skill mode, no draft card) that asks the harness to author
- *  a SKILL.md for the detected pattern. The prompt is EVIDENCE-FIRST: it
- *  hands the harness the pattern's real material — frequency, spread, cost,
- *  the RAW SAMPLE (the first real occurrence, cleaned to a single
- *  backtick-free line), and the concrete evidence sessions — and points it at
- *  the ledger tools for the verbatim invocations (`ledger_skills` for the
- *  detection payload and sample, `ledger_calls` for real invocation rows).
- *  It deliberately does NOT prescribe how a skill is shaped: the harness
- *  knows its own SKILL.md conventions better than a template here would, so
- *  the deliverable is the finished file in the format the harness itself
- *  reads. The same evidence-first stance rides the ledger briefing
- *  (buildLedgerBriefing) — keep the two in sync: this inline prompt carries it
- *  on every turn, including those where no briefing is restated. */
+/**
+ * Evidence only, no prescribed skill shape: the harness knows its own SKILL.md conventions. Keep in sync with
+ * buildLedgerBriefing; this prompt carries the evidence on turns without a briefing.
+ */
 export function craftSkillPrompt(candidate: SkillCandidate): string {
   const kind = candidate.source === 'bash' ? 'command' : candidate.source === 'tool' ? 'tool' : 'skill'
   const sessions = `${candidate.spreadSessions} ${candidate.spreadSessions === 1 ? 'session' : 'sessions'}`
   const projects = `${candidate.spreadProjects} ${candidate.spreadProjects === 1 ? 'project' : 'projects'}`
   const tick = '`'
-  // Informational text (sample, project names) is embedded inside code
-  // backticks — clean each to a single backtick-free line so the markdown
-  // bullet can never break on a weird command or empty value.
+  // Embedded inside code backticks, so a backtick or newline would break the markdown bullet.
   const clean = (text: string): string => text.split('\n')[0]!.replace(/`/g, '').trim()
   const sample = clean(candidate.sample)
-  // The concrete evidence sessions behind the pattern — real context the
-  // harness can write against without guessing (newest first, capped).
+  // Newest first.
   const evidence = candidate.sourceSessions
     .slice(0, 3)
     .map(s => ({ ...s, project: clean(s.project) }))

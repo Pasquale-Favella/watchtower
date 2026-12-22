@@ -16,7 +16,6 @@ import type {
   SidebarTaskMenuItem as MenuItem,
 } from './sidebar-task-menu.js'
 
-/** The popup of a chat card's context menu: one item per entry, a submenu for nested entries, separators between groups. */
 export function SidebarTaskMenuContent({
   groups,
   label,
@@ -24,7 +23,6 @@ export function SidebarTaskMenuContent({
   ...props
 }: Omit<ComponentProps<typeof ContextMenuContent>, 'children'> & {
   readonly groups: ReadonlyArray<ReadonlyArray<SidebarTaskMenuEntry>>
-  /** Names the menu for assistive technology, as "Chat actions for <title>". */
   readonly label: string
   readonly onAction: (action: SidebarTaskMenuAction) => void
 }) {

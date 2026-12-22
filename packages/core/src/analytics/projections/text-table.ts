@@ -2,7 +2,6 @@ import pc from 'picocolors'
 
 export type TableColumn = { header: string; right?: boolean }
 
-// Visible width, ignoring ANSI color codes, so padding stays aligned.
 function vlen(s: string): number {
   return s.replace(/\x1b\[[0-9;]*m/g, '').length
 }

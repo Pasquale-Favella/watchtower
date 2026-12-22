@@ -3,14 +3,9 @@ import { basename } from 'node:path'
 export { errnoCodeFor as fileErrorCode } from '@watchtower/shared/logging'
 
 /**
- * Worker-side file-error outbox (#128). The scan pipeline runs on the
- * db-worker thread, which must stay Electron-free and dependency-free — so
- * per-file
- * failure signals (provider + basename + short code, never contents or full
- * paths) queue here during a scan and the worker context drains them into
- * `oplog` host events afterwards. Main records each drained entry through the
- * Operational log seam; the queue bounds itself the same way the old stderr
- * warnings did (warn-once per file, capped per provider per run).
+ * The scan runs on a worker without Electron, so file failures queue here and are drained into `oplog` events
+ * afterwards.
+ * Records carry provider, basename and a short code, never contents or full paths.
  */
 
 export type QueuedLogLevel = 'info' | 'warn' | 'error'
@@ -40,15 +35,11 @@ export function takeQueuedLogRecords(): QueuedLogRecord[] {
   return pending.splice(0, pending.length)
 }
 
-/** Basename a source path for log records — absolute paths (which embed
- * usernames) never leave the worker. */
+/** Absolute paths embed usernames and must never leave the worker. */
 export function logFileName(sourcePath: string): string {
   return basename(sourcePath)
 }
 
-/** Queue a provider-level diagnostic (discovery/open/query/skip failure):
- * provider + basename + short code only. The worker context drains the queue
- * into `oplog` host events after each scan. */
 export function reportProviderIssue(provider: string, code: string, sourcePath?: string): void {
   const fields: QueuedLogFields = { op: 'scan', provider, code }
   if (sourcePath) fields.file = logFileName(sourcePath)

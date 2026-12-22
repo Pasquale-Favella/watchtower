@@ -1,11 +1,5 @@
 'use strict'
-// Regenerates the app icon — build/icon.png (1024×1024) — from the brand SVG
-// (assets/watchtower-logo.svg) using Electron's offscreen rendering, so no
-// image toolchain (ImageMagick, sharp, …) is required. electron-builder
-// auto-converts this single PNG into .ico (Windows), .icns (macOS), and PNG
-// (Linux) at package time (ADR 0015).
-//
-// Usage: pnpm icons
+// electron-builder converts this one PNG into .ico, .icns and Linux PNG (ADR 0015). Usage: pnpm icons
 
 const { spawnSync } = require('child_process')
 const { existsSync } = require('fs')

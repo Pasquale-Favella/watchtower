@@ -10,7 +10,7 @@ export function executablePathEnv(
   return environment.PATH ?? Object.entries(environment).find(([key]) => key.toLowerCase() === 'path')?.[1] ?? ''
 }
 
-/** Whether this process may execute `file`. Windows has no execute bit, so there it only checks that the file exists. */
+/** Windows has no execute bit, so there it only checks that the file exists. */
 export function isExecutable(file: string): boolean {
   try {
     accessSync(file, constants.X_OK)
@@ -20,8 +20,6 @@ export function isExecutable(file: string): boolean {
   }
 }
 
-/** Cross-platform PATH lookup: probe every dir with the platform's executable
- *  extensions ('' / .exe / .cmd / .bat on Windows). */
 export function which(
   cmd: string,
   pathEnv: string = executablePathEnv(),
@@ -29,7 +27,7 @@ export function which(
 ): string | null {
   if (/[/\\]/.test(cmd)) return null
   const dirs = pathEnv.split(pathDelimiter).filter(Boolean)
-  // npm's extensionless shims are POSIX shell scripts; prefer Windows launchers.
+  // npm's extensionless shims are POSIX shell scripts, so Windows launchers come first.
   const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
   for (const dir of dirs) {
     for (const ext of exts) {
@@ -40,16 +38,11 @@ export function which(
   return null
 }
 
-/** npm-global CLIs on Windows are `.cmd` shims (with a POSIX-script alias)
- *  that Node's shell-less `spawn` cannot execute — spawning the bare name
- *  fails with ENOENT and an unhandled child-process error. Routing the
- *  command through `cmd.exe /c` lets the shim resolve (verified end-to-end
- *  against `opencode acp`); native `.exe` binaries spawn directly. Other
- *  platforms pass through unchanged.
- *
- *  NOTE: `cmd.exe /c` interprets the rest of the line, so args containing
- *  spaces or cmd metacharacters (`& | ^ % <>`) would be mis-parsed. All
- *  current spec args are single tokens — keep future spec args token-only. */
+/**
+ * npm-global CLIs on Windows are `.cmd` shims that Node's shell-less `spawn` cannot execute (ENOENT), so they go
+ * through `cmd.exe /c`. cmd interprets the rest of the line: args with spaces or metacharacters (`& | ^ % <>`)
+ * would be mis-parsed, so keep them single tokens.
+ */
 export function platformSpawnCommand(
   command: string,
   args: readonly string[],

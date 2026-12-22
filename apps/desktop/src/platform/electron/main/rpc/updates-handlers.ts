@@ -8,7 +8,7 @@ import { AppUpdates } from '@/platform/electron/main/updates.js'
 
 const operationFailed = () => new NativeRpcError({ code: 'operation-failed', message: 'Native operation failed' })
 
-/** Every updater failure is unexpected: it is logged with its cause and crosses as the fixed wire error. */
+/** Logged with its cause; only the fixed wire error crosses. */
 const boundary = rpcBoundary({ op: 'rpc.native', expected: () => undefined, unexpected: operationFailed })
 
 export interface UpdateRpcCapabilities<R = never> {
@@ -18,7 +18,7 @@ export interface UpdateRpcCapabilities<R = never> {
   readonly installUpdate: () => Effect.Effect<UpdateStatus, unknown, R>
 }
 
-/** The updater lives in the shell (ADR 0060): it replaces the app the shell runs. */
+/** Served by the shell because it replaces the app the shell runs (ADR 0060). */
 export function updatesRpcHandlers<R>(capabilities: UpdateRpcCapabilities<R>) {
   return UpdatesRpcGroup.toLayer({
     'updates:status': () => boundary.effect(Effect.suspend(capabilities.getUpdateStatus)),
@@ -28,7 +28,6 @@ export function updatesRpcHandlers<R>(capabilities: UpdateRpcCapabilities<R>) {
   })
 }
 
-/** The updater's handlers over the shell's AppUpdates. */
 export const updatesHandlers = Layer.unwrap(
   Effect.map(AppUpdates, updates =>
     updatesRpcHandlers({

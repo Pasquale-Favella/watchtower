@@ -20,11 +20,6 @@ import {
 import type { ParsedProviderCall } from '../src/provider-adapters/types.js'
 import { discoverProviderSessions, providerParserIterator } from './fixtures/provider-effects.js'
 
-// Provider working-directory emission (#104): sessions from providers that
-// currently emit no path carry their working directory through discovery
-// (source.workingDirectory, which the scan delta forwards to port-in) and
-// through parse (call-level fields, the copilot/codex pattern).
-
 const DIR = 'C:\\work\\watchtower'
 
 function assistantMessage(): string {
@@ -103,8 +98,7 @@ describe('opencode sqlite sessions', () => {
   })
 
   it('degrades to path-less calls when the session table has no directory column', async () => {
-    // Older vendor schema: no `directory` column. Parse must still yield
-    // calls (flowing to the orphan bucket downstream) instead of aborting.
+    // Older vendor schema without a `directory` column: parsing must still yield calls.
     const dbDir = mkdtempSync(join(tmpdir(), 'oc-db-legacy-'))
     const dbPath = join(dbDir, 'opencode-test.db')
     const setup = new DatabaseSync(dbPath)

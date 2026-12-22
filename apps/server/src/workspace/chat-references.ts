@@ -6,14 +6,14 @@ import * as Option from 'effect/Option'
 
 import type { PromptReferenceFiles } from './prompt-references.js'
 
-/** Chats one message can cite; links past the cap stay plain links in the text. */
+/** Links past the cap stay plain links in the text. */
 const MAX_CHAT_REFERENCES = 20
 
 export interface ChatReference {
   readonly taskId: string
   readonly conversationId?: string | undefined
   readonly title?: string | undefined
-  /** The read-only snapshot for an agent without the chat tools. Absent when the chat could not be read. */
+  /** For an agent without the chat tools. Absent when the chat could not be read. */
   readonly snapshotPath?: string | undefined
 }
 
@@ -21,9 +21,8 @@ const attribute = (value: string) =>
   value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 /**
- * The context block appended to a prompt that cites chats. It names each chat and how to read it; the chat's history
- * is never inlined. An agent with the chat tools reads the live chat; one without them reads the snapshot taken when
- * the Run started.
+ * Never inlines the chat's history: an agent with the chat tools reads the live chat, any other
+ * reads the snapshot taken when the Run started.
  */
 export function chatReferenceContext(references: ReadonlyArray<ChatReference>): string {
   const entries = references.map(reference => {
@@ -43,10 +42,7 @@ export function chatReferenceContext(references: ReadonlyArray<ChatReference>): 
   return ['<watchtower_chat_references>', ...entries, '</watchtower_chat_references>'].join('\n')
 }
 
-/**
- * Appends the chat reference context to a prompt that cites chats with chat links. The links stay in the text, so the
- * stored message keeps its chips; only the text the agent receives gains the context block.
- */
+/** Only the text the agent receives gains the block; the stored message keeps its chips. */
 export const withChatReferences = Effect.fn('withChatReferences')(function* (
   prompt: string,
   store: WorkspaceStore['Service'],

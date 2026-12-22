@@ -1,10 +1,8 @@
 /**
- * Where a chat opened by another chat's agent (`chat_open`) runs: its Project, and the connection, model and effort
- * of its first Run. Every choice is optional and defaults to the opener's. A named choice is checked against what the
- * connection catalog reports, and a refusal lists the valid values so the agent can correct its call (ADR 0057).
+ * Resolves where a chat opened by an agent runs. A refusal lists the valid values so the agent can
+ * correct its call (ADR 0057).
  */
 
-/** Valid values a refusal names at most; the rest are counted. */
 export const OPEN_TARGET_LISTED_MAX = 20
 
 export interface OpenTargetProject {
@@ -25,11 +23,10 @@ export interface OpenTargetConnection {
   readonly id: string
   readonly label: string
   readonly driverId: string
-  /** The models its cached catalog lists. Absent or empty when the connection has not been inspected. */
+  /** Absent or empty when the connection has not been inspected. */
   readonly models?: ReadonlyArray<OpenTargetModel> | undefined
 }
 
-/** The opener's own Run, which every omitted choice inherits. */
 export interface OpenerRunTarget {
   readonly connectionId: string
   readonly driverId: string
@@ -66,12 +63,10 @@ export type RunTargetResolution =
     }
   | OpenTargetRefusal
 
-/** The display name of the internal Project that holds chats without a Project. */
 export const NO_PROJECT_NAME = 'No project'
 
 const fold = (value: string) => value.trim().toLowerCase()
 
-/** "a, b and 3 more": a bounded list of valid values for a refusal message. */
 export function listValues(values: ReadonlyArray<string>): string {
   if (values.length === 0) return 'none'
   const shown = values.slice(0, OPEN_TARGET_LISTED_MAX)
@@ -88,8 +83,8 @@ const refuse = (code: OpenTargetRefusalCode, message: string): OpenTargetRefusal
 const projectName = (project: OpenTargetProject) => (project.isScratch ? NO_PROJECT_NAME : project.name)
 
 /**
- * The Project a request names, by id or by name (case-insensitive), or the opener's when it names none. The Coach
- * project is never a target; an archived Project is refused with its own reason.
+ * By id or case-insensitive name, or the opener's when unnamed. The Coach project is never a
+ * target.
  */
 export function resolveOpenTargetProject(input: {
   readonly projects: ReadonlyArray<OpenTargetProject>
@@ -140,10 +135,8 @@ const findById = <T extends { readonly id: string; readonly label: string }>(
   items.find(item => fold(item.label) === fold(requested))
 
 /**
- * The connection, model and effort of an opened chat's first Run. An omitted connection is the opener's; an omitted
- * model is the opener's when the connection is, otherwise the connection's default; an omitted effort is the opener's
- * when the model is too. A connection whose catalog is unknown takes any named model and effort as given, as the
- * composer does before a connection is inspected.
+ * An omitted model is the opener's only on the opener's connection, and an omitted effort only with
+ * the opener's model. A connection with an unknown catalog accepts any named model and effort.
  */
 export function resolveOpenTargetRun(input: {
   readonly connections: ReadonlyArray<OpenTargetConnection>

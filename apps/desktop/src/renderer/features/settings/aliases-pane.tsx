@@ -20,17 +20,10 @@ import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-forma
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
 
-/** Settings › Model aliases: full CRUD against the store's alias config
- * table. An alias maps an unrecognized model name to a priced model so its
- * cost shows up (the same table the Models section's quick-add writes to).
- * Both sides are picked with the shared model combobox — the unrecognized
- * side lists the not-yet-mapped models, the priced side the already-priced
- * models. */
+/** An alias maps an unrecognized model name to a priced model, so its cost shows up. */
 export function AliasesPane() {
   const { aliases, overrides, knownModels, addAlias, removeAlias, adding, unpriced, priced } = useAliasPricingStore()
   const { currency } = useCurrencyFormatter()
-  // The lifetime models split by price status are shared with the Models
-  // quick-add picker.
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
 
@@ -39,14 +32,10 @@ export function AliasesPane() {
 
   const aliasedModels = useMemo(() => new Set((aliasRows ?? []).map(alias => alias.model)), [aliasRows])
 
-  // The two disjoint sets each combobox shows, shaped from the query-derived
-  // split: the unpriced usage models (the Models view's "add alias" rows) for
-  // "unrecognized", and the priced ones (cost > 0) for the target.
+  // Unpriced usage models fill the "unrecognized" side, priced ones (cost > 0) the target side.
   const unpricedItems = useMemo(() => unpriced.map(model => usagePickerItem(model, currency)), [unpriced, currency])
   const pricedItems = useMemo(() => priced.map(model => usagePickerItem(model, currency)), [priced, currency])
 
-  // Unrecognized model candidates: models already aliased plus the usage
-  // models that are not mapped yet (the unpriced ones).
   const fromGroups = useMemo<ModelPickerGroup[]>(
     () => [
       {
@@ -67,9 +56,7 @@ export function AliasesPane() {
     [aliasRows, unpricedItems, aliasedModels],
   )
 
-  // Priced model candidates: targets already aliased (deduped) plus the
-  // already-priced models — explicit overrides and priced usage models.
-  // Values are deduped so each model appears once (first group wins).
+  // The first group wins, so each model appears once.
   const toGroups = useMemo<ModelPickerGroup[]>(
     () =>
       dedupeGroups([

@@ -26,12 +26,6 @@ import {
 } from '../../orchestration.js'
 import { type AcpSessionModelState, type AcpSessionModeState, promptCommands, sessionCapabilities } from './catalog.js'
 
-/**
- * Protocol translation for the ACP driver: pure mappings from ACP messages (session updates, tool calls, permission
- * and elicitation requests) to driver events, and from driver decisions back to ACP answers. Nothing here touches the
- * connection or the process; driver.ts owns those.
- */
-
 const MAX_TOOL_TEXT = 64 * 1024
 
 const MAX_TOOL_ITEMS = 64
@@ -99,29 +93,26 @@ const fieldlessFormSchema = Schema.Struct({ properties: Schema.optional(Schema.R
 const decodeFieldlessForm = Schema.decodeUnknownOption(fieldlessFormSchema)
 
 /**
- * ACP reports an MCP tool by its title: the bare tool name, or the name with its server prefixed the way the agent
- * writes it, optionally followed by a parenthesised note. The ledger tools only read, so they never ask.
+ * ACP reports an MCP tool by its title: the bare name, or the name with an agent-specific server prefix, optionally
+ * followed by a parenthesised note.
  */
 const LEDGER_TOOL_TITLE = new RegExp(
   `^(?:(?:mcp__)?watchtower[-_]ledger(?:__|_|\\s*[:/.]\\s*))?ledger_(?:${LEDGER_TOOLS.join('|')})(?:\\s*\\([^)]*\\))?$`,
 )
 
-/** The ledger server's name as a whole token, so a server named `watchtower-ledger-evil` does not match. */
+/** Matched as a whole token, so a server named `watchtower-ledger-evil` does not match. */
 const LEDGER_SERVER_TOKEN = new RegExp(`(?<![\\w-])${LEDGER_MCP_SERVER}(?![\\w-])`)
 
 /**
- * A ledger tool title counts only while the session has the ledger endpoint attached; otherwise any server could
- * claim a ledger tool name and skip the approval.
+ * Counts only while the ledger endpoint is attached; otherwise any server could claim a ledger tool name and skip
+ * the approval.
  */
 const isLedgerToolTitle = (
   title: string | null | undefined,
   endpoints: ReadonlyArray<{ readonly name: string }> | undefined,
 ): boolean => typeof title === 'string' && hasLedgerEndpoint(endpoints) && LEDGER_TOOL_TITLE.test(title.trim())
 
-/**
- * Codex wrapped as an ACP agent asks before an MCP tool call with a field-less form tagged `mcp_tool_call`. Anything
- * else stays a question or is declined.
- */
+/** Codex wrapped as an ACP agent asks before an MCP tool call with a field-less form tagged `mcp_tool_call`. */
 export function mcpToolApproval(
   request: Schema.Schema.Type<typeof elicitationRequestSchema>,
   endpoints: ReadonlyArray<{ readonly name: string }> | undefined,
@@ -195,7 +186,7 @@ export function toolMetadata(update: ToolCallUpdate, knownOrchestration = false)
   const output = toolHints(update.rawOutput)
   const nativeCommand = input?.command ?? input?.cmd
   const command = typeof nativeCommand === 'string' ? nativeCommand : nativeCommand?.join(' ')
-  // Orchestration calls are classified by tool name, whatever the ACP tool kind reports.
+  // Classified by tool name, whatever the ACP tool kind reports.
   const delegation = knownOrchestration || isOrchestratorToolTitle(update.title)
   const category = delegation ? 'delegation' : toolCategory(update.kind)
   const orchestration = delegation ? orchestrationReferenceFromRaw(update.rawOutput) : undefined
@@ -318,10 +309,6 @@ function translateTool(update: ToolCallUpdate, started: boolean, orchestration: 
   return events
 }
 
-/**
- * The part of a session's state an ACP update reads and advances: open orchestration tool calls, the usage revision
- * counter and the live catalog. The session state of the driver satisfies it.
- */
 export interface AcpTranslationState {
   readonly orchestrationToolCalls: Set<string>
   eventSequence: number
@@ -331,7 +318,6 @@ export interface AcpTranslationState {
   modelState?: AcpSessionModelState | undefined
 }
 
-/** Maps one ACP session update to driver events, advancing the translation state it carries. */
 export function translateUpdate(update: SessionUpdate, state: AcpTranslationState): ReadonlyArray<AgentDriverEvent> {
   switch (update.sessionUpdate) {
     case 'agent_message_chunk':
@@ -450,7 +436,6 @@ export function permissionOptions(options: ReadonlyArray<PermissionOption>) {
   })
 }
 
-/** The permission outcome a decision selects among the options the agent offered, or undefined when none matches. */
 export function choosePermissionResponse(
   options: ReadonlyArray<PermissionOption>,
   decision: AgentRequestDecision,
@@ -544,9 +529,8 @@ const READ_TOOL_KINDS: ReadonlyArray<string> = ['read', 'search', 'think']
 const EDIT_TOOL_KINDS: ReadonlyArray<string> = ['edit', 'delete', 'move']
 
 /**
- * The access mode applied to an ACP permission request: reads never ask, Supervised asks for the
- * rest, Auto-accept edits allows file changes, Full access allows everything. Approval picks the one-time option;
- * a persistent "always" choice is never made for the user, so its absence falls back to asking.
+ * Picks only the one-time option: a persistent "always" choice is never made for the user, so without a one-time
+ * option it asks.
  */
 export function automaticPermission(
   accessMode: AgentAccessMode,
@@ -566,7 +550,6 @@ export function automaticPermission(
   return once ? { outcome: { outcome: 'selected', optionId: once.optionId } } : undefined
 }
 
-/** The elicitation answer for an MCP tool approval: allow once, decline or cancel; any other decision is undefined. */
 export function consentResponse(decision: AgentRequestDecision): CreateElicitationResponse | undefined {
   if (decision.kind === 'approve' && (decision.optionId === undefined || decision.optionId === 'allow-once'))
     return { action: 'accept', content: {} }

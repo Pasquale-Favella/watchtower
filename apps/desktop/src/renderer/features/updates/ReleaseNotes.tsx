@@ -5,7 +5,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import type { ReleaseNotesView } from '@/renderer/features/updates/release-notes'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 
-/** The release notes as markdown text (HTML is skipped by the renderer) with a link to the release page. */
 export function ReleaseNotesBody({ notes }: { readonly notes: ReleaseNotesView }): React.JSX.Element {
   const { openExternal } = useNativeStore()
   return (
@@ -35,7 +34,6 @@ export function ReleaseNotesHeading({ notes }: { readonly notes: ReleaseNotesVie
   )
 }
 
-/** Popover body shown from the Update button when a release has notes. */
 export function ReleaseNotesPopoverContent({
   notes,
   headline,
@@ -55,7 +53,6 @@ export function ReleaseNotesPopoverContent({
   )
 }
 
-/** Settings > About: the same notes in a dialog. */
 export function ReleaseNotesDialog({
   notes,
   open,

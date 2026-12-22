@@ -85,13 +85,12 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
 }
 
-/** Ignore one malformed optional field without dropping valid sibling data. */
+/** One malformed optional field must not drop its valid siblings. */
 function decodeOptionalString(value: unknown): string | undefined {
   const decoded = decodeString(value)
   return Result.isSuccess(decoded) ? decoded.success : undefined
 }
 
-/** A native filesystem call must finish before its caller can release scan ownership. */
 function claudeFileIo<A>(operation: () => Promise<A>): Effect.Effect<A, Error> {
   return Effect.uninterruptible(Effect.tryPromise({ try: operation, catch: toError }))
 }
@@ -145,7 +144,7 @@ const discoverClaudeConfigSourcesEffect = Effect.fnUntraced(function* (
   )
 })
 
-// Filesystem changes under an unchanged input key intentionally do not invalidate this cache.
+// Filesystem changes under the same key intentionally do not invalidate this cache.
 const desktopSessionsDirsCache = new Map<string, string[]>()
 
 function cacheDesktopSessionsDirs(key: string, candidates: string[]): string[] {
@@ -156,19 +155,10 @@ function cacheDesktopSessionsDirs(key: string, candidates: string[]): string[] {
 
 export function getDesktopSessionsDirs(paths: AppPaths): string[] {
   const override = overrideFor(paths, 'WATCHTOWER_DESKTOP_SESSIONS_DIR')
-  // `appDataInput` / `localAppDataInput` are `string | null` on the snapshot
-  // ("null means unset"), so both normalization sites below stay byte-identical
-  // to the old `string | undefined` reads: the cache key's `?? null` collapses
-  // unset to `null` either way, and `?.trim() || default` treats `null` exactly
-  // like `undefined`. `''` and `'  '` are still real values, still reach the
-  // join verbatim, and still collapse to the homedir default by the `||`.
+  // `trim() || default` on purpose: an empty or blank variable means the default here.
   const platformEnv = platformFor(paths)
   const appDataInput = platformEnv.appData
   const localAppDataInput = platformEnv.localAppData
-  // The only `process.*` read left in this file, and deliberately so: the OS
-  // name is not an env var, so `AppPaths` has no field for it (the env-only rule
-  // in #148 §5.2 and `docs/architecture.md` keeps this file env-only).
-  // Everything env-shaped comes from the snapshot.
   const platform = process.platform
   const cacheKey = JSON.stringify([platform, override ?? null, appDataInput ?? null, localAppDataInput ?? null])
   const cached = desktopSessionsDirsCache.get(cacheKey)
@@ -203,11 +193,11 @@ export function getDesktopSessionsDirs(paths: AppPaths): string[] {
         try {
           if (statSync(sessionsDir).isDirectory()) candidates.push(sessionsDir)
         } catch {
-          // A package may disappear or be unreadable while Packages is scanned.
+          // The package vanished or became unreadable during the scan.
         }
       }
     } catch {
-      // Missing or unreadable Packages is equivalent to no MSIX candidates.
+      // No MSIX packages.
     }
 
     return cacheDesktopSessionsDirs(cacheKey, candidates)
@@ -243,16 +233,9 @@ const findDesktopProjectDirsEffect = Effect.fnUntraced(function* (base: string):
   return results
 })
 
-// ── Cowork space resolution ────────────────────────────────────────────
-// Claude Desktop's local-agent-mode creates one directory per session under
-//   <desktopSessionsDir>/<appId>/<workspaceId>/local_<sessionId>/
-// Inside each session directory Claude Code stores its own config at
-//   .claude/projects/<sanitized-cwd>/
-// which is what findDesktopProjectDirs picks up. The actual project name
-// lives in the sibling <workspaceId>/local_<sessionId>.json (spaceId field)
-// and <workspaceId>/spaces.json (id → name mapping).
+// Cowork layout: `<base>/<appId>/<workspaceId>/local_<sessionId>/.claude/projects/<slug>`. The project name comes
+// from the sibling `local_<sessionId>.json` (spaceId) and `spaces.json` (id to name).
 
-// Cache spaces.json per workspace directory to avoid redundant reads.
 const spacesJsonCache = new Map<string, CoworkSpacesFile | null>()
 
 type CoworkSpace = typeof coworkSpaceSchema.Type
@@ -313,24 +296,20 @@ const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
     const projectsDir = join(configSource.path, 'projects')
     const entriesRead = yield* Effect.result(claudeFileIo(() => readdir(projectsDir)))
     if (Result.isFailure(entriesRead)) {
-      // Missing or unreadable dir is not fatal: a user can configure both
-      // a real and a stale path in CLAUDE_CONFIG_DIRS without breaking.
+      // Not fatal: CLAUDE_CONFIG_DIRS may list a stale path beside a real one.
       continue
     }
     anyDirReadable = true
     for (const dirName of entriesRead.success) {
       const dirPath = join(projectsDir, dirName)
-      // Resolve before deduping so two CLAUDE_CONFIG_DIRS entries that
-      // reach the same projects/<slug> directory (via symlinks or
-      // overlapping configs) emit only one SessionSource.
+      // Two config folders can reach the same directory through symlinks.
       const resolved = resolve(dirPath)
       if (seenProjectDirs.has(resolved)) continue
       const dirStat = yield* Effect.result(claudeFileIo(() => stat(dirPath)))
       if (Result.isFailure(dirStat) || !dirStat.success.isDirectory()) continue
       seenProjectDirs.add(resolved)
-      // `project: dirName` is identical across config dirs for the same
-      // sanitized slug, which is exactly what makes the parser merge
-      // their sessions into a single ProjectSummary.
+      // The same slug in different config folders must give the same `project`, so the parser merges their
+      // sessions.
       sources.push({
         path: dirPath,
         project: dirName,
@@ -343,25 +322,19 @@ const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
     }
   }
 
-  // If the user explicitly set CLAUDE_CONFIG_DIRS and every entry was
-  // unreadable, emit a one-line stderr hint. Catches the most common
-  // misconfiguration: a Windows user typing `:` (POSIX delimiter) when
-  // the platform expects `;`, which produces a single bogus path that
-  // silently resolves to nothing on disk.
+  // Usually a wrong list delimiter: `:` typed on Windows, which expects `;`, gives one path that does not exist.
   const paths = yield* resolveAppPaths(undefined)
   const explicitMulti = overrideFor(paths, 'CLAUDE_CONFIG_DIRS')
   if (!anyDirReadable && explicitMulti !== undefined && explicitMulti !== '' && configSources.length > 0) {
-    // User-configured paths never reach any output — provider + code only.
+    // Never report the configured paths themselves.
     yield* Effect.sync(() => reportProviderIssue('claude', 'config-unreadable'))
   }
 
   for (const desktopBase of getDesktopSessionsDirs(paths)) {
     const desktopDirs = yield* findDesktopProjectDirsEffect(desktopBase)
     const sep = desktopBase.includes('\\') ? '\\' : '/'
-    // Desktop / Cowork sessions belong to no CLAUDE_CONFIG_DIR. Tag them with a
-    // distinct source so a per-config view can account for them as their own
-    // "Claude Desktop" bucket instead of silently dropping them (which made
-    // sum-of-configs < All).
+    // Desktop sessions belong to no config folder. Without their own source, the per-config totals would not add up
+    // to All.
     const desktopSourceId =
       'claude-desktop:' + createHash('sha256').update(resolve(desktopBase)).digest('hex').slice(0, 16)
     for (const dirPath of desktopDirs) {
@@ -369,16 +342,11 @@ const discoverClaudeSessionsEffect = Effect.fnUntraced(function* (
       if (seenProjectDirs.has(resolved)) continue
       seenProjectDirs.add(resolved)
 
-      // For Claude Desktop local-agent-mode (Cowork) sessions, the project dir
-      // lives inside local_<sessionId>/.claude/projects/. We resolve the space
-      // name from the sibling .json and spaces.json so it groups correctly.
-      // Path structure: <desktopBase>/<appId>/<workspaceId>/local_<id>/.claude/projects/<slug>
       let projectName = basename(dirPath)
       const resolvedBase = resolve(desktopBase)
       if (resolved.startsWith(resolvedBase + sep) || resolved.startsWith(resolvedBase + '/')) {
         const rel = resolved.slice(resolvedBase.length + 1)
         const parts = rel.split(/[/\\]/)
-        // parts = [appId, workspaceId, local_sessionId, .claude, projects, slug]
         const [appId, workspaceId, sessionId, configDir, projectsDir] = parts
         if (
           parts.length >= 6 &&
@@ -421,9 +389,6 @@ export const claude: DiscoverableProvider = {
     return rawTool
   },
 
-  // Each config dir's `projects/` subdir is what discoverSessions readdir's,
-  // plus the Claude Desktop sessions base. Resolved via the same helpers so a
-  // CLAUDE_CONFIG_DIR(S) override is reflected exactly.
   probeRootsEffect: Effect.fnUntraced(function* (): Effect.fn.Return<ProbeRoot[], Error, AppConfig> {
     const dirs = yield* getClaudeConfigDirsEffect()
     const roots: ProbeRoot[] = dirs.map(dir => ({ path: join(dir, 'projects'), label: 'projects' }))

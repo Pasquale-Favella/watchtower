@@ -1,4 +1,4 @@
-/** One file's section of a multi-file unified diff (`diff --git a/x b/x` headers), found by its new or old path. */
+/** Matches the new or the old path. */
 export function patchForPath(diff: string, path: string): string | null {
   const sections = diff.split(/^(?=diff --git )/m)
   for (const section of sections) {
@@ -15,7 +15,6 @@ export function patchForPath(diff: string, path: string): string | null {
   return null
 }
 
-/** Every file a multi-file unified diff touches, with its added and removed line counts. */
 export function filesInDiff(
   diff: string,
 ): readonly { readonly path: string; readonly additions: number; readonly deletions: number }[] {

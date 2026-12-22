@@ -63,8 +63,10 @@ export function useEnsureCoachProject() {
   return useNewChatCommand(ensureCoachProjectAtom)
 }
 
-/** The new-chat draft. The window entry hydrates the stored draft before the first render (`initializeRendererWindow`);
- *  the ephemeral Coach draft is never stored. */
+/**
+ * `initializeRendererWindow` hydrates the stored draft before the first render. The ephemeral Coach draft is never
+ * stored.
+ */
 export function useNewChatDraft(ephemeral = false) {
   const text = useAtomValue(ephemeral ? coachNewChatDraftAtom : newChatDraftAtom)
   const update = useAtomSet(ephemeral ? coachNewChatDraftAtom : updateNewChatDraftAtom)

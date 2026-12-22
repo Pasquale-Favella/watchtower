@@ -1,32 +1,29 @@
 import * as Predicate from 'effect/Predicate'
 
 /**
- * A dot-separated path into a JSON frame. `*` matches every key of an object or every index of an array, so
- * `user_message_uuids.*` names each element and `params.update._meta.*` each metadata entry.
+ * Dot-separated; `*` matches every key of an object or index of an array, as in
+ * `params.update._meta.*`.
  */
 export type FramePath = string
 
 export interface PathRule {
   readonly path: FramePath
-  /** The rule applies only to frames this predicate accepts (the recorded frame for outbound rules). */
+  /** For outbound rules, receives the recorded frame. */
   readonly when?: ((frame: unknown) => boolean) | undefined
 }
 
 export interface BindingRule extends PathRule {
-  /** Values bound in one namespace never rewrite values of another (JSON-RPC ids of each side, say). */
+  /**
+   * Values bound in one namespace never rewrite those of another, such as the JSON-RPC ids of each
+   * side.
+   */
   readonly namespace: string
 }
 
 /**
- * How recorded frames are compared with live ones.
- *
- * - `capture`: outbound values the driver generates (request ids, message uuids). The recorded value is bound to the
- *   live one instead of being compared.
- * - `rewriteInbound`: inbound values that refer to a captured value (a response id, an echoed uuid). The recorded value
- *   is replaced by the bound live value before the frame is replayed.
- * - `ignore`: outbound values that legitimately vary between runs (timestamps, durations). They are not compared, and
- *   may be absent on either side.
- * - `normalize`: a last-resort hook applied to both outbound frames before comparison.
+ * `capture` binds outbound values the driver generates instead of comparing them; `rewriteInbound`
+ * replaces inbound references to them with the live value. `ignore` paths may differ or be absent
+ * on either side. `normalize` runs on both outbound frames before comparison.
  */
 export interface FrameRules {
   readonly capture?: ReadonlyArray<BindingRule> | undefined
@@ -44,11 +41,10 @@ export interface FrameDifference {
 
 type Segment = string | number
 
-/** Live values bound to recorded ones, per namespace. */
 export class ReplayBindings {
   readonly #namespaces = new Map<string, Map<unknown, unknown>>()
 
-  /** Binds a recorded value; rebinding it to a different live value is a difference. */
+  /** Rebinding to a different live value is a difference. */
   bind(namespace: string, recorded: unknown, live: unknown): string | undefined {
     const values = this.#namespaces.get(namespace) ?? new Map<unknown, unknown>()
     this.#namespaces.set(namespace, values)
@@ -65,12 +61,11 @@ export class ReplayBindings {
   }
 }
 
-/** A JSON copy: drops `undefined` members and functions, so SDK objects compare like their wire form. */
+/** Drops `undefined` members and functions, so SDK objects compare like their wire form. */
 export const toJson = (value: unknown): unknown => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)))
 
 const parsePath = (path: FramePath): ReadonlyArray<string> => path.split('.')
 
-/** Every concrete path in `value` that the pattern names and that exists. */
 const expand = (value: unknown, pattern: ReadonlyArray<string>, prefix: Segment[] = []): Segment[][] => {
   if (pattern.length === 0) return [prefix]
   const [head, ...rest] = pattern
@@ -103,14 +98,16 @@ const set = (value: unknown, path: ReadonlyArray<Segment>, next: unknown): void 
   record[last] = next
 }
 
-/** Written at an ignored path on both sides, so a value present on only one side still compares equal. */
+/**
+ * Written at an ignored path on both sides, so a value present on only one side still compares
+ * equal.
+ */
 const IGNORED = '<ignored>'
 
 const applies = (rule: PathRule, frame: unknown): boolean => rule.when === undefined || rule.when(frame)
 
 const formatPath = (path: ReadonlyArray<Segment>): string => (path.length === 0 ? '<frame>' : path.join('.'))
 
-/** Replaces recorded values in an inbound frame by the live values bound to them. */
 export const rewriteInbound = (frame: unknown, rules: FrameRules, bindings: ReplayBindings): unknown => {
   const copy = toJson(frame)
   for (const rule of rules.rewriteInbound ?? []) {
@@ -155,10 +152,7 @@ const firstDifference = (expected: unknown, actual: unknown, path: Segment[]): F
   return { path: formatPath(path), expected, actual, reason: 'value differs' }
 }
 
-/**
- * Compares a live outbound frame with the recorded one. Captured values are bound (and must exist on both sides),
- * ignored values are dropped, and the rest must be deeply equal. Returns the first difference.
- */
+/** Returns the first difference. Captured values must exist on both sides. */
 export const matchOutbound = (
   recorded: unknown,
   live: unknown,

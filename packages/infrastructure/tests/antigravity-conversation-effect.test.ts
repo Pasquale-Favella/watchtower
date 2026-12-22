@@ -178,10 +178,8 @@ import type { ScanPricing } from '@watchtower/core/domain/pricing/scan-pricing'
 import type { SessionSource } from '../src/provider-adapters/types.js'
 
 let root = ''
-/** This case's cache dir, handed to the provider as `AppConfig.paths.cacheDir`. */
 const cacheDir = (): string => root
 
-/** Node filesystem plus this case's cache dir. */
 function withRootPaths<A, E, R>(effect: Effect.Effect<A, E, R>) {
   return withProviderFileSystem(effect).pipe(withAppPaths({ cacheDir: cacheDir() }))
 }

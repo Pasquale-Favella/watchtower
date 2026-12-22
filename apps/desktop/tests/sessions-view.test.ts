@@ -20,13 +20,6 @@ import {
   summarizeSessions,
 } from '../src/renderer/features/sessions/sessions-lib.js'
 
-// ── Ledger-backed sessions view (map 03) ───────────────────────────────────
-// Same scope semantics as the report-based builder above, but the facts come
-// from the aggregation seam: the range + provider filters apply at the SQL read
-// (provider is per-SOURCE in the ledger) and a session counts by its in-range
-// turns. Fixtures are ported through `portIn`, exactly as the delta seam (T3)
-// will feed the ledger.
-
 function portIn(runtime: EngineRuntime, input: PortInput): void {
   runtime.runSync(Effect.flatMap(LedgerIngest, ingest => ingest.portIn(input)))
 }
@@ -46,7 +39,7 @@ type SessionSpec = {
 
 function cachedFileFor(spec: SessionSpec): CachedFile {
   const turnCount = spec.turns ?? 1
-  // Local noon so the fixture's local date is exactly `localDate`, TZ-safe.
+  // Local noon, so the fixture's local date is `localDate` in every time zone.
   const ts = new Date(`${spec.localDate}T12:00:00`).toISOString()
   const perCall = spec.cost / turnCount
   const turns = Array.from({ length: turnCount }, (_, i) => {

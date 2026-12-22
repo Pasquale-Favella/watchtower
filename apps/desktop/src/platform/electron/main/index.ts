@@ -75,45 +75,39 @@ import {
 import { AppUpdates, AutomaticUpdateChecks, updatesLayer } from '@/platform/electron/main/updates.js'
 
 /**
- * The desktop shell (ADR 0060): windows, the tray and orb, native dialogs, the OS secret store, the Workspace browser
- * and the updater. Everything else — the usage ledger, the Workspace engine, the harnesses and the local MCP
- * endpoints — runs in the Watchtower server, a child process this shell launches with Electron's own runtime and
- * attaches to as its host. Windows reach both: the preload routes each request to the process that serves it.
+ * The desktop shell (ADR 0060). The preload routes each window request to the process that serves it: this shell or the
+ * Watchtower server it launches.
  */
 
-/** Every worker thread from here on, so the exit watchdog can name the ones still alive after the quit. */
+/** Must start before any worker, so the exit watchdog can name the threads still alive after the quit. */
 const liveWorkers = trackLiveWorkers()
 const rendererRoles = new WeakMap<Electron.WebContents, RpcWindowRole>()
-/** The shell's launch settings (dev renderer URL, AppImage path, server entry), read once. */
+/** Read once. */
 const desktop = loadDesktopConfig()
-/** Tray + floating orb + hide-on-close; null until the server serves, while the window is already open. */
+/** Null until the server serves, while the window is already open. */
 let backgroundShell: BackgroundShellHandle | null = null
-/** The latest application window. */
 let mainWindow: BrowserWindow | undefined
 let rendererRpc: ElectronRpcRegistration | undefined
 let quitting = false
 
-/** The server's graceful stop (drain, shutdown request, exit): its own close budget plus headroom, inside the quit
- *  ceiling. */
+/** The server's own close budget plus headroom, inside the quit ceiling. */
 const SERVER_STOP_MS = 12_000
 /** Window connections get this long to unwind before the server closes under them. */
 const RENDERER_RPC_DRAIN_MS = 1_500
 
-// One Watchtower per profile: with the app living in the tray, launching it again must bring the existing window back
-// rather than boot a second ledger owner. The e2e suite runs each launch on its own `--user-data-dir`, so its instances
-// never contend for this lock.
+// One Watchtower per profile: launching it again must bring the existing window back, not boot a second ledger owner.
+// The lock is per `--user-data-dir`, so e2e launches never contend for it.
 const hasInstanceLock = app.requestSingleInstanceLock()
 if (!hasInstanceLock) app.quit()
 app.on('second-instance', showMainWindow)
-// macOS dock click: bring the (possibly hidden) window back.
 app.on('activate', showMainWindow)
 // Renderers never open their own windows; external links go through the http(s)-only shell RPC.
 app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
 })
 
-// Development builds load the icon from the source tree; packaged builds carry it in the exe/dmg/AppImage, and
-// build/ isn't shipped (files: out/**), so this resolves to no icon at runtime.
+// Development only: build/ isn't shipped, so packaged builds find no file here and use the icon in the
+// exe/dmg/AppImage.
 const devIcon = join(__dirname, '../../build/icon.png')
 
 function createWindow(): BrowserWindow {
@@ -144,7 +138,7 @@ function createWindow(): BrowserWindow {
   return window
 }
 
-/** Brings the application window back, also while the app still starts and has no background shell. */
+/** Also works while the app still starts and has no background shell. */
 function showMainWindow(): void {
   if (backgroundShell) backgroundShell.showMainWindow()
   else if (mainWindow?.isDestroyed()) {
@@ -165,7 +159,6 @@ function userDirectory(name: 'documents' | 'downloads'): string {
   }
 }
 
-/** Emits each time the machine wakes from sleep. */
 const machineResumed = Stream.callback<undefined>(queue =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -177,11 +170,8 @@ const machineResumed = Stream.callback<undefined>(queue =>
   ),
 )
 
-/** The shell's services: the supervised server, its windows' RPC fibers, the previews and their browser, the tray and
- *  the updater. */
 function makeDesktopRuntime(bootstrap: ServerBootstrap) {
   const dataDir = bootstrap.dataDir
-  /** The Workspace browser endpoint for one Agent Session, served from the application window's previews. */
   const browserSessionLayer = Layer.effect(
     BrowserSessions,
     Effect.gen(function* () {
@@ -226,7 +216,7 @@ function makeDesktopRuntime(bootstrap: ServerBootstrap) {
     AutomaticUpdateChecks,
     Effect.map(ServerSupervisor, server =>
       AutomaticUpdateChecks.of({
-        // The toggle is a Harness Setting: each server generation streams it, the latest one wins.
+        // Each server generation streams this Harness Setting; the latest one wins.
         enabled: server.generations.pipe(
           Stream.switchMap(generation =>
             generation.host['host:updates:automatic-checks']().pipe(Stream.catchCause(() => Stream.empty)),
@@ -259,8 +249,7 @@ function makeDesktopRuntime(bootstrap: ServerBootstrap) {
     ),
   )
 
-  /** The server carries the update status to every window. A restarted one starts from an idle status, so each
-   *  generation is told the current status, then its changes. */
+  /** A restarted server starts from an idle status, so each generation is told the current status, then its changes. */
   const publishUpdatesLayer = Layer.effectDiscard(
     Effect.gen(function* () {
       const server = yield* ServerSupervisor
@@ -303,7 +292,6 @@ function makeDesktopRuntime(bootstrap: ServerBootstrap) {
   )
 }
 
-/** The browser endpoint the server asks for, per Agent Session. */
 class BrowserSessions extends Context.Service<
   BrowserSessions,
   Parameters<typeof hostCapabilityHandlers>[0]['browserSession']
@@ -319,7 +307,6 @@ function fatal(title: string, message: string): void {
   app.quit()
 }
 
-/** What the shell tells the user when the server stops on a failure it reported. */
 const serverFatalMessages: Record<ServerFatalCode, string> = {
   'bootstrap-invalid': 'The app could not hand its settings to the local data layer.',
   'data-dir-locked': 'Another Watchtower process is using this data folder. Close it and start Watchtower again.',
@@ -327,7 +314,6 @@ const serverFatalMessages: Record<ServerFatalCode, string> = {
   'boot-failed': 'The local data layer failed and the app cannot continue.',
 }
 
-/** The dialog text for a server that could not start. */
 function serverStartFailure(cause: Cause.Cause<unknown>): string {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause))
   if (error instanceof ServerProcessError && error.fatal) return serverFatalMessages[error.fatal]
@@ -336,8 +322,8 @@ function serverStartFailure(cause: Cause.Cause<unknown>): string {
 }
 
 /**
- * Follows the supervised server: a crash is restarted by the supervisor, but a server that reported a failure it cannot
- * recover from, or one that could not be restarted, ends the app.
+ * The supervisor restarts a crashed server; one that reported an unrecoverable failure, or could not be restarted, ends
+ * the app.
  */
 const watchServer = (server: ServerSupervisorService) =>
   SubscriptionRef.changes(server.status).pipe(
@@ -358,7 +344,6 @@ const watchServer = (server: ServerSupervisorService) =>
     ),
   )
 
-/** The window URL each role must be showing to connect. */
 function expectedRendererUrl(role: RpcWindowRole): string {
   const filename = { app: 'index.html', panel: 'orb-panel.html', beacon: 'orb.html' }[role]
   const rendererUrl = desktop.rendererUrl
@@ -401,7 +386,6 @@ app.whenReady().then(async () => {
     tokens,
   })
   desktopRuntime = runtime
-  // Building the runtime launches the server and attaches the shell to it.
   const started = await runtime.runPromiseExit(
     Effect.all([ServerSupervisor, RendererRpcFibers, WorkspacePreviews, BackgroundShell]),
   )
@@ -462,8 +446,8 @@ app.whenReady().then(async () => {
 })
 
 function allWindowsClosed(): void {
-  // Living in the tray: with no window left (the orb disabled) the app keeps running until the user quits from the
-  // tray. Without a background shell the app still starts; it asks again once the user's preference is loaded.
+  // With no window left the app keeps running in the tray until the user quits. Without a background shell the app
+  // still starts; this runs again once the user's preference is loaded.
   if (!backgroundShell || backgroundShell.keepsRunning()) return
   if (process.platform !== 'darwin') app.quit()
 }
@@ -477,8 +461,7 @@ function showUpdateInstallError(): void {
   app.exit(1)
 }
 
-// Wait for the server and the shell's own resources before allowing Electron to exit. Repeated quit requests during
-// cleanup share this shutdown instead of closing early.
+// Repeated quit requests during cleanup share this shutdown instead of closing early.
 const quitCoordinator = createQuitCoordinator({
   markQuitting: () => {
     quitting = true
@@ -497,8 +480,7 @@ const quitCoordinator = createQuitCoordinator({
       )
     }
     try {
-      // Closing the runtime stops the server (ServerSupervisor): it drains, asks it to shut down and waits for the
-      // process within the stop budget, then kills it.
+      // Closing the runtime stops the server: it drains, is asked to shut down, and is killed after the stop budget.
       await runtime?.dispose()
       safeLogOperationalEvent('info', 'app.shutdown.phase', { label: 'server', outcome: 'success' })
     } catch (error) {

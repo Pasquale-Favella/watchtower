@@ -8,11 +8,6 @@ const nativeInstall = {
   nativeHome: { env: 'HOME', before: /\/\.opencode\/bin\//i },
 } satisfies HarnessMaintenanceSpec
 
-/**
- * OpenCode — driven over ACP with its own binary (`opencode acp`); the same
- * executable is both the PATH probe and the spawn target. Model discovery
- * stays native (`opencode models`).
- */
 const opencode: HarnessSpec = {
   kind: 'opencode',
   displayName: 'OpenCode',

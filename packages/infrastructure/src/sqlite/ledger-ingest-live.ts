@@ -17,8 +17,6 @@ import { mapFileToLedgerRows, type PortInput } from './port.js'
 type SourceInput = ReturnType<typeof mapFileToLedgerRows>['source']
 type RunResult = { changes: number | bigint; lastInsertRowid: number | bigint }
 
-// `id` is the rowid alias (INTEGER PRIMARY KEY), so SQLite always stores an integer and the driver, which does not use
-// safe integers, reads it as a number. A row that still fails this schema is a stored-data failure the port reports.
 const sourceIdRow = Schema.Struct({ id: Schema.Number })
 const sourceKey = Schema.Struct({ provider: Schema.String, envFingerprint: Schema.String, filePath: Schema.String })
 
@@ -272,7 +270,7 @@ export const LedgerIngestLive = Layer.effect(
         }
       }
 
-      // A caller without the scan's capture prices with the caller's AppConfig, which gates the unpriced notice.
+      // The caller's AppConfig gates the unpriced notice.
       const config = yield* Effect.serviceOption(AppConfig)
       const mapped = mapFileToLedgerRows(
         input,

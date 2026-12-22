@@ -332,7 +332,7 @@ describe('direct export table calculation', () => {
     expect(rows.mcp).toEqual([{ Server: 'server', Calls: 2, 'Share (%)': 100 }])
     expect(rows.shellCommands).toEqual([{ Command: 'ls', Calls: 2, 'Share (%)': 100 }])
     expect(rows.daily.map(row => row.Date)).toEqual(['2026-01-02'])
-    expect(rows.daily[0]?.Sessions).toBe(1) // Daily intentionally counts distinct public IDs.
+    expect(rows.daily[0]?.Sessions).toBe(1) // Daily counts distinct public IDs.
   })
 
   it('converts only after currency-free calculation and serializes all nine tables', () => {

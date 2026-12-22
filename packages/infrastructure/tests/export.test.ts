@@ -94,7 +94,7 @@ describe('queryExport (ADR 0009: carries the selected display currency at export
 
     expect(data.schema).toBe('watchtower.export.v1')
     expect(data.currency).toEqual({ code: 'EUR', symbol: '€', rate: 0.9 })
-    // Fixture: one call at $0.42 → €0.378 → rounded to €0.38.
+    // $0.42 → €0.378 → €0.38.
     expect(data.records[0]!.cost).toBe(0.38)
     expect(data.daily[0]!['Cost (EUR)']).toBe(0.38)
     expect(data.projects[0]!['Cost (EUR)']).toBe(0.38)
@@ -420,7 +420,6 @@ describe('queryExport CSV (ADR 0009: folder of CSVs in the selected display curr
     const daily = readFileSync(join(folder, 'daily.csv'), 'utf-8')
     expect(daily).toContain('Cost (EUR)')
     expect(daily).toContain('Saved (EUR)')
-    // Converted value: 0.38 for the 0.42 USD fixture row.
     expect(daily).toContain('0.38')
 
     const readme = readFileSync(join(folder, 'README.txt'), 'utf-8')

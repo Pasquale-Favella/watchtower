@@ -6,22 +6,20 @@ import * as Queue from 'effect/Queue'
 import * as Stream from 'effect/Stream'
 
 /**
- * The bounded per-run event channel shared by the agent drivers: a bounded queue the driver offers translated events
- * to and the application drains once. Each driver keeps its own overflow policy (which error, whether the session is
- * poisoned); this module only answers whether an event fits.
+ * Overflow policy (which error, whether the session is poisoned) belongs to each driver; this module only answers
+ * whether an event fits.
  */
 export type RunEventQueue = Queue.Queue<AgentDriverEvent, AgentDriverFailure | Cause.Done>
 
 export interface RunChannelLimits {
-  /** Queue capacity and the most events the channel holds. */
   readonly maxEvents: number
-  /** Largest encoded size of one event. Unbounded when absent. */
+  /** Unbounded when absent. */
   readonly maxEventBytes?: number | undefined
-  /** Largest encoded size of every undrained event together. Not tracked when absent. */
+  /** Encoded size of all undrained events together. Not tracked when absent. */
   readonly maxBufferedBytes?: number | undefined
   /**
-   * How the event count is measured. `queued` counts what the queue still holds; `consumed` counts an event until the
-   * consumer has processed it, so a batch the stream took but has not emitted yet still counts.
+   * `queued` counts what the queue still holds; `consumed` counts an event until the consumer has processed it, so
+   * a batch the stream took but has not emitted still counts.
    */
   readonly countEventsBy: 'queued' | 'consumed'
 }
@@ -29,16 +27,15 @@ export interface RunChannelLimits {
 export interface RunChannel {
   readonly queue: RunEventQueue
   readonly limits: RunChannelLimits
-  /** Offered events the consumer has not processed yet; tracked only when `countEventsBy` is `consumed`. */
+  /** Tracked only when `countEventsBy` is `consumed`. */
   pendingEvents: number
-  /** Encoded size of the undrained events; tracked only when `maxBufferedBytes` is set. */
+  /** Tracked only when `maxBufferedBytes` is set. */
   bufferedBytes: number
 }
 
-/** `closed` means the queue already ended, failed or shut down and the event was not offered. */
+/** `closed`: the queue already ended, failed or shut down. */
 export type RunChannelOffer = 'offered' | 'count-exceeded' | 'bytes-exceeded' | 'closed'
 
-/** The encoded size the drivers bound events by: UTF-8 bytes of the JSON form. */
 export const eventBytes = (event: unknown): number => new TextEncoder().encode(JSON.stringify(event)).byteLength
 
 export const makeRunChannel = (limits: RunChannelLimits): Effect.Effect<RunChannel> =>
@@ -52,10 +49,7 @@ export const makeRunChannel = (limits: RunChannelLimits): Effect.Effect<RunChann
     }),
   )
 
-/**
- * Offers one event without suspending. A byte limit is checked before the count, and nothing is recorded unless the
- * event was offered.
- */
+/** Nothing is recorded unless the event was offered. */
 export const offerRunEvent = (channel: RunChannel, event: AgentDriverEvent): Effect.Effect<RunChannelOffer> =>
   Effect.sync(() => {
     const { limits } = channel
@@ -74,7 +68,6 @@ export const offerRunEvent = (channel: RunChannel, event: AgentDriverEvent): Eff
     return 'offered'
   })
 
-/** The channel's events as a stream that releases each event's count and bytes once the consumer has processed it. */
 export const runChannelEvents = (channel: RunChannel): Stream.Stream<AgentDriverEvent, AgentDriverFailure> => {
   const events = Stream.fromQueue(channel.queue)
   const { limits } = channel

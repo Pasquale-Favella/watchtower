@@ -7,7 +7,6 @@ import { remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { useWorkspaceProject } from '../hooks.js'
 import { updateWorkspaceNavigationAtom, workspaceNavigationAtom } from './navigation-atoms.js'
 
-/** Shared selection state used by the global sidebar and Workspace view. */
 export function useWorkspaceNavigation() {
   const navigation = useAtomValue(workspaceNavigationAtom)
   const update = useAtomSet(updateWorkspaceNavigationAtom)
@@ -22,7 +21,7 @@ export function useWorkspaceNavigation() {
     [update],
   )
 
-  /** Opens a chat, switching Project when the chat belongs to another one. */
+  /** Switches Project when the chat belongs to another one. */
   const openChat = useCallback(
     (chat: {
       readonly projectId: ProjectId
@@ -36,9 +35,8 @@ export function useWorkspaceNavigation() {
 }
 
 /**
- * The remembered Project as views should use it. A Project that fails to load (deleted elsewhere, or the app is
- * reconnecting) counts as no selection; the stored id is left alone, so the user's next choice replaces it and a
- * reconnect brings it back.
+ * A Project that fails to load counts as no selection, but the stored id stays: a reconnect brings it back, or the
+ * user's next choice replaces it.
  */
 export function useSelectedWorkspaceProject(projectId: ProjectId | null) {
   const request = useMemo(() => (projectId ? { projectId } : null), [projectId])

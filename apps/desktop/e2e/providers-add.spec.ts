@@ -4,7 +4,6 @@ import { dismissOnboarding, withApp } from './app'
 
 const FAKE_ACP_PATH = 'C:/watchtower-e2e/missing-acp-agent.exe'
 
-/** Opens Settings > Workspace > Providers and returns the Settings dialog. */
 async function openProviders(window: Page): Promise<Locator> {
   await window.getByRole('button', { name: 'Settings', exact: true }).click()
   const dialog = window.getByRole('dialog', { name: 'Settings', exact: true })
@@ -15,7 +14,6 @@ async function openProviders(window: Page): Promise<Locator> {
   return dialog
 }
 
-/** Opens Add provider from the header and returns the wizard. */
 async function openAddProvider(window: Page, settings: Locator): Promise<Locator> {
   await settings.getByRole('button', { name: 'Add provider', exact: true }).first().click()
   const wizard = window.getByRole('dialog', { name: 'Add provider', exact: true })
@@ -30,7 +28,6 @@ test('Add provider creates a second Claude through Identity and Config, selects 
     const list = settings.getByRole('navigation', { name: 'Providers', exact: true })
     const wizard = await openAddProvider(window, settings)
 
-    // Provider step: the featured grid, and more drivers behind Show more.
     const featured = wizard.getByRole('radiogroup', { name: 'Providers', exact: true })
     await expect(featured.getByRole('radio', { name: 'Claude Code', exact: true })).toBeVisible()
     await expect(featured.getByRole('radio', { name: 'Codex', exact: true })).toBeVisible()
@@ -46,24 +43,20 @@ test('Add provider creates a second Claude through Identity and Config, selects 
     await featured.getByRole('radio', { name: 'Claude Code', exact: true }).click()
     await wizard.getByRole('button', { name: 'Next', exact: true }).click()
 
-    // Identity step.
     await wizard.getByRole('textbox', { name: 'Label', exact: true }).fill('Work Claude')
     await wizard.getByRole('textbox', { name: 'Instance ID', exact: true }).fill('claude_e2e_work')
     await wizard.getByRole('button', { name: 'Next', exact: true }).click()
 
-    // Config step ends in Add instance.
     await expect(wizard.getByRole('textbox', { name: 'Binary path', exact: true })).toBeVisible()
     await wizard.getByRole('button', { name: 'Add instance', exact: true }).click()
     await expect(wizard).toBeHidden()
 
-    // The new row appears and is the selected one, with its own settings on screen.
     const row = list.getByRole('button', { name: 'Select Work Claude', exact: true })
     await expect(row).toBeVisible()
     await expect(row).toHaveAttribute('aria-pressed', 'true')
     const region = settings.getByRole('region', { name: 'Work Claude settings', exact: true })
     await expect(region).toBeVisible()
 
-    // Delete it with a confirm.
     await region.getByRole('button', { name: 'Delete Work Claude', exact: true }).click()
     const confirm = window.getByRole('alertdialog')
     await expect(confirm).toContainText('Delete Work Claude?')
@@ -83,12 +76,11 @@ test('Providers lists only what is installed or configured, and Add provider set
     const settings = await openProviders(window)
     const list = settings.getByRole('navigation', { name: 'Providers', exact: true })
 
-    // The test profile detects the bundled agents; Gemini CLI, Goose and Grok Build are not on this machine.
     await expect(list.getByRole('button', { name: 'Select Claude Code', exact: true })).toBeVisible()
     for (const name of ['Gemini CLI', 'Goose', 'Grok Build', 'Antigravity'])
       await expect(list.getByRole('button', { name: `Select ${name}`, exact: true })).toHaveCount(0)
 
-    // Add provider still offers every driver, and picking an unlisted one creates its default instance (id `gemini`).
+    // An unlisted driver creates its default instance (id `gemini`).
     const wizard = await openAddProvider(window, settings)
     await wizard.getByRole('button', { name: 'Show more', exact: true }).click()
     await wizard
@@ -122,7 +114,6 @@ test('Configure manually creates a local ACP agent with a missing executable and
     const executable = wizard.getByRole('textbox', { name: 'Executable', exact: true })
     await expect(executable).toBeFocused()
 
-    // Next without an executable stays on the Provider step and flags the field.
     await wizard.getByRole('button', { name: 'Next', exact: true }).click()
     await expect(executable).toHaveAttribute('aria-invalid', 'true')
     await executable.fill(FAKE_ACP_PATH)
@@ -138,7 +129,6 @@ test('Configure manually creates a local ACP agent with a missing executable and
     await expect(row).toHaveAttribute('aria-pressed', 'true')
     const region = settings.getByRole('region', { name: 'Missing ACP settings', exact: true })
     await expect(region).toBeVisible()
-    // The lifecycle probe cannot start the executable: the instance reports itself unavailable.
     await expect(region.getByRole('img', { name: 'Unavailable', exact: true })).toBeVisible({ timeout: 120_000 })
 
     await region.getByRole('button', { name: 'Delete Missing ACP', exact: true }).click()

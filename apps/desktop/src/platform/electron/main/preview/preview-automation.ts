@@ -8,7 +8,7 @@ const MAX_RECORDING_BYTES = 32 * 1024 * 1024
 const MAX_RECORDING_FRAMES = 900
 const DEFAULT_TIMEOUT_MS = 15_000
 const MAX_TIMEOUT_MS = 60_000
-/** A wait check that has not answered by then (an evaluation issued mid-navigation) counts as not matched yet. */
+/** An evaluation issued mid-navigation may never answer; by then it counts as not matched. */
 const WAIT_CHECK_MS = 2_000
 
 type CdpResult = Record<string, unknown>
@@ -157,7 +157,7 @@ export interface PreviewAutomation {
   dispose(): void
 }
 
-/** CDP adapter for one Electron WebContents. It never starts or attaches to an external browser. */
+/** Never starts or attaches to an external browser. */
 export function createPreviewAutomation(contents: WebContents): PreviewAutomation {
   const debuggerApi: CdpDebugger = contents.debugger
   const ownsAttachment = !debuggerApi.isAttached()
@@ -170,7 +170,7 @@ export function createPreviewAutomation(contents: WebContents): PreviewAutomatio
   let pendingPick: PendingPick | null = null
   let refGeneration = 0
 
-  // Console output and failed requests are recorded by the page's diagnostics buffer, without the debugger.
+  // Console output and failed requests come from the page's diagnostics buffer, without the debugger.
   const onMessage: CdpMessageListener = (_event, method, params) => {
     if (method === 'Page.javascriptDialogOpening') {
       pendingDialog = {

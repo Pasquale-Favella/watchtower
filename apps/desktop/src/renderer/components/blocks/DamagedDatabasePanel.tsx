@@ -7,10 +7,6 @@ import {
 import { CopyCommandButton } from '@/renderer/components/blocks/CopyCommandButton'
 import { ErrorPanel } from '@/renderer/components/blocks/ErrorPanel'
 
-/**
- * The error state of a store whose database file is damaged: what happened, what the user does about it, and the file
- * with a copy button. Watchtower never moves or deletes the file itself.
- */
 export function DamagedDatabasePanel({
   damaged,
   className,

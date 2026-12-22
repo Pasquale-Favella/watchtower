@@ -34,7 +34,7 @@ const DEFAULT_PROMPT_PLACEHOLDER = 'Ask anything. @ files, / commands, $ skills'
 const NO_FILES_PROMPT_PLACEHOLDER = 'Ask anything. / commands, $ skills'
 const FILE_REFERENCE_DRAG_TYPE = 'application/x-watchtower-file-reference'
 
-/** The ref of the highlighted menu row: the row that becomes highlighted scrolls into view, keyboard or search alike. */
+/** Ref of the highlighted row, so keyboard and search changes both scroll it into view. */
 function scrollIntoNearestView(row: HTMLElement | null): void {
   row?.scrollIntoView({ block: 'nearest' })
 }
@@ -57,10 +57,7 @@ function menuDescription(kind: PromptTrigger['kind']): string {
   return 'Agent and project skills and commands'
 }
 
-/**
- * The composer card: review chips, the suggestion menu, attachment chips, the rich prompt editor and its toolbar.
- * Children go in the toolbar after the attach button (agent picker, permissions, `ComposerActions`).
- */
+/** Children go in the toolbar after the attach button. */
 export function ComposerInput({ className, children, ...props }: ComponentProps<'div'>): React.JSX.Element {
   const composer = useComposer()
   const { inputRef, draft, attachments, scope, intake } = composer
@@ -115,7 +112,6 @@ export function ComposerInput({ className, children, ...props }: ComponentProps<
     updateTriggerFromInput(value, start, end)
   }
 
-  /** Replaces the trigger's text with `text` and puts the caret after it. */
   function insertAtTrigger(captured: PromptTrigger, capturedValue: string, text: string): void {
     const next = `${capturedValue.slice(0, captured.start)}${text}${capturedValue.slice(captured.end)}`
     inputRef.current?.setValue(next, captured.start + text.length)
@@ -148,7 +144,7 @@ export function ComposerInput({ className, children, ...props }: ComponentProps<
     else if (kind === 'providerSkill') inserted = skillPromptToken(item.source.label)
     else if (kind === 'model') inserted = `${item.source.path} `
     else if (kind === 'conversation') {
-      // A chat is cited by a link to it; the agent reads the chat itself when the message runs.
+      // A chat is cited by a link; the agent reads the chat itself when the message runs.
       const target = chatMentionTarget(item.source.path)
       if (!target) return
       inserted = chatLinkToken(item.source.label, target)
@@ -185,7 +181,7 @@ export function ComposerInput({ className, children, ...props }: ComponentProps<
     }, 'Could not attach the selected context.')
   }
 
-  /** A block edit for Tab, Backspace or Enter at the caret, applied in place of the key. */
+  /** Runs in place of the key (Tab, Backspace or Enter). */
   function applyBlockEdit(event: globalThis.KeyboardEvent): boolean {
     const value = inputRef.current?.getValue() ?? draft.value
     const selection = inputRef.current?.getSelection() ?? { start: value.length, end: value.length }
@@ -277,7 +273,7 @@ export function ComposerInput({ className, children, ...props }: ComponentProps<
       if (!reference) return
       const value = inputRef.current?.getValue() ?? draft.value
       const selection = inputRef.current?.getSelection() ?? { start: value.length, end: value.length }
-      // A chip starts a word, so a drop right after text is separated from it.
+      // A chip starts a word, so separate it from the text before it.
       const before = value.slice(0, selection.start)
       const inserted = before && !/\s$/.test(before) ? ` ${reference}` : reference
       inputRef.current?.setValue(`${before}${inserted}${value.slice(selection.end)}`, selection.start + inserted.length)

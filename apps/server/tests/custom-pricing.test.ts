@@ -189,7 +189,6 @@ describe('custom pricing applies query-time in every Section (issue 77)', () => 
     const models = modelsView(runtime)
     expect(models.byModel[0]!.model).toBe('claude-sonnet-4-6')
     expect(models.byModel[0]!.costUSD).toBeCloseTo(0.0105, 4)
-    // Audit keeps raw identity with token-source detail.
     expect(models.audit[0]!.model).toBe('weird-model')
     expect(models.audit[0]!.attributedCostUSD).toBeCloseTo(0.0105, 4)
   })
@@ -228,8 +227,8 @@ describe('custom pricing applies query-time in every Section (issue 77)', () => 
     expect(weird.costUSD).toBeCloseTo(0.0105, 4)
     expect(weird.costUSD).toBeGreaterThan(0)
 
-    // A Price override on the effective model wins in Compare too, while raw
-    // row identity is preserved: 1000 in @ $6/M + 500 out @ $30/M.
+    // 1000 in @ $6/M + 500 out @ $30/M. The override applies to the effective model; the row keeps
+    // its raw identity.
     setPriceOverride(runtime, 'claude-sonnet-4-6', { inputPricePerMillion: 6, outputPricePerMillion: 30 })
     const repriced = compareView(runtime)
     const weirdRepriced = repriced.models.find(m => m.model === 'weird-model')!
@@ -277,7 +276,6 @@ describe('custom pricing applies query-time in every Section (issue 77)', () => 
     const sessions = sessionsView(runtime)
     expect(sessions.reduce((s, r) => s + r.cost, 0)).toBeCloseTo(total, 9)
 
-    // Provenance: the merged breakdown names its raw feeders.
     const merged = sessionSummaries.find(s => s.sessionId === 'sess-a')!
     const key = Object.keys(merged.modelBreakdown)[0]!
     expect(merged.modelBreakdown[key]!.sourceModels).toEqual(['weird-model'])
@@ -352,8 +350,8 @@ describe('custom pricing applies query-time in every Section (issue 77)', () => 
     const aggs = collectSkillCandidates(sessionSummaries)
     const agg = aggs.find(a => a.name === 'demo-skill')!
     expect(agg).toBeDefined()
-    // The classifier mirrors per-call skills into the turn subCategory, so one
-    // call yields two skill events (turn + call) each at the display cost.
+    // The classifier mirrors per-call skills into the turn subCategory, so one call yields two
+    // skill events, each at the display cost.
     expect(agg.costUSD).toBeCloseTo(0.021, 4)
 
     const payload = await skillsView(runtime)
@@ -367,12 +365,10 @@ describe('custom pricing applies query-time in every Section (issue 77)', () => 
     port(runtime, [
       { sessionId: 'sess-a', provider: 'claude', model: 'weird-model', cost: 0, date: '2026-07-10', tools: ['Read'] },
     ])
-    // No pricing: zero-cost session is never a low-worth candidate.
     const scope = { range: overviewDateRange({ period: 'lifetime' }, NOW) }
     expect(findLowWorthCandidates(groupSummariesIntoProjects(summariesFor(runtime, scope)))).toHaveLength(0)
 
-    // A Price override pushing the session to $3 (1000 in @ $2000/M + 500 out
-    // @ $2000/M) makes the same read-only session flaggable with the repriced cost.
+    // 1000 in @ $2000/M + 500 out @ $2000/M = $3, enough to be flagged.
     setPriceOverride(runtime, 'weird-model', { inputPricePerMillion: 2000, outputPricePerMillion: 2000 })
     const projects = groupSummariesIntoProjects(summariesFor(runtime, scope))
     const candidates = findLowWorthCandidates(projects)

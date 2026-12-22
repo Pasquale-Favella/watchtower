@@ -9,14 +9,13 @@ import type * as Effect from 'effect/Effect'
 
 export { CheckoutResolverError } from '@watchtower/shared/schemas/checkout'
 
-/** Canonical checkout identity and Git-managed isolation, not a filesystem sandbox.
- * Mutation guards are enforced at admission; external writers remain advisory.
- */
+/** Identity, not a sandbox: external writers can still change the checkout. */
 export class CheckoutResolver extends Context.Service<
   CheckoutResolver,
   {
-    /** Registration probes checkout-root identity. Identity mode also discovers enclosing repositories.
-     * Directory mode verifies only the physical folder.
+    /**
+     * `registration` accepts only a checkout root, `identity` also finds the enclosing repository,
+     * `directory` checks only the folder.
      */
     readonly resolve: (
       path: string,

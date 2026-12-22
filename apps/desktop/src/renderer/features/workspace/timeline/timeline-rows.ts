@@ -53,7 +53,7 @@ export function buildTimelineRows(
   return rows
 }
 
-/** Separate short controls and long text so their measured averages do not distort each other. */
+/** Separates short controls from long text so their measured averages do not distort each other. */
 export function timelineRowType(row: TimelineRow): string {
   if (row.kind !== 'segment') return row.kind
   if (row.segment.kind !== 'block') return row.segment.kind

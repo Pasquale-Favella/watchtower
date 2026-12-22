@@ -60,7 +60,6 @@ test('explorer search over unlisted folders keeps the tree and both tabs usable'
     const files = panel.getByRole('tabpanel')
     await expect(files.locator('button[data-item-path="packages/"]')).toBeVisible()
     const search = files.getByRole('searchbox', { name: 'Search files', exact: true })
-    // Each query adds paths under folders the explorer never listed, then widens the result set.
     for (const query of ['packages', 'src', 'deep', 'module', 'ts']) {
       await search.fill(query)
       await window.waitForTimeout(1200)

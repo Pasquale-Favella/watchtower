@@ -1,8 +1,4 @@
-/**
- * Chat links: a Markdown link whose destination names a Task and one of its Conversations. A user cites a chat with
- * one in the composer, an agent names a chat with one in its reply, and both render as a chip that opens the chat.
- * The link carries identity only; the agent reads the chat on demand (ADR 0051).
- */
+/** The link carries identity only; the agent reads the chat on demand (ADR 0051). */
 
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -17,7 +13,7 @@ export interface ChatLinkTarget {
   readonly conversationId?: string | undefined
 }
 
-/** Ids are opaque strings; each one is percent-encoded so a slash or space inside it cannot split the path. */
+/** Ids are opaque: encoded so a slash or space inside one cannot split the path. */
 const encodeSegment = (value: string) =>
   encodeURIComponent(value).replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
 
@@ -26,7 +22,7 @@ export function chatLinkHref(target: ChatLinkTarget): string {
   return `${CHAT_LINK_PREFIX}${encodeSegment(target.taskId)}${conversation}`
 }
 
-/** The label is a single line without the brackets and backslashes that would end or escape a Markdown label. */
+/** Drops the brackets and backslashes that would end or escape a Markdown label. */
 export function chatLinkLabel(title: string): string {
   const label = title
     .replace(/[[\]\\\r\n]+/g, ' ')
@@ -35,7 +31,7 @@ export function chatLinkLabel(title: string): string {
   return Array.from(label).slice(0, LABEL_MAX).join('') || 'Chat'
 }
 
-/** The composer token for a chat, followed by the space every chip needs. */
+/** With the trailing space every composer chip needs. */
 export function chatLinkToken(title: string, target: ChatLinkTarget): string {
   return `[${chatLinkLabel(title)}](${chatLinkHref(target)}) `
 }
@@ -43,7 +39,6 @@ export function chatLinkToken(title: string, target: ChatLinkTarget): string {
 const SEGMENT = '[A-Za-z0-9._~%-]+'
 const HREF_PATTERN = new RegExp(`^${CHAT_LINK_SCHEME}://(${SEGMENT})(?:/(${SEGMENT}))?/?$`)
 
-/** The chat a link names, or null for any other destination. A malformed encoding is not a chat link. */
 export function parseChatLinkHref(href: string): ChatLinkTarget | null {
   const match = HREF_PATTERN.exec(href.trim())
   if (!match?.[1]) return null
@@ -69,7 +64,7 @@ const LINK_PATTERN = new RegExp(
   'g',
 )
 
-/** Ranges of fenced and inline code, where a link is an example rather than a reference. */
+/** A link inside code is an example, not a reference. */
 function codeRanges(text: string): ReadonlyArray<readonly [number, number]> {
   const ranges: Array<readonly [number, number]> = []
   const fence = /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1[^\n]*$|(?![\s\S]))/gm
@@ -82,7 +77,6 @@ function codeRanges(text: string): ReadonlyArray<readonly [number, number]> {
   return ranges
 }
 
-/** Every chat link in Markdown text, in order, skipping links inside code. */
 export function findChatLinks(text: string): readonly ChatLinkMatch[] {
   if (!text.includes(CHAT_LINK_PREFIX)) return []
   const code = codeRanges(text)
@@ -107,14 +101,14 @@ export function findChatLinks(text: string): readonly ChatLinkMatch[] {
 const nonBlank = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1))
 const mentionPathSchema = Schema.Union([
   Schema.fromJsonString(Schema.Tuple([nonBlank, nonBlank])),
-  // A bare Task id never starts like a JSON array, so a malformed pair is not read as an id.
+  // A malformed pair must not be read as an id; a bare Task id never starts with `[`.
   nonBlank.check(Schema.makeFilter(value => !value.startsWith('['))),
 ])
 const decodeMentionPath = Schema.decodeUnknownOption(mentionPathSchema)
 
 /**
- * The chat a composer mention result names. Its path is the Task id, or a JSON `[taskId, conversationId]` pair when
- * the search matched one Conversation.
+ * `path` is a Task id, or a JSON `[taskId, conversationId]` pair when the search matched one
+ * Conversation.
  */
 export function chatMentionTarget(path: string): ChatLinkTarget | null {
   const decoded = decodeMentionPath(path)
@@ -123,7 +117,6 @@ export function chatMentionTarget(path: string): ChatLinkTarget | null {
   return typeof value === 'string' ? { taskId: value } : { taskId: value[0], conversationId: value[1] }
 }
 
-/** The drag type a chat carries from the sidebar to a composer, which drops it as a chat chip. */
 export const CHAT_DRAG_TYPE = 'application/x-watchtower-chat-reference'
 
 const chatDragSchema = Schema.fromJsonString(
@@ -131,7 +124,6 @@ const chatDragSchema = Schema.fromJsonString(
 )
 const decodeChatDrag = Schema.decodeUnknownOption(chatDragSchema)
 
-/** The drag payload for a chat. */
 export function chatDragData(title: string, target: ChatLinkTarget): string {
   return JSON.stringify({
     title,
@@ -140,7 +132,6 @@ export function chatDragData(title: string, target: ChatLinkTarget): string {
   })
 }
 
-/** The chat a drop carries, or null when the payload is not a chat. */
 export function readChatDragData(raw: string): { readonly title: string; readonly target: ChatLinkTarget } | null {
   const decoded = decodeChatDrag(raw)
   if (Option.isNone(decoded)) return null

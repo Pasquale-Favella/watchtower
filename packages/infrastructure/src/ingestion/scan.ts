@@ -30,12 +30,6 @@ function isScanAbortedError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { _tag?: unknown })._tag === 'ScanAbortedError'
 }
 
-/** Maps a finished scan `Exit` to the duration-counter outcome label
- * (labels only, no payloads). Success → `success`; failure whose cause
- * contains `ScanAbortedError` (typed abort) or an interruption (scan:abort
- * interrupts the scan fiber) → `aborted`; every other failure or defect → `failed`.
- * Defects stay in `Cause` — this only reads the exit for the label, never
- * converts. Pure (unit-testable via `Exit`). */
 function outcomeForScanExit(exit: Exit.Exit<unknown, unknown>): ScanDurationOutcome {
   if (Exit.isSuccess(exit)) return 'success'
   const cause = exit.cause as Cause.Cause<unknown>
@@ -46,17 +40,7 @@ function outcomeForScanExit(exit: Exit.Exit<unknown, unknown>): ScanDurationOutc
   return 'failed'
 }
 
-/** Files `SCAN_DURATION_COUNTER` for one finished scan (Wave 5 counter
- * wiring). Amount is wall duration in ms; fields are outcome labels only
- * (`op: 'scan'` + `outcome`) — never payloads, never paths. `outcome` is
- * allowlisted BY VALUE in `sanitizeOperationalRecord`
- * (`ALLOWED_ENUM_FIELDS.outcome`, transcribed from the `ScanDurationOutcome`
- * union above), so the dimension now reaches the file for a real breakdown
- * while any non-member is still dropped exactly like a free-text field — the
- * same closed treatment the probe slice's `status` and the fetch slice's
- * `reason` now have. Never throws (mirrors the probe/fetch `catchCause`
- * guard) so forked scan fibers are never broken by logging. Clock source is
- * `Clock.currentTimeMillis` so `TestClock` governs duration in tests. */
+/** Records outcome labels only, never payloads or paths. */
 const fileScanDuration = Effect.fnUntraced(function* (
   start: number,
   exit: Exit.Exit<unknown, unknown>,
@@ -68,21 +52,13 @@ const fileScanDuration = Effect.fnUntraced(function* (
   yield* oplog.incrementCounter(SCAN_DURATION_COUNTER, duration, { op: 'scan', outcome })
 })
 
-/** How many settled files pass between a provider's parse progress ticks. */
 const PROVIDER_TICK_EVERY = 10
 
-/** Files a provider's parse has settled so far, whatever their verdict. */
 const settledCount = (row: PerProviderPort): number => row.ported + row.unchanged + row.failed
 
 /**
- * Runs the full watchtower pipeline (discovery, parse, classify, price) and
- * returns the scan's METADATA — the ledger is written by the `onDelta`
- * callback, so no `ProjectSummary[]` ever leaves the scan (ADRs 0002/0004).
- *
- * When `onDelta` is supplied, each settled session file is streamed to the
- * handler as a delta (the ledger port-in seam) while the parse runs; port-in
- * commits per file and overlaps the tail of parse. A `port-in` stage tick
- * marks the streaming window; the `aggregate` stage no longer exists.
+ * `onDelta` receives each settled file while parsing continues; it is the only way scan data reaches the ledger
+ * (ADR 0002, ADR 0004).
  */
 export const runScan = Effect.fnUntraced(function* (
   options: ScanOptions,
@@ -94,9 +70,6 @@ export const runScan = Effect.fnUntraced(function* (
   ScanAbortedError | Error,
   HttpFetch | AppConfig | OperationalLog | FileSystem.FileSystem
 > {
-  // Wall-duration start via the Effect Clock so TestClock governs duration in
-  // tests (mirrors `refreshFxRateWithRates` staleness + fetch-timeout Clock).
-  // `Date.now`/`new Date` below stay for scanId/timestamps (wire, out of scope).
   const start = yield* Clock.currentTimeMillis
 
   return yield* Effect.gen(function* () {
@@ -120,10 +93,7 @@ export const runScan = Effect.fnUntraced(function* (
       return row
     }
 
-    // Per-provider parse ticks feed the splash's live provider list: the first
-    // settled file announces a provider, then every PROVIDER_TICK_EVERY files
-    // advance its count — bounded IPC chatter even on a cold multi-thousand-file
-    // hydration.
+    // Throttled to bound IPC traffic on a cold scan of thousands of files.
     const reportProvider = (row: PerProviderPort): void => {
       const processed = settledCount(row)
       if (processed === 1 || processed % PROVIDER_TICK_EVERY === 0) {
@@ -131,13 +101,11 @@ export const runScan = Effect.fnUntraced(function* (
       }
     }
 
-    // Delta counting and ledger ingestion stay in the parser's fiber.
     const countingDelta: DeltaHandler | undefined = onDelta
       ? Effect.fnUntraced(function* (delta): Effect.fn.Return<void, Error> {
           const row = ensureProvider(delta.provider)
           if (delta.cachedFile.failed) {
-            // failed files are counted but never forwarded: scan metadata knows
-            // them, the ledger never ports a failed file
+            // Counted, but a failed file must never reach the ledger.
             row.failed++
             reportProvider(row)
             return
@@ -149,16 +117,13 @@ export const runScan = Effect.fnUntraced(function* (
         })
       : undefined
 
-    // Extraction seam tally (ADR 0003): rows/blobs skipped because a declared
-    // field failed its schema. Surfaced per-provider in scan metadata so provider
-    // schema drift is visible, never fatal.
+    // Rows whose declared fields failed their schema: makes provider drift visible without failing the scan (ADR
+    // 0003).
     const onUnparsed = (provider: string, count: number): void => {
       ensureProvider(provider).unparsed += count
     }
 
-    // Cancellation is interruption of the fiber running this scan: the parser,
-    // its provider adapters and the delta handler stop at their next Effect
-    // operation, and native IO leaves settle before the interruption lands.
+    // Cancelled by interrupting this fiber; pending native IO settles first.
     yield* parseAllSessionsEffect(options.range, options.provider, countingDelta, onUnparsed, {
       ...providerServices,
       pricing,
@@ -174,7 +139,6 @@ export const runScan = Effect.fnUntraced(function* (
       portedFiles += row.ported
       unchangedFiles += row.unchanged
       failedFiles += row.failed
-      // Settles the provider's splash row with its final file count.
       onProgress?.({ stage: 'port-in', provider: row.provider, processed: settledCount(row) })
     }
 
@@ -190,21 +154,14 @@ export const runScan = Effect.fnUntraced(function* (
       aborted: false,
     }
   }).pipe(
-    // Duration filing for every completion (success/abort/failure + interruption):
-    // `onExit` replays the original exit unchanged after filing, so envelopes,
-    // coalescing, and abort semantics stay byte-identical. Filing itself is
-    // never-throw (`catchCause` swallows failure AND defect, mirroring the
-    // fetch/probe slices) so forked scan fibers are never broken by logging.
+    // Replays the original exit; a logging failure must never break the scan.
     Effect.onExit(exit =>
       fileScanDuration(start, exit as Exit.Exit<unknown, unknown>).pipe(Effect.catchCause(() => Effect.void)),
     ),
   )
 })
 
-/** Operational-log record shape for a finished scan (#128): one `scan.finish`
- * totals record plus one `scan.provider` record per provider that has
- * unparsed or failed files. Providers with a clean run stay silent, so the
- * success path never chatters. Pure (unit-tested without a worker). */
+/** Clean providers get no record, so a successful scan logs only its totals. */
 export interface ScanSummaryRecord {
   logEvent: string
   level: 'info' | 'warn'

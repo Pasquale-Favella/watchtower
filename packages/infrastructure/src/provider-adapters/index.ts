@@ -32,14 +32,12 @@ import { rooCode } from './roo-code.js'
 import type { DiscoverableProvider, Provider, ProviderScanContext, SessionSource } from './types.js'
 import { zerostack } from './zerostack.js'
 
-/** What a registered provider's discovery and parse may require: the scan provides both. */
 export type ScanProviderServices = FileSystem.FileSystem | AppConfig
 
 type OptionalProvider = { readonly name: string; readonly load: () => Promise<Provider<ScanProviderServices>> }
 
-// Dynamic imports are native Promise leaves. Cache the Promise itself so
-// concurrent lookups join the same import and a failed optional import is
-// remembered as absent for this process lifetime.
+// The promise itself is cached, so concurrent lookups share one import and a failed one counts as absent for the
+// process lifetime.
 const optionalProviders: ReadonlyArray<
   OptionalProvider & { promise?: Promise<Provider<ScanProviderServices> | null> }
 > = [
@@ -95,9 +93,7 @@ const coreProviders: DiscoverableProvider<ScanProviderServices>[] = [
   grok,
 ]
 
-// Canonical set of every provider name (core + lazy), used to validate the
-// --provider CLI flag. Computed lazily so importing this module never depends on
-// every provider object being defined at load time (e.g. under test mocks).
+// Lazy, so importing this module does not need every provider object to be defined.
 let allProviderNamesCache: string[] | undefined
 export function allProviderNames(): readonly string[] {
   allProviderNamesCache ??= [...coreProviders.map(p => p.name), ...optionalProviders.map(p => p.name)].sort()
@@ -125,12 +121,11 @@ export const providers = coreProviders
 
 type DiscoveryContext = ProviderScanContext
 
-/** An optional provider's dynamic import settles before interruption completes. */
+/** The import settles before an interruption completes. */
 function runOwnedProviderImport<A>(start: () => Promise<A>): Effect.Effect<A, unknown> {
   return Effect.uninterruptible(Effect.tryPromise({ try: start, catch: cause => cause }))
 }
 
-/** Compose the lazy module imports in the scan's native Effect workflow. */
 export const getAllProvidersEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
   DiscoverableProvider<ScanProviderServices>[],
   Error
@@ -147,11 +142,7 @@ export const getAllProvidersEffect = Effect.fnUntraced(function* (): Effect.fn.R
   ]
 })
 
-// Isolate one provider's discovery. A provider that rejects (a crafted/corrupt
-// file reaching a string op, an unexpected on-disk shape) must never take down
-// the whole scan and blank every other provider's usage. Warn once per
-// provider, then skip it. Mirrors the parse-failure isolation already used
-// per-file in parser.ts.
+// A provider that fails on a corrupt or unexpected file must never blank the others.
 const warnedDiscoveryFailures = new Set<string>()
 export const safeDiscoverSessionsEffect = Effect.fnUntraced(function* (
   provider: DiscoverableProvider<ScanProviderServices>,
@@ -169,8 +160,6 @@ export const safeDiscoverSessionsEffect = Effect.fnUntraced(function* (
 
 export const discoverAllSessionsEffect = Effect.fnUntraced(function* (
   providerFilter?: string,
-  // Injectable for tests so the isolation loop itself is exercised, not just
-  // the helper. Defaults to the real registry.
   providerList?: DiscoverableProvider<ScanProviderServices>[],
   context: DiscoveryContext = {},
 ): Effect.fn.Return<SessionSource[], Error, AppConfig | FileSystem.FileSystem> {

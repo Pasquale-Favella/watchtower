@@ -27,7 +27,6 @@ const ledgerViewCallSchema = Schema.Struct({
   subagentTypes: jsonStringArray,
 })
 
-/** Decoded facts required by dashboard and analytics calculations. */
 export const ledgerViewDataSchema = Schema.Struct({
   sessions: Schema.mutable(Schema.Array(ledgerViewSessionSchema)),
   turns: Schema.mutable(Schema.Array(ledgerViewTurnSchema)),

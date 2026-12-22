@@ -27,7 +27,6 @@ export function createSourceControlSettingsAtoms(client: typeof ApplicationClien
       client.query('sourceControl:settings', undefined, { serializationKey: selectionId }),
   })
 
-  /** Writes one change and refreshes the settings view. Each concurrent write resolves with its own result. */
   const updateSourceControlSettings = (
     registry: AtomRegistry.AtomRegistry,
     mutation: SourceControlSettingsMutation,

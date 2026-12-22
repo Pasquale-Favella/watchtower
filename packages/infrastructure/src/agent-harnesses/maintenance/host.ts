@@ -4,23 +4,20 @@ import { dirname, join, resolve, win32 } from 'node:path'
 
 import { executablePathEnv, which } from '../../process/executable.js'
 
-/** The filesystem and process facts Harness Maintenance reads, injectable for tests. */
 export interface MaintenanceHost {
   readonly platform: NodeJS.Platform
   readonly env: Readonly<Record<string, string | undefined>>
   readonly homeDir: string
-  /** PATH lookup of a bare command name. */
   readonly which: (command: string) => string | null
   /** Symlinks followed; the input when it cannot be resolved. */
   readonly realpath: (path: string) => string
   readonly exists: (path: string) => boolean
-  /** A configuration file, without its byte order mark; null when it cannot be read. */
+  /** Without its byte order mark; null when it cannot be read. */
   readonly readText: (path: string) => string | null
-  /** File names in a folder; empty when it cannot be read. */
+  /** Empty when the folder cannot be read. */
   readonly listDir: (path: string) => readonly string[]
-  /** A small command shim, read without executing it. */
   readonly readShim: (path: string) => string | null
-  /** `version` of the nearest `package.json` at or above `path`, for bundled ACP servers. */
+  /** From the nearest `package.json` at or above `path`. */
   readonly packageVersion: (path: string) => string | null
 }
 
@@ -60,7 +57,7 @@ const NODE_SHIM =
   /(?:^|&)[ \t]*@?(?:"%_prog%"|"?node(?:\.exe)?"|"%~dp0[\\/]?node\.exe")[ \t]+"%(?:dp0%|~dp0)[\\/]?([^"%!\r\n]+)"[ \t]+%\*[ \t]*\r?$/im
 const EXECUTABLE_SHIM = /^[ \t]*@?"%(?:dp0%|~dp0)[\\/]?([^"%!\r\n]+\.exe)"[ \t]+%\*[ \t]*\r?$/im
 
-/** Gets the target of an npm-style Windows shim without executing it. */
+/** Reads the shim without executing it. */
 export function resolveShimTarget(path: string, host: MaintenanceHost): string | null {
   if (host.platform !== 'win32' || !/\.(?:cmd|bat)$/i.test(path)) return null
   const shim = host.readShim(path) ?? ''

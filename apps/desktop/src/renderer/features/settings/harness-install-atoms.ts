@@ -14,7 +14,6 @@ import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 export const harnessInstallKey = (request: HarnessInstallDriverInput) => `harness-install:${request.driver}`
 
 export function createHarnessInstallAtoms(client: typeof ApplicationClient = ApplicationClient) {
-  /** The Managed Runtime install state of one driver. */
   const stateSlot = createRpcQuerySlot({
     key: harnessInstallKey,
     query: (request: HarnessInstallDriverInput, selectionId) =>
@@ -47,7 +46,7 @@ export function createHarnessInstallAtoms(client: typeof ApplicationClient = App
       refresh,
     )
 
-  /** Written by the app lifecycle on `HarnessInstallChanged`; re-reads the state query. */
+  /** Written by the app lifecycle on `HarnessInstallChanged`. */
   const harnessInstallChangedAtom = Atom.writable(
     get => get(stateSlot.resultAtom),
     (context, _state: HarnessInstallState) => context.set(stateSlot.refreshAtom, undefined),

@@ -358,8 +358,8 @@ describe('main-owned harness snapshot', () => {
         probe,
       },
     )
-    // Attach rejection handling before disposal so the expected interrupted
-    // caller cannot become an unhandled rejection in the test runner.
+    // Attach the rejection handler before disposal, or the interrupted caller becomes an unhandled
+    // rejection.
     const pending = runtime.runPromise(Effect.flatMap(HarnessSnapshot, snapshot => snapshot.list())).then(
       () => 'completed',
       () => 'interrupted',

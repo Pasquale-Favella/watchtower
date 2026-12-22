@@ -145,7 +145,7 @@ export function createPricingAtoms(client: PricingClient = ApplicationClient) {
 
 const defaultPricingAtoms = createPricingAtoms()
 
-/** Each form uses the shared native mutation atoms and a distinct command result atom. */
+/** Forms share the mutation atoms but each needs its own result atom. */
 export function createPricingCommandFamily(
   client: PricingClient = ApplicationClient,
   options: PricingCommandOptions = {

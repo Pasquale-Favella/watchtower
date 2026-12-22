@@ -24,7 +24,6 @@ import type {
 import type { DateRange } from '../domain/observations/types.js'
 import type { ScanPricing } from '../domain/pricing/scan-pricing.js'
 
-/** Scan-derived fact writes and source removal. */
 export interface LedgerIngestPort {
   portIn(input: PortInput, pricing?: ScanPricing): Effect.Effect<PortResult, SqlError | Schema.SchemaError>
   deleteSource(
@@ -35,7 +34,6 @@ export interface LedgerIngestPort {
   clear(): Effect.Effect<void, SqlError>
 }
 
-/** Decoded ledger facts and one consistent request snapshot. */
 export type LedgerRequestSnapshotData = {
   sources: LedgerSourceRow[]
   sessions: LedgerSessionRow[]
@@ -44,7 +42,7 @@ export type LedgerRequestSnapshotData = {
   callDiagnostics?: LedgerCallDiagnosticsRow[]
   aliases: ModelAlias[]
   overrides: PriceOverride[]
-  /** Distinct lifetime identities used to keep pricing diagnostics independent of row pruning. */
+  /** Keeps pricing diagnostics independent of the range filter on rows. */
   lifetimeModels?: LedgerLifetimeModelRow[]
 }
 
@@ -61,7 +59,7 @@ export interface LedgerQueriesPort {
   ): Effect.Effect<LedgerRequestSnapshotData, SqlError | Schema.SchemaError>
 }
 
-/** User settings that survive ledger clearing. */
+/** User settings; they survive ledger clearing. */
 export interface LedgerConfigPort {
   getModelAliases(): Effect.Effect<ModelAlias[], SqlError | Schema.SchemaError>
   setModelAlias(model: string, aliasOf: string): Effect.Effect<void, SqlError>
@@ -75,7 +73,7 @@ export interface LedgerConfigPort {
   setDisplayCurrency(code: string): Effect.Effect<void, SqlError>
   getRefreshCadence(): Effect.Effect<string, SqlError | Schema.SchemaError>
   setRefreshCadence(value: string): Effect.Effect<void, SqlError>
-  /** A stored mode this version does not know reads as the default `on-demand`. */
+  /** An unknown stored mode reads as `on-demand`. */
   getLedgerMcpStartupMode(): Effect.Effect<LedgerMcpStartupMode, SqlError>
   setLedgerMcpStartupMode(mode: LedgerMcpStartupMode): Effect.Effect<void, SqlError>
   getSkillDismissals(): Effect.Effect<SkillsDismissal[], SqlError | Schema.SchemaError>

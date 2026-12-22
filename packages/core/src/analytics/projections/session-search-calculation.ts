@@ -27,7 +27,6 @@ function turnKey(sourceId: number, sessionId: string, turnIndex: number): string
   return `${sourceSessionKey(sourceId, sessionId)}\0${turnIndex}`
 }
 
-/** Search decoded purpose-shaped rows without pricing or wide session rebuilding. */
 export function searchSessionsFromData(
   data: SessionSearchData,
   query: string,
@@ -56,8 +55,8 @@ export function searchSessionsFromData(
     const firstCall = calls[0]
     if (!firstCall) continue
     const firstMs = timestampMs(firstCall.timestamp)
-    // A turn is searchable only when its first ordered assistant call is valid,
-    // matching the whole-turn all-time range rule used by session rows.
+    // Matches the all-time rule of session rows: a turn counts only if its first call has a valid
+    // timestamp.
     if (!Number.isFinite(firstMs) || firstMs < -8.64e15 || firstMs > 8.64e15) continue
     const id = sourceSessionKey(turn.sourceId, turn.sessionId)
     const turns = turnsBySession.get(id) ?? []
@@ -72,7 +71,7 @@ export function searchSessionsFromData(
     turns.sort((a, b) => a.firstMs - b.firstMs || a.row.timestamp.localeCompare(b.row.timestamp))
     sessions.push({ meta, turns })
   }
-  // ES stable sort preserves the SQL/input order for duplicate public IDs.
+  // Relies on the stable sort: duplicate public ids keep the SQL order.
   sessions.sort((a, b) => a.meta.sessionId.localeCompare(b.meta.sessionId))
 
   const hits: SearchHit[] = []

@@ -26,10 +26,6 @@ import type { EngineRuntime } from '../src/runtime/engine-runtime.js'
 import { buildFixtureCachedCall, buildFixtureCachedFile, buildFixtureCachedTurn } from './fixtures/cached-file.js'
 import { atTime, openLedgerFixture, viewInputs } from './fixtures/ledger-runtime.js'
 
-// ── Ledger-backed views family (map 03) ─────────────────────────────────────
-// Dashboard, project/session rows, detail, analytics, overview, and search
-// queries consume the same ported facts through their application boundaries.
-
 const NOW = new Date('2026-08-02T00:00:00.000Z')
 
 type ViewsSessionSpec = {
@@ -81,8 +77,7 @@ function viewsCachedFile(spec: ViewsSessionSpec): CachedFile {
     calls: [call],
     prRefs: spec.prRefs ?? [],
   })
-  // Distinct native checkouts per project label: the canonical key, not the
-  // display name, is the grouping identity.
+  // Distinct checkouts per project label: the canonical key, not the display name, is the grouping identity.
   const root = process.platform === 'win32' ? 'C:/workspace' : '/workspace'
   return buildFixtureCachedFile({
     canonicalProjectName: spec.project,

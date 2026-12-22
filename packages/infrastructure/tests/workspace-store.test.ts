@@ -3357,7 +3357,6 @@ describe('WorkspaceStore', () => {
           },
         ],
       })
-      // The composer shows the chat's last model and effort, so the Run context carries both.
       expect((await run(store.readTaskSnapshot('t-working' as never, 10))).runContexts).toMatchObject([
         { runId: workingRun.runId, modelId: 'model-sidebar', modeId: 'high' },
       ])
@@ -4240,7 +4239,6 @@ describe('side chat storage', () => {
         status: 'pending',
         consumedRunId: null,
       })
-      // The released bring-back owes a follow-up pump through the outbox.
       expect(await run(store.readOutboxDueAt())).toBe(0)
     })
   })

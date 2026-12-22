@@ -17,7 +17,7 @@ const runtime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
 )
 
-/** Delegated Tasks started by one parent Task, newest state from the application store. */
+/** From the application store, not from timeline events. */
 export const delegationListAtom = Atom.family((parentTaskId: TaskId) =>
   ApplicationClient.query('delegation:list', { parentTaskId }, { serializationKey: `delegations:${parentTaskId}` }),
 )
@@ -32,7 +32,7 @@ export const cancelDelegationAtom = () =>
     { concurrent: true },
   )
 
-/** A one-off read of the whole record, for an action that must not act on the list's result preview. */
+/** The whole record, for an action that must not act on the list's result preview. */
 export const readDelegationAtom = () =>
   runtime.fn<{ readonly delegationId: DelegationId }>()(
     request => Effect.flatMap(ApplicationClient, client => client('delegation:get', request)),

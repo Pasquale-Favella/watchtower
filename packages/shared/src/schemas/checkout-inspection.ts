@@ -2,7 +2,7 @@ import * as Schema from 'effect/Schema'
 
 import { projectIdSchema, workspaceCheckoutIdSchema } from './workspace.js'
 
-/** Bounds shared by the inspector and the renderer. Lists stop at these counts and report `truncated`. */
+/** Lists stop at these counts and report `truncated`. */
 export const CHECKOUT_DIFF_FILE_LIMIT = 2000
 export const CHECKOUT_UNTRACKED_SCAN_LIMIT = 5000
 export const CHECKOUT_BRANCH_LIMIT = 200
@@ -14,7 +14,6 @@ export const CHECKOUT_PREVIEW_MAX_BYTES = 50 * 1024 * 1024
 
 const count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
 
-/** A path relative to the checkout root. Absolute forms, parent segments, `.` and `.git` are rejected. */
 export function isContainedCheckoutPath(value: string): boolean {
   if (value.includes('\0') || /^(?:[A-Za-z]:|[\\/])/.test(value)) return false
   return value
@@ -37,14 +36,14 @@ export const checkoutDirectoryPathSchema = Schema.String.check(
   ),
 )
 
-/** Git-reported paths are data from the repository, so they only need a bounded, NUL-free shape. */
+/** Reported by Git, so only the shape is bounded. */
 export const gitPathSchema = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(4096),
   Schema.isPattern(/^[^\0]+$/),
 )
 
-/** Refs are user-chosen names. A leading dash would read as a Git option, so it is refused before Git runs. */
+/** A leading dash would read as a Git option, so it is refused before Git runs. */
 export const gitRefSchema = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(255),
@@ -57,7 +56,6 @@ export const checkoutScopeSchema = Schema.Struct({
 })
 export type CheckoutScope = Schema.Schema.Type<typeof checkoutScopeSchema>
 
-/** Uncommitted changes against HEAD, or the working tree against the merge-base with a base ref. */
 export const diffSourceSelectorSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('working-tree'), ignoreWhitespace: Schema.optional(Schema.Boolean) }),
   Schema.Struct({ kind: Schema.Literal('staged'), ignoreWhitespace: Schema.optional(Schema.Boolean) }),
@@ -171,11 +169,11 @@ export const readFileRequestSchema = Schema.Struct({
 })
 export const fileContentSchema = Schema.Struct({
   path: gitPathSchema,
-  /** Identifies the on-disk bytes read, including a revert to previously seen content. */
+  /** Identifies the bytes read, so it also changes on a revert to earlier content. */
   revision: Schema.optional(Schema.String.check(Schema.isMaxLength(128))),
   size: count,
   binary: Schema.Boolean,
-  /** UTF-8 text, or null when the file is binary or not valid UTF-8. */
+  /** Null when the file is binary or not valid UTF-8. */
   content: Schema.NullOr(Schema.String.check(Schema.isMaxLength(CHECKOUT_FILE_MAX_BYTES * 4))),
   previewDataUrl: Schema.optional(
     Schema.String.check(

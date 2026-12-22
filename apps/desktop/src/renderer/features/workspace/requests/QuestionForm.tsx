@@ -60,7 +60,7 @@ export function QuestionForm({ request, disabled, delivery, onRespond }: Questio
   const formRef = useRef<HTMLFormElement>(null)
   const submitRef = useRef<HTMLButtonElement>(null)
   const autoAdvance = useQuestionAutoAdvance()
-  /** Set by a pointer press on a choice, so only clicks auto-advance; arrow keys and shortcuts select without moving on. */
+  /** Set by a pointer press, so only clicks auto-advance; arrow keys and shortcuts select without moving on. */
   const pointerChoice = useRef(false)
   const progress = questionProgress(request.questions, answers, index)
   const question = progress.question

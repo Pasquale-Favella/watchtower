@@ -20,7 +20,7 @@ export interface RoleLifecycleCursor {
 export interface RoleLifecycleOptions<Frame, Services> {
   readonly readinessAtom: Atom.Writable<RoleConnectionReadiness, RoleConnectionReadiness>
   readonly events: () => Effect.Effect<Stream.Stream<Frame, unknown>, unknown, Services>
-  /** Return false when the frame exposed a gap and a fresh snapshot is needed. */
+  /** False when the frame exposed a gap and a fresh snapshot is needed. */
   readonly apply: (
     frame: Frame,
     cursor: RoleLifecycleCursor,
@@ -28,7 +28,7 @@ export interface RoleLifecycleOptions<Frame, Services> {
   ) => Effect.Effect<boolean, never, Reactivity.Reactivity>
 }
 
-/** A role-local stream loop with snapshot hydration and bounded reconnect delay. */
+/** Hydrates from a snapshot and reconnects with a bounded delay. */
 export const runRoleLifecycle = Effect.fnUntraced(function* <Frame, Services>(
   get: Atom.AtomContext,
   options: RoleLifecycleOptions<Frame, Services>,

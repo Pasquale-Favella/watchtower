@@ -19,7 +19,7 @@ interface PanelState {
   readonly open: boolean
 }
 
-/** Keeps inline visibility per Conversation while popover visibility remains transient. */
+/** Inline visibility is kept per Conversation, popover visibility is transient. */
 export function useConversationDetailsVisibility(
   key: string,
   mode: ConversationDetailsMode,

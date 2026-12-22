@@ -16,7 +16,6 @@ export const deltaCoalescerConfigSchema = Schema.Struct({
 const decodeDeltaCoalescerConfig = Schema.decodeUnknownSync(deltaCoalescerConfigSchema)
 export type DeltaCoalescerConfig = Schema.Schema.Type<typeof deltaCoalescerConfigSchema>
 
-/** 16 KiB bounds pending text, 50 ms bounds idle latency, and 256 events bounds tiny-delta bursts. */
 export const defaultDeltaCoalescerConfig: DeltaCoalescerConfig = Object.freeze({
   maxBufferedBytes: 16 * 1024,
   maxBufferedAgeMs: 50,
@@ -45,7 +44,9 @@ export function createDeltaCoalescer(config: Partial<DeltaCoalescerConfig> = {})
   }
 }
 
-/** Flush output must still be persisted, in order, before publication or dependent dispatch. */
+/**
+ * The flushed events must still be persisted, in order, before publication or dependent dispatch.
+ */
 export function drain(state: DeltaCoalescerState): DeltaCoalescerResult {
   return {
     state: { config: state.config },
@@ -57,7 +58,7 @@ export function nextDeadline(state: DeltaCoalescerState): number | undefined {
   return state.pending ? state.pending.firstAt + state.config.maxBufferedAgeMs : undefined
 }
 
-/** The caller supplies finite monotonic milliseconds, using the same clock as offer. */
+/** `nowMs` is monotonic and from the same clock as `offer`. */
 export function tick(state: DeltaCoalescerState, nowMs: number): DeltaCoalescerResult {
   return state.pending && nowMs - state.pending.firstAt >= state.config.maxBufferedAgeMs
     ? drain(state)
@@ -66,7 +67,7 @@ export function tick(state: DeltaCoalescerState, nowMs: number): DeltaCoalescerR
 
 const encoder = new TextEncoder()
 
-/** Only adjacent same-kind, same-item deltas wait; reaching the event limit flushes immediately. */
+/** Only adjacent deltas of the same kind and item are merged. */
 export function offer(previous: DeltaCoalescerState, event: AgentDriverEvent, nowMs: number): DeltaCoalescerResult {
   const aged = tick(previous, nowMs)
   const state = aged.state
@@ -80,7 +81,7 @@ export function offer(previous: DeltaCoalescerState, event: AgentDriverEvent, no
   }
   if (pending?.event.kind === event.kind && pending.event.itemId === event.itemId) {
     const merged = { ...pending.event, text: pending.event.text + event.text }
-    // Encode the concatenation: a surrogate pair may span native delta boundaries.
+    // Encode the concatenation: a surrogate pair may span two deltas.
     if (encoder.encode(merged.text).byteLength <= config.maxBufferedBytes) {
       const events = pending.events + 1
       if (events >= config.maxBufferedEvents) {
@@ -107,8 +108,8 @@ const backlogBudgetSchema = Schema.Struct({
 const decodeBacklogBudget = Schema.decodeUnknownSync(backlogBudgetSchema)
 
 /**
- * Include all unpersisted payload bytes, including external queues; flushing is not persistence.
- * Check projected totals before enqueueing and await persistence when there is no room.
+ * Count every unpersisted byte, external queues included: flushing is not persistence. Check before
+ * enqueueing.
  */
 export function backlogBudget(
   pendingUnpersistedBytes: number,

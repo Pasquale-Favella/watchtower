@@ -25,9 +25,7 @@ export const modelsConfigSchema = Schema.Struct({
 })
 export type ModelsConfig = Schema.Schema.Type<typeof modelsConfigSchema>
 
-/** The Price override rates applied to a Models row's effective model.
- * Present only when an override prices the row — the affordance the Models
- * section uses to show "repriced" state with edit/remove actions. */
+/** Present only when an override prices the row. */
 export const rowOverrideSchema = Schema.Struct({
   inputPricePerMillion: writable(finiteNumber),
   outputPricePerMillion: writable(finiteNumber),
@@ -48,12 +46,9 @@ export const modelReportRowSchema = Schema.Struct({
   savingsUSD: writable(finiteNumber),
   savingsBaselineModel: writable(Schema.String),
   calls: writable(finiteNumber),
-  /** Raw model ids folded into this row via an Alias. Present only when a
-   * merge happened — lets the Models section show the original names with
-   * their alias target and offer retarget/remove per source. */
+  /** Raw model ids an Alias merged into this row; present only when a merge happened. */
   sourceModels: writable(Schema.optional(mutableArray(Schema.String))),
-  /** The Price override rates pricing this row's effective model. Present
-   * only when an override applies — the "repriced" state with edit/remove. */
+  /** Present only when an override applies. */
   override: writable(Schema.optional(rowOverrideSchema)),
 })
 export type ModelReportRow = Schema.Schema.Type<typeof modelReportRowSchema>
@@ -94,11 +89,9 @@ export const auditRowSchema = Schema.Struct({
     }),
   ),
   attributedCostUSD: writable(finiteNumber),
-  /** Alias target for this raw model, when an Alias merges it elsewhere.
-   * The audit lens keeps the original name; this names where it folds to. */
+  /** The model this raw one is merged into, when an Alias applies. */
   aliasOf: writable(Schema.optional(Schema.String)),
-  /** The Price override rates pricing this row (on the effective model).
-   * Present only when an override applies. */
+  /** Present only when an override applies. */
   override: writable(Schema.optional(rowOverrideSchema)),
 })
 export type AuditRow = Schema.Schema.Type<typeof auditRowSchema>

@@ -14,25 +14,9 @@ import {
 import { providerParserIterator } from './fixtures/provider-effects.js'
 import { ambientAppPaths } from './support/app-config.js'
 
-// The shared reader's ONE env consumer: the verbose "yielded 0 calls" notice
-// for a session that has messages but produced no calls. This was the last
-// registered direct `process.env` read in the tree (`REMAINING_DIRECT_ENV_READS`
-// in env.ts named it), and it now resolves through the AppPaths seam — one
-// optional trailing `paths`, read only for `WATCHTOWER_VERBOSE`.
-//
-// The reachability recipe, in one sentence, because it is not obvious: a session
-// whose messages are ALL non-user/assistant roles skips every call
-// (`roleSkipCount++`), so `yieldCount` stays 0 while `messages.length > 0` — and
-// the 1.x `session` table here has no `cost`/`tokens_*` columns at all, so the
-// session-level totals fallback finds nothing either. Both halves must hold or
-// the notice is unreachable and every case below would vacuously pass.
-//
-// ZERO `process.env` mutation in this file, like every other Wave-9/10 seam test:
-// records are built by spread and passed as the trailing argument, and the
-// unthreaded case reads the ambient value in its expectation rather than
-// writing it. Each case uses its OWN session id and display name, so no
-// assertion can pass because a module-level memo already fired for a previous
-// case's name.
+// A session whose messages are all non-user/assistant roles yields no calls, and the `session` table here has no
+// `cost` or `tokens_*` columns for the totals fallback. Without both, the notice is unreachable. Each case needs its
+// own session id and display name because the notice is memoized per name at module level.
 const DIR = 'C:\\work\\watchtower'
 const tempDirs: string[] = []
 
@@ -54,11 +38,7 @@ function configFor(dbDir: string, displayName: string, providerName: string): Sq
   }
 }
 
-/**
- * A 1.x DB with one session holding exactly one `role: 'system'` message. No
- * part rows (so the notice's `Parts: 0` is exercised too), and no token columns
- * on `session` (so the totals fallback cannot rescue a call).
- */
+/** One `role: 'system'` message, no part rows, and no token columns on `session`. */
 function zeroYieldFixture(sessionId: string): { dbDir: string; source: { path: string; project: string } } {
   const dbDir = mkdtempSync(join(tmpdir(), 'oc-verbose-'))
   tempDirs.push(dbDir)
@@ -85,8 +65,7 @@ function zeroYieldFixture(sessionId: string): { dbDir: string; source: { path: s
   return { dbDir, source: { path: `${dbPath}:${sessionId}`, project: DIR } }
 }
 
-/** Only the reader's own notice, so a stray write from elsewhere cannot be
- *  counted as the gate being open (and vice versa). */
+/** Only the reader's own notice, so a stray write from elsewhere is not counted. */
 function captureNotices(): { lines: () => string[] } {
   const spy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
   return { lines: () => spy.mock.calls.map(call => String(call[0])).filter(line => line.includes('yielded 0 calls')) }
@@ -126,8 +105,6 @@ describe('the sqlite reader verbose gate (WATCHTOWER_VERBOSE seam)', () => {
   })
 
   it.each([['0'], ['true'], ['']])('a threaded %j leaves it shut (=== "1", not truthiness)', async raw => {
-    // Three separate session ids: the notice carries the display name, so a
-    // shared one would let one case's write stand in for another's.
     const sessionId = `ses-verbose-threaded-${raw === '' ? 'empty' : raw}`
     const { dbDir, source } = zeroYieldFixture(sessionId)
     const config = configFor(dbDir, `Verbose Off ${raw} ${sessionId}`, 'verbose-off')
@@ -139,11 +116,8 @@ describe('the sqlite reader verbose gate (WATCHTOWER_VERBOSE seam)', () => {
   })
 
   it('a record without the key is inert even where the ambient env has it set', async () => {
-    // A threaded record REPLACES the overrides map rather than merging with
-    // `process.env` (documented `overrideFor` semantics), so an empty record
-    // resolves the flag to `undefined` on a machine that exports
-    // `WATCHTOWER_VERBOSE=1` too. That is the behavior worth pinning: once a
-    // record is threaded, the seam reads the record, not the host.
+    // A threaded record replaces the overrides map, so the flag is `undefined` even on a machine that exports
+    // `WATCHTOWER_VERBOSE=1`.
     const sessionId = 'ses-verbose-threaded-inert'
     const { dbDir, source } = zeroYieldFixture(sessionId)
     const config = configFor(dbDir, `Verbose Inert ${sessionId}`, 'verbose-inert')
@@ -160,8 +134,6 @@ describe('the sqlite reader verbose gate (WATCHTOWER_VERBOSE seam)', () => {
     const config = configFor(dbDir, `Verbose Unthreaded ${sessionId}`, 'verbose-unthreaded')
     const { lines } = captureNotices()
 
-    // Omitted argument — the shape `kilo-code.ts` uses today, and the reason
-    // omitting it is behavior-preserving rather than a silent opt-out.
     await parse(source, config)
 
     expect(lines().length).toBe(verboseIsOn ? 1 : 0)
@@ -169,8 +141,6 @@ describe('the sqlite reader verbose gate (WATCHTOWER_VERBOSE seam)', () => {
   })
 
   it('the notice is gated on yieldCount === 0: a session that yields a call stays quiet', async () => {
-    // The guard is unchanged by the seam, so a session with ONE real assistant
-    // call never reaches the write even with the flag threaded on.
     const sessionId = 'ses-verbose-yields'
     const dbDir = mkdtempSync(join(tmpdir(), 'oc-verbose-'))
     tempDirs.push(dbDir)

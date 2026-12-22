@@ -65,22 +65,22 @@ export const lifecycleEventSchema = Schema.Union([
   Schema.Struct({ _tag: writable(Schema.Literal('CurrencyChanged')), currency: writable(activeCurrencySchema) }),
   Schema.Struct({ _tag: writable(Schema.Literal('UpdateChanged')), status: writable(updateStatusSchema) }),
   Schema.Struct({ _tag: writable(Schema.Literal('HarnessesChanged')), rows: writable(coachHarnessesResultSchema) }),
-  /** App-only, category `harnesses`: Harness Settings changed (renderer-safe view). Not part of the snapshot. */
+  /** Not part of the snapshot. */
   Schema.Struct({
     _tag: writable(Schema.Literal('HarnessSettingsChanged')),
     settings: writable(harnessSettingsViewSchema),
   }),
-  /** App-only, category `harnesses`: Harness Maintenance rows changed. Not part of the snapshot. */
+  /** Not part of the snapshot. */
   Schema.Struct({
     _tag: writable(Schema.Literal('HarnessMaintenanceChanged')),
     rows: writable(harnessMaintenanceRowsSchema),
   }),
-  /** App-only, category `harnesses`: a Managed Runtime install state changed (ADR 0049). Not part of the snapshot. */
+  /** Not part of the snapshot. */
   Schema.Struct({
     _tag: writable(Schema.Literal('HarnessInstallChanged')),
     state: writable(harnessInstallStateSchema),
   }),
-  /** App-only, category `harnesses`: a Harness Instance sign-in state changed (ADR 0049). Not part of the snapshot. */
+  /** Not part of the snapshot. */
   Schema.Struct({
     _tag: writable(Schema.Literal('HarnessAuthChanged')),
     state: writable(harnessAuthStateSchema),
@@ -119,7 +119,7 @@ export const lifecycleAppEventCategorySchema = Schema.Literals([
 ])
 export const appLifecycleRequestSchema = Schema.Struct({
   categories: writable(Schema.optional(Schema.mutable(Schema.Array(lifecycleAppEventCategorySchema)))),
-  /** Version-only snapshots let metadata hydrate independently of event delivery. */
+  /** `versions` snapshots let state load independently of event delivery. */
   snapshot: writable(Schema.optional(Schema.Literals(['versions', 'state']))),
 })
 
@@ -190,7 +190,7 @@ export class LifecycleRpcError extends Schema.TaggedError<LifecycleRpcError>()('
   ]),
 }) {}
 
-/** Role-specific lifecycle subscriptions. Snapshot is the first stream item. */
+/** The snapshot is the first stream item. */
 export const LifecycleRpcGroup = RpcGroup.make(
   Rpc.make('app:events', {
     payload: appLifecycleRequestSchema,

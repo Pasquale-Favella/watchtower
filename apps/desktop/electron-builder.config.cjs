@@ -14,8 +14,7 @@ if (
 
 module.exports = {
   extends: './electron-builder.yml',
-  // The manifest takes Electron from the pnpm catalog, a protocol electron-builder does not read; the installed
-  // package names the exact runtime to package.
+  // electron-builder does not read the pnpm catalog protocol in the manifest.
   electronVersion: require('electron/package.json').version,
   forceCodeSigning: Boolean(process.env.CSC_LINK),
   extraMetadata: { watchtowerSignedUpdates: signedMac },

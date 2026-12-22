@@ -3,7 +3,6 @@ import { Area, AreaChart, ResponsiveContainer, Tooltip } from 'recharts'
 
 import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 
-/** A labeled sparkline point: `v` plots, `label` names the day in tooltips. */
 export type SparkPoint = { v: number; label: string }
 
 function SparkTooltip({
@@ -26,11 +25,7 @@ function SparkTooltip({
   )
 }
 
-/** Sparkline — a tiny recharts area trend with a hover tooltip (day +
- * formatted value) so each bento mini-chart reads precisely.
- * Used inside the Overview bento hero cards (spend / sessions / calls).
- * Renders a flat muted strip when every point is zero so empty ranges
- * don't look broken. */
+/** Shows a flat strip when every point is zero, so an empty range does not look broken. */
 export function Sparkline({
   data,
   height = 36,

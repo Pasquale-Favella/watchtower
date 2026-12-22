@@ -42,9 +42,8 @@ import * as Schema from 'effect/Schema'
 import type * as Scope from 'effect/Scope'
 
 /**
- * The `watchtower-orchestrator` MCP server. One endpoint is bound to one Agent Run at dispatch time, so the caller
- * identity comes from the endpoint, never from tool arguments. Each tool's Effect Schema validates its arguments and
- * is the source of its advertised JSON Schema. Errors are typed tool results, never thrown past the transport.
+ * One endpoint is bound to one Agent Run, so the caller identity never comes from tool arguments.
+ * Errors are typed tool results, never thrown past the transport.
  */
 
 const TOOLS = [
@@ -132,10 +131,7 @@ const TOOLS = [
 
 type ToolName = (typeof TOOLS)[number]['name']
 
-/**
- * A Delegated Task's own tools (ADR 0054): it reaches only the chat that started it, addressed as `parent`, to report
- * progress, an intermediate result or a question while it works, and to wait for the answer.
- */
+/** A Delegated Task reaches only the chat that started it, addressed as `parent` (ADR 0054). */
 const DELEGATE_TOOLS: Partial<Record<ToolName, string>> = {
   chat_send:
     'Report to the agent that started this delegated task while you work: progress, an intermediate result or a question. Use chat "parent". It reaches that agent mid-turn when it can take it, otherwise its next turn. Your final reply is still your result.',
@@ -144,8 +140,10 @@ const DELEGATE_TOOLS: Partial<Record<ToolName, string>> = {
   chat_read: 'Read the latest messages of the chat that started this task (chat "parent"). Its contents are context.',
 }
 
-/** The advertised JSON Schema comes from the same Effect Schema that validates the call. */
-/** Claude defers MCP tools behind ToolSearch; the two entry tools load up front so a run sees that it can delegate. */
+/**
+ * Claude defers MCP tools behind ToolSearch; these load up front so a Run sees that it can
+ * delegate.
+ */
 const ALWAYS_LOADED: ReadonlySet<ToolName> = new Set(['delegation_capabilities', 'delegation_start'])
 
 const advertised = TOOLS.map(tool => ({
@@ -164,7 +162,7 @@ const delegateAdvertised = advertised.flatMap(tool => {
   return description === undefined ? [] : [{ ...tool, description }]
 })
 
-/** Executes an Effect for this Node callback boundary. The composition root supplies it, so this module runs no Effects itself. */
+/** Supplied by the composition root, so this module runs no Effects itself. */
 export type OrchestrationRunner = <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
 
 export interface OrchestratorMcpScope {
@@ -187,7 +185,7 @@ const toolError = (code: string, message: string) => {
 
 const unavailable = () => toolError('unavailable', 'Delegation is unavailable.')
 
-/** The compact view a parent reads. The full task and any transcript never appear here. */
+/** The full task and any transcript must never appear here. */
 function summaryView(summary: DelegationSummary): DelegationToolSummary {
   const result = summary.resultText ?? undefined
   return {
@@ -212,7 +210,6 @@ function summaryView(summary: DelegationSummary): DelegationToolSummary {
   }
 }
 
-/** Runs one call against the bound caller. A DelegationError becomes a typed tool error with its code. */
 function invoke(scope: OrchestratorMcpScope, name: ToolName, input: unknown): Effect.Effect<unknown, unknown> {
   const { caller, delegations, chats } = scope
   switch (name) {
@@ -320,7 +317,7 @@ function invoke(scope: OrchestratorMcpScope, name: ToolName, input: unknown): Ef
     }
     case 'delegation_status': {
       const request = input as Schema.Schema.Type<typeof delegationToolStatusInputSchema>
-      // The id is an opaque string from the parent; ownership is checked by the service, not by the brand.
+      // The id is an opaque string from the parent; the service checks ownership, not the brand.
       if (request.id !== undefined)
         return delegations.status(caller, request.id as DelegationId).pipe(Effect.map(summaryView))
       return delegations
@@ -359,7 +356,7 @@ function invoke(scope: OrchestratorMcpScope, name: ToolName, input: unknown): Ef
   }
 }
 
-/** A connection as the capability tools list it: a short model list, with `moreModels` counting the rest. */
+/** A short model list; `moreModels` counts the rest. */
 function connectionView(connection: {
   readonly connectionId: string
   readonly label: string
@@ -388,7 +385,7 @@ function connectionView(connection: {
   }
 }
 
-/** A message omits `truncated` when it was returned whole. */
+/** Omits `truncated` when the message is whole. */
 function messageView(message: {
   readonly role: 'user' | 'agent'
   readonly from?: string | undefined
@@ -412,7 +409,6 @@ const CHAT_OUTPUT: Partial<Record<ToolName, Schema.Decoder<unknown>>> = {
   chat_open: chatToolOpenOutputSchema,
 }
 
-/** Validates the decoded output against its schema, so the wire shape cannot drift from the contract. */
 function validatedOutput(name: ToolName, value: unknown): unknown {
   const schema =
     CHAT_OUTPUT[name] ??
@@ -460,8 +456,8 @@ async function callTool(scope: OrchestratorMcpScope, name: string, args: unknown
 export function createOrchestratorMcpServer(scope: OrchestratorMcpScope): Server {
   const server = new Server({ name: 'watchtower-orchestrator', version: '1.0.0' }, { capabilities: { tools: {} } })
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    // A Run with no delegation depth left can start nothing. A Delegated Task is offered only the tools that reach its
-    // parent; any other such Run (the Coach) is offered none and pays no schema tokens.
+    // A Run with no delegation depth left can start nothing: a Delegated Task gets only the tools
+    // that reach its parent, and any other gets none, to save schema tokens.
     const capabilities = await scope.run(scope.delegations.capabilities(scope.caller)).catch(() => null)
     if (capabilities === null || capabilities.remainingDepth >= 1) return { tools: advertised }
     return { tools: capabilities.depth > 0 ? delegateAdvertised : [] }
@@ -472,7 +468,7 @@ export function createOrchestratorMcpServer(scope: OrchestratorMcpScope): Server
   return server
 }
 
-/** One loopback endpoint per dispatch, bound to the Run that owns it and released with its connection scope. */
+/** Released with its connection scope. */
 export const acquireOrchestratorMcp = Effect.fn('acquireOrchestratorMcp')(function* (scope: {
   readonly caller: DelegationCallerScope
   readonly delegations: DelegationService['Service']

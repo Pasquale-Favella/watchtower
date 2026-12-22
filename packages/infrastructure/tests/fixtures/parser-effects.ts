@@ -10,7 +10,6 @@ import { ambientAppConfig } from '../support/app-config.js'
 
 type PromiseDeltaHandler = (delta: ScanDelta, pricing?: Parameters<DeltaHandler>[1]) => void | Promise<void>
 
-/** Run the native parser with the production runtime services at the test boundary. */
 export function runParseAllSessionsForTest(
   dateRange?: DateRange,
   providerFilter?: string,

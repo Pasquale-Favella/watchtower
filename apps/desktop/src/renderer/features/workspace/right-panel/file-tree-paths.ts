@@ -14,9 +14,8 @@ function isInsideDirectory(path: string, removedDirectories: ReadonlySet<string>
 }
 
 /**
- * Pierre needs every directory listed explicitly, so a file added alone would make the tree infer
- * its ancestors. Search returns bare paths; listings and search then disagree about which of those
- * directories already exist and the tree rejects the second copy as a duplicate path.
+ * Pierre needs every directory listed explicitly: it infers the ancestors of a file added alone, then rejects a later
+ * explicit copy as a duplicate path.
  */
 export function buildFileTreePaths(paths: readonly string[], root = ''): string[] {
   const prefix = root === '' ? '' : `${root}/`
@@ -58,7 +57,7 @@ export function buildFileTreePathUpdates(
   return updates
 }
 
-/** A batch aborts on a path the model does not agree exists, so each operation is checked first. */
+/** A batch aborts on a path the model does not have, so each operation is checked first. */
 export function applicableFileTreeUpdates(
   updates: readonly FileTreeBatchOperation[],
   hasPath: (path: string) => boolean,

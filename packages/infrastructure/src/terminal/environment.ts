@@ -1,6 +1,6 @@
 export type TerminalEnvironmentSource = Readonly<Record<string, string | undefined>>
 
-/** Launch state a user shell must not inherit: Electron's, and the identity of the terminal that started Watchtower. */
+/** Electron's launch state and the identity of the terminal that started Watchtower must not reach a user shell. */
 const SCRUBBED_NAMES = new Set([
   'ELECTRON_RUN_AS_NODE',
   'TERM',
@@ -11,7 +11,6 @@ const SCRUBBED_NAMES = new Set([
 ])
 const SCRUBBED_PREFIXES = ['ELECTRON_RENDERER_', 'VITE_', 'WATCHTOWER_']
 
-/** Copies the inherited environment without its launch state, then sets what a shell in this terminal needs. */
 export function terminalEnvironment(
   source: TerminalEnvironmentSource,
   platform: NodeJS.Platform,
@@ -27,7 +26,7 @@ export function terminalEnvironment(
   environment.COLORTERM = 'truecolor'
   if (platform === 'win32') return environment
   // fish 4.1+ can wait 10 s at startup for the answer to a device query, which the renderer does not give while it
-  // restores a snapshot. A user who already chose `query-term` or `no-query-term` keeps that choice.
+  // restores a snapshot. A user's own `query-term` or `no-query-term` is kept.
   const fishFeatures = environment.fish_features
   if (!fishFeatures?.includes('query-term')) {
     environment.fish_features = fishFeatures ? `${fishFeatures},no-query-term` : 'no-query-term'

@@ -1,14 +1,11 @@
 import * as Schema from 'effect/Schema'
 
 /**
- * Harness Drivers and Harness Instances (ADR 0049). A Harness Driver is the integration that knows how to run
- * one kind of coding agent; a Harness Instance is one configured use of a driver, keyed by an instance id.
- * Every built-in driver except `acp-registry` has a default instance whose id equals the driver kind. It is
- * synthesized until the user edits it. Renderer-safe: no secrets, no Node APIs.
+ * A driver runs one kind of agent; an instance is one configured use of it (ADR 0049).
+ * Renderer-safe: no secrets, no Node APIs.
  */
 
-/** The spec-backed Harness kinds (one detection spec each). Kept in sync with `harnessSpecs` by
- *  tests/harness-settings-schema.test.ts. */
+/** A test keeps this in sync with `harnessSpecs`. */
 export const HARNESS_KINDS = [
   'claude',
   'codex',
@@ -29,7 +26,6 @@ export const harnessKindSchema = Schema.Literals(HARNESS_KINDS)
 export type HarnessKind = typeof harnessKindSchema.Type
 export const isHarnessKind = Schema.is(harnessKindSchema)
 
-/** Every driver this build knows: the spec-backed kinds, Antigravity and external ACP agents. */
 export const HARNESS_DRIVERS = [...HARNESS_KINDS, 'antigravity', 'acp-registry'] as const
 export const harnessDriverSchema = Schema.Literals(HARNESS_DRIVERS)
 export type HarnessDriver = typeof harnessDriverSchema.Type
@@ -45,10 +41,8 @@ export const harnessInstanceIdSchema = Schema.String.check(
       'Must start with a letter and contain only letters, digits, "_" and "-".',
   ),
 )
-/** Instance ids are plain strings: a default instance id equals its driver kind. */
 export type HarnessInstanceId = typeof harnessInstanceIdSchema.Type
 
-/** A known environment variable the Add provider wizard and the instance page can offer as a field. */
 export interface HarnessEnvironmentField {
   readonly name: string
   readonly label: string
@@ -60,21 +54,20 @@ export interface HarnessEnvironmentField {
 export interface HarnessDriverInfo {
   readonly driver: HarnessDriver
   readonly label: string
-  /** False lists the driver under Add provider's "More" section instead of up front. */
+  /** False lists the driver under the "More" section of Add provider. */
   readonly featured: boolean
-  /** A short tag shown beside the label, such as "Preview". */
   readonly badgeLabel?: string
-  /** Key of the renderer glyph (`HarnessIcon`); unknown ids fall back to the neutral glyph. */
+  /** Unknown ids fall back to the neutral glyph. */
   readonly iconId: string
-  /** False for drivers that only exist as user-created instances (`acp-registry`). */
+  /** False for drivers that exist only as user-created instances. */
   readonly hasDefaultInstance: boolean
-  /** Enabled state of an instance whose `enabled` is unset. */
+  /** For instances whose `enabled` is unset. */
   readonly defaultEnabled: boolean
   readonly environmentFields?: ReadonlyArray<HarnessEnvironmentField>
-  /** Model-name prefixes the driver glyph already shows, e.g. "Claude ". */
+  /** Model-name prefixes the driver glyph already conveys, such as "Claude ". */
   readonly modelFamilies?: ReadonlyArray<string>
   readonly docsUrl?: string
-  /** ACP Registry agent ids that are this same agent, left out of the wizard's registry list. */
+  /** Registry agents that are this same agent, left out of the wizard's registry list. */
   readonly acpRegistryAgentIds?: ReadonlyArray<string>
 }
 
@@ -93,7 +86,6 @@ const cli = (
   ...extra,
 })
 
-/** The renderer-safe driver catalog, in Add provider order (featured first). */
 export const HARNESS_DRIVER_CATALOG: { readonly [D in HarnessDriver]: HarnessDriverInfo } = {
   claude: cli('claude', 'Claude Code', true, {
     modelFamilies: ['Claude '],
@@ -141,26 +133,22 @@ export const HARNESS_DRIVER_CATALOG: { readonly [D in HarnessDriver]: HarnessDri
 export const harnessDriverInfo = (driver: HarnessDriver): HarnessDriverInfo => HARNESS_DRIVER_CATALOG[driver]
 
 const catalogEntries = Object.values(HARNESS_DRIVER_CATALOG)
-/** Add provider's up-front drivers, in catalog order. */
 export const FEATURED_HARNESS_DRIVERS: ReadonlyArray<HarnessDriverInfo> = catalogEntries.filter(info => info.featured)
-/** Add provider's "More" drivers, in catalog order. */
 export const MORE_HARNESS_DRIVERS: ReadonlyArray<HarnessDriverInfo> = catalogEntries.filter(info => !info.featured)
-/** Drivers whose default instance is synthesized, in `HARNESS_DRIVERS` order. */
 export const DEFAULT_INSTANCE_DRIVERS: ReadonlyArray<HarnessDriver> = HARNESS_DRIVERS.filter(
   driver => HARNESS_DRIVER_CATALOG[driver].hasDefaultInstance,
 )
 
-/** The default instance id of a driver is its kind, so selections stored before instances keep routing. */
+/** Equals the driver kind, so selections stored before instances existed keep routing. */
 export function defaultInstanceIdForDriver(driver: HarnessDriver): HarnessInstanceId {
   return driver
 }
 
-/** True when `instanceId` names a driver's synthesized default instance. */
 export function isDefaultInstanceId(instanceId: string): instanceId is HarnessDriver {
   return isHarnessDriver(instanceId) && HARNESS_DRIVER_CATALOG[instanceId].hasDefaultInstance
 }
 
-/** Null when valid, otherwise a fixed user-facing reason. */
+/** Null when valid, otherwise a user-facing reason. */
 export function validateInstanceId(instanceId: string): string | null {
   if (instanceId.length === 0) return 'Enter an instance id.'
   if (instanceId.length > HARNESS_INSTANCE_ID_MAX_LENGTH)
@@ -170,7 +158,7 @@ export function validateInstanceId(instanceId: string): string | null {
   return null
 }
 
-/** Slug limited to 48 characters so `<driver>_<slug>` stays within the 64-character id cap. */
+/** 48 characters, so `<driver>_<slug>` stays within the 64-character id cap. */
 function slugifyLabel(label: string): string {
   return label
     .trim()
@@ -180,13 +168,12 @@ function slugifyLabel(label: string): string {
     .slice(0, 48)
 }
 
-/** `<driver>_<slug of label>`, or "" when the label has no usable characters. */
+/** Empty when the label has no usable characters. */
 export function deriveInstanceId(driver: HarnessDriver, label: string): HarnessInstanceId {
   const slug = slugifyLabel(label)
   return slug ? `${driver}_${slug}` : ''
 }
 
-/** `deriveInstanceId`, suffixed `_2`, `_3`, … until it is not in `existing`. */
 export function deriveAvailableInstanceId(
   driver: HarnessDriver,
   label: string,
@@ -201,7 +188,6 @@ export function deriveAvailableInstanceId(
   }
 }
 
-/** An instance's explicit `enabled` wins; otherwise the driver default (Antigravity starts disabled). */
 export function resolveInstanceEnabled(instance: {
   readonly driver: HarnessDriver
   readonly enabled?: boolean | undefined

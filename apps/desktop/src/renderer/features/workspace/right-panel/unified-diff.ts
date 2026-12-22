@@ -2,7 +2,6 @@ export type DiffLineKind = 'context' | 'addition' | 'deletion' | 'note'
 
 export interface DiffLine {
   readonly kind: DiffLineKind
-  /** Line text without its leading diff marker. */
   readonly text: string
   readonly oldNumber: number | null
   readonly newNumber: number | null
@@ -23,7 +22,7 @@ export type SplitDiffRow =
   | { readonly kind: 'hunk' | 'note'; readonly text: string }
   | { readonly kind: 'lines'; readonly before: DiffLine | null; readonly after: DiffLine | null }
 
-/** Aligns each deletion/addition block independently, so context lines keep their actual line numbers. */
+/** Aligns each deletion/addition block on its own, so context lines keep their actual line numbers. */
 export function splitDiffRows(patch: ParsedPatch): SplitDiffRow[] {
   const rows: SplitDiffRow[] = []
   for (const hunk of patch.hunks) {
@@ -54,9 +53,8 @@ export function splitDiffRows(patch: ParsedPatch): SplitDiffRow[] {
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
 
 /**
- * Parses one file's unified diff. Header lines before the first hunk are skipped, so a patch with
- * only rename or mode metadata yields no hunks. A non-hunk line such as the next `diff --git` closes
- * the current hunk. Line numbers follow the hunk headers; additions and deletions count changed lines.
+ * A patch with only rename or mode metadata yields no hunks. A non-hunk line such as the next `diff --git` closes the
+ * current hunk.
  */
 export function parseUnifiedDiff(patch: string): ParsedPatch {
   const hunks: { header: string; lines: DiffLine[] }[] = []
@@ -96,7 +94,7 @@ export function parseUnifiedDiff(patch: string): ParsedPatch {
   return { hunks, additions, deletions }
 }
 
-/** Compact counts for file rows: 950, 1.2k, 15k. The full value stays in the accessible label. */
+/** 950, 1.2k, 15k. */
 export function formatCompactCount(value: number): string {
   if (value < 1000) return String(value)
   const thousands = value / 1000

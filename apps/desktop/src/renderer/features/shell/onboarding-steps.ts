@@ -24,12 +24,7 @@ export type { OnboardingStep }
 export const ONBOARDING_KEY = 'watchtower:onboarded'
 
 /**
- * First-visit tours (ADR 0012), one per vertical: each opens with a welcome
- * screen, then walks that vertical's surfaces. A tour shows the first time the
- * user lands on its vertical, so Workspace (the default) greets a new profile
- * and Analytics greets them on their first switch. Data-driven so each tour
- * tracks the real navigation without code changes. Deliberately has NO
- * telemetry-consent step: there is no telemetry.
+ * One tour per vertical, shown the first time the user lands on it (ADR 0012). No consent step: there is no telemetry.
  */
 export const ONBOARDING_TOURS: Readonly<Record<AppVertical, readonly OnboardingStep[]>> = {
   workspace: [
@@ -140,13 +135,11 @@ export const ONBOARDING_TOURS: Readonly<Record<AppVertical, readonly OnboardingS
   ],
 }
 
-/** The preference that records a finished (or skipped) tour, per vertical. */
 export const ONBOARDED_PREFERENCE = {
   workspace: 'workspaceOnboarded',
   analytics: 'analyticsOnboarded',
 } as const satisfies Record<AppVertical, keyof Preferences>
 
-/** True once the user has completed (or skipped) the first-launch walkthrough. */
 export function isOnboarded(storage: Pick<Storage, 'getItem'> | null | undefined): boolean {
   if (!storage) return false
   try {
@@ -156,13 +149,11 @@ export function isOnboarded(storage: Pick<Storage, 'getItem'> | null | undefined
   }
 }
 
-/** Persists completion so the walkthrough only ever shows on first launch. */
 export function markOnboarded(storage: Pick<Storage, 'setItem'> | null | undefined): void {
   if (!storage) return
   try {
     storage.setItem(ONBOARDING_KEY, '1')
   } catch {
-    // storage can be unavailable in hardened contexts — the walkthrough simply
-    // returns next launch, still non-gating
+    // storage can be unavailable; the walkthrough then returns on the next launch
   }
 }

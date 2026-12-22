@@ -1,28 +1,3 @@
-/**
- * ADR 0032 §A3 / plan F12 — the ledger's three focused ports.
- *
- * The claim under test is that the three native worker ports remain
- * independently providable and fakeable, and share one SQLite connection.
- * Three things a type annotation alone cannot show:
- *
- *  1. **Isolation, provably.** A graph containing ONLY a `LedgerQueries` fake
- *     answers the four reads; reaching `LedgerIngest` or `LedgerConfig` from that
- *     SAME graph fails. The failure is the half that matters — "the other ports
- *     happen to be absent" is evidence only if their absence is observable, and
- *     `tests/` is in neither tsconfig, so a `Layer.Layer<LedgerQueries>`
- *     annotation here would prove nothing at all. Repeated for all three tags.
- *  2. **One connection, three tags.** All LIVE ports run in the worker runtime
- *     over its one SQLite connection: a row ported through
- *     `LedgerIngest.portIn` is visible to `LedgerQueries.getCalls` and writable
- *     by `LedgerConfig` in the same program.
- *  3. **The rows are still schema-validated.** Every read still decodes with
- *     Effect Schema — the repository-boundary guarantee the split must not
- *     weaken — proven by asserting decoded values (numeric tokens, parsed JSON
- *     arrays) rather than raw driver rows.
- *
- * No `process.env` is mutated anywhere in this file. The fixture owns the
- * worker runtime and disposes it before removing its temporary directory.
- */
 import { LedgerConfig, LedgerIngest, LedgerQueries } from '@watchtower/core/ports/repository'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -44,22 +19,13 @@ function newPortInput(): PortInput {
   return { ...baseInput, verdict: 'new', cachedFile: buildFixtureCachedFile() } as unknown as PortInput
 }
 
-/**
- * Runs `program` against `layer` and reports whether it SUCCEEDED — the
- * observability half of the isolation proof. A missing port must fail loudly,
- * never answer with `undefined`; anything short of a failure would make the
- * sibling "is absent" claims unfalsifiable.
- */
+/** A missing port must fail loudly, never answer with `undefined`. */
 function reachable<A, R, L>(program: Effect.Effect<A, unknown, R>, layer: Layer.Layer<L>): Promise<boolean> {
-  // This deliberate dynamic provision asks Effect to look up a port omitted by
-  // the supplied fake. The static `Effect.provide` overload rejects that graph,
-  // so invoke the same runtime entry through Reflect.apply at this test seam.
+  // The static `Effect.provide` overload rejects a graph with a missing port, hence Reflect.apply.
   const provided = Reflect.apply(Effect.provide, undefined, [program, layer]) as Effect.Effect<A, unknown, never>
   const exited = Effect.exit(provided).pipe(Effect.map(exit => Exit.isSuccess(exit)))
   return Reflect.apply(Effect.runPromise, undefined, [exited]) as Promise<boolean>
 }
-
-// ── 1. Independence ────────────────────────────────────────────────────────
 
 describe('each port is providable in isolation, with the other two absent', () => {
   it('a LedgerQueries fake answers its reads, and ingest + config are unreachable from it', async () => {
@@ -110,8 +76,6 @@ describe('each port is providable in isolation, with the other two absent', () =
       'getRequestSnapshotData',
     ])
 
-    // Absence is OBSERVED. Pre-split there was one tag, so "the other two are
-    // missing" was not a state this could express at all.
     await expect(
       reachable(
         Effect.flatMap(LedgerIngest, ingest => ingest.clear()),
@@ -215,8 +179,6 @@ describe('each port is providable in isolation, with the other two absent', () =
   })
 })
 
-// ── 2 & 3. One connection, three tags, still schema-validated ───────────────
-
 describe('the live ports share ONE writer connection', () => {
   it('timestamps an ingest through the runtime Clock', async () => {
     const { runtime } = openLedgerFixture()
@@ -266,20 +228,15 @@ describe('the live ports share ONE writer connection', () => {
     )
 
     expect(result.insertedCalls).toBeGreaterThan(0)
-    // ONE ledger, THREE tags, one program: `ported` from LedgerIngest, `calls`
-    // from LedgerQueries, `aliases` from LedgerConfig. Separate capability
-    // factories still resolve the same writer client supplied by the runtime.
     expect(result.callCount).toBeGreaterThan(0)
     expect(result.sourceCount).toBe(1)
 
-    // Effect Schema at the row boundary is unchanged: tokens arrive as numbers
-    // (not driver text) and JSON columns as arrays (not raw JSON strings).
+    // Decoded by the row schema: numbers and arrays, not driver text or raw JSON.
     expect(typeof result.inputTokens).toBe('number')
     expect(Array.isArray(result.tools)).toBe(true)
     expect(result.aliases).toEqual([{ model: 'aliased-model', aliasOf: 'real-model' }])
     expect(result.requestDataAliases).toEqual(result.aliases)
 
-    // Subsequent reads still use the same live worker port implementations.
     expect(runtime.runSync(Effect.flatMap(LedgerQueries, queries => queries.getCalls()))).toHaveLength(result.callCount)
     expect(runtime.runSync(Effect.flatMap(LedgerConfig, config => config.getModelAliases()))).toEqual(result.aliases)
   })
@@ -293,7 +250,6 @@ describe('the live ports share ONE writer connection', () => {
       Effect.flatMap(LedgerIngest, ingest => ingest.deleteSource('opencode', 'env-ports', FIXTURE_SOURCE_PATH)),
     )
     expect(deleted).toBeUndefined()
-    // A source that was never ported is a no-op, not an error — unchanged.
     expect(runtime.runSync(Effect.flatMap(LedgerQueries, queries => queries.getSources()))).toEqual([])
 
     const after = await runtime.runPromise(

@@ -12,26 +12,22 @@ interface Selection<Request, Value, Error> {
 
 export interface RpcQuerySlotOptions<Request, Value, Error> {
   readonly key: (request: Request) => string
-  /** Returns a native RPC result atom, normally from AtomRpc.query. */
+  /** Normally from AtomRpc.query. */
   readonly query: (request: Request, selectionId: string) => Atom.Atom<AsyncResult.AsyncResult<Value, Error>>
 }
 
 export interface RpcQuerySlot<Request, Value, Error> {
-  /** The canonical identity of a request; two requests with the same key read the same query. */
+  /** Requests with the same key read the same query. */
   readonly key: (request: Request) => string
   readonly requestAtom: Atom.Writable<Request | null, Request | null>
   readonly resultAtom: Atom.Atom<AsyncResult.AsyncResult<Value, Error>>
-  /**
-   * The result of one request, keyed by its canonical key. It is the atom the slot reads once that request is
-   * selected, so a reader can render it before (and without) selecting it.
-   */
+  /** The same atom the slot reads once the request is selected, so a reader can render it without selecting it. */
   readonly resultFor: (request: Request) => Atom.Atom<AsyncResult.AsyncResult<Value, Error>>
   readonly refreshAtom: Atom.Writable<AsyncResult.AsyncResult<Value, Error>, void>
   readonly resetAtom: Atom.Writable<Request | null, void>
   readonly pin: (registry: AtomRegistry.AtomRegistry) => () => void
 }
 
-/** Clears the current result, then reselects its request as a fresh query member. */
 export function restartRpcQuery<Request, Value, Error>(
   registry: AtomRegistry.AtomRegistry,
   query: RpcQuerySlot<Request, Value, Error>,
@@ -44,8 +40,8 @@ export function restartRpcQuery<Request, Value, Error>(
 let nextSelectionId = 0
 
 /**
- * Memoizes one atom per string key with `Atom.family` while the atom needs the request the key was made from: the
- * request is handed to the family only for the synchronous call that may build the member.
+ * `Atom.family` members see only the key, so the request is handed over for the synchronous call that may build the
+ * member.
  */
 function keyedByRequest<Request, A extends object>(make: (request: Request, id: string) => A) {
   const building: { request: Request | undefined; active: boolean } = { request: undefined, active: false }
@@ -64,18 +60,16 @@ function keyedByRequest<Request, A extends object>(make: (request: Request, id: 
 }
 
 /**
- * Keys whose generation a slot remembers. A key without one reads the slot's base generation, and every eviction moves
- * that base to a new generation, so an evicted key never reads a member it was given before.
+ * Generations remembered per slot. A key without one reads the base generation, which every eviction moves, so an
+ * evicted key never gets an old member back.
  */
 export const GENERATION_LIMIT = 256
 
 /**
- * A bounded, single-selection slot backed by native AtomRpc query atoms.
- *
- * Every request key maps to one query member (`resultFor`), memoized with `Atom.family`: a reader renders its own
- * request's member at once, and selecting that request later points the slot at the same member, so nothing refetches.
- * A key the slot leaves (another request, a clear or a reset) moves to a new generation, so coming back to it reads a
- * fresh member and a response the old one was still waiting for never lands.
+ * A reader renders its own member at once, and selecting that request later points the slot at the same member, so
+ * nothing refetches.
+ * A key the slot leaves moves to a new generation: coming back reads a fresh member, and a late response to the old one
+ * never lands.
  */
 export function createRpcQuerySlot<Request, Value, Error>(
   options: RpcQuerySlotOptions<Request, Value, Error>,
@@ -88,7 +82,7 @@ export function createRpcQuerySlot<Request, Value, Error>(
     generations.set(selection.key, ++nextGeneration)
     if (generations.size > GENERATION_LIMIT) {
       generations.delete(generations.keys().next().value ?? selection.key)
-      // The evicted key may still have a mounted reader holding its old member; a new base keeps it from coming back.
+      // A mounted reader may still hold the evicted key's old member; a new base keeps it from coming back.
       baseGeneration = ++nextGeneration
     }
   }
@@ -117,7 +111,7 @@ export function createRpcQuerySlot<Request, Value, Error>(
     }),
   )
 
-  // The member is chosen when a reader first evaluates; a mounted reader keeps it, and an unselected key is never left.
+  // The member is chosen when a reader first evaluates, and a mounted reader keeps it.
   const reader = keyedByRequest((request: Request, key: string) => Atom.readable(get => get(memberAtom(request, key))))
 
   const refreshAtom = Atom.writable(

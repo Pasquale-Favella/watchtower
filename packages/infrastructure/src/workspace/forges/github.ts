@@ -29,7 +29,6 @@ import { boundedPatch, clip, decodeForgeJson, forgeFailure, runForgeCommand, wit
 const FILE_PAGES = 30
 const TOKEN_TTL = Duration.minutes(5)
 
-/** What `gh` printed when a call failed, read only to choose a failure code. */
 export function classifyGhFailure(stderr: string): WorkspacePullRequestError['code'] {
   if (/gh auth login|not logged in|authentication required|HTTP 401|Bad credentials|no oauth token/i.test(stderr))
     return 'unauthenticated'
@@ -40,8 +39,7 @@ export function classifyGhFailure(stderr: string): WorkspacePullRequestError['co
 }
 
 /**
- * GitHub through the user's gh CLI (github.com and GitHub Enterprise hosts). A token saved in Settings wins over
- * GH_TOKEN and the gh login; otherwise the account chosen for the host is used through `gh auth token --user`.
+ * A token saved in Settings wins over GH_TOKEN and the gh login; otherwise the account chosen for the host is used.
  */
 export const makeGitHubAdapter = Effect.gen(function* () {
   const context = yield* Effect.context<ForgeServices>()

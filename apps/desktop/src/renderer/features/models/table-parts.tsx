@@ -20,9 +20,7 @@ export function AddAliasButton({ onClick }: { onClick: () => void }) {
   )
 }
 
-/** Compact two-click remove for dense table rows: first click arms ("sure?"),
- * second confirms; Escape or Cancel disarms. Smaller than the Settings
- * ConfirmRemove so merged-row lines stay one line tall. */
+/** Smaller than the Settings ConfirmRemove, so merged-row lines stay one line tall. */
 export function RemoveButton({ label, onRemove }: { label: string; onRemove: () => void }) {
   const [armed, setArmed] = useState(false)
   if (!armed) {
@@ -61,8 +59,7 @@ export function RemoveButton({ label, onRemove }: { label: string; onRemove: () 
   )
 }
 
-/** One "original → target" line per raw model folded into a merged row, each
- * with retarget/remove so an alias is managed where it is seen. */
+/** One line per raw model folded into the merged row. */
 export function AliasLines({
   target,
   sources,
@@ -95,8 +92,7 @@ export function AliasLines({
   )
 }
 
-/** "Repriced" line for a row priced by a Price override, with edit/remove so
- * override rates are managed where they apply. */
+/** For a row priced by a Price override. */
 export function OverrideLine({
   inputPricePerMillion,
   outputPricePerMillion,
@@ -131,10 +127,10 @@ export function ModelDot({ model }: { model: string }) {
   )
 }
 
-/** The unpriced-row dimming treatment (ADR 0010): rows with
- * `costUSD === 0 && savingsUSD === 0` are dimmed and only their cost/saved
- * cells collapse to em dashes — token counts stay visible so alias work
- * can be prioritized by volume. */
+/**
+ * Only cost and saved collapse to dashes; token counts stay visible so alias work can be prioritized by volume (ADR
+ * 0010).
+ */
 export function cellClass(row: ModelReportRow): string | undefined {
   return isUnpriced(row) ? 'opacity-50' : undefined
 }
@@ -148,8 +144,6 @@ export function savedCell(row: ModelReportRow, currency: ActiveCurrency): string
   return row.savingsUSD > 0 ? formatUsd(row.savingsUSD, currency) : formatUsd(0, currency)
 }
 
-/** The Calls/Input/Output/Cache read/Cost/Saved header cells shared by the
- * by-model and by-task tables (only the first column's label differs). */
 export function MetricHeaders({ firstLabel }: { firstLabel: string }) {
   return (
     <TableRow className="hover:bg-transparent">
@@ -164,9 +158,7 @@ export function MetricHeaders({ firstLabel }: { firstLabel: string }) {
   )
 }
 
-/** The six metric cells a model/category row renders: token counts are
- * always shown (even when unpriced), only cost/saved collapse to dashes
- * with the dimming treatment from `cellClass`. */
+/** Token counts show even when unpriced; only cost and saved collapse to dashes. */
 export function MetricCells({ row }: { row: ModelReportRow }) {
   const { currency, formatUsd } = useCurrencyFormatter()
   const dim = isUnpriced(row)

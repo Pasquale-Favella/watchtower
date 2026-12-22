@@ -11,6 +11,5 @@ export class ExecutionServiceError extends Schema.TaggedError<ExecutionServiceEr
   ]),
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
-  /** Every stopAll failure distinguishes native cleanup from durable settlement. */
   nativeCleanup: Schema.optional(Schema.Literals(['confirmed', 'unconfirmed'])),
 }) {}

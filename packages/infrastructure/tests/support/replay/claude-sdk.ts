@@ -18,15 +18,13 @@ import type * as Scope from 'effect/Scope'
 import type { ClaudeAgentSdk } from '../../../src/agent-harnesses/drivers/claude/driver.js'
 
 /**
- * Channels of a Claude Agent SDK transcript.
- *
- * - `message`: `in` frames are `SDKMessage`s the query yields; `out` frames are `SDKUserMessage`s the driver streams
- *   into the prompt iterable.
- * - `canUseTool`: an `in` frame `{ toolName, input, options }` invokes the driver's `canUseTool` callback (`options`
- *   without `signal`); the next `out` frame is the `PermissionResult` it resolves to.
- * - `control`: `out` frames are the control calls the driver makes on the query, `{ subtype: 'interrupt' }` and
- *   `{ subtype: 'set_permission_mode', mode }`, named as on the SDK control protocol.
- * - `end`: an `in` line ends the query's message stream, as when the Claude process exits.
+ * - `message`: `in` frames are `SDKMessage`s the query yields; `out` frames are `SDKUserMessage`s the driver
+ * streams.
+ * - `canUseTool`: an `in` frame `{ toolName, input, options }` (`options` without `signal`) invokes the callback;
+ * the next `out` frame is its `PermissionResult`.
+ * - `control`: `out` frames are `{ subtype: 'interrupt' }` and `{ subtype: 'set_permission_mode', mode }`, named as
+ * on the SDK control protocol.
+ * - `end`: an `in` line ends the message stream, as when the Claude process exits.
  */
 export const CLAUDE_CHANNELS = {
   message: 'message',
@@ -37,7 +35,7 @@ export const CLAUDE_CHANNELS = {
 
 /**
  * Message uuids the driver generates are captured and rewritten where the SDK echoes them. The native session id is
- * bound when the query starts, from the recorded `system/init` to the id the driver chose.
+ * bound when the query starts.
  */
 export const claudeRules: FrameRules = {
   capture: [{ path: 'uuid', namespace: 'user-message-uuid' }],
@@ -61,7 +59,6 @@ interface CanUseToolFrame {
 
 const END = Symbol('end')
 
-/** A callback the CLI would make while reading its output; it runs when the pump reaches it, as in the SDK. */
 interface FeedCall {
   readonly call: () => void
 }
@@ -71,8 +68,8 @@ type FeedItem = SDKMessage | typeof END | FeedCall
 const isFeedCall = (item: FeedItem): item is FeedCall => item !== END && 'call' in item
 
 /**
- * The message stream a query yields; pulled by the driver's pump, fed by the replay. A callback item runs only once
- * the pump has processed every message before it, which keeps the order the Claude process wrote.
+ * A callback item runs only once the pump has processed every message before it, which keeps the order the Claude
+ * process wrote.
  */
 class MessageFeed {
   readonly #buffer: Array<FeedItem> = []
@@ -95,7 +92,7 @@ class MessageFeed {
 }
 
 export interface ClaudeReplay extends Replay {
-  /** Pass as `makeClaudeAgentDriver({ sdk })`. A transcript covers one query. */
+  /** A transcript covers one query. */
   readonly sdk: ClaudeAgentSdk
   readonly queryOptions: Effect.Effect<Options>
   readonly closed: () => boolean
@@ -117,7 +114,6 @@ const recordedSessionId = (transcript: Transcript): string | undefined => {
   return undefined
 }
 
-/** A fake `ClaudeAgentSdk` whose single query replays a transcript and asserts what the driver sends back. */
 export const makeClaudeReplay = Effect.fnUntraced(function* (
   transcript: Transcript,
   options: { readonly rules?: FrameRules | undefined } = {},

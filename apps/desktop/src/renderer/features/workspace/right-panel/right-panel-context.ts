@@ -7,11 +7,8 @@ import type { RightPanelControls } from './use-right-panel.js'
 export interface RightPanelContextValue {
   readonly controls: RightPanelControls
   readonly registry: RightPanelSurfaceRegistry
-  /** Prefix for the ids that tie each tab to its panel. */
   readonly idPrefix: string
-  /** Surfaces shown at least once; they stay mounted while hidden. */
   readonly mounted: ReadonlySet<RightPanelSurface>
-  /** Confirms, releases and removes the tabs, then activates `activate` when every close went through. */
   readonly close: (surfaces: ReadonlyArray<RightPanelSurface>, activate?: RightPanelSurface) => void
 }
 

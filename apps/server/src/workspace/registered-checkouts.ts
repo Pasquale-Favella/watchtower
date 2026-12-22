@@ -8,8 +8,8 @@ import { type CheckoutPathFailure, guardGitCheckoutPath, resolveTaskCheckoutPath
 import { WorkspaceHost } from './host.js'
 
 /**
- * Resolves a registered checkout (the Project's main checkout when unnamed). Archived Projects and checkouts do not
- * resolve. `directory` marks a plain folder: a directory checkout, Coach or No project.
+ * The main checkout when unnamed. Archived Projects and checkouts do not resolve. `directory` marks
+ * a plain folder where Git must not run.
  */
 export const resolveRegisteredCheckout = Effect.fnUntraced(function* (request: CheckoutScope) {
   const host = yield* WorkspaceHost
@@ -28,10 +28,10 @@ export const resolveRegisteredCheckout = Effect.fnUntraced(function* (request: C
 export const resolveRegisteredCheckoutPath = (request: CheckoutScope) =>
   resolveRegisteredCheckout(request).pipe(Effect.map(checkout => checkout.path))
 
-/** Like {@link resolveRegisteredCheckoutPath}, but Coach and No project never resolve: Git does not run there. */
+/** Coach and No project never resolve: Git does not run there. */
 export const resolveGitCheckoutPath = guardGitCheckoutPath(resolveRegisteredCheckoutPath)
 
-/** The working directory of a Task's terminal. A No project Task uses the folder of its latest Run or draft. */
+/** A No project Task uses the folder of its latest Run or draft. */
 export const resolveWorkspaceTerminalTaskCwd = Effect.fnUntraced(function* (
   taskId: TaskId,
   requestedCheckoutId?: WorkspaceCheckoutId,
@@ -44,7 +44,7 @@ export const resolveWorkspaceTerminalTaskCwd = Effect.fnUntraced(function* (
   const latest = snapshot.runContexts?.[0]?.checkoutId
   const checkoutId =
     latest ?? (yield* host.store.readTaskDetail(taskId, { limit: 1 })).conversations[0]?.inheritedCheckoutId
-  // An unsent scratch draft uses the root. Its new Task will use a different folder.
+  // An unsent scratch draft uses the root; its Task will get a folder of its own.
   if (!checkoutId && requestedCheckoutId)
     return yield* new TerminalRpcError({ code: 'conflict', message: terminalRpcMessages.conflict })
   if (!checkoutId) return yield* Effect.fail('unavailable' as const)

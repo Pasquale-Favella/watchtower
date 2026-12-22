@@ -14,10 +14,7 @@ interface CheckoutChoice {
   readonly baseBranch: string | null
 }
 
-/**
- * Where a new chat in a Git Project will run: its current checkout (whose branch can be switched now) or a new
- * worktree from a base branch. Keyed by Project, so choosing another Project starts again from its current checkout.
- */
+/** Keyed by Project, so choosing another one starts again from its current checkout. */
 export function useNewChatCheckout(
   projectId: ProjectId | null,
   mainCheckoutId: WorkspaceCheckoutId | undefined,

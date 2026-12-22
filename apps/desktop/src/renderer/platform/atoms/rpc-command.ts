@@ -4,12 +4,8 @@ import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
 /**
- * Runs one command on a fresh, single-use atom and resolves with that run's own result.
- *
- * A command atom holds one result for every run on it: runs through a shared `mutation` atom interrupt each other,
- * and concurrent runs of a `concurrent` function atom all read the same joined result. Two commands in flight at once
- * (two Harnesses updating, a picker write beside a Settings write) would then resolve with each other's result. A
- * private atom per run keeps them apart.
+ * A shared `mutation` atom makes concurrent runs interrupt each other, and a `concurrent` function atom gives them all
+ * one joined result. A private atom per run keeps each command's own result.
  */
 export function runIsolatedCommand<Arg, Success, Failure>(
   registry: AtomRegistry.AtomRegistry,
@@ -18,8 +14,7 @@ export function runIsolatedCommand<Arg, Success, Failure>(
 ): Promise<Success> {
   const atom = create()
   return new Promise<Success>((resolve, reject) => {
-    // Subscribing mounts the atom for the length of the run. It starts Initial, so only the settled state after the
-    // write below is taken as the result.
+    // Subscribing mounts the atom. It starts Initial, so only a settled state after the write below is the result.
     const stop = registry.subscribe(
       atom,
       result => {
@@ -35,15 +30,12 @@ export function runIsolatedCommand<Arg, Success, Failure>(
 }
 
 export interface IsolatedCommand<Arg, Success> {
-  /** How many runs are in flight in a registry; a command's `pending` is `inFlight > 0`. */
+  /** A command's `pending` is `inFlight > 0`. */
   readonly inFlightAtom: Atom.Atom<number>
   readonly run: (registry: AtomRegistry.AtomRegistry, arg: Arg) => Promise<Success>
 }
 
-/**
- * A command whose every run goes through `runIsolatedCommand`, with an in-flight count a hook reads for its pending
- * state. Define it at module level next to the hook; the count lives in each window's registry.
- */
+/** Define it at module level next to its hook; the in-flight count lives in each window's registry. */
 export function isolatedCommand<Arg, Success, Failure>(
   create: () => Atom.AtomResultFn<Arg, Success, Failure>,
 ): IsolatedCommand<Arg, Success> {

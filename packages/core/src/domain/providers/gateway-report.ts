@@ -3,7 +3,6 @@ import * as Schema from 'effect/Schema'
 const optionalNumber = Schema.optional(Schema.NullOr(Schema.Number.pipe(Schema.check(Schema.isFinite()))))
 const optionalString = Schema.optional(Schema.NullOr(Schema.String))
 
-/** Daily usage facts decoded at the Gateway HTTP boundary. */
 export const gatewayReportRowSchema = Schema.Struct({
   day: optionalString,
   model: optionalString,

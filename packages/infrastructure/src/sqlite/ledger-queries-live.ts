@@ -173,7 +173,6 @@ export const LedgerQueriesLive = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
 
-    // Single-statement reads decode straight from their query.
     const findSources = SqlSchema.findAll({
       Request: Schema.Void,
       Result: ledgerSourceRowSchema,
@@ -200,7 +199,6 @@ export const LedgerQueriesLive = Layer.effect(
       execute: () => sql.unsafe(SELECT_CALL_FACTS + ORDER_CALLS),
     })
 
-    // The request snapshot reads its rows in one transaction and decodes them after it commits.
     const decodeSources = decodeMaterializedRows(ledgerSourceRowSchema)
     const decodeSessions = decodeMaterializedRows(ledgerSessionRowSchema)
     const decodeTurns = decodeMaterializedRows(ledgerTurnRowSchema)
@@ -230,27 +228,15 @@ export const LedgerQueriesLive = Layer.effect(
       return yield* findCalls(undefined)
     })
 
-    /** The same rows, shaped to what the query-time aggregation seam reads:
-     *  29 of `getCalls`'s 38 columns, in the same order, over the same index
-     *  path. The nine it drops have no reader anywhere in `src/platform/electron/main` — the
-     *  per-column consumption map with `file:line` for every kept column is
-     *  the doc comment on `ledgerCallFactsRowSchema` (`./read-projections.ts`),
-     *  and `tests/ledger-narrow-reads.test.ts` re-derives the dropped half by
-     *  scanning the consumer files. `getCalls` itself is unchanged: it is the
-     *  fallback, and `scripts/measure-query-path.cjs` measures it as the
-     *  comparison baseline, so the two stay independently checkable.
-     *
-     *  Measured effect on a 500k-call ledger: the dropped columns are 126 B of
-     *  a 710 B call row (17.7%, derived from a 2,000-row clone sample), of
-     *  which `call_key` alone is 34.1 B — a STORED generated column SQLite has
-     *  to materialise for every row. */
+    /**
+     * Drops nine columns of `getCalls` that no aggregation reads, about 18% of a call row on a 500k-call ledger
+     * (`ledgerCallFactsRowSchema`).
+     */
     const getCallFacts = Effect.fn('LedgerQueries.getCallFacts')(function* () {
       return yield* findCallFacts(undefined)
     })
 
-    /** One request-level read unit for view inputs. Materialize all selected
-     * rows inside the transaction, then decode after it commits so large
-     * schema passes never hold the SQLite transaction open. */
+    /** Decodes after the transaction commits, so a large schema pass never holds it open. */
     const getRequestSnapshotData = Effect.fn('LedgerQueries.getRequestSnapshotData')(function* (
       range?: DateRange,
       includeCallDiagnostics = false,

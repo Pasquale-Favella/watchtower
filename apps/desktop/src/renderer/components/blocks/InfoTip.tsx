@@ -3,9 +3,6 @@ import { Info } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** InfoTip — a small info icon with a hover/focus tooltip explaining a metric.
- *  Used next to bento labels so each number carries its practical meaning
- *  without cluttering the card. */
 export function InfoTip({ label, text, className }: { label: string; text: string; className?: string }) {
   return (
     <Tooltip>

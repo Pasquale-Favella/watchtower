@@ -30,8 +30,10 @@ export const CACHE_FILE = nodePath.join(USER_DATA, 'caches', 'acp-registry', 're
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-/** An archive the fake `tar` understands: JSON with the files it contains, an optional raw listing and an optional
- *  verbose listing (`tar -tv` or `unzip -Z`); without one, every entry is listed as a regular file. */
+/**
+ * JSON the fake `tar` understands. `verbose` stands for `tar -tv` or `unzip -Z`; without it, every
+ * entry lists as a regular file.
+ */
 export function fakeArchive(entries: Record<string, string>, listing?: string, verbose?: string): string {
   return JSON.stringify({ entries, listing, verbose })
 }
@@ -40,7 +42,6 @@ export const sha256 = (text: string) => createHash('sha256').update(text).digest
 const notFound = (method: string, path: string) =>
   PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method, pathOrDescriptor: path })
 
-/** In-memory FileSystem: files, directories, modes and optional symlinks. */
 export function makeMemoryFileSystem() {
   const files = new Map<string, Uint8Array>()
   const modes = new Map<string, number>()
@@ -93,7 +94,6 @@ export function makeMemoryFileSystem() {
         const data = files.get(resolveLinks(path))
         return data ? Effect.succeed(decoder.decode(data)) : Effect.fail(notFound('readFileString', path))
       }),
-    /** Write-only handles: enough for staged writes. */
     open: (path, options) =>
       Effect.suspend(() => {
         if (options?.flag === 'wx' && exists(path)) return Effect.fail(alreadyExists('open', path))
@@ -201,10 +201,8 @@ export type MemoryFileSystem = ReturnType<typeof makeMemoryFileSystem>
 
 type Route = () => { status?: number; body: string; headers?: Record<string, string> } | 'network-error'
 
-/** Fake HttpClient answering from a route table and counting requests per URL. */
 export function makeFakeHttp(routes: Record<string, Route>) {
   const calls: string[] = []
-  /** The fetch `redirect` mode each request ran with. */
   const redirectModes: Array<RequestRedirect | undefined> = []
   const client = HttpClient.make((request, url, _signal, fiber) => {
     const href = url.toString()
@@ -231,7 +229,6 @@ export function makeFakeHttp(routes: Record<string, Route>) {
   return { layer: Layer.succeed(HttpClient.HttpClient, client), calls, redirectModes, routes }
 }
 
-/** Fake package managers and archivers over the memory file system. */
 export function makeFakeCommands(memory: MemoryFileSystem, overrides: { exitCode?: number } = {}) {
   const respond: CommandRun = (command, args, options) =>
     Effect.sync(() => {
@@ -308,7 +305,6 @@ export const DEFAULT_COMMANDS: Record<string, string | null> = {
   tar: '/usr/bin/tar',
 }
 
-/** A complete ACP Registry service over fakes. */
 export function makeWorld(options: WorldOptions = {}) {
   const memory = options.memory ?? makeMemoryFileSystem()
   const http = makeFakeHttp({

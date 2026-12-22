@@ -8,11 +8,11 @@ export class WorkspacePullRequestError extends Schema.TaggedError<WorkspacePullR
   {
     code: Schema.Literals([
       'unavailable',
-      /** No CLI login or token reaches this forge host. */
+      /** No CLI login or token for this forge host. */
       'unauthenticated',
-      /** The checkout has no remote on a supported forge, or the forge does not offer the operation. */
+      /** No remote on a supported forge, or the forge lacks the operation. */
       'unsupported',
-      /** The forge host is turned off in Settings › Source control. */
+      /** The host is turned off in Settings. */
       'disabled',
       'not-found',
       'invalid-request',
@@ -25,7 +25,7 @@ export class WorkspacePullRequestError extends Schema.TaggedError<WorkspacePullR
   },
 ) {}
 
-/** The platform resolves root from registered checkout identity before invoking these operations. */
+/** `root` must come from a registered checkout. */
 export class WorkspacePullRequests extends Context.Service<
   WorkspacePullRequests,
   {

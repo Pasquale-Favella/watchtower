@@ -55,31 +55,27 @@ import {
 
 export const ACP_REGISTRY_INDEX_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
 
-/** Operational limits of the ACP Registry service (ADR 0049). */
 export const ACP_REGISTRY_SERVICE_LIMITS = {
   defaultSearchLimit: 50,
   indexTimeoutMs: 30_000,
-  /** Largest agent archive accepted; the download is cut off past it. */
   maxArchiveBytes: 512 * 1024 * 1024,
   archiveTimeoutMs: 20 * 60_000,
-  /** Archive listings longer than this are rejected rather than half-checked. */
   maxArchiveListingBytes: 64 * 1024 * 1024,
   extractTimeoutMs: 10 * 60_000,
   packageInstallTimeoutMs: 20 * 60_000,
   maxPackageManifestBytes: 1024 * 1024,
-  /** Redirects followed per request; every hop must stay on https. */
   maxRedirects: 5,
   lockAttempts: 300,
   lockRetryMs: 100,
-  /** The holder touches its lock this often, so a live install never looks stale. */
+  /** Refreshed this often so a live install never looks stale. */
   lockRefreshMs: 30_000,
-  /** Above the archive download and extract timeouts together: only a lock its holder abandoned gets this old. */
+  /** Above the download and extract timeouts together, so only an abandoned lock gets this old. */
   lockStaleMs: 35 * 60_000,
   /** After a prepare, uninstall leaves the agent alone this long so the wizard can save the instance. */
   preparedReservationMs: 30_000,
 } as const
 
-/** Fixed, user-facing launch failures (no paths, no subprocess output). */
+/** User-facing: no paths, no subprocess output. */
 export const ACP_LAUNCH_MESSAGES = {
   wrongDriver: 'This provider is not an ACP agent.',
   notConfigured: 'Choose a registry agent or a local command for this ACP provider.',
@@ -93,12 +89,10 @@ export const ACP_LAUNCH_MESSAGES = {
 } as const
 
 export interface AcpRegistryOptions {
-  /** Electron userData. The index cache lives in caches/acp-registry, agents in tools/<agentId>. */
   readonly userDataDir: string
   readonly registryUrl?: string
   readonly platform?: NodeJS.Platform
   readonly arch?: string
-  /** PATH lookup of a bare command name. Defaults to the host PATH. */
   readonly resolveCommand?: (command: string) => string | null
 }
 
@@ -106,27 +100,25 @@ export interface AcpRegistryService {
   readonly search: (input: AcpRegistrySearchInput) => Effect.Effect<AcpRegistrySearchResult, AcpRegistryError>
   readonly prepare: (input: AcpRegistryPrepareInput) => Effect.Effect<AcpRegistryPreparedAgent, AcpRegistryError>
   readonly uninstall: (input: AcpRegistryUninstallInput) => Effect.Effect<AcpRegistryUninstallResult, AcpRegistryError>
-  /** Launch of an `acp-registry` Harness Instance. Never downloads: an agent that is not prepared is unavailable. */
+  /** Never downloads: an agent that is not prepared is unavailable. */
   readonly launch: (input: HarnessLauncherInput) => Effect.Effect<HarnessLaunch, HarnessLaunchUnavailable>
 }
 
-/** ACP Registry search, agent preparation, removal and launch resolution (ADR 0049). Main only. */
 export class AcpRegistry extends Context.Service<AcpRegistry, AcpRegistryService>()(
   'watchtower/infrastructure/AcpRegistry',
 ) {}
 
-/** What a prepare recorded: everything launch needs without the network. */
+/** Everything launch needs without the network. */
 const receiptSchema = Schema.Struct({
   agentId: Schema.String,
   version: Schema.String,
   distribution: Schema.Literals(['binary', 'npx', 'uvx']),
   command: Schema.String,
-  /** Full launch arguments (npx: the package script first). */
+  /** For npx the package script comes first. */
   args: Schema.Array(Schema.String),
-  /** The registry's own arguments, used when the instance overrides the command. */
+  /** Used when the instance overrides the command. */
   agentArgs: Schema.Array(Schema.String),
   env: Schema.Record(Schema.String, Schema.String),
-  /** The installed file that must still exist inside the agent's tools directory. */
   installedPath: Schema.String,
 })
 type Receipt = typeof receiptSchema.Type
@@ -147,7 +139,6 @@ const WINDOWS_WRAPPER = /[.](?:cmd|bat)$/i
 const fail = (reason: AcpRegistryErrorReason, detail: string) => new AcpRegistryError({ reason, detail })
 const unavailable = (reason: HarnessLaunchUnavailable['reason'], message: string) =>
   new HarnessLaunchUnavailable({ reason, message })
-/** Keeps typed service errors and turns every other failure into `reason` with a fixed detail. */
 const orFail =
   (reason: AcpRegistryErrorReason, detail: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, AcpRegistryError, R> =>
@@ -183,7 +174,6 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
     agentLocks.set(agentId, created)
     return created
   }
-  /** Runs `effect` holding the agent's lock, or fails `busy` when another operation on it is running. */
   const exclusive = <A, R>(agentId: string, effect: Effect.Effect<A, AcpRegistryError, R>) =>
     agentLock(agentId)
       .withPermitsIfAvailable(1)(effect)
@@ -203,9 +193,7 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
   const writeAtomic = (file: string, text: string) =>
     writeFileAtomic(file, text, { makeDirectory: true }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
-  // ── Network ──────────────────────────────────────────────────────────────
-
-  /** GET that follows redirects itself, so every hop is checked to be https (fetch would follow to http). */
+  /** Follows redirects itself to check that every hop is https: fetch would follow to http. */
   const httpsGet = (url: string, failure: AcpRegistryError, options: { readonly acceptJson?: boolean } = {}) =>
     Effect.gen(function* () {
       let current = url
@@ -222,8 +210,6 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
       }
       return yield* failure
     })
-
-  // ── Index ────────────────────────────────────────────────────────────────
 
   const collectCapped = <E>(stream: Stream.Stream<Uint8Array, E>, maxBytes: number) =>
     Effect.suspend(() => {
@@ -269,7 +255,6 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
 
   const readCachedIndex = fs.readFileString(cacheFile).pipe(Effect.flatMap(decodeIndexText), Effect.option)
 
-  /** Fetches the index; on a network or decode failure falls back to the disk cache, then to the failure. */
   const refreshIndex = indexLock.withPermits(1)(
     Effect.gen(function* () {
       const fetched = yield* Effect.result(fetchIndex)
@@ -294,7 +279,6 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
     return yield* refreshIndex
   })
 
-  /** The last index known without the network: memory, then disk. */
   const offlineIndex = Effect.gen(function* () {
     const current = yield* Ref.get(indexRef)
     if (current) return Option.some(current.index)
@@ -315,10 +299,7 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
     return { agents: searchAcpRegistry(index, input.query, limit, target, isAvailable) }
   })
 
-  // ── Install helpers ──────────────────────────────────────────────────────
-
-  /** Real path of `file`, refused when it resolves outside `root`. Optionally marks it executable afterwards
-   *  (chmod follows links, so only after the containment check). */
+  /** chmod follows links, so it runs only after the containment check. */
   const containedFile = (root: string, file: string, options: { executable: boolean; chmod?: boolean }) =>
     Effect.gen(function* () {
       const realRoot = yield* fs.realPath(root)
@@ -333,7 +314,6 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
       return realFile
     }).pipe(orFail('install-failed', 'could not inspect the installed file'))
 
-  /** Content and modification time of a lock file, or none when it cannot be read. */
   const lockSnapshot = (lockFile: string) =>
     Effect.gen(function* () {
       const owner = yield* fs.readFileString(lockFile)
@@ -341,15 +321,16 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
       return Option.map(mtime, time => ({ owner, mtime: time.getTime() }))
     }).pipe(Effect.orElseSucceed(() => Option.none<{ readonly owner: string; readonly mtime: number }>()))
 
-  /** True only while `lockFile` still carries `token`. */
   const ownsLock = (lockFile: string, token: string) =>
     fs.readFileString(lockFile).pipe(
       Effect.map(owner => owner === token),
       Effect.orElseSucceed(() => false),
     )
 
-  /** An install lock across processes. The holder refreshes its timestamp while it holds it; another process removes
-   *  it only when it is stale and still the same lock (owner and timestamp unchanged) on a second look. */
+  /**
+   * Another process removes the lock only when it is stale and still unchanged (owner and timestamp) on a second
+   * look.
+   */
   const acquireLock = (lockFile: string) =>
     Effect.gen(function* () {
       const token = String(process.pid) + ':' + randomUUID()
@@ -409,8 +390,6 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
             : Effect.fail(fail('install-failed', path.basename(command) + ' exited with ' + result.exitCode)),
         ),
       )
-
-  // ── Binary distribution ──────────────────────────────────────────────────
 
   const download = (url: string, file: string, sha256: string | undefined) =>
     Effect.gen(function* () {
@@ -510,10 +489,9 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
       return yield* containedFile(installRoot, executable, { executable: true })
     }).pipe(Effect.scoped, orFail('install-failed', 'binary install failed'))
 
-  // ── Package distributions ────────────────────────────────────────────────
-
-  /** npm as a node script where possible: a Windows npm.cmd would route through cmd.exe, which mangles paths
-   *  with spaces. */
+  /**
+   * A Windows npm.cmd would route through cmd.exe, which mangles paths with spaces, so npm runs as a node script.
+   */
   const npmInvocation = Effect.gen(function* () {
     const npm = resolveCommand('npm')
     if (!npm) return yield* fail('runner-unavailable', 'npm is not on PATH')
@@ -598,15 +576,12 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
       return yield* fail('install-failed', 'installed tool has no usable command')
     })
 
-  // ── Receipts ─────────────────────────────────────────────────────────────
-
   const readReceipt = (agentId: string, distribution: AcpRegistryDistribution) =>
     Effect.gen(function* () {
       const text = yield* fs.readFileString(receiptFile(agentId, distribution)).pipe(Effect.option)
       if (Option.isNone(text)) return undefined
       const receipt = Option.getOrUndefined(decodeReceipt(text.value))
       if (!receipt || receipt.agentId !== agentId || receipt.distribution !== distribution) return undefined
-      // The installed file must still exist and still resolve inside the agent's directory.
       const contained = yield* containedFile(agentDir(agentId), receipt.installedPath, { executable: false }).pipe(
         Effect.option,
       )
@@ -641,8 +616,6 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
     Effect.flatMap(Clock.currentTimeMillis, now =>
       Ref.get(reservations).pipe(Effect.map(current => (current.get(agentId) ?? 0) > now)),
     )
-
-  // ── Operations ───────────────────────────────────────────────────────────
 
   const prepare = Effect.fn('AcpRegistry.prepare')(function* (input: AcpRegistryPrepareInput) {
     const index = yield* refreshIndex
@@ -710,7 +683,6 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
     )
   })
 
-  /** A command the user typed: an absolute path (`~/` expanded) that must exist, or a bare name looked up on PATH. */
   const resolveUserCommand = (command: string) =>
     Effect.gen(function* () {
       const trimmed = command.trim()
@@ -775,6 +747,4 @@ export const makeAcpRegistry = Effect.fn('AcpRegistry.make')(function* (options:
   return AcpRegistry.of({ search, prepare, uninstall, launch })
 })
 
-/** The ACP Registry service. Requires an HttpClient (FetchHttpClient in main), the platform FileSystem and Path,
- *  the CommandRunner and the Harness Settings store. */
 export const acpRegistryLayer = (options: AcpRegistryOptions) => Layer.effect(AcpRegistry, makeAcpRegistry(options))

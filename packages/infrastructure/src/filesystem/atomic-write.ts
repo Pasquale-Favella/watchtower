@@ -16,15 +16,14 @@ export { AtomicWriteError, type AtomicWriteOperation }
 const errnoCode = (cause: unknown): string | undefined =>
   Predicate.hasProperty(cause, 'code') && Predicate.isString(cause.code) ? cause.code : undefined
 
-/** The operating system's error code (`ENOENT`, `EACCES`, …) behind a failed atomic write, when there is one. */
 export function atomicWriteErrorCode(error: AtomicWriteError): string | undefined {
   return PlatformError.isPlatformError(error.cause) ? errnoCode(error.cause.reason.cause) : undefined
 }
 
 export interface AtomicWriteOptions<E = never, R = never> extends FileWriteOptions {
-  /** Runs before and after each write step and before the rename; a failure abandons the write. */
+  /** Runs around each write step and before the rename; a failure abandons the write. */
   readonly checkpoint?: Effect.Effect<void, E, R>
-  /** Runs just before the rename; `false` abandons the write and the result is `false`. */
+  /** Runs just before the rename; `false` abandons the write. */
   readonly commitIf?: Effect.Effect<boolean, E, R>
 }
 
@@ -49,10 +48,7 @@ const existingMode = (fs: FileSystem.FileSystem, path: string) =>
     Effect.orElseSucceed(() => undefined),
   )
 
-/**
- * Writes, syncs and closes the temporary file without interruption, so a file handle is never left open. An expected
- * close failure is a typed `close` error; after a checkpoint failure only the checkpoint's error is kept.
- */
+/** Uninterruptible, so a file handle is never left open. After a checkpoint failure only its error is kept. */
 function stage<E, R>(
   fs: FileSystem.FileSystem,
   temporary: string,
@@ -106,10 +102,8 @@ function stage<E, R>(
 }
 
 /**
- * Replaces `path` with `data` so readers see the old file or the new one, never a partial write. The data goes to a
- * temporary file in the same directory (`<name>.<random>.tmp`, so the rename stays on one volume), is synced, then
- * renamed over the target. The temporary file is removed on failure or interruption; a rename that fails because
- * the file is briefly locked is retried. Yields `false` only when `commitIf` declined the rename.
+ * Readers see the old file or the new one, never a partial write. The temporary file sits in the same directory so
+ * the rename stays on one volume. Yields `false` only when `commitIf` declined.
  */
 export const writeFileAtomic = Effect.fnUntraced(function* <E = never, R = never>(
   path: string,

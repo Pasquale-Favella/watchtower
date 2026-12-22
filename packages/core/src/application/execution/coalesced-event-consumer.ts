@@ -31,9 +31,8 @@ export class CoalescedEventConsumerConfigError extends Schema.TaggedError<Coales
 const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, nanos => Number(nanos / 1_000_000n))
 
 /**
- * Consume and commit events in order. At most one upstream pull and one commit
- * are active at a time. The coalescer bounds pending text; it does not bound
- * events already held by the upstream source or replace durable persistence.
+ * At most one upstream pull and one commit are active. The coalescer bounds pending text, not
+ * events already held upstream.
  */
 export const consumeCoalescedAgentEvents = Effect.fn('consumeCoalescedAgentEvents')(function* <E, R, E2, R2>(
   stream: Stream.Stream<AgentDriverEvent, E, R>,

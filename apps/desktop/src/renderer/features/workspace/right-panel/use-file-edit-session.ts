@@ -79,7 +79,7 @@ interface SessionSource {
   readonly persist: (request: WriteFileRequest) => Promise<{ readonly revision?: string | undefined }>
 }
 
-/** Opens the edit session for one file, seeded from the retained draft, and mirrors it into its atom and storage. */
+/** Seeded from the retained draft. */
 function openFileEditSession(source: SessionSource, draft: Partial<FileEditState>): FileEditSession {
   const { key, atom, registry, scope, path, remote, revision, persist } = source
   let latestDraft: FileEditState | null = null
@@ -116,7 +116,7 @@ function openFileEditSession(source: SessionSource, draft: Partial<FileEditState
   })
 }
 
-/** Pushes one disk read into the file's shared session, opening the session, seeded from its draft, on the first. */
+/** The first read opens the session, seeded from its draft. */
 function receiveFileRead(registry: AtomRegistry.AtomRegistry, key: string, remote: string, file: FileContent): void {
   const ownedSessions = registrySessions(registry)
   const atom = snapshots(key)

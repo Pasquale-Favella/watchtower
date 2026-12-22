@@ -32,7 +32,6 @@ export const NEW_RELEASE: UpdateCheckResult = {
   releaseNotes: '- Faster scans',
   releaseDate: '2026-11-20T10:00:00.000Z',
 }
-/** What a defect carries that must never reach a log. */
 export const PRIVATE_DEFECT = 'C:\\private\\update-cache'
 export const AUTOMATIC_OFF = JSON.stringify({ version: 1, automaticUpdateChecks: false, harnesses: {} })
 
@@ -134,7 +133,6 @@ const buildUpdates = Effect.fn('buildUpdates')(function* (options: UpdatesFixtur
   }
 }, Effect.provide(NodeFileSystem.layer))
 
-/** The updater built in the test's scope: a scripted driver, in-memory settings and a temporary folder. */
 export const makeUpdates = (options: UpdatesFixtureOptions = {}) => buildUpdates(options)
 
 /** Lets forked fibers (the settings stream, the schedule) reach their next suspension. */

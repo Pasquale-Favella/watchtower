@@ -69,7 +69,7 @@ export interface JsonRpcTransport {
   readonly close: (deadlineMs?: number) => Effect.Effect<void, JsonRpcFailure>
 }
 
-/** A successful close requires observing process exit within the caller's deadline. */
+/** A close succeeds only when the process exit is observed within the caller's deadline. */
 export const closeChildProcess = Effect.fn('closeChildProcess')(function* (
   kill: () => Effect.Effect<void, unknown>,
   awaitExit: () => Effect.Effect<unknown, unknown>,
@@ -81,19 +81,22 @@ export const closeChildProcess = Effect.fn('closeChildProcess')(function* (
     return yield* new JsonRpcFailure({ reason: 'cleanup-unconfirmed' })
 })
 
-/** Resolves once the child has exited. Effect fails `exitCode` for a signal exit, the normal outcome of the POSIX group
- *  SIGTERM in a close, but that exit is still an observed exit. Only a deadline leaves cleanup unconfirmed. */
+/**
+ * Effect fails `exitCode` for a signal exit, the normal outcome of the POSIX group SIGTERM, but that is still an
+ * observed exit.
+ */
 export const childExited = (handle: Pick<ChildProcessHandle, 'exitCode'>): Effect.Effect<void> =>
   Effect.asVoid(Effect.exit(handle.exitCode))
 
-/** SIGTERM grace before the POSIX group is force-killed. Shorter than the close deadline so the escalation fits in it. */
+/** Shorter than the close deadline so the SIGKILL escalation fits in it. */
 const HARNESS_GROUP_GRACE_MS = 500
 
-/** Windows harness launchers are `cmd.exe` shims, so the direct child alone would leave its node and agent grandchildren running.
- *  POSIX harnesses are spawned detached, so their group id is the tree: SIGTERM the group, then SIGKILL it after the grace period.
- *  The Windows tree kill is uninterruptible and bounds itself by the close deadline: an interrupted Windows tree kill stops between
- *  `taskkill` and the sweep that ends what it missed, so a caller that gives up on the close (an inspection a Refresh
- *  replaces) would leave the agent's children running, holding their working directory open after the app quits. */
+/**
+ * Windows launchers are `cmd.exe` shims, so killing the direct child alone would leave its descendants running. The
+ * Windows tree kill is uninterruptible: interrupted between `taskkill` and its sweep, it would leave children that
+ * hold their working directory open after the app quits. POSIX harnesses are spawned detached, so their group is
+ * the tree.
+ */
 export const killHarnessProcess = Effect.fn('JsonRpc.killHarnessProcess')(function* (
   handle: Pick<ChildProcessHandle, 'kill'> & { readonly pid: number },
   deadlineMs: number,
@@ -109,7 +112,7 @@ export const killHarnessProcess = Effect.fn('JsonRpc.killHarnessProcess')(functi
   yield* handle.kill()
 })
 
-/** Spawn a long-lived stdio peer using Effect's managed process handle. stderr is drained and discarded. */
+/** stderr is drained and discarded. */
 export const spawnJsonRpcStdio = Effect.fn('spawnJsonRpcStdio')(function* (
   command: string,
   args: ReadonlyArray<string>,
@@ -179,7 +182,6 @@ function decodeFrame(line: string): JsonRpcMessage | undefined {
   return undefined
 }
 
-/** A bounded, scoped JSON-RPC 2.0 client for transports such as Codex's JSONL stdio protocol. */
 export class JsonRpcClient {
   private readonly pending = new Map<JsonRpcId, Pending>()
   private nextId = 1

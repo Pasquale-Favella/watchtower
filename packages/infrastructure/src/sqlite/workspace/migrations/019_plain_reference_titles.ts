@@ -7,9 +7,8 @@ import type { SqliteMigration } from '../../sqlite-migrations.js'
 export const migration: SqliteMigration = {
   version: 19,
   name: 'plain_reference_titles',
-  // Titles were cut from the first prompt line, which could stop in the middle of a reference link. Titles now show a
-  // reference by its label; existing ones are repaired once. A delegation cut its title at 80 characters, so anything
-  // that long may have been cut.
+  // Titles cut from the first prompt line could stop in the middle of a reference link. Delegation titles were cut
+  // at 80 characters, so anything that long may have been cut.
   up: Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     for (const table of ['workspace_task', 'workspace_conversation', 'workspace_delegation'] as const) {

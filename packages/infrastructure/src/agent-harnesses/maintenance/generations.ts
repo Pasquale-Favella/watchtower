@@ -3,14 +3,16 @@ import { type HarnessInstallation, MANUAL_REASONS } from './installation.js'
 
 const majorOf = (version: string) => Number(version.split('.', 1)[0])
 
-/** The maintenance facts of the installed generation. An unreadable version counts as the first one. */
+/** An unreadable version counts as the first generation. */
 export function maintenanceForVersion(spec: HarnessMaintenanceSpec, version: string | null): HarnessMaintenanceSpec {
   const next = spec.nextGeneration
   return next && version !== null && majorOf(version) >= next.major ? next.maintenance : spec
 }
 
-/** An older generation is updated only to a version known to belong to it: some owners (Homebrew, the CLI's own
- *  updater) follow the newest release across the line. An unread installed version proves no generation. */
+/**
+ * An older generation is updated only to a version known to belong to it: some owners (Homebrew, the CLI's own updater)
+ * follow the newest release across the line. An unread installed version proves no generation.
+ */
 export function keepGeneration(
   installation: HarnessInstallation,
   spec: HarnessMaintenanceSpec,

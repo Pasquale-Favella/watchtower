@@ -1,4 +1,4 @@
-/** A queued read whose view moved on before its turn came; its caller has already stopped listening. */
+/** A queued read whose view moved on before its turn; its caller has already stopped listening. */
 export class StaleReadError extends Error {
   constructor() {
     super('The read was superseded before it started')
@@ -6,10 +6,8 @@ export class StaleReadError extends Error {
 }
 
 /**
- * Runs at most `limit` reads at once, newest first. A fast scroll through the diff mounts many file headers, each
- * asking for its patch; sent at once they overflow the checkout worker's queue and fail. Serving the newest request
- * first loads the files now on screen before the ones scrolled past, and a read whose `live` check fails by its
- * turn is dropped without being sent.
+ * A fast scroll mounts many file headers, each asking for its patch; sent at once they overflow the checkout worker's
+ * queue and fail. Newest first loads the files on screen, and a read no longer `live` at its turn is never sent.
  */
 export function createReadQueue(limit: number) {
   const waiting: Array<() => void> = []

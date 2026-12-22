@@ -7,7 +7,6 @@ import { motionEnabled } from '@/renderer/platform/lib/motion'
 
 import { mascotArt, mascotViewBox, origins } from './mascot-art.js'
 
-/** The greeting artwork uses the same icon tree and theme color as the brand mark. */
 export function WatchtowerGreeting(props: IconBaseProps): React.JSX.Element {
   const root = useRef<HTMLSpanElement>(null)
   useGSAP(

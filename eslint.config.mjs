@@ -1,13 +1,3 @@
-// ESLint v9 owns React and repository-specific rules. The TypeScript-aware
-// import resolver enforces process boundaries through resolved paths, including
-// TypeScript aliases and arbitrarily deep relative imports. Effect's language
-// service runs through `lint:effect`; local AST rules cover composition roots
-// and throws inside `Effect.sync`, where failures become defects. Prettier owns
-// formatting, and Effect's plugin enforces subpath imports from the Effect
-// package.
-//
-// Vendored `.agents/` content and hand-authored root configuration files stay
-// excluded from lint and formatting as listed below.
 import { readdirSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import js from '@eslint/js'
@@ -26,27 +16,22 @@ import prettierConfig from 'eslint-config-prettier'
 import { effectLintPlugin } from './scripts/lint/effect-rules.mjs'
 import { testRatchetPlugin, testRatchetRules } from './scripts/lint/test-ratchet-rules.mjs'
 
-// Every Node builtin, bare and `node:`-prefixed, derived from the running
-// runtime — no hand-kept denylist that silently omits `assert`/`buffer`/`url`
-// et al. (PR #137 review). A superset across Node versions is fine: every
-// entry is something the renderer must never import (ADR 0005).
+// Derived from the running Node, so no builtin is missed; extra entries are harmless, because the
+// renderer may import none of them (ADR 0005).
 const bareNodeCores = builtinModules.filter(name => !name.startsWith('node:') && !name.startsWith('_'))
 
-// ── Composition-root policy (ADR 0032) ──
-// These files own a process runtime or adapt an external Promise/callback
-// contract. Other main-process modules return Effects to their owner.
+// These files own a process runtime or adapt an external Promise or callback contract; other
+// main-process modules return Effects to their owner (ADR 0032).
 const EFFECT_COMPOSITION_ROOTS = [
   'apps/desktop/src/platform/electron/preload/rpc.ts',
-  // The desktop shell (ADR 0060): its runtime and its launch settings.
   'apps/desktop/src/platform/electron/main/index.ts',
   'apps/desktop/src/platform/electron/main/desktop-config.ts',
   'apps/server/src/main-runtime.ts',
-  // The server's composition root and process entry (ADR 0060).
   'apps/server/src/server.ts',
   'apps/server/src/bin.ts',
-  // Electron's before-quit callback: the quit phases run on the Effect Clock outside the runtime they dispose.
+  // Electron's before-quit callback: the quit phases run outside the runtime they dispose.
   'packages/infrastructure/src/runtime/quit-coordinator.ts',
-  // The exit watchdog runs after the quit disposed the main runtime, on an unref'd clock of its own.
+  // Runs after the quit disposed the main runtime, on a clock of its own.
   'apps/desktop/src/platform/electron/main/exit-watchdog.ts',
   'packages/infrastructure/src/runtime/engine-runtime.ts',
   'packages/infrastructure/src/agent-harnesses/drivers/claude/driver.ts',
@@ -54,7 +39,6 @@ const EFFECT_COMPOSITION_ROOTS = [
   'packages/infrastructure/src/agent-harnesses/auth-probe.ts',
   'apps/server/src/workers/context.ts',
   'apps/server/src/workers/client.ts',
-  // db-worker thread entry point: it owns its runtime like the other worker roots.
   'apps/server/src/workers/entry.ts',
   'apps/desktop/src/renderer/features/workspace/right-panel/code-processing.worker.ts',
   'apps/desktop/src/renderer/features/workspace/right-panel/csv-preview.worker.ts',
@@ -125,10 +109,8 @@ const processBoundaryZones = [
   },
 ]
 
-// ── Renderer layering. Every directory under src/renderer/features is a
-// feature; each one exposes what other features (and the orb windows) may use
-// through its public.ts (data, hooks) and public-ui.ts (components). Derived from the tree, so a new feature is covered
-// without editing this file. ──
+// Read from the tree, so a new feature is covered without editing this file. Other features may
+// import only its public.ts and public-ui.ts.
 const RENDERER_FEATURES = readdirSync(`${import.meta.dirname}/apps/desktop/src/renderer/features`, {
   withFileTypes: true,
 })
@@ -164,9 +146,8 @@ const rendererLayerZones = [
   },
 ]
 
-// ── Renderer syntax bans (react skill, lint.md 4.7). Flat config replaces rule
-// options per block, so every block that sets no-restricted-syntax spreads
-// these shared arrays instead of restating (and silently dropping) a ban. ──
+// Flat config replaces rule options per block, so every block that sets no-restricted-syntax must
+// spread these arrays or it silently drops a ban.
 const hookOrComponent =
   ':matches(FunctionDeclaration[id.name=/^(use[A-Z]|[A-Z])/], VariableDeclarator[id.name=/^(use[A-Z]|[A-Z])/] > :function)'
 const BAN_FORWARD_REF = {
@@ -211,14 +192,11 @@ const COMPONENT_SYNTAX_BANS = [
   },
 ]
 
-// ── Typed SQL access (ADR 0053). Inline Schema.decodeUnknown* is banned in the
-// owned SQLite stores; rows decode through SqlSchema, untyped input through
-// decodeInput (workspace/store-support.ts). ──
 const SQL_SCHEMA_HELPERS = [
   'packages/infrastructure/src/sqlite/sql-schema-support.ts',
   'packages/infrastructure/src/sqlite/workspace/store-support.ts',
 ]
-// Not migrated to SqlSchema yet. Shrinks with each migration slice; never grows.
+// Not migrated to SqlSchema yet. Only shrinks.
 const SQL_SCHEMA_SYNTAX_BANS = [
   {
     selector: "MemberExpression[object.name='Schema'][property.name=/^decodeUnknown/]",
@@ -241,10 +219,7 @@ export default tseslint.config(
       '**/coverage/**',
       '**/test-results/**',
       '**/playwright-report/**',
-      // Kept in lockstep with .prettierignore: the vendored agent skills and
-      // the hand-authored root config files are deliberately left unformatted
-      // (see .prettierignore for why), so the gate does not re-litigate layout
-      // on files that Prettier is not allowed to touch either.
+      // Keep in sync with .prettierignore.
       '.agents/**',
       'README.md',
       'apps/desktop/electron-builder.yml',
@@ -255,7 +230,6 @@ export default tseslint.config(
     ],
   },
 
-  // Stale disable directives fail the gate instead of piling up as warnings.
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
 
   js.configs.recommended,
@@ -278,9 +252,9 @@ export default tseslint.config(
     },
     rules: {
       'import-x/no-restricted-paths': ['error', { basePath: import.meta.dirname, zones: processBoundaryZones }],
-      // Package boundaries (ADR 0058): source imports only what its own package.json declares, so the layering
-      // above is also a dependency graph. The desktop app bundles the engine packages, which it lists as dev
-      // dependencies, and shared contracts take React types from a peer.
+      // Source imports only what its own package.json declares. The desktop app lists the engine
+      // packages it bundles as dev dependencies, and shared contracts take React types from a peer
+      // (ADR 0058).
       'import-x/no-extraneous-dependencies': [
         'error',
         { devDependencies: true, peerDependencies: true, optionalDependencies: false, includeTypes: true },
@@ -288,8 +262,6 @@ export default tseslint.config(
       'effect/no-import-from-barrel-package': ['error', { packageNames: ['effect'] }],
       'watchtower-effect/no-run-outside-composition-root': ['error', EFFECT_COMPOSITION_ROOTS],
       'watchtower-effect/no-bare-throw-in-sync': 'error',
-      // Effect idioms (docs/agents/effect.md, "Lint rules"). Each has zero violations; the fixable ones carry
-      // an ESLint fixer, so `npm run lint:fix` applies the rewrite.
       'watchtower-effect/prefer-catch-tags': 'error',
       'watchtower-effect/prefer-effect-fn': 'error',
       'watchtower-effect/no-inline-schema-compile': 'error',
@@ -299,9 +271,7 @@ export default tseslint.config(
     },
   },
   {
-    // Disable-comment discipline (react skill, lint.md 2 and 4.6): every
-    // disable names its rule and says why; react-hooks rules are never
-    // disabled — restructure the code instead.
+    // react-hooks rules are never disabled: restructure the code instead.
     files: ['{apps/*,packages/{shared,core,infrastructure}}/src/**/*.{ts,tsx,mts,cts}'],
     plugins: { '@eslint-community/eslint-comments': eslintComments },
     rules: {
@@ -311,12 +281,8 @@ export default tseslint.config(
     },
   },
   {
-    // Scaffold warn-first set (#136): the existing tree violates these
-    // pervasively (baseline @ b7be8d9: 597 non-null assertions, 241
-    // unsorted import/export blocks, 62 unused vars, 8 control-char
-    // sanitizer regexes, 7 dynamic cache deletes). The gate stays green
-    // while behavior is unchanged; the follow-up promotes each to error
-    // with its own cleanup diff instead of one giant reformatting PR.
+    // The existing tree violates these widely, so they only warn; promote each to error with its
+    // own cleanup.
     rules: {
       '@typescript-eslint/no-non-null-assertion': 'warn',
       '@typescript-eslint/no-unused-vars': 'warn',
@@ -325,8 +291,6 @@ export default tseslint.config(
     },
   },
   {
-    // Build scripts and worker fixtures use CJS (`require` + `__dirname`) — the
-    // `no-require-imports` rule from strict does not apply to them.
     files: [
       '{scripts,packages/*/scripts,apps/*/scripts}/**/*',
       '{tests,packages/*/tests,apps/*/tests}/fixtures/**/*.cjs',
@@ -337,7 +301,6 @@ export default tseslint.config(
     },
   },
 
-  // ── Process-aware language options ──────────────────────────────────────
   {
     files: [
       'apps/desktop/electron-builder.config.cjs',
@@ -358,9 +321,6 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.browser, ...globals.es2023 } },
   },
   {
-    // Shared is imported by both processes (spec: "importable from both"), so
-    // it gets both environments. (`no-undef` is off for TS anyway — this is
-    // documentation the config checker enforces structurally elsewhere.)
     files: ['packages/shared/src/**/*.ts'],
     languageOptions: { globals: { ...globals.node, ...globals.browser, ...globals.es2023 } },
   },
@@ -369,7 +329,6 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.node, ...globals.es2023 } },
   },
 
-  // ── Renderer (TypeScript + React) ───────────────────────────────────────
   {
     files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     plugins: {
@@ -378,20 +337,16 @@ export default tseslint.config(
       'simple-import-sort': simpleImportSort,
     },
     rules: {
-      // Every new rule here is an error for new code. Existing sites of a new
-      // rule are baselined with `eslint --suppress-rule` and pruned in their own
-      // diffs (react skill, lint.md). Never downgrade a rule to warn.
+      // Never downgrade a rule to warn: baseline the existing sites of a new rule with `eslint
+      // --suppress-rule`.
       ...reactHooks.configs.flat['recommended-latest'].rules,
       'react-hooks/exhaustive-deps': 'error',
       'react-hooks/no-deriving-state-in-effects': 'error',
       'react-hooks/capitalized-calls': 'error',
-      // Not memo-dependencies: on this tree it reports deps read inside try
-      // blocks or nested callbacks as "unnecessary" (all 4 hits were real
-      // dependencies), contradicting exhaustive-deps.
+      // memo-dependencies stays off: it reports dependencies read inside try blocks or nested
+      // callbacks as unnecessary, contradicting exhaustive-deps.
       'watchtower-effect/no-async-effect': 'error',
       'react-refresh/only-export-components': 'warn',
-      // Warn-first with the rest of the scaffold set (241 unsorted blocks
-      // in the baseline) — promote to error in the follow-up.
       'simple-import-sort/imports': 'warn',
       'simple-import-sort/exports': 'warn',
       'no-restricted-imports': [
@@ -417,8 +372,6 @@ export default tseslint.config(
     },
   },
   {
-    // Effects that should be derived state, event handlers or key resets
-    // (react.dev "You Might Not Need an Effect"); every rule is an error.
     files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     ...reactYouMightNotNeedAnEffect.configs.recommended,
     rules: Object.fromEntries(
@@ -427,8 +380,8 @@ export default tseslint.config(
   },
   {
     // @eslint-react, cherry-picked: only rules eslint-plugin-react-hooks lacks.
-    // Its presets reimplement rules-of-hooks, exhaustive-deps and the compiler
-    // rules and would double-report, so none is spread here.
+    // Its presets reimplement rules-of-hooks, exhaustive-deps and the compiler rules and would
+    // double-report, so none is spread here.
     files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     plugins: { '@eslint-react': eslintReact },
     rules: {
@@ -447,10 +400,8 @@ export default tseslint.config(
     },
   },
   {
-    // Type-aware rules, renderer only. The root tsconfig.json has `files: []`,
-    // so the parser is pointed at tsconfig.web.json (which includes
-    // src/renderer/**) rather than relying on project discovery. The virtual
-    // probes linted by tests/lint-boundaries.test.ts exist in no program.
+    // The root tsconfig.json has `files: []`, so the parser needs tsconfig.web.json. The virtual
+    // probes of tests/lint-boundaries.test.ts exist in no program.
     files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     ignores: ['apps/desktop/src/renderer/**/__boundary-probe.*'],
     languageOptions: {
@@ -464,8 +415,7 @@ export default tseslint.config(
     },
   },
   {
-    // Components do not own effects: every effect gets a name and a home in a
-    // use-*.ts hook (react skill). Own rule id, so suppressions stay per rule.
+    // Has its own rule id, so suppressions stay per rule.
     files: ['apps/desktop/src/renderer/**/*.tsx'],
     rules: { 'watchtower-effect/no-effect-in-component': 'error' },
   },
@@ -508,12 +458,8 @@ export default tseslint.config(
     },
   },
   {
-    // Renderer layering (rendererLayerZones): components and platform sit below
-    // features, features below the window roots (app/, orb/), and features reach
-    // each other only through public.ts. The import-x plugin is registered again
-    // under its own namespace because flat config keeps one option set per rule:
-    // reusing import-x/no-restricted-paths would replace the process-boundary and
-    // atom zones above.
+    // import-x is registered again under its own namespace: flat config keeps one option set per
+    // rule, so reusing import-x/no-restricted-paths would replace the zones above.
     files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     plugins: { 'renderer-boundaries': importX },
     rules: {
@@ -529,7 +475,6 @@ export default tseslint.config(
     rules: { 'no-restricted-syntax': ['error', ...RENDERER_SYNTAX_BANS.filter(ban => ban !== BAN_REGISTRY_MAKE)] },
   },
 
-  // ── Main + preload + shared + scripts/tests (no React) ──────────────────
   {
     files: [
       'apps/desktop/src/platform/electron/main/**/*.ts',
@@ -544,26 +489,22 @@ export default tseslint.config(
     ],
     plugins: { 'simple-import-sort': simpleImportSort },
     rules: {
-      // Warn-first with the rest of the scaffold set — promote in follow-up.
       'simple-import-sort/imports': 'warn',
       'simple-import-sort/exports': 'warn',
-      // Every site is an intentional `catch {}` swallow (cache reads, mtime
-      // probes, best-effort parses) — not an accidentally empty block.
+      // Every empty catch is an intentional swallow (cache reads, mtime probes, best-effort
+      // parses).
       'no-empty': ['error', { allowEmptyCatch: true }],
     },
   },
   {
-    // Test ratchets (docs/agents/effect-services.md): manual Effect.run* calls,
-    // polling loops and real-time timers in tests only go down. Each file's
-    // budget lives in scripts/lint/test-ratchets.json; lower it with
-    // `node scripts/lint/test-ratchets.mjs --write` after a migration.
+    // Budgets only go down; lower them with `node scripts/lint/test-ratchets.mjs --write` after a
+    // migration.
     files: ['{tests,packages/*/tests,packages/test-support/src,apps/*/tests}/**/*.ts'],
     plugins: { 'watchtower-tests': testRatchetPlugin },
     rules: testRatchetRules(),
   },
   {
-    // Main must not reach back into the renderer (ADR 0023: the data plane has
-    // no view dependency) nor into the bridge implementation.
+    // The data plane has no view dependency (ADR 0023).
     files: [
       'apps/desktop/src/platform/**/*.ts',
       'apps/server/src/**/*.ts',
@@ -597,7 +538,6 @@ export default tseslint.config(
     },
   },
   {
-    // Shared is imported by every process: no Electron, no process sources.
     files: ['packages/shared/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
@@ -610,10 +550,8 @@ export default tseslint.config(
   },
 
   {
-    // Preload is the sandbox seam: Electron + main *types* in, nothing else.
-    // `allowTypeImports` keeps the IPC wire-type contract (`import type` from
-    // ../main/**) while a value import from main — the thing that would break
-    // the sandbox — fails the gate. The tree has zero value imports today.
+    // `allowTypeImports` keeps the IPC wire types; a value import from main would break the
+    // sandbox.
     files: ['apps/desktop/src/platform/electron/preload/**/*.ts'],
     rules: {
       'no-restricted-imports': [
@@ -633,13 +571,13 @@ export default tseslint.config(
   },
 
   {
-    // Typed SQL access (ADR 0053): owned SQLite stores read rows through `SqlSchema` queries and validate untyped
-    // input with the helpers below, never with an inline `Schema.decodeUnknown*`. The two helper homes are exempt.
+    // Rows decode through `SqlSchema` and untyped input through the helpers, never an inline
+    // `Schema.decodeUnknown*` (ADR 0053).
     files: ['packages/infrastructure/src/sqlite/**/*.ts'],
     ignores: SQL_SCHEMA_HELPERS,
     rules: { 'no-restricted-syntax': ['error', ...SQL_SCHEMA_SYNTAX_BANS] },
   },
 
-  // ── Prettier owns formatting: disable conflicting stylistic rules last ──
+  // Must stay last: it disables the stylistic rules that conflict with Prettier.
   prettierConfig,
 )

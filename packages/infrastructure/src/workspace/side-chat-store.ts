@@ -18,7 +18,7 @@ import { writeFileAtomic } from '../filesystem/atomic-write.js'
 const decodeSideChatRecord = Schema.decodeUnknownEffect(sideChatRecordSchema)
 
 const unavailable = () => new SideChatError({ code: 'unavailable', message: 'Side chat storage is unavailable.' })
-/** Individual atomic receipts keep a retry bound to the exact parent snapshot captured on its first attempt. */
+/** Individual receipts keep a retry bound to the parent snapshot captured on its first attempt. */
 export const sideChatPersistenceLayer = (directory: string) =>
   Layer.effect(
     SideChatPersistence,

@@ -20,10 +20,7 @@ import { useTerminalGroupActions } from './use-terminal-group-actions.js'
 import { useTerminalGroupContext } from './use-terminal-group-context.js'
 import { type TerminalExcerpt, WorkspaceTerminalPanel } from './WorkspaceTerminalDrawer.js'
 
-/**
- * Terminal tabs, one terminal group each. Closing a tab whose terminals are still running asks first, then closes the
- * group; a tab left from a previous checkout keeps its terminals and offers a new one for the current checkout.
- */
+/** A tab left from a previous checkout keeps its terminals and offers a new one for the current checkout. */
 export function useTerminalSurface({
   terminalTarget,
   retainedTerminalTarget,

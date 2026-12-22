@@ -1,8 +1,8 @@
 import { type RefObject, useEffect, useEffectEvent, useState } from 'react'
 
 /**
- * Content size of the viewport element, kept in sync by a ResizeObserver. The observer re-attaches
- * when the device id or state changes, because the element is replaced while the panel stays mounted.
+ * The observer re-attaches when the device id or state changes, because the element is replaced while the panel stays
+ * mounted.
  */
 export function useDeviceViewportSize(
   ref: RefObject<HTMLElement | null>,
@@ -23,7 +23,6 @@ export function useDeviceViewportSize(
   return size
 }
 
-/** Reports the tab title to the owner whenever it changes, reading the latest callback. */
 export function useReportedDeviceTitle(onTitleChange: ((title: string) => void) | undefined, title: string): void {
   const report = useEffectEvent((next: string) => onTitleChange?.(next))
   useEffect(() => {

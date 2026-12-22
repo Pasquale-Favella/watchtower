@@ -3,12 +3,8 @@ import type { Hotkey } from '@tanstack/react-hotkeys'
 import type { ShortcutDef } from '../schemas/renderer.js'
 
 /**
- * The shortcut table (ADR 0001) — every shortcut, declared once. The renderer's
- * registry module (`app/shortcuts.ts`) exposes it with the display helpers; it
- * lives in shared/ because one entry is OS-global: the main process registers
- * `scope: 'global'` shortcuts with Electron's `globalShortcut`, so they keep
- * working while every window is hidden. `Mod` resolves to ⌘ on macOS and
- * Ctrl on Windows/Linux.
+ * In shared because main registers the `global` scope with the OS. `Mod` is Cmd on macOS and Ctrl
+ * elsewhere.
  */
 export const SHORTCUTS: readonly ShortcutDef[] = [
   { action: 'overview', hotkey: 'Mod+1', label: 'Overview' },
@@ -28,7 +24,6 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { action: 'summonOrb', hotkey: 'Mod+Alt+O', label: 'Summon Watchtower', scope: 'global' },
 ]
 
-/** A registry hotkey as an Electron accelerator (`Mod` → `CommandOrControl`). */
 export function acceleratorFor(hotkey: Hotkey): string {
   return hotkey
     .split('+')

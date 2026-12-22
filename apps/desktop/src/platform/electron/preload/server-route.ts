@@ -4,7 +4,7 @@ import { rpcRouteFor, type RpcWindowRole } from '@watchtower/shared/rpc/routing'
 
 import type { DesktopRpcBridge, DesktopServerEndpoint } from '@/platform/electron/preload/rpc.js'
 
-/** The WebSocket surface the sandboxed preload uses. */
+/** The part of WebSocket the sandboxed preload uses. */
 export interface ServerSocket {
   readonly readyState: number
   send(data: string): void
@@ -14,10 +14,10 @@ export interface ServerSocket {
 }
 
 const OPEN = 1
-/** Request ids whose Interrupt must reach the process that runs them; old ones are dropped past this many. */
+/** Request ids whose Interrupt must reach the process that runs them; the oldest are dropped past this many. */
 const MAX_ROUTED_REQUESTS = 4_096
 const unavailable: RpcConnectionResult = { _tag: 'Failed', code: 'unavailable' }
-/** An Exit frame's request id, read without decoding a possibly large frame. */
+/** Reads the request id without decoding a possibly large frame. */
 const EXIT_PREFIX = /^\{"_tag":"Exit","requestId":"?([^",]+)"?,/
 
 function safely(callback: () => void): void {
@@ -40,17 +40,14 @@ interface ActiveRoute {
   readonly role: RpcWindowRole
   /** Absent when the shell serves every request itself. */
   readonly socket: ServerSocket | undefined
-  /** The process each open request went to: an Interrupt for a request the other process never saw would come back
-   *  as a second Exit. */
+  /** An Interrupt sent to the process that never saw the request would come back as a second Exit. */
   readonly routes: Map<string, 'desktop' | 'server'>
   readonly stops: Array<() => void>
 }
 
 /**
- * One logical RPC connection per window over two transports (ADR 0060): the MessagePort to the desktop shell and a
- * WebSocket to the Watchtower server. Each request goes to the process that serves its tag (rpcRouteFor); replies from
- * both reach the window's single client. Either side closing closes the whole connection, and the window reconnects.
- * The server token never leaves the preload world.
+ * One logical RPC connection over two transports (ADR 0060). Either side closing closes both, and the window
+ * reconnects. The server token never leaves the preload world.
  */
 export function createServerRoutedBridge(
   desktop: DesktopRpcBridge,
@@ -119,7 +116,7 @@ export function createServerRoutedBridge(
       route.stops.push(desktop.onClose(() => closeActive(route), generation))
       return { _tag: 'Connected', generation }
     }
-    // The shell answers but the server is not listening (starting or restarting): the window retries.
+    // The server is starting or restarting: the window retries.
     if (!server) {
       desktop.disconnect(generation)
       return unavailable
@@ -194,8 +191,8 @@ export function createServerRoutedBridge(
           route.routes.delete(id)
           return sendTo(route, target, frame)
         }
-        // A Ping is answered once, by the shell; acknowledgements and the end of input go to both, where an unknown
-        // request id is ignored.
+        // Only the shell answers a Ping. Acknowledgements and the end of input go to both, which ignore unknown request
+        // ids.
         case 'Ping':
           return sendTo(route, 'desktop', frame)
         default:

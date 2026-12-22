@@ -13,11 +13,8 @@ import { readDirectoryOrEmpty } from '../ingestion/scan-io.js'
 import { captureScanPricing, getShortModelName } from '../pricing/models.js'
 import type { ParsedProviderCall, Provider, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-// zerostack (https://github.com/gi-dellav/zerostack) is a minimal Rust coding
-// agent. Each session is a single JSON file under <dataDir>/zerostack/sessions/.
-// Token counts are stored as CUMULATIVE session totals (total_input_tokens,
-// total_output_tokens, total_cost) — there is no per-call breakdown — so we emit
-// one ParsedProviderCall per session.
+// https://github.com/gi-dellav/zerostack stores only cumulative totals per session, so each session is a single
+// call.
 
 const toolNameMap: Record<string, string> = {
   bash: 'Bash',
@@ -67,10 +64,7 @@ const decodeContentBlock = Schema.decodeUnknownResult(zerostackContentBlockSchem
 type ZerostackSession = Schema.Schema.Type<typeof zerostackSessionSchema>
 type ZerostackDiscovery = Schema.Schema.Type<typeof zerostackDiscoverySchema>
 
-// zerostack uses the platform data dir (Rust `dirs::data_dir`): macOS maps to
-// ~/Library/Application Support, everything else to $XDG_DATA_HOME or
-// ~/.local/share, then a `zerostack` subdir. ZS_DATA_DIR overrides the whole
-// data dir (sessions live directly under it). Matches src/session/storage.rs.
+// Matches src/session/storage.rs (Rust `dirs::data_dir`). ZS_DATA_DIR replaces the whole data folder.
 function defaultSessionsDir(paths: AppPaths): string {
   const override = overrideFor(paths, 'ZS_DATA_DIR')
   if (override) return join(override, 'sessions')
@@ -147,8 +141,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
           reasoningTokens: 0,
           webSearchRequests: 0,
           costUSD: pricing.calculateCost(model, input, output, 0, 0, 0),
-          // zerostack persists only final assistant text, not tool-call records,
-          // so there is nothing to extract here.
+          // zerostack does not save tool calls.
           tools: [],
           bashCommands: [],
           timestamp,
@@ -203,7 +196,7 @@ export function createZerostackProvider(sessionsDir?: string, paths?: AppPaths):
     displayName: 'Zerostack',
 
     modelDisplayName(model: string): string {
-      // OpenRouter routes arrive prefixed (e.g. "deepseek/deepseek-v4-pro").
+      // OpenRouter ids carry a prefix (deepseek/deepseek-v4-pro).
       return getShortModelName(model.replace(/^[^/]+\//, ''))
     },
 

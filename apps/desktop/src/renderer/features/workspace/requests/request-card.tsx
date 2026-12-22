@@ -7,11 +7,7 @@ import { cn } from '@/renderer/platform/lib/utils'
 import { RequestCardContext, useRequestCard } from './request-card-context.js'
 import { requestLabel, type ResponseDeliveryState } from './request-controls.js'
 
-/**
- * One answerable request in the approvals drawer. The root owns the request, its queue position and its delivery
- * state; `RequestCardHeader`, `RequestCardBody`, `RequestCardActions` and `RequestCardIdentity` read them, and
- * custom parts read them through `useRequestCard`.
- */
+/** Custom parts read the root through `useRequestCard`. */
 function RequestCard({
   request,
   runId,
@@ -44,7 +40,6 @@ function RequestCard({
   )
 }
 
-/** The request's label with its queue and delivery status; `children` sit at the trailing edge. */
 function RequestCardHeader({ icon, children }: { readonly icon: ReactNode; readonly children?: ReactNode }) {
   const { request, waitingCount, delivery } = useRequestCard()
   return (
@@ -78,7 +73,7 @@ function RequestCardActions({ className, ...props }: ComponentProps<'div'>) {
   )
 }
 
-/** The Run and generation the request belongs to, folded away for support. */
+/** Folded away, for support. */
 function RequestCardIdentity() {
   const { request, runId } = useRequestCard()
   return (

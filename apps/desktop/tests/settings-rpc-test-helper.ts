@@ -40,7 +40,6 @@ const defaultNativeCapabilities: NativeRpcCapabilities = {
   saveSkill: unexpected,
 }
 
-/** Uses the actual application group and its worker/main handlers in settings atom tests. */
 export function makeSettingsRpcTestClient(
   runtime: Atom.RegistryRuntimeFactory,
   request: FakeDbWorkerRequest,
@@ -75,7 +74,7 @@ export function makeSettingsRpcTestClient(
       ),
     ).pipe(Layer.provide(fakeDbWorker(request))),
     nativeHandlers({ ...defaultNativeCapabilities, ...nativeOverrides }),
-    // The shell serves the updater; this client speaks to both processes' handlers at once.
+    // The shell serves the updater, so this client speaks to both processes' handlers.
     updatesRpcHandlers({
       getUpdateStatus: nativeOverrides.getUpdateStatus ?? unexpected,
       checkForUpdates: nativeOverrides.checkForUpdates ?? unexpected,
@@ -92,6 +91,6 @@ export function makeSettingsRpcTestClient(
       Effect.provide(Layer.merge(handlers, RpcInstrumentationLive)),
     ),
   })
-  // The runtime type is nominal per service id; this test client uses the exact application group and handlers.
+  // The runtime type is nominal per service id, hence the cast.
   return client as unknown as typeof ApplicationClient
 }

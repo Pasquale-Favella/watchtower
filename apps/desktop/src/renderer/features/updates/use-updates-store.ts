@@ -34,10 +34,9 @@ import { pinWindowAtom } from '@/renderer/platform/hooks/use-remote-query'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
-/** Keeps a manual check's spinner visible long enough to notice when the check itself returns instantly. */
+/** Keeps a manual check's spinner visible long enough to notice. */
 const MIN_CHECK_SPIN_MS = 700
 
-/** Everything the sidebar Update button needs: the resolved view, the plan and the commands behind each action. */
 export function useSidebarUpdatesStore() {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -80,7 +79,7 @@ export function useSidebarUpdatesStore() {
 
   const { check: checkApp, download, install } = updates
   const checkHarnesses = maintenance.check
-  /** A manual check covers the app and every detected Harness, like the Settings buttons do separately. */
+  /** Covers the app and every detected Harness. */
   const checkAll = useCallback(async () => {
     setHarnessChecking(true)
     try {
@@ -95,7 +94,7 @@ export function useSidebarUpdatesStore() {
     }
   }, [checkApp, checkHarnesses])
 
-  // Surface what "Update everything" could not do. The run keeps its failures; each one is reported once.
+  // The run keeps its failures, so report each one only once.
   const reportedFailures = useRef(0)
   useEffect(() => {
     if (run === null || (run.phase === 'harnesses' && run.failures.length === 0)) {
@@ -140,7 +139,6 @@ export function useSidebarUpdatesStore() {
   }
 }
 
-/** The countdown after "Update everything": restart now or postpone. */
 export function useUpdateRestartStore() {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -156,7 +154,6 @@ export function useUpdateRestartStore() {
   }
 }
 
-/** The transient Harness update notice (shown as a toast): its resolved view plus dismiss and open-Providers commands. */
 export function useHarnessUpdateNoticeStore() {
   const maintenance = useHarnessMaintenanceStore()
   const harnessSettings = useHarnessSettingsStore()

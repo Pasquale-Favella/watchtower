@@ -2,7 +2,7 @@ import type { AppLifecycleHandler } from '@/renderer/platform/atoms/rpc-lifecycl
 
 import { invalidateWorkspaceConnections } from './connection-atoms'
 
-/** Main invalidated its connection catalog: re-list connections and re-inspect the ones already inspected. */
+/** Main invalidated its connection catalog. */
 export const workspaceConnectionsLifecycleHandler: AppLifecycleHandler = {
   onEvent: (registry, event) => {
     if (event._tag === 'HarnessesChanged') invalidateWorkspaceConnections(registry)

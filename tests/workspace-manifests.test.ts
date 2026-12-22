@@ -25,13 +25,12 @@ const manifests = [
 }))
 
 /**
- * electron-builder validates the updater's version straight from the desktop manifest and does not resolve the
- * catalog protocol, so the desktop app spells that one out. (Electron's own version comes from the installed
- * package, in electron-builder.config.cjs.)
+ * electron-builder reads the updater's version straight from the desktop manifest and does not resolve the catalog
+ * protocol.
  */
 const PACKAGING_PINS = new Set(['apps/desktop:electron-updater'])
 
-/** The workspace's own packages, apps included: the desktop app builds the server's bundle. */
+/** Apps included: the desktop app builds the server's bundle. */
 const internalPackages = new Set(manifests.map(({ manifest }) => String(manifest.name)))
 
 it('takes every external version from the workspace catalog and every internal package from the workspace', () => {
@@ -54,9 +53,8 @@ it('takes every external version from the workspace catalog and every internal p
 
 it('packages every runtime library the server bundle leaves external (ADR 0060)', () => {
   const manifestOf = (directory: string) => manifests.find(entry => entry.directory === directory)?.manifest ?? {}
-  // apps/server/scripts/build.mjs bundles Effect and the workspace packages; electron-builder packages only the
-  // desktop manifest's dependencies, so every other server dependency must be one of them. That includes the libraries
-  // the script bundles to start faster: the package carries their licence.
+  // electron-builder packages only the desktop manifest's dependencies, so every server dependency the bundle does not
+  // contain must be one of them. Libraries bundled only to start faster count too: the package carries their licence.
   const desktop = manifestOf('apps/desktop').dependencies ?? {}
   const missing = Object.keys(manifestOf('apps/server').dependencies ?? {}).filter(
     name => !(name === 'effect' || name.startsWith('@effect/') || name.startsWith('@watchtower/') || name in desktop),

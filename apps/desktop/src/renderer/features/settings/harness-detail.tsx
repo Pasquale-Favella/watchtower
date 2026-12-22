@@ -50,15 +50,14 @@ import { useHarnessDiscoveredModelsStore } from './use-settings-store'
 export interface HarnessDetailProps {
   readonly item: HarnessInstanceItem
   readonly encryptionAvailable: boolean
-  /** Runs one settings write through the page's serial queue. */
+  /** Goes through the page's serial queue. */
   readonly write: (request: SettingsWriteRequest) => Promise<SettingsWriteResult>
-  /** Deletes an extra instance or resets a default one, with whatever the instance leaves behind. */
+  /** Deletes an extra instance or resets a default one. */
   readonly onRemove: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
   readonly onCheck: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
   readonly onUpdate: (instanceId: HarnessInstanceId) => Promise<ActionOutcome>
 }
 
-/** The settings card of one Harness Instance, from its header down to updates. */
 export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCheck, onUpdate }: HarnessDetailProps) {
   const { instanceId, driver, settings } = item
   const idPrefix = `harness-${instanceId}`
@@ -74,15 +73,15 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
   const discovered = useHarnessDiscoveredModelsStore(instanceId)
   const preferences = useMemo(() => {
     const saved = preferencesFromSettings(settings)
-    // Antigravity takes no custom slugs, so stored ones (a hand-edited file) are not offered.
+    // Antigravity takes no custom slugs, so ones from a hand-edited file are not offered.
     return driver === 'antigravity' ? { ...saved, customModels: [] } : saved
   }, [settings, driver])
   const modelsAvailability: ModelsAvailability =
     item.tone === 'disabled' ? 'disabled' : item.tone === 'not-installed' ? 'not-installed' : 'available'
   const dirty = item.isDefault && hasCustomSettings(settings)
   const version = formatVersionLabel(item.version)
-  // Resetting removes the Reset button that had focus; focus moves to the heading once it is gone. The ref callback
-  // changes identity when `dirty` does, so React calls it again on the mounted heading right after the button went.
+  // Resetting unmounts the focused Reset button. The ref callback changes identity with `dirty`, so React calls it on
+  // the heading right after and focus moves there.
   const focusAfterReset = useRef(false)
   const headingRef = useCallback(
     (heading: HTMLHeadingElement | null) => {
@@ -93,7 +92,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
     [dirty],
   )
 
-  // Name and colour are saved together by one patch, so each change starts from the latest saved other half.
+  // One patch saves name and colour, so each change starts from the latest saved other half.
   const saveIdentity = (change: { readonly displayName?: string | null; readonly accentColor?: string | null }) =>
     void identityAction.run(() =>
       write(saved => {
@@ -117,7 +116,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
     saveIdentity({ displayName: name === '' || name === item.defaultName ? null : name })
   }
 
-  // A generated field replaces the whole instance, built from the freshest saved settings (see useSerialSettingsWrites).
+  // Replaces the whole instance, so it starts from the freshest saved settings (see useSerialSettingsWrites).
   const saveField = async (field: HarnessConfigFormField, input: string | boolean): Promise<ActionOutcome> => {
     const outcome: { issue: string | null } = { issue: null }
     const result = await write(saved => {

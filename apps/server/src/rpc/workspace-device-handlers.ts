@@ -20,7 +20,7 @@ const safe = rpcBoundary({
 }).effect
 
 export interface WorkspaceDeviceHandlerOptions {
-  /** The shell's open dialog (ADR 0060); null when the user cancelled it. */
+  /** Null when the user cancelled. */
   readonly chooseInstallPath: (request: HostOpenDialog) => Effect.Effect<string | null, unknown>
 }
 

@@ -14,7 +14,6 @@ interface CsvResult {
   readonly error?: string
 }
 
-/** Parses delimited `content` in the CSV worker and pages through it. Stale responses never land. */
 export function useCsvTablePreview(content: string, delimiter: ',' | '\t') {
   const worker = usePreviewWorker<CsvMethods>(createCsvWorker, csvWorkerContracts)
   const { call } = worker

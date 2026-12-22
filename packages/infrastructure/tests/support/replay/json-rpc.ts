@@ -11,9 +11,8 @@ import * as Stream from 'effect/Stream'
 
 import type { JsonRpcTransport } from '../../../src/agent-harnesses/drivers/json-rpc.js'
 
-/** The channel of JSON-RPC frames. */
 export const JSON_RPC_CHANNEL = 'jsonrpc'
-/** An inbound line on this channel ends the agent's output, as if the process exited. Its frame is ignored. */
+/** An inbound line here ends the agent's output, as if the process exited. Its frame is ignored. */
 export const EOF_CHANNEL = 'eof'
 
 export const isJsonRpcRequest = (frame: unknown): boolean =>
@@ -22,8 +21,8 @@ export const isJsonRpcResponse = (frame: unknown): boolean =>
   Predicate.isObject(frame) && 'id' in frame && !('method' in frame)
 
 /**
- * Request ids the driver generates are captured from its outbound requests and rewritten in the agent's responses.
- * Ids of requests the agent sends (a permission request, say) are the agent's own and are compared as recorded.
+ * Request ids the driver generates are captured and rewritten in the agent's responses. Ids of the agent's own
+ * requests are compared as recorded.
  */
 export const jsonRpcRules: FrameRules = {
   capture: [{ path: 'id', namespace: 'driver-request-id', when: isJsonRpcRequest }],
@@ -31,17 +30,13 @@ export const jsonRpcRules: FrameRules = {
 }
 
 export interface JsonRpcReplay extends Replay {
-  /** Hand this to the driver's transport seam (ACP `transportFactory`, Codex `codexAgentDriverFromTransport`). */
+  /** For the ACP `transportFactory` or `codexAgentDriverFromTransport`. */
   readonly transport: JsonRpcTransport
   readonly closed: () => boolean
 }
 
 const decodeFrame = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
 
-/**
- * A newline-delimited JSON-RPC peer that replays a transcript. Every outbound line the driver writes is parsed and
- * matched against the next `out` line; inbound lines are written to the driver's input as NDJSON.
- */
 export const makeJsonRpcReplay = Effect.fnUntraced(function* (
   transcript: Transcript,
   options: { readonly rules?: FrameRules | undefined } = {},

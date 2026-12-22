@@ -8,10 +8,8 @@ const stringArray = Schema.mutable(Schema.Array(Schema.String))
 const toolSequence = Schema.mutable(Schema.Array(Schema.mutable(Schema.Array(toolCallSchema))))
 
 /**
- * The shared extraction seam: every provider's parsed call record flows through
- * this schema before it can become a cached call or a ledger row. Loose by
- * design — unknown keys from a newer provider shape are stripped, never fatal;
- * only a declared field failing its type triggers the skip-and-report path.
+ * Every parsed provider call passes through here before it is cached or stored. Unknown keys are
+ * stripped, never fatal.
  */
 export const parsedProviderCallSchema = Schema.Struct({
   provider: writable(Schema.String),
@@ -38,12 +36,8 @@ export const parsedProviderCallSchema = Schema.Struct({
   turnId: writable(Schema.optional(Schema.String)),
   toolSequence: writable(Schema.optional(toolSequence)),
   userMessage: writable(Schema.String),
-  // Bounded assistant/tool-output text for this call (providers that persist
-  // it: Claude path via the journal, OpenCode/Kilo via message parts, Codex
-  // via response messages). Transient PR-evidence surface only: the central
-  // PR scan reads it at parse time into per-turn `prRefs` (which ARE
-  // persisted); the text itself is never cached per-call or ported to the
-  // ledger. Optional since most providers don't expose it.
+  // Read once at parse time to find PR links; never cached or written to the ledger. Absent for
+  // most providers.
   assistantText: writable(Schema.optional(Schema.String)),
   sessionId: writable(Schema.String),
   project: writable(Schema.optional(Schema.String)),

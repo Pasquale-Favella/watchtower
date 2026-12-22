@@ -99,7 +99,7 @@ export function createScanAtoms(
 
   const invalidateChanges = (get: Atom.FnContext | Atom.AtomContext, configChanged = false) =>
     Effect.gen(function* () {
-      // Always invalidate committed ledger/config changes before fallible hydration.
+      // Invalidate committed ledger and config changes before hydration, which can fail.
       yield* Reactivity.invalidate(['ledger', 'pricing'])
       if (configChanged)
         get.registry.set(configInvalidationRevisionAtom, get.registry.get(configInvalidationRevisionAtom) + 1)
@@ -151,9 +151,8 @@ export function createScanAtoms(
   const applyStoreMetadataAtom = Atom.writable(
     get => get(scanStateAtom),
     (context, metadata: StoreChangedMessage) => {
-      // StoreChanged carries validated metadata already. Apply it synchronously so
-      // the lifecycle stream can move on to later frames while provider analytics
-      // hydrates in the single root-owned, revision-coalescing worker.
+      // Applied synchronously, so the lifecycle stream can move on while the single root-owned worker hydrates
+      // analytics.
       context.set(changeRevisionAtom, context.get(changeRevisionAtom) + 1)
       context.set(activityRevisionAtom, context.get(activityRevisionAtom) + 1)
       context.set(scanHydrationStateAtom, 'scanned')
@@ -215,8 +214,7 @@ export function createScanAtoms(
       return true
     })
   const syncActivityAtom = client.runtime.fn<undefined>()((_, get) => syncActivity(get))
-  /** Starts a scan. Resolves to the ledger's message when the ledger refused it (damaged or being rebuilt), so the
-   *  caller can tell the user; null otherwise. */
+  /** Resolves to the ledger's message when it refused the scan (damaged or being rebuilt), else null. */
   const refreshScanAtom = client.runtime.fn<undefined>()(
     (_, get) =>
       Effect.suspend(() => {

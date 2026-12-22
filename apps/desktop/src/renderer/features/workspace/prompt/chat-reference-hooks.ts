@@ -9,14 +9,11 @@ export type ChatReferenceState =
   | { readonly status: 'unavailable' }
   | { readonly status: 'ready'; readonly title: string; readonly open: () => void }
 
-/**
- * The chat a chat link names, read live so a renamed chat shows its current title. A chat that no longer exists, or
- * whose Conversation is gone, reads as unavailable.
- */
+/** Read live, so a renamed chat shows its current title. A deleted chat or Conversation reads as unavailable. */
 export function useChatReference(target: ChatLinkTarget): ChatReferenceState {
   const remote = useWorkspaceChatReferenceTask(target.taskId as TaskId)
   const { openChat } = useWorkspaceNavigation()
-  // A failed read, or a failed refresh behind an older title, reads as unavailable rather than a stale link.
+  // A failed refresh reads as unavailable rather than a stale link.
   if (remote._tag === 'Failed' || (remote._tag === 'Ready' && remote.staleError)) return { status: 'unavailable' }
   if (remote._tag === 'Loading') return { status: 'loading' }
   const detail = remote.data

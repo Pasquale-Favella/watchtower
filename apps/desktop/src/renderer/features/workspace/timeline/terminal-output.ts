@@ -80,7 +80,6 @@ function nextStyle(current: OutputStyle, codes: string): OutputStyle {
   return style
 }
 
-/** Terminal colour escapes become text spans; cursor control and OSC payloads are never rendered. */
 export function terminalOutputSpans(value: string): OutputSpan[] {
   const text = value.replace(/\u001b\][\s\S]*?(?:\u0007|\u001b\\|$)/g, '')
   const escapes = /\u001b\[([0-9;]*)([A-Za-z])/g

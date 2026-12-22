@@ -127,7 +127,7 @@ const noRunOutsideCompositionRoot = {
     const filename = context.filename.replaceAll('\\', '/')
     const allowed = new Set(context.options[0] ?? [])
     const root = filename.split('/').slice(-4).join('/')
-    // Entries are workspace paths (apps/desktop/src/..., packages/<name>/src/...), relative to the config's cwd.
+    // Entries are workspace paths relative to the config's cwd.
     const cwd = context.cwd.replaceAll('\\', '/').replace(/\/+$/, '')
     const relative = (filename.startsWith(cwd + '/') ? filename.slice(cwd.length + 1) : filename).replace(/^\/+/, '')
     const isAllowed = allowed.has(relative) || [...allowed].some(entry => relative.endsWith(entry)) || allowed.has(root)
@@ -142,9 +142,6 @@ const noRunOutsideCompositionRoot = {
   },
 }
 
-// ── React effect placement (react skill, lint.md section 4.7) ──
-// Effects get a name and a home: components (.tsx) call named use-*.ts hooks,
-// and those hooks do not start async work inside an effect callback.
 const effectHookNames = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect'])
 const functionTypes = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'])
 
@@ -254,10 +251,8 @@ const noAsyncEffect = {
   },
 }
 
-// ── Effect idiom rules (docs/agents/effect.md) ──
-// Each rule below is mechanical: it names one shape and, where the rewrite is
-// provably equivalent, carries an ESLint fixer. Shapes the fixer cannot prove
-// safe are still reported and left to a manual rewrite.
+// A rule carries a fixer only where the rewrite is provably equivalent; other shapes are reported
+// for a manual rewrite.
 
 const functionNodeTypes = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'])
 
@@ -294,8 +289,6 @@ function pascalCase(text) {
 function namespaceText(sourceCode, callee) {
   return callee.type === 'MemberExpression' && !callee.computed ? sourceCode.getText(callee.object) : undefined
 }
-
-// ── prefer-catch-tags ──
 
 function tagTest(test, param) {
   if (test.type === 'BinaryExpression' && ['===', '==', '!==', '!='].includes(test.operator)) {
@@ -342,8 +335,8 @@ function isReasonTagMember(node, param) {
   )
 }
 
-// `error.reason._tag === 'NotFound'` (or an || of them), optionally pinned to one error tag with
-// `error._tag === 'PlatformError' && ...`: the shape Effect.catchReason names.
+// `error.reason._tag === 'NotFound'` (or an || of them), optionally with `error._tag ===
+// 'PlatformError' && ...`: the shape Effect.catchReason names.
 function reasonTest(test, param) {
   if (test.type === 'BinaryExpression' && (test.operator === '===' || test.operator === '==')) {
     const member = [test.left, test.right].find(side => isReasonTagMember(side, param))
@@ -540,8 +533,8 @@ const preferCatchTags = {
           const reason =
             reasonPredicate && reasonTest(predicateExpression(reasonPredicate), reasonPredicate.params[0].name)
           if (reason) {
-            // The fix needs the error tag, which only the predicate can name without type information, and
-            // a handler that ignores its argument: catchReason passes it the reason, not the error.
+            // The fix needs the error tag, which only the predicate can name, and a handler that
+            // ignores its argument: catchReason passes it the reason, not the error.
             const handler = node.arguments[1]
             const safe =
               node.arguments.length === 2 &&
@@ -654,8 +647,6 @@ const preferCatchTags = {
     }
   },
 }
-
-// ── prefer-effect-fn ──
 
 function genCallOf(expression, bindings) {
   let gen = expression
@@ -882,8 +873,6 @@ const preferEffectFn = {
   },
 }
 
-// ── no-inline-schema-compile ──
-
 const schemaCompileMethods = /^(?:is|asserts|(?:decode|encode)(?:Unknown)?(?:Effect|Exit|Option|Result|Promise|Sync))$/
 
 function importedSchemaBindings(program) {
@@ -1001,9 +990,8 @@ function topLevelStatement(node) {
   return current
 }
 
-// Hoisted names read as intent: the verb (decode, encode, is, assert) plus the schema's noun, so
-// Schema.decodeUnknownSync(sessionSchema) becomes decodeSession. The call's type already says Sync,
-// Effect or Option; the result kind is only appended when the short name is taken.
+// The verb plus the schema's noun: Schema.decodeUnknownSync(sessionSchema) becomes decodeSession.
+// The result kind is appended only when the short name is taken.
 function compileVerb(method) {
   if (method === 'is') return 'is'
   if (method === 'asserts') return 'assert'
@@ -1034,7 +1022,7 @@ function argumentNoun(argument, sourceCode, schemaBindings) {
     if (member === 'fromJsonString') return inner + 'Json'
     if (member === 'Array' || member === 'mutable') return inner.endsWith('List') ? inner : inner + 'List'
   }
-  // An inline schema has no name to borrow: spell out its identifiers and leave a better name to a person.
+  // An inline schema has no name to borrow, so spell out its identifiers.
   const words = []
   walk(argument, sourceCode.visitorKeys, node => {
     if (node.type === 'Identifier' && !/^(Schema|S)$/.test(node.name)) words.push(schemaNoun(node.name))
@@ -1108,9 +1096,8 @@ const noInlineSchemaCompile = {
             undefined,
           )
         const owner = topLevelStatement(node)
-        // The hoisted const must sit above the code that reads it. A call inside
-        // the declaring statement itself (a schema whose own body compiles it) is
-        // left to a manual rewrite.
+        // The hoisted const must sit above the code that reads it, so a schema whose own body
+        // compiles it is left to a manual rewrite.
         const fixable = insertAfter !== owner && (!insertAfter || insertAfter.range[1] <= owner.range[0])
         context.report({
           node,
@@ -1136,8 +1123,6 @@ const noInlineSchemaCompile = {
     }
   },
 }
-
-// ── Retired and replaced APIs ──
 
 const noCheckScanAbort = {
   meta: {

@@ -43,14 +43,12 @@ export function useSideChatBinding(id: string) {
   }, [deleted, id, registry])
   return { remote: remoteOf(result), deleted }
 }
-/** The parent's side chats; an open side chat shows its live title. */
 export function useSideChats(parentTaskId: TaskId | null) {
   const remote = remoteOf(
     useAtomValue(parentTaskId ? sideChatListWithLiveTitlesAtom(parentTaskId) : emptySideChatListAtom),
   )
   return { remote, items: remoteData(remote)?.items ?? [] }
 }
-/** How many of these side chats run; each one's row must be mounted to read its status. */
 export function useSideChatRunningCount(taskIds: readonly TaskId[]): number {
   return useAtomValue(sideChatRunningCountAtom(JSON.stringify(taskIds)))
 }
@@ -92,7 +90,7 @@ export function useCreateSideChat() {
     },
   }
 }
-/** Deletes a side chat. A close passes `onlyIfUnused`, so a side chat that already ran is kept. */
+/** A close passes `onlyIfUnused`, so a side chat that already ran is kept. */
 export function useDeleteSideChat() {
   const registry = useContext(RegistryContext)
   const command = useWorkspaceOperation(deleteSideChatAtom)
@@ -123,7 +121,7 @@ export function useDeleteSideChat() {
     },
   }
 }
-/** Brings a side chat's history to the main chat's next Run. The main chat receives it as a pending transfer. */
+/** The main chat receives the history as a pending transfer for its next Run. */
 export function useBringBackSideChat(id: string) {
   const command = useWorkspaceOperation(bringBackSideChatAtom)
   const [pending, setPending] = useState(false)
@@ -150,10 +148,7 @@ export function useBringBackSideChat(id: string) {
     },
   }
 }
-/**
- * While its pane is open, the parent's side chat list shows the live title (useSideChats derives it from the published
- * tab). Once the title has changed, the pane re-reads the list when it goes away, so the list keeps the new title.
- */
+/** Once the title has changed, the closing pane re-reads the list, so the list keeps the new title. */
 export function useSideChatTitleRefresh(parentTaskId: TaskId, title: string): void {
   const registry = useContext(RegistryContext)
   const [openedWithTitle] = useState(title)
@@ -164,7 +159,7 @@ export function useSideChatTitleRefresh(parentTaskId: TaskId, title: string): vo
   }, [parentTaskId, registry, renamed])
 }
 
-/** The side draft starts with the main chat's composer preferences, on the side chat's shared checkout. */
+/** Starts from the main chat's composer preferences, on the side chat's shared checkout. */
 export function useSideChatPreferences(
   parentConversationId: ConversationId,
   conversationId: ConversationId,
@@ -176,22 +171,19 @@ export function useSideChatPreferences(
   useEffect(() => {
     if (initialized.current || side.preferences) return
     initialized.current = true
-    // A fresh-session request is about the parent's own agent session (the parent keeps it stored once a newer
-    // session ran), so the side chat does not inherit it.
+    // A fresh-session request is about the parent's own agent session, so the side chat does not inherit it.
     side.setPreferences({ ...parent.preferences, checkoutId, resumeNativeContext: true, resumeSessionId: '' })
   }, [checkoutId, parent.preferences, side])
 }
 
-/** Every open side chat's published tab title and state, keyed by side chat id. */
 export function useSideChatTabs(): Readonly<Record<string, SideChatTabInfo>> {
   return useAtomValue(sideChatTabsAtom)
 }
 
-/** Publishes a pane's live title and tab state for the tab strip and the main chat, and clears them on unmount. */
 export function usePublishSideChatTab(id: string, title: string, state: SideChatTabState | null): void {
   const registry = useContext(RegistryContext)
   useEffect(() => {
-    // Handing back the same object when nothing changed keeps subscribers from re-rendering.
+    // The same object when nothing changed keeps subscribers from re-rendering.
     registry.update(sideChatTabsAtom, tabs => {
       const current = tabs[id]
       return current?.title === title && current.state === state ? tabs : { ...tabs, [id]: { title, state } }

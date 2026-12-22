@@ -18,10 +18,8 @@ import type { EngineRuntime } from '../src/runtime/engine-runtime.js'
 import { buildFixtureCachedFile, buildFixtureCachedTurn } from './fixtures/cached-file.js'
 import { atTime, openLedgerFixture, viewInputs } from './fixtures/ledger-runtime.js'
 
-// Uniform project identity (#102/#105): ledger rows in, canonical project
-// shells out. One checkout spelled four ways by four providers must form one
-// project shell with summed cost; rows keep the canonical display label in
-// session order; orphans and nested checkouts stay separate.
+// One checkout spelled four ways by four providers must form one project shell; orphans and nested checkouts stay
+// separate.
 
 const NATIVE = process.platform === 'win32' ? 'C:/Users/tester/watchtower' : '/home/tester/watchtower'
 
@@ -65,9 +63,8 @@ function portSession(
     ...(opts.canonicalCwd ? { canonicalCwd: opts.canonicalCwd, canonicalProjectName: 'watchtower' } : {}),
   })
   if (!opts.canonicalCwd) {
-    // The shared fixture defaults to Claude-style canonical attribution —
-    // sessions without a known directory must carry none, or every orphan
-    // would falsely unify under the fixture path and name.
+    // The fixture defaults to Claude-style canonical attribution, which would falsely unify sessions without a known
+    // directory.
     delete (file as { canonicalCwd?: string }).canonicalCwd
     delete (file as { canonicalProjectName?: string }).canonicalProjectName
   }
@@ -133,8 +130,6 @@ describe('canonical project identity at the aggregation seam', () => {
     expect(shells[0]!.project).toBe('watchtower')
     expect(shells[0]!.projectPath).toBe(NATIVE)
     expect(shells[0]!.totalCostUSD).toBeCloseTo(1.0, 9)
-    // No verbatim provider label survives on the aggregation path: all four
-    // sessions sit in the one canonical shell.
     expect(shells[0]!.sessions).toHaveLength(4)
   })
 
@@ -174,7 +169,6 @@ describe('canonical project identity at the aggregation seam', () => {
     expect(shells).toHaveLength(2)
     expect(shells.map(s => s.project).sort()).toEqual(['orphan:cursor', 'orphan:opencode'])
 
-    // Rows sit in the visible bucket too — no invented path, no scattering.
     const rows = buildSessionRowsFromSnapshot(snapshot(runtime), { range: FULL_RANGE })
     expect(rows.map(r => r.project).sort()).toEqual(['orphan:cursor', 'orphan:opencode'])
   })
@@ -193,7 +187,7 @@ describe('canonical project identity at the aggregation seam', () => {
 
     const shells = groupSummariesIntoProjects(loadSummaries(runtime))
     expect(shells).toHaveLength(2)
-    // Display derives from the canonical path leaf, not the legacy label.
+    // The display name derives from the canonical path leaf.
     expect(shells.map(s => s.project).sort()).toEqual(['nested-sub', 'watchtower'])
   })
 
@@ -219,7 +213,6 @@ describe('canonical project identity at the aggregation seam', () => {
     const summaries = loadSummaries(runtime)
     expect(summaries).toHaveLength(2)
     expect(summaries[0]!.projectKey).not.toBe(summaries[1]!.projectKey)
-    // The leaf survives only as the display label.
     expect(summaries.map(s => s.project)).toEqual(['src', 'src'])
 
     const rows = buildSessionRowsFromSnapshot(snapshot(runtime), { range: FULL_RANGE })
@@ -240,7 +233,7 @@ describe('canonical project identity at the aggregation seam', () => {
     portCheckout(runtime)
 
     const payload = querySpend(runtime)
-    // Flow node ids are canonical keys (link-stable); labels keep the leaf.
+    // Node ids are canonical keys; labels keep the leaf.
     expect(payload.flow.projects.map(p => p.id)).toEqual([normalizeProjectPathKey(NATIVE)])
     expect(payload.flow.projects.map(p => p.label)).toEqual(['watchtower'])
     expect(payload.flow.projects[0]!.cost).toBeCloseTo(1.0, 9)
@@ -301,8 +294,8 @@ describe('canonical project identity at the aggregation seam', () => {
       filePath: '/tmp/tr-ident/claude/sess-wt.jsonl',
       project: 'watchtower-wt1',
       costUSD: 0.5,
-      // Parse-time worktree folding already resolved the checkout to MAIN;
-      // the exact worktree path rides along as the working directory.
+      // Worktree folding already resolved the checkout to main; the exact worktree path travels as the working
+      // directory.
       workingDirectory: `${NATIVE}-wt1`,
       canonicalCwd: NATIVE,
     })
@@ -311,7 +304,6 @@ describe('canonical project identity at the aggregation seam', () => {
     const wt = summaries.find(s => s.sessionId === 'sess-wt')!
     expect(wt.projectKey).toBe(summaries[0]!.projectKey)
     expect(wt.project).toBe('watchtower')
-    // The exact worktree checkout stays visible on the session itself.
     expect(wt.workingDirectory).toBe(`${NATIVE}-wt1`)
 
     const shells = groupSummariesIntoProjects(summaries)

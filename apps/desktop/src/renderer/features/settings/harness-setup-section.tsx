@@ -13,10 +13,7 @@ import { installActionLabel, installProgress, installStatusText, isInstallActive
 import { SettingsSection } from './settings-row'
 import { useHarnessInstallStore, useHarnessInstancesStore } from './use-settings-store'
 
-/**
- * What an instance needs before it can run, beyond its form: Antigravity's managed runtime and account, and the
- * sign-in of an ACP agent. Renders nothing for every other driver.
- */
+/** Antigravity's managed runtime and account, or the sign-in of an ACP agent. Renders nothing for other drivers. */
 export function HarnessSetupSection({
   instanceId,
   driver,
