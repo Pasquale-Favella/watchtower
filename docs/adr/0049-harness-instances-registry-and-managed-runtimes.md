@@ -2,6 +2,10 @@
 
 Status: accepted
 
+> **Update, 2026-12-22: Antigravity runs the user's own CLI.** Watchtower no longer downloads, updates or removes an
+> Antigravity runtime. Since version 1.5.0 Google's CLI includes the ACP server (`agy acp`), and Google's installer
+> fetches the same releases from the same manifest Watchtower used. The sections below are edited to match.
+
 Amends [ADR 0048](0048-harness-settings-and-maintenance.md) (one entry per Harness kind becomes Harness Instances)
 and [ADR 0012](0012-local-first-privacy-manual-updates.md) (new user-initiated network paths; an API key the app
 stores for Antigravity).
@@ -10,8 +14,7 @@ stores for Antigravity).
 
 ADR 0048 gave every Harness kind one settings entry. Users now want several configured uses of the same agent (a
 work and a personal Claude account, two Codex homes), external ACP agents that Watchtower has no detection spec
-for, and Antigravity, which ships no CLI the user installs and signs in through Google or an API key. The Providers
-page needs an "Add provider" flow and a per-instance page to match.
+for, and Antigravity, which signs in through Google or an API key. The Providers page needs an "Add provider" flow and a per-instance page to match.
 
 ## Decision
 
@@ -47,7 +50,7 @@ credential-option rules as Harness Connections.
 
 ### 3. New user-initiated network paths (amends ADR 0012)
 
-Each happens only on an explicit click, except the Antigravity manifest check:
+Each happens only on an explicit click:
 
 - **ACP Registry index fetch**, on a search: HTTPS only (redirects are followed by Watchtower itself, at most 5, and
   every hop must be https), cached for 5 minutes, capped in size (4 MiB) and in agents
@@ -57,17 +60,22 @@ Each happens only on an explicit click, except the Antigravity manifest check:
   follow the same https-only rule as the index. Archives that contain a symbolic link, a hard link or a special
   file are refused, and on Windows a `.cmd` or `.bat` command is refused because agents start without a shell.
 - **npx and uvx installs** of registry agents into a prefix Watchtower manages under its profile, never global.
-- **Antigravity runtime**: the manifest URL and every download URL must match a fixed prefix; the archive is checked
-  against the manifest's SHA-512, and the extracted runtime must complete an ACP handshake before it is used. The
-  manifest check runs at launch and every 4 hours when the automatic update check toggle (ADR 0048) is on and an
-  Antigravity instance is enabled or a managed runtime is installed; the download and install are explicit.
 - **ACP Registry agent icons**, on display: the main window's renderer loads each registry agent's icon from
   `https://cdn.agentclientprotocol.com`, the registry's own host, which is the only origin added to the renderer
   `img-src`. Nothing is requested until registry search results or registry instances are shown, so it follows a
   user's click on Add provider or the Providers page. Icons are never fetched by main, and the other windows' policies
   do not change. The renderer only accepts credential-free https URLs on that origin; any other icon URL is dropped and an icon that fails to load falls back to a default glyph.
 
-### 4. Antigravity sign-in and its API key
+### 4. The Antigravity CLI, its sign-in and its API key
+
+Watchtower launches `agy acp` from the instance's binary path, else from the first `agy` on PATH that is version 1.5.0
+or later. It checks `agy --version` first, because an older CLI would only fail the ACP handshake without a reason; a CLI
+that reports no version is left to the handshake. The Providers page shows Google's install command and `agy update`.
+Watchtower runs neither, and it turns off the CLI's self-update in the processes it starts.
+
+A runtime that an earlier version of Watchtower downloaded (`harnesses/antigravity-runtime` in Watchtower's profile) is
+still launched when no usable CLI is on PATH, with a warning that it gets no more updates. It is never deleted
+automatically. The instance profiles are separate from it, so moving to the user's CLI keeps every sign-in.
 
 Antigravity signs in with a Google account, Gemini Enterprise, a Gemini API key or Agent Platform (Vertex AI). The
 API key is a secret config field: it reaches main only on the private local write request, is encrypted at rest with
@@ -87,18 +95,16 @@ drivers isolate through their environment variables.
 
 ### 6. Contracts
 
-New RPC groups, app window only: `acpRegistry:*` (search, prepare, uninstall), `harnessInstall:*` (state, start,
-cancel, remove per driver) and `harnessAuth:*` (state, start, respond, complete, cancel, logout per instance), each
-with typed errors and fixed user-facing messages. Lifecycle events `HarnessInstallChanged` and `HarnessAuthChanged`
-(category `harnesses`, not part of the snapshot) push progress. Harness Maintenance rows and lifecycle Harness rows
-carry the instance id beside the driver.
+New RPC groups, app window only: `acpRegistry:*` (search, prepare, uninstall) and `harnessAuth:*` (state, start,
+respond, complete, cancel, logout per instance), each with typed errors and fixed user-facing messages. The lifecycle
+event `HarnessAuthChanged` (category `harnesses`, not part of the snapshot) pushes progress. Harness Maintenance rows
+and lifecycle Harness rows carry the instance id beside the driver.
 
 ## Consequences
 
 - Detection, spawn, maintenance and the picker address instances. Until per-instance runtime support lands, only
   default instances of spec-backed kinds are detected and maintained; extra instances are stored and listed.
 - Losing the OS keychain makes a stored Antigravity API key undecryptable; the user enters it again.
-- Watchtower now downloads and runs code it did not ship (registry agents, the Antigravity runtime). Each download is
-  a user action, is verified as described above and lives under Watchtower's profile, where removing it deletes it.
+- Watchtower now downloads and runs code it did not ship (registry agents). Each download is a user action, is verified as described above and lives under Watchtower's profile, where removing it deletes it.
 - A downgrade to a build before this ADR reads a version 2 file as defaults. The file itself is not rewritten until
   that build saves.

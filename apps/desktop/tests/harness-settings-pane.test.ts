@@ -669,14 +669,10 @@ function hsvTuple(hex: string): [number, number, number] {
 }
 
 describe('visibleHarnessInstances', () => {
-  const none = { focusId: null, managedRuntimeDrivers: new Set<'antigravity'>() }
-  const shown = (
-    input: Partial<Parameters<typeof mergeHarnessInstances>[0]>,
-    visibility: Parameters<typeof visibleHarnessInstances>[1] = none,
-  ) =>
+  const shown = (input: Partial<Parameters<typeof mergeHarnessInstances>[0]>, focusId: string | null = null) =>
     visibleHarnessInstances(
       mergeHarnessInstances({ settings: settings(), rows: [], maintenance: null, ...input }),
-      visibility,
+      focusId,
     ).map(item => item.instanceId)
 
   it('marks an instance as detected when the lifecycle probe has a row for it', () => {
@@ -786,19 +782,16 @@ describe('visibleHarnessInstances', () => {
     expect(ids).toEqual(['claude'])
   })
 
-  it('lists Antigravity once it is configured, enabled or has its managed runtime installed', () => {
+  it('lists Antigravity once it is configured or enabled', () => {
     expect(shown({ rows: [row('antigravity')] })).not.toContain('antigravity')
     expect(
       shown({ settings: settings({ antigravity: { driver: 'antigravity', enabled: true } }), rows: [] }),
     ).toContain('antigravity')
-    expect(
-      shown({ rows: [] }, { focusId: null, managedRuntimeDrivers: new Set<'antigravity'>(['antigravity']) }),
-    ).toEqual(['antigravity'])
   })
 
   it('lists the deep-link target even when it is not set up', () => {
-    expect(shown({ rows: [] }, { ...none, focusId: 'gemini' })).toEqual(['gemini'])
-    expect(shown({ rows: [row('claude')] }, { ...none, focusId: 'gemini' })).toEqual(['claude', 'gemini'])
+    expect(shown({ rows: [] }, 'gemini')).toEqual(['gemini'])
+    expect(shown({ rows: [row('claude')] }, 'gemini')).toEqual(['claude', 'gemini'])
   })
 
   it('keeps the given order', () => {

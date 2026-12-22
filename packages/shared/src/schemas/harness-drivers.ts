@@ -109,6 +109,7 @@ export const HARNESS_DRIVER_CATALOG: { readonly [D in HarnessDriver]: HarnessDri
     defaultEnabled: false,
     modelFamilies: ['Gemini '],
     acpRegistryAgentIds: ['antigravity-acp'],
+    docsUrl: 'https://antigravity.google/docs/cli/overview',
   },
   pi: cli('pi', 'Pi', true),
   'acp-registry': {

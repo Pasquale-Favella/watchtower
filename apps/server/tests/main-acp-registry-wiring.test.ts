@@ -10,7 +10,6 @@ import {
 import { HarnessSetupActivity } from '@watchtower/infrastructure/agent-harnesses/harness-auth/activity'
 import { AcpRegistryRpcGroup } from '@watchtower/shared/rpc/acp-registry'
 import { HarnessAuthRpcGroup } from '@watchtower/shared/rpc/harness-auth'
-import { HarnessInstallRpcGroup } from '@watchtower/shared/rpc/harness-install'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as RpcTest from 'effect/rpc/RpcTest'
@@ -19,7 +18,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { makeMainRuntime } from '../src/main-runtime.js'
 import { acpRegistryHandlers } from '../src/rpc/acp-registry-handlers.js'
 import { harnessAuthHandlers } from '../src/rpc/harness-auth-handlers.js'
-import { harnessInstallHandlers } from '../src/rpc/harness-install-handlers.js'
 import { makeFakeHttp } from './acp-registry-fixtures.js'
 
 const INDEX = {
@@ -107,28 +105,24 @@ describe('main runtime ACP Registry wiring', () => {
     }
   })
 
-  it('resolves the install and sign-in handlers over the composed services and shares one setup activity', async () => {
+  it('resolves the sign-in handlers over the composed services and shares one setup activity', async () => {
     const { runtime } = fixture()
     try {
       const outcome = await runtime.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
-            const install = yield* RpcTest.makeClient(HarnessInstallRpcGroup)
             const auth = yield* RpcTest.makeClient(HarnessAuthRpcGroup)
             const activity = yield* HarnessSetupActivity
-            const installState = yield* install['harnessInstall:state']({ driver: 'antigravity' })
             const authState = yield* auth['harnessAuth:state']({ instanceId: 'antigravity' })
-            const release = activity.acquireMaintenance()
+            const release = activity.acquireAuth('antigravity')
+            const busy = yield* Effect.flip(auth['harnessAuth:start']({ instanceId: 'antigravity' }))
             release?.()
-            yield* activity.trackSession('antigravity', 'antigravity', Effect.void)
-            return { installState, authState, free: release !== undefined, busy: activity.acquireMaintenance() }
-          }).pipe(Effect.provide(Layer.merge(harnessInstallHandlers(), harnessAuthHandlers()))),
+            return { authState, busy }
+          }).pipe(Effect.provide(harnessAuthHandlers())),
         ),
       )
-      expect(outcome.installState.driver).toBe('antigravity')
       expect(outcome.authState.instanceId).toBe('antigravity')
-      expect(outcome.free).toBe(true)
-      expect(outcome.busy).toBeUndefined()
+      expect(outcome.busy).toMatchObject({ code: 'busy' })
     } finally {
       await runtime.dispose()
     }

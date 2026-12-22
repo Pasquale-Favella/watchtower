@@ -1,9 +1,4 @@
-import {
-  type HarnessDriver,
-  type HarnessInstanceId,
-  isDefaultInstanceId,
-  isHarnessKind,
-} from '@watchtower/shared/schemas/harness-drivers'
+import { type HarnessInstanceId, isDefaultInstanceId, isHarnessKind } from '@watchtower/shared/schemas/harness-drivers'
 import { type HarnessKind, listHarnessInstances } from '@watchtower/shared/schemas/harness-settings'
 import { LoaderCircle, Plus, RefreshCw, ServerCrash } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
@@ -56,10 +51,7 @@ import { HarnessDetail } from './harness-detail'
 import { type ActionOutcome, type SettingsWriteRequest, useAction, useSerialSettingsWrites } from './harness-pane-hooks'
 import { InstanceIcon } from './harness-pane-parts'
 import { ConfirmRemove } from './pane-parts'
-import { useAcpRegistryUninstallStore, useHarnessInstallStore, useHarnessInstancesStore } from './use-settings-store'
-
-const NO_DRIVERS: ReadonlySet<HarnessDriver> = new Set()
-const MANAGED_RUNTIME_DRIVERS: ReadonlySet<HarnessDriver> = new Set<HarnessDriver>(['antigravity'])
+import { useAcpRegistryUninstallStore, useHarnessInstancesStore } from './use-settings-store'
 
 // Run as ref callbacks when attached, so the DOM they act on exists.
 /** Only the stacked layout needs the scroll: there the detail is below the list. */
@@ -170,7 +162,6 @@ export function HarnessesPane(): React.JSX.Element {
   const instances = useHarnessInstancesStore()
   const maintenance = useHarnessMaintenanceStore()
   const rows = useHarnessRowsStore()
-  const antigravityRuntime = useHarnessInstallStore('antigravity')
   const [selected, setSelected] = useState<string | null>(null)
   // Stays listed while it is in play, even when it is not set up.
   const [focusId, setFocusId] = useState<string | null>(null)
@@ -195,16 +186,12 @@ export function HarnessesPane(): React.JSX.Element {
   const settingsError = remoteError(instances.settings)?.message ?? null
   const write = useSerialSettingsWrites(view, harnessSettings.update)
   const maintenanceRows = remoteData(maintenance.rows)
-  const runtimeInstalled = remoteData(antigravityRuntime.state)?.installedVersion != null
   const items = useMemo(
     () =>
       sortHarnessInstances(
-        visibleHarnessInstances(mergeHarnessInstances({ settings: view, rows, maintenance: maintenanceRows }), {
-          focusId,
-          managedRuntimeDrivers: runtimeInstalled ? MANAGED_RUNTIME_DRIVERS : NO_DRIVERS,
-        }),
+        visibleHarnessInstances(mergeHarnessInstances({ settings: view, rows, maintenance: maintenanceRows }), focusId),
       ),
-    [view, rows, maintenanceRows, focusId, runtimeInstalled],
+    [view, rows, maintenanceRows, focusId],
   )
   const shownIds = new Set<string>(items.map(item => item.instanceId))
   // Detection arrives after the settings; until then only configured instances can be listed.

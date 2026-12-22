@@ -9,8 +9,7 @@ import type {
   HarnessAuthRespondInput,
   HarnessAuthStartInput,
 } from '@watchtower/shared/schemas/harness-auth'
-import type { HarnessDriver, HarnessInstanceId } from '@watchtower/shared/schemas/harness-drivers'
-import type { HarnessInstallCancelInput } from '@watchtower/shared/schemas/harness-install'
+import type { HarnessInstanceId } from '@watchtower/shared/schemas/harness-drivers'
 import type { HarnessInstanceConfig } from '@watchtower/shared/schemas/harness-settings'
 import type * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
@@ -56,13 +55,6 @@ import {
   respondHarnessAuth,
   startHarnessAuth,
 } from '@/renderer/features/settings/harness-auth-atoms'
-import {
-  cancelHarnessInstall,
-  harnessInstallKey,
-  harnessInstallStateSlot,
-  removeHarnessInstall,
-  startHarnessInstall,
-} from '@/renderer/features/settings/harness-install-atoms'
 import {
   createHarnessInstance,
   harnessInstanceIdsInUse,
@@ -299,30 +291,6 @@ export function useAcpRegistryStore(request: AcpRegistrySearchInput | null) {
 export function useAcpRegistryUninstallStore() {
   const registry = useContext(RegistryContext)
   return useCallback((input: AcpRegistryUninstallInput) => uninstallAcpAgent(registry, input), [registry])
-}
-
-/** `refresh` re-runs the state query, so a failed load can be retried. */
-export function useHarnessInstallStore(driver: HarnessDriver | null) {
-  const registry = useContext(RegistryContext)
-  const request = useMemo(() => (driver === null ? null : { driver }), [driver])
-  const start = useCallback(
-    (input: { readonly driver: HarnessDriver }) => startHarnessInstall(registry, input),
-    [registry],
-  )
-  const cancel = useCallback((input: HarnessInstallCancelInput) => cancelHarnessInstall(registry, input), [registry])
-  const remove = useCallback(
-    (input: { readonly driver: HarnessDriver }) => removeHarnessInstall(registry, input),
-    [registry],
-  )
-  const reload = useAtomSet(harnessInstallStateSlot.refreshAtom)
-  const refresh = useCallback(() => reload(), [reload])
-  return {
-    state: useRemote(harnessInstallStateSlot, request, undefined, harnessInstallKey),
-    refresh,
-    start,
-    cancel,
-    remove,
-  }
 }
 
 /** The renderer never receives a secret back. */

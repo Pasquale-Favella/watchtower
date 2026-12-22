@@ -3,56 +3,13 @@ import type {
   HarnessAuthMethod,
   HarnessAuthState,
 } from '@watchtower/shared/schemas/harness-auth'
-import type { HarnessInstallState } from '@watchtower/shared/schemas/harness-install'
 
-const ACTIVE_INSTALL_PHASES: ReadonlySet<HarnessInstallState['phase']> = new Set([
-  'downloading',
-  'extracting',
-  'verifying',
-])
+export const antigravityInstallCommand = (windows: boolean): string =>
+  windows
+    ? 'irm https://antigravity.google/cli/install.ps1 | iex'
+    : 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
 
-export const isInstallActive = (state: HarnessInstallState | null): boolean =>
-  state !== null && ACTIVE_INSTALL_PHASES.has(state.phase)
-
-const megabytes = (bytes: number, digits: number): string => (bytes / 1_000_000).toFixed(digits)
-
-export function installStatusText(
-  state: HarnessInstallState | null,
-  context: { readonly usesCustomBinary: boolean; readonly enabled: boolean },
-): string {
-  if (state === null) return 'Checking the runtime.'
-  if (state.phase === 'downloading')
-    return state.totalBytes === null
-      ? `Downloading ${megabytes(state.downloadedBytes, 1)} MB.`
-      : `Downloading ${megabytes(state.downloadedBytes, 1)} MB of ${megabytes(state.totalBytes, 1)} MB.`
-  if (state.phase === 'extracting') return 'Extracting the runtime.'
-  if (state.phase === 'verifying') return 'Checking the downloaded runtime.'
-  if (state.installedVersion !== null) {
-    const update = state.version !== null && state.version !== state.installedVersion
-    return update
-      ? `Installed, version ${state.installedVersion}. Version ${state.version} is available.`
-      : `Installed, version ${state.installedVersion}.`
-  }
-  if (context.usesCustomBinary)
-    return context.enabled ? 'Uses the custom binary path.' : 'The custom binary path has not been checked.'
-  if (state.totalBytes !== null && state.totalBytes > 0)
-    return `${Math.ceil(state.totalBytes / 1_000_000)} MB download.`
-  return 'Not installed.'
-}
-
-/** Null when nothing can be started. */
-export function installActionLabel(state: HarnessInstallState | null): string | null {
-  if (state === null || isInstallActive(state) || !state.canInstall) return null
-  if (state.installedVersion !== null)
-    return state.version !== null && state.version !== state.installedVersion ? 'Update' : 'Reinstall'
-  return state.phase === 'failed' || state.phase === 'cancelled' ? 'Retry installation' : 'Install'
-}
-
-/** Null when the size is unknown. */
-export function installProgress(state: HarnessInstallState | null): { value: number; max: number } | null {
-  if (state === null || state.phase !== 'downloading' || state.totalBytes === null || state.totalBytes <= 0) return null
-  return { value: Math.min(state.downloadedBytes, state.totalBytes), max: state.totalBytes }
-}
+export const ANTIGRAVITY_UPDATE_COMMAND = 'agy update'
 
 const ACTIVE_AUTH_PHASES: ReadonlySet<HarnessAuthState['phase']> = new Set(['starting', 'waiting', 'verifying'])
 

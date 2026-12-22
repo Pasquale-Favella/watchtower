@@ -156,8 +156,6 @@ describe('component config pieces', () => {
  * Config.
  */
 const PROCESS_ENV_READS: Readonly<Record<string, string>> = {
-  'packages/infrastructure/src/agent-harnesses/antigravity/install-service.ts':
-    'resolves a binary override against the spawn env',
   'packages/infrastructure/src/agent-harnesses/antigravity/launcher.ts':
     'base environment of the spawned Antigravity CLI',
   'packages/infrastructure/src/agent-harnesses/drivers/claude/driver.ts':

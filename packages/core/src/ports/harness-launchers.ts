@@ -14,6 +14,8 @@ export interface HarnessLaunch {
   readonly scrubEnv?: readonly string[]
   readonly cwd?: string
   readonly version?: string
+  /** Shown with the instance's status while this launch works but needs the user's attention. */
+  readonly warning?: string
   /**
    * Acquired in the Scope of the launched process and layered over `env`. Resolution and detection
    * never run it.

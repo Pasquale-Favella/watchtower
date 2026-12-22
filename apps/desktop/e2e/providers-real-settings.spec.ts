@@ -39,6 +39,10 @@ test('Providers lists the detected agents of a real profile, also after the wind
     await expectDetectedAgentsListed(first.list)
     for (const name of ['Grok Build', 'Gemini CLI', 'Goose', 'Qwen Code', 'Kimi CLI', 'Cline', 'Kilo Code', 'Droid'])
       await expect(first.list.getByRole('button', { name: `Select ${name}`, exact: true })).toHaveCount(0)
+    await first.list.getByRole('button', { name: 'Select Antigravity', exact: true }).click()
+    const cli = first.dialog.getByRole('group', { name: 'Antigravity CLI', exact: true })
+    await expect(cli.getByText('antigravity.google/cli/install')).toBeVisible()
+    await expect(cli.getByRole('button', { name: 'Copy update command', exact: true })).toBeVisible()
     // Let every probe settle: after the last one main publishes no further HarnessesChanged.
     await expect(first.list.getByText('Checking…', { exact: true })).toHaveCount(0, { timeout: 120_000 })
     await first.dialog.getByRole('button', { name: 'Done', exact: true }).click()

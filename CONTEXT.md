@@ -163,11 +163,6 @@ the user prepares it (download or npx/uvx install into Watchtower's managed pref
 the user types instead (ADR 0049).
 _Avoid_: plugin, extension
 
-**Managed Runtime**:
-A Harness runtime Watchtower downloads, verifies and keeps under its own profile for a driver with no user-installed
-CLI (Antigravity). Installing, updating and removing it are explicit user actions (ADR 0049).
-_Avoid_: bundled harness, managed install
-
 **Harness Maintenance**:
 Keeping an installed Harness CLI current: the **version advisory** (current, behind latest or unknown, from
 the tool that installed it or its vendor's release channel), the **installation ownership** (npm, pnpm, bun, yarn,

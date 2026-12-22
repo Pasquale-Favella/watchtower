@@ -249,7 +249,7 @@ export function HarnessDetail({ item, encryptionAvailable, write, onRemove, onCh
         <InlineError message={nameIssue} />
       </SettingsSection>
 
-      <HarnessSetupSection instanceId={instanceId} driver={driver} />
+      <HarnessSetupSection item={item} />
 
       <HarnessRuntimeForm
         instanceId={instanceId}

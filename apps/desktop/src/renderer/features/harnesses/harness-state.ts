@@ -175,13 +175,6 @@ export function sortHarnessInstances<T extends Pick<HarnessInstanceItem, 'tone'>
   ]
 }
 
-export interface ProviderVisibility {
-  /** The instance a deep link asked for: shown even when it is not set up. */
-  readonly focusId: string | null
-  /** Drivers whose Managed Runtime is installed on disk. */
-  readonly managedRuntimeDrivers: ReadonlySet<HarnessDriver>
-}
-
 type ProviderVisibilityFields = Pick<
   HarnessInstanceItem,
   'instanceId' | 'driver' | 'isDefault' | 'enabled' | 'detected' | 'settings'
@@ -200,20 +193,19 @@ export function isToggledOffDefault(item: Pick<HarnessInstanceItem, 'isDefault' 
 }
 
 /**
- * Antigravity starts disabled, so it needs its managed runtime or a stored setting. Add provider offers every driver
- * hidden here.
+ * Antigravity starts disabled, so it needs a stored setting. Add provider offers every driver hidden here.
  */
-export function isProviderShown(item: ProviderVisibilityFields, visibility: ProviderVisibility): boolean {
-  if (item.instanceId === visibility.focusId || visibility.managedRuntimeDrivers.has(item.driver)) return true
+export function isProviderShown(item: ProviderVisibilityFields, focusId: string | null): boolean {
+  if (item.instanceId === focusId) return true
   if (item.settings !== undefined) return item.detected || !isToggledOffDefault(item)
   return item.detected && item.enabled
 }
 
 export function visibleHarnessInstances<T extends ProviderVisibilityFields>(
   items: readonly T[],
-  visibility: ProviderVisibility,
+  focusId: string | null,
 ): T[] {
-  return items.filter(item => isProviderShown(item, visibility))
+  return items.filter(item => isProviderShown(item, focusId))
 }
 
 /** Falls back to the first detected instance, then the first one. */

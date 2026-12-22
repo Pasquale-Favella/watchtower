@@ -85,7 +85,6 @@ function fixture<A, E>(
           }),
         ),
         HarnessSetupEvents.fromCallbacks({
-          onInstallChange: () => undefined,
           onAuthChange: state => {
             events.push(state)
             const waiter = waiters.get(state.phase)
@@ -116,7 +115,6 @@ describe('Harness sign-in service', () => {
             const service = yield* HarnessAuthService
             const activity = yield* HarnessSetupActivity
             yield* activity.trackSession(
-              'antigravity',
               'antigravity',
               Effect.sync(() => {
                 observed.push('stop')
@@ -232,6 +230,36 @@ describe('Harness sign-in service', () => {
     )
     expect(forwarded).toEqual([redirectUri + '?state=current-login&code=secret'])
     expect(result.signedIn).toBe(true)
+  })
+
+  it('signs Gemini Enterprise in through Google when the CLI offers no method of its own', async () => {
+    const signInWith = async (...offered: string[]) => {
+      const used: unknown[] = []
+      await fixture(
+        waitFor =>
+          Effect.gen(function* () {
+            yield* (yield* HarnessAuthService).start({ instanceId: 'antigravity' })
+            return yield* waitFor('succeeded')
+          }),
+        {
+          connect: () =>
+            Effect.succeed({
+              initialized: { protocolVersion: 1, authMethods: offered.map(id => ({ id })) },
+              rpc: {
+                request: (_, params) =>
+                  Effect.sync(() => {
+                    used.push(params)
+                    return {}
+                  }),
+              },
+            }),
+        },
+        'oauth-business',
+      )
+      return used
+    }
+    expect(await signInWith('oauth-personal', 'oauth-business')).toEqual([{ methodId: 'oauth-business' }])
+    expect(await signInWith('oauth-personal', 'gemini-api-key')).toEqual([{ methodId: 'oauth-personal' }])
   })
 
   it('verifies Connect via initialization and stops the instance again before ACP logout', async () => {

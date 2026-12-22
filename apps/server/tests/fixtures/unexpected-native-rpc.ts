@@ -5,7 +5,6 @@ import { CheckoutNavigationRpcGroup } from '@watchtower/shared/rpc/checkout-navi
 import { ConversationForkRpcGroup } from '@watchtower/shared/rpc/conversation-forks'
 import { ExternalEditorsRpcGroup } from '@watchtower/shared/rpc/external-editors'
 import { HarnessAuthRpcGroup } from '@watchtower/shared/rpc/harness-auth'
-import { HarnessInstallRpcGroup } from '@watchtower/shared/rpc/harness-install'
 import { HarnessMaintenanceRpcGroup } from '@watchtower/shared/rpc/harness-maintenance'
 import { HarnessSettingsRpcGroup } from '@watchtower/shared/rpc/harness-settings'
 import { LedgerRpcGroup } from '@watchtower/shared/rpc/ledger'
@@ -71,12 +70,6 @@ export const unexpectedHarnessHandlers = Layer.mergeAll(
     'acpRegistry:search': unexpected,
     'acpRegistry:prepare': unexpected,
     'acpRegistry:uninstall': unexpected,
-  }),
-  HarnessInstallRpcGroup.toLayer({
-    'harnessInstall:state': unexpected,
-    'harnessInstall:start': unexpected,
-    'harnessInstall:cancel': unexpected,
-    'harnessInstall:remove': unexpected,
   }),
   HarnessAuthRpcGroup.toLayer({
     'harnessAuth:state': unexpected,

@@ -11,15 +11,17 @@ import {
   type HarnessLaunchers,
   HarnessLaunchUnavailable,
 } from '@watchtower/core/ports/harness-launchers'
+import { CommandRunner } from '@watchtower/core/ports/process'
 import { DEFAULT_ANTIGRAVITY_AUTH_METHOD } from '@watchtower/shared/schemas/harness-driver-config'
-import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
-import * as Layer from 'effect/Layer'
 
 import { writeFileAtomic } from '../../filesystem/atomic-write.js'
 import { executablePathEnv, which } from '../../process/executable.js'
+import { liveMaintenanceHost } from '../maintenance/host.js'
+import { probeMaintenanceCommand } from '../maintenance/launcher.js'
+import { compareVersions, parseVersion } from '../maintenance/versions.js'
+import { readDownloadedAntigravity } from './downloaded-runtime.js'
 import { antigravityProfileDirectory } from './profiles.js'
-import { decodeActiveRecord, decodeReleaseRecord, readSmallFile } from './release.js'
 
 export const antigravityScrubEnvironment = [
   'GEMINI_API_KEY',
@@ -46,7 +48,12 @@ export const antigravityScrubEnvironment = [
 ] as const
 const removed = new Set<string>(antigravityScrubEnvironment)
 const appData = 'antigravity-acp'
-const noInstall = 'Antigravity is not installed. Install it in Providers settings.'
+/** The first release with a documented `agy acp`. */
+const MINIMUM_ANTIGRAVITY_VERSION = '1.5.0'
+const notInstalled = 'The Antigravity CLI was not found on PATH. Install it, then refresh providers.'
+const outdated = `This Antigravity CLI is too old. Run "agy update" to get version ${MINIMUM_ANTIGRAVITY_VERSION} or later.`
+const downloadedCopy =
+  'Runs the copy Watchtower downloaded earlier, which gets no more updates. Install the Antigravity CLI to replace it.'
 const invalidOverride = 'The custom Antigravity executable is missing, is not executable, or is not the agy CLI.'
 const executableName = /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/i
 
@@ -59,34 +66,14 @@ export interface AntigravityOptions {
 interface Binary {
   readonly command: string
   readonly version?: string
+  readonly warning?: string
 }
 
-export function managedAntigravityDirectory(userData: string): string {
-  return resolve(userData, 'harnesses', 'antigravity-runtime')
-}
-
-export async function readManagedAntigravity(
-  userData: string,
-  executable = process.platform === 'win32' ? 'agy.exe' : 'antigravity',
-) {
-  const root = managedAntigravityDirectory(userData)
-  const active = decodeActiveRecord(await readSmallFile(join(root, 'active.json')))
-  if (active._tag === 'None') return undefined
-  const releaseDir = join(root, 'versions', active.value.releaseId)
-  const record = decodeReleaseRecord(await readSmallFile(join(releaseDir, 'release.json')))
-  if (record._tag === 'None' || !(await lstat(releaseDir)).isDirectory()) return undefined
-  const command = join(releaseDir, executable)
-  const info = await lstat(command)
-  if (!info.isFile() || info.size !== record.value.bytes) return undefined
-  await access(command, executable === 'agy.exe' ? constants.F_OK : constants.X_OK)
-  return { command, version: record.value.version, releaseId: active.value.releaseId }
-}
-
-export function expandAntigravityPath(path: string): string {
+function expandAntigravityPath(path: string): string {
   return /^~[\\/]/.test(path) ? resolve(homedir(), path.slice(2)) : resolve(path)
 }
 
-export function resolveAntigravityOverride(
+function resolveAntigravityOverride(
   override: string,
   environment: NodeJS.ProcessEnv,
   platform = process.platform,
@@ -108,34 +95,42 @@ async function externalCli(path: string, platform: NodeJS.Platform): Promise<boo
 const unavailable = (reason: HarnessLaunchUnavailable['reason'], message: string) =>
   new HarnessLaunchUnavailable({ reason, message })
 
-export const probeAntigravity = Effect.fn('probeAntigravity')(function* (
+/** True when the CLI is new enough, or does not say: the ACP handshake then decides. */
+const supportsAcp = Effect.fn('AntigravityLauncher.supportsAcp')(function* (command: string) {
+  const result = yield* probeMaintenanceCommand(liveMaintenanceHost(), command, ['--version'], {
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+    timeoutMs: 10_000,
+  })
+  const version = result?.exitCode === 0 ? parseVersion(result.stdout) : null
+  return version === null || compareVersions(version, MINIMUM_ANTIGRAVITY_VERSION) >= 0
+})
+
+const resolveBinary = Effect.fn('AntigravityLauncher.resolveBinary')(function* (
   options: AntigravityOptions,
   input: HarnessLauncherInput,
 ) {
   const platform = options.platform ?? process.platform
   const environment = { ...(options.environment ?? process.env), ...input.environment }
-  const pathEnv = executablePathEnv(environment, platform)
+  const isCli = (path: string) => Effect.promise(() => externalCli(path, platform))
   const override = input.instance.config?.binaryPath
-  const binary = yield* Effect.promise(async (): Promise<Binary | undefined> => {
-    if (override) {
-      const candidate = resolveAntigravityOverride(override, environment, platform)
-      if (candidate && (await externalCli(candidate, platform))) return { command: candidate }
-      return undefined
-    }
-    const managed = await readManagedAntigravity(
-      options.userData,
-      platform === 'win32' ? 'agy.exe' : 'antigravity',
-    ).catch(() => undefined)
-    if (managed) return managed
-    for (const directory of pathEnv.split(delimiter).filter(Boolean)) {
-      const candidate = which('agy', directory, platform)
-      if (candidate && (await externalCli(candidate, platform))) return { command: candidate }
-    }
-    return undefined
-  })
-  if (!binary)
-    return yield* override ? unavailable('invalid-config', invalidOverride) : unavailable('not-installed', noInstall)
-  return binary
+  if (override) {
+    const command = resolveAntigravityOverride(override, environment, platform)
+    if (!command || !(yield* isCli(command))) return yield* unavailable('invalid-config', invalidOverride)
+    if (!(yield* supportsAcp(command))) return yield* unavailable('invalid-config', outdated)
+    return { command } satisfies Binary
+  }
+  let foundOutdated = false
+  for (const directory of executablePathEnv(environment, platform).split(delimiter).filter(Boolean)) {
+    const command = which('agy', directory, platform)
+    if (!command || !(yield* isCli(command))) continue
+    if (yield* supportsAcp(command)) return { command } satisfies Binary
+    foundOutdated = true
+  }
+  const downloaded = yield* Effect.promise(() =>
+    readDownloadedAntigravity(options.userData, platform).catch(() => undefined),
+  )
+  if (downloaded) return { ...downloaded, warning: downloadedCopy } satisfies Binary
+  return yield* foundOutdated ? unavailable('invalid-config', outdated) : unavailable('not-installed', notInstalled)
 })
 
 export function antigravityAuthConfig(input: HarnessLauncherInput) {
@@ -203,58 +198,56 @@ export const acquireAntigravityRunTemp = Effect.fn('acquireAntigravityRunTemp')(
   return tempEnvironment(path, platform)
 })
 
-export function makeAntigravityLauncher(options: AntigravityOptions): HarnessLaunchers['Service']['antigravity'] {
-  return Effect.fn('AntigravityLauncher.resolve')(function* (input) {
-    const binary = yield* probeAntigravity(options, input)
-    const issue = antigravityConfigIssue(input)
-    if (issue) return yield* unavailable('invalid-config', issue)
-    const auth = antigravityAuthConfig(input)
-    const platform = options.platform ?? process.platform
-    const profile = antigravityProfileDirectory(options.userData, input.instanceId)
-    const env = Object.fromEntries(Object.entries(input.environment).filter(([key]) => !removed.has(key.toUpperCase())))
-    const gcp = { project: auth.project || undefined, location: auth.location || undefined }
-    const directory = join(profile, appData)
-    const profileFailed = () => unavailable('unavailable', 'The Antigravity profile could not be prepared.')
-    yield* Effect.tryPromise({
-      try: async () => {
-        await privateDirectory(profile, platform)
-        await privateDirectory(directory, platform)
-      },
-      catch: profileFailed,
-    })
-    yield* writeFileAtomic(
-      join(directory, 'settings.json'),
-      JSON.stringify({ auth: { type: auth.method }, gcp }) + '\n',
-      {
-        mode: 0o600,
-      },
-    ).pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(profileFailed))
-    return {
-      ...binary,
-      args: ['acp', '--gemini-dir', profile, '--app-data-dir', appData],
-      scrubEnv: antigravityScrubEnvironment,
-      prepareSession: acquireAntigravityRunTemp(options.userData, platform),
-      env: {
-        ...env,
-        GEMINI_HOME: profile,
-        AGY_ACP_FORCE_FILE_STORAGE: '1',
-        AGY_CLI_DISABLE_AUTO_UPDATE: '1',
-        ...(auth.method === 'oauth-personal' ? { SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0' } : {}),
-        ...(auth.method === 'gemini-api-key' && auth.key ? { GEMINI_API_KEY: auth.key } : {}),
-        ...(auth.method === 'agent-platform' && auth.key ? { GOOGLE_API_KEY: auth.key } : {}),
-        ...(auth.method === 'agent-platform' && !auth.key && auth.project && auth.location
-          ? { GOOGLE_CLOUD_PROJECT: auth.project, GOOGLE_CLOUD_LOCATION: auth.location }
-          : {}),
-      },
-    }
-  })
-}
-
-export class AntigravityLauncher extends Context.Service<
-  AntigravityLauncher,
-  HarnessLaunchers['Service']['antigravity']
->()('watchtower/infrastructure/AntigravityLauncher') {}
-
-export function antigravityLauncherLayer(options: AntigravityOptions): Layer.Layer<AntigravityLauncher> {
-  return Layer.succeed(AntigravityLauncher, makeAntigravityLauncher(options))
-}
+export const makeAntigravityLauncher = Effect.fn('makeAntigravityLauncher')(function* (options: AntigravityOptions) {
+  const runner = yield* CommandRunner
+  const resolveLaunch: HarnessLaunchers['Service']['antigravity'] = Effect.fn('AntigravityLauncher.resolve')(
+    function* (input) {
+      const binary = yield* resolveBinary(options, input).pipe(Effect.provideService(CommandRunner, runner))
+      const issue = antigravityConfigIssue(input)
+      if (issue) return yield* unavailable('invalid-config', issue)
+      const auth = antigravityAuthConfig(input)
+      const platform = options.platform ?? process.platform
+      const profile = antigravityProfileDirectory(options.userData, input.instanceId)
+      const env = Object.fromEntries(
+        Object.entries(input.environment).filter(([key]) => !removed.has(key.toUpperCase())),
+      )
+      const gcp = { project: auth.project || undefined, location: auth.location || undefined }
+      const directory = join(profile, appData)
+      const profileFailed = () => unavailable('unavailable', 'The Antigravity profile could not be prepared.')
+      yield* Effect.tryPromise({
+        try: async () => {
+          await privateDirectory(profile, platform)
+          await privateDirectory(directory, platform)
+        },
+        catch: profileFailed,
+      })
+      yield* writeFileAtomic(
+        join(directory, 'settings.json'),
+        JSON.stringify({ auth: { type: auth.method }, gcp }) + '\n',
+        {
+          mode: 0o600,
+        },
+      ).pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(profileFailed))
+      return {
+        ...binary,
+        args: ['acp', '--gemini-dir', profile, '--app-data-dir', appData],
+        scrubEnv: antigravityScrubEnvironment,
+        prepareSession: acquireAntigravityRunTemp(options.userData, platform),
+        env: {
+          ...env,
+          GEMINI_HOME: profile,
+          AGY_ACP_FORCE_FILE_STORAGE: '1',
+          // Releases before 1.6.2 accept only the exact value "true".
+          AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+          ...(auth.method === 'oauth-personal' ? { SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0' } : {}),
+          ...(auth.method === 'gemini-api-key' && auth.key ? { GEMINI_API_KEY: auth.key } : {}),
+          ...(auth.method === 'agent-platform' && auth.key ? { GOOGLE_API_KEY: auth.key } : {}),
+          ...(auth.method === 'agent-platform' && !auth.key && auth.project && auth.location
+            ? { GOOGLE_CLOUD_PROJECT: auth.project, GOOGLE_CLOUD_LOCATION: auth.location }
+            : {}),
+        },
+      }
+    },
+  )
+  return resolveLaunch
+})

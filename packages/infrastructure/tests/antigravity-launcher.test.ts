@@ -1,15 +1,18 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import type { HarnessLauncherInput } from '@watchtower/core/ports/harness-launchers'
+import { CommandRunner } from '@watchtower/core/ports/process'
 import type { AntigravityAuthMethod } from '@watchtower/shared/schemas/harness-driver-config'
 import * as Effect from 'effect/Effect'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { downloadedAntigravityDirectory } from '../src/agent-harnesses/antigravity/downloaded-runtime.js'
 import {
   acquireAntigravityRunTemp,
   antigravityConfigIssue,
+  type AntigravityOptions,
   makeAntigravityLauncher,
-  managedAntigravityDirectory,
   setupProcessEnvironment,
 } from '../src/agent-harnesses/antigravity/launcher.js'
 
@@ -23,8 +26,31 @@ afterEach(async () => {
 
 const name = process.platform === 'win32' ? 'agy.exe' : 'agy'
 
-async function createExecutable(file: string): Promise<string> {
-  await writeFile(file, 'cli')
+const versionRunner = CommandRunner.of({
+  run: (command, args) =>
+    Effect.promise(async () => ({
+      stdout: await readFile([command, ...args].find(word => /[\\/]agy(?:\.exe)?$/.test(word)) ?? command, 'utf8'),
+      exitCode: 0,
+    })),
+  start: () => Effect.die('The launcher starts no process.'),
+})
+
+const resolveLaunch = (options: Partial<AntigravityOptions>, input: Partial<HarnessLauncherInput>) =>
+  makeAntigravityLauncher({ userData, ...options }).pipe(
+    Effect.flatMap(resolve =>
+      resolve({
+        instanceId: 'demo',
+        instance: { driver: 'antigravity' },
+        environment: {},
+        secrets: {},
+        ...input,
+      }),
+    ),
+    Effect.provideService(CommandRunner, versionRunner),
+  )
+
+async function createExecutable(file: string, version = '1.5.0'): Promise<string> {
+  await writeFile(file, version)
   await chmod(file, 0o700)
   return file
 }
@@ -76,20 +102,23 @@ describe('Antigravity launch resolver', () => {
       HTTPS_PROXY: 'proxy',
     }
     const launch = await Effect.runPromise(
-      makeAntigravityLauncher({ userData })({
-        instanceId: 'abc',
-        instance: {
-          driver: 'antigravity',
-          config: {
-            binaryPath: command,
-            authMethod: method,
-            ...(project ? { gcpProject: project } : {}),
-            ...(location ? { gcpLocation: location } : {}),
+      resolveLaunch(
+        {},
+        {
+          instanceId: 'abc',
+          instance: {
+            driver: 'antigravity',
+            config: {
+              binaryPath: command,
+              authMethod: method,
+              ...(project ? { gcpProject: project } : {}),
+              ...(location ? { gcpLocation: location } : {}),
+            },
           },
+          environment: { GoOgLe_ApI_KeY: 'override' },
+          secrets: key ? { apiKey: key } : {},
         },
-        environment: { GoOgLe_ApI_KeY: 'override' },
-        secrets: key ? { apiKey: key } : {},
-      }),
+      ),
     )
     const profile = join(
       userData,
@@ -102,7 +131,7 @@ describe('Antigravity launch resolver', () => {
     expect(env).toMatchObject({
       GEMINI_HOME: profile,
       AGY_ACP_FORCE_FILE_STORAGE: '1',
-      AGY_CLI_DISABLE_AUTO_UPDATE: '1',
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
       HTTPS_PROXY: 'proxy',
     })
     for (const [property, value] of Object.entries(expected)) expect(env[property]).toBe(value)
@@ -135,52 +164,73 @@ describe('Antigravity launch resolver', () => {
     expect(result === undefined).toBe(!issue)
   })
 
-  it('prefers the custom path, then the active managed release, then PATH', async () => {
-    const pathBin = await createExecutable(join(userData, name))
-    const overrideDir = join(userData, 'custom')
-    await mkdir(overrideDir)
-    const override = await createExecutable(join(overrideDir, name))
-    const wrongName = await createExecutable(join(overrideDir, 'other.exe'))
-    const root = managedAntigravityDirectory(userData)
-    const releaseId = 'a'.repeat(64)
-    const release = join(root, 'versions', releaseId)
-    await mkdir(release, { recursive: true })
-    const managed = await createExecutable(join(release, process.platform === 'win32' ? 'agy.exe' : 'antigravity'))
-    await writeFile(join(root, 'active.json'), JSON.stringify({ releaseId }))
-    await writeFile(join(release, 'release.json'), JSON.stringify({ version: '1.2.3', bytes: 3 }))
+  describe('binary choice', () => {
     const launch = (binaryPath?: string) =>
       Effect.runPromise(
         Effect.result(
-          makeAntigravityLauncher({
-            userData,
-            environment: { PATH: userData },
-          })({
-            instanceId: 'demo',
-            instance: { driver: 'antigravity', config: binaryPath ? { binaryPath } : {} },
-            environment: {},
-            secrets: {},
-          }),
+          resolveLaunch(
+            { environment: { PATH: userData } },
+            { instance: { driver: 'antigravity', config: binaryPath ? { binaryPath } : {} } },
+          ),
         ),
       )
-    expect(await launch(override)).toMatchObject({ _tag: 'Success', success: { command: override } })
-    expect(await launch(wrongName)).toMatchObject({ _tag: 'Failure', failure: { reason: 'invalid-config' } })
-    expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: managed, version: '1.2.3' } })
-    await rm(join(root, 'active.json'))
-    expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: pathBin } })
-    await rm(pathBin)
-    expect(await launch()).toMatchObject({ _tag: 'Failure', failure: { reason: 'not-installed' } })
+    async function createDownloadedCopy(): Promise<string> {
+      const root = downloadedAntigravityDirectory(userData)
+      const releaseId = 'a'.repeat(64)
+      const release = join(root, 'versions', releaseId)
+      await mkdir(release, { recursive: true })
+      await writeFile(join(root, 'active.json'), JSON.stringify({ releaseId }))
+      await writeFile(join(release, 'release.json'), JSON.stringify({ version: '1.5.2', bytes: 5 }))
+      return createExecutable(join(release, process.platform === 'win32' ? 'agy.exe' : 'antigravity'), '1.5.2')
+    }
+
+    it('prefers the custom path, then PATH, then the copy downloaded by an earlier version', async () => {
+      const pathBin = await createExecutable(join(userData, name))
+      await mkdir(join(userData, 'custom'))
+      const override = await createExecutable(join(userData, 'custom', name))
+      const wrongName = await createExecutable(join(userData, 'custom', 'other.exe'))
+      const downloaded = await createDownloadedCopy()
+
+      expect(await launch(override)).toMatchObject({ _tag: 'Success', success: { command: override } })
+      expect(await launch(wrongName)).toMatchObject({ _tag: 'Failure', failure: { reason: 'invalid-config' } })
+      const onPath = await launch()
+      expect(onPath).toMatchObject({ _tag: 'Success', success: { command: pathBin } })
+      expect(onPath).not.toHaveProperty('success.warning')
+      await rm(pathBin)
+      expect(await launch()).toMatchObject({
+        _tag: 'Success',
+        success: { command: downloaded, version: '1.5.2', warning: expect.stringContaining('no more updates') },
+      })
+      await rm(downloaded)
+      expect(await launch()).toMatchObject({ _tag: 'Failure', failure: { reason: 'not-installed' } })
+    })
+
+    it('skips a CLI that is too old for ACP and says how to update it', async () => {
+      const old = await createExecutable(join(userData, name), '1.4.12')
+      const outdated = {
+        _tag: 'Failure',
+        failure: { reason: 'invalid-config', message: expect.stringContaining('agy update') },
+      }
+      expect(await launch()).toMatchObject(outdated)
+      expect(await launch(old)).toMatchObject(outdated)
+      const downloaded = await createDownloadedCopy()
+      expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: downloaded } })
+    })
+
+    it('leaves a CLI that does not report a version to the ACP handshake', async () => {
+      const unknown = await createExecutable(join(userData, name), 'development build')
+      expect(await launch()).toMatchObject({ _tag: 'Success', success: { command: unknown } })
+    })
   })
 
   it('reports missing credentials for an API-key instance', async () => {
     const binaryPath = await createExecutable(join(userData, name))
     const result = await Effect.runPromise(
       Effect.result(
-        makeAntigravityLauncher({ userData })({
-          instanceId: 'demo',
-          instance: { driver: 'antigravity', config: { binaryPath, authMethod: 'gemini-api-key' } },
-          secrets: {},
-          environment: {},
-        }),
+        resolveLaunch(
+          {},
+          { instance: { driver: 'antigravity', config: { binaryPath, authMethod: 'gemini-api-key' } } },
+        ),
       ),
     )
     expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'invalid-config' } })
@@ -208,14 +258,7 @@ describe('Antigravity launch resolver', () => {
   it('never creates or fixes a temp directory at resolution; each session acquires and removes its own', async () => {
     const binaryPath = await createExecutable(join(userData, name))
     const resolve = () =>
-      Effect.runPromise(
-        makeAntigravityLauncher({ userData })({
-          instanceId: 'demo',
-          instance: { driver: 'antigravity', config: { binaryPath } },
-          environment: {},
-          secrets: {},
-        }),
-      )
+      Effect.runPromise(resolveLaunch({}, { instance: { driver: 'antigravity', config: { binaryPath } } }))
     const [first, second] = [await resolve(), await resolve()]
     for (const launch of [first, second]) {
       expect(Object.keys(launch.env).filter(key => /^(TEMP|TMP|TMPDIR)$/i.test(key))).toEqual([])

@@ -76,7 +76,6 @@ import { checkoutNavigationHandlers } from './rpc/checkout-navigation-handlers.j
 import { conversationForkHandlers } from './rpc/conversation-fork-handlers.js'
 import { externalEditorsHandlers } from './rpc/external-editors-handlers.js'
 import { harnessAuthHandlers } from './rpc/harness-auth-handlers.js'
-import { harnessInstallHandlers } from './rpc/harness-install-handlers.js'
 import { harnessMaintenanceHandlers } from './rpc/harness-maintenance-handlers.js'
 import { harnessSettingsHandlers } from './rpc/harness-settings-handlers.js'
 import { ledgerHandlers } from './rpc/ledger-handlers.js'
@@ -290,11 +289,11 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
           closeDeadlineMs: 3_000,
           closeTimeoutMs: 2_000,
           loadConnectionCatalog: () => loadHarnessConnectionCatalog(snapshot, process.execPath),
-          // Sign-in, sign-out and runtime removal stop and wait for these sessions; a provider being set up refuses new
+          // Sign-in, sign-out and instance removal stop and wait for these sessions; a provider being set up refuses new
           // ones.
-          trackInstanceSession: (instanceId, driver, stop) =>
+          trackInstanceSession: (instanceId, stop) =>
             setupActivity
-              .trackSession(instanceId, driver, stop)
+              .trackSession(instanceId, stop)
               .pipe(Effect.mapError(error => new InvalidDriverStateError({ operation: 'connect', cause: error }))),
         }),
         scope,
@@ -442,7 +441,6 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
         ),
         harnessMaintenanceHandlers(),
         acpRegistryHandlers(),
-        harnessInstallHandlers(),
         harnessAuthHandlers(),
         ledgerHandlers({ revealFile: filename => hostCapabilities.reveal(filename) }),
       ),

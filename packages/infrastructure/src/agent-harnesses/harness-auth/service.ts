@@ -212,8 +212,12 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
             waitForAuthorization(flow, 'loopback'),
             options.browserExecutable,
           )
+          // Antigravity 1.5.29 merged Gemini Enterprise into its Google sign-in and stopped offering a method of its own.
+          const offered = registryAuthMethods(initialized).map(method => method.id)
+          const methodId =
+            !offered.includes(flow.methodId) && offered.includes('oauth-personal') ? 'oauth-personal' : flow.methodId
           yield* rpc
-            .request(initialized.info ? 'auth/login' : 'authenticate', { methodId: flow.methodId })
+            .request(initialized.info ? 'auth/login' : 'authenticate', { methodId })
             .pipe(Effect.mapError(() => authError('sign-in-failed')))
         }
         yield* verify(flow.instanceId)
@@ -276,7 +280,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
           const configured = yield* instance(instanceId)
           const { driver } = configured
           if (driver !== 'antigravity' && driver !== 'acp-registry') return yield* authError('not-supported')
-          const release = activity.acquireAuth(instanceId, driver)
+          const release = activity.acquireAuth(instanceId)
           if (!release) return yield* authError('busy')
           return yield* Effect.gen(function* () {
             let choices: readonly HarnessAuthMethod[]
@@ -419,7 +423,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
           const configured = yield* instance(id)
           if (configured.driver !== 'antigravity' && configured.driver !== 'acp-registry')
             return yield* authError('not-supported')
-          const release = activity.acquireAuth(id, configured.driver)
+          const release = activity.acquireAuth(id)
           if (!release) return yield* authError('busy')
           const logout = Effect.gen(function* () {
             const launch = yield* prepareSetupLaunch(yield* resolve(id, configured))

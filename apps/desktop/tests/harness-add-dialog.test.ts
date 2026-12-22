@@ -1,7 +1,6 @@
 import type { AcpRegistryAgent } from '@watchtower/shared/schemas/acp-registry'
 import type { HarnessAuthMethod, HarnessAuthState } from '@watchtower/shared/schemas/harness-auth'
 import type { HarnessDriver } from '@watchtower/shared/schemas/harness-drivers'
-import { type HarnessInstallState, idleHarnessInstallState } from '@watchtower/shared/schemas/harness-install'
 import type { HarnessInstanceEntry, HarnessInstanceView } from '@watchtower/shared/schemas/harness-settings'
 import { describe, expect, it } from 'vitest'
 
@@ -33,14 +32,11 @@ import {
 } from '@/renderer/features/settings/harness-add-dialog-logic.js'
 import { emptyEnvironmentDraft } from '@/renderer/features/settings/harness-environment-drafts.js'
 import {
+  antigravityInstallCommand,
   authAccountDescription,
   authStartLabel,
-  installActionLabel,
-  installProgress,
-  installStatusText,
   interactionUrl,
   isAuthActive,
-  isInstallActive,
   selectedAuthMethod,
 } from '@/renderer/features/settings/harness-setup-logic.js'
 
@@ -498,70 +494,10 @@ describe('buildHarnessInstance', () => {
   })
 })
 
-describe('Managed Runtime install', () => {
-  const state = (patch: Partial<HarnessInstallState> = {}): HarnessInstallState => ({
-    ...idleHarnessInstallState('antigravity'),
-    canInstall: true,
-    ...patch,
-  })
-  const context = { usesCustomBinary: false, enabled: true }
-
-  it('treats downloading, extracting and verifying as active', () => {
-    expect(isInstallActive(null)).toBe(false)
-    expect(isInstallActive(state())).toBe(false)
-    for (const phase of ['downloading', 'extracting', 'verifying'] as const)
-      expect(isInstallActive(state({ phase }))).toBe(true)
-    expect(isInstallActive(state({ phase: 'failed' }))).toBe(false)
-  })
-
-  it('describes the status in one line', () => {
-    expect(installStatusText(null, context)).toBe('Checking the runtime.')
-    expect(
-      installStatusText(state({ phase: 'downloading', downloadedBytes: 1_500_000, totalBytes: null }), context),
-    ).toBe('Downloading 1.5 MB.')
-    expect(
-      installStatusText(state({ phase: 'downloading', downloadedBytes: 2_000_000, totalBytes: 10_000_000 }), context),
-    ).toBe('Downloading 2.0 MB of 10.0 MB.')
-    expect(installStatusText(state({ phase: 'extracting' }), context)).toBe('Extracting the runtime.')
-    expect(installStatusText(state({ phase: 'verifying' }), context)).toBe('Checking the downloaded runtime.')
-    expect(installStatusText(state({ installedVersion: '1.2.0', version: '1.2.0' }), context)).toBe(
-      'Installed, version 1.2.0.',
-    )
-    expect(installStatusText(state({ installedVersion: '1.2.0', version: '1.3.0' }), context)).toBe(
-      'Installed, version 1.2.0. Version 1.3.0 is available.',
-    )
-    expect(installStatusText(state({ totalBytes: 12_300_000 }), context)).toBe('13 MB download.')
-    expect(installStatusText(state(), context)).toBe('Not installed.')
-    expect(installStatusText(state(), { usesCustomBinary: true, enabled: true })).toBe('Uses the custom binary path.')
-    expect(installStatusText(state(), { usesCustomBinary: true, enabled: false })).toBe(
-      'The custom binary path has not been checked.',
-    )
-  })
-
-  it('picks the install button text from what is installed and what failed', () => {
-    expect(installActionLabel(null)).toBeNull()
-    expect(installActionLabel(state({ canInstall: false }))).toBeNull()
-    expect(installActionLabel(state({ phase: 'downloading' }))).toBeNull()
-    expect(installActionLabel(state())).toBe('Install')
-    expect(installActionLabel(state({ phase: 'failed' }))).toBe('Retry installation')
-    expect(installActionLabel(state({ phase: 'cancelled' }))).toBe('Retry installation')
-    expect(installActionLabel(state({ installedVersion: '1.0.0', version: '1.1.0' }))).toBe('Update')
-    expect(installActionLabel(state({ installedVersion: '1.0.0', version: '1.0.0' }))).toBe('Reinstall')
-    expect(installActionLabel(state({ installedVersion: '1.0.0' }))).toBe('Reinstall')
-  })
-
-  it('reports download progress only while the size is known', () => {
-    expect(installProgress(state({ phase: 'downloading', downloadedBytes: 5, totalBytes: 10 }))).toEqual({
-      value: 5,
-      max: 10,
-    })
-    expect(installProgress(state({ phase: 'downloading', downloadedBytes: 20, totalBytes: 10 }))).toEqual({
-      value: 10,
-      max: 10,
-    })
-    expect(installProgress(state({ phase: 'downloading', downloadedBytes: 5, totalBytes: null }))).toBeNull()
-    expect(installProgress(state({ phase: 'extracting', totalBytes: 10 }))).toBeNull()
-    expect(installProgress(null)).toBeNull()
+describe('Antigravity CLI install', () => {
+  it("offers Google's installer for the platform", () => {
+    expect(antigravityInstallCommand(true)).toBe('irm https://antigravity.google/cli/install.ps1 | iex')
+    expect(antigravityInstallCommand(false)).toBe('curl -fsSL https://antigravity.google/cli/install.sh | bash')
   })
 })
 

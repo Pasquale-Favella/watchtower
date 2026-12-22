@@ -4,7 +4,6 @@ import * as Schema from 'effect/Schema'
 import { coachHarnessesResultSchema } from '../schemas/agents.js'
 import { activeCurrencySchema } from '../schemas/fx.js'
 import { harnessAuthStateSchema } from '../schemas/harness-auth.js'
-import { harnessInstallStateSchema } from '../schemas/harness-install.js'
 import { harnessMaintenanceRowsSchema } from '../schemas/harness-maintenance.js'
 import { harnessSettingsViewSchema } from '../schemas/harness-settings.js'
 import { scanStatusSchema, storeChangedMessageSchema } from '../schemas/ipc.js'
@@ -74,11 +73,6 @@ export const lifecycleEventSchema = Schema.Union([
   Schema.Struct({
     _tag: writable(Schema.Literal('HarnessMaintenanceChanged')),
     rows: writable(harnessMaintenanceRowsSchema),
-  }),
-  /** Not part of the snapshot. */
-  Schema.Struct({
-    _tag: writable(Schema.Literal('HarnessInstallChanged')),
-    state: writable(harnessInstallStateSchema),
   }),
   /** Not part of the snapshot. */
   Schema.Struct({
