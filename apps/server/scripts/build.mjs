@@ -12,7 +12,7 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
  * Reading these as many small files from node_modules delays the first window. Native modules and packages that start
  * their own processes must stay external.
  */
-const bundledLibraries = new Set(['@agentclientprotocol/sdk', '@modelcontextprotocol/sdk', 'adm-zip', 'yaml'])
+const bundledLibraries = new Set(['@agentclientprotocol/sdk', '@modelcontextprotocol/sdk', 'jszip', 'yaml'])
 const bundled = name => name === 'effect' || name.startsWith('@effect/') || bundledLibraries.has(name)
 const external = [
   ...Object.keys(pkg.dependencies ?? {})

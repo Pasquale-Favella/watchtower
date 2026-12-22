@@ -61,7 +61,7 @@ have to be invented, only moved off Electron IPC.
 10. **Agents warm up after the first screen.** The agent processes the server starts on its own, the connection
     inspections and the first harness probes, wait 5 s. Whatever the user asks for in that time (a model picker, a Run,
     a provider refresh) starts at once.
-11. **Libraries read at startup are bundled.** The MCP and ACP SDKs, `yaml`, `adm-zip` and `electron-updater` are part
+11. **Libraries read at startup are bundled.** The MCP and ACP SDKs, `yaml`, `jszip` and `electron-updater` are part
     of the bundles, because reading them as separate files delayed the first window. They stay in the manifests'
     `dependencies`, so the packaged app still carries their packages and licences. Native modules, the Claude Agent
     SDK and the ACP agents, which run as their own processes, stay external.

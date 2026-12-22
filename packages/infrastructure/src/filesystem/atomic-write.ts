@@ -7,6 +7,7 @@ import * as FileSystem from 'effect/FileSystem'
 import * as PlatformError from 'effect/PlatformError'
 import * as Predicate from 'effect/Predicate'
 import * as Schedule from 'effect/Schedule'
+import * as Stream from 'effect/Stream'
 import { basename, dirname, join } from 'path'
 
 import { mapPlatformCloseCause } from '../platform/platform-file-errors.js'
@@ -52,7 +53,7 @@ const existingMode = (fs: FileSystem.FileSystem, path: string) =>
 function stage<E, R>(
   fs: FileSystem.FileSystem,
   temporary: string,
-  bytes: Uint8Array,
+  data: Uint8Array | Stream.Stream<Uint8Array, E, R>,
   mode: number | undefined,
   checkpoint: Effect.Effect<void, E, R>,
 ): Effect.Effect<void, AtomicWriteError | E, R> {
@@ -60,7 +61,7 @@ function stage<E, R>(
   let checkpointFailed = false
   const check = checkpoint.pipe(Effect.tapError(() => Effect.sync(() => (checkpointFailed = true))))
   return Effect.exit(
-    Effect.uninterruptible(
+    Effect.uninterruptibleMask(restore =>
       Effect.scoped(
         Effect.gen(function* () {
           const opened = yield* Effect.exit(
@@ -72,8 +73,13 @@ function stage<E, R>(
           }
           operationExit = yield* Effect.exit(
             Effect.gen(function* () {
+              const write = (bytes: Uint8Array) =>
+                opened.value.writeAll(bytes).pipe(Effect.mapError(failWith('write', temporary)))
               yield* check
-              yield* opened.value.writeAll(bytes).pipe(Effect.mapError(failWith('write', temporary)))
+              // Only the wait for the next chunk can be interrupted; each write and the close still complete.
+              yield* Stream.isStream(data)
+                ? restore(Stream.runForEach(data, bytes => Effect.uninterruptible(write(bytes))))
+                : write(data)
               yield* check
               yield* opened.value.sync.pipe(Effect.mapError(failWith('sync', temporary)))
               if (mode !== undefined)
@@ -107,7 +113,7 @@ function stage<E, R>(
  */
 export const writeFileAtomic = Effect.fnUntraced(function* <E = never, R = never>(
   path: string,
-  data: string | Uint8Array,
+  data: string | Uint8Array | Stream.Stream<Uint8Array, E, R>,
   options: AtomicWriteOptions<E, R> = {},
 ): Effect.fn.Return<boolean, AtomicWriteError | E, FileSystem.FileSystem | R> {
   const fs = yield* FileSystem.FileSystem
@@ -116,7 +122,7 @@ export const writeFileAtomic = Effect.fnUntraced(function* <E = never, R = never
     yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failWith('mkdir', directory)))
   const mode = options.mode ?? (yield* existingMode(fs, path))
   const checkpoint: Effect.Effect<void, E, R> = options.checkpoint ?? Effect.void
-  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
+  const content = typeof data === 'string' ? new TextEncoder().encode(data) : data
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const temporary = yield* Effect.sync(() =>
@@ -128,7 +134,7 @@ export const writeFileAtomic = Effect.fnUntraced(function* <E = never, R = never
           owned ? Effect.uninterruptible(fs.remove(temporary, { force: true })).pipe(Effect.ignore) : Effect.void,
         ),
       )
-      yield* stage(fs, temporary, bytes, mode, checkpoint)
+      yield* stage(fs, temporary, content, mode, checkpoint)
       yield* checkpoint
       if (options.commitIf && !(yield* options.commitIf)) return false
       yield* Effect.uninterruptible(

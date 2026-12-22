@@ -3,12 +3,17 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
-import AdmZip from 'adm-zip'
+import { describe, expect, it } from '@watchtower/test-support/effect'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as PlatformError from 'effect/PlatformError'
-import { afterEach, describe, expect, it } from 'vitest'
+import * as Stream from 'effect/Stream'
+import JSZip from 'jszip'
+import { afterEach } from 'vitest'
 
 import { ensureZipSuffix, exportStamp, zipExportFolder } from '../src/export-zip.js'
 
@@ -47,24 +52,19 @@ describe('export-zip', () => {
 
     const target = join(base, 'nested', `${topName}.zip`)
     mkdirSync(dirname(target), { recursive: true })
-    const previousZip = new AdmZip()
-    previousZip.addFile('previous.txt', Buffer.from('previous'))
-    writeFileSync(target, previousZip.toBuffer())
+    writeFileSync(target, await new JSZip().file('previous.txt', 'previous').generateAsync({ type: 'nodebuffer' }))
     const returned = await Effect.runPromise(
       zipExportFolder(staging, target, topName).pipe(Effect.provide(NodeFileSystem.layer)),
     )
 
     expect(returned).toBe(target)
     expect(existsSync(target)).toBe(true)
-    const zip = new AdmZip(target)
-    const entryNames = zip.getEntries().map(entry => entry.entryName)
-    expect(entryNames.every(name => name.startsWith(`${topName}/`))).toBe(true)
-    expect(entryNames).not.toContain('previous.txt')
-    expect(entryNames).toContain(`${topName}/daily.csv`)
-    expect(entryNames).toContain(`${topName}/README.txt`)
-    expect(entryNames).toContain(`${topName}/.watchtower-export`)
-    expect(zip.readAsText(`${topName}/daily.csv`)).toContain('€,à')
-    expect(zip.readAsText(`${topName}/README.txt`)).toBe('hello')
+    const zip = await JSZip.loadAsync(readFileSync(target))
+    expect(Object.keys(zip.files).sort()).toEqual(
+      ['.watchtower-export', 'README.txt', 'daily.csv'].map(name => `${topName}/${name}`),
+    )
+    expect(await zip.file(`${topName}/daily.csv`)?.async('string')).toBe('€,à\r\n1,one')
+    expect(await zip.file(`${topName}/README.txt`)?.async('string')).toBe('hello')
   })
 
   it('preserves the previous archive and removes the temp file when replacement fails', async () => {
@@ -76,9 +76,7 @@ describe('export-zip', () => {
 
     const target = join(base, 'nested', `${topName}.zip`)
     mkdirSync(dirname(target))
-    const previousZip = new AdmZip()
-    previousZip.addFile('previous.txt', Buffer.from('previous'))
-    const previousArchive = previousZip.toBuffer()
+    const previousArchive = Buffer.from('previous archive')
     writeFileSync(target, previousArchive)
     const renameFailureLayer = Layer.effect(
       FileSystem.FileSystem,
@@ -115,9 +113,93 @@ describe('export-zip', () => {
     })
 
     expect(readFileSync(target)).toEqual(previousArchive)
-    expect(new AdmZip(target).readAsText('previous.txt')).toBe('previous')
     expect(
       readdirSync(dirname(target)).filter(name => name.startsWith(`${basename(target)}.`) && name.endsWith('.tmp')),
     ).toEqual([])
   })
+
+  it.effect('compresses nested files under forward-slash UTF-8 names stamped with local time', () =>
+    Effect.gen(function* () {
+      const base = freshBase()
+      const staging = join(base, 'staging')
+      mkdirSync(join(staging, 'più'), { recursive: true })
+      const contents = 'model,cost\n'.repeat(50_000)
+      writeFileSync(join(staging, 'più', 'attività €.csv'), contents)
+      const target = join(base, 'export.zip')
+
+      const before = new Date()
+      yield* zipExportFolder(staging, target, 'top').pipe(Effect.provide(NodeFileSystem.layer))
+
+      const bytes = readFileSync(target)
+      expect(bytes.byteLength).toBeLessThan(contents.length / 10)
+      const zip = yield* Effect.promise(() => JSZip.loadAsync(bytes, { checkCRC32: true }))
+      expect(Object.keys(zip.files)).toEqual(['top/più/attività €.csv'])
+      const entry = zip.file('top/più/attività €.csv') ?? (yield* Effect.die('missing entry'))
+      expect(yield* Effect.promise(() => entry.async('string'))).toBe(contents)
+      // jszip reads the stored wall-clock fields back as UTC.
+      const storedAsLocal = entry.date.getTime() + before.getTimezoneOffset() * 60_000
+      expect(Math.abs(storedAsLocal - before.getTime())).toBeLessThan(60_000)
+    }),
+  )
+
+  const withStream = (stream: (fs: FileSystem.FileSystem) => FileSystem.FileSystem['stream']) =>
+    Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, fs => FileSystem.FileSystem.of({ ...fs, stream: stream(fs) })),
+    ).pipe(Layer.provide(NodeFileSystem.layer))
+
+  it.effect('fails with the read error and keeps the previous archive when a staged file cannot be read', () =>
+    Effect.gen(function* () {
+      const base = freshBase()
+      const staging = join(base, 'staging')
+      mkdirSync(staging)
+      for (const name of ['a.csv', 'b.csv', 'c.csv']) writeFileSync(join(staging, name), name.repeat(100_000))
+      const target = join(base, 'export.zip')
+      writeFileSync(target, 'previous')
+      const unreadable = PlatformError.systemError({ _tag: 'BadResource', module: 'FileSystem', method: 'read' })
+
+      const error = yield* Effect.flip(
+        zipExportFolder(staging, target, 'top').pipe(
+          Effect.provide(
+            withStream(
+              fs => (path, options) =>
+                basename(path) === 'b.csv'
+                  ? Stream.concat(fs.stream(path, { ...options, bytesToRead: 1000 }), Stream.fail(unreadable))
+                  : fs.stream(path, options),
+            ),
+          ),
+        ),
+      )
+
+      expect(error).toMatchObject({ _tag: 'ExportZipError', cause: unreadable })
+      expect(readFileSync(target, 'utf8')).toBe('previous')
+      expect(readdirSync(base).sort()).toEqual(['export.zip', 'staging'])
+    }),
+  )
+
+  it.effect('stops on interruption, closing the staged files and removing the temp file', () =>
+    Effect.gen(function* () {
+      const base = freshBase()
+      const staging = join(base, 'staging')
+      mkdirSync(staging)
+      writeFileSync(join(staging, 'daily.csv'), '1,one')
+      const target = join(base, 'export.zip')
+      const reading = yield* Deferred.make()
+      const closed = yield* Deferred.make()
+      const stalledRead = Stream.fromEffect(
+        Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never)),
+      ).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)))
+
+      const fiber = yield* Effect.forkChild(
+        zipExportFolder(staging, target, 'top').pipe(Effect.provide(withStream(() => () => stalledRead))),
+      )
+      yield* Deferred.await(reading)
+      expect(readdirSync(base).filter(name => name.endsWith('.tmp'))).toHaveLength(1)
+      yield* Fiber.interrupt(fiber)
+
+      expect(Exit.hasInterrupts(yield* Fiber.await(fiber))).toBe(true)
+      expect(yield* Deferred.isDone(closed)).toBe(true)
+      expect(readdirSync(base)).toEqual(['staging'])
+    }),
+  )
 })

@@ -11,6 +11,7 @@ import * as Fiber from 'effect/Fiber'
 import * as FileSystem from 'effect/FileSystem'
 import * as PlatformError from 'effect/PlatformError'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import * as TestClock from 'effect/testing/TestClock'
 import { afterEach, beforeEach } from 'vitest'
 
@@ -134,6 +135,20 @@ describe('writeFileAtomic', () => {
       yield* Fiber.join(interrupted)
       expect(Exit.hasInterrupts(yield* Fiber.await(fiber))).toBe(true)
       expect(readFileSync(target, 'utf8')).toBe('old')
+      expect(temporaries()).toEqual([])
+    }),
+  )
+
+  it.effect('writes a stream in order and keeps the old content when the stream fails', () =>
+    Effect.gen(function* () {
+      const target = join(root, 'export.bin')
+      const chunks = Stream.make('one ', 'two').pipe(Stream.encodeText)
+      yield* run(writeFileAtomic(target, chunks))
+      expect(readFileSync(target, 'utf8')).toBe('one two')
+
+      const error = yield* Effect.flip(run(writeFileAtomic(target, Stream.concat(chunks, Stream.fail(new Declined())))))
+      expect(error).toBeInstanceOf(Declined)
+      expect(readFileSync(target, 'utf8')).toBe('one two')
       expect(temporaries()).toEqual([])
     }),
   )
