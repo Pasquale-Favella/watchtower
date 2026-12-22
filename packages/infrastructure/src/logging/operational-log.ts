@@ -56,7 +56,8 @@ const DEFAULT_ROLL_SIZE = '5m'
 const DEFAULT_ROLL_COUNT = 2
 /** Rotated generation of the active file: `operational.log.1` is the newest,
  * `.2` the one before it, and anything beyond the quota is pruned on boot. */
-const ROTATED_PATTERN = /^operational\.log\.(\d+)$/
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, match => `\\${match}`)
+
 /** Event name for an `Effect.log` that carries no `event` annotation — the
  * pre-existing name for "an Effect log with no opinion of its own". */
 const DEFAULT_LOG_EVENT = 'effect.log'
@@ -66,6 +67,11 @@ const LEVEL_RANK: Readonly<Record<LogLevel, number>> = { debug: 10, info: 20, wa
 export interface OperationalLogOptions {
   logDir: string
   isPackaged: boolean
+  /** The active file's name; rotated generations append `.1`, `.2`. One per process sharing a directory: the
+   *  server writes `operational.log`, the desktop shell its own (ADR 0060). */
+  fileName?: string
+  /** Where the development echo goes. The server keeps stdout for its launcher, so it echoes to stderr. */
+  echoTo?: 'stdout' | 'stderr'
   /** Test-only rotation overrides for the #131 quota test; production always
    * uses the defaults above. */
   size?: string | number
@@ -121,18 +127,22 @@ class OperationalLogWriter {
   private readonly minRank: number
   /** Dev-only console echo: the one thing `pino-pretty` was doing, reduced to
    * the transform it actually performed (colourise off, one line per record). */
-  private readonly echo: boolean
+  private readonly echo: NodeJS.WriteStream | null
+  private readonly fileName: string
+  private readonly rotatedPattern: RegExp
   private fd: number | null = null
   private bytes = 0
 
   constructor(opts: OperationalLogOptions) {
     this.dir = opts.logDir
-    this.file = join(opts.logDir, OPERATIONAL_LOG_FILE)
+    this.fileName = opts.fileName ?? OPERATIONAL_LOG_FILE
+    this.file = join(opts.logDir, this.fileName)
+    this.rotatedPattern = new RegExp(`^${escapeRegExp(this.fileName)}\\.(\\d+)$`)
     const size = parseRollSize(opts.size ?? DEFAULT_ROLL_SIZE)
     this.maxBytes = Number.isFinite(size) && size > 0 ? size : parseRollSize(DEFAULT_ROLL_SIZE)
     this.keep = rotationLimit(opts.count)
     this.minRank = LEVEL_RANK[opts.isPackaged ? 'info' : 'debug']
-    this.echo = !opts.isPackaged
+    this.echo = opts.isPackaged ? null : opts.echoTo === 'stderr' ? process.stderr : process.stdout
     mkdirSync(this.dir, { recursive: true })
     this.prune()
     this.reopen()
@@ -153,7 +163,7 @@ class OperationalLogWriter {
       if (this.bytes > 0 && this.bytes + bytes > this.maxBytes) this.rotate()
       writeSync(this.fd, line)
       this.bytes += bytes
-      if (this.echo) process.stdout.write(`[${time.slice(11, 23)}] ${level.toUpperCase()}: ${line}`)
+      this.echo?.write(`[${time.slice(11, 23)}] ${level.toUpperCase()}: ${line}`)
     } catch {
       /* a log must never break its caller, whatever the disk is doing */
     }
@@ -194,8 +204,8 @@ class OperationalLogWriter {
     this.bytes = 0
     try {
       for (let index = this.keep; index >= 1; index -= 1) {
-        const from = index === 1 ? this.file : join(this.dir, `${OPERATIONAL_LOG_FILE}.${index - 1}`)
-        const to = join(this.dir, `${OPERATIONAL_LOG_FILE}.${index}`)
+        const from = index === 1 ? this.file : join(this.dir, `${this.fileName}.${index - 1}`)
+        const to = join(this.dir, `${this.fileName}.${index}`)
         if (index === this.keep) rmSync(to, { force: true })
         if (existsSync(from)) renameSync(from, to)
       }
@@ -210,7 +220,7 @@ class OperationalLogWriter {
    * forever. */
   private prune(): void {
     for (const entry of readdirSync(this.dir)) {
-      const match = ROTATED_PATTERN.exec(entry)
+      const match = this.rotatedPattern.exec(entry)
       if (match && Number(match[1]) > this.keep) rmSync(join(this.dir, entry), { force: true })
     }
   }

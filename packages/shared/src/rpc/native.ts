@@ -41,13 +41,18 @@ export const StartScan = Rpc.make('scan:start', {
   error: NativeCallError,
 })
 
-export const NativeRpcGroup = RpcGroup.make(
-  StartScan,
-  Rpc.make('scan:active', { success: Schema.Boolean, error: NativeCallError }),
+/** The updater belongs to the desktop shell (ADR 0060). */
+export const UpdatesRpcGroup = RpcGroup.make(
   Rpc.make('updates:status', { success: updateStatusSchema, error: NativeRpcError }),
   Rpc.make('updates:check', { success: updateStatusSchema, error: NativeRpcError }),
   Rpc.make('updates:download', { success: updateStatusSchema, error: NativeRpcError }),
   Rpc.make('updates:install', { success: updateStatusSchema, error: NativeRpcError }),
+)
+
+/** The application operations the Watchtower server answers (ADR 0060). */
+export const ServerNativeRpcGroup = RpcGroup.make(
+  StartScan,
+  Rpc.make('scan:active', { success: Schema.Boolean, error: NativeCallError }),
   Rpc.make('export', { payload: exportRequestSchema, success: exportResultSchema, error: NativeCallError }),
   Rpc.make('ledger-mcp:status', { success: ledgerMcpStatusSchema, error: NativeCallError }),
   Rpc.make('ledger-mcp:startup:set', {
@@ -65,3 +70,5 @@ export const NativeRpcGroup = RpcGroup.make(
   }),
   Rpc.make('skills:save', { payload: skillsSaveRequestSchema, success: skillsSaveResultSchema, error: NativeRpcError }),
 )
+
+export const NativeRpcGroup = ServerNativeRpcGroup.merge(UpdatesRpcGroup)

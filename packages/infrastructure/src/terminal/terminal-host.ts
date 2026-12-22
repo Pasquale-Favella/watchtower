@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 
 import { TerminalHost, TerminalHostError, type TerminalSpawnRequest } from '@watchtower/core/ports/terminal-host'
+import { errorCodeFor } from '@watchtower/shared/logging'
 import {
   TERMINAL_MAX_COLS,
   TERMINAL_MAX_LIVE_SESSIONS,
@@ -31,6 +31,7 @@ import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 
 import { killProcessTree } from '../agent-harnesses/process-tree.js'
+import { isExecutable as fileIsExecutable } from '../process/executable.js'
 import { terminalEnvironment, type TerminalEnvironmentSource } from './environment.js'
 import { nodePtySpawner, type PtyProcess, type PtySpawner } from './pty.js'
 import { TerminalScrollback } from './scrollback.js'
@@ -47,7 +48,7 @@ export interface TerminalHostOptions {
   readonly spawner?: PtySpawner
   readonly platform?: NodeJS.Platform
   readonly environment?: () => TerminalEnvironmentSource
-  readonly shellExists?: (file: string) => boolean
+  readonly isExecutable?: (file: string) => boolean
   readonly directoryExists?: (directory: string) => Effect.Effect<boolean>
   readonly killTree?: (pid: number) => Effect.Effect<unknown>
   readonly killGraceMs?: number
@@ -114,7 +115,7 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
   const spawner = options.spawner ?? nodePtySpawner
   const platform = options.platform ?? process.platform
   const environment = options.environment ?? (() => process.env)
-  const shellExists = options.shellExists ?? existsSync
+  const isExecutable = options.isExecutable ?? fileIsExecutable
   const directoryExists = options.directoryExists ?? defaultDirectoryExists
   const killTree = options.killTree ?? defaultKillTree
   const killGraceMs = options.killGraceMs ?? KILL_GRACE_MS
@@ -210,8 +211,8 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
   /** Spawns the shell synchronously, so no pty event can interleave with the state change. */
   const startProcess = (session: Session, cwd: string, cols: number, rows: number, restarted: boolean): void => {
     const env = environment()
-    const shell = resolveTerminalShell({ platform, env, exists: shellExists })
-    const pty = spawner.spawn(shell.file, shell.args, { cols, rows, cwd, env: terminalEnvironment(env) })
+    const shell = resolveTerminalShell({ platform, env, isExecutable })
+    const pty = spawner.spawn(shell.file, shell.args, { cols, rows, cwd, env: terminalEnvironment(env, platform) })
     const generation = session.generation + 1
     session.generation = generation
     session.pty = pty
@@ -229,6 +230,23 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
     session.sequence += 1
     publish(session, { _tag: 'restarted', sequence: session.sequence, cols, rows })
   }
+
+  /** Starts the session's shell. A failure keeps its cause for the server and is logged once, as a code only. */
+  const spawnShell = (session: Session, request: TerminalSpawnRequest, op: 'open' | 'restart') =>
+    Effect.try({
+      try: () => startProcess(session, request.cwd, request.cols, request.rows, op === 'restart'),
+      catch: cause => new TerminalHostError({ reason: 'spawn-failed', cause }),
+    }).pipe(
+      Effect.tapError(error =>
+        Effect.logError('terminal.spawn.failed').pipe(
+          Effect.annotateLogs({
+            event: 'terminal.spawn.failed',
+            op,
+            code: errorCodeFor(error.cause, 'spawn-failed'),
+          }),
+        ),
+      ),
+    )
 
   /** Synchronously removes the session from service and ends its streams. Returns the process still to stop. */
   const detach = (session: Session): PtyProcess | undefined => {
@@ -299,10 +317,7 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
           exitSignal: Deferred.makeUnsafe<undefined>(),
           closed: false,
         }
-        yield* Effect.try({
-          try: () => startProcess(session, request.cwd, request.cols, request.rows, false),
-          catch: () => failure('spawn-failed'),
-        })
+        yield* spawnShell(session, request, 'open')
         sessions.set(sessionKey(terminalRequestTarget(request), request.terminalId), session)
         return snapshotOf(session)
       }),
@@ -315,10 +330,7 @@ export const makeTerminalHost = Effect.fn('TerminalHost.makeTerminalHost')(funct
         const session = yield* lookup(terminalRequestTarget(request), request.terminalId)
         if (session.status !== 'exited') return yield* Effect.fail(failure('conflict'))
         yield* requireDirectory(request.cwd)
-        yield* Effect.try({
-          try: () => startProcess(session, request.cwd, request.cols, request.rows, true),
-          catch: () => failure('spawn-failed'),
-        })
+        yield* spawnShell(session, request, 'restart')
         return snapshotOf(session)
       }),
     )

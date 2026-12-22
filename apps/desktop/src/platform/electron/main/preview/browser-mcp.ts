@@ -4,7 +4,8 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import type { AgentSessionContext } from '@watchtower/core/ports/agent-driver'
+import { acquireLoopbackMcp } from '@watchtower/infrastructure/mcp/loopback-endpoint'
+import type { HostBrowserSession } from '@watchtower/shared/rpc/host'
 import {
   type WorkspaceBrowserInput,
   type WorkspaceBrowserOperation,
@@ -13,8 +14,6 @@ import {
 import { normalizeWorkspacePreviewUrl } from '@watchtower/shared/schemas/workspace-preview'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-
-import { acquireLoopbackMcp } from '@/platform/mcp/loopback-endpoint.js'
 
 import { compactBrowserSnapshot } from './browser-snapshot.js'
 import type { WorkspacePreviewManager, WorkspacePreviewWindow } from './preview-manager.js'
@@ -98,7 +97,8 @@ export async function checkoutBrowserFiles(workspacePath: string, files: readonl
 
 export interface BrowserMcpScope {
   readonly manager: WorkspacePreviewManager
-  readonly context: AgentSessionContext
+  /** The Agent Session the endpoint serves (ADR 0060: the Watchtower server asks for it over the host connection). */
+  readonly context: HostBrowserSession
   readonly host: () => WorkspacePreviewWindow
   readonly signal: AbortSignal
   readonly artifactDirectory: string
@@ -318,5 +318,5 @@ export const acquireBrowserMcp = Effect.fn('acquireBrowserMcp')(function* (
     runRequest,
     release: () => scope.manager.releaseAgent(scope.context.taskId, scope.context.sessionId),
   })
-  return { ...scope.context, mcpEndpoints: [{ name: 'watchtower-browser' as const, ...endpoint }] }
+  return endpoint
 })

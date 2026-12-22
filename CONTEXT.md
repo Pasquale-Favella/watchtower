@@ -170,9 +170,9 @@ _Avoid_: bundled harness, managed install
 
 **Harness Maintenance**:
 Keeping an installed Harness CLI current: the **version advisory** (current, behind latest or unknown, from
-the user's own package manager or self-updater), the **installation ownership** (npm, pnpm, bun, yarn, brew,
-native, bundled, manual, unknown) and the explicit **harness update** Watchtower runs for installations it
-can attribute (ADR 0048).
+the tool that installed it or its vendor's release channel), the **installation ownership** (npm, pnpm, bun, yarn,
+volta, mise, vite-plus, brew, native, bundled, manual, unknown) and the explicit **harness update** Watchtower runs
+for installations it can attribute (ADR 0048).
 _Avoid_: provider update, auto-update
 
 **Harness Connection**:
@@ -261,6 +261,23 @@ _Avoid_: map to model, add alias
 A custom price entered manually as input/output rates for a model; it wins
 over any other price source.
 _Avoid_: manual price, manual
+
+**Server**:
+The process that owns the engine: the ledger, Workspace, harnesses, terminals
+and MCP endpoints, behind one authenticated loopback endpoint. It runs without
+Electron, launched by the Shell or alone.
+_Avoid_: backend, daemon, main process
+
+**Shell**:
+The Electron desktop process: windows, tray, orb, updater and native dialogs. It
+launches and supervises the Server and attaches to it as its host.
+_Avoid_: host app, client, main process
+
+**Host capability**:
+Something only the Shell can do for the Server: the OS secret store, file
+dialogs, opening or revealing a file, the Workspace browser. Without a Shell it
+is unavailable.
+_Avoid_: native bridge
 
 **Operational log**:
 The append-only local record of app lifecycle and errors, containing no

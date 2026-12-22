@@ -9,6 +9,7 @@ import {
   logOperationalEventAfterClose,
   OPERATIONAL_LOG_FILE,
 } from '@watchtower/infrastructure/logging/operational-log'
+import { createQuitCoordinator } from '@watchtower/infrastructure/runtime/quit-coordinator'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Clock from 'effect/Clock'
 import * as Deferred from 'effect/Deferred'
@@ -29,7 +30,6 @@ import {
   unrefSleepClock,
   watchExit,
 } from '../src/platform/electron/main/exit-watchdog.js'
-import { createQuitCoordinator } from '../src/platform/electron/main/quit-coordinator.js'
 
 const stalledState: ExitState = {
   stage: 'will-quit',

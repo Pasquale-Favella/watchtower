@@ -1,3 +1,4 @@
+import { RpcInstrumentationLive } from '@watchtower/infrastructure/rpc/rpc-instrumentation'
 import { ApplicationRpcGroup } from '@watchtower/shared/rpc/application'
 import type { OverviewScope } from '@watchtower/shared/schemas/overview'
 import type { SkillsThresholds } from '@watchtower/shared/schemas/skills'
@@ -6,13 +7,10 @@ import * as Layer from 'effect/Layer'
 import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRpc from 'effect/reactivity/AtomRpc'
 import * as RpcTest from 'effect/rpc/RpcTest'
-
-import { analyticsHandlers, configHandlers } from '../src/platform/electron/main/rpc/handlers.js'
-import { lifecycleHandlers, lifecycleLayer } from '../src/platform/electron/main/rpc/lifecycle.js'
-import { nativeHandlers, type NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
-import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
-import { ApplicationClient } from '../src/renderer/platform/lib/application-rpc.js'
-import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
+import { analyticsHandlers, configHandlers } from 'watchtower-server/rpc/handlers'
+import { lifecycleHandlers, lifecycleLayer } from 'watchtower-server/rpc/lifecycle'
+import { nativeHandlers, type NativeRpcCapabilities } from 'watchtower-server/rpc/native-handlers'
+import { fakeDbWorker, type FakeDbWorkerRequest } from 'watchtower-server/testing/db-worker-fake'
 import {
   unexpectedCheckoutInspectionHandlers,
   unexpectedHarnessHandlers,
@@ -22,7 +20,10 @@ import {
   unexpectedTerminalHandlers,
   unexpectedWorkspaceHandlers,
   unexpectedWorkspacePanelHandlers,
-} from './fixtures/unexpected-native-rpc.js'
+} from 'watchtower-server/testing/fixtures/unexpected-native-rpc'
+
+import { type UpdateRpcCapabilities, updatesRpcHandlers } from '../src/platform/electron/main/rpc/updates-handlers.js'
+import { ApplicationClient } from '../src/renderer/platform/lib/application-rpc.js'
 
 export interface ApplicationRpcTestOverrides {
   readonly skills?: (scope: OverviewScope, thresholds?: SkillsThresholds) => Promise<unknown>
@@ -37,10 +38,6 @@ export function makeApplicationRpcTestClient(
   const nativeCapabilities: NativeRpcCapabilities = {
     startScan: () => Effect.die(new Error('Unexpected scan request')),
     isScanActive: () => Effect.die(new Error('Unexpected scan request')),
-    getUpdateStatus: () => Effect.die(new Error('Unexpected updater request')),
-    checkForUpdates: () => Effect.die(new Error('Unexpected updater request')),
-    downloadUpdate: () => Effect.die(new Error('Unexpected updater request')),
-    installUpdate: () => Effect.die(new Error('Unexpected updater request')),
     exportData: () => Effect.die(new Error('Unexpected export request')),
     getLedgerMcpStatus: () => Effect.die(new Error('Unexpected MCP request')),
     setLedgerMcpStartupMode: () => Effect.die(new Error('Unexpected MCP request')),
@@ -89,6 +86,12 @@ export function makeApplicationRpcTestClient(
       Layer.provide(fakeDbWorker(workerRequest)),
     ),
     nativeHandlers(nativeCapabilities),
+    updatesRpcHandlers({
+      getUpdateStatus: () => Effect.die(new Error('Unexpected updater request')),
+      checkForUpdates: () => Effect.die(new Error('Unexpected updater request')),
+      downloadUpdate: () => Effect.die(new Error('Unexpected updater request')),
+      installUpdate: () => Effect.die(new Error('Unexpected updater request')),
+    }),
     lifecycleHandlers.pipe(Layer.provide(lifecycle)),
   )
   const service = AtomRpc.Service<object>()('test/ApplicationRpc', {

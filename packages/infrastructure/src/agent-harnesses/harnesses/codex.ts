@@ -28,7 +28,10 @@ const codex: HarnessSpec = {
     binary: 'codex',
     npmPackage: '@openai/codex',
     nativeUpdate: ['update'],
-    nativePathMarkers: ['/.codex/packages/standalone/'],
+    nativePathMarkers: ['/packages/standalone/'],
+    nativeLatest: 'codex-channel',
+    nativeHome: { env: 'CODEX_HOME', before: /\/packages\/standalone\//i },
+    miseTool: 'codex',
   },
   adapter: {
     kind: 'acp',

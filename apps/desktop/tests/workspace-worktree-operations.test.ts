@@ -13,12 +13,11 @@ import * as AtomRpc from 'effect/reactivity/AtomRpc'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it, vi } from 'vitest'
+import { unexpectedWorkspaceHandlers } from 'watchtower-server/testing/fixtures/unexpected-native-rpc'
 
 import { createWorkspaceAtoms } from '@/renderer/features/workspace/workspace-atoms.js'
 import { runWorkspaceOperation } from '@/renderer/features/workspace/workspace-operation.js'
 import type { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
-
-import { unexpectedWorkspaceHandlers } from './fixtures/unexpected-native-rpc.js'
 
 const projectId = projectIdSchema.make('project')
 const connectionLayer = Layer.succeed(RendererConnection, {

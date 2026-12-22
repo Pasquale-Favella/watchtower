@@ -17,6 +17,9 @@ export const RpcConnectionResponseSchema = Schema.Union([
     version: Schema.Literal(1),
     requestId: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
     generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+    /** The window's role and its Watchtower server connection (ADR 0060); absent while the server is not listening. */
+    role: Schema.optional(Schema.Literals(['app', 'panel', 'beacon'] as const)),
+    server: Schema.optional(Schema.Struct({ url: Schema.String, token: Schema.String })),
   }),
   Schema.Struct({
     _tag: Schema.Literal('Rejected'),

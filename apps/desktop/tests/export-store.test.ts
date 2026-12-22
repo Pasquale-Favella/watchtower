@@ -4,8 +4,8 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { describe, expect, it, vi } from 'vitest'
+import type { NativeRpcCapabilities } from 'watchtower-server/rpc/native-handlers'
 
-import type { NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
 import {
   createExportAtoms,
   type ExportMachine,

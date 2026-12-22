@@ -13,6 +13,9 @@ export const harnessInstallationOwnershipSchema = Schema.Literals([
   'pnpm',
   'bun',
   'yarn',
+  'volta',
+  'mise',
+  'vite-plus',
   'brew',
   'native',
   'bundled',
@@ -36,7 +39,7 @@ export const harnessVersionAdvisorySchema = Schema.Struct({
   latestVersion: Schema.NullOr(shortText),
   /** Display-only command (e.g. `npm install -g @openai/codex@latest`) for "copy manual command". */
   updateCommand: Schema.NullOr(shortText),
-  /** True only when Watchtower can run the update itself (owned by npm/pnpm/bun/yarn/brew/native). */
+  /** True only when Watchtower can run the update itself (its owner is known and can be driven). */
   canUpdate: Schema.Boolean,
   /** Why no one-click update is offered (manual install, bundled server, unknown ownership). */
   manualReason: Schema.optionalKey(shortText),

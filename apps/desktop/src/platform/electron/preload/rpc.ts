@@ -4,6 +4,7 @@ import {
   RpcConnectionResponseSchema,
   type RpcConnectionResult,
 } from '@watchtower/shared/rpc/bridge'
+import type { RpcWindowRole } from '@watchtower/shared/rpc/routing'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -32,13 +33,32 @@ interface RpcIpcRenderer {
 }
 interface PendingConnection {
   readonly requestId: number
-  readonly result: Deferred.Deferred<RpcConnectionResult>
-  readonly promise: Promise<RpcConnectionResult>
+  readonly result: Deferred.Deferred<DesktopConnectionResult>
+  readonly promise: Promise<DesktopConnectionResult>
 }
 interface ActiveConnection {
   readonly port: RpcPreloadPort
   readonly generation: number
+  readonly role: RpcWindowRole | undefined
+  readonly server: DesktopServerEndpoint | undefined
   readonly scope: Scope.Closeable
+}
+/** The window's Watchtower server connection as the shell handed it over (ADR 0060). Stays in the preload world. */
+export interface DesktopServerEndpoint {
+  readonly url: string
+  readonly token: string
+}
+/** The shell's connection result. With a role, the window also talks to the Watchtower server, at `server` once it
+ *  listens; a shell that names no role serves every request itself. */
+export type DesktopConnectionResult =
+  | (Extract<RpcConnectionResult, { _tag: 'Connected' }> & {
+      readonly role?: RpcWindowRole
+      readonly server?: DesktopServerEndpoint
+    })
+  | Extract<RpcConnectionResult, { _tag: 'Failed' }>
+/** The MessagePort bridge to the desktop shell; `connect` also yields the window's server endpoint. */
+export interface DesktopRpcBridge extends Omit<RpcBridge, 'connect'> {
+  readonly connect: () => Promise<DesktopConnectionResult>
 }
 const closed: RpcConnectionResult = { _tag: 'Failed', code: 'closed' }
 const unavailable: RpcConnectionResult = { _tag: 'Failed', code: 'unavailable' }
@@ -55,7 +75,7 @@ function safely(callback: () => void): void {
 export function createRpcBridge(
   ipc: RpcIpcRenderer,
   connectionTimeoutMs = 10_000,
-): { readonly bridge: RpcBridge; readonly dispose: () => void } {
+): { readonly bridge: DesktopRpcBridge; readonly dispose: () => void } {
   const ipcScope = Scope.makeUnsafe()
   let nextRequestId = 1
   let pending: PendingConnection | undefined
@@ -70,7 +90,7 @@ export function createRpcBridge(
     closeGrace?.interruptUnsafe()
     closeGrace = undefined
   }
-  function complete(request: PendingConnection, result: RpcConnectionResult): void {
+  function complete(request: PendingConnection, result: DesktopConnectionResult): void {
     if (pending === request) pending = undefined
     Deferred.doneUnsafe(request.result, Effect.succeed(result))
   }
@@ -108,7 +128,9 @@ export function createRpcBridge(
       return
     }
     closeActive()
-    const connection = { port, generation: response.generation, scope: Scope.makeUnsafe() }
+    const role = response.role
+    const server = response.server ? { url: response.server.url, token: response.server.token } : undefined
+    const connection = { port, generation: response.generation, role, server, scope: Scope.makeUnsafe() }
     const onMessage = (message: { data?: unknown }): void => {
       for (const listener of [...messageListeners])
         if (listener.generation === connection.generation) safely(() => listener.receive(message.data))
@@ -140,7 +162,12 @@ export function createRpcBridge(
       port.addEventListener('close', onClose)
       port.addEventListener('messageerror', onClose)
       port.start()
-      complete(request, { _tag: 'Connected', generation: connection.generation })
+      complete(request, {
+        _tag: 'Connected',
+        generation: connection.generation,
+        ...(role ? { role } : {}),
+        ...(server ? { server } : {}),
+      })
     } catch {
       closeActive()
       complete(request, unavailable)
@@ -152,13 +179,19 @@ export function createRpcBridge(
       () => Effect.sync(() => safely(() => ipc.removeListener(PORT_CHANNEL, onPort))),
     ).pipe(Scope.provide(ipcScope)),
   )
-  const bridge: RpcBridge = {
+  const bridge: DesktopRpcBridge = {
     connect: () => {
       if (disposed) return Promise.resolve(closed)
-      if (active) return Promise.resolve({ _tag: 'Connected', generation: active.generation })
+      if (active)
+        return Promise.resolve({
+          _tag: 'Connected',
+          generation: active.generation,
+          ...(active.role ? { role: active.role } : {}),
+          ...(active.server ? { server: active.server } : {}),
+        })
       if (pending) return pending.promise
       const requestId = nextRequestId++
-      const result = Deferred.makeUnsafe<RpcConnectionResult>()
+      const result = Deferred.makeUnsafe<DesktopConnectionResult>()
       const promise = Effect.runPromise(
         Deferred.await(result).pipe(
           Effect.timeoutOrElse({ duration: connectionTimeoutMs, orElse: () => Effect.succeed(unavailable) }),

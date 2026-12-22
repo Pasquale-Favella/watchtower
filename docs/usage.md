@@ -96,9 +96,12 @@ Hover or focus it for a short summary.
 
 - **Check for updates** looks for a newer Watchtower release and asks each
   coding agent CLI for its latest version. Nothing is downloaded or installed.
-- **Update available** downloads the new release when you click it. When the
-  download is ready, the button offers **Restart to update**. It asks first,
-  then closes Watchtower, installs the update and opens it again.
+- **Update available** downloads the new release when you click it. Usually
+  Watchtower has already downloaded it in the background. If a download fails,
+  click again to retry.
+- **Restart to update** appears once the download is ready. It asks first, then
+  closes Watchtower, installs the update and opens it again. Running agents and
+  terminals stop. If the update was not applied, the next offer says so.
 - **Update everything** appears when at least one coding agent can be updated
   with one click. It lists the app update and each agent update with its own
   checkbox. Coding agents update first, one package manager command each, then
@@ -111,15 +114,25 @@ Hover or focus it for a short summary.
   few seconds. A failure stays until you dismiss it. Click the pill to open
   Settings > Workspace > Providers.
 
-**What is checked, and when.** Watchtower checks for updates at launch and every
-4 hours. The app check reads release information from GitHub Releases. The
-coding agent check asks each installed CLI for its latest version through the
-package manager or self-updater you already use (npm, pnpm, bun, yarn, Homebrew,
-or the CLI's own update command). Watchtower adds no request of its own for
-agent versions. Downloads and installs always wait for your click, and so does
-every coding agent update. To stop the automatic checks, turn off **Automatically
-check for updates** under Settings > General > Appearance & updates. The manual
-check buttons keep working.
+**What is checked, and when.** Watchtower checks for its own updates shortly after
+launch, every hour, and after the computer wakes from sleep. The check reads
+release information from GitHub Releases. When it finds an update, Watchtower
+downloads it in the background, unless the connection is metered. Installing
+always waits for your click. On macOS builds without a Developer ID signature,
+Watchtower only checks and links to the release page.
+
+Coding agents are checked at launch and every hour. The check asks the tool that
+installed each CLI for the latest version: npm, pnpm, bun, Yarn, Volta, mise,
+Vite+ or Homebrew. A check you start yourself also refreshes Homebrew's list of
+versions first. For Claude Code and Codex installed with their own installer,
+Watchtower reads the latest version from `downloads.claude.ai` and
+`releases.openai.com`. Those requests carry no information about you or your
+installation. If a version cannot be read, it shows as unknown. Every coding agent
+update waits for your click.
+
+To stop the automatic checks and downloads, turn off **Automatically check for
+and download updates** under Settings > General > Appearance & updates. The
+manual buttons keep working.
 
 ## Scope: period and provider
 
@@ -260,7 +273,7 @@ picker and Harness Connections work as they do in Workspace.
 - **Appearance & updates** sets the light, dark or system theme. It also shows
   the app version and update status, the **Check for updates**, **Download update**
   and **Restart to install** controls, and the **What's new** notes. The
-  **Automatically check for updates** switch is on by default; see
+  **Automatically check for and download updates** switch is on by default; see
   [Updates](#updates). Unsupported installations offer a release-page link. See
   [app updates](releases.md).
 - **Privacy & data** shows where data is stored, the database, data and pricing
@@ -315,8 +328,8 @@ picker and Harness Connections work as they do in Workspace.
   - **Status**: ready, needs attention or not installed, with the version,
     sign-in state and when it was last checked. **Refresh** re-detects every
     agent and re-reads its status.
-  - **Updates**: the installed version against the latest one. **Check** asks the
-    agent's own package manager or updater. **Update now** runs the update when
+  - **Updates**: the installed version against the latest one. **Check** looks up
+    the latest version for the way that agent was installed. **Update now** runs the update when
     Watchtower can run it for that installation. Otherwise the manual update
     command is shown, with a copy button. **Check for updates** and **Update all**
     do the same for every agent at once.

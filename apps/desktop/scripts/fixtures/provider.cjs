@@ -10,6 +10,8 @@ function prepareProviderFixture(profile) {
   const day = now.slice(8, 10)
   const sessionPath = path.join(codexHome, 'sessions', year, month, day, 'rollout-packaged-acceptance.jsonl')
   fs.mkdirSync(home, { recursive: true })
+  // Without a startup file zsh opens its new-user questions, which would take the first keys typed in a terminal.
+  fs.writeFileSync(path.join(home, '.zshrc'), '')
   fs.mkdirSync(projectPath, { recursive: true })
   fs.mkdirSync(path.dirname(sessionPath), { recursive: true })
   const tokenUsage = {

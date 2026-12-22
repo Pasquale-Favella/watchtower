@@ -1,4 +1,4 @@
-import { useAtomMount, useAtomSet } from '@effect/atom-react'
+import { useAtomRefresh, useAtomSet } from '@effect/atom-react'
 import {
   TERMINAL_WRITE_MAX_CHARS,
   type TerminalId,
@@ -24,6 +24,8 @@ export interface TerminalSessionController {
   readonly input: (data: string) => void
   readonly resize: (cols: number, rows: number) => void
   readonly restart: (cols: number, rows: number) => Promise<unknown>
+  /** Opens or attaches the session again, for a pane whose session failed. */
+  readonly reopen: () => void
   readonly openLink: (url: string) => void
 }
 
@@ -56,7 +58,7 @@ export function useTerminalSession(
 
   // Listen before the session mounts so its first events reach the pane.
   useEffect(() => subscribeTerminalSession(owner, terminalId, event => listenerRef.current(event)), [owner, terminalId])
-  useAtomMount(terminalSessionAtom(terminalSessionAtomKey(owner, terminalId)))
+  const reopen = useAtomRefresh(terminalSessionAtom(terminalSessionAtomKey(owner, terminalId)))
 
   return useMemo<TerminalSessionController>(
     () => ({
@@ -69,8 +71,9 @@ export function useTerminalSession(
         sendTerminalCommand(owner, terminalId, { _tag: 'resize', cols, rows })
       },
       restart: (cols, rows) => restartRef.current({ ...terminalTargetPayload(owner), terminalId, cols, rows }),
+      reopen,
       openLink: url => openExternalRef.current(url),
     }),
-    [owner, terminalId],
+    [owner, reopen, terminalId],
   )
 }

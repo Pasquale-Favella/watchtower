@@ -134,11 +134,11 @@ test('About toggles automatic update checks and keeps the choice across a reload
       return dialog
     }
     const automatic = (dialog: Locator) =>
-      dialog.getByRole('switch', { name: 'Automatically check for updates', exact: true })
+      dialog.getByRole('switch', { name: 'Automatically check for and download updates', exact: true })
 
     let dialog = await openUpdatesPane()
     await expect(automatic(dialog)).toBeChecked()
-    await expect(dialog.getByText(/Checks at launch and every 4 hours/)).toBeVisible()
+    await expect(dialog.getByText(/Checks at launch and every hour/)).toBeVisible()
     await automatic(dialog).click()
     await expect(automatic(dialog)).not.toBeChecked()
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()

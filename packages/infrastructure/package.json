@@ -21,6 +21,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@ff-labs/fff-node": "catalog:",
+    "@modelcontextprotocol/sdk": "catalog:",
     "@watchtower/core": "workspace:*",
     "@watchtower/shared": "workspace:*",
     "date-fns": "catalog:",

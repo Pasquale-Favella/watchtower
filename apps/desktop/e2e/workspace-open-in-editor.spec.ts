@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 
@@ -14,6 +14,21 @@ function removeTestDirectory(directory: string): void {
   if (!absolute.startsWith(`${resolve(tmpdir())}${sep}${PREFIX}`)) throw new Error('Unexpected test directory')
   rmSync(absolute, { recursive: true, force: true })
 }
+
+/** Runs in the server process before the server itself loads. */
+const EDITOR_LAUNCH_HOOK = `
+const childProcess = require('node:child_process')
+const { appendFileSync } = require('node:fs')
+const log = process.env.WATCHTOWER_E2E_EDITOR_LAUNCHES
+const original = childProcess.spawn
+const stand = process.platform === 'win32' ? (process.env.SystemRoot || 'C:\\\\Windows') + '\\\\System32\\\\hostname.exe' : 'true'
+const isFakeEditor = command => /(?:[\\\\/]Code\\.exe|[\\\\/]fake-bin[\\\\/]code)$/i.test(String(command))
+childProcess.spawn = function (command, args, options) {
+  if (!log || !isFakeEditor(command)) return original.apply(this, arguments)
+  appendFileSync(log, JSON.stringify({ command, args: [...(args || [])] }) + '\\n')
+  return original(stand, [], options)
+}
+`
 
 interface Launch {
   readonly command: string
@@ -42,6 +57,14 @@ test('the file view opens the file in a detected editor through its pill and men
       chmodSync(join(fakeBin, 'code'), 0o755)
     }
     for (const name of PROGRAM_ROOTS) process.env[name] = programs
+    // The server process launches editors (ADR 0060). The shell starts it from a wrapper entry that records each
+    // editor launch in a file and starts a harmless system command in its place, then loads the built server.
+    const launchLog = join(directory, 'editor-launches.jsonl')
+    const serverEntry = join(directory, 'server-entry.cjs')
+    writeFileSync(
+      serverEntry,
+      `${EDITOR_LAUNCH_HOOK}\nrequire(${JSON.stringify(join(__dirname, '..', 'out', 'server', 'bin.js'))})\n`,
+    )
     launched = await launchApp(
       directory,
       async profile => {
@@ -51,25 +74,16 @@ test('the file view opens the file in a detected editor through its pill and men
         writeFileSync(join(install, 'Code.exe'), '')
       },
       process.platform === 'win32' ? undefined : fakeBin,
+      { WATCHTOWER_SERVER_ENTRY: serverEntry, WATCHTOWER_E2E_EDITOR_LAUNCHES: launchLog },
     )
     const { app, window, pageErrors } = launched
-    // Record each editor launch and start a harmless system command in its place.
-    await app.evaluate(() => {
-      const main = Reflect.get(globalThis, 'process') as NodeJS.Process & { mainModule?: NodeJS.Module }
-      const childProcess = main.mainModule?.require('node:child_process') as typeof import('node:child_process')
-      const launches: Array<{ command: string; args: readonly string[] }> = []
-      Reflect.set(globalThis, 'editorLaunches', launches)
-      const original = childProcess.spawn
-      const stand =
-        main.platform === 'win32' ? `${main.env.SystemRoot ?? 'C:\\Windows'}\\System32\\hostname.exe` : 'true'
-      const isFakeEditor = (command: string) => /(?:[\\/]Code\.exe|[\\/]fake-bin[\\/]code)$/i.test(command)
-      Reflect.set(childProcess, 'spawn', (command: string, args: readonly string[], options: object) => {
-        if (!isFakeEditor(command)) return original(command, [...args], options)
-        launches.push({ command, args: [...args] })
-        return original(stand, [], options)
-      })
-    })
-    const launches = () => app.evaluate(() => Reflect.get(globalThis, 'editorLaunches') as Launch[])
+    const launches = (): Launch[] =>
+      existsSync(launchLog)
+        ? readFileSync(launchLog, 'utf8')
+            .split('\n')
+            .filter(line => line.length > 0)
+            .map(line => JSON.parse(line) as Launch)
+        : []
 
     await dismissOnboarding(window)
     await window.getByRole('combobox', { name: 'Project', exact: true }).click()
@@ -95,8 +109,8 @@ test('the file view opens the file in a detected editor through its pill and men
     await expect(primary).toBeEnabled()
     await expect(primary).toHaveText('VS Code')
     await primary.click()
-    await expect.poll(async () => (await launches()).length).toBe(1)
-    const [first] = await launches()
+    await expect.poll(() => launches().length).toBe(1)
+    const [first] = launches()
     expect(first?.args).toEqual([join(await realRepository(app, repository), 'src', 'example.ts')])
 
     await pill.getByRole('button', { name: 'Choose editor', exact: true }).click()
@@ -124,7 +138,7 @@ test('the file view opens the file in a detected editor through its pill and men
       await expect(actions.getByRole('menuitem', { name })).toBeVisible()
     await window.screenshot({ path: test.info().outputPath('file-actions-menu.png') })
     await actions.getByRole('menuitem', { name: /^Open in VS Code$/ }).click()
-    await expect.poll(async () => (await launches()).length).toBe(2)
+    await expect.poll(() => launches().length).toBe(2)
     expect(pageErrors).toEqual([])
   } finally {
     for (const name of PROGRAM_ROOTS) {

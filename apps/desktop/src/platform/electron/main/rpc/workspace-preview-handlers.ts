@@ -1,9 +1,10 @@
+import { rpcBoundary } from '@watchtower/infrastructure/rpc/rpc-boundary'
 import {
   workspacePreviewMessages,
   WorkspacePreviewRpcError,
   WorkspacePreviewRpcGroup,
 } from '@watchtower/shared/rpc/workspace-preview'
-import { taskIdSchema } from '@watchtower/shared/schemas/workspace'
+import { type TaskId, taskIdSchema } from '@watchtower/shared/schemas/workspace'
 import type { WorkspacePreviewState } from '@watchtower/shared/schemas/workspace-preview'
 import * as Effect from 'effect/Effect'
 import { identity } from 'effect/Function'
@@ -14,8 +15,6 @@ import type { WebContents } from 'electron'
 
 import { workspacePreviewWindow } from '@/platform/electron/main/preview/electron-preview.js'
 import type { WorkspacePreviewManager } from '@/platform/electron/main/preview/preview-manager.js'
-import { rpcBoundary } from '@/platform/electron/main/rpc/rpc-boundary.js'
-import { WorkspaceHost } from '@/platform/electron/main/workspace/host.js'
 
 const decodeTaskId = Schema.decodeUnknownEffect(taskIdSchema)
 
@@ -30,7 +29,14 @@ const safe = rpcBoundary({
 const attempt = <A>(run: () => A) => safe(Effect.try({ try: run, catch: identity }))
 const attemptPromise = <A>(run: () => Promise<A>) => safe(Effect.tryPromise({ try: run, catch: identity }))
 
-export function workspacePreviewHandlers(manager: WorkspacePreviewManager, sender: WebContents) {
+/** The Watchtower server knows the Tasks (ADR 0060): a preview tab binds only to one that exists. */
+export type TaskExists = (taskId: TaskId) => Effect.Effect<boolean, unknown>
+
+export function workspacePreviewHandlers(
+  manager: WorkspacePreviewManager,
+  sender: WebContents,
+  taskExists: TaskExists,
+) {
   const host = () => workspacePreviewWindow(manager, sender)
   return WorkspacePreviewRpcGroup.toLayer({
     'preview:pick': request => attemptPromise(() => manager.pick(host(), request)),
@@ -39,8 +45,8 @@ export function workspacePreviewHandlers(manager: WorkspacePreviewManager, sende
     'preview:bind': request =>
       Effect.gen(function* () {
         const taskId = yield* decodeTaskId(request.taskId)
-        const workspace = yield* WorkspaceHost
-        yield* workspace.store.readTaskDetail(taskId, { limit: 1 })
+        if (!(yield* taskExists(taskId)))
+          return yield* new WorkspacePreviewRpcError({ code: 'failed', message: workspacePreviewMessages.failed })
         yield* attempt(() => manager.bind(host(), request.ownerKey, taskId))
       }).pipe(safe),
     'preview:tabs': request => attempt(() => manager.list(host(), request.ownerKey)),

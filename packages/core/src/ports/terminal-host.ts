@@ -26,6 +26,8 @@ export class TerminalHostError extends Schema.TaggedError<TerminalHostError>()('
     'stream-overflow',
     'failed',
   ]),
+  /** The platform error behind the reason, for the server only. */
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 export interface TerminalSpawnRequest extends TerminalOwnerRequest {

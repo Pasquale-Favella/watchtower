@@ -1,3 +1,4 @@
+import type * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { AcpRegistryRpcGroup } from './acp-registry.js'
@@ -16,6 +17,7 @@ import { named, RpcInstrumentation } from './instrumentation.js'
 import { LedgerRpcGroup } from './ledger.js'
 import { LifecycleRpcGroup } from './lifecycle.js'
 import { NativeRpcGroup, StartScan } from './native.js'
+import { DESKTOP_APPLICATION_TAGS, DESKTOP_ORB_TAGS } from './routing.js'
 import { OrbShellRpcGroup, ShellRpcGroup } from './shell.js'
 import { SourceControlRpcGroup } from './source-control.js'
 import { TerminalRpcGroup } from './terminal.js'
@@ -60,3 +62,24 @@ export const PanelRpcGroup = named('analytics', RpcGroup.make(GetOverview))
 export const BeaconRpcGroup = named('lifecycle', LifecycleRpcGroup.omit('app:events', 'panel:events'))
   .merge(named('orb-shell', OrbShellRpcGroup))
   .middleware(RpcInstrumentation)
+
+/** The methods of `group` named in `tags`. RpcGroup only offers omit, so the rest are omitted. */
+const pick = <R extends Rpc.Any, const Tags extends ReadonlyArray<R['_tag']>>(
+  group: RpcGroup.RpcGroup<R>,
+  tags: Tags,
+): RpcGroup.RpcGroup<Extract<R, { readonly _tag: Tags[number] }>> => {
+  const kept: ReadonlyArray<string> = tags
+  // omit's precise type needs literal tags; the computed rest narrows to exactly the picked methods.
+  return group.omit(...[...group.requests.keys()].filter(tag => !kept.includes(tag))) as unknown as RpcGroup.RpcGroup<
+    Extract<R, { readonly _tag: Tags[number] }>
+  >
+}
+
+// ADR 0060: each window's group is served by two processes. The desktop shell serves the tags in routing.ts; the
+// Watchtower server serves the rest. Splitting the same groups keeps every method's schema in one place.
+export const DesktopApplicationRpcGroup = pick(ApplicationRpcGroup, DESKTOP_APPLICATION_TAGS)
+export const ServerApplicationRpcGroup = ApplicationRpcGroup.omit(...DESKTOP_APPLICATION_TAGS)
+export const DesktopPanelRpcGroup = pick(PanelRpcGroup, DESKTOP_ORB_TAGS)
+export const ServerPanelRpcGroup = PanelRpcGroup.omit(...DESKTOP_ORB_TAGS)
+export const DesktopBeaconRpcGroup = pick(BeaconRpcGroup, DESKTOP_ORB_TAGS)
+export const ServerBeaconRpcGroup = BeaconRpcGroup.omit(...DESKTOP_ORB_TAGS)

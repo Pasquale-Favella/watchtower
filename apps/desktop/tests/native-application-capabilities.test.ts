@@ -4,44 +4,25 @@ import { join } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import { FileWriterLive } from '@watchtower/infrastructure/filesystem/file-writer-live'
-import { NativeRpcGroup } from '@watchtower/shared/rpc/native'
+import { ServerNativeRpcGroup } from '@watchtower/shared/rpc/native'
 import type { ExportResult } from '@watchtower/shared/schemas/export'
 import AdmZip from 'adm-zip'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as RpcTest from 'effect/rpc/RpcTest'
-import type { SaveDialogOptions } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-
-import type { NativeApplicationServices } from '../src/platform/electron/main/application/native-capabilities.js'
+import type { NativeApplicationServices } from 'watchtower-server/application/native-capabilities'
 import {
   createNativeApplicationCapabilities,
   type NativeApplicationPorts,
-} from '../src/platform/electron/main/application/native-capabilities.js'
-import { nativeHandlers } from '../src/platform/electron/main/rpc/native-handlers.js'
-import { AppUpdates } from '../src/platform/electron/main/updates.js'
-import type { LedgerMcpEndpoint } from '../src/platform/mcp/ledger-endpoint.js'
-import { LocalLedgerMcp } from '../src/platform/mcp/local-ledger-mcp.js'
-import type { LedgerMcpQueries } from '../src/platform/mcp/query-api.js'
-import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
+} from 'watchtower-server/application/native-capabilities'
+import type { LedgerMcpEndpoint } from 'watchtower-server/mcp/ledger-endpoint'
+import { LocalLedgerMcp } from 'watchtower-server/mcp/local-ledger-mcp'
+import type { LedgerMcpQueries } from 'watchtower-server/mcp/query-api'
+import { nativeHandlers } from 'watchtower-server/rpc/native-handlers'
+import { fakeDbWorker, type FakeDbWorkerRequest } from 'watchtower-server/testing/db-worker-fake'
 
 type LocalLedgerMcpService = LocalLedgerMcp['Service']
-
-const idleUpdate = {
-  revision: 0,
-  currentVersion: '1.2.3',
-  latestVersion: null,
-  updateAvailable: false,
-  tag: null,
-  phase: 'idle' as const,
-  installSupported: true,
-  progress: null,
-  message: null,
-  releaseName: null,
-  releaseNotes: null,
-  releaseDate: null,
-  checkedAt: null,
-}
 
 function endpoint(token: string): LedgerMcpEndpoint {
   return { name: 'watchtower-ledger', url: 'http://127.0.0.1:43123/mcp', token }
@@ -57,22 +38,6 @@ function fakeLocal(overrides: Partial<LocalLedgerMcpService> = {}): LocalLedgerM
   })
 }
 
-function fakeUpdates() {
-  const check = vi.fn()
-  return {
-    service: AppUpdates.of({
-      status: Effect.succeed(idleUpdate),
-      check: Effect.sync(() => {
-        check()
-        return idleUpdate
-      }),
-      download: Effect.succeed(idleUpdate),
-      install: Effect.succeed(idleUpdate),
-    }),
-    check,
-  }
-}
-
 const unexpectedWorker: FakeDbWorkerRequest = async tag => {
   throw new Error(`unexpected worker operation: ${tag}`)
 }
@@ -80,12 +45,11 @@ const unexpectedWorker: FakeDbWorkerRequest = async tag => {
 /** The capability never calls these itself; it only hands them to the local endpoint. */
 const ledgerQueries = {} as LedgerMcpQueries
 
-function serviceLayer(local = fakeLocal(), updates = fakeUpdates().service, worker = unexpectedWorker) {
+function serviceLayer(local = fakeLocal(), worker = unexpectedWorker) {
   return Layer.mergeAll(
     NodeFileSystem.layer,
     FileWriterLive.pipe(Layer.provide(NodeFileSystem.layer)),
     Layer.succeed(LocalLedgerMcp, local),
-    Layer.succeed(AppUpdates, updates),
     fakeDbWorker(worker),
   )
 }
@@ -98,7 +62,7 @@ function ports(overrides: Partial<NativeApplicationPorts> = {}): NativeApplicati
     version: '1.2.3',
     skillDirectory: '/skills',
     exportDirectory: () => '/exports',
-    showSaveDialog: async () => ({ canceled: true }),
+    showSaveDialog: async () => null,
     ...overrides,
   }
 }
@@ -129,7 +93,6 @@ describe('native application capability owner', () => {
       throw new Error(`unexpected worker operation: ${tag}`)
     })
     const localCalls: string[] = []
-    const update = fakeUpdates()
     const capabilities = createNativeApplicationCapabilities(ports())
     expect(request).not.toHaveBeenCalled()
     expect(localCalls).toEqual([])
@@ -140,13 +103,12 @@ describe('native application capability owner', () => {
           fakeLocal({
             connection: () => Effect.sync(() => void localCalls.push('connection')).pipe(Effect.as(null)),
           }),
-          update.service,
           request,
         ),
       ),
     )
     const program = Effect.gen(function* () {
-      const client = yield* RpcTest.makeClient(NativeRpcGroup)
+      const client = yield* RpcTest.makeClient(ServerNativeRpcGroup)
       const scan = yield* client['scan:start']({ provider: 'claude' })
       const dismissal = yield* client['skills:dismiss']({
         source: 'bash',
@@ -164,10 +126,6 @@ describe('native application capability owner', () => {
       { tag: 'scan:start', payload: { provider: 'claude' } },
       { tag: 'skills:dismiss', payload: { source: 'bash', name: 'git status', reason: 'too specific' } },
     ])
-    await expect(
-      Effect.runPromise(provide(capabilities.getUpdateStatus(), serviceLayer(fakeLocal(), update.service))),
-    ).resolves.toEqual(idleUpdate)
-    expect(update.check).not.toHaveBeenCalled()
     expect(localCalls).toEqual([])
   })
 
@@ -203,7 +161,7 @@ describe('native application capability owner', () => {
         }),
     })
     const capabilities = createNativeApplicationCapabilities(ports())
-    const services = serviceLayer(local, fakeUpdates().service, worker)
+    const services = serviceLayer(local, worker)
     expect(events).toEqual([])
 
     await expect(Effect.runPromise(provide(capabilities.getLedgerMcpStatus(), services))).resolves.toEqual({
@@ -299,9 +257,7 @@ describe('native application capability owner', () => {
       throw new Error(`unexpected worker operation: ${tag}`)
     }
     let chooseCsv = false
-    const showSaveDialog = vi.fn(async () =>
-      chooseCsv ? { canceled: false, filePath: chosenCsv } : { canceled: true },
-    )
+    const showSaveDialog = vi.fn(async () => (chooseCsv ? chosenCsv : null))
     const capabilities = createNativeApplicationCapabilities(
       ports({
         requestCsvFolder: outputPath => worker('export:csv', { outputPath }),
@@ -310,7 +266,7 @@ describe('native application capability owner', () => {
         showSaveDialog,
       }),
     )
-    const layer = serviceLayer(fakeLocal(), fakeUpdates().service, worker)
+    const layer = serviceLayer(fakeLocal(), worker)
 
     await expect(
       Effect.runPromise(provide(capabilities.exportData({ format: 'json', destination: chosenJson }), layer)),
@@ -343,10 +299,10 @@ describe('native application capability owner', () => {
     const root = makeTempRoot()
     const skillDirectory = join(root, 'managed-skills')
     const approvedPath = join(root, 'chosen', 'SKILL.md')
-    const shownOptions: SaveDialogOptions[] = []
+    const shownOptions: Array<Parameters<NativeApplicationPorts['showSaveDialog']>[0]> = []
     const showSaveDialog: NativeApplicationPorts['showSaveDialog'] = async options => {
       shownOptions.push(options)
-      return { canceled: false, filePath: approvedPath }
+      return approvedPath
     }
     const capabilities = createNativeApplicationCapabilities(
       ports({ skillDirectory, exportDirectory: () => root, showSaveDialog }),

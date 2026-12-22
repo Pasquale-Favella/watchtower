@@ -43,7 +43,8 @@ function sourceImport(file: string, target: string): string {
 describe('engine dependency boundaries (ADR 0038)', () => {
   it('rejects desktop, renderer and preload dependencies, including types and resolved aliases', async () => {
     for (const target of [
-      'apps/desktop/src/platform/electron/main/main-runtime.ts',
+      'apps/server/src/main-runtime.ts',
+      'apps/desktop/src/platform/electron/main/index.ts',
       'packages/infrastructure/src/runtime/engine-runtime.ts',
       'apps/desktop/src/platform/electron/preload/rpc.ts',
       'apps/desktop/src/renderer/platform/lib/utils.ts',
@@ -320,7 +321,7 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
 
   it('rejects main/preload source imports from the renderer', async () => {
     const rules = await errorRules(
-      `import type { MainRuntime } from '../platform/electron/main/main-runtime.js'\nexport type Probe = MainRuntime\n`,
+      `import type { DesktopRuntime } from '../platform/electron/main/index.js'\nexport type Probe = DesktopRuntime\n`,
       rendererProbe,
     )
     expect(rules).toContain('import-x/no-restricted-paths')
@@ -328,13 +329,13 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
 
   it('rejects resolved aliases and deep relative imports across process boundaries', async () => {
     const aliasRules = await errorRules(
-      `import { makeMainRuntime } from '@/renderer/../platform/electron/main/main-runtime.js'\nexport const probe = makeMainRuntime\n`,
+      `import { launchServer } from '@/renderer/../platform/electron/main/server/server-process.js'\nexport const probe = launchServer\n`,
       deeplyNestedRendererProbe,
     )
     expect(aliasRules).toContain('import-x/no-restricted-paths')
 
     const deepRules = await errorRules(
-      `import { makeMainRuntime } from '../../../../platform/electron/main/main-runtime.js'\nexport const probe = makeMainRuntime\n`,
+      `import { launchServer } from '../../../../platform/electron/main/server/server-process.js'\nexport const probe = launchServer\n`,
       deeplyNestedRendererProbe,
     )
     expect(deepRules).toContain('import-x/no-restricted-paths')

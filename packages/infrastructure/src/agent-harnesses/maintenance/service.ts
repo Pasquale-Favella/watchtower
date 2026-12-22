@@ -14,11 +14,13 @@ import {
   type HarnessInstanceView,
   type HarnessKind,
 } from '@watchtower/shared/schemas/harness-settings'
+import * as Cache from 'effect/Cache'
 import * as DateTime from 'effect/DateTime'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as FiberHandle from 'effect/FiberHandle'
+import * as HttpClient from 'effect/http/HttpClient'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Ref from 'effect/Ref'
@@ -29,23 +31,27 @@ import * as Stream from 'effect/Stream'
 import { harnessSpecs } from '../harnesses/index.js'
 import type { HarnessSpec } from '../harnesses/types.js'
 import { resolveHarnessBinaryPath } from '../runtime-settings.js'
+import { keepGeneration, maintenanceForVersion } from './generations.js'
+import { refreshHomebrew } from './homebrew.js'
 import { liveMaintenanceHost, type MaintenanceHost, resolveShimTarget } from './host.js'
-import { latestCacheKey, lookupLatestVersion, makeLatestVersionCache } from './latest.js'
-import { probeMaintenanceCommand, resolveMaintenanceExecutable, resolveMaintenanceLaunch } from './launcher.js'
-import { makeOutputCollector, outputTail } from './output.js'
 import {
+  commandForVersion,
   type HarnessInstallation,
   type HarnessLocation,
   installationPath,
   normalizePath,
-  resolveInstallation,
   sameInstallation,
   type UpdateCommand,
-} from './ownership.js'
+} from './installation.js'
+import { latestCacheKey, lookupLatestVersion } from './latest.js'
+import { makeLatestVersionCache } from './latest-cache.js'
+import { probeMaintenanceCommand, resolveMaintenanceExecutable, resolveMaintenanceLaunch } from './launcher.js'
+import { makeOutputCollector, outputTail } from './output.js'
+import { resolveInstallation } from './ownership.js'
 import { compareVersions, parseVersion } from './versions.js'
 
 export const HARNESS_UPDATE_TIMEOUT = Duration.minutes(30)
-export const AUTOMATIC_CHECK_INTERVAL = Duration.hours(4)
+export const AUTOMATIC_CHECK_INTERVAL = Duration.hours(1)
 export const AUTOMATIC_CHECK_DELAY = Duration.seconds(15)
 const VERSION_PROBE_TIMEOUT_MS = 10_000
 
@@ -85,6 +91,10 @@ export interface HarnessMaintenanceOptions {
   readonly specs?: readonly HarnessSpec[]
 }
 
+/** `cached` reuses answers under an hour old, `fresh` asks again, and `explicit` (a check the user started) also
+ *  refreshes Homebrew's metadata first. */
+type CheckMode = 'cached' | 'fresh' | 'explicit'
+
 interface CommandOutcome {
   readonly failure: CommandError['reason'] | 'unsafe' | 'failed' | null
   readonly tail: string | null
@@ -116,25 +126,21 @@ function kindState(
   return { status, startedAt, finishedAt, message, outputTail }
 }
 
-function runningMessage(installation: HarnessInstallation, spec: HarnessSpec): string {
-  const pkg = spec.maintenance?.npmPackage
-  switch (installation.ownership) {
-    case 'npm':
-      return `Running npm install -g ${pkg}@latest…`
-    case 'pnpm':
-    case 'bun':
-      return `Running ${installation.ownership} add -g ${pkg}@latest…`
-    case 'yarn':
-      return `Running yarn global add ${pkg}@latest…`
-    case 'brew':
-      return 'Running brew upgrade…'
-    default:
-      return 'Running the Harness updater…'
-  }
+/** Names the tool, never its arguments: they can hold a local path. */
+const RUNNING_MESSAGES: Partial<Record<HarnessInstallation['ownership'], string>> = {
+  npm: 'Running npm install…',
+  pnpm: 'Running pnpm add…',
+  bun: 'Running bun add…',
+  yarn: 'Running yarn global add…',
+  volta: 'Running volta install…',
+  mise: 'Running mise upgrade…',
+  'vite-plus': 'Running vp install…',
+  brew: 'Running brew upgrade…',
 }
 
 function deriveAdvisory(
   installation: HarnessInstallation,
+  command: UpdateCommand | null,
   currentVersion: string | null,
   latestVersion: string | null,
 ): HarnessVersionAdvisory {
@@ -149,8 +155,8 @@ function deriveAdvisory(
     ownership: installation.ownership,
     currentVersion,
     latestVersion,
-    updateCommand: installation.update?.display ?? installation.manualCommand,
-    canUpdate: installation.update !== null,
+    updateCommand: command?.display ?? installation.manualCommand,
+    canUpdate: command !== null,
     ...(installation.manualReason ? { manualReason: installation.manualReason } : {}),
   }
 }
@@ -177,6 +183,7 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
       .filter((spec): spec is HarnessSpec & { kind: HarnessKind } => isHarnessKind(spec.kind) && !!spec.maintenance)
       .map(spec => [spec.kind, spec]),
   )
+  const http = yield* HttpClient.HttpClient
   const cache = yield* makeLatestVersionCache
   const rows = yield* Ref.make(new Map<string, HarnessInstanceMaintenanceRow>())
   const revisions = new Map<string, { checks: number; runtime: number }>()
@@ -212,7 +219,7 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
         if (runtimeChanged || (status !== 'queued' && status !== 'running')) next.delete(id)
       }
       return next
-    }).pipe(Effect.andThen(cache.invalidate()), Effect.andThen(publish))
+    }).pipe(Effect.andThen(cache.invalidate), Effect.andThen(publish))
   const invalidate = (id?: string) =>
     id === undefined
       ? settingsStore.instances.pipe(
@@ -241,6 +248,13 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
     return bundled ? at(bundled, true) : null
   }
 
+  /** One metadata refresh per brew, shared by every kind an explicit check asks about. */
+  const homebrewRefreshes = yield* Cache.make({
+    capacity: 8,
+    timeToLive: Duration.minutes(1),
+    lookup: (brew: string) => refreshHomebrew(brew, host).pipe(provideRunner),
+  })
+
   const probeVersion = (spec: HarnessSpec, location: HarnessLocation) =>
     location.bundled
       ? Effect.succeed(host.packageVersion(location.realPath))
@@ -254,35 +268,46 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
   const inspect = Effect.fn('HarnessMaintenance.inspect')(function* (
     spec: HarnessSpec & { kind: HarnessKind },
     id: string,
-    fresh: boolean,
+    mode: CheckMode,
     revision: number,
     settings: RuntimeSettings,
   ) {
     const location = locate(spec, settings)
     if (!location) return null
-    const installation = yield* resolveInstallation(spec.kind, spec.maintenance ?? {}, location, host).pipe(
-      provideRunner,
-    )
     const currentVersion = yield* probeVersion(spec, location)
-    const key = latestCacheKey(installation.latest)
-    const latestVersion =
+    const maintenance = maintenanceForVersion(spec.maintenance ?? {}, currentVersion)
+    const resolved = yield* resolveInstallation(spec.kind, maintenance, location, host).pipe(provideRunner)
+    const key = latestCacheKey(resolved.latest)
+    if (mode === 'explicit' && resolved.latest._tag === 'brew')
+      yield* Cache.get(homebrewRefreshes, resolved.latest.brew)
+    const found =
       key && revision === revisionsFor(id).checks
         ? yield* cache.get(
-            `${id}\0${revision}\0${key}`,
-            lookupLatestVersion(installation.latest, currentVersion, host).pipe(provideRunner),
-            { fresh },
+            key,
+            lookupLatestVersion(resolved.latest, currentVersion, host).pipe(
+              provideRunner,
+              Effect.provideService(HttpClient.HttpClient, http),
+            ),
+            { fresh: mode !== 'cached' },
           )
         : null
-    const command = installation.update?.executable
-    const updater = command && (resolveMaintenanceExecutable(host, command) ?? command)
-    return { location, installation, updater, advisory: deriveAdvisory(installation, currentVersion, latestVersion) }
+    const { installation, latestVersion } = keepGeneration(resolved, maintenance, currentVersion, found)
+    const command = installation.update && commandForVersion(installation.update, latestVersion)
+    const updater = command && (resolveMaintenanceExecutable(host, command.executable) ?? command.executable)
+    return {
+      location,
+      installation,
+      command,
+      updater,
+      advisory: deriveAdvisory(installation, command, currentVersion, latestVersion),
+    }
   })
 
-  const checkInstance = Effect.fn('HarnessMaintenance.checkInstance')(function* (id: string, fresh: boolean) {
+  const checkInstance = Effect.fn('HarnessMaintenance.checkInstance')(function* (id: string, mode: CheckMode) {
     const revision = revisionsFor(id).checks
     const settings = findHarnessInstance((yield* settingsStore.get).instances, id)
     const spec = settings && isHarnessKind(settings.driver) ? specs.get(settings.driver) : undefined
-    const inspected = spec && settings ? yield* inspect(spec, id, fresh, revision, settings) : null
+    const inspected = spec && settings ? yield* inspect(spec, id, mode, revision, settings) : null
     const checkedAt = yield* isoNow
     const actual = findHarnessInstance((yield* settingsStore.get).instances, id)
     return yield* Ref.modify(rows, current => {
@@ -308,11 +333,11 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
     })
   })
 
-  const checkAll = Effect.fn('HarnessMaintenance.checkAll')(function* (fresh: boolean) {
+  const checkAll = Effect.fn('HarnessMaintenance.checkAll')(function* (mode: CheckMode) {
     const instances = yield* settingsStore.instances
     yield* Effect.forEach(
       instances.filter(({ driver, enabled }) => enabled && isHarnessKind(driver) && specs.has(driver)),
-      ({ instanceId }) => checkInstance(instanceId, fresh),
+      ({ instanceId }) => checkInstance(instanceId, mode),
       { concurrency: 4, discard: true },
     )
     yield* publish
@@ -320,10 +345,10 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
 
   const check = Effect.fn('HarnessMaintenance.check')(function* (id?: string) {
     if (id === undefined) {
-      yield* checkAll(true)
+      yield* checkAll('explicit')
       return yield* snapshot
     }
-    const checked = yield* checkInstance(id, true)
+    const checked = yield* checkInstance(id, 'explicit')
     yield* publish
     if (!checked) return yield* new HarnessMaintenanceError({ code: 'not-detected' })
     return yield* snapshot
@@ -377,9 +402,9 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
     const spec = settings && isHarnessKind(settings.driver) ? specs.get(settings.driver) : undefined
     if (!settings || !spec) return yield* new HarnessMaintenanceError({ code: 'not-detected' })
     const { checks, runtime } = revisionsFor(id)
-    const requested = yield* inspect(spec, id, false, checks, settings)
+    const requested = yield* inspect(spec, id, 'cached', checks, settings)
     if (!requested) return yield* new HarnessMaintenanceError({ code: 'not-detected' })
-    const command = requested.installation.update
+    const command = requested.command
     if (!command) return yield* new HarnessMaintenanceError({ code: 'not-updatable' })
 
     const isCurrent = Effect.map(
@@ -411,9 +436,9 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
         Effect.gen(function* () {
           yield* progress(UPDATE_MESSAGES.checking)
           if (!(yield* isCurrent)) return yield* finish('failed', UPDATE_MESSAGES.changed)
-          const fresh = yield* inspect(spec, id, true, revisionsFor(id).checks, settings)
+          const fresh = yield* inspect(spec, id, 'fresh', revisionsFor(id).checks, settings)
           if (
-            !fresh?.installation.update ||
+            !fresh?.command ||
             !fresh.updater ||
             !sameInstallation(fresh.installation, requested.installation) ||
             fresh.updater !== requested.updater ||
@@ -426,8 +451,8 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
           yield* patchRow({ advisory: fresh.advisory, checkedAt: yield* isoNow })
           if (fresh.advisory.status === 'current') return yield* finish('unchanged', UPDATE_MESSAGES.current)
 
-          yield* progress(runningMessage(fresh.installation, spec))
-          const outcome = yield* runCommand(fresh.installation.update, fresh.updater)
+          yield* progress(RUNNING_MESSAGES[fresh.installation.ownership] ?? 'Running the Harness updater…')
+          const outcome = yield* runCommand(fresh.command, fresh.updater)
           // Electron refreshes detection, invalidates the connection catalog, and inspects
           // connections directly. It does not acquire this gate, so queued sessions see the new catalog.
           const refreshCatalog = options.onUpdated?.(id).pipe(Effect.ignore) ?? Effect.void
@@ -456,7 +481,10 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
           const before = fresh.advisory.currentVersion
           const latest = fresh.advisory.latestVersion ?? requested.advisory.latestVersion
           if (yield* isCurrent) {
-            yield* patchRow({ advisory: deriveAdvisory(fresh.installation, after, latest), checkedAt: yield* isoNow })
+            yield* patchRow({
+              advisory: deriveAdvisory(fresh.installation, fresh.command, after, latest),
+              checkedAt: yield* isoNow,
+            })
           }
           yield* refreshCatalog
 
@@ -526,11 +554,11 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
     }).pipe(Effect.uninterruptible)
   })
 
-  // Automatic checks (ADR 0048 §3): at launch after a short delay, then every 4 hours, while the toggle is on.
+  // Automatic checks (ADR 0048 §3): at launch after a short delay, then every hour, while the toggle is on.
   const automatic = yield* FiberHandle.make()
   const automaticLoop = Effect.sleep(options.automaticCheckDelay ?? AUTOMATIC_CHECK_DELAY).pipe(
     Effect.andThen(
-      checkAll(false).pipe(
+      checkAll('cached').pipe(
         Effect.catchCause(() => Effect.void),
         Effect.repeat(Schedule.spaced(AUTOMATIC_CHECK_INTERVAL)),
       ),
@@ -541,15 +569,16 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
     enabled
       ? FiberHandle.run(automatic, automaticLoop, { onlyIfMissing: true }).pipe(Effect.asVoid)
       : FiberHandle.clear(automatic)
-  let observed = yield* settingsStore.view
+  // `view` asks the shell about encryption, and the shell attaches only after every layer is built.
+  let observed: Readonly<Record<string, RuntimeSettings>> = (yield* settingsStore.get).instances
   yield* settingsStore.changes.pipe(
     Stream.runForEach(view =>
       Effect.gen(function* () {
-        const ids = new Set([...Object.keys(observed.instances), ...Object.keys(view.instances)])
+        const ids = new Set([...Object.keys(observed), ...Object.keys(view.instances)])
         const changed = [...ids].filter(
-          id => !sameRuntime(findHarnessInstance(observed.instances, id), findHarnessInstance(view.instances, id)),
+          id => !sameRuntime(findHarnessInstance(observed, id), findHarnessInstance(view.instances, id)),
         )
-        observed = view
+        observed = view.instances
         if (changed.length > 0) yield* invalidateInstances(changed, true)
         yield* applyToggle(view.automaticUpdateChecks)
       }),
@@ -566,6 +595,6 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
   })
 })
 
-/** Requires CommandRunner, HarnessSettingsStore, HarnessMaintenanceEvents and HarnessInstallationGate. */
+/** Requires CommandRunner, HttpClient, HarnessSettingsStore, HarnessMaintenanceEvents and HarnessInstallationGate. */
 export const harnessMaintenanceLayer = (options: HarnessMaintenanceOptions = {}) =>
   Layer.effect(HarnessMaintenance, makeHarnessMaintenance(options))

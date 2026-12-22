@@ -239,7 +239,7 @@ export function useHarnessDiscoveredModelsStore(instanceId: string): HarnessDisc
   return { state: 'session', models: items.items, retry }
 }
 
-/** Settings > About: the "Automatically check for updates" switch (ADR 0048); `enabled` is null until loaded. */
+/** Settings > About: the "Automatically check for and download updates" switch (ADR 0061); `enabled` is null until loaded. */
 export function useAutomaticUpdateChecksStore() {
   const { settings, update } = useHarnessSettingsStore()
   const setEnabled = useCallback(

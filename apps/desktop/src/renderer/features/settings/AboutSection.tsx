@@ -18,9 +18,9 @@ const AUTOMATIC_CHECKS_FAILURE = {
 }
 
 const AUTOMATIC_CHECKS_HELP =
-  'Checks at launch and every 4 hours. Downloads and installs always need your click; coding agent CLIs are checked with your own package managers.'
+  'Checks at launch and every hour, and downloads a new version in the background unless the connection is metered. Installing always needs your click. Coding agent CLIs are checked every hour too, and updated only when you click.'
 
-/** Settings > About: the "Automatically check for updates" switch (ADR 0048). */
+/** Settings > About: the "Automatically check for and download updates" switch (ADR 0061). */
 function AutomaticChecksSwitch(): React.JSX.Element {
   const { enabled, loadError, setEnabled } = useAutomaticUpdateChecksStore()
   const { pending, run } = useAction(AUTOMATIC_CHECKS_FAILURE)
@@ -30,7 +30,7 @@ function AutomaticChecksSwitch(): React.JSX.Element {
     <div className="mt-3 flex items-start justify-between gap-3">
       <div className="min-w-0">
         <label htmlFor="automatic-update-checks" className="text-foreground text-[12.5px] font-medium">
-          Automatically check for updates
+          Automatically check for and download updates
         </label>
         <p id="automatic-update-checks-help" className="text-muted-foreground mt-0.5 text-[11px] leading-snug">
           {AUTOMATIC_CHECKS_HELP}
@@ -43,7 +43,7 @@ function AutomaticChecksSwitch(): React.JSX.Element {
       </div>
       <Switch
         id="automatic-update-checks"
-        aria-label="Automatically check for updates"
+        aria-label="Automatically check for and download updates"
         aria-describedby="automatic-update-checks-help"
         checked={enabled ?? true}
         disabled={enabled === null || pending}
@@ -104,7 +104,7 @@ export function AboutSection(): React.JSX.Element {
             className="text-[11px]"
           >
             <Download className="size-3.5" />
-            Download update
+            {status?.message ? 'Download again' : 'Download update'}
           </Button>
         )}
         {notes !== null && (
@@ -140,6 +140,7 @@ export function AboutSection(): React.JSX.Element {
           </div>
         )}
         {status?.phase === 'ready' && <p>Version {status.latestVersion} is ready. Restart to install it.</p>}
+        {status?.phase === 'ready' && <p>Running agents and terminals stop when Watchtower restarts.</p>}
         {status?.phase === 'installing' && <p>Closing Watchtower to install the update…</p>}
         {status?.message && <p>{status.message}</p>}
         {lastChecked && <p>{lastChecked}</p>}

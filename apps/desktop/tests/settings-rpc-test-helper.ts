@@ -1,3 +1,4 @@
+import { RpcInstrumentationLive } from '@watchtower/infrastructure/rpc/rpc-instrumentation'
 import { ApplicationRpcGroup } from '@watchtower/shared/rpc/application'
 import { ShellRpcGroup } from '@watchtower/shared/rpc/shell'
 import * as Effect from 'effect/Effect'
@@ -5,14 +6,11 @@ import * as Layer from 'effect/Layer'
 import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRpc from 'effect/reactivity/AtomRpc'
 import * as RpcTest from 'effect/rpc/RpcTest'
-
-import { analyticsHandlers, configHandlers } from '../src/platform/electron/main/rpc/handlers.js'
-import { lifecycleHandlers, lifecycleLayer } from '../src/platform/electron/main/rpc/lifecycle.js'
-import type { NativeRpcCapabilities } from '../src/platform/electron/main/rpc/native-handlers.js'
-import { nativeHandlers } from '../src/platform/electron/main/rpc/native-handlers.js'
-import { RpcInstrumentationLive } from '../src/platform/electron/main/rpc/rpc-instrumentation.js'
-import { ApplicationClient } from '../src/renderer/platform/lib/application-rpc.js'
-import { fakeDbWorker, type FakeDbWorkerRequest } from './db-worker-fake.js'
+import { analyticsHandlers, configHandlers } from 'watchtower-server/rpc/handlers'
+import { lifecycleHandlers, lifecycleLayer } from 'watchtower-server/rpc/lifecycle'
+import type { NativeRpcCapabilities } from 'watchtower-server/rpc/native-handlers'
+import { nativeHandlers } from 'watchtower-server/rpc/native-handlers'
+import { fakeDbWorker, type FakeDbWorkerRequest } from 'watchtower-server/testing/db-worker-fake'
 import {
   unexpectedCheckoutInspectionHandlers,
   unexpectedHarnessHandlers,
@@ -22,17 +20,16 @@ import {
   unexpectedTerminalHandlers,
   unexpectedWorkspaceHandlers,
   unexpectedWorkspacePanelHandlers,
-} from './fixtures/unexpected-native-rpc.js'
+} from 'watchtower-server/testing/fixtures/unexpected-native-rpc'
+
+import { type UpdateRpcCapabilities, updatesRpcHandlers } from '../src/platform/electron/main/rpc/updates-handlers.js'
+import { ApplicationClient } from '../src/renderer/platform/lib/application-rpc.js'
 
 const unexpected = () => Effect.die(new Error('Unexpected native operation in a settings RPC test'))
 
 const defaultNativeCapabilities: NativeRpcCapabilities = {
   startScan: unexpected,
   isScanActive: unexpected,
-  getUpdateStatus: unexpected,
-  checkForUpdates: unexpected,
-  downloadUpdate: unexpected,
-  installUpdate: unexpected,
   exportData: unexpected,
   getLedgerMcpStatus: unexpected,
   setLedgerMcpStartupMode: unexpected,
@@ -47,7 +44,7 @@ const defaultNativeCapabilities: NativeRpcCapabilities = {
 export function makeSettingsRpcTestClient(
   runtime: Atom.RegistryRuntimeFactory,
   request: FakeDbWorkerRequest,
-  nativeOverrides: Partial<NativeRpcCapabilities> = {},
+  nativeOverrides: Partial<NativeRpcCapabilities & UpdateRpcCapabilities> = {},
   ledgerGeneration: Effect.Effect<number> = Effect.succeed(0),
   shellOverrides: { readonly openSettings?: () => Effect.Effect<boolean> } = {},
 ) {
@@ -78,6 +75,13 @@ export function makeSettingsRpcTestClient(
       ),
     ).pipe(Layer.provide(fakeDbWorker(request))),
     nativeHandlers({ ...defaultNativeCapabilities, ...nativeOverrides }),
+    // The shell serves the updater; this client speaks to both processes' handlers at once.
+    updatesRpcHandlers({
+      getUpdateStatus: nativeOverrides.getUpdateStatus ?? unexpected,
+      checkForUpdates: nativeOverrides.checkForUpdates ?? unexpected,
+      downloadUpdate: nativeOverrides.downloadUpdate ?? unexpected,
+      installUpdate: nativeOverrides.installUpdate ?? unexpected,
+    }),
     lifecycleHandlers.pipe(Layer.provide(lifecycle)),
   )
   const client = AtomRpc.Service<object>()('test/SettingsApplicationRpc', {

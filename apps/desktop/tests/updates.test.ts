@@ -4,16 +4,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import { createQuitCoordinator } from '@watchtower/infrastructure/runtime/quit-coordinator'
+import { it as effectIt } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 import { describe, expect, it, vi } from 'vitest'
 
 import { acquireElectronUpdates, configureElectronUpdater } from '../src/platform/electron/main/electron-updates.js'
-import { createQuitCoordinator } from '../src/platform/electron/main/quit-coordinator.js'
 import { releasePageUrl } from '../src/renderer/features/updates/updates.js'
 
 const library = vi.hoisted(() => ({ updater: {} }))
 vi.mock('electron-updater', () => ({
   default: {
+    CancellationToken: vi.fn(),
     get autoUpdater() {
       return library.updater
     },
@@ -25,9 +27,10 @@ describe('update platform policy', () => {
     const directory = mkdtempSync(join(tmpdir(), 'watchtower-update-policy-'))
     writeFileSync(join(directory, 'Uninstall Watchtower.exe'), '')
     const checkForUpdates = vi.fn().mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: '0.3.0' } })
+    const downloadUpdate = vi.fn().mockResolvedValue(['/cache/Watchtower.exe'])
     const quitAndInstall = vi.fn()
     const onInstallError = vi.fn()
-    library.updater = Object.assign(new EventEmitter(), { checkForUpdates, quitAndInstall })
+    library.updater = Object.assign(new EventEmitter(), { checkForUpdates, downloadUpdate, quitAndInstall })
     try {
       const source = await Effect.runPromise(
         acquireElectronUpdates({
@@ -41,13 +44,10 @@ describe('update platform policy', () => {
       )
       expect(source.driver).not.toBeNull()
       if (!source.driver) throw new Error('Installed app should have an updater')
-      expect(await Effect.runPromise(source.driver.check)).toEqual({
-        version: '0.3.0',
-        available: true,
-        releaseName: null,
-        releaseNotes: null,
-        releaseDate: null,
-      })
+      expect(await Effect.runPromise(Effect.all([source.driver.check, source.driver.download]))).toEqual([
+        { version: '0.3.0', available: true, releaseName: null, releaseNotes: null, releaseDate: null },
+        '/cache/Watchtower.exe',
+      ])
       checkForUpdates.mockResolvedValue({
         isUpdateAvailable: true,
         updateInfo: {
@@ -86,7 +86,6 @@ describe('update platform policy', () => {
 
   it.each([
     { isPackaged: false, platform: 'win32' as const, appImage: undefined },
-    { isPackaged: true, platform: 'darwin' as const, appImage: undefined },
     { isPackaged: true, platform: 'linux' as const, appImage: undefined },
     { isPackaged: true, platform: 'win32' as const, appImage: undefined },
   ])('falls back safely for $platform packaged=$isPackaged', async options => {
@@ -101,6 +100,22 @@ describe('update platform policy', () => {
     expect(result.driver).toBeNull()
     expect(result.unavailableReason).toBeTruthy()
   })
+
+  effectIt.effect('lets an ad-hoc signed macOS build check, with the reason it cannot install', () =>
+    Effect.gen(function* () {
+      library.updater = new EventEmitter()
+      const source = yield* acquireElectronUpdates({
+        isPackaged: true,
+        platform: 'darwin',
+        appPath: '/missing-watchtower-package',
+        executablePath: '/missing-watchtower-package/Watchtower',
+        appImage: undefined,
+        onInstallError: vi.fn(),
+      })
+      expect(source.driver).not.toBeNull()
+      expect(source.unavailableReason).toContain('ad-hoc')
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+  )
 
   it('disables automatic download/install, prereleases, downgrades, library logging, and identifiers', () => {
     const updater = {} as Parameters<typeof configureElectronUpdater>[0]

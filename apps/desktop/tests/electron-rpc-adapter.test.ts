@@ -118,7 +118,10 @@ const createMain = (ipc: FakeIpcRenderer) => {
   return { sender, ipcMain }
 }
 
-const setup = (resolveRole: (url: string) => RpcWindowRole | undefined = () => 'app') => {
+const setup = (
+  resolveRole: (url: string) => RpcWindowRole | undefined = () => 'app',
+  { starting = false }: { readonly starting?: boolean } = {},
+) => {
   const ipc = new FakeIpcRenderer()
   const { bridge, dispose } = createRpcBridge(ipc as never)
   const { sender, ipcMain } = createMain(ipc)
@@ -126,7 +129,7 @@ const setup = (resolveRole: (url: string) => RpcWindowRole | undefined = () => '
   const nativePorts: FakeMessagePort[] = []
   const teardowns: number[] = []
   let generation = 0
-  const unregister = registerElectronRpc({
+  const registration = registerElectronRpc({
     ipcMain: ipcMain as never,
     resolveRole: context => resolveRole(context.url),
     createChannel: () => {
@@ -135,12 +138,26 @@ const setup = (resolveRole: (url: string) => RpcWindowRole | undefined = () => '
       nativePorts.push(channel.port1)
       return channel as never
     },
-    onConnection: (port, role, webContents) => {
-      connections.push({ port, role, sender: webContents as never })
-      return () => teardowns.push(generation)
-    },
   })
-  return { ipc, bridge, dispose, sender, connections, nativePorts, teardowns, unregister }
+  const serve = (): void =>
+    registration.serve({
+      onConnection: (port, role, webContents) => {
+        connections.push({ port, role, sender: webContents as never })
+        return () => teardowns.push(generation)
+      },
+    })
+  if (!starting) serve()
+  return {
+    ipc,
+    bridge,
+    dispose,
+    sender,
+    connections,
+    nativePorts,
+    teardowns,
+    serve,
+    unregister: registration.dispose,
+  }
 }
 
 describe('Electron RPC adapters', () => {
@@ -248,6 +265,55 @@ describe('Electron RPC adapters', () => {
     expect(await subframe.bridge.connect()).toEqual({ _tag: 'Failed', code: 'unavailable' })
     expect(subframe.connections).toHaveLength(0)
     subframe.unregister()
+  })
+
+  it('holds a connect request until the app serves, then answers it', async () => {
+    const { bridge, connections, serve, unregister } = setup(undefined, { starting: true })
+    const pending = bridge.connect()
+    expect(connections).toHaveLength(0)
+
+    serve()
+    await expect(pending).resolves.toEqual({ _tag: 'Connected', generation: 1 })
+    expect(connections).toHaveLength(1)
+    unregister()
+  })
+
+  it('answers only the latest request of a window that timed out and asked again while the app started', async () => {
+    vi.useFakeTimers()
+    const { bridge, connections, serve, unregister } = setup(undefined, { starting: true })
+    const first = bridge.connect()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(first).resolves.toEqual({ _tag: 'Failed', code: 'unavailable' })
+    const second = bridge.connect()
+    serve()
+    await expect(second).resolves.toEqual({ _tag: 'Connected', generation: 1 })
+    expect(connections).toHaveLength(1)
+    unregister()
+  })
+
+  it('forgets a held request when its window closes', async () => {
+    const { bridge, sender, connections, serve, unregister } = setup(undefined, { starting: true })
+    void bridge.connect()
+    sender.destroyed = true
+    serve()
+    expect(connections).toHaveLength(0)
+    unregister()
+  })
+
+  // A quit and a fatal server start both dispose the registration.
+  it('forgets held requests when the app stops before it serves', async () => {
+    const { bridge, ipc, connections, serve, unregister } = setup(undefined, { starting: true })
+    void bridge.connect()
+    unregister()
+    expect(ipc.onConnect).toBeUndefined()
+    serve()
+    expect(connections).toHaveLength(0)
+  })
+
+  it('still refuses an unknown document while the app starts', async () => {
+    const { bridge, unregister } = setup(() => undefined, { starting: true })
+    expect(await bridge.connect()).toEqual({ _tag: 'Failed', code: 'unavailable' })
+    unregister()
   })
 
   it('rejects pending connection readiness on local disposal', async () => {

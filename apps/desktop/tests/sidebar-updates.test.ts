@@ -135,6 +135,24 @@ describe('resolveUpdateButton', () => {
     })
   })
 
+  it('explains a failed download and retries it with one click', () => {
+    const view = resolveUpdateButton(input({ status: status('available', { message: 'The download failed.' }) }))
+    expect(view).toMatchObject({ action: 'download', detail: 'The download failed.', offerReleasePage: true })
+  })
+
+  it('points to the release page when the build can only check', () => {
+    const checkOnly = { installSupported: false }
+    const offer = status('available', { ...checkOnly, message: 'Use the release page.' })
+    expect(resolveUpdateButton(input({ status: offer }))).toMatchObject({
+      icon: 'available',
+      action: 'check',
+      detail: 'Use the release page.',
+      appUpdate: true,
+      offerReleasePage: true,
+    })
+    expect(resolveUpdateButton(input({ status: status('current', checkOnly) })).detail).toContain('up to date')
+  })
+
   it('shows download progress and ignores clicks while downloading', () => {
     const view = resolveUpdateButton(input({ status: status('downloading') }))
     expect(view).toMatchObject({ icon: 'downloading', action: 'none', disabled: true, progress: 42.6 })
@@ -252,9 +270,10 @@ describe('buildUpdatePlan', () => {
     expect(plan.app).toBeNull()
   })
 
-  it('omits the app when installs are unsupported or the update is mid-download', () => {
+  it('omits the app when installs are unsupported and keeps it while it downloads', () => {
     expect(buildUpdatePlan(status('unsupported'), []).app).toBeNull()
-    expect(buildUpdatePlan(status('downloading'), []).app).toBeNull()
+    expect(buildUpdatePlan(status('available', { installSupported: false }), []).app).toBeNull()
+    expect(buildUpdatePlan(status('downloading'), []).app).toEqual({ version: '0.3.0', phase: 'downloading' })
     expect(buildUpdatePlan(status('ready'), []).app).toEqual({ version: '0.3.0', phase: 'ready' })
   })
 })

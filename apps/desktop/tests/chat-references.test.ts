@@ -4,9 +4,9 @@ import { chatMessageBody, chatMessagePrompt } from '@watchtower/shared/chat-mess
 import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
 import * as Effect from 'effect/Effect'
 import { describe, expect, it } from 'vitest'
+import { chatReferenceContext, withChatReferences } from 'watchtower-server/workspace/chat-references'
+import type { PromptReferenceFiles } from 'watchtower-server/workspace/prompt-references'
 
-import { chatReferenceContext, withChatReferences } from '@/platform/electron/main/workspace/chat-references.js'
-import type { PromptReferenceFiles } from '@/platform/electron/main/workspace/prompt-references.js'
 import { markdownUrlTransform } from '@/renderer/components/markdown/markdown-url.js'
 import { collectPromptInlineTokens } from '@/renderer/features/workspace/prompt/prompt-tokens.js'
 import { delegationToolSentence, delegationToolVerb } from '@/renderer/features/workspace/timeline/delegation-tools.js'

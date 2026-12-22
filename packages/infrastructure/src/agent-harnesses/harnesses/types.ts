@@ -66,6 +66,18 @@ export interface HarnessMaintenanceSpec {
   /** Normalized path fragments (lower case, forward slashes) that prove a native install under the
    *  user's home directory, e.g. `/.local/share/claude/`. Required for `nativeUpdate` to apply. */
   nativePathMarkers?: string[]
+  /** Where the native updater's latest version is published. Without it that version is unknown. */
+  nativeLatest?: 'claude-channel' | 'codex-channel' | 'npm'
+  /** The variable naming the home a native install lives in: the part of its path in front of `before`. */
+  nativeHome?: { env: string; before: RegExp }
+  /** The native updater accepts the version to install as its last argument, and gets the known latest one. */
+  nativeUpdateTakesVersion?: boolean
+  /** The tool name in the mise registry. Without it an install owned by mise stays manual. */
+  miseTool?: string
+  /** The Chocolatey package id, for showing its latest version; the update itself stays manual. */
+  chocolateyPackage?: string
+  /** A later generation with its own package. An older install is never offered an update across the line. */
+  nextGeneration?: { major: number; maintenance: HarnessMaintenanceSpec }
 }
 
 export interface HarnessSpec {

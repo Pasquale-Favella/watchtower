@@ -125,7 +125,7 @@ export function SidebarUpdateButton(): React.JSX.Element {
             <AlertDialogDescription>
               Watchtower closes and reopens to install
               {store.status?.latestVersion ? ` version ${store.status.latestVersion}` : ' the update'}, then opens
-              again.
+              again. Running agents and terminals stop.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

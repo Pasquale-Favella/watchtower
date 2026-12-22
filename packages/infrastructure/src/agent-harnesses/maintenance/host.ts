@@ -1,4 +1,5 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve, win32 } from 'node:path'
 
 import { executablePathEnv, which } from '../../process/executable.js'
@@ -7,12 +8,17 @@ import { executablePathEnv, which } from '../../process/executable.js'
 export interface MaintenanceHost {
   readonly platform: NodeJS.Platform
   readonly env: Readonly<Record<string, string | undefined>>
+  readonly homeDir: string
   /** PATH lookup of a bare command name. */
   readonly which: (command: string) => string | null
   /** Symlinks followed; the input when it cannot be resolved. */
   readonly realpath: (path: string) => string
   readonly exists: (path: string) => boolean
-  /** A small Windows command shim, read without executing it. */
+  /** A configuration file, without its byte order mark; null when it cannot be read. */
+  readonly readText: (path: string) => string | null
+  /** File names in a folder; empty when it cannot be read. */
+  readonly listDir: (path: string) => readonly string[]
+  /** A small command shim, read without executing it. */
   readonly readShim: (path: string) => string | null
   /** `version` of the nearest `package.json` at or above `path`, for bundled ACP servers. */
   readonly packageVersion: (path: string) => string | null
@@ -33,13 +39,32 @@ function readShim(path: string): string | null {
   }
 }
 
+function readText(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8').replace(/^\u{FEFF}/u, '')
+  } catch {
+    return null
+  }
+}
+
+function listDir(path: string): readonly string[] {
+  try {
+    return readdirSync(path)
+  } catch {
+    return []
+  }
+}
+
+// Both shapes npm writes: a script run by node, and a native executable run directly.
+const NODE_SHIM =
+  /(?:^|&)[ \t]*@?(?:"%_prog%"|"?node(?:\.exe)?"|"%~dp0[\\/]?node\.exe")[ \t]+"%(?:dp0%|~dp0)[\\/]?([^"%!\r\n]+)"[ \t]+%\*[ \t]*\r?$/im
+const EXECUTABLE_SHIM = /^[ \t]*@?"%(?:dp0%|~dp0)[\\/]?([^"%!\r\n]+\.exe)"[ \t]+%\*[ \t]*\r?$/im
+
 /** Gets the target of an npm-style Windows shim without executing it. */
 export function resolveShimTarget(path: string, host: MaintenanceHost): string | null {
   if (host.platform !== 'win32' || !/\.(?:cmd|bat)$/i.test(path)) return null
-  const shim = host.readShim(path)
-  const target = shim?.match(
-    /(?:^|&)[ \t]*@?(?:"%_prog%"|"?node(?:\.exe)?"|"%~dp0[\\/]?node\.exe")[ \t]+"%(?:dp0%|~dp0)[\\/]?([^"%!\r\n]+)"[ \t]+%\*[ \t]*\r?$/im,
-  )?.[1]
+  const shim = host.readShim(path) ?? ''
+  const target = (NODE_SHIM.exec(shim) ?? EXECUTABLE_SHIM.exec(shim))?.[1]
   if (!target || win32.isAbsolute(target)) return null
   const candidate = win32.resolve(win32.dirname(path), target)
   return host.exists(candidate) ? host.realpath(candidate) : null
@@ -65,6 +90,7 @@ export function liveMaintenanceHost(): MaintenanceHost {
   return {
     platform: process.platform,
     env: process.env,
+    homeDir: homedir(),
     which: command => {
       const found = which(command, executablePathEnv())
       return found === null ? null : resolve(found)
@@ -77,6 +103,8 @@ export function liveMaintenanceHost(): MaintenanceHost {
       }
     },
     exists: path => existsSync(path),
+    readText,
+    listDir,
     readShim,
     packageVersion: nearestPackageVersion,
   }

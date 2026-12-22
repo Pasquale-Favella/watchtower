@@ -1,0 +1,227 @@
+import type { RpcBridge, RpcConnectionResult } from '@watchtower/shared/rpc/bridge'
+import { SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
+import { rpcRouteFor, type RpcWindowRole } from '@watchtower/shared/rpc/routing'
+
+import type { DesktopRpcBridge, DesktopServerEndpoint } from '@/platform/electron/preload/rpc.js'
+
+/** The WebSocket surface the sandboxed preload uses. */
+export interface ServerSocket {
+  readonly readyState: number
+  send(data: string): void
+  close(code?: number): void
+  addEventListener(type: 'open' | 'close' | 'error', listener: () => void): void
+  addEventListener(type: 'message', listener: (event: { readonly data: unknown }) => void): void
+}
+
+const OPEN = 1
+/** Request ids whose Interrupt must reach the process that runs them; old ones are dropped past this many. */
+const MAX_ROUTED_REQUESTS = 4_096
+const unavailable: RpcConnectionResult = { _tag: 'Failed', code: 'unavailable' }
+/** An Exit frame's request id, read without decoding a possibly large frame. */
+const EXIT_PREFIX = /^\{"_tag":"Exit","requestId":"?([^",]+)"?,/
+
+function safely(callback: () => void): void {
+  try {
+    callback()
+  } catch {
+    /* Peer or consumer is already gone. */
+  }
+}
+
+interface ClientFrame {
+  readonly _tag?: unknown
+  readonly id?: unknown
+  readonly tag?: unknown
+  readonly requestId?: unknown
+}
+
+interface ActiveRoute {
+  readonly generation: number
+  readonly role: RpcWindowRole
+  /** Absent when the shell serves every request itself. */
+  readonly socket: ServerSocket | undefined
+  /** The process each open request went to: an Interrupt for a request the other process never saw would come back
+   *  as a second Exit. */
+  readonly routes: Map<string, 'desktop' | 'server'>
+  readonly stops: Array<() => void>
+}
+
+/**
+ * One logical RPC connection per window over two transports (ADR 0060): the MessagePort to the desktop shell and a
+ * WebSocket to the Watchtower server. Each request goes to the process that serves its tag (rpcRouteFor); replies from
+ * both reach the window's single client. Either side closing closes the whole connection, and the window reconnects.
+ * The server token never leaves the preload world.
+ */
+export function createServerRoutedBridge(
+  desktop: DesktopRpcBridge,
+  openSocket: (url: string, protocols: readonly string[]) => ServerSocket,
+  openTimeoutMs = 10_000,
+): RpcBridge {
+  let active: ActiveRoute | undefined
+  let pending: Promise<RpcConnectionResult> | undefined
+  const messageListeners = new Set<{ generation: number; receive: (frame: unknown) => void }>()
+  const closeListeners = new Set<{ generation: number; close: () => void }>()
+
+  const deliver = (generation: number, frame: unknown): void => {
+    for (const listener of [...messageListeners])
+      if (listener.generation === generation) safely(() => listener.receive(frame))
+  }
+
+  const closeActive = (route: ActiveRoute): void => {
+    if (active !== route) return
+    active = undefined
+    for (const stop of route.stops.splice(0)) safely(stop)
+    safely(() => route.socket?.close(1000))
+    safely(() => desktop.disconnect(route.generation))
+    for (const listener of [...closeListeners]) {
+      if (listener.generation !== route.generation) continue
+      closeListeners.delete(listener)
+      safely(listener.close)
+    }
+    for (const listener of messageListeners)
+      if (listener.generation === route.generation) messageListeners.delete(listener)
+  }
+
+  const open = (endpoint: DesktopServerEndpoint): Promise<ServerSocket | undefined> =>
+    new Promise(resolve => {
+      let socket: ServerSocket
+      try {
+        socket = openSocket(endpoint.url, [SERVER_RPC_PROTOCOL, endpoint.token])
+      } catch {
+        resolve(undefined)
+        return
+      }
+      const timer = setTimeout(() => {
+        safely(() => socket.close())
+        resolve(undefined)
+      }, openTimeoutMs)
+      socket.addEventListener('open', () => {
+        clearTimeout(timer)
+        resolve(socket)
+      })
+      const fail = (): void => {
+        clearTimeout(timer)
+        resolve(undefined)
+      }
+      socket.addEventListener('error', fail)
+      socket.addEventListener('close', fail)
+    })
+
+  const connect = async (): Promise<RpcConnectionResult> => {
+    const result = await desktop.connect()
+    if (result._tag !== 'Connected') return result
+    const { generation, role, server } = result
+    if (!role) {
+      // A shell that names no role serves every request itself.
+      const route: ActiveRoute = { generation, role: 'app', socket: undefined, routes: new Map(), stops: [] }
+      active = route
+      route.stops.push(desktop.onMessage(frame => deliver(generation, frame), generation))
+      route.stops.push(desktop.onClose(() => closeActive(route), generation))
+      return { _tag: 'Connected', generation }
+    }
+    // The shell answers but the server is not listening (starting or restarting): the window retries.
+    if (!server) {
+      desktop.disconnect(generation)
+      return unavailable
+    }
+    const socket = await open(server)
+    if (!socket || socket.readyState !== OPEN) {
+      desktop.disconnect(generation)
+      return unavailable
+    }
+    const route: ActiveRoute = { generation, role, socket, routes: new Map(), stops: [] }
+    active = route
+    route.stops.push(desktop.onMessage(frame => deliver(generation, frame), generation))
+    route.stops.push(desktop.onClose(() => closeActive(route), generation))
+    socket.addEventListener('message', event => {
+      if (active !== route) return
+      if (typeof event.data === 'string') {
+        const exit = EXIT_PREFIX.exec(event.data)
+        if (exit?.[1] !== undefined) route.routes.delete(exit[1])
+      }
+      deliver(generation, event.data)
+    })
+    socket.addEventListener('close', () => closeActive(route))
+    socket.addEventListener('error', () => closeActive(route))
+    return { _tag: 'Connected', generation }
+  }
+
+  const sendTo = (route: ActiveRoute, target: 'desktop' | 'server', frame: string): Promise<void> => {
+    const socket = route.socket
+    if (target === 'desktop' || !socket) return desktop.send(frame, route.generation)
+    try {
+      if (socket.readyState !== OPEN) throw new Error('closed')
+      socket.send(frame)
+      return Promise.resolve()
+    } catch {
+      closeActive(route)
+      return Promise.reject(new Error('RPC send failed'))
+    }
+  }
+
+  return {
+    connect: () => {
+      if (active) return Promise.resolve({ _tag: 'Connected', generation: active.generation })
+      pending ??= connect().finally(() => {
+        pending = undefined
+      })
+      return pending
+    },
+    send: (frame, generation) => {
+      const route = active
+      if (!route || route.generation !== generation) return Promise.reject(new Error('RPC connection unavailable'))
+      if (!route.socket) return desktop.send(frame, generation)
+      let message: ClientFrame
+      try {
+        message = JSON.parse(frame) as ClientFrame
+      } catch {
+        return Promise.reject(new Error('RPC send failed'))
+      }
+      switch (message._tag) {
+        case 'Request': {
+          const target = rpcRouteFor(route.role, String(message.tag))
+          const id = String(message.id)
+          route.routes.set(id, target)
+          if (route.routes.size > MAX_ROUTED_REQUESTS) {
+            const oldest = route.routes.keys().next()
+            if (!oldest.done) route.routes.delete(oldest.value)
+          }
+          return sendTo(route, target, frame)
+        }
+        case 'Interrupt': {
+          const id = String(message.requestId)
+          const target = route.routes.get(id) ?? 'server'
+          route.routes.delete(id)
+          return sendTo(route, target, frame)
+        }
+        // A Ping is answered once, by the shell; acknowledgements and the end of input go to both, where an unknown
+        // request id is ignored.
+        case 'Ping':
+          return sendTo(route, 'desktop', frame)
+        default:
+          return Promise.all([sendTo(route, 'desktop', frame), sendTo(route, 'server', frame)]).then(() => undefined)
+      }
+    },
+    onMessage: (receive, generation) => {
+      const listener = { generation, receive }
+      messageListeners.add(listener)
+      return () => {
+        messageListeners.delete(listener)
+      }
+    },
+    onClose: (close, generation) => {
+      if (active?.generation !== generation) {
+        safely(close)
+        return () => undefined
+      }
+      const listener = { generation, close }
+      closeListeners.add(listener)
+      return () => {
+        closeListeners.delete(listener)
+      }
+    },
+    disconnect: generation => {
+      if (active?.generation === generation) closeActive(active)
+    },
+  }
+}

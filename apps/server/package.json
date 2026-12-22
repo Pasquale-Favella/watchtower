@@ -1,0 +1,48 @@
+{
+  "name": "watchtower-server",
+  "version": "0.2.11",
+  "private": true,
+  "description": "The Watchtower server: the usage ledger, the Workspace engine, harnesses and MCP endpoints behind one loopback Effect RPC endpoint.",
+  "license": "MIT",
+  "main": "./dist/bin.js",
+  "bin": {
+    "watchtower-server": "./dist/bin.js"
+  },
+  "exports": {
+    "./testing/*": "./tests/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node dist/bin.js",
+    "typecheck": "node ../../scripts/typecheck.mjs .",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "catalog:",
+    "@agentclientprotocol/codex-acp": "catalog:",
+    "@agentclientprotocol/sdk": "catalog:",
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-sqlite-node": "catalog:",
+    "@ff-labs/fff-node": "catalog:",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "adm-zip": "catalog:",
+    "effect": "catalog:",
+    "node-pty": "catalog:",
+    "pi-acp": "catalog:",
+    "yaml": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/adm-zip": "catalog:",
+    "@types/node": "catalog:",
+    "@watchtower/core": "workspace:*",
+    "@watchtower/infrastructure": "workspace:*",
+    "@watchtower/shared": "workspace:*",
+    "@watchtower/test-support": "workspace:*",
+    "esbuild": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

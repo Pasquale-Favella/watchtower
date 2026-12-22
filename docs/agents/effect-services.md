@@ -34,7 +34,7 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
   `cause.message`: causes can carry tokens, paths and subprocess output.
 - Domain errors stay domain errors through core and infrastructure. They are
   translated to the transport error of an RPC group only in the handler under
-  `apps/desktop/src/platform/electron/main/rpc/` (or the worker protocol boundary), with a
+  `apps/server/src/rpc/` (or the shell's `apps/desktop/src/platform/electron/main/rpc/`, or the worker protocol boundary), with a
   fixed message per code.
 - `Effect.sync` callbacks never throw (lint: `no-bare-throw-in-sync`). Use
   `Effect.try`/`Effect.tryPromise` with a `catch` that builds the tagged error.
@@ -52,6 +52,10 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
   `Effect.forkIn(scope)`). Cancellation is fiber interruption; new code does not
   thread an `AbortSignal` through Effects. Adapt a signal only where a
   Promise/Node API needs one, at the edge.
+- A server layer never waits for a host capability (`HostCapabilities.client`, or a
+  port built on it such as `SecretCipher`) while it is being built. The shell attaches
+  only after the server listens, so the wait can end only by timing out. Ask when an
+  operation runs, or from a forked fiber.
 - Recurring and retrying work uses `Schedule`/`Effect.sleep` on the Clock, so
   TestClock controls it. Never `setTimeout` or `Date.now()` in Effect code.
 - Files that hold state (settings, caches, manifests) are written with
@@ -84,13 +88,13 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
 
 Use these before writing a new variant; each replaced several copies.
 
-- **`rpcBoundary`** (`apps/desktop/src/platform/electron/main/rpc/rpc-boundary.ts`): the one
+- **`rpcBoundary`** (`packages/infrastructure/src/rpc/rpc-boundary.ts`): the one
   error boundary for main-process RPC handlers. `expected` maps a domain error to
   its wire error (exhaustive, by tag/code, never by message text); defects and
   unmapped failures are logged with their cause and cross as the safe generic
   error; interruption propagates unless `interrupted` maps it. Wrap a handler
   with `boundary.effect` / `boundary.stream`.
-- **`ErrorReporter`** (`main/rpc/error-reporter.ts`): defects that escape a
+- **`ErrorReporter`** (`packages/infrastructure/src/rpc/error-reporter.ts`): defects that escape a
   handler's boundary are reported to the Operational log as a code only. Mark an
   expected error with `ErrorReporter.ignore` instead of swallowing it.
 - **`IdGenerator`** (`packages/core/src/ports/id-generator.ts`): `randomUuid`,
@@ -105,17 +109,18 @@ Use these before writing a new variant; each replaced several copies.
   `query`, `rows(schema)` (drops rows that do not decode), `hasTables`,
   `withDatabase`, all failing with one `ProviderDatabaseError{provider,
 operation, cause}`. Provider adapters do not define their own database errors.
-- **`SupervisedRpcWorker.make`** (`apps/desktop/src/platform/electron/workers/supervised-rpc-worker.ts`):
-  one supervised worker client: generation in a ref, bounded calls (`capacity`,
+- **`SupervisedRpcWorker.make`** (`packages/infrastructure/src/runtime/supervised-rpc-worker.ts`):
+  one supervised client of a worker thread or a child process (the shell's
+  `ServerSupervisor` runs the server on it): generation in a ref, bounded calls (`capacity`,
   `overflow`), respawn on a `Schedule`, an `events` Stream, a `status`
-  `SubscriptionRef`, and a drain finalizer. New worker clients use it instead of
-  a hand-written Promise class.
-- **`LifecycleEvents`** (`apps/desktop/src/platform/electron/main/lifecycle-events.ts`): the
+  `SubscriptionRef`, and a drain finalizer. New worker or process clients use it
+  instead of a hand-written Promise class.
+- **`LifecycleEvents`** (`apps/server/src/lifecycle-events.ts`): the
   main isolate's lifecycle topic (an unbounded `PubSub` with early replay).
   Stores and adapters `publish` into it as a dependency; do not add
   `on*Change` callbacks or `runSync` bridges. `publishUnsafe` is only for
   sources outside Effect.
-- **`RendererRpcFibers`** (`main/renderer-rpc-fibers.ts`): a `FiberSet` owning
+- **`RendererRpcFibers`** (`packages/infrastructure/src/rpc/rpc-fibers.ts`): a `FiberSet` owning
   each window's RPC server fiber; a disconnect interrupts its own, quit
   interrupts all.
 - **Keyed run coordinator**

@@ -2,6 +2,9 @@
 
 Status: accepted
 
+> **Amended by [ADR 0061](0061-background-update-downloads.md):** the app checks for its own updates every hour and
+> downloads them in the background. Harness CLIs are checked every hour too, but never installed without a click.
+
 > **Amended by [ADR 0049](0049-harness-instances-registry-and-managed-runtimes.md):** settings are kept per
 > Harness Instance (several per driver, a synthesized default instance per kind), with external ACP agents,
 > Antigravity and Managed Runtime installs.
@@ -56,18 +59,54 @@ include a key they choose to supply. Each variable has a `sensitive` flag:
 
 ### 3. Automatic update checks (amends ADR 0012)
 
-The app checks GitHub Releases through electron-updater at launch and every 4 hours, and checks the Harness
-CLIs on the same schedule. A Settings toggle, on by default, turns automatic checks off. A check never
+The app checks GitHub Releases through electron-updater at launch and every hour, and checks the Harness
+CLIs on the same schedule, starting 15 seconds after launch. A Settings toggle, on by default, turns automatic checks off. A check never
 downloads; downloading, installing and every Harness update remain explicit user actions. The update status
 gains the release name, sanitized release notes and date, so the app can show what a release contains.
 
-### 4. Latest-version lookup uses only the user's own CLIs
+### 4. Latest-version lookup asks the owner of the installation
 
-The latest Harness version comes from the package manager or self-updater that owns the installation
-(`npm`/`pnpm`/`bun`/`yarn` global outdated, `brew info`, native updaters such as `claude update`).
-Watchtower adds no network request of its own (no registry fetch). Installations it cannot attribute — unknown
-ownership, WinGet, Chocolatey, Nix, MacPorts, or ACP servers bundled inside Watchtower — get no one-click
-update; the UI shows the manual command instead.
+The latest version comes from whoever would install it, when that owner can say, and otherwise from the user's npm:
+
+| Owner                    | Latest version                                  | Update                                                                                                   |
+| ------------------------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| npm                      | `npm outdated -g`                               | `npm install -g`, approving the package's install scripts (npm 12 asks for it)                           |
+| pnpm, bun, Yarn          | their own `outdated` or `info`, then `npm view` | their global add; pnpm gets the exact version, because pnpm 11 can resolve `@latest` to an older release |
+| Volta, Vite+             | `npm view`                                      | `volta install`, `vp i -g`                                                                               |
+| mise                     | `mise latest`                                   | `mise upgrade`, only for an active `latest` install                                                      |
+| Homebrew                 | `brew info`                                     | `brew upgrade`                                                                                           |
+| Claude Code native       | the release channel (below)                     | `claude update`                                                                                          |
+| Codex native             | the release channel (below)                     | `codex update`                                                                                           |
+| OpenCode native          | `npm view`                                      | `opencode upgrade --method curl`                                                                         |
+| Chocolatey (Claude Code) | `choco search`                                  | manual command                                                                                           |
+
+Everything else (unknown ownership, WinGet, Nix, MacPorts, a mise or Vite+ setup an upgrade would not reach, ACP
+servers bundled inside Watchtower) gets no one-click update. The UI gives the reason, and the manual command when
+one is known.
+
+**Two direct requests.** The native Claude Code and Codex updaters have no check mode, so Watchtower reads the release
+channel each one installs from:
+
+- `https://downloads.claude.ai/claude-code-releases/<channel>`, where the channel is `autoUpdatesChannel` (`latest` or
+  `stable`) from the user's Claude Code settings or managed settings;
+- `https://releases.openai.com/codex/channels/latest`.
+
+Each is a plain GET made only when that native installation is being checked or updated. It sends no version, path,
+identifier or trace header; the host sees ordinary connection metadata. It has 4 seconds, follows no redirect, and
+accepts only the exact version format. Any failure means "unknown", never an error. Turning automatic checks off leaves
+these requests to the checks and updates the user starts. Watchtower fetches no package registry itself: those lookups
+go through the user's npm, with its registry, proxy and sign-in settings.
+
+Further rules:
+
+- An updater runs against the home that owns the installation (`CODEX_HOME`, `HOME`, `BUN_INSTALL`, `VOLTA_HOME`), which
+  can differ from the default one.
+- `brew info` reads local metadata. A check the user starts runs `brew update --auto-update` first, once per Homebrew and
+  for at most 60 seconds, unless Homebrew reports `HOMEBREW_NO_AUTO_UPDATE`. Automatic checks never do.
+- OpenCode 1.x and 2.x are separate packages, and 2.x converts the shared data in place. A 1.x installation is only
+  offered 1.x releases.
+- A found version is reused for an hour and a missing one for a minute. When a later lookup fails, the last known
+  version stays, so an offered update does not vanish. Checks that run together share a lookup.
 
 ### 5. Custom models (amends ADR 0018)
 
@@ -97,5 +136,7 @@ list. A custom slug the agent rejects fails at run time like any other model cho
 - Losing the OS keychain makes stored sensitive values undecryptable. The user re-enters them.
 - Running a package manager on the user's behalf is new: it is always an explicit click, only for installations
   Watchtower can attribute, and it never runs while a session of that Harness is active.
-- Background checks reach GitHub (app) and the user's package manager registries (via their own CLIs) every
-  4 hours unless the toggle is off.
+- Background checks reach GitHub (app), the user's package manager registries (via their own CLIs) and, for native
+  Claude Code and Codex installs, the two release channels of §4, every hour unless the toggle is off.
+- The release channels and the npm split of OpenCode are vendor formats without a promise of stability. When one
+  changes, that Harness goes back to an unknown latest version.

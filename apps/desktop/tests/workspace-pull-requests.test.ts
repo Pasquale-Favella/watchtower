@@ -11,8 +11,8 @@ import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it } from 'vitest'
+import { sourceControlSettingsMemoryLayer } from 'watchtower-server/source-control-settings-store'
 
-import { sourceControlSettingsMemoryLayer } from '@/platform/electron/main/source-control-settings-store.js'
 import {
   parsePullRequestNumber,
   pullRequestReference,

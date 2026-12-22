@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
+import { browseDirectories } from 'watchtower-server/workspace/directory-browse'
 
-import { browseDirectories } from '@/platform/electron/main/workspace/directory-browse.js'
 import {
   ADD_ACTION_HINTS,
   ADD_ACTION_LABELS,
