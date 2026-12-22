@@ -167,14 +167,40 @@ async function installRendererRpcProbe(window) {
     let sequence = 0
     let disposed = false
     const prefix = `watchtower-packaged-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const call = (tag, payload = null, timeoutMs = 10000, stream = false) =>
+    // One read per layer that a request crosses, so a timeout names the one that stopped answering.
+    const layers = {
+      shell: 'updates:status',
+      server: 'app:version',
+      'ledger worker': 'settings:info',
+      'ledger SQL': 'cadence:get',
+    }
+    const describeStall = async () => {
+      const answers = await Promise.all(
+        Object.entries(layers).map(([layer, tag]) =>
+          call(tag, null, 10000, false, false).then(
+            () => `${layer}: answered`,
+            error => `${layer}: ${error.message}`,
+          ),
+        ),
+      )
+      return answers.join('; ')
+    }
+    const call = (tag, payload = null, timeoutMs = 10000, stream = false, diagnose = true) =>
       new Promise((resolve, reject) => {
         if (disposed) return reject(new Error('Packaged RPC probe is disposed'))
         const id = `${prefix}-${++sequence}`
+        const started = performance.now()
         let settled = false
+        let late
         let unsubscribe = () => {}
+        let unsubscribeClose = () => {}
         const finish = (error, value) => {
           if (settled) return
+          // The call already failed: only record what became of it while the layers are probed.
+          if (late) {
+            late.outcome ??= error ? error.message : `replied after ${Math.round(performance.now() - started)}ms`
+            return
+          }
           settled = true
           clearTimeout(timeout)
           if (stream)
@@ -182,13 +208,19 @@ async function installRendererRpcProbe(window) {
               .send(JSON.stringify({ _tag: 'Interrupt', requestId: id }), connection.generation)
               .catch(() => {})
           unsubscribe()
+          unsubscribeClose()
           if (error) reject(error)
           else resolve(value)
         }
-        const timeout = setTimeout(
-          () => finish(new Error(`Packaged RPC timed out after ${timeoutMs}ms: ${tag}`)),
-          timeoutMs,
-        )
+        const timeout = setTimeout(async () => {
+          const message = `Packaged RPC timed out after ${timeoutMs}ms: ${tag}`
+          if (!diagnose) return finish(new Error(message))
+          late = {}
+          const layerAnswers = await describeStall()
+          const outcome = late.outcome ?? 'no reply since'
+          late = undefined
+          finish(new Error(`${message} (${tag}: ${outcome}; ${layerAnswers})`))
+        }, timeoutMs)
         unsubscribe = bridge.onMessage(raw => {
           let frame
           try {
@@ -230,6 +262,11 @@ async function installRendererRpcProbe(window) {
           error.rpcError = failure.error
           finish(error)
         }, connection.generation)
+        // The bridge drops a closed connection's listeners, so without this a lost connection looks like a slow reply.
+        unsubscribeClose = bridge.onClose(
+          () => finish(new Error(`Packaged RPC connection closed during ${tag}`)),
+          connection.generation,
+        )
         bridge
           .send(JSON.stringify({ _tag: 'Request', id, tag, payload, headers: [] }), connection.generation)
           .catch(() => finish(new Error(`Packaged RPC send failed: ${tag}`)))
@@ -1026,16 +1063,7 @@ async function main() {
         })
         // Clear reclaims SQLite storage and measures the profile; SQLite may wait five seconds per busy statement.
         const clearStarted = performance.now()
-        const info = await call('settings:clear', null, 30000).catch(async error => {
-          // Tells a stuck SQL connection (only the file read answers) from a stuck worker (neither does).
-          const probe = tag =>
-            call(tag, null, 10000).then(
-              () => 'answered',
-              cause => String(cause?.message ?? cause),
-            )
-          const [settingsInfo, cadence] = [await probe('settings:info'), await probe('cadence:get')]
-          throw new Error(`${error.message} (settings:info: ${settingsInfo}; cadence:get: ${cadence})`)
-        })
+        const info = await call('settings:clear', null, 30000)
         const clearElapsedMs = Math.round(performance.now() - clearStarted)
         return {
           selected,
