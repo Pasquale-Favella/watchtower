@@ -27,15 +27,14 @@
     "@effect/sql-sqlite-node": "catalog:",
     "@ff-labs/fff-node": "catalog:",
     "@modelcontextprotocol/sdk": "catalog:",
-    "adm-zip": "catalog:",
     "effect": "catalog:",
+    "jszip": "catalog:",
     "node-pty": "catalog:",
     "pi-acp": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@types/adm-zip": "catalog:",
     "@types/node": "catalog:",
     "@watchtower/core": "workspace:*",
     "@watchtower/infrastructure": "workspace:*",

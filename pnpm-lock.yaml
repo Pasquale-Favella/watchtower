@@ -285,9 +285,6 @@ catalogs:
     '@tiptap/starter-kit':
       specifier: ^3.31.3
       version: 3.32.3
-    '@types/adm-zip':
-      specifier: ^0.5.8
-      version: 0.5.8
     '@types/node':
       specifier: ^22.19.17
       version: 22.20.1
@@ -315,9 +312,6 @@ catalogs:
     '@xterm/xterm':
       specifier: 6.0.0
       version: 6.0.0
-    adm-zip:
-      specifier: ^0.6.1
-      version: 0.6.1
     babel-plugin-react-compiler:
       specifier: 1.0.0
       version: 1.0.0
@@ -653,9 +647,6 @@ importers:
       '@xterm/xterm':
         specifier: 'catalog:'
         version: 6.0.0
-      adm-zip:
-        specifier: 'catalog:'
-        version: 0.6.1
       class-variance-authority:
         specifier: 'catalog:'
         version: 0.7.1
@@ -759,9 +750,6 @@ importers:
       '@tailwindcss/vite':
         specifier: 'catalog:'
         version: 4.3.3(vite@7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.32.0)(yaml@2.9.0))
-      '@types/adm-zip':
-        specifier: 'catalog:'
-        version: 0.5.8
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.1
@@ -849,12 +837,12 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 'catalog:'
         version: 1.30.0(supports-color@7.2.0)(zod@4.6.7)
-      adm-zip:
-        specifier: 'catalog:'
-        version: 0.6.1
       effect:
         specifier: 'catalog:'
         version: 4.0.5
+      jszip:
+        specifier: 'catalog:'
+        version: 3.10.1
       node-pty:
         specifier: 'catalog:'
         version: 1.1.0
@@ -868,9 +856,6 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.0.5(effect@4.0.5)(vitest@5.0.5(@types/node@22.20.1)(vite@7.3.6(@types/node@22.20.1)(jiti@2.7.0)(lightningcss@1.32.0)(yaml@2.9.0)))
-      '@types/adm-zip':
-        specifier: 'catalog:'
-        version: 0.5.8
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.1
@@ -3014,9 +2999,6 @@ packages:
   '@tybys/wasm-util@0.10.4':
     resolution: {integrity: sha512-W3c4gRigFS0T/Ma4qIYF3GDAc5AQdHb1yL5znJT1Zv1YaD9Kitx656wBjvr19qbiosmZT8lWDM5BEMynUqX65A==}
 
-  '@types/adm-zip@0.5.8':
-    resolution: {integrity: sha512-RVVH7QvZYbN+ihqZ4kX/dMiowf6o+Jk1fNwiSdx0NahBJLU787zkULhGhJM8mf/obmLGmgdMM0bXsQTmyfbR7Q==}
-
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
 
@@ -3641,10 +3623,6 @@ packages:
     resolution: {integrity: sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==}
     engines: {node: '>=0.4.0'}
     hasBin: true
-
-  adm-zip@0.6.1:
-    resolution: {integrity: sha512-Xwrja8nx9e5o2N1my4DsKCeKpdrnACyr1wtbPxBDgGzKzKyE9kRtBFA8mWldI+RVlD7CBZNWY/wQ2+ydwOR6kQ==}
-    engines: {node: '>=14.0'}
 
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
@@ -8927,10 +8905,6 @@ snapshots:
       tslib: 2.8.1
     optional: true
 
-  '@types/adm-zip@0.5.8':
-    dependencies:
-      '@types/node': 22.20.1
-
   '@types/babel__core@7.20.5':
     dependencies:
       '@babel/parser': 7.29.8
@@ -9475,8 +9449,6 @@ snapshots:
       acorn: 8.18.0
 
   acorn@8.18.0: {}
-
-  adm-zip@0.6.1: {}
 
   agent-base@7.1.4: {}
 

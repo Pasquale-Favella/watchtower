@@ -1,12 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import type { ExportResult } from '@watchtower/shared/schemas/export'
-import AdmZip from 'adm-zip'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
+import JSZip from 'jszip'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { exportCsvZip, type ExportCsvZipPorts } from '../src/application/export-csv-zip.js'
@@ -69,10 +69,9 @@ describe('exportCsvZip', () => {
     expect(result).toEqual({ ok: true, path: target })
     expect(existsSync(staging)).toBe(false)
     expect(existsSync(dirname(staging))).toBe(false)
-    const zip = new AdmZip(target)
+    const zip = await JSZip.loadAsync(readFileSync(target))
     const topName = 'watchtower-export-20261021-095907'
-    expect(zip.getEntries().map(entry => entry.entryName)).toContain(`${topName}/daily.csv`)
-    expect(zip.readAsText(`${topName}/daily.csv`)).toBe('Date,Cost\n2026-10-21,1.25')
+    expect(await zip.file(`${topName}/daily.csv`)?.async('string')).toBe('Date,Cost\n2026-10-21,1.25')
   })
 
   it('returns the worker failure and removes staging', async () => {

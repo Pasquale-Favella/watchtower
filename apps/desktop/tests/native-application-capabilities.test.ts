@@ -6,10 +6,10 @@ import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import { FileWriterLive } from '@watchtower/infrastructure/filesystem/file-writer-live'
 import { ServerNativeRpcGroup } from '@watchtower/shared/rpc/native'
 import type { ExportResult } from '@watchtower/shared/schemas/export'
-import AdmZip from 'adm-zip'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as RpcTest from 'effect/rpc/RpcTest'
+import JSZip from 'jszip'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NativeApplicationServices } from 'watchtower-server/application/native-capabilities'
 import {
@@ -288,10 +288,9 @@ describe('native application capability owner', () => {
     if (typeof stagingPath !== 'string') throw new Error('expected CSV staging path')
     expect(existsSync(stagingPath)).toBe(false)
     expect(existsSync(`${chosenCsv}.zip`)).toBe(true)
-    const archive = new AdmZip(`${chosenCsv}.zip`)
-    const csvEntry = archive.getEntries().find(entry => entry.entryName.endsWith('/sessions.csv'))
-    expect(csvEntry).toBeDefined()
-    expect(csvEntry && archive.readAsText(csvEntry)).toBe('id,cost\ns-1,1.25')
+    const archive = await JSZip.loadAsync(readFileSync(`${chosenCsv}.zip`))
+    const [csvEntry] = archive.file(/\/sessions\.csv$/)
+    expect(await csvEntry?.async('string')).toBe('id,cost\ns-1,1.25')
   })
 
   it('writes a skill only to the dialog-approved path and does not create files on cancellation', async () => {
