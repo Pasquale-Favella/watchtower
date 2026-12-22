@@ -1,36 +1,23 @@
-import { useGSAP } from '@gsap/react'
-import { useRef } from 'react'
+import { type RefObject, useLayoutEffect, useRef } from 'react'
 
-import { motionEnabled } from '@/renderer/platform/lib/motion'
+import { createMascotActor, type MascotActor } from './mascot-actor.js'
+import type { MascotAct } from './mascot-timeline.js'
 
-import { mascotTimeline } from './mascot-timeline.js'
-import type { MascotMood } from './WatchtowerMascot.js'
-
-export function useMascotMotion(mood: MascotMood) {
-  const root = useRef<SVGSVGElement>(null)
-  useGSAP(
-    () => {
-      if (!motionEnabled() || !root.current) return
-      const timeline = mascotTimeline(mood)
-      let visible = typeof IntersectionObserver === 'undefined'
-      const sync = () => {
-        timeline.paused(document.hidden || !visible)
-      }
-      const observer = visible
-        ? undefined
-        : new IntersectionObserver(entries => {
-            for (const entry of entries) visible = entry.isIntersecting
-            sync()
-          })
-      observer?.observe(root.current)
-      document.addEventListener('visibilitychange', sync)
-      sync()
-      return () => {
-        observer?.disconnect()
-        document.removeEventListener('visibilitychange', sync)
-      }
-    },
-    { scope: root, dependencies: [mood], revertOnUpdate: true },
-  )
+/** The actor outlives act changes, which is what lets one act blend into the next. */
+export function useMascotMotion<T extends Element>(act: MascotAct, animated: boolean): RefObject<T | null> {
+  const root = useRef<T>(null)
+  const actor = useRef<MascotActor>(null)
+  useLayoutEffect(() => {
+    if (!animated || !root.current) return
+    const created = createMascotActor(root.current)
+    actor.current = created
+    return () => {
+      actor.current = null
+      created.dispose()
+    }
+  }, [animated])
+  useLayoutEffect(() => {
+    if (animated) actor.current?.play(act)
+  }, [act, animated])
   return root
 }
