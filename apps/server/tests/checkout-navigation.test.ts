@@ -50,7 +50,11 @@ function native(): CheckoutNavigationNative & {
   readonly openExternal: ReturnType<typeof vi.fn<CheckoutNavigationNative['openExternal']>>
   readonly reveal: ReturnType<typeof vi.fn<CheckoutNavigationNative['reveal']>>
 } {
-  return { openPath: vi.fn(async () => ''), openExternal: vi.fn(async () => undefined), reveal: vi.fn(() => undefined) }
+  return {
+    openPath: vi.fn(() => Effect.succeed('')),
+    openExternal: vi.fn(() => Effect.void),
+    reveal: vi.fn(() => Effect.void),
+  }
 }
 
 /** Installed editors that record each open instead of starting a process. */
@@ -98,7 +102,7 @@ describe('checkout file navigation', () => {
     const source = Buffer.alloc(2 * 1024 * 1024, 'x')
     writeFileSync(join(root, 'large.txt'), source)
     const destination = join(directory, 'copy.txt')
-    const adapter = { ...native(), chooseSavePath: vi.fn(async () => destination) }
+    const adapter = { ...native(), chooseSavePath: vi.fn(() => Effect.succeed(destination)) }
     expect(await run(root, adapter, client => client['checkout:downloadFile']({ projectId, path: 'large.txt' }))).toBe(
       true,
     )
@@ -109,7 +113,7 @@ describe('checkout file navigation', () => {
   it('leaves disk unchanged when the file save dialog is canceled', async () => {
     const { root, directory } = fixture()
     writeFileSync(join(root, 'source.txt'), 'source')
-    const adapter = { ...native(), chooseSavePath: vi.fn(async () => null) }
+    const adapter = { ...native(), chooseSavePath: vi.fn(() => Effect.succeed(null)) }
     expect(await run(root, adapter, client => client['checkout:downloadFile']({ projectId, path: 'source.txt' }))).toBe(
       false,
     )
@@ -196,13 +200,13 @@ describe('checkout file navigation', () => {
     const { root } = fixture()
     writeFileSync(join(root, 'file.txt'), 'text')
     const adapter = native()
-    adapter.openExternal.mockRejectedValueOnce(new Error('private directory credentials'))
+    adapter.openExternal.mockReturnValueOnce(Effect.fail(new Error('private directory credentials')))
     const error = await run(root, adapter, client =>
       Effect.flip(client['checkout:openFile']({ projectId, path: 'file.txt', editor: 'vscode' })),
     )
     expect(error.message).toBe('Could not open the file. Check that the selected editor is installed.')
     expect(JSON.stringify(error)).not.toContain('credentials')
-    adapter.openPath.mockResolvedValueOnce('private OS diagnostic')
+    adapter.openPath.mockReturnValueOnce(Effect.succeed('private OS diagnostic'))
     expect(
       await run(root, adapter, client =>
         Effect.flip(client['checkout:openFile']({ projectId, path: 'file.txt', editor: 'system' })),

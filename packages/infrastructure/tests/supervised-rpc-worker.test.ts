@@ -15,7 +15,7 @@ import {
   SupervisedRpcWorker,
   type SupervisedRpcWorkerRefusal,
   type SupervisedRpcWorkerState,
-} from '../src/workers/supervised-rpc-worker.js'
+} from '../src/runtime/supervised-rpc-worker.js'
 
 /** An Exit's failure reasons without their annotations: `make` is an Effect.fn, so its causes carry a stack frame. */
 function reasonsOf(exit: Exit.Exit<unknown, unknown>): ReadonlyArray<readonly [string, unknown?]> {
@@ -242,6 +242,28 @@ describe('SupervisedRpcWorker', () => {
       yield* Fiber.join(closing)
       expect(fake.log).toEqual(['call-done', 'shutdown:1', 'close:1:2000', 'scope-closed:1'])
       expect((yield* SubscriptionRef.get(worker.status)).state).toBe('stopped')
+    }),
+  )
+
+  it.effect('asks a respawned generation to close before its scope closes', () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFake
+      const scope = yield* Scope.make()
+      const worker = yield* SupervisedRpcWorker.make({
+        spawn: fake.spawn,
+        capacity: 1,
+        respawn: true,
+        respawnDelay: () => Effect.succeed(Duration.zero),
+        drainTimeout: '1 second',
+        shutdown: client => Effect.sync(() => fake.log.push(`shutdown:${client.number}`)),
+        refused,
+      }).pipe(Scope.provide(scope))
+      const respawned = yield* Effect.forkChild(awaitState(worker.status, 'ready', 2), { startImmediately: true })
+      yield* Deferred.succeed(fake.generation(0).fail, undefined)
+      yield* TestClock.adjust(1)
+      yield* Fiber.join(respawned)
+      yield* Scope.close(scope, Exit.void)
+      expect(fake.log).toEqual(['scope-closed:1', 'shutdown:2', 'close:2:1000', 'scope-closed:2'])
     }),
   )
 

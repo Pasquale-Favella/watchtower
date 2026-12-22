@@ -4,6 +4,11 @@ import { Worker } from 'node:worker_threads'
 
 import { type NativeTurnAcknowledgement, WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import {
+  type SupervisedGeneration,
+  SupervisedRpcWorker,
+  workerRpcProtocolLayer,
+} from '@watchtower/infrastructure/runtime/supervised-rpc-worker'
+import {
   WORKSPACE_WORKER_REQUEST_BYTE_CAPACITY,
   WORKSPACE_WORKER_REQUEST_CAPACITY,
   WORKSPACE_WORKER_RESPONSE_BYTE_CAPACITY,
@@ -50,7 +55,6 @@ import * as Schema from 'effect/Schema'
 import type * as Scope from 'effect/Scope'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 
-import { type SupervisedGeneration, SupervisedRpcWorker, workerRpcProtocolLayer } from '../supervised-rpc-worker.js'
 import { listenForWorkspaceWorkerFailures } from './failure-report.js'
 
 const DEFAULT_INITIALIZATION_TIMEOUT_MS = 5_000

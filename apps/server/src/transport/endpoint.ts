@@ -3,6 +3,8 @@ import { createServer } from 'node:http'
 import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer'
 import { SERVER_CAPABILITIES_PATH, SERVER_RPC_PATH, SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
 import type { RpcMessagePort } from '@watchtower/shared/rpc/port-protocol'
+import * as Cause from 'effect/Cause'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as FiberSet from 'effect/FiberSet'
@@ -34,6 +36,17 @@ const offeredProtocols = (header: string | undefined): readonly string[] =>
     .map(value => value.trim())
     .filter(value => value.length > 0)
 
+/** Logs a failed request or connection with its cause; the client only sees the status or the close. */
+const logFailure =
+  (op: 'connection' | 'request') =>
+  (cause: Cause.Cause<unknown>): Effect.Effect<void> =>
+    // Closing the endpoint interrupts its connections: that is their normal end.
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.void
+      : Effect.logError('server.endpoint.failed', cause).pipe(
+          Effect.annotateLogs({ event: 'server.endpoint.failed', op }),
+        )
+
 /**
  * The server's one loopback endpoint (ADR 0060): WebSocket connections on `/rpc` (windows and the shell as a client)
  * and `/capabilities` (the shell serving its native capabilities), each authenticated by the token it offers as
@@ -51,6 +64,8 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
     websocket: { maxPayload: MAX_PAYLOAD_BYTES, clientTracking: false },
     disablePreemptiveShutdown: true,
   })
+  /** The open connections, once the endpoint serves. */
+  const serving = yield* Deferred.make<FiberSet.FiberSet>()
   const app = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const pathname = new URL(request.url, 'http://127.0.0.1').pathname
@@ -62,8 +77,7 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
     const role = roleForToken(options.tokens, token)
     if (!role || (pathname === SERVER_CAPABILITIES_PATH && role !== 'host'))
       return HttpServerResponse.empty({ status: 401 })
-    const connections = endpoint.connections
-    if (!connections) return HttpServerResponse.empty({ status: 503 })
+    const connections = yield* Deferred.await(serving)
     const socket = yield* request.upgrade
     // The connection runs in the endpoint's set, so closing the endpoint interrupts it first (see below).
     const connection = yield* FiberSet.run(
@@ -72,16 +86,18 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
         Effect.flatMap(socketMessagePort(socket), port =>
           pathname === SERVER_CAPABILITIES_PATH ? options.attachHost(port) : options.serve(port, role),
         ),
-      ).pipe(Effect.ignore),
+      ).pipe(Effect.tapCause(logFailure('connection')), Effect.ignoreCause),
     )
     yield* Fiber.await(connection)
     return HttpServerResponse.empty()
-  }).pipe(Effect.catchCause(() => Effect.succeed(HttpServerResponse.empty({ status: 500 }))))
-  const endpoint: { connections?: FiberSet.FiberSet } = {}
+  }).pipe(
+    Effect.tapCause(logFailure('request')),
+    Effect.catchCause(() => Effect.succeed(HttpServerResponse.empty({ status: 500 }))),
+  )
   yield* server.serve(app)
   // Made after serving, so its finalizer runs before the server's own: the open connections are interrupted
   // before the HTTP server, which otherwise waits for its request fibers, closes.
-  endpoint.connections = yield* FiberSet.make()
+  yield* Deferred.succeed(serving, yield* FiberSet.make())
   const address = server.address
   return address._tag === 'UnixPathAddress' ? options.port : address.port
 })

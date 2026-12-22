@@ -219,6 +219,9 @@ export const make: <Client, Event, E, U>(
 ) => Effect.Effect<SupervisedRpcWorker<Client, Event, U, E>, E, Scope.Scope> = Effect.fn('SupervisedRpcWorker.make')(
   function* <Client, Event, E, U>(options: SupervisedRpcWorkerOptions<Client, Event, E, U>) {
     const lifetime = yield* Effect.scope
+    // Every generation's scope lives under this one, registered before the supervisor's finalizer: a respawned
+    // generation is still open when that finalizer drains it and asks it to close.
+    const generations = yield* Scope.fork(lifetime)
     const status = yield* SubscriptionRef.make<SupervisedRpcWorkerStatus>({ state: 'starting', generation: 0 })
     const current = yield* SynchronizedRef.make<Option.Option<Live<Client>>>(Option.none())
     const admission = yield* Semaphore.make(options.capacity)
@@ -244,7 +247,7 @@ export const make: <Client, Event, E, U>(
       Effect.gen(function* () {
         const number = latest + 1
         latest = number
-        const scope = yield* Scope.fork(lifetime)
+        const scope = yield* Scope.fork(generations)
         const emit = (event: Event): Effect.Effect<void> =>
           Effect.suspend(() => (latest === number && !stopping ? PubSub.publish(events, event) : Effect.void))
         const acquire = options.spawn(emit).pipe(Scope.provide(scope))

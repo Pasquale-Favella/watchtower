@@ -3,7 +3,13 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import { type ServerBootstrap, serverBootstrapSchema } from '@watchtower/shared/rpc/host'
+import {
+  type ServerBootstrap,
+  serverBootstrapSchema,
+  type ServerFatalCode,
+  type ServerProcessLine,
+  serverProcessLineSchema,
+} from '@watchtower/shared/rpc/host'
 import * as Schema from 'effect/Schema'
 
 import { startServer } from './server.js'
@@ -24,9 +30,17 @@ import { generateServerTokens } from './transport/tokens.js'
 const FORCED_EXIT_MS = 14_000
 
 const decodeBootstrap = Schema.decodeUnknownSync(Schema.fromJsonString(serverBootstrapSchema))
+const encodeLine = Schema.encodeSync(Schema.fromJsonString(serverProcessLineSchema))
 
-function emit(line: Record<string, unknown>): void {
-  process.stdout.write(`${JSON.stringify(line)}\n`)
+function emit(line: ServerProcessLine): void {
+  process.stdout.write(`${encodeLine(line)}\n`)
+}
+
+/** A start-up failure with the code the launcher shows. */
+class ServerStartFailure extends Error {
+  constructor(readonly code: ServerFatalCode) {
+    super(code)
+  }
 }
 
 function argument(name: string): string | undefined {
@@ -47,10 +61,18 @@ function readFirstLine(): Promise<string> {
 }
 
 async function loadBootstrap(): Promise<{ readonly bootstrap: ServerBootstrap; readonly fromShell: boolean }> {
-  if (process.argv.includes('--stdio-bootstrap'))
-    return { bootstrap: decodeBootstrap(await readFirstLine()), fromShell: true }
+  if (process.argv.includes('--stdio-bootstrap')) {
+    try {
+      return { bootstrap: decodeBootstrap(await readFirstLine()), fromShell: true }
+    } catch {
+      throw new ServerStartFailure('bootstrap-invalid')
+    }
+  }
   const dataDir = argument('--data-dir')
-  if (!dataDir) throw new Error('Pass --data-dir <directory>, or --stdio-bootstrap when a shell launches the server.')
+  if (!dataDir) {
+    process.stderr.write('Pass --data-dir <directory>, or --stdio-bootstrap when a shell launches the server.\n')
+    throw new ServerStartFailure('bootstrap-invalid')
+  }
   return {
     fromShell: false,
     bootstrap: {
@@ -80,11 +102,11 @@ async function lockDataDirectory(dataDir: string): Promise<() => Promise<void>> 
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       const owner = Number.parseInt(await readFile(path, 'utf8').catch(() => ''), 10)
       if (Number.isSafeInteger(owner) && owner > 0 && owner !== process.pid && isAlive(owner))
-        throw new Error('Another Watchtower server owns this data directory.')
+        throw new ServerStartFailure('data-dir-locked')
       await rm(path, { force: true })
     }
   }
-  throw new Error('The data directory lock could not be taken.')
+  throw new ServerStartFailure('data-dir-locked')
 }
 
 function isAlive(pid: number): boolean {
@@ -109,7 +131,7 @@ async function main(): Promise<void> {
     expectHost: fromShell,
     onListening: port =>
       emit(fromShell ? { _tag: 'Listening', port } : { _tag: 'Listening', port, tokens: bootstrap.tokens }),
-    onFatal: message => emit({ _tag: 'Fatal', message }),
+    onFatal: code => emit({ _tag: 'Fatal', code }),
   })
   const stop = (): void => {
     setTimeout(() => process.exit(1), FORCED_EXIT_MS).unref()
@@ -134,6 +156,6 @@ async function main(): Promise<void> {
 }
 
 main().catch(error => {
-  emit({ _tag: 'Fatal', message: error instanceof Error ? error.message : String(error) })
+  emit({ _tag: 'Fatal', code: error instanceof ServerStartFailure ? error.code : 'start-failed' })
   process.exit(1)
 })

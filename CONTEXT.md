@@ -262,6 +262,23 @@ A custom price entered manually as input/output rates for a model; it wins
 over any other price source.
 _Avoid_: manual price, manual
 
+**Server**:
+The process that owns the engine: the ledger, Workspace, harnesses, terminals
+and MCP endpoints, behind one authenticated loopback endpoint. It runs without
+Electron, launched by the Shell or alone.
+_Avoid_: backend, daemon, main process
+
+**Shell**:
+The Electron desktop process: windows, tray, orb, updater and native dialogs. It
+launches and supervises the Server and attaches to it as its host.
+_Avoid_: host app, client, main process
+
+**Host capability**:
+Something only the Shell can do for the Server: the OS secret store, file
+dialogs, opening or revealing a file, the Workspace browser. Without a Shell it
+is unavailable.
+_Avoid_: native bridge
+
 **Operational log**:
 The append-only local record of app lifecycle and errors, containing no
 prompts and no ledger facts.

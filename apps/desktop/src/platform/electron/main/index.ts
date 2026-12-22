@@ -9,8 +9,10 @@ import {
   closeOperationalLog,
   initOperationalLog,
   logCodeFor,
+  OperationalLogLoggerLayer,
   safeLogOperationalEvent,
 } from '@watchtower/infrastructure/logging/operational-log'
+import { NodePlatformLive } from '@watchtower/infrastructure/platform/platform-live'
 import { RendererRpcFibers } from '@watchtower/infrastructure/rpc/rpc-fibers'
 import { RpcInstrumentationLive } from '@watchtower/infrastructure/rpc/rpc-instrumentation'
 import { createQuitCoordinator, settleWithin } from '@watchtower/infrastructure/runtime/quit-coordinator'
@@ -19,14 +21,25 @@ import {
   DesktopBeaconRpcGroup,
   DesktopPanelRpcGroup,
 } from '@watchtower/shared/rpc/application'
-import { HostCapabilityError } from '@watchtower/shared/rpc/host'
+import {
+  HostCapabilityError,
+  SERVER_RPC_PATH,
+  type ServerBootstrap,
+  type ServerFatalCode,
+} from '@watchtower/shared/rpc/host'
 import { serverProtocolLayer } from '@watchtower/shared/rpc/port-protocol'
+import type { UpdateStatus } from '@watchtower/shared/schemas/updates'
+import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
+import * as Option from 'effect/Option'
+import * as Ref from 'effect/Ref'
 import * as RpcServer from 'effect/rpc/RpcServer'
 import * as Stream from 'effect/Stream'
+import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 
 import {
@@ -47,8 +60,13 @@ import { shellHandlers } from '@/platform/electron/main/rpc/shell-handlers.js'
 import { updatesHandlers } from '@/platform/electron/main/rpc/updates-handlers.js'
 import { workspacePreviewHandlers } from '@/platform/electron/main/rpc/workspace-preview-handlers.js'
 import { hostCapabilityHandlers } from '@/platform/electron/main/server/host-capability-handlers.js'
-import { connectServerHost, ServerHost, type ServerHostClient } from '@/platform/electron/main/server/server-host.js'
-import { launchServer, type ServerProcess } from '@/platform/electron/main/server/server-process.js'
+import { ServerConnectionError } from '@/platform/electron/main/server/server-host.js'
+import { ServerProcessError } from '@/platform/electron/main/server/server-process.js'
+import {
+  ServerSupervisor,
+  ServerSupervisorLive,
+  type ServerSupervisorService,
+} from '@/platform/electron/main/server/server-supervisor.js'
 import { AutomaticUpdateChecks, updatesLayer } from '@/platform/electron/main/updates.js'
 
 /**
@@ -65,11 +83,11 @@ const rendererRoles = new WeakMap<Electron.WebContents, RpcWindowRole>()
 const desktop = loadDesktopConfig()
 /** Tray + floating orb + hide-on-close (set once the app is ready). */
 let backgroundShell: BackgroundShellHandle | null = null
-let server: ServerProcess | undefined
 let disposeRendererRpc: (() => void) | undefined
 let quitting = false
 
-/** The server's graceful shutdown: its own close budget plus headroom, inside the quit ceiling. */
+/** The server's graceful stop (drain, shutdown request, exit): its own close budget plus headroom, inside the quit
+ *  ceiling. */
 const SERVER_STOP_MS = 12_000
 /** Window connections get this long to unwind before the server closes under them. */
 const RENDERER_RPC_DRAIN_MS = 1_500
@@ -126,9 +144,10 @@ function userDirectory(name: 'documents' | 'downloads'): string {
   }
 }
 
-/** The shell's services: its windows' RPC fibers, the previews and their browser, the tray and the updater. */
-function makeDesktopRuntime(serverPort: number, hostToken: string) {
-  const dataDir = app.getPath('userData')
+/** The shell's services: the supervised server, its windows' RPC fibers, the previews and their browser, the tray and
+ *  the updater. */
+function makeDesktopRuntime(bootstrap: ServerBootstrap) {
+  const dataDir = bootstrap.dataDir
   /** The Workspace browser endpoint for one Agent Session, served from the application window's previews. */
   const browserSessionLayer = Layer.effect(
     BrowserSessions,
@@ -151,38 +170,54 @@ function makeDesktopRuntime(serverPort: number, hostToken: string) {
             },
           },
           runPromise,
-        ).pipe(Effect.mapError(error => new HostCapabilityError({ code: 'failed', message: error.message }))),
+        ).pipe(Effect.mapError(() => new HostCapabilityError({ code: 'unavailable' }))),
       )
     }),
   )
 
-  const serverHostLayer = Layer.effect(
-    ServerHost,
-    Effect.gen(function* () {
-      const browserSession = yield* BrowserSessions
-      const connection = yield* connectServerHost(
-        serverPort,
-        hostToken,
-        hostCapabilityHandlers({ browserSession }).pipe(Layer.provide(electronSecretCipherLayer())),
-      )
-      // The server went away on its own: the shell cannot work without it.
-      yield* Effect.forkScoped(Effect.andThen(connection.closed, Effect.sync(onServerLost)))
-      return connection.client
-    }),
-  ).pipe(Layer.provide(browserSessionLayer))
+  const serverLayer = ServerSupervisorLive({
+    launch: {
+      entry: desktop.serverEntry ?? join(__dirname, '../server/bin.js'),
+      execPath: process.execPath,
+      bootstrap,
+      log: app.isPackaged ? undefined : chunk => Effect.sync(() => process.stderr.write(chunk)),
+    },
+    hostToken: bootstrap.tokens.host,
+    capabilities: Layer.unwrap(
+      Effect.map(BrowserSessions, browserSession => hostCapabilityHandlers({ browserSession })),
+    ).pipe(Layer.provide(electronSecretCipherLayer())),
+    stopBudget: SERVER_STOP_MS,
+  }).pipe(Layer.provide(Layer.merge(browserSessionLayer, NodePlatformLive)))
 
   const automaticChecksLayer = Layer.effect(
     AutomaticUpdateChecks,
-    Effect.map(ServerHost, host =>
+    Effect.map(ServerSupervisor, server =>
       AutomaticUpdateChecks.of({
-        enabled: host['host:updates:automatic-checks']().pipe(Stream.catchCause(() => Stream.empty)),
+        // The toggle is a Harness Setting: each server generation streams it, the latest one wins.
+        enabled: server.generations.pipe(
+          Stream.switchMap(generation =>
+            generation.host['host:updates:automatic-checks']().pipe(Stream.catchCause(() => Stream.empty)),
+          ),
+        ),
       }),
     ),
   )
 
   const appUpdatesLayer = Layer.unwrap(
     Effect.gen(function* () {
-      const host = yield* ServerHost
+      const server = yield* ServerSupervisor
+      const latest = yield* Ref.make(Option.none<UpdateStatus>())
+      // A restarted server starts from an idle status: each generation is told the shell's latest one.
+      yield* server.generations.pipe(
+        Stream.runForEach(generation =>
+          Effect.flatMap(Ref.get(latest), status =>
+            Option.isSome(status)
+              ? Effect.ignore(generation.host['host:updates:publish']({ status: status.value }))
+              : Effect.void,
+          ),
+        ),
+        Effect.forkScoped,
+      )
       const context = yield* Effect.context<never>()
       const runFork = Effect.runForkWith(context)
       return updatesLayer({
@@ -197,7 +232,12 @@ function makeDesktopRuntime(serverPort: number, hostToken: string) {
         }),
         // The server carries the status to every window on its lifecycle stream.
         onChange: status => {
-          runFork(Effect.ignore(host['host:updates:publish']({ status })))
+          runFork(
+            Ref.set(latest, Option.some(status)).pipe(
+              Effect.andThen(server.use(host => host['host:updates:publish']({ status }))),
+              Effect.ignore,
+            ),
+          )
         },
         requestInstall: install => quitCoordinator.requestInstall(install),
       })
@@ -205,9 +245,8 @@ function makeDesktopRuntime(serverPort: number, hostToken: string) {
   ).pipe(Layer.provide(Layer.merge(automaticChecksLayer, NodeFileSystem.layer)))
 
   const backgroundLayer = Layer.unwrap(
-    Effect.map(ServerHost, host => {
-      const context = Context.empty()
-      const runFork = Effect.runForkWith(context)
+    Effect.map(ServerSupervisor, server => {
+      const runFork = Effect.runForkWith(Context.empty())
       return backgroundShellLayer({
         onRendererWindow: (window, role) => rendererRoles.set(window.webContents, role),
         preloadPath: join(__dirname, '../preload/index.js'),
@@ -216,7 +255,7 @@ function makeDesktopRuntime(serverPort: number, hostToken: string) {
         iconPath: app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png'),
         createMainWindow: createWindow,
         requestScan: () => {
-          runFork(Effect.ignore(host['scan:start']({})))
+          runFork(Effect.ignore(server.use(host => host['scan:start']({}))))
         },
       })
     }),
@@ -224,8 +263,10 @@ function makeDesktopRuntime(serverPort: number, hostToken: string) {
 
   return ManagedRuntime.make(
     Layer.mergeAll(appUpdatesLayer, backgroundLayer, RendererRpcFibers.layer).pipe(
-      Layer.provideMerge(serverHostLayer),
+      Layer.provideMerge(serverLayer),
       Layer.provideMerge(WorkspacePreviews.layer),
+      // Effect logs (RPC boundaries, the server's restarts) land in the shell's operational log.
+      Layer.provideMerge(OperationalLogLoggerLayer),
     ),
   )
 }
@@ -246,14 +287,44 @@ function fatal(title: string, message: string): void {
   app.quit()
 }
 
-function onServerLost(): void {
-  if (quitting) return
-  safeLogOperationalEvent('error', 'server.lost', { code: logCodeFor(server?.fatal() ?? 'server-exit', 'server-exit') })
-  fatal(
-    'Watchtower',
-    `The local data layer failed and the app cannot continue.${server?.fatal() ? `\n\n${server.fatal()}` : ''}`,
-  )
+/** What the shell tells the user when the server stops on a failure it reported. */
+const serverFatalMessages: Record<ServerFatalCode, string> = {
+  'bootstrap-invalid': 'The app could not hand its settings to the local data layer.',
+  'data-dir-locked': 'Another Watchtower process is using this data folder. Close it and start Watchtower again.',
+  'start-failed': 'The local data layer failed to start and the app cannot continue.',
+  'boot-failed': 'The local data layer failed and the app cannot continue.',
 }
+
+/** The dialog text for a server that could not start. */
+function serverStartFailure(cause: Cause.Cause<unknown>): string {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause))
+  if (error instanceof ServerProcessError && error.fatal) return serverFatalMessages[error.fatal]
+  if (error instanceof ServerConnectionError) return 'The app could not connect to its local data layer.'
+  return serverFatalMessages['start-failed']
+}
+
+/**
+ * Follows the supervised server: a crash is restarted by the supervisor, but a server that reported a failure it cannot
+ * recover from, or one that could not be restarted, ends the app.
+ */
+const watchServer = (server: ServerSupervisorService) =>
+  SubscriptionRef.changes(server.status).pipe(
+    Stream.runForEach(status =>
+      Effect.gen(function* () {
+        if (status.state === 'ready' && status.generation > 1) {
+          safeLogOperationalEvent('info', 'server.restarted', { count: status.generation })
+          return
+        }
+        if (status.state !== 'respawning' && status.state !== 'unavailable') return
+        const exit = Option.getOrUndefined(yield* server.lastExit)
+        safeLogOperationalEvent(status.state === 'respawning' && !exit?.fatal ? 'warn' : 'error', 'server.lost', {
+          code: logCodeFor(exit?.fatal ?? 'server-exit', 'server-exit'),
+        })
+        if (status.state === 'respawning' && !exit?.fatal) return
+        fatal('Watchtower', serverFatalMessages[exit?.fatal ?? 'boot-failed'])
+      }),
+    ),
+  )
 
 /** The window URL each role must be showing to connect. */
 function expectedRendererUrl(role: RpcWindowRole): string {
@@ -277,47 +348,29 @@ app.whenReady().then(async () => {
     /* logging must never break boot */
   }
   const tokens = { app: generateToken(), panel: generateToken(), beacon: generateToken(), host: generateToken() }
-  try {
-    server = await launchServer({
-      entry: desktop.serverEntry ?? join(__dirname, '../server/bin.js'),
-      execPath: process.execPath,
-      bootstrap: {
-        version: 1,
-        dataDir,
-        appPath: dependencyRoot(app.getAppPath(), app.isPackaged),
-        appVersion: app.getVersion(),
-        documentsDir: userDirectory('documents'),
-        downloadsDir: userDirectory('downloads'),
-        isPackaged: app.isPackaged,
-        tokens,
-      },
-      ...(app.isPackaged ? {} : { onLog: chunk => process.stderr.write(chunk) }),
-    })
-  } catch (error) {
-    safeLogOperationalEvent('error', 'boot.error', { code: logCodeFor(error, 'server-start-failed') })
-    fatal(
-      'Watchtower',
-      `The local data layer failed to start and the app cannot continue.\n\n${error instanceof Error ? error.message : String(error)}`,
-    )
-    return
-  }
-  const runningServer = server
-  void runningServer.exited.then(() => onServerLost())
-
-  const runtime = makeDesktopRuntime(runningServer.port, tokens.host)
+  const runtime = makeDesktopRuntime({
+    version: 1,
+    dataDir,
+    appPath: dependencyRoot(app.getAppPath(), app.isPackaged),
+    appVersion: app.getVersion(),
+    documentsDir: userDirectory('documents'),
+    downloadsDir: userDirectory('downloads'),
+    isPackaged: app.isPackaged,
+    tokens,
+  })
   desktopRuntime = runtime
-  let fibers: RendererRpcFibers['Service']
-  let host: ServerHostClient
-  try {
-    fibers = await runtime.runPromise(RendererRpcFibers)
-    host = await runtime.runPromise(ServerHost)
-  } catch (error) {
-    safeLogOperationalEvent('error', 'boot.error', { code: logCodeFor(error, 'server-attach-failed') })
-    fatal('Watchtower', 'The app could not connect to its local data layer.')
+  // Building the runtime launches the server and attaches the shell to it.
+  const started = await runtime.runPromiseExit(Effect.all([ServerSupervisor, RendererRpcFibers, WorkspacePreviews]))
+  if (Exit.isFailure(started)) {
+    safeLogOperationalEvent('error', 'boot.error', {
+      code: logCodeFor(Cause.squash(started.cause), 'server-start-failed'),
+    })
+    fatal('Watchtower', serverStartFailure(started.cause))
     return
   }
-  const previews = (await runtime.runPromise(WorkspacePreviews)).manager
-  const serverUrl = `ws://127.0.0.1:${runningServer.port}/rpc`
+  const [server, fibers, previewService] = started.value
+  runtime.runFork(watchServer(server))
+  const previews = previewService.manager
   disposeRendererRpc = registerElectronRpc({
     ipcMain,
     resolveRole: ({ webContents, url }) => {
@@ -325,7 +378,14 @@ app.whenReady().then(async () => {
       if (!role) return undefined
       return new URL(url).href === expectedRendererUrl(role) ? role : undefined
     },
-    serverEndpoint: role => (quitting ? undefined : { url: serverUrl, token: tokens[role] }),
+    // Undefined while the server starts or restarts: the window retries, and reaches the new port.
+    serverEndpoint: role => {
+      if (quitting) return undefined
+      const serving = runtime.runSync(server.current)
+      return Option.isSome(serving)
+        ? { url: `ws://127.0.0.1:${serving.value.port}${SERVER_RPC_PATH}`, token: tokens[role] }
+        : undefined
+    },
     onConnection: (port, role, sender) => {
       const protocol = serverProtocolLayer(port)
       // RpcInstrumentation opens each request's span with its group and method, so the server's own span, which
@@ -337,7 +397,10 @@ app.whenReady().then(async () => {
           case 'app':
             return RpcServer.make(DesktopApplicationRpcGroup, options).pipe(
               Effect.provide(
-                workspacePreviewHandlers(previews, sender, taskId => host['host:task:exists']({ taskId })),
+                workspacePreviewHandlers(previews, sender, taskId =>
+                  // A preview opened while the server restarts waits for the new one.
+                  server.use(host => host['host:task:exists']({ taskId }), { whileRespawning: 'queue' }),
+                ),
               ),
               Effect.provide(updatesHandlers),
               provideHandlers,
@@ -392,19 +455,15 @@ const quitCoordinator = createQuitCoordinator({
         runtime.runPromise(Effect.flatMap(RendererRpcFibers, fibers => fibers.interruptAll)),
         RENDERER_RPC_DRAIN_MS,
       )
-      // The server drains its sessions, workers and agents; the end of its stdin is the backstop.
-      await settleWithin(
-        runtime.runPromise(Effect.flatMap(ServerHost, host => Effect.ignore(host['host:shutdown']()))),
-        1_000,
-      )
     }
     try {
-      await server?.stop(SERVER_STOP_MS)
+      // Closing the runtime stops the server (ServerSupervisor): it drains, asks it to shut down and waits for the
+      // process within the stop budget, then kills it.
+      await runtime?.dispose()
       safeLogOperationalEvent('info', 'app.shutdown.phase', { label: 'server', outcome: 'success' })
     } catch (error) {
       safeLogOperationalEvent('error', 'app.shutdown', { outcome: 'failed', code: logCodeFor(error, 'server-stop') })
     } finally {
-      await runtime?.dispose().catch(() => {})
       try {
         closeOperationalLog()
       } catch {

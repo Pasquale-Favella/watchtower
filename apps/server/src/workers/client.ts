@@ -1,5 +1,10 @@
 import { Worker } from 'node:worker_threads'
 
+import {
+  type SupervisedGeneration,
+  SupervisedRpcWorker,
+  type SupervisedRpcWorker as SupervisedRpcWorkerHandle,
+} from '@watchtower/infrastructure/runtime/supervised-rpc-worker'
 import { WORKER_REQUEST_CAPACITY } from '@watchtower/shared/rpc/worker'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
@@ -21,11 +26,6 @@ import {
   sendWorkerCall,
 } from './rpc-operations.js'
 import { openWorkerRpcTransport } from './rpc-transport.js'
-import {
-  type SupervisedGeneration,
-  SupervisedRpcWorker,
-  type SupervisedRpcWorker as SupervisedRpcWorkerHandle,
-} from './supervised-rpc-worker.js'
 
 /**
  * Main-side handle to the db-worker thread (ADR 0023). `rpc` exposes one typed
@@ -126,7 +126,7 @@ export {
   RESPAWN_BACKOFF_RESET_AFTER_MS,
   respawnBackoffDelayForAttempt,
   respawnBackoffSchedule,
-} from './supervised-rpc-worker.js'
+} from '@watchtower/infrastructure/runtime/supervised-rpc-worker'
 
 /** A scan abort normally waits for the worker's real parser/callback drain.
  * If that never arrives, kill the owning thread under the same bound as

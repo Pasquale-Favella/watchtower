@@ -7,8 +7,9 @@ import {
 } from '@watchtower/shared/rpc/host'
 import { clientProtocolLayer, serverProtocolLayer } from '@watchtower/shared/rpc/port-protocol'
 import { rpcMessagePortFromWebSocket } from '@watchtower/shared/rpc/websocket-port'
-import * as Context from 'effect/Context'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import type * as Rpc from 'effect/rpc/Rpc'
 import * as RpcClient from 'effect/rpc/RpcClient'
@@ -19,9 +20,6 @@ import * as Schema from 'effect/Schema'
 import type * as Scope from 'effect/Scope'
 
 export type ServerHostClient = RpcClient.FromGroup<typeof ServerHostRpcGroup, RpcClientError>
-
-/** The shell's client of the Watchtower server (ADR 0060): scans from the tray, Task checks, the updater status. */
-export class ServerHost extends Context.Service<ServerHost, ServerHostClient>()('watchtower/main/ServerHost') {}
 
 export class ServerConnectionError extends Schema.TaggedError<ServerConnectionError>()('ServerConnectionError', {
   path: Schema.String,
@@ -86,15 +84,11 @@ export const connectServerHost = Effect.fn('connectServerHost')(function* <R>(
     Effect.forkScoped,
   )
 
-  const closed = Effect.callback<undefined>(resume => {
-    let done = false
-    const finish = () => {
-      if (done) return
-      done = true
-      resume(Effect.succeed(undefined))
-    }
-    const stops = [rpcPort, capabilityPort].map(port => Effect.runSync(port.subscribeClose(finish)))
-    return Effect.sync(() => stops.forEach(stop => stop()))
-  })
-  return { client, closed } satisfies ServerHostConnection
+  const closed = yield* Deferred.make<undefined>()
+  for (const port of [rpcPort, capabilityPort])
+    yield* Effect.acquireRelease(
+      port.subscribeClose(() => Deferred.doneUnsafe(closed, Exit.succeed(undefined))),
+      unsubscribe => Effect.sync(unsubscribe),
+    )
+  return { client, closed: Deferred.await(closed) } satisfies ServerHostConnection
 })

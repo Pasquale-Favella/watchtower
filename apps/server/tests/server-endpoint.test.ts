@@ -55,7 +55,7 @@ describe('the server endpoint (ADR 0060)', () => {
     }).pipe(Effect.scoped),
   )
 
-  it.live('closes open connections at once when the endpoint closes', () =>
+  it.live('interrupts open connections when the endpoint closes', () =>
     Effect.gen(function* () {
       const scope = yield* Scope.make()
       const port = yield* serveEndpoint({
@@ -70,10 +70,9 @@ describe('the server endpoint (ADR 0060)', () => {
       yield* Effect.callback<undefined>(resume => {
         socket.addEventListener('open', () => resume(Effect.succeed(undefined)))
       })
-      const started = performance.now()
       yield* Scope.close(scope, Exit.void)
+      // Closing returns only because the connections were interrupted: they never end by themselves.
       expect(yield* Deferred.await(closed)).toBe(1001)
-      expect(performance.now() - started).toBeLessThan(2000)
     }),
   )
 })

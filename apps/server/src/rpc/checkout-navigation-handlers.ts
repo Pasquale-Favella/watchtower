@@ -17,12 +17,14 @@ import type { EditorPosition, ExternalEditorId } from '@watchtower/shared/schema
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 
-/** What the desktop shell does for checkout navigation (ADR 0060): it opens, reveals and saves on the user's machine. */
+/** What the desktop shell does for checkout navigation (ADR 0060): it opens, reveals and saves on the user's machine.
+ *  A failure crosses as the handler's fixed `failed` or `save-failed` code. */
 export interface CheckoutNavigationNative {
-  readonly openPath: (absolute: string) => Promise<string>
-  readonly openExternal: (uri: string) => Promise<void>
-  readonly reveal: (absolute: string) => void | Promise<void>
-  readonly chooseSavePath?: ((name: string) => Promise<string | null>) | undefined
+  /** Opens a file with its default application; the OS error text, empty when it opened. */
+  readonly openPath: (absolute: string) => Effect.Effect<string, unknown>
+  readonly openExternal: (uri: string) => Effect.Effect<void, unknown>
+  readonly reveal: (absolute: string) => Effect.Effect<void, unknown>
+  readonly chooseSavePath?: ((name: string) => Effect.Effect<string | null, unknown>) | undefined
 }
 
 const DOCUMENT_EXTENSIONS = new Set([
@@ -140,10 +142,7 @@ export function checkoutNavigationHandlers<R = never>(options: {
             const { absolute: source } = yield* file(request, true)
             const chooseSavePath = adapter.chooseSavePath
             if (!chooseSavePath) return yield* failure('unavailable')
-            const selected = yield* Effect.tryPromise({
-              try: () => chooseSavePath(basename(source)),
-              catch: () => failure('save-failed'),
-            })
+            const selected = yield* chooseSavePath(basename(source)).pipe(Effect.mapError(() => failure('save-failed')))
             if (!selected) return false
             const destination = resolve(selected)
             if (destination === source) return true
@@ -177,10 +176,7 @@ export function checkoutNavigationHandlers<R = never>(options: {
           if (editor === 'system') {
             if (!directory && !DOCUMENT_EXTENSIONS.has(extname(absolute).toLowerCase()))
               return yield* failure('choose-editor')
-            const result = yield* Effect.tryPromise({
-              try: () => adapter.openPath(absolute),
-              catch: () => failure('failed'),
-            })
+            const result = yield* adapter.openPath(absolute).pipe(Effect.mapError(() => failure('failed')))
             if (result) return yield* failure('failed')
             return
           }
@@ -192,10 +188,9 @@ export function checkoutNavigationHandlers<R = never>(options: {
             Effect.catchIf(
               error => error.code === 'editor-not-installed',
               () =>
-                Effect.tryPromise({
-                  try: () => adapter.openExternal(checkoutEditorUri(scheme, absolute, position)),
-                  catch: () => failure('failed'),
-                }),
+                adapter
+                  .openExternal(checkoutEditorUri(scheme, absolute, position))
+                  .pipe(Effect.mapError(() => failure('failed'))),
             ),
           )
         }),
@@ -204,12 +199,7 @@ export function checkoutNavigationHandlers<R = never>(options: {
       guard(
         Effect.gen(function* () {
           const { absolute } = yield* file(request)
-          yield* Effect.tryPromise({
-            try: async () => {
-              await adapter.reveal(absolute)
-            },
-            catch: () => failure('failed'),
-          })
+          yield* adapter.reveal(absolute).pipe(Effect.mapError(() => failure('failed')))
         }),
       ),
   })

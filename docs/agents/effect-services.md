@@ -90,7 +90,7 @@ Use these before writing a new variant; each replaced several copies.
   unmapped failures are logged with their cause and cross as the safe generic
   error; interruption propagates unless `interrupted` maps it. Wrap a handler
   with `boundary.effect` / `boundary.stream`.
-- **`ErrorReporter`** (`main/rpc/error-reporter.ts`): defects that escape a
+- **`ErrorReporter`** (`packages/infrastructure/src/rpc/error-reporter.ts`): defects that escape a
   handler's boundary are reported to the Operational log as a code only. Mark an
   expected error with `ErrorReporter.ignore` instead of swallowing it.
 - **`IdGenerator`** (`packages/core/src/ports/id-generator.ts`): `randomUuid`,
@@ -105,17 +105,18 @@ Use these before writing a new variant; each replaced several copies.
   `query`, `rows(schema)` (drops rows that do not decode), `hasTables`,
   `withDatabase`, all failing with one `ProviderDatabaseError{provider,
 operation, cause}`. Provider adapters do not define their own database errors.
-- **`SupervisedRpcWorker.make`** (`apps/desktop/src/platform/electron/workers/supervised-rpc-worker.ts`):
-  one supervised worker client: generation in a ref, bounded calls (`capacity`,
+- **`SupervisedRpcWorker.make`** (`packages/infrastructure/src/runtime/supervised-rpc-worker.ts`):
+  one supervised client of a worker thread or a child process (the shell's
+  `ServerSupervisor` runs the server on it): generation in a ref, bounded calls (`capacity`,
   `overflow`), respawn on a `Schedule`, an `events` Stream, a `status`
-  `SubscriptionRef`, and a drain finalizer. New worker clients use it instead of
-  a hand-written Promise class.
+  `SubscriptionRef`, and a drain finalizer. New worker or process clients use it
+  instead of a hand-written Promise class.
 - **`LifecycleEvents`** (`apps/server/src/lifecycle-events.ts`): the
   main isolate's lifecycle topic (an unbounded `PubSub` with early replay).
   Stores and adapters `publish` into it as a dependency; do not add
   `on*Change` callbacks or `runSync` bridges. `publishUnsafe` is only for
   sources outside Effect.
-- **`RendererRpcFibers`** (`main/renderer-rpc-fibers.ts`): a `FiberSet` owning
+- **`RendererRpcFibers`** (`packages/infrastructure/src/rpc/rpc-fibers.ts`): a `FiberSet` owning
   each window's RPC server fiber; a disconnect interrupts its own, quit
   interrupts all.
 - **Keyed run coordinator**

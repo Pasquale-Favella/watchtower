@@ -1,5 +1,6 @@
 import type { Worker } from 'node:worker_threads'
 
+import { workerRpcProtocolLayer } from '@watchtower/infrastructure/runtime/supervised-rpc-worker'
 import {
   WORKER_REQUEST_CAPACITY,
   type WorkerEvent,
@@ -18,8 +19,6 @@ import { RpcClient } from 'effect/rpc'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
-
-import { workerRpcProtocolLayer } from './supervised-rpc-worker.js'
 
 type GeneratedWorkerRpcClient = RpcClient.FromGroup<typeof WorkerRpcGroup, RpcClientError>
 type UnaryTag = Exclude<keyof GeneratedWorkerRpcClient, 'worker:events' | 'worker:ready'>

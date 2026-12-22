@@ -16,7 +16,8 @@ have to be invented, only moved off Electron IPC.
 
 1. **`apps/server` owns the engine.** The `watchtower-server` package holds what main used to compose: the
    db-worker and the Workspace/checkout workers, agent harnesses, terminals, the ledger, browser and orchestrator MCP
-   endpoints and the lifecycle hub. `startServer` composes it; `bin.ts` is the process entry. It imports no
+   endpoints and the lifecycle hub. `server-runtime.ts` composes its layers, `startServer` runs its lifecycle (endpoint,
+   boot, shutdown) and `bin.ts` is the process entry. It imports no
    Electron module (lint: `import-x/no-extraneous-dependencies` and the `no-restricted-paths` zones).
 2. **One loopback endpoint.** The server listens on `127.0.0.1` (port 0 by default) and serves WebSocket
    connections on `/rpc` and `/capabilities`. A connection offers two subprotocols: `watchtower.rpc.v1`, then a
@@ -25,8 +26,8 @@ have to be invented, only moved off Electron IPC.
    (`port-protocol`), so client and server code is the same as over a MessagePort.
 3. **The shell starts the server.** The desktop app launches `out/server/bin.js` with its own Electron binary and
    `ELECTRON_RUN_AS_NODE=1`, so no separate Node runtime ships. The bootstrap (data directory, app path, version,
-   tokens) goes as one JSON line on stdin, never in the environment or arguments. The server answers with one
-   `Listening` or `Fatal` line on stdout; the end of stdin is the shutdown signal, so the server cannot outlive a
+   tokens) goes as one JSON line on stdin, never in the environment or arguments. The server answers on
+   stdout with a `Listening` line, or a `Fatal` line whose code the shell turns into a fixed text; the end of stdin is the shutdown signal, so the server cannot outlive a
    shell that dies. Run alone (`--data-dir`), it generates its tokens, prints them in the `Listening` line and holds a
    `server.lock` in the data directory.
 4. **The shell is a host client.** It connects to `/rpc` with the host token (`ServerHostRpcGroup`: task lookups,
@@ -43,10 +44,17 @@ have to be invented, only moved off Electron IPC.
    `logs/operational-shell.log`.
 7. **Quit order.** The shell disposes window RPC and previews, asks the server to shut down (`host:shutdown`), then
    closes its stdin and waits for exit before killing it.
+8. **The shell supervises the server.** `ServerSupervisor` runs it on the shared `SupervisedRpcWorker`: a generation is
+   one process and the shell's two connections to it. When the process exits or a connection drops, the generation is
+   closed and a new one starts after the shared crash backoff (1 s doubling to 30 s, jittered), with the same tokens and
+   a new port. Windows get no endpoint meanwhile and retry; the shell subscribes again to the update setting and
+   publishes its update status again. A server that reported `Fatal`, or a replacement that does not start, ends the
+   app with a message instead of being retried.
 
 ## Consequences
 
-- An engine failure no longer takes down windows; the shell sees the host connection close and reports it.
+- An engine crash no longer takes down windows: they reconnect to the restarted server. Work that was running in it
+  (agent runs, terminals) ends with it.
 - The engine can run headless (`pnpm server`) and be reached by any client holding a token.
 - Every renderer call to the engine crosses a loopback socket instead of an in-process port; frames are the same
   size and count as before.

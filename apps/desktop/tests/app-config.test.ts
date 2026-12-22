@@ -173,7 +173,6 @@ const PROCESS_ENV_READS: Readonly<Record<string, string>> = {
   'apps/server/src/main-runtime.ts': "the server's one ConfigProvider",
   'apps/server/src/bin.ts': 'drops the run-as-node flag so no child process inherits it',
   'apps/desktop/src/platform/electron/main/desktop-config.ts': "the shell's one ConfigProvider",
-  'apps/desktop/src/platform/electron/main/server/server-process.ts': 'base environment of the launched server',
 }
 
 function sourceFiles(directory: string): string[] {

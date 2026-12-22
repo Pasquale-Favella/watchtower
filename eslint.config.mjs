@@ -37,10 +37,9 @@ const bareNodeCores = builtinModules.filter(name => !name.startsWith('node:') &&
 // contract. Other main-process modules return Effects to their owner.
 const EFFECT_COMPOSITION_ROOTS = [
   'apps/desktop/src/platform/electron/preload/rpc.ts',
-  // The desktop shell (ADR 0060): its runtime, its launch settings and the server's host connection.
+  // The desktop shell (ADR 0060): its runtime and its launch settings.
   'apps/desktop/src/platform/electron/main/index.ts',
   'apps/desktop/src/platform/electron/main/desktop-config.ts',
-  'apps/desktop/src/platform/electron/main/server/server-host.ts',
   'apps/server/src/main-runtime.ts',
   // The server's composition root and process entry (ADR 0060).
   'apps/server/src/server.ts',

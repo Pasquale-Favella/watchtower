@@ -17,12 +17,20 @@ import { StartScan } from './native.js'
  * (HostCapabilityRpcGroup): the OS secret store, file dialogs, revealing a file and the Workspace browser.
  */
 
-/** A host capability failed or no desktop shell is attached. The message, when present, is author-written text an
- *  agent may read (a browser refusal); it never carries a path, a secret or a stack. */
+const hostCapabilityMessages = {
+  unavailable: 'The desktop shell is not available.',
+  cancelled: 'The desktop shell cancelled the request.',
+  failed: 'The desktop shell could not complete the request.',
+} as const
+
+/** A host capability failed or no desktop shell is attached. The shell logs the cause; only the code crosses. */
 export class HostCapabilityError extends Schema.TaggedError<HostCapabilityError>()('HostCapabilityError', {
   code: Schema.Literals(['unavailable', 'cancelled', 'failed']),
-  message: Schema.optional(Schema.String),
-}) {}
+}) {
+  override get message(): string {
+    return hostCapabilityMessages[this.code]
+  }
+}
 
 export const hostFileFilterSchema = Schema.Struct({
   name: Schema.String,
@@ -135,8 +143,28 @@ export const serverBootstrapSchema = Schema.Struct({
 })
 export type ServerBootstrap = Schema.Schema.Type<typeof serverBootstrapSchema>
 
-/** The one JSON line the server writes to stdout once it listens. */
-export const serverListeningSchema = Schema.Struct({
-  _tag: Schema.Literal('Listening'),
-  port: Schema.Int,
-})
+/** Why a server stopped before or while serving; the launcher shows a fixed text per code. */
+export const serverFatalCodeSchema = Schema.Literals([
+  /** The bootstrap was missing or malformed. */
+  'bootstrap-invalid',
+  /** Another server owns the data directory (ADR 0023: one ledger writer). */
+  'data-dir-locked',
+  /** The endpoint or the runtime could not start. */
+  'start-failed',
+  /** The data layer failed to boot after the endpoint listened. */
+  'boot-failed',
+])
+export type ServerFatalCode = Schema.Schema.Type<typeof serverFatalCodeSchema>
+
+/**
+ * The JSON lines the server writes to stdout, its only output there: `Listening` once the endpoint is bound (with fresh
+ * tokens when it runs standalone), and `Fatal` before it exits on a failure it cannot recover from.
+ */
+export const serverProcessLineSchema = Schema.Union([
+  Schema.TaggedStruct('Listening', {
+    port: Schema.Int,
+    tokens: Schema.optional(serverBootstrapSchema.fields.tokens),
+  }),
+  Schema.TaggedStruct('Fatal', { code: serverFatalCodeSchema }),
+])
+export type ServerProcessLine = Schema.Schema.Type<typeof serverProcessLineSchema>

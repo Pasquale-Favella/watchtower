@@ -9,19 +9,30 @@ import {
 } from '@watchtower/shared/rpc/host'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
+import * as Data from 'effect/Data'
 import * as Deferred from 'effect/Deferred'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import type * as RpcClient from 'effect/rpc/RpcClient'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
 import type * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
+import * as SubscriptionRef from 'effect/SubscriptionRef'
 
 export type HostCapabilityClient = RpcClient.FromGroup<typeof HostCapabilityRpcGroup, RpcClientError>
 
 /** How long a capability call waits for the desktop shell to attach while the server expects one. */
-const ATTACH_WAIT_MS = 15_000
+const ATTACH_WAIT = Duration.seconds(15)
+
+/** The shell's attachment. `Closed` is final: the server is shutting down. */
+type HostAttachment = Data.TaggedEnum<{
+  Detached: Record<never, never>
+  Attached: { readonly client: HostCapabilityClient }
+  Closed: Record<never, never>
+}>
+const HostAttachment = Data.taggedEnum<HostAttachment>()
 
 const unavailable = () => new HostCapabilityError({ code: 'unavailable' })
 /** A capability call failed in the shell, or the connection to it dropped. */
@@ -54,75 +65,86 @@ export interface HostCapabilitiesService {
  */
 export class HostCapabilities extends Context.Service<HostCapabilities, HostCapabilitiesService>()(
   'watchtower/server/HostCapabilities',
-) {
-  /** One instance per server: the endpoint attaches the shell to it and every capability user reads it. */
-  static make(options: { readonly expectHost: boolean; readonly attachWaitMs?: number }): HostCapabilitiesService {
-    {
-      let current = Deferred.makeUnsafe<HostCapabilityClient, HostCapabilityError>()
-      let closed = false
-      const waitMs = options.attachWaitMs ?? ATTACH_WAIT_MS
-      const client: Effect.Effect<HostCapabilityClient, HostCapabilityError> = Effect.suspend(() => {
-        const attached = current
-        if (closed) return Effect.fail(unavailable())
-        if (!options.expectHost) {
-          return Deferred.isDoneUnsafe(attached) ? Deferred.await(attached) : Effect.fail(unavailable())
-        }
-        return Deferred.await(attached).pipe(
-          Effect.timeoutOrElse({ duration: waitMs, orElse: () => Effect.fail(unavailable()) }),
-        )
-      })
-      const call = <A, E>(use: (client: HostCapabilityClient) => Effect.Effect<A, E>) =>
+) {}
+
+export interface HostCapabilitiesOptions {
+  /** A desktop shell will attach: calls wait for it instead of failing at once. */
+  readonly expectHost: boolean
+  readonly attachWait?: Duration.Input | undefined
+}
+
+/** One instance per server: the endpoint attaches the shell to it and every capability user reads it. */
+export const HostCapabilitiesLive = (options: HostCapabilitiesOptions): Layer.Layer<HostCapabilities> =>
+  Layer.effect(
+    HostCapabilities,
+    Effect.gen(function* () {
+      const attachment = yield* SubscriptionRef.make<HostAttachment>(HostAttachment.Detached())
+
+      const client = SubscriptionRef.changes(attachment).pipe(
+        Stream.filter(state => !options.expectHost || state._tag !== 'Detached'),
+        Stream.runHead,
+        Effect.timeoutOption(options.attachWait ?? ATTACH_WAIT),
+        Effect.map(Option.flatten),
+        Effect.flatMap(state =>
+          Option.isSome(state) && state.value._tag === 'Attached'
+            ? Effect.succeed(state.value.client)
+            : Effect.fail(unavailable()),
+        ),
+        Effect.withSpan('HostCapabilities.client'),
+      )
+      const call = <A, E>(use: (host: HostCapabilityClient) => Effect.Effect<A, E>) =>
         Effect.flatMap(client, use).pipe(Effect.mapError(capabilityError))
 
-      return HostCapabilities.of({
-        attach: attachedClient =>
-          Effect.acquireRelease(
-            Effect.sync(() => {
-              if (Deferred.isDoneUnsafe(current))
-                current = Deferred.makeUnsafe<HostCapabilityClient, HostCapabilityError>()
-              const attachment = current
-              Deferred.doneUnsafe(attachment, Exit.succeed(attachedClient))
-              return attachment
-            }),
-            attachment =>
-              Effect.sync(() => {
-                if (current === attachment) current = Deferred.makeUnsafe<HostCapabilityClient, HostCapabilityError>()
-              }),
-          ).pipe(Effect.asVoid),
-        close: Effect.sync(() => {
-          closed = true
-          // A call already waiting for an attachment fails now.
-          if (!Deferred.isDoneUnsafe(current)) Deferred.doneUnsafe(current, Exit.fail(unavailable()))
-        }),
-        client,
-        openDialog: request => call(host => host['host:dialog:open'](request)),
-        saveDialog: request => call(host => host['host:dialog:save'](request)),
-        reveal: path => call(host => host['host:reveal']({ path })),
-        openPath: path => call(host => host['host:open-path']({ path })),
-        openExternal: url => call(host => host['host:open-external']({ url })),
-        browserSession: Effect.fn('HostCapabilities.browserSession')(function* (session) {
-          const host = yield* client
-          const endpoint = yield* Deferred.make<HostMcpEndpoint, HostCapabilityError>()
-          // The stream stays open for the session: closing the scope interrupts it, and the shell releases the tabs.
-          yield* host['host:browser:session'](session).pipe(
-            Stream.runForEach(value => Deferred.succeed(endpoint, value)),
-            Effect.andThen(Deferred.fail(endpoint, unavailable())),
-            Effect.catchCause(cause => Deferred.fail(endpoint, capabilityError(Cause.squash(cause)))),
-            Effect.forkScoped,
-          )
-          return yield* Deferred.await(endpoint).pipe(Effect.mapError(capabilityError))
-        }),
+      const attach = Effect.fn('HostCapabilities.attach')(function* (attached: HostCapabilityClient) {
+        yield* Effect.acquireRelease(
+          SubscriptionRef.update(attachment, state =>
+            state._tag === 'Closed' ? state : HostAttachment.Attached({ client: attached }),
+          ),
+          () =>
+            SubscriptionRef.update(attachment, state =>
+              state._tag === 'Attached' && state.client === attached ? HostAttachment.Detached() : state,
+            ),
+        )
       })
-    }
-  }
+      const openDialog = Effect.fn('HostCapabilities.openDialog')((request: HostOpenDialog) =>
+        call(host => host['host:dialog:open'](request)),
+      )
+      const saveDialog = Effect.fn('HostCapabilities.saveDialog')((request: HostSaveDialog) =>
+        call(host => host['host:dialog:save'](request)),
+      )
+      const reveal = Effect.fn('HostCapabilities.reveal')((path: string) => call(host => host['host:reveal']({ path })))
+      const openPath = Effect.fn('HostCapabilities.openPath')((path: string) =>
+        call(host => host['host:open-path']({ path })),
+      )
+      const openExternal = Effect.fn('HostCapabilities.openExternal')((url: string) =>
+        call(host => host['host:open-external']({ url })),
+      )
+      const browserSession = Effect.fn('HostCapabilities.browserSession')(function* (session: HostBrowserSession) {
+        const host = yield* client
+        const endpoint = yield* Deferred.make<HostMcpEndpoint, HostCapabilityError>()
+        // The stream stays open for the session: closing the scope interrupts it, and the shell releases the tabs.
+        yield* host['host:browser:session'](session).pipe(
+          Stream.runForEach(value => Deferred.succeed(endpoint, value)),
+          Effect.andThen(Deferred.fail(endpoint, unavailable())),
+          Effect.catchCause(cause => Deferred.fail(endpoint, capabilityError(Cause.squash(cause)))),
+          Effect.forkScoped,
+        )
+        return yield* Deferred.await(endpoint)
+      })
 
-  static layer(options: {
-    readonly expectHost: boolean
-    readonly attachWaitMs?: number
-  }): Layer.Layer<HostCapabilities> {
-    return Layer.sync(HostCapabilities, () => HostCapabilities.make(options))
-  }
-}
+      return HostCapabilities.of({
+        attach,
+        close: SubscriptionRef.set(attachment, HostAttachment.Closed()),
+        client,
+        openDialog,
+        saveDialog,
+        reveal,
+        openPath,
+        openExternal,
+        browserSession,
+      })
+    }),
+  )
 
 /** The OS secret store of the attached shell (Electron safeStorage). Without a shell nothing can be sealed. */
 export const hostSecretCipherLayer: Layer.Layer<SecretCipher, never, HostCapabilities> = Layer.effect(
