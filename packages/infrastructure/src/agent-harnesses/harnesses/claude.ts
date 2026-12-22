@@ -32,6 +32,9 @@ const claude: HarnessSpec = {
     npmPackage: '@anthropic-ai/claude-code',
     nativeUpdate: ['update'],
     nativePathMarkers: ['/.local/bin/claude.exe', '/.local/share/claude/', '/claude/versions/'],
+    nativeLatest: 'claude-channel',
+    miseTool: 'claude',
+    chocolateyPackage: 'claude-code',
   },
   adapter: {
     kind: 'acp',

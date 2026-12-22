@@ -6,8 +6,9 @@ Status: accepted
 > is downloaded in the background (same toggle; never on a metered connection). Installing stays an explicit action.
 
 > **Amended by [ADR 0048](0048-harness-settings-and-maintenance.md):** automatic update _checks_ at launch and every
-> 4 hours (toggle, default on; download and install stay explicit), Harness CLI version checks and explicit
-> Harness updates through the user's own package managers, and user-set Harness environment variables with
+> hour (toggle, default on; Harness installs stay explicit), Harness CLI version checks and explicit
+> Harness updates through the user's own package managers, two anonymous release-channel requests for native
+> Claude Code and Codex installs, and user-set Harness environment variables with
 > sensitive values encrypted by safeStorage and never shown back.
 
 > **Amended by [ADR 0049](0049-harness-instances-registry-and-managed-runtimes.md):** user-initiated ACP Registry

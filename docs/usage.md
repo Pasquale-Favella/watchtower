@@ -121,11 +121,14 @@ downloads it in the background, unless the connection is metered. Installing
 always waits for your click. On macOS builds without a Developer ID signature,
 Watchtower only checks and links to the release page.
 
-Coding agents are checked at launch and every 4 hours. The check asks each
-installed CLI for its latest version through the package manager or self-updater
-you already use (npm, pnpm, bun, yarn, Homebrew, or the CLI's own update
-command). Watchtower adds no request of its own for agent versions, and every
-coding agent update waits for your click.
+Coding agents are checked at launch and every hour. The check asks the tool that
+installed each CLI for the latest version: npm, pnpm, bun, Yarn, Volta, mise,
+Vite+ or Homebrew. A check you start yourself also refreshes Homebrew's list of
+versions first. For Claude Code and Codex installed with their own installer,
+Watchtower reads the latest version from `downloads.claude.ai` and
+`releases.openai.com`. Those requests carry no information about you or your
+installation. If a version cannot be read, it shows as unknown. Every coding agent
+update waits for your click.
 
 To stop the automatic checks and downloads, turn off **Automatically check for
 and download updates** under Settings > General > Appearance & updates. The
@@ -325,8 +328,8 @@ picker and Harness Connections work as they do in Workspace.
   - **Status**: ready, needs attention or not installed, with the version,
     sign-in state and when it was last checked. **Refresh** re-detects every
     agent and re-reads its status.
-  - **Updates**: the installed version against the latest one. **Check** asks the
-    agent's own package manager or updater. **Update now** runs the update when
+  - **Updates**: the installed version against the latest one. **Check** looks up
+    the latest version for the way that agent was installed. **Update now** runs the update when
     Watchtower can run it for that installation. Otherwise the manual update
     command is shown, with a copy button. **Check for updates** and **Update all**
     do the same for every agent at once.

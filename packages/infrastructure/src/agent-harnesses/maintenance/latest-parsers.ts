@@ -1,3 +1,4 @@
+import * as Arr from 'effect/Array'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
@@ -8,8 +9,10 @@ import { parseVersion } from './versions.js'
 const nonEmpty = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 
+const outdatedEntry = Schema.Struct({ latest: Schema.optional(Schema.String) })
+// npm lists a package as an array when a nested copy is outdated too. Every row names the same latest version.
 const decodeOutdated = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ latest: Schema.optional(Schema.String) }))),
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Union([Schema.Array(outdatedEntry), outdatedEntry]))),
 )
 
 export type OutdatedAnswer =
@@ -21,7 +24,7 @@ export type OutdatedAnswer =
   | { readonly _tag: 'unknown' }
 
 /** `npm outdated -g --json <pkg>` and `pnpm outdated -g --format json <pkg>`: `{}` when current,
- *  `{ "<pkg>": { latest } }` when behind, `{ "error": ... }` when the registry failed. */
+ *  `{ "<pkg>": { latest } }` (or an array of those) when behind, `{ "error": ... }` when the registry failed. */
 export function parseOutdatedJson(output: string, packageName: string): OutdatedAnswer {
   const trimmed = output.trim()
   if (trimmed === '') return { _tag: 'unknown' }
@@ -29,8 +32,27 @@ export function parseOutdatedJson(output: string, packageName: string): Outdated
   if (Option.isNone(decoded) || 'error' in decoded.value) return { _tag: 'unknown' }
   const entry = decoded.value[packageName]
   if (!entry) return { _tag: Object.keys(decoded.value).length === 0 ? 'current' : 'unknown' }
-  const version = nonEmpty(entry.latest)
+  const version = nonEmpty(Arr.ensure(entry)[0]?.latest)
   return version ? { _tag: 'newer', version } : { _tag: 'unknown' }
+}
+
+const decodeNpmView = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Union([Schema.String, Schema.Tuple([Schema.String])])),
+)
+
+/** `npm view --json <pkg>@latest version`: a string, or an array holding it. */
+export function parseNpmView(output: string): string | null {
+  const decoded = Option.getOrElse(decodeNpmView(output.trim()), () => '')
+  return parseVersion(Arr.ensure(decoded)[0] ?? '')
+}
+
+/** `choco search <id> --exact --limit-output` prints `<id>|<version>` for a match and nothing otherwise. */
+export function parseChocolateySearch(output: string, packageId: string): string | null {
+  for (const line of output.split(/\r?\n/)) {
+    const [id, version] = line.trim().split('|')
+    if (id?.toLowerCase() === packageId.toLowerCase()) return parseVersion(version ?? '')
+  }
+  return null
 }
 
 /** `bun outdated -g <pkg>` prints a table; the `Latest` column (5th cell) is what `@latest` installs. */

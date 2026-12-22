@@ -12,6 +12,7 @@ import {
   makeRecordingCommandRunner,
 } from '@watchtower/core/ports/process'
 import { SecretCipher } from '@watchtower/core/ports/secret-cipher'
+import codexSpec from '@watchtower/infrastructure/agent-harnesses/harnesses/codex'
 import type { HarnessSpec } from '@watchtower/infrastructure/agent-harnesses/harnesses/types'
 import {
   harnessInstallationGateLayer,
@@ -28,6 +29,8 @@ import * as Deferred from 'effect/Deferred'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
+import * as HttpClient from 'effect/http/HttpClient'
+import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
 import * as RpcTest from 'effect/rpc/RpcTest'
 import * as Stream from 'effect/Stream'
@@ -66,6 +69,7 @@ const chunks = (text: FakeRun['stdout']) =>
 
 function world(
   host: NonNullable<Parameters<typeof harnessMaintenanceLayer>[0]>['host'] = {},
+  harnesses: readonly HarnessSpec[] = specs,
   cipher: Layer.Layer<SecretCipher> = SecretCipher.unavailable,
 ) {
   const state = {
@@ -82,6 +86,9 @@ function world(
     onRefresh: Effect.void,
     published: [] as HarnessMaintenanceRows[],
     updated: [] as string[],
+    /** Body of every HTTP answer, and the requests made. */
+    release: '',
+    requests: [] as string[],
   }
   const runner = makeRecordingCommandRunner(
     (command, args) => {
@@ -117,8 +124,15 @@ function world(
   const settings = harnessSettingsStoreLayer({ persistence: harnessSettingsMemoryPersistence() }).pipe(
     Layer.provide(cipher),
   )
+  const http = HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      state.requests.push(url.toString())
+      return HttpClientResponse.fromWeb(request, new Response(state.release))
+    }),
+  )
   const deps = Layer.mergeAll(
     settings,
+    Layer.succeed(HttpClient.HttpClient, http),
     runner.layer,
     harnessInstallationGateLayer,
     Layer.succeed(HarnessMaintenanceEvents, {
@@ -127,7 +141,7 @@ function world(
     }),
   )
   const layer = harnessMaintenanceLayer({
-    specs,
+    specs: harnesses,
     host: {
       platform: 'linux',
       env: {},
@@ -199,7 +213,7 @@ describe('harness maintenance service', () => {
       ownership: 'npm',
       currentVersion: '1.0.0',
       latestVersion: '1.1.0',
-      updateCommand: 'npm install -g @openai/codex@latest',
+      updateCommand: 'npm install -g --allow-scripts=@openai/codex @openai/codex@latest',
       canUpdate: true,
     })
     expect(result.checked[0]?.checkedAt).toEqual(expect.any(String))
@@ -213,7 +227,7 @@ describe('harness maintenance service', () => {
       Effect.map(SecretCipher, cipher => SecretCipher.of({ ...cipher, isAvailable: Effect.never })),
     ).pipe(Layer.provide(SecretCipher.unavailable))
     const rows = await run(
-      world({}, waitingForShell),
+      world({}, specs, waitingForShell),
       Effect.flatMap(HarnessMaintenance, service => service.list),
     )
     expect(rows).toEqual([])
@@ -299,7 +313,7 @@ describe('harness maintenance service', () => {
     })
     expect(result.settled.advisory).toMatchObject({ status: 'current', currentVersion: '1.1.0' })
     expect(w.runner.starts.map(start => [start.command, ...start.args])).toEqual([
-      ['npm', 'install', '-g', '@openai/codex@latest'],
+      ['npm', 'install', '-g', '--allow-scripts=@openai/codex', '@openai/codex@latest'],
     ])
     expect(w.runner.starts[0]?.options.pipeStderr).toBe(true)
     expect(w.state.updated).toEqual(['codex'])
@@ -681,7 +695,7 @@ describe('harness maintenance service', () => {
     const messages = w.state.published.flatMap(rows =>
       rows.flatMap(row => (row.updateState?.status === 'running' ? [row.updateState.message] : [])),
     )
-    expect(messages).toContain('Running npm install -g @openai/codex@latest…')
+    expect(messages).toContain('Running npm install…')
     expect(messages.join(' ')).not.toMatch(/EACCES|progress done|partial/)
   })
 
@@ -715,7 +729,7 @@ describe('harness maintenance service', () => {
     expect(last?.updateState).toMatchObject({ status: 'failed', message: 'Update stopped before it finished.' })
   })
 
-  it('checks automatically after launch and every 4 hours only while the toggle is on', async () => {
+  it('checks automatically after launch and every hour only while the toggle is on', async () => {
     const w = world()
     const probes = () => w.runner.calls.filter(call => call.command === '/usr/local/bin/codex').length
     const settle = Effect.gen(function* () {
@@ -730,7 +744,7 @@ describe('harness maintenance service', () => {
         yield* TestClock.adjust(Duration.seconds(16))
         yield* settle
         const afterDelay = probes()
-        yield* TestClock.adjust(Duration.hours(4))
+        yield* TestClock.adjust(Duration.hours(1))
         yield* settle
         const afterInterval = probes()
         yield* store.apply({ _tag: 'set-automatic-update-checks', enabled: false })
@@ -746,6 +760,102 @@ describe('harness maintenance service', () => {
       }).pipe(Effect.provide(w.layer), Effect.provide(TestClock.layer())),
     )
     expect(counts).toEqual({ atLaunch: 0, afterDelay: 1, afterInterval: 2, whileOff: 2, reenabled: 3 })
+  })
+})
+
+describe('harness maintenance by installation owner', () => {
+  it('finds and installs a native Codex update in the home that owns it', async () => {
+    const w = world({ realpath: () => '/srv/codex/packages/standalone/releases/1.0.0/codex' }, [codexSpec])
+    w.state.release = '{"tag_name":"rust-v1.1.0"}'
+    w.state.onStart = () => {
+      w.state.versions['/usr/local/bin/codex'] = 'codex-cli 1.1.0'
+      return { exit: Effect.succeed(0) }
+    }
+    const result = await run(
+      w,
+      Effect.gen(function* () {
+        const service = yield* HarnessMaintenance
+        const [checked] = yield* service.check()
+        yield* service.update('codex')
+        return { checked, settled: yield* settledRow('codex') }
+      }),
+    )
+    expect(result.checked?.advisory).toMatchObject({
+      status: 'behind_latest',
+      ownership: 'native',
+      latestVersion: '1.1.0',
+      canUpdate: true,
+    })
+    expect(result.settled.updateState?.status).toBe('succeeded')
+    expect(w.runner.starts).toMatchObject([
+      { command: '/usr/local/bin/codex', args: ['update'], options: { env: { CODEX_HOME: '/srv/codex' } } },
+    ])
+    expect(new Set(w.state.requests)).toEqual(new Set(['https://releases.openai.com/codex/channels/latest']))
+  })
+
+  it('makes no request until a check runs, and keeps a known update when a later check fails', async () => {
+    const w = world({ realpath: () => '/srv/codex/packages/standalone/releases/1.0.0/codex' }, [codexSpec])
+    w.state.release = '{"tag_name":"rust-v1.1.0"}'
+    await run(
+      w,
+      Effect.gen(function* () {
+        const service = yield* HarnessMaintenance
+        yield* service.list
+        expect(w.state.requests).toEqual([])
+        yield* service.check()
+        w.state.release = 'unavailable'
+        yield* service.invalidate()
+        const [row] = yield* service.check()
+        expect(row?.advisory).toMatchObject({ status: 'behind_latest', latestVersion: '1.1.0' })
+      }),
+    )
+    expect(w.state.requests).toHaveLength(2)
+  })
+
+  it('installs the exact version pnpm reported', async () => {
+    const w = world({ realpath: () => '/home/u/.local/share/pnpm/global/5/codex' })
+    w.state.onProbe = (command, args) =>
+      command === 'pnpm' && args[0] === 'outdated'
+        ? Effect.succeed({ stdout: '{"@openai/codex":{"latest":"1.1.0"}}', exitCode: 1 })
+        : undefined
+    const row = await run(
+      w,
+      Effect.gen(function* () {
+        yield* (yield* HarnessMaintenance).update('codex')
+        return yield* settledRow('codex')
+      }),
+    )
+    expect(row.advisory.updateCommand).toBe('pnpm add -g @openai/codex@1.1.0')
+    expect(w.runner.starts.map(start => start.args)).toEqual([['add', '-g', '@openai/codex@1.1.0']])
+  })
+
+  it('refreshes Homebrew once for all kinds, and only for a check the user starts', async () => {
+    const w = world({
+      realpath: path => path.replace(/^\/usr\/local\/bin\/(.+)$/, '/usr/local/Cellar/$1/1.0.0/bin/$1'),
+    })
+    w.state.which.brew = '/usr/local/bin/brew'
+    w.state.onProbe = (command, args) => {
+      if (!command.endsWith('/brew')) return undefined
+      const answers: Record<string, string> = {
+        '--prefix': '/usr/local',
+        config: 'HOMEBREW_VERSION: 5.0.0',
+        info: '{"formulae":[{"versions":{"stable":"1.2.0"}}]}',
+      }
+      return Effect.succeed({ stdout: answers[args[0] ?? ''] ?? '', exitCode: 0 })
+    }
+    const refreshes = () => w.runner.calls.filter(call => call.args[0] === 'update').length
+    await run(
+      w,
+      Effect.gen(function* () {
+        const service = yield* HarnessMaintenance
+        yield* service.update('codex')
+        const updated = yield* settledRow('codex')
+        expect(updated.advisory).toMatchObject({ ownership: 'brew', latestVersion: '1.2.0' })
+        expect(refreshes()).toBe(0)
+        yield* service.check()
+        expect(refreshes()).toBe(1)
+      }),
+    )
   })
 })
 

@@ -176,7 +176,7 @@ Usage is read from the SQLite, JSONL and JSON files these tools write, so no API
 
 - **Analytics only reads.** It reads files your tools already wrote and never modifies, intercepts or proxies them. The ledger (`ledger.db`) and Workspace records live in Electron's `userData` directory.
 - **Agents talk to their own providers.** A chat in Workspace or Coach & Skills uses the agent's own sign-in, and that agent sends your prompts and context (in a coaching chat, ledger results too) to its model provider, as it would in a terminal.
-- **Other network traffic is small and visible.** It is limited to LiteLLM pricing and Frankfurter exchange-rate refreshes, the optional Vercel AI Gateway source, automatic update checks and downloads (which you can turn off), pages you open in the Task browser, and the `git`, `gh` and update actions you start.
+- **Other network traffic is small and visible.** It is limited to LiteLLM pricing and Frankfurter exchange-rate refreshes, the optional Vercel AI Gateway source, automatic update checks for Watchtower and your agents, and Watchtower's own downloads (which you can turn off), pages you open in the Task browser, and the `git`, `gh` and update actions you start.
 - **No account, no telemetry.** The operational log stays on your machine and holds no prompts or ledger data.
 - **Local MCP is opt-in.** Settings → Local MCP lets other MCP clients on this computer read the ledger through a token-protected loopback endpoint.
 

@@ -14,8 +14,8 @@ an install that did not apply left no trace: the app came back on the old versio
 ## Decision
 
 1. **Automatic checks.** The app checks GitHub Releases 15 seconds after launch, then every hour, and 15 seconds after
-   the machine resumes from sleep. A failed automatic check is tried once more after 2 minutes. Coding agent CLIs keep
-   their own schedule of 4 hours (ADR 0048).
+   the machine resumes from sleep. A failed automatic check is tried once more after 2 minutes. Coding agent CLIs are
+   also checked every hour, on their own timer (ADR 0048).
 2. **Background download.** When an automatic check finds an update, the app downloads it: at most one background
    attempt per version and run, never on a connection the system reports as metered, and never for a version whose last
    install did not apply. A check the user starts downloads nothing. When the system cannot say whether the connection

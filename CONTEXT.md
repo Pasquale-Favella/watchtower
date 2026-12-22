@@ -170,9 +170,9 @@ _Avoid_: bundled harness, managed install
 
 **Harness Maintenance**:
 Keeping an installed Harness CLI current: the **version advisory** (current, behind latest or unknown, from
-the user's own package manager or self-updater), the **installation ownership** (npm, pnpm, bun, yarn, brew,
-native, bundled, manual, unknown) and the explicit **harness update** Watchtower runs for installations it
-can attribute (ADR 0048).
+the tool that installed it or its vendor's release channel), the **installation ownership** (npm, pnpm, bun, yarn,
+volta, mise, vite-plus, brew, native, bundled, manual, unknown) and the explicit **harness update** Watchtower runs
+for installations it can attribute (ADR 0048).
 _Avoid_: provider update, auto-update
 
 **Harness Connection**:

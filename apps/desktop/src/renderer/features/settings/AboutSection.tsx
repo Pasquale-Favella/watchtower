@@ -18,7 +18,7 @@ const AUTOMATIC_CHECKS_FAILURE = {
 }
 
 const AUTOMATIC_CHECKS_HELP =
-  'Checks at launch and every hour, and downloads a new version in the background unless the connection is metered. Installing always needs your click. Coding agent CLIs are only checked, every 4 hours, with your own package managers.'
+  'Checks at launch and every hour, and downloads a new version in the background unless the connection is metered. Installing always needs your click. Coding agent CLIs are checked every hour too, and updated only when you click.'
 
 /** Settings > About: the "Automatically check for and download updates" switch (ADR 0061). */
 function AutomaticChecksSwitch(): React.JSX.Element {

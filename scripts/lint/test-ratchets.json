@@ -135,7 +135,6 @@
     "packages/infrastructure/tests/goose-effect.test.ts": 13,
     "packages/infrastructure/tests/grok-effect.test.ts": 2,
     "packages/infrastructure/tests/harness-connection-catalog.test.ts": 5,
-    "packages/infrastructure/tests/harness-maintenance-ownership.test.ts": 7,
     "packages/infrastructure/tests/harness-native-executables.test.ts": 2,
     "packages/infrastructure/tests/hermes-effect.test.ts": 8,
     "packages/infrastructure/tests/http-fetch.test.ts": 13,

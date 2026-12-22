@@ -140,7 +140,7 @@ export interface MainRuntimeOverrides {
   readonly readPath?: () => string | undefined
   readonly configProvider?: ConfigProvider.ConfigProvider
   readonly platform?: Layer.Layer<NodePlatformServices>
-  /** HTTP client of the ACP Registry (index and agent downloads). Defaults to fetch. */
+  /** HTTP client of the ACP Registry and of the Harness release channels. Defaults to fetch. */
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>
 }
 
@@ -232,13 +232,10 @@ export function makeMainLive(
   const probeAndRunner = Layer.merge(probe, commandRunner)
   const lifecycleEvents = LifecycleEvents.layer
   const harnessSettings = (options.harnessSettings ?? harnessSettingsMemoryLayer()).pipe(Layer.provide(lifecycleEvents))
+  const httpClient = overrides.httpClient ?? FetchHttpClient.layer
   const acpRegistry = acpRegistryLayer({
     userDataDir: options.acpRegistryUserDataDir ?? join(tmpdir(), 'watchtower-acp-registry'),
-  }).pipe(
-    Layer.provide(
-      Layer.mergeAll(mainServices, probeAndRunner, harnessSettings, overrides.httpClient ?? FetchHttpClient.layer),
-    ),
-  )
+  }).pipe(Layer.provide(Layer.mergeAll(mainServices, probeAndRunner, harnessSettings, httpClient)))
   const harnessLaunchers = (options.harnessLaunchers ?? harnessLaunchersLayer()).pipe(
     Layer.provide(acpRegistryLauncherLayer.pipe(Layer.provide(acpRegistry))),
   )
@@ -321,7 +318,7 @@ export function makeMainLive(
     }),
   ).pipe(
     Layer.provideMerge(harnessInstallationGateLayer),
-    Layer.provide(Layer.mergeAll(snapshot, maintenanceEvents, settingsRefresh)),
+    Layer.provide(Layer.mergeAll(snapshot, maintenanceEvents, settingsRefresh, httpClient)),
   )
 
   const setupEvents = Layer.effect(
