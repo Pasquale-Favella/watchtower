@@ -8,14 +8,11 @@ import {
   RepositoryInspection,
   RepositoryInspectionError,
 } from '@watchtower/core/ports/repository-inspection'
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import * as Option from 'effect/Option'
-import * as Stream from 'effect/Stream'
 
-const GIT_TIMEOUT_MS = 5_000
-const MAX_GIT_OUTPUT_BYTES = 1024 * 1024
+import { makeGitRunner } from '../filesystem/git-runner.js'
+
 const SAFE_REF_PATTERN = /^(?!-)[A-Za-z0-9._/-]+$/
 
 function inspectionError(operation: string, message: string): RepositoryInspectionError {
@@ -23,46 +20,12 @@ function inspectionError(operation: string, message: string): RepositoryInspecti
 }
 
 function makeLiveInspection(runner: CommandRunner['Service']): RepositoryInspection['Service'] {
-  const runGit = Effect.fn('RepositoryInspection.runGit')(function* (
-    args: readonly string[],
-    cwd: string,
-  ): Effect.fn.Return<string, RepositoryInspectionError> {
-    const operation = Effect.scoped(
-      Effect.gen(function* () {
-        const handle = yield* runner
-          .start('git', args, { cwd, windowsHide: true })
-          .pipe(Effect.mapError(error => inspectionError(args[0] ?? 'git', error.message)))
-        const chunks: Uint8Array[] = []
-        let outputBytes = 0
-        yield* Stream.runForEach(handle.stdout, chunk => {
-          outputBytes += chunk.byteLength
-          if (outputBytes > MAX_GIT_OUTPUT_BYTES) {
-            return Effect.fail(inspectionError(args[0] ?? 'git', 'git output exceeded 1 MiB'))
-          }
-          chunks.push(chunk)
-          return Effect.void
-        }).pipe(
-          Effect.mapError(error =>
-            error instanceof RepositoryInspectionError ? error : inspectionError(args[0] ?? 'git', error.message),
-          ),
-        )
-        const exitCode = yield* handle.exitCode.pipe(
-          Effect.mapError(error => inspectionError(args[0] ?? 'git', error.message)),
-        )
-        if (exitCode !== 0) {
-          return yield* Effect.fail(inspectionError(args[0] ?? 'git', `git exited with code ${exitCode}`))
-        }
-        return Buffer.concat(chunks.map(chunk => Buffer.from(chunk)))
-          .toString('utf8')
-          .trim()
-      }),
+  const { gitText } = makeGitRunner(runner)
+  const runGit = (args: readonly string[], cwd: string) =>
+    gitText(cwd, args).pipe(
+      Effect.map(output => output.trim()),
+      Effect.mapError(error => inspectionError(args[0] ?? 'git', error.message)),
     )
-    const outcome = yield* operation.pipe(Effect.timeoutOption(Duration.millis(GIT_TIMEOUT_MS)))
-    if (Option.isNone(outcome)) {
-      return yield* Effect.fail(inspectionError(args[0] ?? 'git', `git timed out after ${GIT_TIMEOUT_MS}ms`))
-    }
-    return outcome.value
-  })
 
   const resolveIdentity = Effect.fn('RepositoryInspection.resolveIdentity')(function* (
     directory: string,

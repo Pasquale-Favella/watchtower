@@ -22,8 +22,9 @@ function runner(respond: (args: readonly string[]) => { stdout: string; exitCode
   const start: CommandStart = (command, args, options = {}) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        calls.push({ args, options })
-        const result = respond(args)
+        const gitArgs = args.filter(arg => arg !== '--no-optional-locks')
+        calls.push({ args: gitArgs, options })
+        const result = respond(gitArgs)
         const handle: CommandHandle = {
           pid: 17,
           exitCode: result === 'hang' ? Effect.never : Effect.succeed(result.exitCode ?? 0),
@@ -85,6 +86,7 @@ describe('RepositoryInspectionLive', () => {
     expect(branch).toBe('refs/remotes/origin/feature/main')
     expect(facts).toEqual([])
     expect(fake.calls.every(call => call.options?.windowsHide === true)).toBe(true)
+    expect(fake.calls.every(call => 'GIT_DIR' in (call.options?.env ?? {}))).toBe(true)
     expect(fake.calls.map(call => call.args[0])).toEqual(['rev-parse', 'for-each-ref', 'symbolic-ref', 'log'])
     expect(fake.releases).toBe(4)
   })
@@ -219,7 +221,7 @@ describe('RepositoryInspectionLive', () => {
       return yield* Effect.flip(service.resolveIdentity('missing-directory'))
     }).pipe(Effect.provide(live))
     const result = await Effect.runPromise(
-      runWithTestClockWindow(program, Duration.seconds(5)).pipe(Effect.provide(TestClock.layer())),
+      runWithTestClockWindow(program, Duration.seconds(10)).pipe(Effect.provide(TestClock.layer())),
     )
     expect(result).toBeInstanceOf(RepositoryInspectionError)
     expect(fake.calls).toHaveLength(1)
