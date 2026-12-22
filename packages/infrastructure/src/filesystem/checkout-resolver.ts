@@ -101,7 +101,11 @@ export const CheckoutResolverLive = Layer.effect(
         branch: branchResult.exitCode === 0 ? branchResult.stdout.trimEnd() : null,
       }
       if (mode === 'registration' || mode === 'identity') return identity
-      const headResult = yield* runGit(directory, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+      const readHead = runGit(directory, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+      // Git answers 1 both for a branch without commits and for a ref it could not read, so that answer is checked again.
+      const headResult = yield* readHead.pipe(
+        Effect.flatMap(result => (result.exitCode === 1 ? readHead : Effect.succeed(result))),
+      )
       if (headResult.exitCode !== 0 && headResult.exitCode !== 1)
         return yield* failure('git-failed', 'Cannot inspect the checkout revision')
       const status = yield* gitText(directory, [

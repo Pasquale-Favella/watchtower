@@ -200,6 +200,31 @@ describe('CheckoutResolver', () => {
     })
   })
 
+  it('reads the revision again when Git fails to read an existing commit once', async () => {
+    const root = fixture()
+    const main = repository(join(root, 'main'))
+    const head = git(main, 'rev-parse', 'HEAD')
+    let failures = 0
+    const failsOnce = Layer.effect(
+      CommandRunner,
+      Effect.map(CommandRunner, real =>
+        CommandRunner.of({
+          ...real,
+          start: (command, args, options) => {
+            if (!args.includes('rev-parse') || args.at(-1) !== 'HEAD' || failures > 0)
+              return real.start(command, args, options)
+            failures += 1
+            return real.start(command, [...args.slice(0, -1), 'refs/heads/unreadable'], options)
+          },
+        }),
+      ),
+    ).pipe(Layer.provide(CommandRunnerLive))
+    await withResolver(async (resolver, run) => {
+      expect(await run(resolver.resolve(main))).toMatchObject({ kind: 'main', branch: 'main', headRevision: head })
+    }, failsOnce)
+    expect(failures).toBe(1)
+  })
+
   it('resolves an unborn main checkout without inventing a commit', async () => {
     const root = fixture()
     const main = join(root, 'unborn')
