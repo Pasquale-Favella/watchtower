@@ -14,6 +14,8 @@ import type { ModelsPayload } from '@watchtower/shared/schemas/models'
 import type { PortInput } from '@watchtower/shared/schemas/port'
 import type { PullRequestsPayload } from '@watchtower/shared/schemas/pull-requests'
 import * as Effect from 'effect/Effect'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -22,6 +24,7 @@ import {
   spanLabel,
   summarizePullRequests,
 } from '../src/renderer/features/pull-requests/lib.js'
+import { PullRequestStatus } from '../src/renderer/features/pull-requests/PullRequestStatus.js'
 
 const PR_A = 'https://github.com/acme/repo/pull/12'
 const PR_B = 'https://github.com/acme/repo/pull/34'
@@ -251,6 +254,39 @@ describe('queryPullRequestsView (aggregation seam scope)', () => {
     expect(payload.rows[0]!.modelProvenance).toEqual({
       [models.byModel[0]!.modelDisplayName]: ['Opencode/Demo-Model@20250929'],
     })
+  })
+})
+
+describe('pull request forge status', () => {
+  const summary = {
+    number: 12,
+    title: 'Add export',
+    url: PR_A,
+    state: 'merged' as const,
+    isDraft: false,
+    author: null,
+    headRefName: 'feature',
+    baseRefName: 'main',
+    updatedAt: '2026-07-11T12:00:00Z',
+    additions: 40,
+    deletions: 2,
+    reviewDecision: '',
+  }
+  const render = (remote: Parameters<typeof PullRequestStatus>[0]['remote']) =>
+    renderToStaticMarkup(createElement(PullRequestStatus, { remote, onCheck: () => {} }))
+
+  it('offers the check, then shows what the forge answered', () => {
+    expect(render(null)).toContain('Check status</button>')
+    const markup = render({ _tag: 'Ready', data: summary, refreshing: false, staleError: null })
+    expect(markup).toContain('Add export')
+    expect(markup).toContain('Merged')
+    expect(markup).toContain('+40')
+  })
+
+  it('shows a failure with a way to try again', () => {
+    const markup = render({ _tag: 'Failed', error: { kind: 'failed', message: 'Not signed in to this forge.' } })
+    expect(markup).toContain('Not signed in to this forge.')
+    expect(markup).toContain('Check again')
   })
 })
 

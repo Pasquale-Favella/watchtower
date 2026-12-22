@@ -1,4 +1,5 @@
 import type { PullRequestRow } from '@watchtower/shared/schemas/pull-requests'
+import type { WorkspacePullRequestSummary } from '@watchtower/shared/schemas/workspace-pull-requests'
 
 /** "Jul 10". Invalid or empty input shows an em dash. */
 export function formatDayShort(iso: string): string {
@@ -12,6 +13,12 @@ export function spanLabel(firstStarted: string, lastEnded: string): string {
   const end = formatDayShort(lastEnded)
   if (start === '—' && end === '—') return '—'
   return start === end ? start : `${start} - ${end}`
+}
+
+const STATE_LABELS = { open: 'Open', closed: 'Closed', merged: 'Merged' } as const
+
+export function pullRequestStateLabel({ state, isDraft }: Pick<WorkspacePullRequestSummary, 'state' | 'isDraft'>) {
+  return state === 'open' && isDraft ? 'Draft' : STATE_LABELS[state]
 }
 
 export function sessionWord(n: number): string {

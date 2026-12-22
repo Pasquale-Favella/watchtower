@@ -181,6 +181,24 @@ describe('Yield calculation', () => {
     )
   })
 
+  it('ignores a referenced pull request that was merged before the session started', () => {
+    const merged = { number: 12, url: 'https://github.com/a/b/pull/12', sha: '1234567', wasReverted: false }
+    const categoryFor = (timestamp: string) =>
+      calculateYieldPayload(
+        [
+          {
+            commits: [],
+            sessions: [session()],
+            projectNames: [],
+            linkedPullRequests: [[{ ...merged, timestamp: new Date(timestamp) }]],
+          },
+        ],
+        { start: new Date(0), end: NOW },
+      ).details[0]?.category
+    expect(categoryFor('2026-10-05T09:59:00Z')).toBe('unmatched')
+    expect(categoryFor('2026-10-05T11:55:00Z')).toBe('productive')
+  })
+
   it('preserves source identity, exclusive spending totals and the observation boundary', () => {
     const commit = { sha: '1234567', timestamp: new Date('2026-10-05T10:15:00Z'), inMain: true, wasReverted: false }
     const payload = calculateYieldPayload(
@@ -222,6 +240,7 @@ describe('queryYieldView', () => {
         Effect.fail(new RepositoryInspectionError({ operation: 'resolveIdentity', message: 'missing' })),
       getMainBranch: () => Effect.succeed('main'),
       getCommitFacts: () => Effect.succeed([]),
+      getMergedPullRequests: () => Effect.succeed([]),
     })
     const payload = await Effect.runPromise(
       queryYieldView(input()).pipe(
@@ -292,6 +311,7 @@ describe('queryYieldView', () => {
           inspectionCalls.push(`commits:${directory}:${range.end.toISOString()}`)
           return []
         }),
+      getMergedPullRequests: () => Effect.die(new Error('no session references a pull request')),
     })
     const payload = await runtime.runPromise(
       Effect.gen(function* () {

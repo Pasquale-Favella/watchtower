@@ -103,6 +103,7 @@ async function withWorker(run: (context: DbWorkerContext, owner: WorkerOwner) =>
         Effect.fail(new RepositoryInspectionError({ operation: 'identity', message: 'not a repository' })),
       getMainBranch: () => Effect.succeed('main'),
       getCommitFacts: () => Effect.succeed([]),
+      getMergedPullRequests: () => Effect.succeed([]),
     }),
   )
   const dbPath = join(directory, 'ledger.db')

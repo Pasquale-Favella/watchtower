@@ -6,6 +6,8 @@ export { useWorkspaceEvents } from './hooks'
 export { accessModeConfig, resolveAccessMode } from './model-picker/access-mode'
 export { useWorkspaceAgentPreferences } from './model-picker/agent-preferences'
 export { connectionForInstance } from './model-picker/connection-identity'
+export { useNewChatHandoff } from './new-chat/use-new-chat-handoff'
+export { usePullRequestByUrl } from './pull-requests/use-pull-requests'
 export {
   DEFAULT_SOURCE_CONTROL_PREFERENCES,
   MERGE_METHOD_OPTIONS,

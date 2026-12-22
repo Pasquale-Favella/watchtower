@@ -339,6 +339,60 @@ describe('Yield evidence boundaries', () => {
     }
   })
 
+  describe('squash-merged pull requests', () => {
+    const PULL_REQUEST = 'https://github.com/acme/app/pull/12'
+
+    async function squashedYield(options: { prLinks: string[]; then?: (dir: string) => void }) {
+      const repoDir = await mkdtemp(join(tmpdir(), 'yield-squash-'))
+      try {
+        initRepo(repoDir)
+        commitAt(repoDir, 'base.txt', 'base', 'base', '2025-12-31T10:00:00Z')
+        git(repoDir, ['checkout', '-b', 'feature'])
+        commitAt(repoDir, 'feature.txt', 'feature', 'wip', '2026-01-01T10:30:00Z')
+        git(repoDir, ['checkout', 'main'])
+        commitAt(repoDir, 'feature.txt', 'feature', 'feat: export (#12)', '2026-01-03T09:00:00Z')
+        options.then?.(repoDir)
+        const { runtime } = openLedgerFixture()
+        const file = yieldCachedFile(0, {
+          sessionId: 'squashed',
+          workingDirectory: repoDir,
+          iso: tightWindow.firstTimestamp,
+          lastIso: tightWindow.lastTimestamp,
+          cost: 4,
+        })
+        yieldPort(runtime, [{ ...file, prLinks: options.prLinks }], 'git@github.com:acme/app.git')
+        return (await yieldView(runtime, { period: 'lifetime', range: RANGE })).details[0]
+      } finally {
+        await rm(repoDir, { recursive: true, force: true })
+      }
+    }
+
+    it('credits a session whose referenced pull request reached main', async () => {
+      expect(await squashedYield({ prLinks: [PULL_REQUEST] })).toMatchObject({
+        category: 'productive',
+        reasonCode: 'linked-prs-merged',
+        commitCount: 1,
+        commits: [{ inMain: false }],
+        pullRequests: [{ number: 12, url: PULL_REQUEST, wasReverted: false }],
+      })
+    })
+
+    it('reports the pull request as reverted when main reverts it by number', async () => {
+      const detail = await squashedYield({
+        prLinks: [PULL_REQUEST],
+        then: dir => commitAt(dir, 'feature.txt', '', 'Revert "feat: export (#12)" (#15)', '2026-01-04T09:00:00Z'),
+      })
+      expect(detail).toMatchObject({ category: 'reverted', reasonCode: 'linked-prs-reverted' })
+    })
+
+    it('leaves the session unmerged when it referenced another pull request or repository', async () => {
+      const detail = await squashedYield({
+        prLinks: ['https://github.com/acme/app/pull/11', 'https://github.com/other/app/pull/12'],
+      })
+      expect(detail).toMatchObject({ category: 'unmerged', pullRequests: [] })
+    })
+  })
+
   it('matches delivery after midnight without widening the selected spending', async () => {
     const repoDir = await mkdtemp(join(tmpdir(), 'yield-midnight-'))
     try {
@@ -446,7 +500,7 @@ function yieldCachedFile(
   return file
 }
 
-function yieldPort(runtime: YieldRuntime, files: CachedFile[]): void {
+function yieldPort(runtime: YieldRuntime, files: CachedFile[], repoUrl?: string): void {
   files.forEach((file, i) => {
     runtime.runSync(
       Effect.flatMap(LedgerIngest, ingest =>
@@ -456,6 +510,7 @@ function yieldPort(runtime: YieldRuntime, files: CachedFile[]): void {
           filePath: `/cache/claude/${file.turns[0]?.sessionId ?? `sess-${i}`}.jsonl`,
           verdict: 'new',
           cachedFile: file,
+          ...(repoUrl ? { repoUrl } : {}),
         }),
       ),
     )

@@ -12,7 +12,9 @@ import { Card } from '@/renderer/components/ui/card'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { MetricCard } from '@/renderer/features/overview/public'
 import { payloadSpan, sessionWord, spanLabel, summarizePullRequests } from '@/renderer/features/pull-requests/lib'
+import { PullRequestStatus } from '@/renderer/features/pull-requests/PullRequestStatus'
 import { usePullRequestsStore } from '@/renderer/features/pull-requests/use-pull-requests-store'
+import { usePullRequestByUrl } from '@/renderer/features/workspace/public'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import { motionClass } from '@/renderer/platform/lib/motion'
 import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
@@ -70,6 +72,8 @@ function ModelChips({ models, provenance }: ModelChipsProps) {
 function PrRowView({ pr, expanded, onToggle }: { pr: PullRequestRow; expanded: boolean; onToggle: () => void }) {
   const { openExternal: open } = useNativeStore()
   const { formatUsd } = useCurrencyFormatter()
+  const [statusRequested, setStatusRequested] = useState(false)
+  const status = usePullRequestByUrl(statusRequested ? pr.url : null)
   const models = pr.models ?? []
   const categories = pr.categories ?? []
   const catMax = categories.length ? Math.max(...categories.map(cat => cat.cost)) : 0
@@ -119,6 +123,10 @@ function PrRowView({ pr, expanded, onToggle }: { pr: PullRequestRow; expanded: b
       </div>
       {expanded && (
         <div className="px-3.5 pb-2.5">
+          <PullRequestStatus
+            remote={status.remote}
+            onCheck={statusRequested ? status.refresh : () => setStatusRequested(true)}
+          />
           {categories.length > 0 ? (
             <div
               role="region"

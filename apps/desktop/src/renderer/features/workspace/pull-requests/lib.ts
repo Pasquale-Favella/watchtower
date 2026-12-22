@@ -10,6 +10,7 @@ type CommandTag = Exclude<
   PullRequestTag,
   | 'pull-requests:list'
   | 'pull-requests:detail'
+  | 'pull-requests:byUrl'
   | 'pull-requests:checks'
   | 'pull-requests:diff'
   | 'pull-requests:threads'

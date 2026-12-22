@@ -1,10 +1,13 @@
 import {
   builtInForgeForHost,
   forgePullRequestUrl,
+  mergedPullRequestNumber,
   normalizeForgeHost,
   parseForgePullRequestUrl,
   parseGitRemote,
   recognizeForgeRemote,
+  recognizePullRequestUrl,
+  revertedPullRequestNumber,
 } from '@watchtower/shared/schemas/forges'
 import { describe, expect, it } from 'vitest'
 
@@ -105,6 +108,63 @@ describe('forge remotes', () => {
     const github = { kind: 'github' as const, webUrl: 'https://github.com/owner/repo' }
     expect(parseForgePullRequestUrl(github, 'https://github.com/OWNER/repo/pull/7')).toBe(7)
     expect(parseForgePullRequestUrl(github, 'https://evil.example/owner/repo/pull/7')).toBeNull()
+  })
+})
+
+describe('pull request URLs without a checkout', () => {
+  it.each([
+    ['https://github.com/owner/repo/pull/7/files', 'github', 'owner/repo', 7],
+    ['https://gitlab.com/group/sub/app/-/merge_requests/4', 'gitlab', 'group/sub/app', 4],
+    ['https://bitbucket.org/ws/repo/pull-requests/5', 'bitbucket', 'ws/repo', 5],
+    ['https://codeberg.org/owner/repo/pulls/6', 'forgejo', 'owner/repo', 6],
+    ['https://dev.azure.com/org/project/_git/repo/pullrequest/8', 'azure-devops', 'org/project/_git/repo', 8],
+  ])('recognizes %s', (url, kind, repository, number) => {
+    expect(recognizePullRequestUrl(url)).toMatchObject({ remote: { kind, repository }, number })
+  })
+
+  it('accepts a host that only looks like a forge once the user configured it', () => {
+    const url = 'https://gitlab.attacker.example/group/app/-/merge_requests/4'
+    expect(recognizePullRequestUrl(url)).toBeNull()
+    expect(recognizePullRequestUrl(url, { 'gitlab.attacker.example': 'gitlab' })?.number).toBe(4)
+  })
+
+  it('rejects plain HTTP and URLs that name no pull request', () => {
+    expect(recognizePullRequestUrl('http://github.com/owner/repo/pull/7')).toBeNull()
+    expect(recognizePullRequestUrl('https://github.com/owner/repo')).toBeNull()
+  })
+})
+
+describe('pull requests named by main commits', () => {
+  const remotes = {
+    github: { kind: 'github', repository: 'owner/repo' },
+    gitlab: { kind: 'gitlab', repository: 'group/app' },
+    bitbucket: { kind: 'bitbucket', repository: 'ws/repo' },
+    azure: { kind: 'azure-devops', repository: 'org/project/_git/repo' },
+    forgejo: { kind: 'forgejo', repository: 'owner/repo' },
+  } as const
+
+  it.each([
+    ['github', 'feat: add export (#12)\n\n* wip', 12],
+    ['github', 'Merge pull request #12 from owner/feature\n\nfeat: add export', 12],
+    ['github', 'fix: follow up on (#12) again', null],
+    ['github', 'feat: add export\n\nCloses (#12)', null],
+    ['gitlab', "Merge branch 'feature' into 'main'\n\nAdd export\n\nSee merge request group/app!12", 12],
+    ['gitlab', "Merge branch 'feature' into 'main'\n\nSee merge request group/other!12", null],
+    ['bitbucket', 'Merged in feature (pull request #12)\n\nAdd export', 12],
+    ['azure', 'Merged PR 12: Add export', 12],
+    ['forgejo', "Merge pull request 'Add export' (#12) from feature into main", 12],
+  ] as const)('reads a %s merge from %j', (forge, message, number) => {
+    expect(mergedPullRequestNumber(remotes[forge], message)).toBe(number)
+  })
+
+  it.each([
+    ['github', 'Revert "feat: add export" (#15)\n\nReverts owner/repo#12', 12],
+    ['github', 'Revert "feat: add export (#12)" (#15)', 12],
+    ['github', 'Revert "Revert "feat: add export (#12)" (#15)" (#20)', 15],
+    ['gitlab', 'Revert "Merge branch"\n\nThis reverts merge request !12', 12],
+    ['github', 'feat: add export (#12)', null],
+  ] as const)('reads a %s revert from %j', (forge, message, number) => {
+    expect(revertedPullRequestNumber(remotes[forge], message)).toBe(number)
   })
 })
 

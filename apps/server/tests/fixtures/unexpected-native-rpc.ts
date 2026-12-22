@@ -147,6 +147,7 @@ const unexpectedWorkspaceDeviceRpcGroupHandlers = WorkspaceDeviceRpcGroup.toLaye
 const unexpectedWorkspacePullRequestRpcGroupHandlers = WorkspacePullRequestRpcGroup.toLayer({
   'pull-requests:list': unexpected,
   'pull-requests:detail': unexpected,
+  'pull-requests:byUrl': unexpected,
   'pull-requests:checks': unexpected,
   'pull-requests:diff': unexpected,
   'pull-requests:threads': unexpected,

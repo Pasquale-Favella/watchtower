@@ -41,6 +41,7 @@ export function workspacePullRequestHandlers<R = never>(options: WorkspacePullRe
       return WorkspacePullRequestRpcGroup.toLayer({
         'pull-requests:list': request => checkout(request, root => service.list(root, request)),
         'pull-requests:detail': request => checkout(request, root => service.detail(root, request.number)),
+        'pull-requests:byUrl': request => safe(service.byUrl(request.url)),
         'pull-requests:checks': request => checkout(request, root => service.checks(root, request.number)),
         'pull-requests:diff': request => checkout(request, root => service.diff(root, request.number, request.path)),
         'pull-requests:threads': request =>

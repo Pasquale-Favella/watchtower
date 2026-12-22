@@ -180,6 +180,28 @@ describe('pull request routing', () => {
     expect(test.calls).toEqual([])
   })
 
+  it('reads a pull request by URL without a checkout, with the credentials of its host', async () => {
+    const settings = {
+      version: 1,
+      forges: { github: { hosts: { 'git.corp.example': { enabled: true, account: 'me' } } } },
+    }
+    const test = rig('', settings)
+    const summary = await test.run(service => service.byUrl('https://git.corp.example/team/app/pull/3'))
+    expect(summary).toMatchObject({ number: 3, state: 'open' })
+    expect(test.calls).toMatchObject([
+      { kind: 'github', op: 'detail', target: { repository: 'team/app', credentials: { account: 'me' } } },
+    ])
+  })
+
+  it('contacts no forge for a URL on an unknown or disabled host', async () => {
+    const test = rig('', { version: 1, forges: { github: { hosts: { 'github.com': { enabled: false } } } } })
+    expect(await test.fail(service => service.byUrl('https://github.com/a/b/pull/3'))).toBe('disabled')
+    expect(await test.fail(service => service.byUrl('https://gitlab.unknown.example/a/b/-/merge_requests/3'))).toBe(
+      'unsupported',
+    )
+    expect(test.calls).toEqual([])
+  })
+
   it('checks the head revision before a review reaches the forge', async () => {
     const test = rig('remote.origin.url https://github.com/a/b\n')
     const expectedRepository = { kind: 'github' as const, host: 'github.com', nameWithOwner: 'a/b' }

@@ -1,7 +1,7 @@
 import type { YieldBucket, YieldCategory, YieldDetail, YieldPayload } from '@watchtower/shared/schemas/yield'
 
 import type { ProjectSummary, SessionSummary } from '../../domain/observations/types.js'
-import type { CommitInfo, InspectionIssue } from '../../ports/repository-inspection.js'
+import type { CommitInfo, InspectionIssue, LinkedPullRequest } from '../../ports/repository-inspection.js'
 
 export type YieldRepoGroup = {
   readonly commits: readonly CommitInfo[]
@@ -10,6 +10,8 @@ export type YieldRepoGroup = {
   readonly inspected?: boolean
   readonly mainRef?: string | null
   readonly inspectionIssues?: readonly InspectionIssue[]
+  /** Per session, the pull requests it referenced that main merged at any time in the evidence range. */
+  readonly linkedPullRequests?: ReadonlyArray<readonly LinkedPullRequest[]>
 }
 
 type SessionWindow = { start: Date; end: Date; key: string }
@@ -65,11 +67,16 @@ const explanations: Record<YieldDetail['reasonCode'], string> = {
   'main-commits-reverted': 'All matched main commits have a detected revert on the inspected main reference.',
   'main-commits-mixed': 'Matched main commits include both reverted and surviving commits.',
   'no-matched-commits':
-    'No commit matched the session window. Research, delayed delivery and squash merges can remain unmatched.',
+    'No commit matched the session window. Research, delayed delivery and rewritten history can remain unmatched.',
   'off-main-commits': 'Matched commits are outside the inspected main reference. They may still be pending delivery.',
   'overlapping-windows': 'A matching commit was assigned to another session with a tighter or earlier window.',
   'invalid-session-window': 'The recorded timestamps cannot define a valid attribution window.',
   'inspection-unavailable': 'Local repository evidence was unavailable, so the delivery outcome is unknown.',
+  'linked-prs-merged':
+    'A pull request this session referenced was merged into the inspected main reference after the session started.',
+  'linked-prs-reverted':
+    'Every pull request this session referenced that reached the inspected main reference was later reverted.',
+  'linked-prs-mixed': 'The merged pull requests this session referenced include both reverted and surviving ones.',
   'membership-unavailable': 'Main membership or revert evidence was unavailable for matched commits.',
 }
 
@@ -97,6 +104,37 @@ export function categorizeYieldSession(
   if (reverted === main.length) return result('reverted', 'main-commits-reverted')
   if (reverted > 0) return result('mixed', 'main-commits-mixed')
   return result('productive', 'main-commits-survive')
+}
+
+type DeliveredPullRequest = YieldDetail['pullRequests'][number]
+
+/** A pull request merged before the session started was not its delivery. */
+function deliveredPullRequests(
+  window: SessionWindow | null,
+  linked: readonly LinkedPullRequest[],
+): DeliveredPullRequest[] {
+  if (!window) return []
+  return linked
+    .filter(merge => merge.timestamp >= window.start)
+    .map(({ number, url, sha, wasReverted }) => ({ number, url, sha, wasReverted }))
+}
+
+type YieldVerdict = ReturnType<typeof categorizeYieldSession>
+
+/** A merged pull request settles only what commit timing left open; matched main commits keep their verdict. */
+function settleWithPullRequests(verdict: YieldVerdict, delivered: readonly DeliveredPullRequest[]): YieldVerdict {
+  if (delivered.length === 0 || !['unmatched', 'unmerged', 'ambiguous'].includes(verdict.category)) return verdict
+  const reverted = delivered.filter(merge => merge.wasReverted).length
+  const settled = (category: YieldCategory, reasonCode: YieldDetail['reasonCode']): YieldVerdict => ({
+    ...verdict,
+    category,
+    reasonCode,
+    explanation: explanations[reasonCode],
+  })
+  if (reverted === 0) return settled('productive', 'linked-prs-merged')
+  return reverted === delivered.length
+    ? settled('reverted', 'linked-prs-reverted')
+    : settled('mixed', 'linked-prs-mixed')
 }
 
 function emptyBucket(): YieldBucket {
@@ -133,11 +171,15 @@ export function calculateYieldPayload(
       const attribution = attributions[index]
       if (!attribution) continue
       const inspected = group.inspected ?? true
-      const result = categorizeYieldSession(
-        session,
-        attribution.commits,
-        attribution.lostCandidacy,
-        inspected && group.mainRef !== null,
+      const delivered = deliveredPullRequests(attribution.window, group.linkedPullRequests?.[index] ?? [])
+      const result = settleWithPullRequests(
+        categorizeYieldSession(
+          session,
+          attribution.commits,
+          attribution.lostCandidacy,
+          inspected && group.mainRef !== null,
+        ),
+        delivered,
       )
       if (inspected) inspectedSessions++
       totalCost += session.totalCostUSD
@@ -168,6 +210,7 @@ export function calculateYieldPayload(
           inMain: commit.inMain,
           wasReverted: commit.wasReverted,
         })),
+        pullRequests: delivered,
       })
     }
   }
@@ -192,7 +235,7 @@ export function calculateYieldPayload(
       totalSessions: details.length,
       inspectedSessions,
       unknownSessions: summary.unknown.sessions,
-      matchedSessions: details.filter(detail => detail.commitCount > 0).length,
+      matchedSessions: details.filter(detail => detail.commitCount > 0 || detail.pullRequests.length > 0).length,
     },
     attribution: {
       graceMinutes: 60,
@@ -202,7 +245,8 @@ export function calculateYieldPayload(
       limitations: [
         'Timestamp proximity using Git committer times is an attribution heuristic, not proof of authorship.',
         'Only sessions with spending in the selected Scope compete for commits.',
-        'Squash, rebase, cherry-pick and later delivery can remain unmatched.',
+        'A squash merge is recognized when the session referenced its pull request and the main commit names it.',
+        'Rebase, cherry-pick and other rewritten or later delivery can remain unmatched.',
         'Git references and revert messages are inspected locally without fetching.',
         'Revert evidence uses standard commit messages; custom messages and revert-of-revert outcomes require review.',
       ],

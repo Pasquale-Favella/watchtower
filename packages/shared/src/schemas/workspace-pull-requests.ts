@@ -25,6 +25,7 @@ export const pullRequestRepositorySchema = Schema.Struct({
 })
 export type WorkspacePullRequestRepository = Schema.Schema.Type<typeof pullRequestRepositorySchema>
 export const pullRequestRefSchema = Schema.Struct({ ...checkoutScopeSchema.fields, number: pullRequestNumberSchema })
+export const pullRequestUrlRequestSchema = Schema.Struct({ url })
 export const pullRequestStateSchema = Schema.Literals(['open', 'closed', 'merged'])
 
 export const pullRequestSummarySchema = Schema.Struct({

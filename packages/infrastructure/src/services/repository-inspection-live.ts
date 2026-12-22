@@ -5,64 +5,46 @@ import { CommandRunner } from '@watchtower/core/ports/process'
 import {
   type CommitInfo,
   type InspectionRange,
+  type MergedPullRequest,
   RepositoryInspection,
   RepositoryInspectionError,
 } from '@watchtower/core/ports/repository-inspection'
-import * as Duration from 'effect/Duration'
+import { type ForgeRemote, mergedPullRequestNumber, revertedPullRequestNumber } from '@watchtower/shared/schemas/forges'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import * as Option from 'effect/Option'
-import * as Stream from 'effect/Stream'
 
-const GIT_TIMEOUT_MS = 5_000
-const MAX_GIT_OUTPUT_BYTES = 1024 * 1024
+import { makeGitRunner } from '../filesystem/git-runner.js'
+
+/** Every message mergedPullRequestNumber and revertedPullRequestNumber can read, so Git leaves the rest out. */
+const PULL_REQUEST_MESSAGE_PATTERNS = [
+  '\\(#[0-9]+\\)',
+  '^Merge pull request #[0-9]+',
+  '^See merge request ',
+  '\\(pull request #[0-9]+\\)',
+  '^Merged PR [0-9]+: ',
+  '^Reverts ',
+  '^This reverts ',
+]
 const SAFE_REF_PATTERN = /^(?!-)[A-Za-z0-9._/-]+$/
 
 function inspectionError(operation: string, message: string): RepositoryInspectionError {
   return new RepositoryInspectionError({ operation, message })
 }
 
+function revertedCommits(messages: string): (sha: string) => boolean {
+  const reverted = Array.from(messages.matchAll(/This reverts commit ([0-9a-f]{7,40})/g), match =>
+    (match[1] ?? '').toLowerCase(),
+  )
+  return sha => reverted.some(prefix => sha.toLowerCase().startsWith(prefix))
+}
+
 function makeLiveInspection(runner: CommandRunner['Service']): RepositoryInspection['Service'] {
-  const runGit = Effect.fn('RepositoryInspection.runGit')(function* (
-    args: readonly string[],
-    cwd: string,
-  ): Effect.fn.Return<string, RepositoryInspectionError> {
-    const operation = Effect.scoped(
-      Effect.gen(function* () {
-        const handle = yield* runner
-          .start('git', args, { cwd, windowsHide: true })
-          .pipe(Effect.mapError(error => inspectionError(args[0] ?? 'git', error.message)))
-        const chunks: Uint8Array[] = []
-        let outputBytes = 0
-        yield* Stream.runForEach(handle.stdout, chunk => {
-          outputBytes += chunk.byteLength
-          if (outputBytes > MAX_GIT_OUTPUT_BYTES) {
-            return Effect.fail(inspectionError(args[0] ?? 'git', 'git output exceeded 1 MiB'))
-          }
-          chunks.push(chunk)
-          return Effect.void
-        }).pipe(
-          Effect.mapError(error =>
-            error instanceof RepositoryInspectionError ? error : inspectionError(args[0] ?? 'git', error.message),
-          ),
-        )
-        const exitCode = yield* handle.exitCode.pipe(
-          Effect.mapError(error => inspectionError(args[0] ?? 'git', error.message)),
-        )
-        if (exitCode !== 0) {
-          return yield* Effect.fail(inspectionError(args[0] ?? 'git', `git exited with code ${exitCode}`))
-        }
-        return Buffer.concat(chunks.map(chunk => Buffer.from(chunk)))
-          .toString('utf8')
-          .trim()
-      }),
+  const { gitText } = makeGitRunner(runner)
+  const runGit = (args: readonly string[], cwd: string) =>
+    gitText(cwd, args).pipe(
+      Effect.map(output => output.trim()),
+      Effect.mapError(error => inspectionError(args[0] ?? 'git', error.message)),
     )
-    const outcome = yield* operation.pipe(Effect.timeoutOption(Duration.millis(GIT_TIMEOUT_MS)))
-    if (Option.isNone(outcome)) {
-      return yield* Effect.fail(inspectionError(args[0] ?? 'git', `git timed out after ${GIT_TIMEOUT_MS}ms`))
-    }
-    return outcome.value
-  })
 
   const resolveIdentity = Effect.fn('RepositoryInspection.resolveIdentity')(function* (
     directory: string,
@@ -144,10 +126,7 @@ function makeLiveInspection(runner: CommandRunner['Service']): RepositoryInspect
               return Effect.succeed(null)
             }),
           )
-    const revertedShas = new Set<string>()
-    for (const match of (revertOutput ?? '').matchAll(/This reverts commit ([0-9a-f]{7,40})/g)) {
-      if (match[1]) revertedShas.add(match[1].toLowerCase())
-    }
+    const isReverted = revertOutput === null ? null : revertedCommits(revertOutput)
     const facts: CommitInfo[] = []
     for (const line of log.split('\n').filter(Boolean)) {
       const [sha = '', timestamp = ''] = line.split('|')
@@ -161,20 +140,55 @@ function makeLiveInspection(runner: CommandRunner['Service']): RepositoryInspect
         parsedTimestamp > (range.observedAt ?? range.end)
       )
         continue
-      const normalizedSha = sha.toLowerCase()
       facts.push({
         sha,
         timestamp: parsedTimestamp,
         inMain: mainCommits?.has(sha) ?? null,
-        wasReverted:
-          revertOutput === null ? null : [...revertedShas].some(reverted => normalizedSha.startsWith(reverted)),
+        wasReverted: isReverted?.(sha) ?? null,
         ...(issues.length > 0 ? { inspectionIssues: issues } : {}),
       })
     }
     return facts
   })
 
-  return { resolveIdentity, getMainBranch, getCommitFacts }
+  const getMergedPullRequests = Effect.fn('RepositoryInspection.getMergedPullRequests')(function* (
+    directory: string,
+    range: InspectionRange,
+    mainBranch: string,
+    remote: ForgeRemote,
+  ): Effect.fn.Return<readonly MergedPullRequest[], RepositoryInspectionError> {
+    if (!SAFE_REF_PATTERN.test(mainBranch)) {
+      return yield* Effect.fail(inspectionError('main-reference', 'Invalid main reference'))
+    }
+    const log = yield* runGit(
+      [
+        'log',
+        mainBranch,
+        `--since-as-filter=${range.start.toISOString()}`,
+        `--until=${(range.observedAt ?? range.end).toISOString()}`,
+        '--extended-regexp',
+        ...PULL_REQUEST_MESSAGE_PATTERNS.map(pattern => `--grep=${pattern}`),
+        '--format=%H%x1f%cI%x1f%B%x1e',
+      ],
+      directory,
+    )
+    const isReverted = revertedCommits(log)
+    const merges: Omit<MergedPullRequest, 'wasReverted'>[] = []
+    const revertedNumbers = new Set<number>()
+    for (const record of log.split('\x1e')) {
+      const [sha = '', timestamp = '', message = ''] = record.trimStart().split('\x1f')
+      const revertedNumber = revertedPullRequestNumber(remote, message)
+      if (revertedNumber !== null) revertedNumbers.add(revertedNumber)
+      const number = mergedPullRequestNumber(remote, message)
+      if (number !== null) merges.push({ number, sha, timestamp: new Date(timestamp) })
+    }
+    return merges.map(merge => ({
+      ...merge,
+      wasReverted: revertedNumbers.has(merge.number) || isReverted(merge.sha),
+    }))
+  })
+
+  return { resolveIdentity, getMainBranch, getCommitFacts, getMergedPullRequests }
 }
 
 export const RepositoryInspectionLive: Layer.Layer<RepositoryInspection, never, CommandRunner> = Layer.effect(

@@ -1,4 +1,4 @@
-import type { HealthGrade, Impact } from '@watchtower/shared/schemas/optimize'
+import type { HealthGrade, Impact, OptimizeFinding, WasteAction } from '@watchtower/shared/schemas/optimize'
 
 export function impactDot(impact: Impact): string {
   switch (impact) {
@@ -43,4 +43,12 @@ export function trendLabel(trend: 'active' | 'improving' | null): string {
   if (trend === 'improving') return 'improving'
   if (trend === 'active') return 'active'
   return 'no signal'
+}
+
+export function fixText(fix: WasteAction): string {
+  return fix.type === 'file-content' ? fix.content : fix.text
+}
+
+export function findingPrompt(finding: OptimizeFinding): string {
+  return [finding.title, finding.explanation, fixText(finding.fix)].join('\n\n')
 }

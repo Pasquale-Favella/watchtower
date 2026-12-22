@@ -6,7 +6,12 @@ import {
 import { CommandRunner } from '@watchtower/core/ports/process'
 import { SourceControlSettingsStore } from '@watchtower/core/ports/source-control-settings'
 import { type WorkspacePullRequestError, WorkspacePullRequests } from '@watchtower/core/ports/workspace-pull-requests'
-import { forgeDefinition, recognizeForgeRemote } from '@watchtower/shared/schemas/forges'
+import {
+  forgeDefinition,
+  type ForgeRemote,
+  recognizeForgeRemote,
+  recognizePullRequestUrl,
+} from '@watchtower/shared/schemas/forges'
 import type {
   WorkspacePullRequestDetail,
   WorkspacePullRequestRepository,
@@ -43,18 +48,21 @@ export const WorkspacePullRequestsLive = Layer.effect(
         Effect.provideService(CommandRunner, runner),
       )
 
+    const targetOf = Effect.fnUntraced(function* (remote: ForgeRemote, root: string, remoteName: string) {
+      const credentials = yield* settings
+        .credentials(remote.kind, remote.host)
+        .pipe(Effect.mapError(() => forgeFailure('failed')))
+      if (!credentials.enabled) return yield* forgeFailure('disabled')
+      const target: ForgeTarget = { ...remote, root, remoteName, credentials }
+      return { target, adapter: adapters[remote.kind] }
+    })
+
     const resolve = Effect.fn('WorkspacePullRequests.resolve')(function* (root: string) {
       const configured = yield* settings.configuredHosts
       const remotes = parseRemoteConfig(yield* git(root, ['config', '--get-regexp', '^remote\\..*\\.url$']))
       for (const remote of remotes) {
         const recognized = recognizeForgeRemote(remote.url, configured)
-        if (!recognized) continue
-        const credentials = yield* settings
-          .credentials(recognized.kind, recognized.host)
-          .pipe(Effect.mapError(() => forgeFailure('failed')))
-        if (!credentials.enabled) return yield* forgeFailure('disabled')
-        const target: ForgeTarget = { ...recognized, root, remoteName: remote.name, credentials }
-        return { target, adapter: adapters[recognized.kind] }
+        if (recognized) return yield* targetOf(recognized, root, remote.name)
       }
       return yield* forgeFailure('unsupported')
     })
@@ -100,6 +108,12 @@ export const WorkspacePullRequestsLive = Layer.effect(
       detail: Effect.fn('WorkspacePullRequests.detail')(function* (root, number) {
         const { target, adapter } = yield* resolve(root)
         return yield* detailOf(target, adapter, number)
+      }),
+      byUrl: Effect.fn('WorkspacePullRequests.byUrl')(function* (url) {
+        const named = recognizePullRequestUrl(url, yield* settings.configuredHosts)
+        if (!named) return yield* forgeFailure('unsupported')
+        const { target, adapter } = yield* targetOf(named.remote, '.', 'origin')
+        return yield* adapter.detail(target, named.number)
       }),
       checks: Effect.fn('WorkspacePullRequests.checks')(function* (root, number) {
         const { target, adapter } = yield* resolve(root)

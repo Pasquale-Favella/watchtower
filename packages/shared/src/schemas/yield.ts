@@ -39,6 +39,9 @@ export const yieldDetailSchema = Schema.Struct({
       'no-matched-commits',
       'off-main-commits',
       'overlapping-windows',
+      'linked-prs-merged',
+      'linked-prs-reverted',
+      'linked-prs-mixed',
       'invalid-session-window',
       'inspection-unavailable',
       'membership-unavailable',
@@ -59,6 +62,17 @@ export const yieldDetailSchema = Schema.Struct({
         timestamp: writable(Schema.String),
         inMain: writable(Schema.NullOr(Schema.Boolean)),
         wasReverted: writable(Schema.NullOr(Schema.Boolean)),
+      }),
+    ),
+  ),
+  /** Pull requests the session referenced that the main reference merged after it started. */
+  pullRequests: writable(
+    mutableArray(
+      Schema.Struct({
+        number: writable(finiteNumber),
+        url: writable(Schema.String),
+        sha: writable(Schema.String),
+        wasReverted: writable(Schema.Boolean),
       }),
     ),
   ),

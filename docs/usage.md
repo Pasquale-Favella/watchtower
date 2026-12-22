@@ -177,7 +177,10 @@ tools, skills, subagents, and token/cost detail.
 Sessions are correlated with the project's git history so spend lands on the
 PR that shipped it, turn by turn, with the branch context each turn recorded.
 Rows show per-PR cost, calls, sessions, and time span, and a PR opens in your
-browser with one click.
+browser with one click. **Check status** in an expanded row asks the PR's forge
+for its title, state and size, with the credentials in Settings > Workspace >
+Source control. No forge is contacted until you press it, and only a forge's
+public host or a host you added there.
 
 ### Spend
 
@@ -192,7 +195,9 @@ Waste groups findings into setup recommendations, habits, and information
 for review. Each finding distinguishes observed counts from modeled quantities,
 states its assumptions, and links to supporting sessions where available.
 Expanding a finding also shows a copyable suggestion. Copying one does not
-mark it applied or effective, and Watchtower does not edit setup files.
+mark it applied or effective, and Watchtower does not edit setup files. A setup
+finding can also open in a new Workspace chat: its explanation and suggestion
+are added to the draft, and nothing is sent until you submit it.
 Associated spend shows those sessions' scoped cost. It does not establish
 recoverable savings, so unsupported savings totals stay unavailable.
 
@@ -209,6 +214,13 @@ with matched main changes, reverted changes, mixed evidence, unmerged changes,
 unmatched sessions, ambiguous attribution, or unknown inspection. Expand a row
 for the matched SHAs, attribution window, and inspection details. Reverts
 includes mixed sessions so surviving work remains visible.
+
+When commit timing leaves a session unmatched, unmerged or ambiguous, the pull
+requests it referenced can settle the outcome: a squash merge counts once a
+main commit made after the session started names that pull request, in the
+message format of GitHub, GitLab, Bitbucket, Azure DevOps or Forgejo. This also
+reads only local history, and only for pull requests on the repository's
+`origin`.
 
 Commit attribution uses the tightest containing session window, with a
 one-hour allowance after the last recorded call. It is a heuristic. Research,

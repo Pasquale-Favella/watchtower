@@ -37,6 +37,7 @@ export class WorkspacePullRequests extends Context.Service<
       root: string,
       number: number,
     ) => Effect.Effect<Requests.WorkspacePullRequestDetail, WorkspacePullRequestError>
+    readonly byUrl: (url: string) => Effect.Effect<Requests.WorkspacePullRequestSummary, WorkspacePullRequestError>
     readonly checks: (
       root: string,
       number: number,

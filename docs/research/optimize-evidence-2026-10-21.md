@@ -61,7 +61,9 @@ before/after evaluation require a separate workflow.
 The implementation retains local inspection, query-time derivation, db-worker
 ownership, and shared Effect Schema contracts. It introduces no hosted PR
 verification, automatic fetching, new provider, or configuration editing.
-Squash/rebase attribution and output/context analysis require stronger evidence
+Squash merges are credited only on explicit evidence: the session referenced the
+pull request and a later commit on the local main reference names it. Rebase
+attribution and output/context analysis require stronger evidence
 than temporal proximity or a configured maximum. These limitations must remain
 visible rather than becoming inferred waste.
 
